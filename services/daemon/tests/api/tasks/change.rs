@@ -353,7 +353,7 @@ async fn change_task_fails_when_path_names_no_task_of_space() {
     clippy::too_many_lines,
     reason = "one API replay flow includes its successful writes and required refusal boundaries"
 )]
-async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
+async fn cancel_task_requires_abandonment_and_confirmation_for_admin() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "contributor").await;
@@ -363,17 +363,61 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     let bob_task = create(&server, &bob_agent, SPACE, "Bob task").await;
     let alice_original = read(&server, &person, &task_key(1)).await;
     let bob_original = read(&server, &person, &task_key(2)).await;
+    let cancel_path = format!(
+        "{}/{}/cancel",
+        tasks_path(),
+        alice_task["task_id"].as_str().unwrap()
+    );
+    assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &cancel_path,
+            json!({"reason":"Stopped","confirm":true}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "task.not_abandoned",
+    )
+    .await;
+    super::helpers::abandon(&server, &alice_task).await;
+    let preview = assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &cancel_path,
+            json!({"reason":"Stopped"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert!(
+        preview["preview"][0]
+            .as_str()
+            .unwrap()
+            .contains("cannot stop its agent")
+    );
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["state"],
+        "working"
+    );
     let ended = change(
         &server,
         &bob,
         &alice_task,
-        json!({"state":"canceled", "state_reason":"Stopped by admin password=secret12"}),
+        json!({"state":"canceled", "state_reason":"Stopped by admin password=secret12", "confirm":true}),
     )
     .await;
     let mut expected = alice_original;
     expected["state_reason"] = json!("Stopped by admin password=[secret removed by Lorebay]");
     expected["state"] = json!("canceled");
     expected["group"] = json!("canceled");
+    expected["claim"] = Value::Null;
+    expected["flags"] = json!([]);
     expected["holder"] = Value::Null;
     expected["holder_id"] = Value::Null;
     expected["ended_at"] = ended["ended_at"].clone();
@@ -386,17 +430,20 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     assert_eq!(ended, expected);
     expected.as_object_mut().unwrap().remove("removed");
     assert_eq!(read(&server, &person, &task_key(1)).await, expected);
+    super::helpers::abandon(&server, &bob_task).await;
     let ended = change(
         &server,
         &person,
         &bob_task,
-        json!({"state":"canceled", "state_reason":"Stopped by owner"}),
+        json!({"state":"canceled", "state_reason":"Stopped by owner", "confirm":true}),
     )
     .await;
     let mut expected = bob_original;
     expected["state_reason"] = json!("Stopped by owner");
     expected["state"] = json!("canceled");
     expected["group"] = json!("canceled");
+    expected["claim"] = Value::Null;
+    expected["flags"] = json!([]);
     expected["holder"] = Value::Null;
     expected["holder_id"] = Value::Null;
     expected["ended_at"] = ended["ended_at"].clone();
@@ -407,6 +454,7 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
     assert_eq!(ended, expected);
     let task = create(&server, &agent, SPACE, "Keyed administrative cancel").await;
+    super::helpers::abandon(&server, &task).await;
     let path = format!(
         "{}/{}/cancel",
         tasks_path(),
@@ -416,7 +464,10 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
         &server,
         &bob,
         (Method::POST, &path),
-        (json!({"reason":"Administrative cancel"}), None),
+        (
+            json!({"reason":"Administrative cancel", "confirm":true}),
+            None,
+        ),
         StatusCode::OK,
     )
     .await;
@@ -426,7 +477,7 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
             &server,
             &bob,
             (Method::POST, &path, &key),
-            json!({"reason":"Administrative cancel"}),
+            json!({"reason":"Administrative cancel", "confirm":true}),
         )
         .await,
         StatusCode::FORBIDDEN,
@@ -562,7 +613,7 @@ async fn change_request(
         Some("canceled") => (
             Method::POST,
             format!("{path}/cancel"),
-            json!({"reason":changes["state_reason"]}),
+            json!({"reason":changes["state_reason"], "confirm":changes["confirm"].as_bool().unwrap_or(false)}),
         ),
         _ => (Method::PATCH, path, changes),
     };

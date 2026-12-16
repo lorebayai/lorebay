@@ -3,7 +3,9 @@ use std::process::Output;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::{Server, assert_success, body, create, mcp_path, output_args, space_path};
+use super::{
+    PostgresDatabase, Server, assert_success, body, create, mcp_path, output_args, space_path,
+};
 
 pub const AGENT_FILE_BYTES: &str = "Scenario file\n";
 
@@ -418,4 +420,58 @@ async fn upload_task_agent_file(
     assert_eq!(file["created_at"], answer["created_at"]);
     assert_eq!(file["completed_at"], answer["completed_at"]);
     file
+}
+
+pub async fn abandon_task(server: &Server, task: &Value) {
+    use sea_orm::Database;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait};
+    use uuid::Uuid;
+    let url = server.postgres.as_ref().map_or_else(
+        || {
+            format!(
+                "sqlite:{}",
+                server
+                    .directory
+                    .path()
+                    .join("data/lorebay.sqlite3")
+                    .display()
+            )
+        },
+        PostgresDatabase::url,
+    );
+    let database = Database::connect(url).await.unwrap();
+    let matching = Expr::col(Alias::new("space_id"))
+        .eq(Uuid::parse_str(task["space"]["id"].as_str().unwrap()).unwrap())
+        .and(
+            Expr::col(Alias::new("number")).eq(task["key"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("T-")
+                .parse::<i64>()
+                .unwrap()),
+        );
+    lorebay_testkit::age_task(&database, matching)
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+}
+
+pub async fn terminal_answer(server: &Server, args: &[&str], answer: &[u8]) -> Output {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::fs::{File, OpenOptions};
+    use tokio::fs::File as AsyncFile;
+    use tokio::io::AsyncWriteExt;
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+    grantpt(&master).unwrap();
+    unlockpt(&master).unwrap();
+    let name = ptsname(&master, Vec::new()).unwrap();
+    let slave = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(name.to_str().unwrap())
+        .unwrap();
+    let child = server.cli(args).stdin(slave).spawn().unwrap();
+    let mut master = AsyncFile::from_std(File::from(master));
+    master.write_all(answer).await.unwrap();
+    child.wait_with_output().await.unwrap()
 }

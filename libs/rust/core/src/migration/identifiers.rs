@@ -229,12 +229,16 @@ pub(super) enum SpaceTenantSlug {
 pub(super) enum SpaceTask {
     AgentId,
     CheckpointCount,
+    ClaimLapsedAt,
+    ClaimLapsesAt,
     ClaimedAt,
     CreatedAt,
     EndedAt,
     Holder,
     Id,
+    LapsedHolder,
     LastActivityAt,
+    LastHolderWriteAt,
     LatestCheckpointAt,
     LatestCheckpointHeadline,
     Number,
@@ -242,6 +246,7 @@ pub(super) enum SpaceTask {
     PersonId,
     PlannerAgentId,
     PlannerPersonId,
+    Quiet,
     RandomId,
     Result,
     ResultVersion,
@@ -330,6 +335,16 @@ pub(super) enum SpaceRequestHold {
     RequestId,
     SpaceId,
     State,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AgentActivity {
+    AgentId,
+    CreatedAt,
+    LastCalledAt,
     Table,
     TenantId,
     UpdatedAt,

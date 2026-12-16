@@ -18,6 +18,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::agent_activity::Entity")]
+    AgentActivity,
     #[sea_orm(has_many = "super::space::Entity")]
     Space,
     #[sea_orm(has_many = "super::space_person::Entity")]
@@ -26,6 +28,12 @@ pub enum Relation {
     SpaceSlug,
     #[sea_orm(has_many = "super::space_tenant_slug::Entity")]
     SpaceTenantSlug,
+}
+
+impl Related<super::agent_activity::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentActivity.def()
+    }
 }
 
 impl Related<super::space_person::Entity> for Entity {

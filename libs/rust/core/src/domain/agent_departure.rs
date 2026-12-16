@@ -914,6 +914,10 @@ async fn end_tasks(
     let mut model = space_task::ActiveModel {
         holder: Set(None),
         claimed_at: Set(None),
+        claim_lapses_at: Set(None),
+        claim_lapsed_at: Set(None),
+        lapsed_holder: Set(None),
+        quiet: Set(false),
         state_changed_by: Set(input
             .actor_id
             .as_deref()

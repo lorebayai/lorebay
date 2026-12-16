@@ -3,7 +3,6 @@ use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use super::task_access::{TaskAction, check_task, claim_state_error};
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, full_task};
-use super::time::now_millis;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
 use crate::operation::object_refs;
@@ -24,7 +23,7 @@ pub async fn claim_task(
     let mut task = task;
     match task.state.as_str() {
         "planned" => {
-            let time = now_millis()?;
+            let time = write.now_millis()?;
             record_state_change(&mut task, caller, time)?;
             task.state = "working".to_owned();
             task.state_reason = None;
@@ -37,8 +36,17 @@ pub async fn claim_task(
     }
     task.holder = Some(agent);
     task.agent_id = Some(agent);
-    if task == original {
-        let result = full_task(&caller.tenant_id, write.handle(), task, None).await?;
+    let unchanged = task == original;
+    super::task_leases::renew(write, caller, &mut task).await?;
+    if unchanged {
+        let result = full_task(
+            &caller.tenant_id,
+            write.handle(),
+            task,
+            None,
+            write.now_millis()?,
+        )
+        .await?;
         write.finish_without_record();
         return Ok(result);
     }
@@ -58,7 +66,7 @@ async fn save_hold(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
-    let result = full_task(tenant, write.handle(), task, None).await?;
+    let result = full_task(tenant, write.handle(), task, None, write.now_millis()?).await?;
     write.record(operation, tenant, vec![refs]);
     Ok(result)
 }

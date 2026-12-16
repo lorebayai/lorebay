@@ -12,7 +12,6 @@ use super::stored::{require_stored_id, valid_wire_time, wire_time};
 use super::tasks::{
     LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for, parents_for,
 };
-use super::time::now_millis;
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::space_task as task;
 use crate::repository::{TaskListFilter, TaskRepository};
@@ -72,6 +71,7 @@ pub async fn list_task_groups(
     options: PageOptions,
     query: TaskGroupQuery,
 ) -> Result<TaskGroups, TaskError> {
+    super::request_hold_job::settle_task_holds(state, caller).await?;
     let filters = query.filters;
     filters.validate()?;
     options.validate()?;
@@ -95,7 +95,7 @@ pub async fn list_task_groups(
                         next_cursor: None,
                     });
                 };
-                let now = now_millis()?;
+                let now = state.now_millis()?;
                 let read = GroupRead {
                     repository: TaskRepository::builder()
                         .connection(handle.transaction())
@@ -164,10 +164,7 @@ impl<C: ConnectionTrait> GroupRead<'_, C> {
         let mut items = Vec::new();
         let mut groups = empty_groups();
         for entry in &mut groups {
-            entry.count = counts
-                .get(entry.group.state().as_str())
-                .copied()
-                .unwrap_or(0) as u64;
+            entry.count = counts.get(entry.group.as_str()).copied().unwrap_or(0) as u64;
             if entry.count > 0 {
                 let page = self.page(entry.group, None).await?;
                 items.extend(page.items);

@@ -14,7 +14,7 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         mark_target_namespace(parts).await;
-        state
+        let caller = state
             .caller_resolver()
             .resolve(&parts.headers, &parts.extensions)
             .await
@@ -27,7 +27,10 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
                     }
                 },
             })?
-            .map(Self)
-            .ok_or(WebApiError::Unauthorized)
+            .ok_or(WebApiError::Unauthorized)?;
+        lorebay_core::record_agent_call(state.library(), &caller)
+            .await
+            .map_err(|error| WebApiError::internal(error.as_ref(), "agent activity"))?;
+        Ok(Self(caller))
     }
 }

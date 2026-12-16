@@ -42,6 +42,7 @@ pub async fn get_space_session_start(
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
     connection.agent = Some(agent.clone());
     let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    lorebay_core::record_agent_call(&state.library, &caller).await?;
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
@@ -92,6 +93,9 @@ pub async fn get_session_start(
     if let Some(selected) = selected {
         connection.agent = Some(selected.clone());
         let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+        if agent.is_none() {
+            lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
+        }
         let notice =
             lorebay_core::consume_departure_notice(&state.library, &selected_caller).await?;
         let mut answer = named_start(state, &connection, selected, (session, space), row.posts)

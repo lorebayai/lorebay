@@ -540,3 +540,17 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
         }
     }
 }
+
+pub async fn abandon(server: &Server, task: &Value) {
+    use lorebay_core::decode_task_id;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait};
+    let database = server.open_database().await;
+    lorebay_testkit::age_task(
+        &database,
+        Expr::col(Alias::new("random_id"))
+            .eq(decode_task_id(task["task_id"].as_str().unwrap()).unwrap()),
+    )
+    .await
+    .unwrap();
+    database.close().await.unwrap();
+}

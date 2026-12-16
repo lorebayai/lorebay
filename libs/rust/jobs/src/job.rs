@@ -60,6 +60,8 @@ pub enum RunMode {
 /// | 10 | `events.notifications_rebuild` (even generations) | `NOTIFICATIONS_REBUILD_LEASE` | `lorebay-notifications` |
 /// | 11 | `sign_in_cleanup` | `SIGN_IN_CLEANUP_LEASE` | `lorebay-auth` |
 /// | 12 | `account_changes` | `ACCOUNT_CHANGES_LEASE` | `lorebay-auth` |
+/// | 14 | `core.change_lapsed_claims` | `ChangeLapsedClaims` | `lorebay-core` |
+/// | 15 | `core.change_quiet_flags` | `ChangeQuietFlags` | `lorebay-core` |
 /// | 13 | `core.settle_held_decisions` | `SETTLE_HELD_DECISIONS_LEASE` | `lorebay-core` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {

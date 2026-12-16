@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, text, text_null, timestamp_with_time_zone,
+    big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
@@ -16,6 +16,13 @@ impl MigrationTrait for Migration {
         manager.create_table(task()).await?;
         manager.create_table(task_result()).await?;
         manager.create_table(checkpoint()).await?;
+        manager
+            .create_index(index(
+                "space_task_claim_deadline",
+                SpaceTask::Table,
+                [SpaceTask::State, SpaceTask::ClaimLapsesAt],
+            ))
+            .await?;
         manager
             .create_index(index(
                 "space_task_parent_id_space_id_idx",
@@ -70,6 +77,11 @@ fn task() -> TableCreateStatement {
         .col(uuid_null(SpaceTask::AgentId))
         .col(uuid_null(SpaceTask::Holder))
         .col(timestamp_with_time_zone_null(SpaceTask::ClaimedAt))
+        .col(timestamp_with_time_zone_null(SpaceTask::ClaimLapsesAt))
+        .col(timestamp_with_time_zone_null(SpaceTask::ClaimLapsedAt))
+        .col(uuid_null(SpaceTask::LapsedHolder))
+        .col(timestamp_with_time_zone(SpaceTask::LastHolderWriteAt))
+        .col(boolean(SpaceTask::Quiet).default(false))
         .col(uuid_null(SpaceTask::ParentId))
         .col(uuid_null(SpaceTask::PlannerPersonId))
         .col(uuid_null(SpaceTask::PlannerAgentId))
@@ -110,11 +122,7 @@ fn task() -> TableCreateStatement {
                 .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
                 .on_delete(ForeignKeyAction::NoAction),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpaceTask::Table, SpaceTask::SpaceId)
-                .to(Space::Table, Space::Id),
-        )
+        .foreign_key(&mut task_space_key())
         .to_owned();
     task_checks(&mut table);
     table
@@ -254,5 +262,12 @@ fn checkpoint() -> TableCreateStatement {
                 .to(SpaceTask::Table, SpaceTask::Id)
                 .on_delete(ForeignKeyAction::Cascade),
         )
+        .to_owned()
+}
+
+fn task_space_key() -> ForeignKeyCreateStatement {
+    ForeignKey::create()
+        .from(SpaceTask::Table, SpaceTask::SpaceId)
+        .to(Space::Table, Space::Id)
         .to_owned()
 }

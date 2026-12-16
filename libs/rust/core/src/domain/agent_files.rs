@@ -236,7 +236,7 @@ pub async fn delete_agent_file(
 }
 
 pub(super) async fn record_file_work(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     task: task::Model,
     time: i64,
 ) -> Result<String, AgentFileError> {
@@ -258,12 +258,13 @@ pub(super) async fn insert_registration(
     input: NewAgentFile,
     store: agent_file::ActiveModel,
 ) -> Result<(agent_file::Model, String, Vec<String>), AgentFileError> {
-    let task = check_task(
+    let mut task = check_task(
         write.access(),
         caller,
         target.check(TaskAction::RegisterAgentFile),
     )
     .await?;
+    super::task_leases::renew(write, caller, &mut task).await?;
     let transaction = write.transaction();
     let title = task.title.clone();
     let space_id = task.space_id;

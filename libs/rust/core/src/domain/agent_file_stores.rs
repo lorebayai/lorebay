@@ -453,8 +453,9 @@ pub async fn complete_agent_file(
             store_target(report.at.as_ref(), report.store),
         )
         .await??;
-    let (task, row) =
+    let (mut task, row) =
         checked_store(write.access(), caller, report.at.as_ref(), report.store).await?;
+    super::task_leases::renew(write, caller, &mut task).await?;
     report_ready(&row, caller, report.sent)?;
     check_scopes(write.transaction(), caller, &row).await?;
     if row.completed_at.is_some() {

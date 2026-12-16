@@ -5,7 +5,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -201,6 +201,8 @@ pub trait DatabaseTransactions: Send + Sync {
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
 pub struct LibrarySettings {
+    #[builder(default = crate::TaskTimers::default())]
+    pub task_timers: crate::TaskTimers,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -314,6 +316,10 @@ impl LibraryState {
         self.caller
             .connected_agent_in_space(tx, tenant, person, space)
             .await
+    }
+
+    pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
+        Ok(lorebay_types::unix_millis(self.clock.now())?)
     }
 
     pub fn settings(&self) -> &LibrarySettings {
@@ -465,6 +471,8 @@ impl LibraryState {
             progress: WriteProgress::Empty,
             caller: None,
             caller_policy_asked: None,
+            task_operation: None,
+            task_time: OnceLock::new(),
             first_authorized_caller: None,
             records: Vec::new(),
             rate_limit_reservation: None,
@@ -808,11 +816,31 @@ pub struct Write<'a> {
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
+    task_operation: Option<WriteOperation>,
+    task_time: OnceLock<i64>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
 }
 
 impl Write<'_> {
+    pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
+        let now = self.state.now_millis()?;
+        Ok(*self.task_time.get_or_init(|| now))
+    }
+    pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
+        &self.state.settings.task_timers
+    }
+    pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
+        self.task_operation
+            .or_else(|| self.records.last().map(|record| record.operation))
+            .context("Missing task operation")
+    }
+    pub(crate) fn begin_task_time(&mut self, operation: WriteOperation) -> InterfaceResult<()> {
+        self.begin_server_operation()?;
+        self.task_operation = Some(operation);
+        Ok(())
+    }
+
     pub fn transaction(&self) -> &DatabaseTransaction {
         self.transaction
     }
@@ -890,6 +918,8 @@ impl Write<'_> {
         };
         let asked = self.caller_policy_asked.take();
         self.begin(Some(caller))?;
+        self.task_operation = Some(operation);
+        self.task_time = OnceLock::new();
         let matches_asked = target == CallTarget::None
             && asked.is_some_and(|asked| {
                 asked.caller == *caller
@@ -1196,6 +1226,52 @@ impl Write<'_> {
         }
     }
 
+    pub(crate) fn task_fact_caller(&self, at: i64) -> Option<&Caller> {
+        self.records
+            .last()
+            .filter(|record| {
+                record
+                    .occurred_at
+                    .is_some_and(|time| time.timestamp_millis() == at)
+            })
+            .and_then(|record| record.caller.as_ref())
+            .or(self.caller.as_ref())
+    }
+
+    pub(crate) fn record_task_fact(
+        &mut self,
+        kind: EventKind,
+        tenant: &str,
+        parts: (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+        at: i64,
+    ) -> InterfaceResult<()> {
+        let source = self
+            .records
+            .last()
+            .filter(|record| {
+                record
+                    .occurred_at
+                    .is_some_and(|time| time.timestamp_millis() == at)
+                    && (kind != crate::TASK_FLAGS_CHANGED || self.task_operation.is_none())
+            })
+            .cloned();
+        let operation = source
+            .as_ref()
+            .map(|record| record.operation)
+            .unwrap_or(self.task_operation()?);
+        self.record_kind_metadata(operation, kind, tenant, parts);
+        if let Some(source) = source
+            && let Some(record) = self.records.last_mut()
+        {
+            record.caller = source.caller;
+        }
+        if let Some(record) = self.records.last_mut() {
+            record.occurred_at =
+                Some(DateTime::<Utc>::from_timestamp_millis(at).context("Invalid task fact time")?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn record_settled_hold(
         &mut self,
         tenant: &str,
@@ -1385,11 +1461,14 @@ pub enum WriteOperation {
     AskApproval,
     AskQuestion,
     BindAgentSession,
+    CancelTask,
     ChangeKnowledgeEntry,
+    ChangeLapsedClaims,
     ChangeMember,
     ChangePerson,
     ChangePersonGrants,
     ChangeProfile,
+    ChangeQuietFlags,
     ChangeSpace,
     ChangeTask,
     ChangeTenant,

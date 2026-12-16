@@ -395,13 +395,14 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
         refused_hold(&server, &viewer, &task, "claim_task").await["code"],
         "space.permission_required"
     );
+    tasks::abandon(&server, &task).await;
     let id = task["task_id"].as_str().unwrap();
     let response = request(
         &server,
         &person,
         Method::POST,
         &format!("{}/{id}/cancel", tasks_path()),
-        json!({"reason":"No longer needed"}),
+        json!({"reason":"No longer needed", "confirm":true}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

@@ -1,6 +1,7 @@
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
+  asPerson,
   cliRecord,
   joinSpace,
   needsWithRefusals,
@@ -106,7 +107,66 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     }
   });
 
-  // TODO(#658): Exercise a person's cancellation after abandonment, with a preview and confirmation.
+  await test.step("the person previews and confirms abandoned work", async () => {
+    cliRecord<TaskRecord>(
+      await session.cli.run("task", "show", done.key, "--space", space.slug),
+    );
+    const abandoned = await start("Outdated research");
+    const lease = target.facts.taskClaimLeaseMs ?? 1_800_000;
+    test.setTimeout(lease + 120_000);
+    await expect
+      .poll(
+        async () => {
+          const task = cliRecord<{ claim: { lapsed: boolean } }>(
+            await session.cli.run(
+              "task",
+              "show",
+              abandoned.key,
+              "--space",
+              space.slug,
+            ),
+          );
+          return task.claim.lapsed;
+        },
+        { timeout: lease + 30_000 },
+      )
+      .toBe(true);
+    const path = `/v1/namespaces/${org.slug}/spaces/${space.id}/tasks/${abandoned.key}/cancel`;
+    const response = await asPerson(discovery, session, path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason: "The research is no longer needed" }),
+    });
+    expect(response.status).toBe(422);
+    const preview = (await response.json()) as {
+      readonly preview: readonly string[];
+    };
+    expect(preview.preview[0]).toContain("cannot stop its agent");
+    const unconfirmed = await session.cli.run(
+      "task",
+      "cancel",
+      abandoned.key,
+      "--space",
+      space.slug,
+      "--reason",
+      "The research is no longer needed",
+    );
+    expect(unconfirmed.problem?.code).toBe("cli.cancelled");
+    const closed = cliRecord<TaskRecord>(
+      await session.cli.run(
+        "task",
+        "cancel",
+        abandoned.key,
+        "--space",
+        space.slug,
+        "--reason",
+        "The research is no longer needed",
+        "--yes",
+      ),
+    );
+    expect(closed.state).toBe("canceled");
+    expect(closed.state_reason).toBe("The research is no longer needed");
+  });
   await test.step("the person tells them apart", async () => {
     const show = async (key: string) =>
       cliRecord<TaskRecord>(

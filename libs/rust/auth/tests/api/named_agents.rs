@@ -154,9 +154,15 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
             &harness,
         )
         .await?;
-        assert_multiple_agents(&auth, (&person, &browser), (&first, &prompt), alpha)
-            .await
-            .context("multiple agents")?;
+        assert_multiple_agents(
+            &auth,
+            (&person, &browser),
+            (&first, &prompt),
+            alpha,
+            (&harness, &parts),
+        )
+        .await
+        .context("multiple agents")?;
         let mut resolved = auth.clone();
         resolved.library = harness
             .state_with_policy_and_resolver(
@@ -1122,9 +1128,10 @@ async fn assert_collision_and_confirmation(
 )]
 async fn assert_multiple_agents(
     auth: &lorebay_auth::AuthState,
-    (_person, browser): (&Value, &Value),
+    (person, browser): (&Value, &Value),
     (first, prompt): (&Value, &SpaceJoinPrompt),
     alpha: &str,
+    (harness, parts): (&AuthHarness, &Parts),
 ) -> Result<()> {
     let refused = join(
         auth,
@@ -1246,6 +1253,7 @@ async fn assert_multiple_agents(
         "not_found.generic"
     );
 
+    waiting_activity((auth, parts), harness, first, person, (alpha, beta)).await?;
     Ok(())
 }
 
@@ -7587,4 +7595,165 @@ async fn seed_collapse_spaces(
         .await?;
     }
     Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one Waiting task distinguishes named calls on a shared connection and refuses cancellation after each established call"
+)]
+async fn waiting_activity(
+    (auth, parts): (&lorebay_auth::AuthState, &Parts),
+    harness: &AuthHarness,
+    first: &Value,
+    person: &Value,
+    (alpha, beta): (&str, &str),
+) -> Result<()> {
+    let mut resolved = auth.clone();
+    resolved.library = harness
+        .state_with_policy_and_resolver(
+            Arc::new(AllowAll),
+            lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?,
+        )?
+        .library;
+    let auth = &resolved;
+    let connection = agent_caller(auth, token(first)?).await?;
+    let base = VerifiedCaller::Agent(connection.clone()).library_caller();
+    lorebay_auth::get_session_start(auth, &base, Some(alpha), None, None).await?;
+    let mut worker = base.clone();
+    worker.agent = Some(lorebay_core::AgentIdentity {
+        id: alpha.to_owned(),
+        name: "Alpha".into(),
+    });
+    let owner = token_caller(auth, token(person)?, "org-a").await?;
+    let title = lorebay_core::TaskTitle::try_from("Waiting activity".to_owned())?;
+    let task = auth
+        .library
+        .run_write(async |w| lorebay_core::create_task(w, &worker, "team", title).await)
+        .await?;
+    let target = lorebay_core::TaskTarget {
+        path_space: Some("team"),
+        task_id: task.task_id.expose(),
+    };
+    auth.library
+        .run_write(async |w| {
+            lorebay_core::ask_question(
+                w,
+                &worker,
+                "team",
+                serde_json::from_value(json!({
+                    "to":owner.person_id,"task_id":task.task_id,
+                    "question":"Awaiting direction", "wait":true
+                }))?,
+            )
+            .await
+            .map_err(anyhow::Error::from)
+        })
+        .await?;
+    let matching = Expr::col(Alias::new("random_id"))
+        .eq(lorebay_core::decode_task_id(task.task_id.expose()).context("task ID")?);
+    lorebay_testkit::age_task(auth.database.connection(), matching.clone()).await?;
+    lorebay_auth::get_session_start(auth, &base, Some(beta), None, None).await?;
+    assert_eq!(
+        waiting_cancel(auth, &owner, target).await?.code(),
+        "validation.failed"
+    );
+    lorebay_auth::get_session_start(auth, &base, Some(alpha), None, None).await?;
+    assert_eq!(
+        waiting_cancel(auth, &owner, target).await?.code(),
+        "task.not_abandoned"
+    );
+    lorebay_testkit::age_task(auth.database.connection(), matching.clone()).await?;
+    assert!(
+        lorebay_auth::join_space(
+            auth,
+            &connection,
+            JoinSpaceInput {
+                name: Some("Alpha".into()),
+                join_code: "invalid".into(),
+                target_space: Some("team".into()),
+                rename_of: None,
+                new_agent: false
+            },
+            None
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        waiting_cancel(auth, &owner, target).await?.code(),
+        "task.not_abandoned"
+    );
+    lorebay_testkit::age_task(auth.database.connection(), matching.clone()).await?;
+    lorebay_auth::bind_agent_session(auth, &connection, alpha, None).await?;
+    assert_eq!(
+        waiting_cancel(auth, &owner, target).await?.code(),
+        "task.not_abandoned"
+    );
+    lorebay_testkit::age_task(auth.database.connection(), matching.clone()).await?;
+    let response = auth_request(
+        auth,
+        Method::GET,
+        "/namespaces/org-a/people",
+        Value::Null,
+        Some(token(first)?),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        waiting_cancel(auth, &owner, target).await?.code(),
+        "task.not_abandoned"
+    );
+    let now = auth.clock.now();
+    harness.clock.set(now - Duration::from_secs(90_001));
+    let recorded = lorebay_core::record_agent_call(&auth.library, &worker).await;
+    harness.clock.set(now);
+    recorded?;
+    assert_eq!(
+        waiting_cancel(auth, &owner, target).await?.code(),
+        "task.not_abandoned"
+    );
+    let waiting =
+        lorebay_core::read_task_by_id(&auth.library, &owner, task.task_id.expose(), None).await?;
+    assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
+    assert!(waiting.task.claim.is_none());
+    lorebay_testkit::age_task(auth.database.connection(), matching).await?;
+    auth.library
+        .run_write(async |w| {
+            lorebay_core::cancel_task(
+                w,
+                &owner,
+                target,
+                lorebay_core::CancelTaskInput {
+                    reason: "Stopped".into(),
+                    confirm: true,
+                },
+            )
+            .await
+        })
+        .await?;
+    lorebay_auth::get_session_start(auth, &base, Some(beta), None, None).await?;
+    Ok(())
+}
+
+async fn waiting_cancel(
+    auth: &lorebay_auth::AuthState,
+    owner: &Caller,
+    target: lorebay_core::TaskTarget<'_>,
+) -> Result<lorebay_core::TaskError> {
+    auth.library
+        .run_write(async |w| {
+            lorebay_core::cancel_task(
+                w,
+                owner,
+                target,
+                lorebay_core::CancelTaskInput {
+                    reason: "Stopped".into(),
+                    confirm: false,
+                },
+            )
+            .await
+        })
+        .await
+        .err()
+        .context("Cancellation must be refused")
 }

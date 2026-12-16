@@ -1,3 +1,4 @@
+use crate::{TASK_FINISHED, TASK_FLAGS_CHANGED};
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
@@ -290,9 +291,11 @@ const CORE_KINDS: &[EventKind] = &[
     SPACE_CHANGED,
     SPACE_CREATED,
     TASK_CANCELED,
-    TASK_UNCLAIMED,
     TASK_CHANGED,
     TASK_CHECKPOINT_ADDED,
+    TASK_FINISHED,
+    TASK_FLAGS_CHANGED,
+    TASK_UNCLAIMED,
     TASK_CLAIMED,
     TASK_PLANNED,
     TASK_STARTED,
@@ -325,6 +328,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AddPerson => "AddPerson",
         WriteOperation::ApprovePersonRequest => "ApprovePersonRequest",
         WriteOperation::BindAgentSession => "BindAgentSession",
+        WriteOperation::CancelTask => "CancelTask",
+        WriteOperation::ChangeLapsedClaims => "ChangeLapsedClaims",
+        WriteOperation::ChangeQuietFlags => "ChangeQuietFlags",
         WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
@@ -397,6 +403,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddPerson => Some(PERSON_ADDED),
         WriteOperation::ApprovePersonRequest => Some(REQUEST_RESOLVED),
         WriteOperation::BindAgentSession => None,
+        WriteOperation::CancelTask => Some(crate::TASK_CANCELED),
+        WriteOperation::ChangeLapsedClaims | WriteOperation::ChangeQuietFlags => None,
         WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),

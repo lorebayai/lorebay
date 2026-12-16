@@ -648,7 +648,7 @@ pub(super) async fn person_request_result(
 }
 
 async fn submission_space(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     source: PersonRequestSource<'_>,
 ) -> Result<(String, Option<space_task::Model>), PersonRequestError> {
@@ -668,12 +668,13 @@ async fn submission_space(
                 .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id))
                 .ok_or(super::TaskAccessError::NotFound)?;
             lock_request_space(write, caller, &observed.space_id.to_string(), WRITE_ROLES).await?;
-            let task = check_task(
+            let mut task = check_task(
                 write.access(),
                 caller,
                 target.check(TaskAction::SubmitPersonRequest),
             )
             .await?;
+            super::task_leases::renew(write, caller, &mut task).await?;
             Ok((task.space_id.to_string(), Some(task)))
         }
     }

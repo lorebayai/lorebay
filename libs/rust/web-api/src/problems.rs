@@ -98,6 +98,18 @@ pub(crate) const SPACE_SLUG_TAKEN: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
+pub(crate) const TASK_CLAIM_LAPSED: ErrorCode = ErrorCode {
+    code: "task.claim_lapsed",
+    status: 409,
+    title: "Claim lapsed",
+    exit_code: 1,
+};
+pub(crate) const TASK_NOT_ABANDONED: ErrorCode = ErrorCode {
+    code: "task.not_abandoned",
+    status: 409,
+    title: "Task not abandoned",
+    exit_code: 1,
+};
 pub(crate) const TASK_HELD: ErrorCode = ErrorCode {
     code: "task.held",
     status: 409,
@@ -311,6 +323,7 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::Held(_) | TaskAccessError::HeldByAnotherParty(_) => {
                 Self::new(TASK_HELD, error.to_string())
             }
+            TaskAccessError::ClaimLapsed(_) => Self::new(TASK_CLAIM_LAPSED, error.to_string()),
             TaskAccessError::NotFound => Self::not_found(),
             TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, error.to_string()),
             TaskAccessError::PermissionRequired => {
@@ -362,6 +375,18 @@ impl From<TaskError> for ApiProblem {
         match error {
             TaskError::Access(error) => error.into(),
             TaskError::Caller(error) => error.into(),
+            TaskError::NotAbandoned(_) => Self::new(TASK_NOT_ABANDONED, error.to_string()),
+            TaskError::CancelPreview(preview) => {
+                let mut problem = validation_failed(vec![
+                    InvalidField::builder()
+                        .field("confirm")
+                        .code("required")
+                        .detail("Confirm this cancellation.")
+                        .build(),
+                ]);
+                problem.preview = Some(vec![PreviewItem::Line(preview)]);
+                problem.into()
+            }
             TaskError::CheckpointNotFound | TaskError::NotFound => Self::not_found(),
             TaskError::CheckpointTooLong { .. } => {
                 Self::invalid("body", "too_long", error.to_string())

@@ -262,6 +262,11 @@ impl McpServer {
             }
             *caller = selected;
         }
+        if !matches!(request.name.as_ref(), "get_session_start" | "join_space") {
+            lorebay_core::record_agent_call(&self.state, caller)
+                .await
+                .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
+        }
         let notice = lorebay_core::consume_departure_notice(&self.state, caller)
             .await
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;

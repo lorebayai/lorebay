@@ -420,7 +420,8 @@ export interface NamespaceRecord {
   readonly kind: "org" | "personal";
 }
 
-async function asPerson(
+/** Calls the Web API as the person signed in through the CLI. */
+export async function asPerson(
   discovery: Discovery,
   session: Session,
   path: string,

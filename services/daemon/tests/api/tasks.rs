@@ -6,7 +6,7 @@ use std::time::Duration;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use api_helpers::join_agent_in_space;
 use api_helpers::named_agent_id;
@@ -738,7 +738,16 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
 
 #[tokio::test]
 async fn list_tasks_returns_working_group_in_activity_order() {
-    let (server, person, agent) = setup().await;
+    let server = Server::configured_with_users(
+        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["timers"] = json!({"claim_lease":"1s", "quiet":"1h", "quiet_early":"1h"});
+        },
+    )
+    .await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let agent = authorize_for(&server, &person, "Research agent").await;
     let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "viewer").await;
     let other = authorize_for(&server, &bob, "Bob agent").await;
@@ -783,19 +792,8 @@ async fn list_tasks_returns_working_group_in_activity_order() {
         assert_eq!(walk(&server, tokens, &group_path, "2", 5).await, expected);
     }
     assert_task_cursors(&server, &person, &bob).await;
-    let ids: HashSet<_> = expected
-        .iter()
-        .map(|task| task["task_id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids.len(), 5);
-    for task in &expected {
-        assert!(task.get("id").is_none());
-        assert_eq!(task["person"], "alice");
-        assert_eq!(task["agent_name"], "Research agent");
-        assert_eq!(task["state"], "working");
-        let checkpoint = append(&server, &agent, task, "Found by ID").await;
-        assert_eq!(checkpoint["title"], task["title"]);
-    }
+    assert_task_list_ids(&server, &agent, &expected).await;
+    task_time_groups(&server, &person, &agent, &tasks[0]).await;
     server.stop().await;
 }
 
@@ -952,6 +950,7 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
 async fn namespace_task_exclusions(server: &Server, person: &Value, worker: &Value) -> Value {
     let ended = create(server, worker, SPACE, "Ended work").await;
     plan(server, worker, &ended, "Planned work").await;
+    abandon(server, &ended).await;
     let canceled = request(
         server,
         person,
@@ -961,7 +960,7 @@ async fn namespace_task_exclusions(server: &Server, person: &Value, worker: &Val
             tasks_path(),
             ended["task_id"].as_str().unwrap()
         ),
-        json!({"reason":"No longer needed"}),
+        json!({"reason":"No longer needed", "confirm":true}),
     )
     .await;
     assert_eq!(canceled.status(), StatusCode::OK);
@@ -1290,4 +1289,105 @@ async fn assert_checkpoint_headline_overflow(
     );
     assert!(!refused.to_string().contains("secret12"));
     assert_eq!(outline(server, agent, &task_key(1)).await, json!(records));
+}
+
+async fn task_time_groups(server: &Server, person: &Value, agent: &Value, task: &Value) {
+    let current = read(server, person, task["key"].as_str().unwrap()).await;
+    assert_eq!(
+        millis(&current["claim"]["lapses_at"]).as_i64().unwrap()
+            - millis(&current["latest_checkpoint"]["at"])
+                .as_i64()
+                .unwrap(),
+        1_000
+    );
+    expire_claim_only(server, task).await;
+    let query = [("keyword", "Task 0"), ("limit", "1")];
+    let before = list_page(server, person, &tasks_path(), &query).await;
+    assert!(before["items"][0]["claim"]["lapsed"].as_bool().unwrap());
+    assert!(
+        before["items"][0]["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|flag| flag["kind"] != "quiet")
+    );
+    abandon(server, task).await;
+    timeout(Duration::from_secs(20), async {
+        loop {
+            let row = read(server, person, task["key"].as_str().unwrap()).await;
+            if row["flags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|flag| flag["kind"] == "quiet")
+            {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let quiet = list_page(server, person, &tasks_path(), &query).await;
+    assert_eq!(quiet["items"][0]["group"], "failed_or_quiet");
+    assert_eq!(group_count(&quiet, "failed_or_quiet"), 1);
+    append(server, agent, task, "Writing again").await;
+    let cleared = list_page(server, person, &tasks_path(), &query).await;
+    assert_eq!(cleared["items"][0]["group"], "working");
+    assert_eq!(cleared["items"][0]["flags"], json!([]));
+    assert_eq!(group_count(&cleared, "failed_or_quiet"), 0);
+}
+
+async fn assert_task_list_ids(server: &Server, agent: &Value, expected: &[Value]) {
+    let ids: HashSet<_> = expected
+        .iter()
+        .map(|task| task["task_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 5);
+    for task in expected {
+        assert!(task.get("id").is_none());
+        assert_eq!(task["person"], "alice");
+        assert_eq!(task["agent_name"], "Research agent");
+        assert_eq!(task["state"], "working");
+        let checkpoint = append(server, agent, task, "Found by ID").await;
+        assert_eq!(checkpoint["title"], task["title"]);
+    }
+}
+
+async fn expire_claim_only(server: &Server, task: &Value) {
+    use sea_orm::prelude::DateTimeUtc;
+    use sea_orm::{
+        ConnectionTrait,
+        sea_query::{Alias, Expr, ExprTrait, Query},
+    };
+    use std::time::SystemTime;
+    let database = server.open_database().await;
+    let expired: DateTimeUtc = (SystemTime::now() - Duration::from_secs(1)).into();
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(Alias::new("claim_lapses_at"), expired.fixed_offset())
+                .and_where(
+                    Expr::col(Alias::new("random_id")).eq(lorebay_core::decode_task_id(
+                        task["task_id"].as_str().unwrap(),
+                    )
+                    .unwrap()),
+                )
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+}
+
+fn group_count(page: &Value, name: &str) -> u64 {
+    page["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["group"] == name)
+        .unwrap()["count"]
+        .as_u64()
+        .unwrap()
 }

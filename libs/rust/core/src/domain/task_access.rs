@@ -15,6 +15,8 @@ use crate::{Caller, OperationHandle};
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TaskAccessError {
+    #[error("{0}")]
+    ClaimLapsed(String),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{0}")]
@@ -47,6 +49,7 @@ impl TaskAccessError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Held(_) | Self::HeldByAnotherParty(_) => "task.held",
             Self::NotHolder(_) => "task.not_holder",
+            Self::ClaimLapsed(_) => "task.claim_lapsed",
             Self::StateInvalid(_) | Self::StateOperationInvalid { .. } | Self::Waiting { .. } => {
                 "task.state_invalid"
             }
@@ -99,7 +102,6 @@ pub(super) async fn check_task(
         .await
         .map_err(SpaceAccessError::from)?;
     let connection = handle.transaction();
-    let tasks = TaskRepository::builder().connection(connection).build();
     let path = match check.path_space {
         Some(key) => Some(tenant_space(connection, caller, key).await?.0),
         None => None,
@@ -130,18 +132,10 @@ pub(super) async fn check_task(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
-    let lock = match check.action {
-        TaskAction::PlanChild => LockType::NoKeyUpdate,
-        _ => LockType::Update,
-    };
-    let task = match (handle, check.action) {
-        (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
-        | (OperationHandle::Read(_), _) => task,
-        (OperationHandle::Write(_), _) => tasks
-            .lock_by_id_with(&task.id.to_string(), lock)
-            .await?
-            .ok_or(TaskAccessError::NotFound)?,
-    };
+    let task = lock_task(handle, task, check.action).await?;
+    let role = role_in_space(connection, caller, &task.space_id.to_string())
+        .await?
+        .ok_or(TaskAccessError::NotFound)?;
     check_named_party(connection, &task, caller, role, check.action).await?;
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
@@ -268,6 +262,21 @@ fn check_party(
     role: SpaceRole,
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
+    if role != SpaceRole::Viewer
+        && action != TaskAction::Claim
+        && task.state == "planned"
+        && task.lapsed_holder.is_some()
+        && task.lapsed_holder == caller.agent_id()
+    {
+        return Err(TaskAccessError::ClaimLapsed(format!(
+            "Your claim on T-{} lapsed at {}; T-{} is Planned again.",
+            task.number,
+            task.claim_lapsed_at
+                .map(|at| at.format("%H:%M").to_string())
+                .unwrap_or_default(),
+            task.number
+        )));
+    }
     if role == SpaceRole::Viewer {
         return Err(TaskAccessError::PermissionRequired);
     }
@@ -298,6 +307,9 @@ fn check_task_state(
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
     let held = matches!(task.state.as_str(), "working" | "waiting");
+    if action == TaskAction::Cancel && !held && (caller.is_agent() || task.state != "planned") {
+        return Err(TaskAccessError::StateInvalid(task.state.clone()));
+    }
     if action == TaskAction::PlanChild && task.state != "working" {
         return Err(TaskAccessError::StateInvalid(task.state.clone()));
     }
@@ -368,5 +380,26 @@ pub(super) fn invalid_state_hint(state: &str) -> &'static str {
         "planned" => "claim it first",
         "done" => "create a new task",
         _ => "create a new task",
+    }
+}
+
+async fn lock_task(
+    handle: OperationHandle<'_>,
+    task: Model,
+    action: TaskAction,
+) -> Result<Model, TaskAccessError> {
+    let lock = match action {
+        TaskAction::PlanChild => LockType::NoKeyUpdate,
+        _ => LockType::Update,
+    };
+    match (handle, action) {
+        (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
+        | (OperationHandle::Read(_), _) => Ok(task),
+        (OperationHandle::Write(_), _) => TaskRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .lock_by_id_with(&task.id.to_string(), lock)
+            .await?
+            .ok_or(TaskAccessError::NotFound),
     }
 }

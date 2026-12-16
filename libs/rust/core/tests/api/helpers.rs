@@ -484,6 +484,8 @@ async fn initialize_tenant(fixture: &Fixture) {
 #[derive(Default)]
 pub struct Gates {
     pub request_kinds: lorebay_core::RequestKinds,
+    pub clock: Option<Arc<dyn lorebay_types::Clock>>,
+    pub task_timers: Option<lorebay_core::TaskTimers>,
     pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
     pub begin_finished: Option<Arc<Notify>>,
@@ -1043,7 +1045,13 @@ fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
         .entitlements
         .take()
         .unwrap_or_else(|| Arc::new(AllowAll));
+    let clock = gates
+        .clock
+        .take()
+        .unwrap_or_else(|| Arc::new(lorebay_types::SystemClock));
+    let task_timers = gates.task_timers.take().unwrap_or_default();
     let interfaces = LibraryInterfaces::builder()
+        .clock(clock)
         .caller(Arc::new(NoIdentity))
         .caller_policy(caller_policy)
         .database(Arc::new(Transactions {
@@ -1056,6 +1064,7 @@ fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
     LibraryState::new(
         LibrarySettings::builder()
             .request_kinds(request_kinds)
+            .task_timers(task_timers)
             .web_base("http://localhost")
             .public_url("http://localhost".to_owned())
             .mcp_path("/mcp".to_owned())

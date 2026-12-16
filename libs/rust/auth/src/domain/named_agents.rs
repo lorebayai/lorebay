@@ -307,7 +307,7 @@ pub async fn join_space(
         }
     };
     validate_agent_name(&name).map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
-    let notice = departure_for_join(
+    let (notice, established) = departure_for_join(
         state,
         caller,
         &name,
@@ -325,6 +325,11 @@ pub async fn join_space(
     let mut answer = join_with_code(state, caller, (input, inferred), keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
+    if let Some(agent) = &answer.agent
+        && established.as_ref().map(|agent| &agent.id) != Some(&agent.id)
+    {
+        record_named_call(state, caller, agent).await?;
+    }
     answer.notice = notice.map(|notice| notice.sentence);
     attach_join_part5(state, caller, &mut answer).await?;
     Ok(answer)
@@ -816,6 +821,7 @@ pub async fn bind_agent_session(
             outcome.rate_limit_reservation,
         )
         .await?;
+    record_named_call(state, caller, &outcome.value).await?;
     Ok(outcome.value)
 }
 
@@ -3166,7 +3172,13 @@ async fn departure_for_join(
     name: &str,
     rename_of: Option<&str>,
     inferred: Option<&AgentIdentity>,
-) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
+) -> Result<
+    (
+        Option<lorebay_core::ConsumedDeparture>,
+        Option<AgentIdentity>,
+    ),
+    NamedAgentError,
+> {
     let mut library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     library_caller.agent = if let Some(agent) = inferred {
         Some(agent.clone())
@@ -3176,7 +3188,9 @@ async fn departure_for_join(
             .as_ref()
             .map(identity)
     };
-    Ok(lorebay_core::consume_departure_notice(&state.library, &library_caller).await?)
+    lorebay_core::record_agent_call(&state.library, &library_caller).await?;
+    let notice = lorebay_core::consume_departure_notice(&state.library, &library_caller).await?;
+    Ok((notice, library_caller.agent))
 }
 
 async fn end_exclusive_connections(
@@ -3261,4 +3275,15 @@ async fn disconnection_reason(
         .map_err(anyhow::Error::from)?
         .ok_or(NamedAgentError::NotFound)?;
     Ok(lorebay_core::agent_work_reason(&actor.name, None))
+}
+
+async fn record_named_call(
+    state: &AuthState,
+    caller: &AgentCaller,
+    agent: &AgentIdentity,
+) -> Result<(), NamedAgentError> {
+    let mut caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+    caller.agent = Some(agent.clone());
+    lorebay_core::record_agent_call(&state.library, &caller).await?;
+    Ok(())
 }

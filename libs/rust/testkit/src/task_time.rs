@@ -1,0 +1,47 @@
+use std::time::{Duration, SystemTime};
+
+use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, SimpleExpr};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
+
+/// Ages facts that cannot be created through the API without waiting a day.
+pub async fn age_task(database: &DatabaseConnection, matching: SimpleExpr) -> anyhow::Result<()> {
+    let past: DateTimeUtc = (SystemTime::now() - Duration::from_secs(90_001)).into();
+    let expired: DateTimeUtc = (SystemTime::now() - Duration::from_secs(1)).into();
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(Alias::new("state_changed_at"), past.fixed_offset())
+                .value(Alias::new("last_holder_write_at"), past.fixed_offset())
+                .value(
+                    Alias::new("claim_lapses_at"),
+                    Expr::case(
+                        Expr::col(Alias::new("state")).eq("working"),
+                        expired.fixed_offset(),
+                    )
+                    .finally(Option::<DateTimeWithTimeZone>::None),
+                )
+                .and_where(matching.clone())
+                .to_owned(),
+        )
+        .await?;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("agent_activity"))
+                .value(Alias::new("last_called_at"), past.fixed_offset())
+                .and_where(
+                    Expr::col(Alias::new("agent_id")).in_subquery(
+                        Query::select()
+                            .column(Alias::new("holder"))
+                            .from(Alias::new("space_task"))
+                            .and_where(matching)
+                            .to_owned(),
+                    ),
+                )
+                .to_owned(),
+        )
+        .await?;
+    Ok(())
+}

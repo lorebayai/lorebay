@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockType, Order, Query,
-    WindowStatement,
+    SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -336,9 +336,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     .not(),
             )
             .select_only()
-            .column(Column::State)
+            .column_as(group_expression(), "task_group")
             .column_as(Expr::col(Asterisk).count(), "total")
-            .group_by(Column::State)
+            .group_by(Expr::col(Alias::new("task_group")))
             .into_tuple()
             .all(self.connection)
             .await
@@ -347,7 +347,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     pub async fn list_group(&self, group: GroupQuery<'_>) -> Result<Vec<GroupTask>, DbErr> {
         let query = Entity::find()
             .filter(Column::SpaceId.eq(group.space_id))
-            .filter(Column::State.eq(group.group.state().as_str()))
+            .filter(Expr::expr(group_expression()).eq(group.group.as_str()))
             .filter(
                 group
                     .filter
@@ -682,4 +682,15 @@ fn keyword_column(backend: DbBackend, column: Column) -> Expr {
         Expr::value("abcdefghijklmnopqrstuvwxyz"),
     ]);
     Expr::cust_with_expr("$1 COLLATE \"C\"", folded)
+}
+
+fn group_expression() -> SimpleExpr {
+    Expr::case(
+        Column::State.eq("working").and(Column::Quiet.eq(true)),
+        "failed_or_quiet",
+    )
+    .case(Column::State.eq("failed"), "failed_or_quiet")
+    .case(Column::State.eq("waiting"), "waiting_on_people")
+    .finally(Expr::col(Column::State))
+    .into()
 }

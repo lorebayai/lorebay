@@ -329,6 +329,7 @@ async fn delete_tenant_with_target(
         .build()
         .delete_for_tenant(tenant.id)
         .await?;
+    delete_agent_activity(write, tenant.id).await?;
     erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
 }
 
@@ -657,4 +658,14 @@ async fn erased_tenants<C: ConnectionTrait>(
         .into_iter()
         .map(|tombstone| tombstone.scope.id)
         .collect())
+}
+
+async fn delete_agent_activity(write: &Write<'_>, tenant: Uuid) -> Result<(), TenantError> {
+    use crate::entity::agent_activity;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    agent_activity::Entity::delete_many()
+        .filter(agent_activity::Column::TenantId.eq(tenant))
+        .exec(write.transaction())
+        .await?;
+    Ok(())
 }

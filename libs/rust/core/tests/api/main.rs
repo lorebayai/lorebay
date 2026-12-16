@@ -899,7 +899,7 @@ async fn task_report_records(fixture: &helpers::Fixture) {
     assert_task_space_reads(fixture, &task).await;
     let records = Records::default();
     let state = fixture.recording_state(&records);
-    let before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    let mut before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
     let invalid = TaskChanges {
         state: Some(TaskState::Waiting),
         state_reason: Some("Bad\0reason".to_owned()),
@@ -919,6 +919,7 @@ async fn task_report_records(fixture: &helpers::Fixture) {
     );
     assert!(records.lock().unwrap().is_empty());
     report_task(&state, &fixture.agent, &task, report_changes(None, None)).await;
+    before["claim"] = serde_json::to_value(fixture.read(&task).await.task.claim).unwrap();
     assert_eq!(
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         before
@@ -932,8 +933,9 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         )
         .await;
     }
-    let after_result = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    let mut after_result = serde_json::to_value(fixture.read(&task).await.task).unwrap();
     report_task(&state, &fixture.agent, &task, report_changes(None, None)).await;
+    after_result["claim"] = serde_json::to_value(fixture.read(&task).await.task.claim).unwrap();
     assert_eq!(
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         after_result

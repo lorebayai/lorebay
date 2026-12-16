@@ -772,6 +772,10 @@ impl ServerBuilder {
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
         let mut settings = library_settings(&bases, &self.mcp_server_name);
         settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
+        settings.task_timers = self
+            .parts
+            .get::<lorebay_core::TaskTimers>()
+            .context("missing TaskTimers")?;
         settings.server_words = self
             .parts
             .get::<lorebay_core::ServerWords>()
@@ -797,6 +801,12 @@ fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
             .retention(config.timers.sign_in_retention)
             .build(),
     );
+    parts.insert(lorebay_core::TaskTimers {
+        claim_lease: config.timers.claim_lease,
+        quiet: config.timers.quiet,
+        quiet_early: config.timers.quiet_early,
+        lapse: config.timers.lapse,
+    });
     parts.insert(config.core.clone());
     parts.insert(config.http.clone());
     parts.insert(config.jobs.clone());

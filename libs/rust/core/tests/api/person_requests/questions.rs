@@ -1,3 +1,5 @@
+use crate::task_claims::StepClock;
+use anyhow::Context;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
@@ -23,7 +25,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, SPACE, target, title, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, target, title, wait_for_events, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
 
@@ -860,6 +862,7 @@ async fn stale_requests(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
 )]
 async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
+    task_waits_for_last_blocker(fixture).await?;
     let holder = Caller {
         channel: Some(ActorChannel::Web),
         ..fixture.person.clone()
@@ -1635,4 +1638,89 @@ async fn preview_held_departure(
         live.request.details.key
     );
     Ok(preview.effects)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one blocker lifecycle keeps undo, overlap and late settlement in their actual order"
+)]
+async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
+    let task = fixture.task("Overlapping blockers").await;
+    let holder = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let body = json!({"question":"Choose route", "task_id":task.task_id, "wait":true, "options":[{"label":"East"},{"label":"West"}]});
+    let first = question(fixture, &fixture.agent, &holder, body.clone()).await?;
+    let second = question(fixture, &fixture.agent, &holder, body.clone()).await?;
+    let other = fixture.agent_named(&fixture.agent, "Other asker").await;
+    let unrelated = question(fixture, &other, &holder, body).await?;
+    let waiting = fixture.read(&task).await.task;
+    assert_eq!(waiting.state, lorebay_core::TaskState::Waiting);
+    assert!(waiting.claim.is_none() && waiting.flags.is_empty());
+    let refused = fixture
+        .state
+        .run_write(async |w| {
+            change_task(
+                w,
+                &fixture.agent,
+                target(&task),
+                TaskChanges::builder()
+                    .title(None)
+                    .state(Some(lorebay_core::TaskState::Working))
+                    .result(None)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "task.state_invalid");
+    let words = serde_json::to_value(first.request.details.words.as_ref().unwrap())?;
+    let id = &first.request.details.id;
+    let pick = json!({"option":words["options"][0]["id"],"hold":true});
+    answer(fixture, &holder, id, pick.clone()).await?;
+    answer(fixture, &holder, id, json!({"undo":true})).await?;
+    let held = answer(fixture, &holder, id, pick).await?;
+    answer(
+        fixture,
+        &holder,
+        &second.request.details.id,
+        json!({"text":"Proceed"}),
+    )
+    .await?;
+    assert_eq!(
+        fixture.read(&task).await.task.state,
+        lorebay_core::TaskState::Waiting
+    );
+    let deadline = held.request.details.hold.context("held answer")?.deadline.0;
+    let delayed = fixture.state_with(Gates {
+        clock: Some(Arc::new(StepClock::at(
+            (deadline + Duration::seconds(20)).into(),
+        ))),
+        ..Default::default()
+    });
+    let resumed =
+        lorebay_core::read_task_by_id(&delayed, &fixture.person, task.task_id.expose(), None)
+            .await?
+            .task;
+    assert_eq!(resumed.state, lorebay_core::TaskState::Working);
+    assert_eq!(resumed.state_changed_at, deadline.timestamp_millis());
+    assert_eq!(
+        resumed.claim.unwrap().lapses_at,
+        deadline.timestamp_millis() + 1_800_000
+    );
+    fixture
+        .state
+        .run_write(async |w| {
+            withdraw_person_request(
+                w,
+                &other,
+                PersonRequestTarget::Id(&unrelated.request.details.id),
+                None,
+            )
+            .await
+        })
+        .await?;
+    Ok(())
 }

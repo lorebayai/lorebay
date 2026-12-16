@@ -79,6 +79,18 @@ that depends on a crate under `libs/rust/` can observe.
   Direct proposal decisions use `knowledge approve <proposal> --space <space>`
   and `knowledge decline <proposal> --space <space> [--text <text>]`, both with
   `--hash <hash>`. Proposal human output labels the reason `Decline reason`.
+- Task claims renew on holder writes and suspend while waiting for a person.
+  Lapsed work keeps its holder for 24 hours, then fails or returns to its
+  planner with its draft intact. Quiet flags use the agent's median checkpoint
+  gap, and quiet Working tasks appear in Failed or quiet.
+- **Breaking:** People cancel only abandoned tasks, with a confirmation preview;
+  live work returns `task.not_abandoned`. The CLI accepts `task cancel --yes`
+  and shows claim deadlines and flag words. Named-agent calls keep waiting
+  work live without renewing another task's claim.
+- **Breaking (Library/schema):** Task reads add `claim` and `flags`.
+  Core adds task timers, cancellation and time-job operations, and named-agent
+  activity storage. Hosts record final named calls through `record_agent_call`.
+  Recreate development databases; earlier-release startup refusals remain.
 - **Breaking (Library):** Agent departure effects include scoped canceled-task,
   returned-task and withdrawn-request keys. Sponsor effects can be previewed
   and applied inside a Host transaction, with explicit membership handling.

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -192,9 +192,10 @@ pub async fn record_request_pickup(
     }
     let now = database_now(write.transaction()).await?;
     settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
+    super::task_leases::reconcile_request(write, &row).await?;
     if row.status == "resolved" && row.picked_up_at.is_none() {
         row.picked_up_at = Some(now.fixed_offset());
-        save_request(write.transaction(), &row).await?;
+        save_request(write, &row).await?;
         write.record(
             WriteOperation::RecordRequestPickup,
             &caller.tenant_id,
@@ -261,63 +262,9 @@ pub(super) fn is_task_holding_caller(caller: &Caller, task: &space_task::Model) 
     caller.agent_id().is_some() && caller.agent_id() == task.holder
 }
 
-pub(super) async fn hold_task_on_request(
-    tx: &DatabaseTransaction,
-    caller: &Caller,
-    mut task: space_task::Model,
-    now: DateTime<Utc>,
-) -> Result<(), DbErr> {
-    if task.state == "working" {
-        task.state = "waiting".into();
-        task.state_reason = None;
-        task.state_changed_by = stored_id(caller.person_id());
-        task.state_changed_agent_id = caller.agent_id();
-        task.state_changed_at = now.fixed_offset();
-    }
-    task.last_activity_at = task.last_activity_at.max(now.fixed_offset());
-    TaskRepository::builder()
-        .connection(tx)
-        .build()
-        .update(task.into_active_model().reset_all())
-        .await?;
-    Ok(())
-}
-
-// The caller holds the task row lock before reading its holding requests.
-pub(super) async fn sync_task_waiting_state(
-    tx: &DatabaseTransaction,
-    task_id: Uuid,
-    actor: Uuid,
-    agent: Option<Uuid>,
-    now: DateTime<Utc>,
-) -> Result<(), DbErr> {
-    let repo = TaskRepository::builder().connection(tx).build();
-    let Some(mut task) = repo.by_id(&task_id.to_string()).await? else {
-        return Ok(());
-    };
-    if task.state != "waiting"
-        || !PersonRequestRepository::builder()
-            .connection(tx)
-            .build()
-            .open_holding_for_tasks(&[task_id])
-            .await?
-            .is_empty()
-    {
-        return Ok(());
-    }
-    task.state = "working".into();
-    task.state_reason = None;
-    task.state_changed_by = Some(actor);
-    task.state_changed_agent_id = agent;
-    task.state_changed_at = now.fixed_offset();
-    task.last_activity_at = task.last_activity_at.max(now.fixed_offset());
-    repo.update(task.into_active_model().reset_all()).await?;
-    Ok(())
-}
-
 pub(super) async fn withdraw_task_requests(
     write: &mut Write<'_>,
-    caller: &Caller,
+    (tenant, actor): (&str, Option<&str>),
     task: &space_task::Model,
 ) -> Result<(), PersonRequestError> {
     let mut rows = PersonRequestRepository::builder()
@@ -325,7 +272,10 @@ pub(super) async fn withdraw_task_requests(
         .build()
         .pending_task(task.id, i64::MAX, true)
         .await?;
-    let now = database_now(write.transaction()).await?;
+    let now = task
+        .ended_at
+        .ok_or_else(|| anyhow::anyhow!("Ending task has no time"))?
+        .with_timezone(&Utc);
     for row in &mut rows {
         settle_or_take_back(write, row, now, HoldAction::TakeBack).await?;
     }
@@ -339,7 +289,7 @@ pub(super) async fn withdraw_task_requests(
         .build()
         .withdraw(
             &ids,
-            stored_id(caller.person_id()),
+            actor.and_then(stored_id),
             now.timestamp_millis(),
             ("task_ended", None),
         )
@@ -350,9 +300,9 @@ pub(super) async fn withdraw_task_requests(
         metadata.insert("cause".into(), serde_json::json!("task_ended"));
         metadata.insert("recipients".into(), serde_json::json!([]));
         write.record_kind_metadata(
-            WriteOperation::ChangeTask,
+            write.task_operation()?,
             REQUEST_WITHDRAWN,
-            &caller.tenant_id,
+            tenant,
             (refs, metadata),
         );
     }
@@ -372,13 +322,14 @@ pub(super) async fn stale_task_requests(
         .await?;
     for mut row in rows {
         settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;
+        super::task_leases::reconcile_request(write, &row).await?;
         if row.status != "pending" {
             continue;
         }
         row.status = "stale".into();
         row.decided_at = Some(now.fixed_offset());
         row.open_task_id = None;
-        save_request(write.transaction(), &row).await?;
+        save_request(write, &row).await?;
         let (refs, mut metadata) = event_parts(&row, "pending");
         metadata.insert("version".into(), serde_json::json!(task.result_version));
         write.record_kind_metadata(
@@ -387,27 +338,18 @@ pub(super) async fn stale_task_requests(
             &caller.tenant_id,
             (refs, metadata),
         );
-    }
-    if task.state == "waiting" {
-        sync_task_waiting_state(
-            write.transaction(),
-            task.id,
-            require_stored_id(caller.person_id())?,
-            caller.agent_id(),
-            now,
-        )
-        .await?;
+        super::task_leases::reconcile_request(write, &row).await?;
     }
     Ok(())
 }
 
-pub(super) fn request_event(
+pub(super) async fn request_event(
     write: &mut Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
     operation: WriteOperation,
     before: Option<&str>,
-) {
+) -> Result<(), PersonRequestError> {
     let (refs, mut metadata) = event_parts(row, before.unwrap_or(""));
     let recipients = if row.status == "pending" {
         row.waits_on
@@ -424,6 +366,8 @@ pub(super) fn request_event(
         ),
     );
     write.record_metadata(operation, &caller.tenant_id, refs, metadata);
+    super::task_leases::reconcile_request(write, row).await?;
+    Ok(())
 }
 
 pub(super) async fn lock_request(
@@ -481,6 +425,7 @@ async fn decide(
         HoldAction::Keep
     };
     let hold = settle_or_take_back(write, &mut row, now, action).await?;
+    super::task_leases::reconcile_request(write, &row).await?;
     let repeated = check_state(write, caller, &row, operation, &input).await?;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
@@ -813,21 +758,9 @@ async fn resolve_immediate(
     row.resolution_option_id = input.option.as_deref().and_then(stored_id);
     row.resolution_text = input.text.clone();
     row.open_task_id = None;
-    save_request(write.transaction(), row).await?;
+    save_request(write, row).await?;
     host_effect(write, row, &decider, (operation, &input)).await?;
-    if row.blocking
-        && let Some(task_id) = row.from_task_id
-    {
-        sync_task_waiting_state(
-            write.transaction(),
-            task_id,
-            require_stored_id(caller.person_id())?,
-            None,
-            now,
-        )
-        .await?;
-    }
-    request_event(write, caller, row, operation, Some("pending"));
+    request_event(write, caller, row, operation, Some("pending")).await?;
     Ok(())
 }
 
@@ -906,20 +839,8 @@ async fn settle_hold(
     row.resolution_decision = Some("answer_request".into());
     row.resolution_option_id = Some(hold.option_id);
     row.open_task_id = None;
-    save_request(write.transaction(), row).await?;
+    save_request(write, row).await?;
     host_effect(write, row, &decider, decision).await?;
-    if row.blocking
-        && let Some(task_id) = row.from_task_id
-    {
-        sync_task_waiting_state(
-            write.transaction(),
-            task_id,
-            hold.holder_person_id,
-            None,
-            hold.deadline_at.with_timezone(&Utc),
-        )
-        .await?;
-    }
     let (refs, mut metadata) = event_parts(row, "pending");
     metadata.insert(
         "recipients".into(),
@@ -942,11 +863,11 @@ async fn settle_hold(
 }
 
 async fn save_request(
-    tx: &DatabaseTransaction,
+    write: &mut Write<'_>,
     row: &space_person_request::Model,
 ) -> Result<(), PersonRequestError> {
     PersonRequestRepository::builder()
-        .connection(tx)
+        .connection(write.transaction())
         .build()
         .update(row.clone().into_active_model().reset_all())
         .await?;
