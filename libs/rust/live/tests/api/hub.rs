@@ -19,7 +19,7 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_live::{
     EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope, PageScope, QUEUE_LIMIT,
-    ScopeCheck, StreamScopes,
+    ScopeCheck, StreamPresence, StreamScopes,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
@@ -1363,4 +1363,40 @@ fn view_scopes(tenant: Uuid, view: Uuid, person: Uuid) -> StreamScopes {
             person_id: person,
         })
         .build()
+}
+
+#[tokio::test(start_paused = true)]
+async fn stream_suppresses_presence_when_disabled() -> Result<()> {
+    let (bus, hub, _stop) = start().await?;
+    let mut heard = bus.subscribe().await?;
+    let tenant = Uuid::now_v7();
+    let view = Uuid::now_v7();
+    let mut scopes = view_scopes(tenant, view, Uuid::now_v7());
+    scopes.presence = StreamPresence::Withheld;
+    let mut page = hub.open(scopes, Arc::new(AllowAll), expiry());
+    for _ in 0..10 {
+        yield_now().await;
+    }
+    assert!(
+        heard.next().now_or_never().is_none(),
+        "withheld streams announce no presence"
+    );
+    bus.send(LiveMessage::Presence(Presence {
+        stream_id: Uuid::now_v7(),
+        live_view: view,
+        person_id: Uuid::now_v7(),
+        state: PresenceState::Here,
+    }))?;
+    bus.send(LiveMessage::Hints(vec![hint(
+        Scope::LiveView {
+            tenant_id: tenant,
+            object_id: view,
+        },
+        "tasks",
+    )]))?;
+    assert_eq!(
+        next_frame(&mut page).await,
+        Frame::Hints(vec![named(PageScope::LiveView, "tasks")])
+    );
+    Ok(())
 }

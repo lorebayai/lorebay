@@ -32,3 +32,5 @@ mod postgres;
 mod routes;
 mod state;
 mod stream;
+
+mod scope_check;

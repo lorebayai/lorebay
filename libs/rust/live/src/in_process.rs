@@ -13,8 +13,10 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Mutex, broadcast};
 use tokio::time::sleep;
 
-use crate::Config;
+use lorebay_types::Secret;
+
 use crate::outbox::{drain_cutoff, has_rows, take_rows, write_hints};
+use crate::{Config, LiveBusBackend};
 
 /// Serves one process: drained hints go to this process's subscribers.
 #[derive(Clone)]
@@ -92,9 +94,27 @@ impl LiveBus for InProcessLiveBus {
     }
 }
 
-// TODO(#596): build the configured bus.
-pub fn default_live_bus(_config: &Config) -> Arc<dyn LiveBus> {
-    Arc::new(InProcessLiveBus::default())
+/// Opens the configured bus for all of a process's live participants.
+pub fn default_live_bus(
+    config: &Config,
+    database: Database,
+    database_url: Option<Secret<String>>,
+) -> Result<Arc<dyn LiveBus>> {
+    match config.bus {
+        LiveBusBackend::InProcess => Ok(Arc::new(InProcessLiveBus::default())),
+        LiveBusBackend::Postgres => postgres_bus(database, database_url),
+    }
+}
+
+#[cfg(feature = "postgres")]
+fn postgres_bus(database: Database, url: Option<Secret<String>>) -> Result<Arc<dyn LiveBus>> {
+    let url = url.ok_or_else(|| anyhow::anyhow!("live.bus = postgres requires database_url"))?;
+    Ok(Arc::new(crate::PostgresLiveBus::new(database, url)))
+}
+
+#[cfg(not(feature = "postgres"))]
+fn postgres_bus(_database: Database, _url: Option<Secret<String>>) -> Result<Arc<dyn LiveBus>> {
+    anyhow::bail!("live.bus = postgres requires the postgres feature")
 }
 
 pub(crate) const CHANNEL_CAPACITY: usize = 1_024;

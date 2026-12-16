@@ -1,7 +1,12 @@
+use std::str::from_utf8;
+
+use tokio::time::timeout;
+
 use anyhow::{Context as _, Result, ensure};
 use lorebay_testkit::two_tenants;
 use lorebay_testkit::{
-    AuthKind, NamespaceMode, OrgHandle, PersonHandle, RunningServer, TestConfig, TokenHandle,
+    AuthKind, DbBackend, NamespaceMode, OrgHandle, PersonHandle, RunningServer, TestConfig,
+    TokenHandle,
 };
 use lorebay_testkit::{
     IsolationLedger as Ledger, call_isolation_tool, cross_org_isolation, isolation_text as text,
@@ -13,8 +18,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::reference_host::{
-    DEVICE, body, caller_token, foreign_person, namespace, start, start_with_provider,
-    start_with_sign_up,
+    DEVICE, body, caller_token, foreign_person, namespace, start, start_split_with_provider,
+    start_with_provider, start_with_sign_up,
 };
 
 const EXPECTED_HOST_ROUTES: &[&str] = &["POST /v1/ref/orgs", "POST /v1/ref/orgs/{org}/people"];
@@ -431,4 +436,52 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     let agent = caller_token(server, owner, org, AuthKind::AgentSignIn).await?;
     call_isolation_tool(server, org, &agent, "list_spaces", json!({})).await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn reference_host_split_processes_deliver_live_hints_and_refuse_in_process_bus() -> Result<()>
+{
+    let config = TestConfig::from_environment(NamespaceMode::OrgAndPersonal);
+    if !matches!(config.backend, DbBackend::Postgres) {
+        return Ok(());
+    }
+    let server = start_split_with_provider(config).await?;
+    let fixture = two_tenants(&server).await?;
+    let org = fixture.org_a.as_ref().context("org namespace")?;
+    let mut response = reqwest::Client::new()
+        .get(format!(
+            "{}/v1/namespaces/{}/changes",
+            server.internal, org.slug
+        ))
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .bearer_auth(&fixture.alice.browser.bearer)
+        .send()
+        .await?
+        .error_for_status()?;
+    let changed = server
+        .client
+        .patch(format!("{}/v1/me/profile", server.internal))
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .bearer_auth(&fixture.alice.browser.bearer)
+        .json(&json!({"name":"Changed through work process"}))
+        .send()
+        .await?;
+    ensure!(
+        changed.status().is_success(),
+        "profile change failed: {}",
+        changed.text().await?
+    );
+    timeout(crate::STARTUP_TIMEOUT, async {
+        let mut received = String::new();
+        loop {
+            let chunk = response.chunk().await?.context("stream closed")?;
+            received.push_str(from_utf8(&chunk)?);
+            if received.contains("members") {
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+    })
+    .await??;
+    drop(response);
+    server.finish().await
 }

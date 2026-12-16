@@ -11,6 +11,13 @@ use super::{Ledger, record, text};
 // Audited against auth::routes, audit::routes, web_api::routes and file_routes.
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/v1/namespaces/{namespace}/changes"),
+    ("GET", "/v1/namespaces/{namespace}/spaces/{space}/changes"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers",
+    ),
+    ("GET", "/v1/namespaces/{namespace}/spaces/{space}/viewers"),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
@@ -604,6 +611,19 @@ async fn namespace_response(
     kind: AuthKind,
     setup_links: SetupLinks,
 ) -> Result<()> {
+    if template.ends_with("/changes") || template.ends_with("/viewers") {
+        let (status, code) = if public
+            || kind == AuthKind::BrowserSession
+            || response.status() == StatusCode::NOT_FOUND
+        {
+            (StatusCode::NOT_FOUND, "not_found.generic")
+        } else if kind == AuthKind::AgentSignIn {
+            (StatusCode::FORBIDDEN, "caller.person_only")
+        } else {
+            (StatusCode::FORBIDDEN, "caller.browser_only")
+        };
+        return problem(response, status, code).await.map(|_| ());
+    }
     if public && *method == Method::POST && template.ends_with("/sign-ins") {
         problem(
             response,

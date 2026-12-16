@@ -69,6 +69,7 @@ async fn two_daemons_run_each_cleanup_once() {
 
 fn configure(config: &mut Value) {
     config["jobs"]["leases"] = json!("postgres");
+    config["live"]["bus"] = json!("postgres");
     config["credential_cleanup_interval_seconds"] = json!(1);
     config["telemetry"]["log_filter"] = json!("debug");
 }

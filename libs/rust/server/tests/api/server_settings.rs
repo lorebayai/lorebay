@@ -32,6 +32,7 @@ async fn first_start_writes_server_setting_defaults() -> Result<()> {
         let mut fixture = Fixture::new().await;
         if fixture.postgres.is_some() {
             fixture.config.jobs.leases = LeaseBackend::Postgres;
+            fixture.config.live.bus = lorebay_live::LiveBusBackend::Postgres;
         } else if roles.len() == 1 {
             fixture.close().await;
             continue;

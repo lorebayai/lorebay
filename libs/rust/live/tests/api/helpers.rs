@@ -15,7 +15,7 @@ use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, migra
 use lorebay_jobs::{InProcessLeases, JobLeases, PostgresLeases, ProcessRole, RunnerSettings};
 #[cfg(feature = "postgres")]
 use lorebay_live::PostgresLiveBus;
-use lorebay_live::{Config, Frame, LiveStream, ScopeCheck, default_live_bus};
+use lorebay_live::{Frame, InProcessLiveBus, LiveStream, ScopeCheck};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
@@ -49,7 +49,7 @@ impl TestDatabase {
                 self.url.clone(),
             ));
         }
-        default_live_bus(&Config::default())
+        Arc::new(InProcessLiveBus::default())
     }
 
     pub fn runner_settings(&self) -> RunnerSettings {

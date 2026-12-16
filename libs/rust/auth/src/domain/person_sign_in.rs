@@ -1,3 +1,5 @@
+use chrono::DateTime;
+
 use lorebay_http::{
     Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
     RequestDigest, RouteCall, claim_write,
@@ -1059,6 +1061,11 @@ pub(crate) async fn verify(
         database.commit_write(write).await?;
     }
     Ok(PersonCaller::builder()
+        .expires_at(
+            i64::try_from(claims.exp)
+                .ok()
+                .and_then(DateTime::from_timestamp_secs),
+        )
         .tenant_id(sign_in.tenant_id.to_string())
         .account_id(sign_in.account_id.to_string())
         .person_id(person.id)

@@ -135,6 +135,7 @@ fn work_only_config(fixture: &Fixture) -> ServerConfig {
         json!({
             "roles": ["serve"], "listen_address": fixture.config.listen_address,
             "jobs": {"leases": "postgres"},
+            "live": {"bus": "postgres"},
             "bases": {
                 "web": "https://web.lorebay.test/web", "api": "https://api.lorebay.test/v2",
                 "mcp": "https://mcp.lorebay.test/agents", "previews": "https://preview.lorebay.test",
@@ -193,6 +194,7 @@ async fn serve_only_process_opens_no_render_listener() {
     configure(&mut fixture.config);
     fixture.config.roles = serde_json::from_value(json!(["serve"])).unwrap();
     fixture.config.jobs.leases = LeaseBackend::Postgres;
+    fixture.config.live.bus = lorebay_live::LiveBusBackend::Postgres;
     let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
     fixture.config.render_listen_address = Some(occupied.local_addr().unwrap());
     let config = fixture.config.clone();
@@ -262,6 +264,7 @@ async fn missing_listener_address_refuses_startup_naming_it() {
         });
         if fixture.postgres.is_some() {
             settings["jobs"]["leases"] = json!("postgres");
+            settings["live"]["bus"] = json!("postgres");
         } else if roles.as_array().unwrap().len() == 1 {
             continue;
         }
@@ -288,6 +291,7 @@ async fn missing_listener_address_refuses_startup_naming_it() {
             "roles": ["serve"], "listen_address": fixture.config.listen_address,
             "internal_listen_address": fixture.config.internal_listen_address,
             "jobs": {"leases": "postgres"},
+            "live": {"bus": "postgres"},
         }),
     ))
     .unwrap();
@@ -658,4 +662,27 @@ async fn assert_role_jobs(ran: &AtomicUsize, expected: usize) {
     .expect("configured role jobs must run");
     sleep(Duration::from_millis(100)).await;
     assert_eq!(ran.load(Ordering::Acquire), expected);
+}
+
+#[tokio::test]
+async fn single_role_process_refuses_in_process_live_bus() {
+    let fixture = Fixture::new().await;
+    for roles in [json!(["serve"]), json!(["work"])] {
+        let mut sources = configuration_sources(
+            &fixture,
+            json!({
+                "roles": roles, "jobs": {"leases":"postgres"}, "live":{"bus":"in_process"}
+            }),
+        );
+        sources.environment.insert(
+            "LOREBAY__DATABASE_URL".into(),
+            "postgres://localhost/lorebay".into(),
+        );
+        let error = ServerConfig::load(&sources).unwrap_err();
+        assert!(
+            matches!(error, SectionsError::Invalid { ref key, .. } if key == "live.bus"),
+            "{error:?}"
+        );
+    }
+    fixture.close().await;
 }

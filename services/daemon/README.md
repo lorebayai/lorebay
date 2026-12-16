@@ -52,7 +52,7 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | Key | Default | Values |
 | --- | --- | --- |
 | `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket) |
-| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs; one role alone needs Postgres and `jobs.leases` at `postgres` ([process layouts](../../libs/rust/server/README.md#configuration)) |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs; one role alone needs Postgres and both `jobs.leases` and `live.bus` at `postgres` ([process layouts](../../libs/rust/server/README.md#configuration)) |
 | `internal_listen_address` | None | Required Internal IP and port; 0 selects a free port |
 | `render_listen_address` | None | Required when roles include `work`; 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
@@ -80,10 +80,11 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `storage.key_file` | `<data_directory>/keys` | Private master-key JSON file |
 | `storage.root`, `storage.s3.*` | `lorebay`, unset | [Storage configuration](../../libs/rust/storage/README.md#configuration) |
 | `http.trusted_proxies` | `[]` | Trusted proxy addresses and CIDRs |
+| `live.bus` | `in_process` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database. A single-role Postgres process with `in_process` refuses startup, naming `live.bus` |
 | `jobs.leases` | `in_process` | `in_process` or `postgres`; use `postgres` across several processes |
 | `telemetry.log_filter`, `telemetry.log_format` | `info`, `json` | Tracing filter and `json` or `text` stdout logs |
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
-| `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
+| `notifier`, `notifications`, `previews` | Empty | Owning crate's configuration |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days (`sign_in_retention` defaults with diagnostics) |
 
@@ -98,3 +99,9 @@ path. New SQLite files use `0600`; existing modes don't change. `keys` unwraps
 the database token-signing key (loss refuses start until that key's row is
 deleted). Keys are `0600`; readers can forge. Stop and back up the data
 directory.
+
+Browser live reads use the Internal listener alone: namespace and space
+`changes` routes serve SSE behind `live`, while a task's `viewers` and a
+space's `viewers?ids=...` read in-memory presence behind `presence`. Both
+surfaces are released by default. Streams use the verified token expiry,
+recheck lost scopes and end before the database closes on shutdown.

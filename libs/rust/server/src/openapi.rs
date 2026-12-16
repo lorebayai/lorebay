@@ -49,6 +49,7 @@ pub(crate) fn documents(
     document.merge(lorebay_auth::openapi());
     document.merge(lorebay_audit::openapi());
     document.merge(lorebay_notifications::openapi());
+    document.merge(lorebay_live::openapi());
     document.merge(ServerDocument::openapi());
     if let Some(host) = host {
         document.merge(host.clone());
@@ -95,6 +96,10 @@ struct ServerDocument;
 
 fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
+        "/v1/namespaces/{namespace}/changes"
+        | "/v1/namespaces/{namespace}/spaces/{space}/changes" => &["web_api", "live"],
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers"
+        | "/v1/namespaces/{namespace}/spaces/{space}/viewers" => &["web_api", "presence"],
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
         "/v1/me/profile" => &["web_api", "profile"],

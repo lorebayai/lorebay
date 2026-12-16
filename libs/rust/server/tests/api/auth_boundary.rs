@@ -239,6 +239,7 @@ pub(super) async fn with_mounted_users(
     if role == ProcessRole::Serve {
         config.roles = vec![ProcessRole::Serve];
         config.jobs.leases = LeaseBackend::Postgres;
+        config.live.bus = lorebay_live::LiveBusBackend::Postgres;
     }
     let map = RecordingAccountMap::builder().build();
     let (send_auth, receive_auth) = oneshot::channel();

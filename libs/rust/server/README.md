@@ -48,7 +48,7 @@ moon run root:entities-check-server
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs. A server on SQLite runs one process with both roles; one role alone refuses the start, naming `roles`: add the other role, or use Postgres with `jobs.leases` at `postgres` |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health and runs jobs. A server on SQLite runs one process with both roles; one role alone refuses the start, naming `roles`: add the other role, or use Postgres with `jobs.leases` and `live.bus` at `postgres` |
 | `internal_listen_address` | None | Required by `run` for Internal; port 0 selects a free port |
 | `render_listen_address` | None | Required by `run` when roles include `work`; port 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | The address the public listener binds |
@@ -66,15 +66,16 @@ moon run root:entities-check-server
 | `release.<surface>` | On, except the surfaces listed below | Overrides for Core and host surfaces; unknown names are ignored and logged |
 | `audit` | `false` | On keeps an audit log for every org; a Personal namespace keeps none |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
+| `live.bus` | `in_process` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database. A single-role Postgres process with `in_process` refuses startup, naming `live.bus` |
 | `jobs.leases` | `in_process` | `in_process` serves one process with both roles. `postgres` needs a Postgres `database_url`. Several processes on one Postgres database, split by role or each with both, need `postgres` in every process. One role alone on Postgres with `in_process` refuses the start, naming `jobs.leases`. Several with both roles start without it, since a process can't see the others, but each then runs every leased job itself |
 | `http`, `telemetry` | Each crate's defaults | HTTP proxies and telemetry |
-| `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
+| `notifier`, `notifications`, `previews` | Empty | Owning crate's configuration |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
 Default-off surfaces: `account_deletion`, `appearance`,
-`single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`,
-`presence` and `personal_spaces`. Preview surfaces are absent from discovery;
+`single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox` and
+`personal_spaces`. Preview surfaces are absent from discovery;
 `release.previews` and `release.rich_previews` are ignored with unknown-surface
 warnings. Public preview paths answer 501 without `exit_code`.
 
@@ -98,3 +99,9 @@ method/media/body checks. Signed callbacks stay on their declared listener, read
 limits, then check the signature before either gate, returning its 401 as is. `internal_only`
 requires `apply_problems` and `Listener::Internal`, and cannot be surfaced. Health stays ungated.
 Internal sign-in, CLI sign-in and consent routes omit `exit_code`, 501 included.
+
+Browser live reads use the Internal listener alone: namespace and space
+`changes` routes serve SSE behind `live`, while a task's `viewers` and a
+space's `viewers?ids=...` read in-memory presence behind `presence`. Both
+surfaces are released by default. Streams use the verified token expiry,
+recheck lost scopes and end before the database closes on shutdown.

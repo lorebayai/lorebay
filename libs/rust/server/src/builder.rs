@@ -30,7 +30,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, LeaseBackend, PostgresLeases, ProcessRole,
     RunnerSettings, RunningJobs,
 };
-use lorebay_live::default_live_bus;
+use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_notifications::{NotificationType, TypeRegistry, core_types, default_notifier};
 use lorebay_problem::ErrorCode;
@@ -45,6 +45,7 @@ use sea_orm::{DatabaseConnection, DbBackend};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
+use tokio_util::sync::CancellationToken;
 use tracing::instrument::WithSubscriber;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, fmt, registry};
@@ -108,7 +109,6 @@ impl Server {
         parts.insert(default_bot_check(&config.identity));
         parts.insert(default_entitlements(AuditLog::from(config.audit)));
         parts.insert(default_key_provider(&config.storage));
-        parts.insert(default_live_bus(&config.live));
         parts.insert(default_notifier(&config.notifier));
         parts.insert(default_org_directory(&config.org));
         parts.insert(default_preview_renderer(&config.previews));
@@ -178,7 +178,7 @@ impl ServerBuilder {
     /// Bootstraps or renames the org and synchronizes users-file people,
     /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
-        let (routers, ready, _) = self.assemble().await?;
+        let (routers, ready, _, _) = self.assemble().await?;
         ready.store(true, Ordering::Release);
         Ok(routers.public)
     }
@@ -401,7 +401,7 @@ impl ServerBuilder {
         listeners: Listeners,
         shutdown: impl Future<Output = ()> + Send,
     ) -> Result<()> {
-        let (routers, ready, database) = self.assemble().await?;
+        let (routers, ready, database, hub_stop) = self.assemble().await?;
         let result = async {
             let settings = RunnerSettings::builder()
                 .database(self.parts.get::<Database>().context("missing Database")?)
@@ -410,7 +410,7 @@ impl ServerBuilder {
                 .parts(Arc::new(self.parts))
                 .build();
             let jobs = JobRunner::start(settings, self.jobs).await?;
-            serve_until_shutdown(listeners, routers, ready, jobs, shutdown).await
+            serve_until_shutdown(listeners, routers, ready, jobs, (shutdown, hub_stop)).await
         }
         .await;
         let closed = database.close().await.context("could not close database");
@@ -421,7 +421,14 @@ impl ServerBuilder {
         }
     }
 
-    async fn assemble(&mut self) -> Result<(Routers, Arc<AtomicBool>, DatabaseConnection)> {
+    async fn assemble(
+        &mut self,
+    ) -> Result<(
+        Routers,
+        Arc<AtomicBool>,
+        DatabaseConnection,
+        CancellationToken,
+    )> {
         self.config.validate()?;
         check_routes(&self.routes)?;
         openapi::check_openapi(&self.routes, self.openapi.as_ref())?;
@@ -433,7 +440,6 @@ impl ServerBuilder {
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
             .map_err(ServerError::NotificationType)?;
         self.parts.insert(Arc::new(types));
-        self.register_erasure()?;
         self.parts.insert(take(&mut self.mcp_tools));
         let (released, surfaces) = released(&self.config, self.surfaces);
         self.parts.insert(Arc::new(openapi::documents(
@@ -459,7 +465,7 @@ impl ServerBuilder {
         self.load_users_file_accounts().await?;
         let answer = discovery::build(&self.parts, &self.routes, &surfaces, &self.edition)?;
         self.parts.insert(answer);
-        let (state, database) = self.open_parts(options, root).await?;
+        let (state, database, hub_stop) = self.open_parts(options, root).await?;
         let ready = Arc::new(AtomicBool::new(false));
         let routers = Routers::new(
             state,
@@ -468,11 +474,11 @@ impl ServerBuilder {
             &self.config.http,
             &self.config.roles,
         );
-        Ok((routers, ready, database))
+        Ok((routers, ready, database, hub_stop))
     }
 
     /// Registers every change consumer and the wake they share; returns the log consumers' jobs and the wake's.
-    fn register_consumers(&mut self) -> Result<Vec<Arc<dyn Job>>> {
+    fn register_consumers(&mut self, bus: &Arc<dyn LiveBus>) -> Result<Vec<Arc<dyn Job>>> {
         let entitlements = self
             .parts
             .get::<Arc<dyn Entitlements>>()
@@ -482,11 +488,11 @@ impl ServerBuilder {
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
         let consumers = [
-            oss_consumers(&self.config, &entitlements, &clock),
+            oss_consumers(&self.config, bus, &entitlements, &clock),
             take(&mut self.consumers),
         ]
         .concat();
-        let wake = EventWake::default();
+        let wake = EventWake::default().with_bus(bus.clone());
         let mut jobs = log_jobs(&consumers, &wake)?;
         // Every process sends the bus wakes for its own writes, so the wake takes a role this process runs.
         let role = if self.config.roles.contains(&ProcessRole::Work) {
@@ -495,6 +501,7 @@ impl ServerBuilder {
             ProcessRole::Serve
         };
         jobs.push(Arc::new(EventWakeJob::new(wake.clone(), role)));
+        jobs.push(Arc::new(LiveOutboxJob::new(bus.clone())));
         self.parts.insert(consumers);
         self.parts.insert(wake);
         Ok(jobs)
@@ -541,28 +548,52 @@ impl ServerBuilder {
         Ok(())
     }
 
-    async fn open_parts(
+    async fn open_live(
         &mut self,
-        options: DatabaseOptions,
-        root: Root,
-    ) -> Result<(AppState, DatabaseConnection)> {
-        let blobs = default_blob_store(&self.config.storage)
-            .await
-            .context("could not open the blob store selected by storage.blob_store")?;
+        database: &Database,
+        blobs: &Arc<dyn BlobStore>,
+        root: &Root,
+        hub_stop: &CancellationToken,
+    ) -> Result<ErasureRegistry> {
+        let bus = default_live_bus(
+            &self.config.live,
+            database.clone(),
+            self.config.database_url.clone(),
+        )?;
+        self.parts.insert(bus.clone());
+        self.register_erasure()?;
         let erasure = self
             .parts
             .get::<ErasureRegistry>()
             .context("missing ErasureRegistry")?;
-        self.build_jobs(&blobs, &erasure, root.clone())?;
+        self.build_jobs(blobs, &erasure, root.clone())?;
+        let consumer_jobs = self.register_consumers(&bus)?;
+        self.jobs.extend(consumer_jobs);
+        check_server_jobs(&self.jobs)?;
+        let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
+        self.parts
+            .insert(Hub::start(bus, wake, hub_stop.clone()).await?);
+        Ok(erasure)
+    }
+
+    async fn open_parts(
+        &mut self,
+        options: DatabaseOptions,
+        root: Root,
+    ) -> Result<(AppState, DatabaseConnection, CancellationToken)> {
+        let blobs = default_blob_store(&self.config.storage)
+            .await
+            .context("could not open the blob store selected by storage.blob_store")?;
         self.parts.insert(blobs.clone());
         let database = Database::connect(&options).await?;
-        self.parts.insert(database.clone());
-        self.parts.insert(database.connection().clone());
-        self.insert_file_streams(&database, blobs.clone(), root)?;
-        let result = self.initialize_state(&database, &blobs, &erasure).await;
+        let hub_stop = CancellationToken::new();
+        let result = self
+            .open_database_parts(&database, &blobs, root, &hub_stop)
+            .await;
         match result {
-            Ok(state) => Ok((state, database.connection().clone())),
+            Ok(state) => Ok((state, database.connection().clone(), hub_stop)),
             Err(error) => {
+                hub_stop.cancel();
                 database
                     .connection()
                     .clone()
@@ -574,6 +605,20 @@ impl ServerBuilder {
                 Err(error)
             }
         }
+    }
+
+    async fn open_database_parts(
+        &mut self,
+        database: &Database,
+        blobs: &Arc<dyn BlobStore>,
+        root: Root,
+        hub_stop: &CancellationToken,
+    ) -> Result<AppState> {
+        let erasure = self.open_live(database, blobs, &root, hub_stop).await?;
+        self.parts.insert(database.clone());
+        self.parts.insert(database.connection().clone());
+        self.insert_file_streams(database, blobs.clone(), root)?;
+        self.initialize_state(database, blobs, &erasure).await
     }
 
     async fn initialize_state(
@@ -652,17 +697,11 @@ impl ServerBuilder {
     }
 
     fn build_initial_jobs(&mut self) -> Result<()> {
-        let consumer_jobs = self.register_consumers()?;
         let clock = self
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
-        self.jobs = [
-            oss_jobs(&self.config, clock),
-            take(&mut self.jobs),
-            consumer_jobs,
-        ]
-        .concat();
+        self.jobs = [oss_jobs(&self.config, clock), take(&mut self.jobs)].concat();
         check_server_jobs(&self.jobs)
     }
 
@@ -826,8 +865,9 @@ async fn serve_until_shutdown(
     routers: Routers,
     ready: Arc<AtomicBool>,
     jobs: RunningJobs,
-    shutdown: impl Future<Output = ()> + Send,
+    shutdown: (impl Future<Output = ()> + Send, CancellationToken),
 ) -> Result<()> {
+    let (shutdown, hub_stop) = shutdown;
     let (stop, stopped) = watch::channel(false);
     listeners.log_addresses()?;
     let server = listeners.serve(routers, stopped);
@@ -839,6 +879,7 @@ async fn serve_until_shutdown(
         () = shutdown => {},
         result = &mut server => {
             ready.store(false, Ordering::Release);
+            hub_stop.cancel();
             let _ = timeout(SHUTDOWN_TIMEOUT, jobs.stop()).await;
             return result;
         },
@@ -852,6 +893,7 @@ async fn serve_until_shutdown(
                 () = sleep(READINESS_PROPAGATION) => {},
             }
             let _ = stop.send(true);
+            hub_stop.cancel();
             server.await
         };
         let (result, ()) = tokio::join!(drain_server, jobs.stop());

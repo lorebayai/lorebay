@@ -126,6 +126,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "sign-ins",
     "spaces",
     "tasks",
+    "changes",
 ];
 
 fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -> Router {
@@ -280,7 +281,6 @@ fn branches(
                 Surface("api_reference"),
                 None,
             ))
-            .merge(lorebay_live::routes())
             .merge(lorebay_notifications::routes()),
     );
     let mut web = Router::new();
@@ -340,6 +340,19 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ));
     if listener == Listener::Internal {
+        routes = routes
+            .merge(gate(
+                lorebay_live::routes(),
+                state,
+                Surface("live"),
+                Some(WEB_API_SURFACE),
+            ))
+            .merge(gate(
+                lorebay_live::viewer_routes(),
+                state,
+                Surface("presence"),
+                Some(WEB_API_SURFACE),
+            ));
         routes = routes.merge(gate(
             lorebay_notifications::inbox_routes(),
             state,

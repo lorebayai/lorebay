@@ -3148,9 +3148,12 @@ dependencies = [
  "axum",
  "chrono",
  "futures-util",
+ "lorebay-auth",
  "lorebay-core",
  "lorebay-database",
+ "lorebay-http",
  "lorebay-jobs",
+ "lorebay-problem",
  "lorebay-testkit",
  "lorebay-types",
  "sea-orm",
@@ -3163,6 +3166,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "typed-builder",
+ "utoipa",
  "uuid",
 ]
 
@@ -3327,6 +3331,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "tracing-subscriber",

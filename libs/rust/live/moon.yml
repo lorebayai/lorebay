@@ -2,6 +2,8 @@ language: "rust"
 layer: "library"
 
 dependsOn:
+  - "lorebay-auth"
+  - "lorebay-problem"
   - "lorebay-config"
   - "lorebay-core"
   - "lorebay-database"

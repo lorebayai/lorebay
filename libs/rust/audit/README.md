@@ -29,7 +29,7 @@ uses the crate directly enables its database backend (`sqlite` or
 Storage, Jobs, and Audit migrations before registering the consumer.
 
 `event_kinds()` returns `audit_log.exported` (v1) for the Host's consumer kinds
-map. `consumers(entitlements, kinds)` records the Host-supplied complete
+map. `consumers(entitlements, bus, kinds)` records the Host-supplied complete
 event-kind map, gated by `Entitlements::audit_enabled`; `lorebay-server`
 registers it and mounts `routes()` under `audit_log`. CSV export writes
 `audit_log.exported` with its actor and tenant moment facts before starting the

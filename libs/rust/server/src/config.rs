@@ -235,7 +235,15 @@ impl ServerConfig {
                 "jobs.leases",
                 "separate serve and work processes need postgres; in_process needs one process with both roles",
             )),
-            (Backend::Postgres, LeaseBackend::Postgres) => Ok(()),
+            (Backend::Postgres, LeaseBackend::Postgres) => {
+                if self.live.bus == lorebay_live::LiveBusBackend::InProcess {
+                    return Err(invalid(
+                        "live.bus",
+                        "A single-role process requires live.bus = postgres.",
+                    ));
+                }
+                Ok(())
+            }
         }
     }
 

@@ -45,7 +45,8 @@ async fn live_hint_consumer_publishes_kinds_to_related_scopes() -> Result<()> {
         ("request.created", "requests"),
         ("knowledge.created", "knowledge"),
         ("tenant.created", "tenant"),
-        ("person.created", "person"),
+        ("person.created", "members"),
+        ("agent_sign_in.created", "agents"),
         ("host.created", "host"),
     ];
     let tenant = Uuid::now_v7();

@@ -19,7 +19,8 @@ moon run root:entities-check-live
 The Postgres scenarios and entity generation use Docker. For direct use on
 SQLite, enable `sqlite` on `lorebay-core` and `lorebay-database`.
 Use `InProcessLiveBus` for a single process, or call `default_live_bus` to
-obtain it as `Arc<dyn LiveBus>`. For delivery across Postgres processes,
+select `live.bus` with the database and optional connection URL, returning
+`Result<Arc<dyn LiveBus>>`. For delivery across Postgres processes,
 enable `lorebay-live`'s `postgres` feature and construct `PostgresLiveBus`
 with the database handle and connection URL.
 Its `LISTEN` connection runs outside the application pool and needs a direct
@@ -52,3 +53,15 @@ bus and the event kinds and schema versions it reads. Register its position
 before accepting writes and run it with `LogConsumerJob`.
 When the oldest pending event is past one second, the consumer
 skips to the log head and resyncs all authorized stream scopes.
+
+`Server::builder` constructs one configured bus and shares it with event
+wakes, audit, the live-hint consumer, `LiveOutboxJob` and `Hub`. The outbox
+job recovers committed hints left unsent by a stopped writer.
+
+`routes` serves Internal-only namespace and space `changes` SSE routes for
+web sessions. `viewer_routes` serves task `viewers` and space `viewers?ids=...`
+reads. The latter accepts 1 to 20 task IDs, preserves their order and omits
+unreadable IDs. `state` requires `Hub` and `Released` in `Parts`. Hosts mount
+streams behind `live` and viewer reads behind `presence`, with `web_api`
+required for both. `StreamPresence::Withheld` keeps ordinary live-view hints
+while suppressing presence announcements and delivery.

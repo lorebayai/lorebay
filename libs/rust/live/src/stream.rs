@@ -33,10 +33,20 @@ pub trait ScopeCheck: Send + Sync {
     fn check<'a>(&'a self, scopes: &'a [Scope]) -> BoxFuture<'a, Result<Vec<bool>>>;
 }
 
+/// Whether a page participates in live-view presence.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StreamPresence {
+    #[default]
+    Announced,
+    Withheld,
+}
+
 /// The scopes a stream carries, fixed when it opens.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct StreamScopes {
+    #[builder(default = StreamPresence::Announced)]
+    pub presence: StreamPresence,
     pub account_id: Uuid,
     #[builder(default = None)]
     pub tenant_id: Option<Uuid>,
