@@ -1655,3 +1655,175 @@ async fn remove_space_member_previews_distinct_request_recipients() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one departure scenario verifies setup, preview, confirmation and admission"
+)]
+async fn remove_space_member_admits_join_when_successor_already_approved() {
+    let (server, owner, space) = setup_with_space().await;
+    let space_id = space["id"].as_str().unwrap();
+    for (name, role) in [("bob", "admin"), ("dave", "contributor")] {
+        add(&server, &owner, name, role).await;
+    }
+    let dave = login(&server, "dave").await;
+    let alice_web = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &namespace_space_path("team"),
+            json!({"agent_ok":true}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    pending_member_join(&server, &dave, "Warmup applicant").await;
+    let mut current = list(&server, &owner, &requests::requests_path()).await;
+    if current[0]["waits_on"]["name"] == "alice" {
+        let warmup_agent = current[0]["agent_join"]["agent_id"].as_str().unwrap();
+        let warmup_ok = server
+            .internal(
+                Method::POST,
+                &format!("{}/{warmup_agent}/ok", agents_path()),
+                "127.0.0.1",
+            )
+            .bearer_auth(alice_web["access_token"].as_str().unwrap())
+            .json(&json!({"space":space_id}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(warmup_ok.status(), StatusCode::OK);
+        pending_member_join(&server, &dave, "Hosted applicant").await;
+        current = list(&server, &owner, &requests::requests_path()).await;
+    }
+    let pending = current
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "agent_join" && row["status"] == "pending")
+        .unwrap()
+        .clone();
+    assert_eq!(pending["waits_on"]["name"], "bob");
+    let request_id = pending["id"].as_str().unwrap();
+    let request_key = pending["key"].as_str().unwrap();
+    let agent_id = pending["agent_join"]["agent_id"].as_str().unwrap();
+    let people = list(&server, &owner, &namespace_path("/people")).await;
+    let person_id = |username: &str| {
+        people
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|person| person["username"] == username)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let alice_id = person_id("alice");
+    let bob_id = person_id("bob");
+    // lorebayd uses AllowAll policy; seed the Host approval row a Host CallerPolicy would open.
+    let database = server.directory.open_database().await;
+    let now = chrono::Utc::now().fixed_offset();
+    let select = Query::select()
+        .expr(Expr::value(uuid::Uuid::now_v7()))
+        .column(Alias::new("request_id"))
+        .column(Alias::new("member_id"))
+        .expr(Expr::value(uuid::Uuid::parse_str(&alice_id).unwrap()))
+        .expr(Expr::value("pending"))
+        .expr(Expr::value("host"))
+        .expr(Expr::value(now))
+        .expr(Expr::value(now))
+        .from(Alias::new("space_agent_approval"))
+        .and_where(
+            Expr::col(Alias::new("request_id")).eq(uuid::Uuid::parse_str(request_id).unwrap()),
+        )
+        .to_owned();
+    let inserted = database
+        .execute(
+            &Query::insert()
+                .into_table(Alias::new("space_agent_approval"))
+                .columns(
+                    [
+                        "id",
+                        "request_id",
+                        "member_id",
+                        "person_id",
+                        "state",
+                        "origin",
+                        "created_at",
+                        "updated_at",
+                    ]
+                    .map(Alias::new),
+                )
+                .select_from(select)
+                .unwrap()
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(inserted.rows_affected(), 1);
+    database.close().await.unwrap();
+    let host_ok = server
+        .internal(
+            Method::POST,
+            &format!("{}/{agent_id}/ok", agents_path()),
+            "127.0.0.1",
+        )
+        .bearer_auth(alice_web["access_token"].as_str().unwrap())
+        .json(&json!({"space":space_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(host_ok.status(), StatusCode::OK);
+    let host_ok: Value = host_ok.json().await.unwrap();
+    assert_eq!(host_ok["state"], "pending");
+    assert_eq!(host_ok["waiting_on"], json!([bob_id]));
+    let path = format!("{}/bob", members_path());
+    let preview = assert_problem(
+        request(
+            &server,
+            &owner,
+            Method::DELETE,
+            &path,
+            json!({"confirm":false}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(preview["preview"].as_array().unwrap().len(), 2);
+    assert_eq!(preview["preview"][0], "bob loses access to Team now.");
+    assert_eq!(preview["preview"][1], "bob's work stays marked as theirs.");
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::DELETE,
+            &path,
+            json!({"confirm":true})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let after = requests::read(&server, &owner, request_key).await;
+    assert_eq!(after["status"], "resolved");
+    assert_eq!(after["waits_on"], Value::Null);
+    assert_eq!(after["assignments"], json!([]));
+    assert_eq!(after["agent_join"]["state"], "active");
+    let agents = list_page(&server, &owner, &members_path(), &[("kind", "agent")]).await;
+    assert!(
+        agents["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["agents"].as_array().into_iter().flatten())
+            .any(|agent| agent["agent"]["id"] == agent_id)
+    );
+    server.stop().await;
+}

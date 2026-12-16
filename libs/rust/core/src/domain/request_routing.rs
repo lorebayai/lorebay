@@ -213,7 +213,8 @@ fn planned_pass(
             .cloned()
             .collect::<Vec<_>>();
         return super::agent_approval_departure::plan_join_lead_pass(&rows, person, roster)
-            .map(|(_, successor)| successor);
+            .filter(|plan| !plan.admits)
+            .map(|plan| plan.recipient);
     }
     if row.status != "pending" || row.waits_on != Some(person) || eligible(row, roster) {
         return None;

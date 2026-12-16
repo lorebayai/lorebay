@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -9,6 +10,17 @@ use crate::entity::{member, space_agent_approval, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{AgentApprovalRepository, MemberRepository, PersonRequestRepository};
 use crate::{Write, WriteOperation};
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct JoinLeadPass {
+    pub(super) lead_id: Uuid,
+    pub(super) duplicate_successor: bool,
+    pub(super) successor: Option<Uuid>,
+    pub(super) recipient: Option<Uuid>,
+    pub(super) waiter: Option<Uuid>,
+    pub(super) admits: bool,
+}
 
 pub(crate) async fn withdraw_host_joins(
     write: &mut Write<'_>,
@@ -77,37 +89,27 @@ pub(super) async fn pass_join_lead(
         .connection(transaction)
         .build();
     let rows = repo.in_request(parent.id).await?;
-    let Some((lead_id, successor)) = plan_join_lead_pass(&rows, person, roster) else {
+    let Some(plan) = plan_join_lead_pass(&rows, person, roster) else {
         return Ok(None);
     };
     let lead = rows
         .iter()
-        .find(|row| row.id == lead_id)
+        .find(|row| row.id == plan.lead_id)
         .ok_or_else(|| anyhow::anyhow!("Lead approval is missing"))?;
-    if let Some(successor) = successor {
-        if rows
-            .iter()
-            .any(|row| row.id != lead.id && row.person_id == successor)
-        {
-            repo.delete(lead.id).await?;
-        } else {
-            let mut row = lead.clone().into_active_model();
-            row.person_id = Set(successor);
-            row.updated_at = Set(stored_time(super::time::now_millis()?)?);
-            repo.update(row).await?;
-        }
+    if plan.duplicate_successor {
+        repo.delete(lead.id).await?;
+    } else if let Some(successor) = plan.successor {
+        let mut row = lead.clone().into_active_model();
+        row.person_id = Set(successor);
+        row.updated_at = Set(stored_time(super::time::now_millis()?)?);
+        repo.update(row).await?;
     }
-    let current = repo.in_request(parent.id).await?;
-    let waiter = current
-        .iter()
-        .find(|row| {
-            row.state == "pending" && Some(row.person_id) != (successor.is_none().then_some(person))
-        })
-        .map(|row| row.person_id);
-    if current.iter().all(|row| row.state == "approved") {
+    if plan.admits {
+        let current = repo.in_request(parent.id).await?;
         finish_join(transaction, parent, &current).await?;
+        return Ok(None);
     }
-    Ok(Some((successor, waiter)))
+    Ok(Some((plan.recipient, plan.waiter)))
 }
 
 async fn finish_join(
@@ -179,7 +181,7 @@ pub(super) fn plan_join_lead_pass(
     rows: &[space_agent_approval::Model],
     person: Uuid,
     roster: &[member::Model],
-) -> Option<(Uuid, Option<Uuid>)> {
+) -> Option<JoinLeadPass> {
     let lead = rows
         .iter()
         .find(|row| row.person_id == person && row.origin == "lead" && row.state == "pending")?;
@@ -192,5 +194,42 @@ pub(super) fn plan_join_lead_pass(
         .iter()
         .find(|member| member.account_id != person && member.role == "owner")
         .map(|member| member.account_id);
-    Some((lead.id, successor))
+    let existing = successor.and_then(|owner| {
+        rows.iter()
+            .find(|row| row.id != lead.id && row.person_id == owner)
+    });
+    let duplicate_successor = existing.is_some();
+    let admits = duplicate_successor
+        && rows
+            .iter()
+            .all(|row| row.id == lead.id || row.state == "approved");
+    let waiter = rows
+        .iter()
+        .filter_map(|row| {
+            if row.id == lead.id {
+                (!duplicate_successor).then_some(successor).flatten()
+            } else {
+                (row.state == "pending"
+                    && Some(row.person_id) != (successor.is_none().then_some(person)))
+                .then_some(row.person_id)
+            }
+        })
+        .next();
+    let recipient = if admits {
+        None
+    } else if existing.is_some_and(|row| row.state != "pending") {
+        waiter
+    } else {
+        successor
+    };
+    Some(
+        JoinLeadPass::builder()
+            .lead_id(lead.id)
+            .duplicate_successor(duplicate_successor)
+            .successor(successor)
+            .recipient(recipient)
+            .waiter(waiter)
+            .admits(admits)
+            .build(),
+    )
 }
