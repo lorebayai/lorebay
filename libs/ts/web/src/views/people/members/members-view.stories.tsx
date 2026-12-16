@@ -385,6 +385,9 @@ export const GiveRoleCappingSpaceRoles: Story = {
     const details = within(dialog);
     await expect(await details.findByText("Quill")).toBeVisible();
     await expect(
+      await details.findByText(/Quill’s work passes to Jordan/),
+    ).toBeVisible();
+    await expect(
       await details.findByText(/Crew launch · Admin → Viewer/),
     ).toBeVisible();
   },
