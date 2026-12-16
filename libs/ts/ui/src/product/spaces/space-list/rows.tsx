@@ -115,7 +115,7 @@ export function Agent({
         <Tile
           tone={tone}
           size={small ? "sm" : "md"}
-          letter={Array.from(name)[0] ?? "?"}
+          letter={(Array.from(name.trim())[0] ?? "?").toUpperCase()}
           aria-hidden="true"
         />
         {!small && harness && (

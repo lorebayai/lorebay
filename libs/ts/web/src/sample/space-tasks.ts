@@ -573,6 +573,118 @@ function doneTasks(): Task[] {
   });
 }
 
+const workAudiences = ["Crew", "Fleet", "Starter", "Support", "Ops"] as const;
+
+const workLanguages = [
+  "",
+  " in German",
+  " in French",
+  " in Spanish",
+  " in Polish",
+] as const;
+
+function workingTasks(length: number): Task[] {
+  return Array.from({ length }, (_, index): Task => {
+    const [agent, sponsor] = sponsors[index % sponsors.length] ?? sponsors[0];
+    const [title, reason] = workTypes[index % workTypes.length] ?? workTypes[0];
+    const round = Math.floor(index / workTypes.length);
+    const audience = workAudiences[round % workAudiences.length] ?? "Crew";
+    const language =
+      workLanguages[
+        Math.floor(round / workAudiences.length) % workLanguages.length
+      ] ?? "";
+    const minutes = index + 6;
+    return {
+      id: "T-" + String(760 + index),
+      spaceId: "crew",
+      key: "T-" + String(760 + index),
+      title: `${title} for ${audience}${language}`,
+      reason,
+      agent,
+      sponsor,
+      group: "working",
+      status: "working",
+      goal: index % 3 === 0 ? undefined : index % 2 ? "G-1" : "G-5",
+      age:
+        minutes < 60
+          ? String(minutes) + " min"
+          : String(Math.floor(minutes / 60)) + " h",
+      minutes,
+    };
+  });
+}
+
+const partnerPricesAsk: Ask = {
+  taskId: "T-701",
+  spaceId: "crew",
+  id: "T-701-question",
+  kind: "answer",
+  who: "release-notes-bot",
+  verb: "asks",
+  title: "Which partner prices go in the Crew release notes?",
+  short: "Choose the partner prices",
+  act: "Answer",
+  answerer: world.worstCase.long.name,
+  age: "59 min",
+};
+
+const worstCaseTasks: Task[] = [
+  {
+    id: "T-701",
+    spaceId: "crew",
+    key: "T-701",
+    title: "Crew release notes for partners",
+    reason: "Aleksandra needs to choose the partner prices",
+    agent: partnerPricesAsk.who,
+    sponsor: "Miles Carter",
+    group: "waiting",
+    status: "waiting",
+    goal: "G-1",
+    waiter: partnerPricesAsk.answerer,
+    ask: partnerPricesAsk.title,
+    requests: [partnerPricesAsk],
+    age: "59 min",
+    minutes: 59,
+  },
+  {
+    id: "T-702",
+    spaceId: "crew",
+    key: "T-702",
+    title: "Crew release notes for customers",
+    reason: "Waiting for an answer about the upgrade date",
+    agent: partnerPricesAsk.who,
+    sponsor: "Miles Carter",
+    group: "waiting",
+    status: "waiting",
+    goal: "G-1",
+    age: "45 min",
+    minutes: 45,
+  },
+  {
+    id: "T-703",
+    spaceId: "crew",
+    key: "T-703",
+    title:
+      "Έλεγχος εκδόσεων · Product update for Donaudampfschifffahrtsgesellschaftskapitäne",
+    titleParts: [
+      { text: "Έλεγχος εκδόσεων\u00a0·", lang: "el" },
+      { text: " Product update for " },
+      {
+        text: "Donau\u00addampf\u00adschiff\u00adfahrts\u00adgesell\u00adschafts\u00adkapitäne",
+        lang: "de",
+      },
+    ],
+    reason: "Reading the Crew plan sheet",
+    agent: world.worstCase.longNonLatinName,
+    sponsor: "Wilhelmina Featherstonehaugh-Montgomery",
+    group: "working",
+    status: "working",
+    goal: "G-1",
+    age: "4 min",
+    minutes: 4,
+  },
+];
+
 function initialTasks(worst: boolean, state: string): Task[] {
   if (state.startsWith("empty") && state !== "empty-column") return [];
   if (state === "ops-working") return [...otherSpaceTasks];
@@ -641,32 +753,7 @@ function initialTasks(worst: boolean, state: string): Task[] {
       (task) => !["failed", "returned", "working"].includes(task.group),
     );
   if (state === "busy" && !worst) {
-    return [
-      ...records,
-      ...Array.from({ length: 40 - records.length }, (_, index): Task => {
-        const [agent, sponsor] =
-          sponsors[index % sponsors.length] ?? sponsors[0];
-        const [title, reason] =
-          workTypes[index % workTypes.length] ?? workTypes[0];
-        const qualifier = ["Crew", "Fleet", "Starter", "Support", "Ops"][
-          Math.floor(index / workTypes.length) % 5
-        ];
-        return {
-          id: "T-" + String(760 + index),
-          spaceId: "crew",
-          key: "T-" + String(760 + index),
-          title: title + " for " + String(qualifier),
-          reason,
-          agent,
-          sponsor,
-          group: "working",
-          status: "working",
-          goal: index % 3 === 0 ? undefined : index % 2 ? "G-1" : "G-5",
-          age: String(index + 6) + " min",
-          minutes: index + 6,
-        };
-      }),
-    ];
+    return [...records, ...workingTasks(40 - records.length)];
   }
   if (!worst) return records;
   return [
@@ -688,37 +775,12 @@ function initialTasks(worst: boolean, state: string): Task[] {
           }
         : task,
     ),
-    ...Array.from({ length: 37 }, (_, index): Task => ({
-      id: "T-" + String(301 + index),
-      spaceId: "crew",
-      key: "T-" + String(301 + index),
-      title:
-        index === 0
-          ? "Έλεγχος εκδόσεων · Product update for Donaudampfschifffahrtsgesellschaftskapitäne"
-          : "Check launch notes " + String(index + 1),
-      titleParts:
-        index === 0
-          ? [
-              { text: "Έλεγχος εκδόσεων\u00a0·", lang: "el" },
-              { text: " Product update for " },
-              {
-                text: "Donau\u00addampf\u00adschiff\u00adfahrts\u00adgesell\u00adschafts\u00adkapitäne",
-                lang: "de",
-              },
-            ]
-          : undefined,
-      reason: "Reading the Crew plan sheet",
-      agent:
-        index === 0
-          ? "Александра Вишневская-Ковальчик"
-          : "Launch agent " + String(index + 1),
-      sponsor: index === 0 ? "Wilhelmina Featherstonehaugh-Montgomery" : viewer,
-      group: "working",
-      status: "working",
-      goal: "G-1",
-      age: "4 min",
-      minutes: 4,
-    })),
+    ...worstCaseTasks,
+    ...workingTasks(
+      state === "worst-case-paged"
+        ? workTypes.length * workAudiences.length * workLanguages.length
+        : 36,
+    ),
   ];
 }
 
@@ -1233,7 +1295,7 @@ export function listTaskFixtures(
                   : undefined,
             };
           })
-      : initialTasks(state === "worst-case", state);
+      : initialTasks(state.startsWith("worst-case"), state);
   return scoped.map((task) => taskFixtureDetails(task, space, authority));
 }
 

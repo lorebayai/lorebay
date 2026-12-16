@@ -467,9 +467,7 @@ function PagedRows({
             Previous
           </Button>
           <span role="status">
-            {failed && requestedPage > current && !nextLoaded
-              ? "Couldn't load more tasks."
-              : `${String(start + 1)}–${String(Math.min(next, tail.length))} of ${String(count)}`}
+            {`${String(start + 1)}–${String(Math.min(next, tail.length))} of ${String(count)}`}
           </span>
           <Button
             size={size}
@@ -484,6 +482,11 @@ function PagedRows({
             Next
           </Button>
         </nav>
+      )}
+      {failed && requestedPage > current && !nextLoaded && (
+        <Notice tone="danger" role="alert" className={css.pageFailed}>
+          Couldn’t load more tasks.
+        </Notice>
       )}
     </>
   );

@@ -1731,6 +1731,8 @@ here.
 - **ListPage.** Grouped lists put preset counts below the title and filters
   beside the sort control. Narrow pages put sort beside a filter-sheet
   trigger. Keep the range and previous and next controls below the list.
+  In Tasks, when the next page fails, the range stays and a danger line
+  under the controls says what failed. Next is the retry.
   Keep the filters and range when nothing matches, show sample rows for a
   new list, and use skeleton rows while loading. Use counted tabs for
   exclusive views, with search and the primary action beside the title
