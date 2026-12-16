@@ -8,7 +8,7 @@ use lorebay_testkit::{
     run_host_cases as host_cases,
 };
 use lorebay_testkit::{assert_isolation_problem as problem, read_isolation_json as read};
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -82,6 +82,13 @@ async fn reference_host_serves_discovery_hosted_orgs_and_caller_policy() -> Resu
         .await?;
     problem(duplicate, StatusCode::CONFLICT, "tenant.slug_taken").await?;
     adds_independent_person(&a, &fixture.alice, org, &provider).await?;
+    create_provider_account(&a, &provider, "held-person").await?;
+    // An account made by the first try would sign in on the second without asking the policy.
+    for _ in 0..2 {
+        let refused = password_sign_in(&a, "held-person").await?;
+        problem(refused, StatusCode::FORBIDDEN, "sign_up.not_allowed").await?;
+    }
+    assert_invitation_refused(&a, &cli, org, &provider, "held-invite").await?;
     let mut ledger = Ledger::new();
     host_cases(&a, &fixture, &mut ledger).await?;
     assert_host_cases_complete(&ledger)?;
@@ -106,42 +113,46 @@ async fn reference_host_closed_sign_up_refuses_new_and_restores_existing_account
         .host
         .mint_token(&owner, &org, AuthKind::CliDevice)
         .await?;
-    let url = format!("{}/v1/ref/orgs/{}/people", server.public_api, org.slug);
-    let accounts_url = format!("{provider}/accounts/list");
-    let before = body(
-        server
-            .client
-            .post(&accounts_url)
-            .json(&json!({}))
-            .send()
-            .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    let response = server
-        .client
-        .post(&url)
-        .bearer_auth(&cli.bearer)
-        .json(&json!({"username":"refused-new", "name":"Refused"}))
-        .send()
-        .await?;
-    problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await?;
+    let before = provider_accounts(&server, &provider).await?;
+    assert_invitation_refused(&server, &cli, &org, &provider, "refused-new").await?;
     assert_closed_existing_membership(&server, &owner, &existing, &org, &provider).await?;
-    let after = body(
-        server
-            .client
-            .post(&accounts_url)
-            .json(&json!({}))
-            .send()
-            .await?,
-        StatusCode::OK,
-    )
-    .await?;
     assert_eq!(
-        after, before,
+        provider_accounts(&server, &provider).await?,
+        before,
         "Closed-mode add/restore/refusal must not call the provider"
     );
     server.finish().await
+}
+
+async fn provider_accounts(server: &RunningServer, provider: &str) -> Result<Value> {
+    let request = server
+        .client
+        .post(format!("{provider}/accounts/list"))
+        .json(&json!({}));
+    body(request.send().await?, StatusCode::OK).await
+}
+
+async fn assert_invitation_refused(
+    server: &RunningServer,
+    cli: &TokenHandle,
+    org: &OrgHandle,
+    provider: &str,
+    username: &str,
+) -> Result<()> {
+    let before = provider_accounts(server, provider).await?;
+    let response = server
+        .client
+        .post(format!(
+            "{}/v1/ref/orgs/{}/people",
+            server.public_api, org.slug
+        ))
+        .bearer_auth(&cli.bearer)
+        .json(&json!({"username":username,"name":"Refused"}))
+        .send()
+        .await?;
+    problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await?;
+    assert_eq!(provider_accounts(server, provider).await?, before);
+    Ok(())
 }
 
 async fn assert_closed_existing_membership(
@@ -215,26 +226,9 @@ async fn assert_fresh_password_sign_in(
     provider: &str,
     username: &str,
 ) -> Result<()> {
-    body(
-        server
-            .client
-            .post(format!("{provider}/accounts/create"))
-            .json(
-                &json!({"username":username,"email":format!("{username}@lorebay.example.com"),
-            "password":"test-password"}),
-            )
-            .send()
-            .await?,
-        StatusCode::OK,
-    )
-    .await?;
+    create_provider_account(server, provider, username).await?;
     let session = body(
-        server
-            .request(Method::POST, "/v1/me/sessions", None)
-            .header("Lorebay-Device", DEVICE)
-            .json(&json!({"method":"password","login":username,"password":"test-password"}))
-            .send()
-            .await?,
+        password_sign_in(server, username).await?,
         StatusCode::CREATED,
     )
     .await?;
@@ -245,6 +239,31 @@ async fn assert_fresh_password_sign_in(
     let profile = read(server, "/v1/me/profile", &browser).await?;
     assert_eq!(profile["username"], username);
     Ok(())
+}
+
+async fn create_provider_account(
+    server: &RunningServer,
+    provider: &str,
+    username: &str,
+) -> Result<()> {
+    let request = server
+        .client
+        .post(format!("{provider}/accounts/create"))
+        .json(
+            &json!({"username":username,"email":format!("{username}@lorebay.example.com"),
+            "password":"test-password"}),
+        );
+    body(request.send().await?, StatusCode::OK).await?;
+    Ok(())
+}
+
+async fn password_sign_in(server: &RunningServer, username: &str) -> Result<Response> {
+    Ok(server
+        .request(Method::POST, "/v1/me/sessions", None)
+        .header("Lorebay-Device", DEVICE)
+        .json(&json!({"method":"password","login":username,"password":"test-password"}))
+        .send()
+        .await?)
 }
 
 async fn discovery(server: &RunningServer) -> Result<Value> {
@@ -357,17 +376,7 @@ async fn assert_duplicate_preserves_provider(
     input: &Value,
     provider: &str,
 ) -> Result<()> {
-    let accounts_url = format!("{provider}/accounts/list");
-    let before = body(
-        server
-            .client
-            .post(&accounts_url)
-            .json(&json!({}))
-            .send()
-            .await?,
-        StatusCode::OK,
-    )
-    .await?;
+    let before = provider_accounts(server, provider).await?;
     let duplicate = || {
         server
             .client
@@ -379,18 +388,9 @@ async fn assert_duplicate_preserves_provider(
     let (a, b) = tokio::try_join!(duplicate(), duplicate())?;
     problem(a, StatusCode::CONFLICT, "ref.already_member").await?;
     problem(b, StatusCode::CONFLICT, "ref.already_member").await?;
-    let after = body(
-        server
-            .client
-            .post(accounts_url)
-            .json(&json!({}))
-            .send()
-            .await?,
-        StatusCode::OK,
-    )
-    .await?;
     assert_eq!(
-        after, before,
+        provider_accounts(server, provider).await?,
+        before,
         "duplicate add must not create another provider identity"
     );
     Ok(())

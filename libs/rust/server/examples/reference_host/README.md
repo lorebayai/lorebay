@@ -2,7 +2,8 @@
 
 A runnable host built through the public OSS crate APIs. It uses the fake
 hosted identity adapter, creates independent orgs and adds people as an org
-admin, and refuses writes to spaces whose names start with `Frozen `.
+admin, and refuses writes to spaces whose names start with `Frozen `. It wraps
+the configured sign-up policy to refuse new addresses that start with `held-`.
 Use it as an example of composing a host and running the shared isolation
 sweep against an executable.
 Its `ServerWords` entries replace all five agent places: first-space steps,

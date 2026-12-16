@@ -6,13 +6,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result, ensure};
 use axum::extract::FromRef;
 use clap::Parser;
-use lorebay_auth::{AccountInbound, AuthState};
+use lorebay_auth::{AccountInbound, AuthState, default_sign_up_policy};
 use lorebay_config::SectionSources;
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_telemetry::{ServiceInfo, init};
 use typed_builder::TypedBuilder;
 
-use policy::RefCallerPolicy;
+use policy::{RefCallerPolicy, RefSignUp};
 use routes::{FakeHostedStore, ref_routes};
 
 mod policy;
@@ -75,6 +75,7 @@ async fn main() -> Result<()> {
         None
     };
     let startup_store = store.clone();
+    let sign_up = RefSignUp(default_sign_up_policy(&config.identity));
     Server::builder(config)
         .command(command)
         .mcp_server_name("reference_host")
@@ -84,6 +85,7 @@ async fn main() -> Result<()> {
             startup_store.bind(AccountInbound::new(AuthState::from_ref(state)))
         })
         .caller_policy(Arc::new(RefCallerPolicy))
+        .sign_up_policy(Arc::new(sign_up))
         .openapi(routes::openapi())
         .routes(vec![ref_routes(store)])
         .run()

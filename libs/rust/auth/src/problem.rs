@@ -324,6 +324,7 @@ impl From<SessionError> for AuthProblem {
             SessionError::Internal(error) => {
                 internal_problem(error.as_ref(), "session operation failed").into()
             }
+            SessionError::SignUpNotAllowed => sign_up_not_allowed().into(),
         }
     }
 }
