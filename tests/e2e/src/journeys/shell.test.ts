@@ -1,5 +1,5 @@
 import { expectGenericPage, expectLinkNotice } from "../pages/notices";
-import { needsAll, readNamespacePermissions } from "../flows";
+import { cliSignInNeeds, readNamespacePermissions } from "../flows";
 import { expect, test } from "../fixtures";
 import {
   browserSignInNeeds,
@@ -42,12 +42,9 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
   });
 
   await test.step("Settings addresses keep one shell and their existing notice or refusal", async () => {
-    if (!needsAll("surface.web_api", "surface.cli_sign_in")) return;
-    const permissions = await readNamespacePermissions(
-      discovery,
-      session,
-      org.slug,
-    );
+    let permissions: ReadonlySet<string> | undefined;
+    let checkedPermissionNeeds = false;
+    let canReadPermissions = false;
     const rows = [
       ["/settings", "profile"],
       ["/settings/profile", "profile"],
@@ -68,6 +65,23 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       [`/${org.slug}/settings/agents`, "agent_registry", "manage_agents"],
     ] as const;
     for (const [path, surface, permission] of rows) {
+      if (permission && discovery.surfaces.includes(surface)) {
+        if (!checkedPermissionNeeds) {
+          canReadPermissions = await needsWithRefusals(
+            { discovery, page, org },
+            "surface.web_api",
+            ...cliSignInNeeds,
+          );
+          checkedPermissionNeeds = true;
+          if (canReadPermissions)
+            permissions = await readNamespacePermissions(
+              discovery,
+              session,
+              org.slug,
+            );
+        }
+        if (!canReadPermissions) continue;
+      }
       const address = discovery.bases.web + path;
       await signedIn.goto(address);
       await expect(signedIn).toHaveURL(address);
@@ -75,7 +89,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       if (
         discovery.surfaces.includes(surface) &&
         permission &&
-        !permissions.has(permission)
+        !permissions?.has(permission)
       )
         await expectGenericPage(signedIn);
       else await expectLinkNotice(signedIn);

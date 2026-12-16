@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
-import { SettingsSection } from "../../shell/settings-section";
+import {
+  SettingsSection,
+  SettingsReadFailure,
+} from "../../shell/settings-section";
 import { settingsRouteScope } from "../../routes/settings";
 import { host } from "@host";
 import { readPageRoutes } from "../../server/page-routes";
@@ -15,7 +18,12 @@ import {
   getRequest,
   getTask,
 } from "../../api/objects";
-import { matchRoute, pageRoute, routePath } from "../../routes";
+import {
+  matchRoute,
+  pageRoute,
+  relativeWebPath,
+  routePath,
+} from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
@@ -54,9 +62,7 @@ function numberParam(query: URLSearchParams, name: string): number | undefined {
 }
 
 function relativePath(path: string): string {
-  const prefix = new URL(host.bases.web).pathname.replace(/\/+$/u, "");
-  if (path === prefix) return "/";
-  return path.startsWith(prefix + "/") ? path.slice(prefix.length) : path;
+  return relativeWebPath(host.bases.web, path);
 }
 
 function requestLink(link: string | undefined): string | undefined {
@@ -408,6 +414,8 @@ export default async function LinkNoticePage() {
           );
     return { namespace, notice };
   });
+  if (page.kind === "failed" && settingsRouteScope(entry))
+    return <SettingsReadFailure detail={page.detail} retryHref={full.href} />;
   if (page.kind === "failed")
     return wrap(
       <AddressStateView

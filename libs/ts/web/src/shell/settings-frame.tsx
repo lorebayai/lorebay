@@ -478,7 +478,7 @@ export function SettingsFrame({
                     email={viewer.email}
                     labels={meLabels}
                     settingsIndex={{
-                      current: screen,
+                      current: unavailable ? undefined : screen,
                       profileLabel: "Profile",
                       profileHref: personal.profile ?? "",
                       appearanceHref: personal.appearance,

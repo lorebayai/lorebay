@@ -1,16 +1,8 @@
 import type { ReactNode } from "react";
-import { readSettingsLayout } from "../../server/settings";
-import { SettingsLayoutProvider } from "../../shell/settings-section";
+import { ScopedSettingsLayout } from "./settings";
 
-export default async function SettingsLayout({
-  children,
-}: {
-  children: ReactNode;
-}) {
-  const data = await readSettingsLayout("namespace");
-  return data ? (
-    <SettingsLayoutProvider data={data}>{children}</SettingsLayoutProvider>
-  ) : (
-    children
+export default function SettingsLayout({ children }: { children: ReactNode }) {
+  return (
+    <ScopedSettingsLayout scope="namespace">{children}</ScopedSettingsLayout>
   );
 }

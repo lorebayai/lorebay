@@ -24,6 +24,7 @@ const initial = () => ({
   unknown: false,
   settingsPermission: true,
   settingsAccess: true,
+  discoveryUnavailable: false,
 });
 async function answerSignIn(
   request: IncomingMessage,
@@ -59,7 +60,7 @@ async function answerSignIn(
 export async function startBackend(variant: Variant, login: string) {
   let web = "";
   const state = initial();
-  const counts = { payload: 0, extra: 0 };
+  const counts = { payload: 0, extra: 0, namespace: 0 };
   const streams = new Set<ServerResponse>();
   const namespace = {
     id: "tenant",
@@ -73,6 +74,13 @@ export async function startBackend(variant: Variant, login: string) {
       response.setHeader("Content-Type", "application/json");
       return response.end(JSON.stringify(body));
     };
+    if (path === "/v1/discovery" && state.discoveryUnavailable) {
+      response.statusCode = 503;
+      return json({
+        code: "server.unavailable",
+        detail: "Discovery is unavailable.",
+      });
+    }
     if (path === "/v1/discovery")
       return json(
         discoverySchema.parse({
@@ -122,9 +130,12 @@ export async function startBackend(variant: Variant, login: string) {
       void answerSignIn(request, response, login);
       return;
     }
-    if (path === "/v1/namespaces")
+    if (path === "/v1/namespaces") {
+      counts.namespace++;
       return json({ items: [{ ...namespace, waiting: 0 }], next_cursor: null });
-    if (path === "/v1/namespaces/sample-team")
+    }
+    if (path === "/v1/namespaces/sample-team") {
+      counts.namespace++;
       return json({
         ...namespace,
         permissions: [
@@ -140,6 +151,7 @@ export async function startBackend(variant: Variant, login: string) {
           ...(state.unknown ? ["fixture_unknown"] : []),
         ],
       });
+    }
     if (path === "/v1/namespaces/sample-team/spaces")
       return json({
         items: ["first", "second"].map((slug) => ({
@@ -187,6 +199,7 @@ export async function startBackend(variant: Variant, login: string) {
       Object.assign(state, initial());
       counts.payload = 0;
       counts.extra = 0;
+      counts.namespace = 0;
     },
     audit() {
       for (const stream of streams)

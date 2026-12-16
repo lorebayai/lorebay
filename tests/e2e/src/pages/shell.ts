@@ -52,6 +52,13 @@ export class Shell {
     await this.page.getByRole("button", { name: "Back", exact: true }).click();
   }
 
+  async openSettingsMe(): Promise<void> {
+    await this.page
+      .getByRole("navigation", { name: "Phone navigation", exact: true })
+      .getByRole("button", { name: "Me", exact: true })
+      .click();
+  }
+
   settingsIndexEntry(name: string): Locator {
     return this.page.getByRole("link", { name, exact: true });
   }

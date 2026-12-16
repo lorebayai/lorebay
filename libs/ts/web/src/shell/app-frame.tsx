@@ -1,5 +1,7 @@
 "use client";
 
+import { FrameContext } from "./frame-context";
+
 import {
   AppShell,
   AppShellScopeSwitcher,
@@ -402,10 +404,12 @@ export function AppFrame({
   }>();
   const [arranging, setArranging] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
-  const [lastSpace, setLastSpace] = useState<{
+  const frameController = useContext(FrameContext);
+  const [localSpace, setLocalSpace] = useState<{
     id: string;
     section?: SpaceSection;
   }>();
+  const lastSpace = frameController ? frameController.lastSpace : localSpace;
   const frameRoot = useRef<HTMLDivElement>(null);
   const [localSearch, setLocalSearch] =
     useState<AppFrameProps["sectionSearch"]>();
@@ -483,10 +487,11 @@ export function AppFrame({
     (currentSpace?.id === spaceId ? currentSpace : undefined);
   const inSpace = area === "spaces" && space != null;
   if (
+    !frameController &&
     inSpace &&
     (lastSpace?.id !== space.id || lastSpace.section !== section)
   ) {
-    setLastSpace({ id: space.id, section });
+    setLocalSpace({ id: space.id, section });
   }
   function spaceDestination(entry: FrameSpace, preferred?: SpaceSection) {
     const available = sectionsFor(entry, released, restrictedTo);

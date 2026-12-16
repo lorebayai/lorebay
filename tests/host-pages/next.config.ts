@@ -7,6 +7,13 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@lorebay/ui", "@lorebay/web"],
   agentRules: false,
   devIndicators: false,
+  rewrites: () => ({
+    beforeFiles: ["app", "sample-team"].map((prefix) => ({
+      source: `/${prefix}/:path*`,
+      destination: "/:path*",
+      has: [{ type: "header" as const, key: "x-fixture-prefix", value: "1" }],
+    })),
+  }),
   // Development Server Function logs would print private form state, such as the sign-up receipt.
   logging: { serverFunctions: false },
   turbopack: { resolveAlias: { "@host": "./src/host.ts" } },

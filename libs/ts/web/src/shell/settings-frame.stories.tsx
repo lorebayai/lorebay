@@ -2,7 +2,6 @@ import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ProfileStory } from "../sample/me-page";
 import { settingsStoryFrame } from "../sample/settings";
-import { AddressStateView } from "./not-found/address-state-view";
 import { SettingsFrame } from "./settings-frame";
 
 const meta = {
@@ -194,29 +193,5 @@ export const EmptyFillPhone: Story = {
   render: () => (
     <SectionsStory kind="org" identity={world.org} entries={[]} empty />
   ),
-  globals: phone,
-};
-function FailureStory() {
-  const frame = settingsStoryFrame(undefined, {
-    singleKeyShortcuts: false,
-    onSingleKeyShortcutsChange: () => undefined,
-    onNavigate: () => undefined,
-  });
-  return (
-    <SettingsFrame {...frame} title="Settings" unavailable>
-      {({ compact }) => (
-        <AddressStateView
-          state="error"
-          phone={compact}
-          retryHref="/settings/profile"
-        />
-      )}
-    </SettingsFrame>
-  );
-}
-export const ReadFailure: Story = { render: () => <FailureStory /> };
-export const ReadFailurePhone: Story = {
-  name: "Read failure on a phone",
-  render: () => <FailureStory />,
   globals: phone,
 };

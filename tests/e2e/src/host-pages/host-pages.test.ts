@@ -234,6 +234,11 @@ modeTest.describe("nav mode", () => {
       await expect(
         page.getByRole("button", { name: "Search", exact: true }),
       ).toHaveCount(0);
+      const before = hostRun.backend.counts.payload;
+      await page.goto(discovery.bases.web + "/settings/other");
+      await expectGenericPage(page);
+      await expect(page.getByRole("main")).toHaveCount(1);
+      expect(hostRun.backend.counts.payload).toBe(before);
     },
   );
 });
@@ -260,6 +265,12 @@ spaceModeTest.describe("space nav mode", () => {
       await page
         .getByRole("menuitemradio", { name: "Second space", exact: true })
         .click();
+      await expect(page).toHaveURL(
+        discovery.bases.web + "/help/sample-team/second/reports",
+      );
+      await page.getByRole("link", { name: "Profile", exact: true }).click();
+      await expectLinkNotice(page);
+      await shell.areaLink("Spaces").click();
       await expect(page).toHaveURL(
         discovery.bases.web + "/help/sample-team/second/reports",
       );
@@ -343,8 +354,80 @@ settingsTest.describe("Settings sections", () => {
           await expectLinkNotice(page);
           await expect(page.getByRole("main")).toHaveCount(1);
           expect(hostRun.backend.counts.payload).toBe(before);
+          await shell.openSettingsMe();
+          await expect(shell.settingsIndexEntry(label)).toHaveCount(0);
         }
       },
     );
   }
+  settingsTest(
+    "web/host-settings/reads: Keep the frame when a Settings layout read fails",
+    async ({ target, discovery, hostRun, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      await page.goto(discovery.bases.web + "/help");
+      await new Shell(page, discovery.bases.web).openAccountMenu();
+      await page.keyboard.press("Escape");
+      hostRun.backend.set({ discoveryUnavailable: true });
+      await page.getByRole("link", { name: "Profile", exact: true }).click();
+      await expect(
+        page.getByRole("heading", {
+          name: "Lorebay couldn't load this page",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(page.getByRole("main")).toHaveCount(1);
+      await expect(
+        new Shell(page, discovery.bases.web).areaLink("Host surface off"),
+      ).toBeVisible();
+    },
+  );
 });
+
+const prefixTest = test.extend({
+  variant: "settings",
+  webPrefix: "/sample-team",
+});
+prefixTest.describe("mounted web base", () => {
+  prefixTest.use({ extraHTTPHeaders: { "x-fixture-prefix": "1" } });
+  prefixTest(
+    "web/host-settings/navigation: Match based links and decoded sections without confusing scopes",
+    async ({ target, discovery, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      const shell = new Shell(page, discovery.bases.web);
+      await page.goto(discovery.bases.web + `/${org.slug}/settings/fixture`);
+      await expect(
+        page.getByRole("heading", { name: "Host namespace", exact: true }),
+      ).toBeVisible();
+      await expect(shell.settingsItem("Host namespace")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await shell.settingsItem("Host personal").click();
+      await expect(page).toHaveURL(discovery.bases.web + "/settings/fixture");
+      await expect(
+        page.getByRole("heading", { name: "Host personal", exact: true }),
+      ).toBeVisible();
+      await expect(shell.settingsItem("Host personal")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    },
+  );
+});
+
+const outsideSettingsTest = test.extend({ variant: "any", webPrefix: "/app" });
+outsideSettingsTest(
+  "web/host-settings/access: Admit a signed-out namespace page after the web prefix is stripped",
+  async ({ discovery, page, hostRun }) => {
+    await page.goto(
+      new URL(discovery.bases.web).origin + "/sample-team/settings/fixture",
+    );
+    await expect(
+      page.getByRole("heading", { name: "Host page", exact: true }),
+    ).toBeVisible();
+    await new Shell(page, discovery.bases.web).expectNone();
+    expect(hostRun.backend.counts.namespace).toBe(0);
+  },
+);

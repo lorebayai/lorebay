@@ -1,5 +1,10 @@
 import { isRouteId, matchRoute, type PageRouteEntry, type PageRoutes } from ".";
 import type { NavEntry } from "../slots";
+import {
+  navigationTarget,
+  relativeWebPath,
+  withinBasePath,
+} from "./web-address";
 
 export function settingsRouteScope(entry: PageRouteEntry | undefined) {
   if (entry?.path.match(/^\/settings(?:\/|$)/u)) return "person";
@@ -19,16 +24,25 @@ export function currentSettingsItem(
   const prefix = origin.pathname.replace(/\/+$/u, "");
   return entries.find(({ href }) => {
     if (/^[?#]/u.test(href)) return false;
-    const target = URL.parse(href, base + "/");
-    if (!target || target.origin !== origin.origin) return false;
-    const candidate =
-      target.pathname === prefix + path
-        ? path
-        : href.startsWith("/") && !href.startsWith("//") && !URL.parse(href)
-          ? target.pathname
-          : undefined;
+    const target = navigationTarget(
+      base,
+      href,
+      base.replace(/\/+$/u, "") + path,
+    );
+    if (
+      !target ||
+      target.origin !== origin.origin ||
+      !withinBasePath(target.pathname, prefix)
+    )
+      return false;
+    const candidate = matchRoute(relativeWebPath(base, target.pathname), pages);
     return (
-      candidate === path && matchRoute(candidate, pages)?.id === current.id
+      candidate?.id === current.id &&
+      Object.keys(candidate.params).length ===
+        Object.keys(current.params).length &&
+      Object.entries(current.params).every(
+        ([key, value]) => candidate.params[key] === value,
+      )
     );
   });
 }

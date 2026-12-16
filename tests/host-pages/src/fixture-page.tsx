@@ -12,6 +12,14 @@ import { LinkNoticeView, SettingsSection } from "@lorebay/web/shell";
 import { z } from "zod";
 import { FixtureRoles } from "./fixture-roles";
 import { host } from "./host";
+import {
+  createPageRoutes,
+  isRouteId,
+  matchRoute,
+  relativeWebPath,
+} from "@lorebay/web/routes";
+import { notFound } from "next/navigation";
+import Link from "next/link";
 
 const payload = endpoint({
   method: "GET",
@@ -32,13 +40,19 @@ export default async function FixturePage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  return readFixturePage("fixture_page", searchParams);
+  return readFixturePage(searchParams);
 }
 
 export async function readFixturePage(
-  id: string,
   searchParams: Promise<Record<string, string | string[] | undefined>>,
 ) {
+  const address = await requestAddress();
+  const match = matchRoute(
+    relativeWebPath(host.bases.web, new URL(address, host.bases.web).pathname),
+    createPageRoutes(host.routes),
+  );
+  if (!match || isRouteId(match.id)) notFound();
+  const id = match.id;
   const query = await searchParams;
   const access = await gate(query.unknown === "1" ? "unknown_fixture" : id);
   const settings = host.routes.some(
@@ -67,6 +81,20 @@ export async function readFixturePage(
       {id === "fixture_page" && <h1>Host page</h1>}
       <p>Page reads: {answer.counter}</p>
       <p>Extra reads: {additional?.counter ?? "Off"}</p>
+      {(match.params.space ||
+        host.routes.some(
+          (entry) => entry.id === "fixture_person_settings",
+        )) && (
+        <Link prefetch={false} href={host.bases.web + "/settings/profile"}>
+          Profile
+        </Link>
+      )}
+      {id === "fixture_page" &&
+        host.routes.some((entry) => entry.id === "fixture_person_settings") && (
+          <Link prefetch={false} href={host.bases.web + "/settings/fixture"}>
+            Host personal
+          </Link>
+        )}
       {(query.roles === "1" || query.roles === "filter") && (
         <FixtureRoles
           roles={host.roles}

@@ -15,7 +15,7 @@ const person = {
 };
 
 type Run = Awaited<ReturnType<typeof startHost>>;
-async function startHost(variant: Variant, output: string) {
+async function startHost(variant: Variant, output: string, webPrefix: string) {
   const backend = await startBackend(variant, person.login);
   const listener = createServer();
   listener.listen(0, "127.0.0.1");
@@ -28,7 +28,7 @@ async function startHost(variant: Variant, output: string) {
       resolve();
     }),
   );
-  const web = `http://127.0.0.1:${String(address.port)}`;
+  const web = `http://127.0.0.1:${String(address.port)}${webPrefix}`;
   backend.setWeb(web);
   mkdirSync(output, { recursive: true });
   const log = join(output, `host-${variant}.log`);
@@ -118,11 +118,15 @@ async function startHost(variant: Variant, output: string) {
   }
 }
 
-export const test = shared.extend<object, { variant: Variant; hostRun: Run }>({
+export const test = shared.extend<
+  object,
+  { variant: Variant; webPrefix: string; hostRun: Run }
+>({
   variant: ["rail", { scope: "worker", option: true }],
+  webPrefix: ["", { scope: "worker", option: true }],
   hostRun: [
-    async ({ variant }, use, worker) => {
-      const run = await startHost(variant, worker.project.outputDir);
+    async ({ variant, webPrefix }, use, worker) => {
+      const run = await startHost(variant, worker.project.outputDir, webPrefix);
       try {
         await use(run);
       } finally {

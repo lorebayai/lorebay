@@ -22,6 +22,7 @@ import {
 } from "../../routes/page-navigation";
 import { FrameContext } from "../../shell/frame-context";
 import { settingsRouteScope } from "../../routes/settings";
+import { navigationTarget, withinBasePath } from "../../routes/web-address";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
@@ -105,10 +106,6 @@ function canOpen(
 ): boolean {
   if (typeof audience === "object") return permissions.has(audience.permission);
   return audience === "any" || audience === "signed_in";
-}
-
-function withinBasePath(pathname: string, basePath: string): boolean {
-  return pathname === basePath || pathname.startsWith(basePath + "/");
 }
 
 function pageArea(
@@ -259,18 +256,8 @@ export default function FrameRoute({
 
   const follow = useCallback(
     (href: string) => {
-      const [path = ""] = href.split(/[?#]/u, 1);
-      const pathWithinPackage = path.startsWith("/") && !path.startsWith("//");
-      const prefix = withinBasePath(path, basePath) ? baseOrigin : base;
-      const target = URL.parse(
-        pathWithinPackage ? prefix + href : href,
-        window.location.href,
-      );
-      if (
-        !target ||
-        (target.protocol !== "https:" && target.protocol !== "http:")
-      )
-        return;
+      const target = navigationTarget(base, href, window.location.href);
+      if (!target) return;
       const destination =
         target.origin === baseOrigin &&
         withinBasePath(target.pathname, basePath)
@@ -452,11 +439,35 @@ export default function FrameRoute({
     frame.hostPages.length && isReleased("search_by_name", frame.released)
       ? pageSearchTargets(base, pages, navigation, params)
       : undefined;
+  const area = pageArea(
+    match?.id,
+    match?.params.namespace !== undefined,
+    entry,
+  );
+  const section =
+    match && isRouteId(match.id) ? spaceSections[match.id] : undefined;
+  const [spaceVisit, setSpaceVisit] = useState<{
+    namespace: string;
+    id: string;
+    section?: SpaceSection;
+  }>();
+  if (spaceVisit && spaceVisit.namespace !== namespaceId)
+    setSpaceVisit(undefined);
+  if (
+    area === "spaces" &&
+    currentSpace &&
+    (spaceVisit?.namespace !== namespaceId ||
+      spaceVisit.id !== currentSpace.id ||
+      spaceVisit.section !== section)
+  )
+    setSpaceVisit({ namespace: namespaceId, id: currentSpace.id, section });
+  const lastSpace =
+    spaceVisit?.namespace === namespaceId ? spaceVisit : undefined;
   const frameProps: Omit<AppFrameProps, "children"> = {
     ...frame,
-    area: pageArea(match?.id, match?.params.namespace !== undefined, entry),
+    area,
     spaceId,
-    section: match && isRouteId(match.id) ? spaceSections[match.id] : undefined,
+    section,
     pageNav,
     spacePageHrefs,
     pageRoutes: pages,
@@ -515,7 +526,7 @@ export default function FrameRoute({
   const shell = (
     <CurrentNamespace.Provider value={draw}>
       <FrameWebBase.Provider value={base}>
-        <FrameContext value={{ frame: frameProps, path, scope }}>
+        <FrameContext value={{ frame: frameProps, path, scope, lastSpace }}>
           {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}
         </FrameContext>
       </FrameWebBase.Provider>

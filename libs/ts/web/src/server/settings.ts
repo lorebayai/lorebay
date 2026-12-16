@@ -2,7 +2,8 @@ import "server-only";
 
 import { host } from "@host";
 import { cache } from "react";
-import { matchRoute } from "../routes";
+import { matchRoute, pageRoute, relativeWebPath } from "../routes";
+import { settingsRouteScope } from "../routes/settings";
 import type { SettingsLayoutData } from "../shell/settings-section";
 import { slotContext } from "../slots";
 import { requestAddress } from "./address";
@@ -16,15 +17,15 @@ export const readSettingsLayout = cache(
     scope: "person" | "namespace",
   ): Promise<SettingsLayoutData | undefined> => {
     const address = new URL(await requestAddress(), host.bases.web);
-    const prefix = new URL(host.bases.web).pathname.replace(/\/+$/u, "");
+    const pages = readPageRoutes();
     const match = matchRoute(
-      address.pathname.slice(prefix.length) || "/",
-      readPageRoutes(),
+      relativeWebPath(host.bases.web, address.pathname),
+      pages,
     );
-    if (match) {
-      const access = await gate(match.id);
-      if (!access.viewer) return;
-    }
+    if (!match || settingsRouteScope(pageRoute(match.id, pages)) !== scope)
+      return;
+    const access = await gate(match.id);
+    if (!access.viewer) return;
     const discovery = await readDiscovery();
     const namespace = scope === "namespace" ? await pageNamespace() : null;
     return {

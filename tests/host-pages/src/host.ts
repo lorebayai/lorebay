@@ -27,23 +27,45 @@ export const host: Host = {
   ],
   slots: {
     settingsNavItems: (ctx) => {
-      if (getFixtureConfig().WEB__FIXTURE__VARIANT !== "settings") return [];
+      if (
+        getFixtureConfig().WEB__FIXTURE__VARIANT !== "settings" ||
+        !ctx.surfaces.has("fixture_surface")
+      )
+        return [];
       if (!ctx.namespace)
         return [
           {
             id: "personal-entry",
             label: "Host personal",
-            href: getConfig().bases.web + "/settings/fixture",
+            href:
+              getConfig().bases.web +
+              (new URL(getConfig().bases.web).pathname === "/"
+                ? "/settings/fixture"
+                : "/settings/f%69xture/"),
           },
         ];
       return ctx.namespace.permissions.has("fixture_settings")
         ? [
+            ...(new URL(getConfig().bases.web).pathname !== "/"
+              ? [
+                  {
+                    id: "personal-entry",
+                    label: "Host personal",
+                    href:
+                      new URL(getConfig().bases.web).pathname +
+                      "/settings/fixture",
+                  },
+                ]
+              : []),
             {
               id: "namespace-entry",
               label: "Host namespace",
               href:
                 getConfig().bases.web +
-                `/${ctx.namespace.slug}/settings/fixture`,
+                `/${ctx.namespace.slug}/settings/` +
+                (new URL(getConfig().bases.web).pathname === "/"
+                  ? "fixture"
+                  : "f%69xture/"),
             },
           ]
         : [];
@@ -76,6 +98,14 @@ export const host: Host = {
     const variant = getFixtureConfig().WEB__FIXTURE__VARIANT;
     if (variant === "settings")
       return [
+        {
+          id: "fixture_page",
+          path: "/help",
+          surface: "fixture_surface",
+          audience: "signed_in",
+          frame: "shell",
+          hints: [],
+        },
         {
           id: "fixture_person_settings",
           path: "/settings/[section]",
@@ -124,6 +154,18 @@ export const host: Host = {
     };
     return [
       page,
+      ...(variant === "any"
+        ? [
+            {
+              id: "fixture_namespace_settings",
+              path: "/[namespace]/settings/fixture",
+              surface: "fixture_surface",
+              audience: "any" as const,
+              frame: "shell" as const,
+              hints: [],
+            },
+          ]
+        : []),
       {
         id: "fixture_handler",
         path: "/web/fixture",

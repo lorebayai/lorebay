@@ -6,6 +6,7 @@ import { currentSettingsItem } from "../routes/settings";
 import type { NavEntry } from "../slots";
 import { FrameWebBase } from "./app-frame";
 import { FrameContext } from "./frame-context";
+import { AddressStateView } from "./not-found/address-state-view";
 import {
   SettingsFrame,
   type SettingsFrameData,
@@ -97,9 +98,16 @@ export function SettingsSection({
   );
 }
 
-export function SettingsUnavailable({ children }: { children: ReactNode }) {
+export function SettingsUnavailable({
+  children,
+}: {
+  children: SettingsFrameProps["children"];
+}) {
   const context = useContext(FrameContext);
-  if (!context?.scope) return children;
+  if (!context?.scope)
+    return typeof children === "function"
+      ? children({ compact: false })
+      : children;
   const { frame, scope } = context;
   return (
     <SettingsFrame
@@ -111,5 +119,26 @@ export function SettingsUnavailable({ children }: { children: ReactNode }) {
     >
       {children}
     </SettingsFrame>
+  );
+}
+
+export function SettingsReadFailure({
+  detail,
+  retryHref,
+}: {
+  detail?: string;
+  retryHref: string;
+}) {
+  return (
+    <SettingsUnavailable>
+      {({ compact }) => (
+        <AddressStateView
+          state="error"
+          phone={compact}
+          detail={detail}
+          retryHref={retryHref}
+        />
+      )}
+    </SettingsUnavailable>
   );
 }
