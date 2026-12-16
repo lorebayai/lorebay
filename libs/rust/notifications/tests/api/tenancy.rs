@@ -413,6 +413,7 @@ fn expected_fields(tenant: Uuid, actor: Option<Uuid>, left: Option<bool>) -> Fie
     ]);
     if let Some(left) = left {
         fields.insert("left".into(), json!(left));
+        fields.insert("canceled_tasks".into(), json!([]));
     }
     Fields(fields)
 }
