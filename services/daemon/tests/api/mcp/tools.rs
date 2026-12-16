@@ -23,6 +23,8 @@ mod task_lifecycle;
 mod task_review;
 mod update;
 
+const RULE_AGENT_ENDING: &str = "Follow this Rule. When it conflicts with what a person asks you, ask that person before acting.";
+
 #[tokio::test]
 async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
     let (server, person, agent) = tasks::setup().await;
@@ -1713,7 +1715,9 @@ async fn call_session_start_selects_space_and_returns_rules_and_map() {
     assert_eq!(selected["space"]["id"], annual["id"]);
     assert_eq!(selected["rules"].as_array().unwrap().len(), 2);
     assert_eq!(selected["rules"][0]["path"], "a/rule-a");
+    assert_eq!(selected["rules"][0]["ending"], RULE_AGENT_ENDING);
     assert_eq!(selected["rules"][1]["path"], "z/rule-b");
+    assert_eq!(selected["rules"][1]["ending"], RULE_AGENT_ENDING);
     assert!(
         !selected["map"]["text"]
             .as_str()
@@ -2005,6 +2009,7 @@ async fn assert_admitted_join_replay(
         assert_eq!(joined["admission"]["space_id"], open_space["id"]);
         assert_eq!(joined["rules"].as_array().unwrap().len(), 1);
         assert_eq!(joined["rules"][0]["path"], "policies/one");
+        assert_eq!(joined["rules"][0]["ending"], RULE_AGENT_ENDING);
         assert!(joined["text"].as_str().unwrap().contains("Open rule body."));
         assert_eq!(joined["map"]["items"].as_array().unwrap().len(), 2);
     }

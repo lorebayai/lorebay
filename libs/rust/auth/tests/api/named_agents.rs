@@ -17,8 +17,8 @@ use chrono::{DateTime, Utc};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
     ChangeConsumer, Event, KnowledgeTarget, NewKnowledgeEntry, NewSpace, PageOptions,
-    PersonDetails, PersonRequestContent, PersonRequestSource, RULE_AGENT_ENDING, SpaceJoinPrompt,
-    SpaceRole, VersionedKnowledgeTarget, WaitingRequestFilters, WriteOperation, change_person,
+    PersonDetails, PersonRequestContent, PersonRequestSource, SpaceJoinPrompt, SpaceRole,
+    VersionedKnowledgeTarget, WaitingRequestFilters, WriteOperation, change_person,
     create_knowledge_entry, create_space_as_owner, get_space_join_prompt,
     list_agent_waiting_requests, list_knowledge_versions, list_waiting_requests,
     read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
@@ -7317,11 +7317,22 @@ async fn seed_two_space_knowledge(
     Ok(())
 }
 
+const RULE_AGENT_ENDING: &str = "Follow this Rule. When it conflicts with what a person asks you, ask that person before acting.";
+
+struct MultiSpaceSelectionFixture {
+    harbor_id: String,
+    annual_id: String,
+    ops_id: String,
+    pending_id: String,
+    declined_id: String,
+    removed_id: String,
+}
+
 async fn setup_multi_space_selection(
     auth: &lorebay_auth::AuthState,
     owner: &Caller,
     tool_token: &str,
-) -> Result<(String, String, String, String, String)> {
+) -> Result<MultiSpaceSelectionFixture> {
     let annual = create_space_as_owner(
         &auth.library,
         owner,
@@ -7372,8 +7383,14 @@ async fn setup_multi_space_selection(
         .to_owned();
     decide(auth, "alice", &harbor, &declined.id, "decline").await?;
     lorebay_core::remove_agent(&auth.library, owner, &removed.id, &harbor, true).await?;
-    Ok((harbor, annual.id, ops.id, pending.id, declined.id))
-        .map(|(h, a, o, p, d)| (h, a, o, p, format!("{d}:{}", removed.id)))
+    Ok(MultiSpaceSelectionFixture {
+        harbor_id: harbor,
+        annual_id: annual.id,
+        ops_id: ops.id,
+        pending_id: pending.id,
+        declined_id: declined.id,
+        removed_id: removed.id,
+    })
 }
 
 #[tokio::test]
@@ -7388,16 +7405,24 @@ async fn session_start_selects_space_and_returns_rules_and_map() -> Result<()> {
         let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
         let lead_bob = token_caller(&auth, token(&bob)?, "org-a").await?;
         let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        let (harbor, annual_id, ops_id, pending_id, dec_rem) =
-            setup_multi_space_selection(&auth, &owner, token(&tool)?).await?;
-        let (declined_id, removed_id) = dec_rem.split_once(':').context("pair")?;
+        let fixture = setup_multi_space_selection(&auth, &owner, token(&tool)?).await?;
         let mut agent_caller = token_caller(&auth, token(&tool)?, "org-a").await?;
-        agent_caller.agent = Some(lorebay_core::AgentIdentity { id: harbor, name: "Harbor".into() });
-        seed_two_space_knowledge(&auth.library, &owner, &agent_caller, &annual_id, &ops_id).await?;
+        agent_caller.agent = Some(lorebay_core::AgentIdentity {
+            id: fixture.harbor_id,
+            name: "Harbor".into(),
+        });
+        seed_two_space_knowledge(
+            &auth.library,
+            &owner,
+            &agent_caller,
+            &fixture.annual_id,
+            &fixture.ops_id,
+        )
+        .await?;
         let unknown = create_space_as_owner(&auth.library, &lead_bob, NewSpace::new("Bob only".into(), None)?).await?;
 
         let selected = start_query(&auth, token(&tool)?, "?space=annual-plans", StatusCode::OK).await?;
-        assert_selected_annual_plans(&selected, &annual_id)?;
+        assert_selected_annual_plans(&selected, &fixture.annual_id)?;
         let multi = start_query(&auth, token(&tool)?, "", StatusCode::OK).await?;
         assert_eq!(
             multi["text"],
@@ -7408,14 +7433,20 @@ async fn session_start_selects_space_and_returns_rules_and_map() -> Result<()> {
         }
         assert!(!multi["text"].as_str().unwrap_or_default().contains("Rule A body text."));
 
-        let wait_resp = start_query(&auth, token(&tool)?, &format!("?space={pending_id}"), StatusCode::OK).await?;
+        let wait_resp = start_query(
+            &auth,
+            token(&tool)?,
+            &format!("?space={}", fixture.pending_id),
+            StatusCode::OK,
+        )
+        .await?;
         assert!(wait_resp["status"].as_str().context("status")?.contains("Waiting space"));
         for absent in ["space", "rules", "map", "text", "work", "waiting"] {
             assert!(wait_resp.get(absent).is_none());
         }
         for (space_id, status, code) in [
-            (declined_id, StatusCode::FORBIDDEN, "agent.declined"),
-            (removed_id, StatusCode::FORBIDDEN, "agent.disconnected"),
+            (fixture.declined_id.as_str(), StatusCode::FORBIDDEN, "agent.declined"),
+            (fixture.removed_id.as_str(), StatusCode::FORBIDDEN, "agent.disconnected"),
             (unknown.id.as_str(), StatusCode::NOT_FOUND, "not_found.generic"),
         ] {
             assert_eq!(start_query(&auth, token(&tool)?, &format!("?space={space_id}"), status).await?["code"], code);

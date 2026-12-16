@@ -14,9 +14,6 @@ use super::knowledge_input::derive_knowledge_display_name;
 use super::space_access::{READ_ROLES, check_space};
 use super::{KnowledgeError, SpaceIdentity};
 
-pub const MAP_LINE_LIMIT: usize = 200;
-pub const RULE_AGENT_ENDING: &str = "Follow this Rule. When it conflicts with what a person asks you, ask that person before acting.";
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SessionRule {
@@ -52,16 +49,6 @@ pub struct KnowledgeMap {
     pub more: usize,
     pub more_line: Option<String>,
     pub text: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct MapEntryInput {
-    pub path: String,
-    #[builder(default = None)]
-    pub display_name: Option<String>,
-    pub summary: String,
-    pub rule: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -127,8 +114,19 @@ pub async fn read_space_knowledge_part5(
         .await
 }
 
+const MAP_LINE_LIMIT: usize = 200;
+const RULE_AGENT_ENDING: &str = "Follow this Rule. When it conflicts with what a person asks you, ask that person before acting.";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MapEntryInput {
+    path: String,
+    display_name: Option<String>,
+    summary: String,
+    rule: bool,
+}
+
 /// Builds the Knowledge map with top-level folder lines and deepest-first collapse under `line_limit`.
-pub fn build_knowledge_map(entries: &[MapEntryInput], line_limit: usize) -> KnowledgeMap {
+fn build_knowledge_map(entries: &[MapEntryInput], line_limit: usize) -> KnowledgeMap {
     if entries.is_empty() {
         return KnowledgeMap {
             items: Vec::new(),
@@ -179,7 +177,7 @@ pub fn build_knowledge_map(entries: &[MapEntryInput], line_limit: usize) -> Know
 }
 
 /// Renders part 5 words: every Rule's full text in path order (omitted when empty), then the map.
-pub fn render_part5_text(rules: &[SessionRule], map: &KnowledgeMap) -> String {
+fn render_part5_text(rules: &[SessionRule], map: &KnowledgeMap) -> String {
     let mut sections = Vec::with_capacity(rules.len() + usize::from(!map.text.is_empty()));
     for rule in rules {
         sections.push(format!(

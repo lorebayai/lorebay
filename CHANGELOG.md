@@ -14,8 +14,8 @@ that depends on a crate under `libs/rust/` can observe.
   and admitted `join_space` responses carry live Rules in path order and a
   200-line collapsed Knowledge map; pending joins omit them.
 - **Breaking (Library):** `lorebay_auth::get_session_start` takes an optional
-  `space` parameter, and `NamedJoin` includes optional `text`, `rules` and
-  `map` fields.
+  `space` parameter, `NamedJoin` includes optional `text`, `rules` and `map`
+  fields, and `NamedAgentError::Knowledge` is added.
 - Agents can read their space's record through MCP `get_space` and its members
   through `list_members`, including pending agents, name and role filters,
   former memberships and active role counts on every page.
