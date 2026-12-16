@@ -15,7 +15,9 @@ use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use crate::entity::{space, space_person_request as request, space_task as task};
 use crate::operation::object_refs;
 use crate::repository::{AgentActivityRepository, CheckpointRepository, TaskRepository};
-use crate::{Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, Write, WriteOperation};
+use crate::{
+    Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, Write, WriteOperation,
+};
 
 pub const TASK_FLAGS_CHANGED: EventKind = EventKind {
     name: "task.flags_changed",

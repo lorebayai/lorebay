@@ -1,4 +1,3 @@
-use crate::{TASK_FINISHED, TASK_FLAGS_CHANGED};
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
@@ -25,7 +24,8 @@ use crate::entity::{
 };
 use crate::repository::MemberRepository;
 use crate::{
-    Caller, LibraryState, OperationWriteRecord, SpaceRole, WriteOperation, WriteScope, read_role,
+    Caller, LibraryState, OperationWriteRecord, SpaceRole, TASK_FINISHED, TASK_FLAGS_CHANGED,
+    WriteOperation, WriteScope, read_role,
 };
 
 /// A lead's decline of a pending agent join.
@@ -291,11 +291,11 @@ const CORE_KINDS: &[EventKind] = &[
     SPACE_CHANGED,
     SPACE_CREATED,
     TASK_CANCELED,
+    TASK_UNCLAIMED,
     TASK_CHANGED,
     TASK_CHECKPOINT_ADDED,
     TASK_FINISHED,
     TASK_FLAGS_CHANGED,
-    TASK_UNCLAIMED,
     TASK_CLAIMED,
     TASK_PLANNED,
     TASK_STARTED,
@@ -992,13 +992,6 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
         .actor
         .as_ref()
         .and_then(|actor| actor.agent_id)
-        .or_else(|| {
-            event
-                .metadata
-                .get("agent")
-                .and_then(Value::as_str)
-                .and_then(|id| id.parse().ok())
-        })
         .or_else(|| {
             event
                 .refs

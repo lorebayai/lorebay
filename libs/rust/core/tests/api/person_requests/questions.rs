@@ -1757,6 +1757,9 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
         resumed.claim.unwrap().lapses_at,
         deadline.timestamp_millis() + 1_800_000
     );
+    let jobs = settlement_job_with(fixture, delayed).await?;
+    resolved_request_events(fixture, id).await?;
+    jobs.stop().await;
     fixture
         .state
         .run_write(async |w| {
