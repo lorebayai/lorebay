@@ -1,12 +1,16 @@
-use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
-use sea_orm::{DatabaseTransaction, Set};
+use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
+use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
+use serde_json::Value;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
+use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::space_access::tenant_space;
 use super::stored::{require_stored_id, stored_id, stored_time};
@@ -16,18 +20,27 @@ use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRepository,
     PersonRequestRepository, SpaceRepository, TaskRepository,
 };
-use crate::{Caller, SpaceAccessError, Write};
+use crate::{
+    AgentIdentity, CallContext, CallOperation, CallTarget, Caller, CallerError, EventKind,
+    FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal, RefusalKind, ServerWordPlace,
+    ServerWordsInput, SpaceAccessError, SpaceReference, States, TARGET_PUBLIC_ID, TenantError,
+    WorkTransition, Write, WriteOperation,
+};
 
 /// Complete effects within the requested membership scope.
 ///
-/// Counts correspond to the sorted, space-qualified task and request keys;
-/// removed and declined memberships do not contribute to `spaces`.
+/// Counts cover all effects; caller-filtered key lists may be shorter.
+/// Removed and declined memberships do not contribute to `spaces`.
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentDeparture {
     #[serde(skip)]
     #[builder(default = Vec::new())]
-    pub work_transitions: Vec<crate::WorkTransition>,
+    pub work_transitions: Vec<WorkTransition>,
+    /// Pre-change sponsor-owned task keys for removal notices.
+    #[serde(skip)]
+    #[builder(default = Vec::new())]
+    pub removal_task_keys: Vec<AgentDepartureKey>,
     pub spaces: u64,
     pub working_tasks: u64,
     pub planned_assignments: u64,
@@ -48,11 +61,11 @@ pub struct AgentDepartureKey {
 }
 
 impl AgentDeparture {
-    pub(crate) fn removal_metadata(&self) -> BTreeMap<String, serde_json::Value> {
+    pub(crate) fn removal_metadata(&self) -> BTreeMap<String, Value> {
         [(
             "canceled_tasks".into(),
             serde_json::json!(
-                self.canceled_task_keys
+                self.removal_task_keys
                     .iter()
                     .map(|item| &item.key)
                     .collect::<Vec<_>>()
@@ -62,6 +75,7 @@ impl AgentDeparture {
     }
 
     fn counted(mut self) -> Self {
+        self.removal_task_keys.sort();
         self.canceled_task_keys.sort();
         self.returned_task_keys.sort();
         self.withdrawn_request_keys.sort();
@@ -98,12 +112,62 @@ pub enum AgentMembershipEffect {
 #[builder(field_defaults(setter(into)))]
 pub struct AgentRemoval {
     pub outcome: String,
-    pub agent: crate::AgentIdentity,
+    pub agent: AgentIdentity,
     pub space: super::SpaceIdentity,
     pub effects: AgentDeparture,
 }
 
-fn departure_key(space: uuid::Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
+/// Projects work keys through the person's current memberships and read policy.
+/// Counts retain the complete departure scope, including spaces the person cannot read.
+pub async fn readable_agent_departure(
+    state: &LibraryState,
+    caller: &Caller,
+    mut effects: AgentDeparture,
+) -> Result<AgentDeparture, AgentMembershipError> {
+    caller.person()?;
+    state
+        .run_server_read(async |handle| {
+            handle
+                .check_live_tenant(&caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            let spaces = effects
+                .canceled_task_keys
+                .iter()
+                .chain(&effects.returned_task_keys)
+                .chain(&effects.withdrawn_request_keys)
+                .map(|item| require_stored_id(&item.space_id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let roles = super::space_access::roles_in_spaces(
+                handle.transaction(),
+                caller,
+                &spaces.into_iter().collect::<Vec<_>>(),
+            )
+            .await?;
+            let (readable_tasks, readable_requests) = readable_work_spaces(
+                state,
+                handle.transaction(),
+                caller,
+                &roles.keys().copied().collect::<Vec<_>>(),
+            )
+            .await?;
+            effects
+                .canceled_task_keys
+                .retain(|item| readable_tasks.contains(&item.space_id));
+            effects
+                .returned_task_keys
+                .retain(|item| readable_tasks.contains(&item.space_id));
+            effects
+                .withdrawn_request_keys
+                .retain(|item| readable_requests.contains(&item.space_id));
+            effects.work_transitions.clear();
+            effects.removal_task_keys.clear();
+            Ok(effects)
+        })
+        .await
+}
+
+fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
     AgentDepartureKey {
         space_id: space.to_string(),
         key: format_key(kind, number),
@@ -158,17 +222,17 @@ fn bounded_reason_name(name: &str, limit: usize) -> String {
 
 /// Resolves a person's removal space through membership or a matching sponsored agent.
 pub async fn read_agent_removal_space(
-    state: &crate::LibraryState,
+    state: &LibraryState,
     caller: &Caller,
     space: &str,
     agent: &str,
     sponsor: Option<&str>,
-) -> Result<crate::SpaceReference, AgentMembershipError> {
+) -> Result<SpaceReference, AgentMembershipError> {
     state
         .run_read(
             caller,
-            crate::WriteOperation::RemoveAgent,
-            crate::CallTarget::Space(space),
+            WriteOperation::RemoveAgent,
+            CallTarget::Space(space),
             async |handle| {
                 caller.person()?;
                 let access = super::space_access::check_space(
@@ -180,7 +244,7 @@ pub async fn read_agent_removal_space(
                 .await;
                 match access {
                     Ok(authorized) => {
-                        return Ok(crate::SpaceReference {
+                        return Ok(SpaceReference {
                             id: authorized.space.id.to_string(),
                         });
                     }
@@ -214,7 +278,10 @@ pub async fn preview_agent_departure(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
-    Ok(departure_rows(transaction, tenant, input).await?.counts())
+    departure_rows(transaction, tenant, input)
+        .await?
+        .effective_counts(transaction)
+        .await
 }
 
 pub async fn end_agent_work(
@@ -271,7 +338,7 @@ async fn withdraw_departure_requests(
     transaction: &DatabaseTransaction,
     rows: &DepartureRows,
     input: &AgentDepartureInput,
-    actor: Option<uuid::Uuid>,
+    actor: Option<Uuid>,
 ) -> Result<(), AgentMembershipError> {
     let mut groups = BTreeMap::<&str, Vec<_>>::new();
     for row in &rows.requests {
@@ -325,7 +392,7 @@ pub async fn end_sponsored_agent_work(
     write: &mut Write<'_>,
     tenant: &str,
     person: &str,
-    scope: (Option<uuid::Uuid>, AgentMembershipEffect),
+    scope: (Option<Uuid>, AgentMembershipEffect),
     cause: &str,
 ) -> anyhow::Result<AgentDeparture> {
     let rows = locked_sponsored_rows(write, tenant, person, scope).await?;
@@ -349,7 +416,7 @@ async fn sponsored_members(
     transaction: &DatabaseTransaction,
     tenant: &str,
     person: &str,
-    space: Option<uuid::Uuid>,
+    space: Option<Uuid>,
 ) -> Result<Vec<member::Model>, AgentMembershipError> {
     let spaces = SpaceRepository::builder()
         .connection(transaction)
@@ -367,7 +434,7 @@ async fn sponsored_members(
         .await?)
 }
 
-fn member_spaces(members: &[member::Model]) -> Vec<uuid::Uuid> {
+fn member_spaces(members: &[member::Model]) -> Vec<Uuid> {
     members
         .iter()
         .map(|row| row.space_id)
@@ -380,7 +447,7 @@ async fn locked_sponsored_rows(
     write: &Write<'_>,
     tenant: &str,
     person: &str,
-    scope: (Option<uuid::Uuid>, AgentMembershipEffect),
+    scope: (Option<Uuid>, AgentMembershipEffect),
 ) -> anyhow::Result<DepartureRows> {
     let transaction = write.transaction();
     let discovered = sponsored_members(transaction, tenant, person, scope.0).await?;
@@ -410,7 +477,7 @@ async fn sponsored_work_reason(
     transaction: &DatabaseTransaction,
     tenant: &str,
     person: &str,
-    (space, cause): (Option<uuid::Uuid>, &str),
+    (space, cause): (Option<Uuid>, &str),
 ) -> Result<String, AgentMembershipError> {
     if cause != "sponsor_role_changed" {
         return Ok("disconnected by Lorebay".into());
@@ -442,25 +509,26 @@ pub async fn preview_sponsored_agent_departure(
     transaction: &DatabaseTransaction,
     tenant: &str,
     person: &str,
-    scope: (Option<uuid::Uuid>, AgentMembershipEffect),
+    scope: (Option<Uuid>, AgentMembershipEffect),
 ) -> Result<AgentDeparture, AgentMembershipError> {
     let agents = sponsored_members(transaction, tenant, person, scope.0)
         .await?
         .into_iter()
         .filter_map(|row| row.agent_id)
         .collect::<BTreeSet<_>>();
-    Ok(departure_rows_for(
+    departure_rows_for(
         transaction,
         tenant,
         &agents.into_iter().collect::<Vec<_>>(),
         scope,
     )
     .await?
-    .counts())
+    .effective_counts(transaction)
+    .await
 }
 
 pub async fn remove_agent(
-    state: &crate::LibraryState,
+    state: &LibraryState,
     caller: &Caller,
     space: &str,
     agent: &str,
@@ -489,7 +557,7 @@ pub struct RemoveAgentInput {
 
 enum RemoveAgentStep {
     Failed(AgentMembershipError),
-    RefreshRole(Option<crate::OrgRole>),
+    RefreshRole(Option<OrgRole>),
     Repeated,
 }
 
@@ -499,14 +567,14 @@ impl From<anyhow::Error> for RemoveAgentStep {
     }
 }
 
-impl From<sea_orm::DbErr> for RemoveAgentStep {
-    fn from(error: sea_orm::DbErr) -> Self {
+impl From<DbErr> for RemoveAgentStep {
+    fn from(error: DbErr) -> Self {
         Self::Failed(error.into())
     }
 }
 
-impl From<crate::CallerError> for RemoveAgentStep {
-    fn from(error: crate::CallerError) -> Self {
+impl From<CallerError> for RemoveAgentStep {
+    fn from(error: CallerError) -> Self {
         Self::Failed(AgentMembershipError::Caller(error))
     }
 }
@@ -524,7 +592,7 @@ impl From<AgentMembershipError> for RemoveAgentStep {
 }
 
 pub async fn remove_agent_for_sponsor(
-    state: &crate::LibraryState,
+    state: &LibraryState,
     caller: &Caller,
     space: &str,
     input: RemoveAgentInput,
@@ -533,7 +601,7 @@ pub async fn remove_agent_for_sponsor(
 }
 
 pub async fn remove_agent_for_sponsor_keyed(
-    state: &crate::LibraryState,
+    state: &LibraryState,
     caller: &Caller,
     space: &str,
     input: RemoveAgentInput,
@@ -553,7 +621,7 @@ pub async fn remove_agent_for_sponsor_keyed(
 }
 
 async fn try_remove_agent_for_sponsor(
-    state: &crate::LibraryState,
+    state: &LibraryState,
     caller: &Caller,
     space: &str,
     input: &RemoveAgentInput,
@@ -602,8 +670,8 @@ async fn remove_agent_in(
     write
         .begin_operation(
             caller,
-            crate::WriteOperation::RemoveAgent,
-            crate::CallTarget::Space(space),
+            WriteOperation::RemoveAgent,
+            CallTarget::Space(space),
         )
         .await??;
     caller.person()?;
@@ -622,7 +690,7 @@ async fn remove_agent_in(
     let effects = if confirm && matches!(member.state.as_str(), "active" | "pending") {
         let effects = end_agent_work(write, &caller.tenant_id, &departure).await?;
         write.record_metadata(
-            crate::WriteOperation::RemoveAgent,
+            WriteOperation::RemoveAgent,
             &caller.tenant_id,
             vec![object_refs(
                 "agent",
@@ -645,7 +713,7 @@ async fn remove_agent_in(
     };
     Ok(AgentRemoval {
         outcome: if confirm { "done" } else { "preview" }.into(),
-        agent: crate::AgentIdentity {
+        agent: AgentIdentity {
             id: agent.into(),
             name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
         },
@@ -657,7 +725,7 @@ async fn remove_agent_in(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct DepartureRows {
-    cascaded: BTreeMap<uuid::Uuid, String>,
+    cascaded: BTreeMap<Uuid, String>,
     members: Vec<member::Model>,
     tasks: Vec<space_task::Model>,
     requests: Vec<space_person_request::Model>,
@@ -668,7 +736,7 @@ impl DepartureRows {
         task.planner_person_id.is_some() && !self.cascaded.contains_key(&task.id)
     }
 
-    fn cancellations<'a>(&'a self, reason: &'a str) -> BTreeMap<&'a str, Vec<uuid::Uuid>> {
+    fn cancellations<'a>(&'a self, reason: &'a str) -> BTreeMap<&'a str, Vec<Uuid>> {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for task in self.tasks.iter().filter(|task| !self.returns(task)) {
             let reason = self.cascaded.get(&task.id).map_or(reason, String::as_str);
@@ -677,42 +745,29 @@ impl DepartureRows {
         groups
     }
 
-    fn transitions(&self, cause: &str) -> Vec<crate::WorkTransition> {
+    fn transitions(&self, cause: &str) -> Vec<WorkTransition> {
         let tasks = self
             .tasks
             .iter()
-            .map(|row| {
-                let returned = self.returns(row);
-                work_transition(
-                    if returned {
-                        crate::TASK_UNCLAIMED
-                    } else {
-                        crate::TASK_CANCELED
-                    },
-                    object_refs("task", row.id, Some(row.space_id)),
-                    &format_key(KeyKind::Task, row.number),
-                    (&row.state, if returned { "planned" } else { "canceled" }),
-                    cause,
-                )
-            })
+            .map(|row| task_transition(row, self.returns(row), cause))
             .collect::<Vec<_>>();
         let task_refs = tasks
             .iter()
-            .filter_map(|task| task.refs.record.clone())
-            .map(|record| (record.id, record))
+            .filter_map(|task| task.refs.record.as_ref().map(|record| (record.id, task)))
             .collect::<BTreeMap<_, _>>();
         let requests = self
             .requests
             .iter()
-            .map(|row| Self::request_transition(row, cause, &task_refs));
+            .map(|row| Self::request_transition(row, cause, &task_refs))
+            .collect::<Vec<_>>();
         tasks.into_iter().chain(requests).collect()
     }
 
     fn request_transition(
         row: &space_person_request::Model,
         cause: &str,
-        tasks: &BTreeMap<uuid::Uuid, crate::RecordRef>,
-    ) -> crate::WorkTransition {
+        tasks: &BTreeMap<Uuid, &WorkTransition>,
+    ) -> WorkTransition {
         let mut transition = work_transition(
             crate::REQUEST_WITHDRAWN,
             object_refs("request", row.id, Some(row.space_id)),
@@ -724,7 +779,7 @@ impl DepartureRows {
             ("kind".into(), serde_json::json!(row.kind)),
             ("blocking".into(), serde_json::json!(row.blocking)),
             ("waits_on_before".into(), serde_json::json!(row.waits_on)),
-            ("waits_on_after".into(), serde_json::Value::Null),
+            ("waits_on_after".into(), Value::Null),
             (
                 "asker".into(),
                 serde_json::json!(row.requester_agent_id.is_none().then_some(row.requested_by)),
@@ -738,12 +793,45 @@ impl DepartureRows {
                 serde_json::json!(row.requester_agent_id.map(|_| row.requested_by)),
             ),
         ]);
-        transition.refs.outermost = row.from_task_id.and_then(|id| tasks.get(&id)).cloned();
+        if let Some(task) = row.from_task_id.and_then(|id| tasks.get(&id)) {
+            transition.refs.outermost = task.refs.record.clone();
+            transition.fact_names = task.fact_names.clone();
+        }
         transition
     }
 
+    async fn effective_counts(
+        mut self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<AgentDeparture, AgentMembershipError> {
+        let now = super::request_decide::database_now(transaction).await?;
+        let pending = PersonRequestRepository::builder()
+            .connection(transaction)
+            .build()
+            .pending_ids_at(
+                &self.requests.iter().map(|row| row.id).collect::<Vec<_>>(),
+                now,
+            )
+            .await?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        self.requests.retain(|row| pending.contains(&row.id));
+        Ok(self.counts())
+    }
+
     fn counts(&self) -> AgentDeparture {
+        let sponsors = self
+            .members
+            .iter()
+            .map(|row| row.account_id)
+            .collect::<BTreeSet<_>>();
         AgentDeparture {
+            removal_task_keys: self
+                .tasks
+                .iter()
+                .filter(|row| !self.returns(row) && sponsors.contains(&task_sponsor(row)))
+                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .collect(),
             spaces: self
                 .members
                 .iter()
@@ -881,8 +969,8 @@ async fn departure_rows(
 async fn departure_rows_for(
     transaction: &DatabaseTransaction,
     tenant: &str,
-    agents: &[uuid::Uuid],
-    (space, membership): (Option<uuid::Uuid>, AgentMembershipEffect),
+    agents: &[Uuid],
+    (space, membership): (Option<Uuid>, AgentMembershipEffect),
 ) -> Result<DepartureRows, AgentMembershipError> {
     let spaces = SpaceRepository::builder()
         .connection(transaction)
@@ -930,8 +1018,8 @@ async fn departure_rows_for(
 async fn cascade_departure_tasks(
     transaction: &DatabaseTransaction,
     mut tasks: Vec<space_task::Model>,
-    agents: &[uuid::Uuid],
-) -> Result<(Vec<space_task::Model>, BTreeMap<uuid::Uuid, String>), AgentMembershipError> {
+    agents: &[Uuid],
+) -> Result<(Vec<space_task::Model>, BTreeMap<Uuid, String>), AgentMembershipError> {
     let repository = TaskRepository::builder().connection(transaction).build();
     let parent_ids = tasks
         .iter()
@@ -940,15 +1028,23 @@ async fn cascade_departure_tasks(
     let parents = repository
         .by_ids(&parent_ids.into_iter().collect::<Vec<_>>())
         .await?;
-    let mut frontier = tasks
+    let canceled_parents = parents
         .iter()
-        .filter(|task| task.planner_person_id.is_none())
-        .chain(parents.iter().filter(|parent| parent.state == "canceled"))
-        .map(|task| (task.id, task.number))
+        .filter(|parent| parent.state == "canceled")
+        .map(|parent| (parent.id, parent.number))
         .collect::<BTreeMap<_, _>>();
+    let mut frontier = BTreeMap::new();
+    let mut cascaded = BTreeMap::new();
+    for task in &tasks {
+        if task.planner_person_id.is_none() {
+            frontier.insert(task.id, task.number);
+        } else if let Some(number) = task.parent_id.and_then(|id| canceled_parents.get(&id)) {
+            cascaded.insert(task.id, cascade_reason(*number));
+            frontier.insert(task.id, task.number);
+        }
+    }
     let mut seen = frontier.keys().copied().collect::<BTreeSet<_>>();
     let mut known = tasks.iter().map(|task| task.id).collect::<BTreeSet<_>>();
-    let mut cascaded = BTreeMap::new();
     while !frontier.is_empty() {
         let children = repository
             .planned_children(&frontier.keys().copied().collect::<Vec<_>>(), agents)
@@ -959,13 +1055,7 @@ async fn cascade_departure_tasks(
                 continue;
             }
             if let Some(number) = child.parent_id.and_then(|id| frontier.get(&id)) {
-                cascaded.insert(
-                    child.id,
-                    format!(
-                        "not needed: {} was canceled",
-                        format_key(KeyKind::Task, *number)
-                    ),
-                );
+                cascaded.insert(child.id, cascade_reason(*number));
             }
             next.insert(child.id, child.number);
             if known.insert(child.id) {
@@ -979,9 +1069,9 @@ async fn cascade_departure_tasks(
 
 async fn lock_sponsor_work(
     transaction: &DatabaseTransaction,
-    spaces: &[uuid::Uuid],
-    agents: &[uuid::Uuid],
-    member_ids: &[uuid::Uuid],
+    spaces: &[Uuid],
+    agents: &[Uuid],
+    member_ids: &[Uuid],
     person: &str,
 ) -> anyhow::Result<()> {
     let tasks = TaskRepository::builder()
@@ -1073,7 +1163,7 @@ async fn locked_removal_target(
             super::SpaceRole::Admin | super::SpaceRole::Owner
         )
     {
-        return Err(AgentMembershipError::from(crate::SpaceAccessError::PermissionRequired).into());
+        return Err(AgentMembershipError::from(SpaceAccessError::PermissionRequired).into());
     }
     Ok((authorized.into(), member))
 }
@@ -1081,8 +1171,8 @@ async fn locked_removal_target(
 async fn lock_agent_space_member(
     transaction: &DatabaseTransaction,
     tenant_id: &str,
-    space_id: uuid::Uuid,
-    agent_id: uuid::Uuid,
+    space_id: Uuid,
+    agent_id: Uuid,
 ) -> Result<Option<member::Model>, AgentMembershipError> {
     let repo = MemberRepository::builder().connection(transaction).build();
     let Some(preview) = repo.by_agent(space_id, agent_id).await? else {
@@ -1114,9 +1204,9 @@ async fn refresh_locked_caller(
         .state()
         .refresh_caller(write.transaction(), caller)
         .await
-        .map_err(|error| match error.downcast::<crate::CallerError>() {
+        .map_err(|error| match error.downcast::<CallerError>() {
             Ok(caller_error) => AgentMembershipError::Caller(caller_error),
-            Err(error) => match error.downcast::<crate::TenantError>() {
+            Err(error) => match error.downcast::<TenantError>() {
                 Ok(tenant_error) => AgentMembershipError::Space(tenant_error.into()),
                 Err(error) => AgentMembershipError::Internal(error),
             },
@@ -1193,9 +1283,9 @@ async fn require_sponsored_removal_permission(
     }
     let sentence =
         sponsored_removal_words(write, caller, member, sponsor, space.to_owned()).await?;
-    Err(crate::CallerError::Refused(
-        crate::Refusal::builder()
-            .kind(crate::RefusalKind::Rule)
+    Err(CallerError::Refused(
+        Refusal::builder()
+            .kind(RefusalKind::Rule)
             .code("access.role_not_allowed")
             .sentence(sentence)
             .build(),
@@ -1215,8 +1305,8 @@ async fn sponsored_removal_words(
         .remove(&caller.tenant_id)
         .ok_or_else(|| anyhow::anyhow!("Missing removal tenant"))?;
     Ok(write.state().settings().server_words.render(
-        crate::ServerWordPlace::SponsorOnlyAgentControl,
-        &crate::ServerWordsInput::builder()
+        ServerWordPlace::SponsorOnlyAgentControl,
+        &ServerWordsInput::builder()
             .agent(member.agent_name.clone().unwrap_or_default())
             .sponsor(sponsor)
             .tenant(tenant.name)
@@ -1273,7 +1363,7 @@ async fn end_memberships(
 }
 
 async fn replay_agent_removal(
-    state: &crate::LibraryState,
+    state: &LibraryState,
     caller: &Caller,
     space: &str,
     input: &RemoveAgentInput,
@@ -1281,8 +1371,8 @@ async fn replay_agent_removal(
     state
         .run_read(
             caller,
-            crate::WriteOperation::RemoveAgent,
-            crate::CallTarget::Space(space),
+            WriteOperation::RemoveAgent,
+            CallTarget::Space(space),
             async |handle| {
                 caller.person()?;
                 handle
@@ -1321,7 +1411,7 @@ async fn replay_agent_removal(
                 };
                 Ok(AgentRemoval {
                     outcome: if input.confirm { "done" } else { "preview" }.into(),
-                    agent: crate::AgentIdentity {
+                    agent: AgentIdentity {
                         id: input.agent.clone(),
                         name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
                     },
@@ -1355,8 +1445,8 @@ async fn removal_input(
 }
 
 async fn authorize_removal_replay(
-    state: &crate::LibraryState,
-    handle: crate::OperationHandle<'_>,
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     (space, member, sponsor): (&str, &member::Model, Option<&str>),
 ) -> Result<(), AgentMembershipError> {
@@ -1401,19 +1491,19 @@ async fn authorize_removal_replay(
 }
 
 fn work_transition(
-    kind: crate::EventKind,
-    mut refs: crate::Refs,
+    kind: EventKind,
+    mut refs: Refs,
     key: &str,
     (before, after): (&str, &str),
     cause: &str,
-) -> crate::WorkTransition {
+) -> WorkTransition {
     if let Some(record) = refs.record.as_mut() {
         record.key = Some(key.into());
     }
-    crate::WorkTransition::builder()
+    WorkTransition::builder()
         .kind(kind)
         .refs(refs)
-        .states(crate::States {
+        .states(States {
             before: Some(before.into()),
             after: Some(after.into()),
         })
@@ -1421,57 +1511,89 @@ fn work_transition(
         .build()
 }
 
-/// Projects work keys through the person's current memberships and read policy.
-/// Counts retain the complete departure scope, including spaces the person cannot read.
-pub async fn readable_agent_departure(
-    state: &crate::LibraryState,
+fn cascade_reason(number: i64) -> String {
+    format!(
+        "not needed: {} was canceled",
+        format_key(KeyKind::Task, number)
+    )
+}
+
+fn task_sponsor(task: &space_task::Model) -> Uuid {
+    if task.state == "planned" {
+        task.planner_person_id.unwrap_or(task.person_id)
+    } else {
+        task.person_id
+    }
+}
+
+fn task_transition(row: &space_task::Model, returned: bool, cause: &str) -> WorkTransition {
+    let mut transition = work_transition(
+        if returned {
+            crate::TASK_UNCLAIMED
+        } else {
+            crate::TASK_CANCELED
+        },
+        object_refs("task", row.id, Some(row.space_id)),
+        &format_key(KeyKind::Task, row.number),
+        (&row.state, if returned { "planned" } else { "canceled" }),
+        cause,
+    );
+    let agent = if row.state == "planned" {
+        row.planner_agent_id
+    } else {
+        row.agent_id
+    };
+    transition.metadata = BTreeMap::from([
+        (
+            TARGET_PUBLIC_ID.into(),
+            Value::String(encode_task_id(row.random_id)),
+        ),
+        ("agent".into(), serde_json::json!(agent)),
+    ]);
+    if !returned {
+        transition.recipients = vec![task_sponsor(row)];
+    }
+    transition.fact_names.insert(
+        row.id,
+        FactName {
+            name: row.title.clone(),
+            scopes: vec![
+                Scope {
+                    kind: ScopeKind::Space,
+                    id: row.space_id,
+                },
+                Scope {
+                    kind: ScopeKind::Record,
+                    id: row.id,
+                },
+            ],
+        },
+    );
+    transition
+}
+
+async fn readable_work_spaces(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
     caller: &Caller,
-    mut effects: AgentDeparture,
-) -> Result<AgentDeparture, AgentMembershipError> {
-    caller.person()?;
-    state
-        .run_server_read(async |handle| {
-            handle
-                .check_live_tenant(&caller.tenant_id)
-                .await
-                .map_err(SpaceAccessError::from)?;
-            let spaces = effects
-                .canceled_task_keys
-                .iter()
-                .chain(&effects.returned_task_keys)
-                .chain(&effects.withdrawn_request_keys)
-                .map(|item| require_stored_id(&item.space_id))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            let roles = super::space_access::roles_in_spaces(
-                handle.transaction(),
+    spaces: &[Uuid],
+) -> Result<(BTreeSet<String>, BTreeSet<String>), AgentMembershipError> {
+    let mut tasks = BTreeSet::new();
+    let mut requests = BTreeSet::new();
+    // The Host policy accepts one scoped operation per call.
+    for space in spaces {
+        let id = space.to_string();
+        for (operation, readable) in [("get_task", &mut tasks), ("get_request", &mut requests)] {
+            let call = CallContext {
                 caller,
-                &spaces.into_iter().collect::<Vec<_>>(),
-            )
-            .await?;
-            let mut readable = BTreeSet::new();
-            for space in roles.keys() {
-                let id = space.to_string();
-                let call = crate::CallContext {
-                    caller,
-                    operation: crate::CallOperation::Read("get_space"),
-                    target: crate::CallTarget::Space(&id),
-                    person_add: None,
-                };
-                if state.allow_call(handle.transaction(), &call).await?.is_ok() {
-                    readable.insert(id);
-                }
+                operation: CallOperation::Read(operation),
+                target: CallTarget::Space(&id),
+                person_add: None,
+            };
+            if state.allow_call(transaction, &call).await?.is_ok() {
+                readable.insert(id.clone());
             }
-            effects
-                .canceled_task_keys
-                .retain(|item| readable.contains(&item.space_id));
-            effects
-                .returned_task_keys
-                .retain(|item| readable.contains(&item.space_id));
-            effects
-                .withdrawn_request_keys
-                .retain(|item| readable.contains(&item.space_id));
-            effects.work_transitions.clear();
-            Ok(effects)
-        })
-        .await
+        }
+    }
+    Ok((tasks, requests))
 }

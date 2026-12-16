@@ -58,51 +58,56 @@ pub async fn keep_moment_facts(
     event: &Event,
     names: &BTreeMap<Uuid, FactName>,
 ) -> Result<(), DbErr> {
-    if names.is_empty() {
-        return Ok(());
-    }
-    let roots = root_scopes(event.tenant_id, event.account_id);
-    let scopes: Vec<_> = roots
+    keep_moment_facts_batch(transaction, &[(event, names)]).await
+}
+
+/// Keeps non-erased names for all supplied moments before their events are appended.
+pub(crate) async fn keep_moment_facts_batch(
+    transaction: &DatabaseTransaction,
+    facts: &[(&Event, &BTreeMap<Uuid, FactName>)],
+) -> Result<(), DbErr> {
+    let scopes = facts
         .iter()
-        .copied()
-        .chain(names.values().flat_map(|name| name.scopes.iter().copied()))
-        .collect();
+        .filter(|(_, names)| !names.is_empty())
+        .flat_map(|(event, names)| {
+            root_scopes(event.tenant_id, event.account_id)
+                .into_iter()
+                .chain(names.values().flat_map(|name| name.scopes.iter().copied()))
+        })
+        .collect::<Vec<_>>();
     let covered = covered_tombstone_scopes(transaction, &scopes).await?;
-    if roots.iter().any(|scope| covered.contains(scope)) {
-        return Ok(());
+    let mut kept = Vec::new();
+    let mut rows = Vec::new();
+    for (event, names) in facts {
+        if root_scopes(event.tenant_id, event.account_id)
+            .iter()
+            .any(|scope| covered.contains(scope))
+        {
+            continue;
+        }
+        let names = names
+            .iter()
+            .filter(|(_, name)| !name.scopes.iter().any(|scope| covered.contains(scope)))
+            .map(|(id, name)| (*id, name))
+            .collect::<BTreeMap<_, _>>();
+        if names.is_empty() {
+            continue;
+        }
+        rows.push(fact_row(event, &names)?);
+        kept.push((event.id, names));
     }
-    let names: BTreeMap<_, _> = names
-        .iter()
-        .filter(|(_, name)| !name.scopes.iter().any(|scope| covered.contains(scope)))
-        .map(|(id, name)| (*id, name))
-        .collect();
-    if names.is_empty() {
-        return Ok(());
+    let inserted = insert_fact_rows(transaction, &rows).await?;
+    let mut scopes = Vec::new();
+    for (id, names) in kept {
+        if inserted.contains(&id) {
+            scopes.extend(fact_scope_rows(id, &names)?);
+        }
     }
-    let text: BTreeMap<_, _> = names.iter().map(|(id, name)| (*id, &name.name)).collect();
-    let mut recipients = event.recipients.clone();
-    recipients.sort_unstable();
-    recipients.dedup();
-    let now = Utc::now().fixed_offset();
-    let row = ActiveModel {
-        event_id: Set(event.id),
-        tenant_id: Set(event.tenant_id),
-        account_id: Set(event.account_id),
-        recipients: Set(to_value(recipients).map_err(json_error)?),
-        names: Set(to_value(text).map_err(json_error)?),
-        held_until: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-    };
-    if matches!(
-        Entity::insert(row)
-            .on_conflict(OnConflict::column(Column::EventId).do_nothing().to_owned())
-            .try_insert()
+    // Five bound columns per scope keep SQLite inserts below its parameter limit.
+    for chunk in scopes.chunks(READ_CHUNK / 5) {
+        fact_scope::Entity::insert_many(chunk.iter().cloned())
             .exec(transaction)
-            .await?,
-        TryInsertResult::Inserted(_)
-    ) {
-        insert_fact_scopes(transaction, event.id, &names).await?;
+            .await?;
     }
     Ok(())
 }
@@ -197,11 +202,50 @@ pub(crate) async fn delete_moment_facts(
 
 const READ_CHUNK: usize = 500;
 
-async fn insert_fact_scopes(
-    tx: &DatabaseTransaction,
+fn fact_row(event: &Event, names: &BTreeMap<Uuid, &FactName>) -> Result<ActiveModel, DbErr> {
+    let text = names
+        .iter()
+        .map(|(id, name)| (*id, &name.name))
+        .collect::<BTreeMap<_, _>>();
+    let mut recipients = event.recipients.clone();
+    recipients.sort_unstable();
+    recipients.dedup();
+    let now = Utc::now().fixed_offset();
+    Ok(ActiveModel {
+        event_id: Set(event.id),
+        tenant_id: Set(event.tenant_id),
+        account_id: Set(event.account_id),
+        recipients: Set(to_value(recipients).map_err(json_error)?),
+        names: Set(to_value(text).map_err(json_error)?),
+        held_until: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+    })
+}
+
+async fn insert_fact_rows(
+    transaction: &DatabaseTransaction,
+    rows: &[ActiveModel],
+) -> Result<BTreeSet<Uuid>, DbErr> {
+    let mut inserted = BTreeSet::new();
+    // Eight bound columns per fact keep SQLite inserts below its parameter limit.
+    for chunk in rows.chunks(READ_CHUNK / 8) {
+        if let TryInsertResult::Inserted(rows) = Entity::insert_many(chunk.iter().cloned())
+            .on_conflict(OnConflict::column(Column::EventId).do_nothing().to_owned())
+            .try_insert()
+            .exec_with_returning_many(transaction)
+            .await?
+        {
+            inserted.extend(rows.into_iter().map(|row| row.event_id));
+        }
+    }
+    Ok(inserted)
+}
+
+fn fact_scope_rows(
     event_id: Uuid,
     names: &BTreeMap<Uuid, &FactName>,
-) -> Result<(), DbErr> {
+) -> Result<Vec<fact_scope::ActiveModel>, DbErr> {
     let mut scopes: BTreeMap<(&str, Uuid), BTreeSet<Uuid>> = BTreeMap::new();
     for (id, name) in names {
         for scope in &name.scopes {
@@ -212,7 +256,7 @@ async fn insert_fact_scopes(
         }
     }
     let now = Utc::now().fixed_offset();
-    let rows = scopes
+    scopes
         .into_iter()
         .map(|((kind, id), name_ids)| {
             Ok(fact_scope::ActiveModel {
@@ -223,14 +267,7 @@ async fn insert_fact_scopes(
                 created_at: Set(now),
             })
         })
-        .collect::<Result<Vec<_>, DbErr>>()?;
-    // Five bound columns per row keep SQLite inserts below its parameter limit.
-    for chunk in rows.chunks(READ_CHUNK / 5) {
-        fact_scope::Entity::insert_many(chunk.iter().cloned())
-            .exec(tx)
-            .await?;
-    }
-    Ok(())
+        .collect()
 }
 
 async fn filter_chunk_facts<C: ConnectionTrait>(

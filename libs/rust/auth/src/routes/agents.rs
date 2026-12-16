@@ -7,9 +7,11 @@ use axum::{
     http::{StatusCode, request::Parts},
 };
 use lorebay_core::{
+    AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
+};
+use lorebay_core::{
     AgentMembershipError, PageOptions, SpaceError, resolve_caller_namespace as read_namespace,
 };
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_http::{
     IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed, server_internal,
@@ -143,8 +145,17 @@ pub(crate) struct AgentEffectKeyResponse {
     key: String,
 }
 
-impl From<lorebay_core::AgentDepartureKey> for AgentEffectKeyResponse {
-    fn from(value: lorebay_core::AgentDepartureKey) -> Self {
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentControlResponse {
+    outcome: String,
+    agents: Vec<NamedAgentResponse>,
+    connections: Vec<String>,
+    effects: Option<AgentEffectsResponse>,
+}
+
+impl From<AgentDepartureKey> for AgentEffectKeyResponse {
+    fn from(value: AgentDepartureKey) -> Self {
         Self {
             space_id: value.space_id,
             key: value.key,
@@ -152,8 +163,8 @@ impl From<lorebay_core::AgentDepartureKey> for AgentEffectKeyResponse {
     }
 }
 
-impl From<lorebay_core::AgentDeparture> for AgentEffectsResponse {
-    fn from(effects: lorebay_core::AgentDeparture) -> Self {
+impl From<AgentDeparture> for AgentEffectsResponse {
+    fn from(effects: AgentDeparture) -> Self {
         Self {
             spaces: effects.spaces,
             working_tasks: effects.working_tasks,
@@ -176,15 +187,6 @@ impl From<lorebay_core::AgentDeparture> for AgentEffectsResponse {
                 .collect(),
         }
     }
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct AgentControlResponse {
-    outcome: String,
-    agents: Vec<NamedAgentResponse>,
-    connections: Vec<String>,
-    effects: Option<AgentEffectsResponse>,
 }
 
 impl From<AgentControl> for AgentControlResponse {

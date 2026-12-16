@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -13,14 +13,14 @@ use uuid::Uuid;
 use super::{
     Actor, ActorChannel, ActorKind, Event, FactName, OWNER_AUTHORIZED, REQUEST_ASKER,
     REQUEST_ASKER_AGENT, REQUEST_WAITS_ON_AFTER, TARGET_PUBLIC_ID, keep_moment_facts,
-    target_scope_kind,
+    keep_moment_facts_batch, target_scope_kind,
 };
 use crate::domain::display_name_or_derived;
 use crate::domain::id::encode_task_id;
 use crate::domain::role_in_space;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
-    space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
+    member, space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
 };
 use crate::repository::MemberRepository;
 use crate::{
@@ -172,7 +172,7 @@ pub const REQUEST_REVISED: EventKind = EventKind {
     name: "request.revised",
     version: 1,
 };
-/// `WithdrawPersonRequest` and `WithdrawRequest`.
+/// An explicit withdrawal, or a request withdrawn by departure cleanup.
 pub const REQUEST_WITHDRAWN: EventKind = EventKind {
     name: "request.withdrawn",
     version: 1,
@@ -187,7 +187,7 @@ pub const SPACE_CREATED: EventKind = EventKind {
     name: "space.created",
     version: 1,
 };
-/// A departure cancels a task started by an agent.
+/// A task canceled directly, by departure or by a parent cancellation cascade.
 pub const TASK_CANCELED: EventKind = EventKind {
     name: "task.canceled",
     version: 1,
@@ -460,6 +460,7 @@ pub(crate) async fn append_write_events(
     records: &[OperationWriteRecord],
 ) -> Result<()> {
     let mut events = Vec::with_capacity(records.len());
+    let mut transition_facts = Vec::new();
     for record in records {
         let (operation, default_kind) = wire(record.operation);
         for transition in &record.work_transitions {
@@ -472,8 +473,11 @@ pub(crate) async fn append_write_events(
             event
                 .metadata
                 .insert("cause".into(), Value::String(transition.cause.clone()));
-            complete(transaction, record, transition.kind, &mut event).await?;
-            keep_names(transaction, &event, &BTreeMap::new()).await?;
+            if transition.kind == TASK_CANCELED {
+                event.recipients = cancellation_recipients(&event, &transition.recipients);
+            }
+            request_moment(transition.kind, &mut event)?;
+            transition_facts.push((event.clone(), transition.fact_names.clone()));
             events.push(event);
         }
         let Some(kind) = record.event_kind.or(default_kind) else {
@@ -500,6 +504,7 @@ pub(crate) async fn append_write_events(
             events.push(event);
         }
     }
+    keep_transition_names(transaction, &transition_facts).await?;
     state.events().append(transaction, &events).await?;
     Ok(())
 }
@@ -1039,4 +1044,171 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
         });
     }
     Ok(())
+}
+
+async fn keep_transition_names(
+    transaction: &DatabaseTransaction,
+    facts: &[(Event, BTreeMap<Uuid, FactName>)],
+) -> Result<()> {
+    if facts.is_empty() {
+        return Ok(());
+    }
+    let names = transition_scope_names(transaction, facts).await?;
+    let agents = transition_agent_names(transaction, facts).await?;
+    let mut kept = Vec::new();
+    for (event, carried) in facts {
+        let mut selected = carried.clone();
+        for id in [
+            event.tenant_id,
+            event.refs.space_id,
+            event.actor.as_ref().map(|actor| actor.person_id),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(name) = names.get(&id) {
+                selected.insert(id, name.clone());
+            }
+        }
+        if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
+            && let Some(name) = agents.get(&(space, agent))
+        {
+            selected.insert(
+                agent,
+                FactName {
+                    name: name.clone(),
+                    scopes: vec![
+                        Scope {
+                            kind: ScopeKind::Space,
+                            id: space,
+                        },
+                        Scope {
+                            kind: ScopeKind::Record,
+                            id: agent,
+                        },
+                    ],
+                },
+            );
+        }
+        kept.push((event, selected));
+    }
+    keep_moment_facts_batch(
+        transaction,
+        &kept
+            .iter()
+            .map(|(event, names)| (*event, names))
+            .collect::<Vec<_>>(),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn transition_scope_names(
+    transaction: &DatabaseTransaction,
+    facts: &[(Event, BTreeMap<Uuid, FactName>)],
+) -> Result<BTreeMap<Uuid, FactName>> {
+    let tenants = facts
+        .iter()
+        .filter_map(|(event, _)| event.tenant_id)
+        .collect::<BTreeSet<_>>();
+    let spaces = facts
+        .iter()
+        .filter_map(|(event, _)| event.refs.space_id)
+        .collect::<BTreeSet<_>>();
+    let people = facts
+        .iter()
+        .filter_map(|(event, _)| event.actor.as_ref().map(|actor| actor.person_id))
+        .collect::<BTreeSet<_>>();
+    let tenants = find_names::<space_tenant::Entity>(
+        transaction,
+        tenants,
+        [space_tenant::Column::Id, space_tenant::Column::Name],
+    )
+    .await?;
+    let spaces = find_names::<space::Entity>(
+        transaction,
+        spaces,
+        [space::Column::Id, space::Column::Name],
+    )
+    .await?;
+    let people = find_names::<space_person::Entity>(
+        transaction,
+        people,
+        [space_person::Column::Id, space_person::Column::Name],
+    )
+    .await?;
+    let mut names = BTreeMap::new();
+    for (kind, rows) in [
+        (ScopeKind::Tenant, tenants),
+        (ScopeKind::Space, spaces),
+        (ScopeKind::Record, people),
+    ] {
+        for (id, name) in rows {
+            let scopes = if kind == ScopeKind::Tenant {
+                Vec::new()
+            } else {
+                vec![Scope { kind, id }]
+            };
+            names.insert(id, FactName { name, scopes });
+        }
+    }
+    Ok(names)
+}
+
+async fn transition_agent_names(
+    transaction: &DatabaseTransaction,
+    facts: &[(Event, BTreeMap<Uuid, FactName>)],
+) -> Result<BTreeMap<(Uuid, Uuid), String>> {
+    let spaces = facts
+        .iter()
+        .filter_map(|(event, _)| event.refs.space_id)
+        .collect::<BTreeSet<_>>();
+    let agents = facts
+        .iter()
+        .filter_map(|(event, _)| agent_subject(event))
+        .collect::<BTreeSet<_>>();
+    Ok(member::Entity::find()
+        .select_only()
+        .columns([
+            member::Column::SpaceId,
+            member::Column::AgentId,
+            member::Column::AgentName,
+        ])
+        .filter(member::Column::SpaceId.is_in(spaces))
+        .filter(member::Column::AgentId.is_in(agents))
+        .into_tuple::<(Uuid, Uuid, Option<String>)>()
+        .all(transaction)
+        .await?
+        .into_iter()
+        .filter_map(|(space, agent, name)| Some(((space, agent), name?)))
+        .collect())
+}
+
+async fn find_names<E: EntityTrait>(
+    transaction: &DatabaseTransaction,
+    ids: BTreeSet<Uuid>,
+    [id, name]: [E::Column; 2],
+) -> Result<Vec<(Uuid, String)>> {
+    Ok(E::find()
+        .filter(id.is_in(ids))
+        .select_only()
+        .columns([id, name])
+        .into_tuple()
+        .all(transaction)
+        .await?)
+}
+
+fn cancellation_recipients(event: &Event, recipients: &[Uuid]) -> Vec<Uuid> {
+    let Some(actor) = event
+        .actor
+        .as_ref()
+        .filter(|actor| actor.kind == ActorKind::Person)
+    else {
+        return Vec::new();
+    };
+    recipients
+        .iter()
+        .copied()
+        .filter(|person| *person != actor.person_id)
+        .collect()
 }

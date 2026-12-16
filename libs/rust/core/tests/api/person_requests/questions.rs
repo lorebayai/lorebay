@@ -2,21 +2,21 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
-    ActorChannel, AskApproval, AskQuestion, AskedRequest, Caller, CreatedTask, DecidedRequest,
-    Event, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
+    ActorChannel, AgentDeparture, AskApproval, AskQuestion, AskedRequest, Caller, CreatedTask,
+    DecidedRequest, Event, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer, RequestApproval,
     RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskChanges, WaitingRequestFilters,
     answer_request, approve_request, ask_approval, ask_question, change_space_member_role,
     change_task, decline_request, list_agent_waiting_requests, list_person_requests,
     list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
-    record_pickup_if_needed, record_request_pickup, withdraw_person_request,
+    record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_types::Parts;
 use sea_orm::{
-    ConnectionTrait,
+    ConnectionTrait, TransactionTrait,
     sea_query::{Alias, Expr, ExprTrait, Query},
 };
 use serde_json::{Value, json};
@@ -1563,14 +1563,9 @@ async fn depart_held(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     }
     let deadline = backdate(fixture, &expired.request.details.id).await?;
-    let removed = lorebay_core::remove_agent(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        fixture.agent.agent.as_ref().unwrap().id.as_str(),
-        true,
-    )
-    .await?;
+    let preview = preview_held_departure(fixture, &live).await?;
+    let agent = fixture.agent.agent()?;
+    let removed = remove_agent(&fixture.state, &fixture.person, SPACE, agent, true).await?;
     let expired_read =
         read_person_request(&fixture.state, &holder, SPACE, &expired.request.details.id).await?;
     assert_eq!(expired_read.details.status, PersonRequestStatus::Resolved);
@@ -1597,5 +1592,43 @@ async fn depart_held(fixture: &Fixture) -> anyhow::Result<()> {
     .unwrap_err();
     assert_eq!(error.code(), "request.already_withdrawn");
     assert_eq!(removed.effects.requests, 1);
+    assert_eq!(
+        removed.effects.withdrawn_request_keys,
+        preview.withdrawn_request_keys
+    );
     Ok(())
+}
+
+async fn preview_held_departure(
+    fixture: &Fixture,
+    live: &AskedRequest,
+) -> anyhow::Result<AgentDeparture> {
+    let preview = remove_agent(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        fixture.agent.agent()?,
+        false,
+    )
+    .await?;
+    let transaction = fixture.database.begin().await?;
+    let sponsor = lorebay_core::preview_sponsored_agent_departure(
+        &transaction,
+        &fixture.person.tenant_id,
+        fixture.person.person_id(),
+        (None, lorebay_core::AgentMembershipEffect::Remove),
+    )
+    .await?;
+    transaction.rollback().await?;
+    assert_eq!(preview.effects.requests, 1);
+    assert_eq!(sponsor.requests, 1);
+    assert_eq!(
+        preview.effects.withdrawn_request_keys,
+        sponsor.withdrawn_request_keys
+    );
+    assert_eq!(
+        preview.effects.withdrawn_request_keys[0].key,
+        live.request.details.key
+    );
+    Ok(preview.effects)
 }

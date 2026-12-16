@@ -4,7 +4,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::routing::{delete, post};
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_core::{
+    AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
+};
 use lorebay_core::{
     NewSpace, Space, SpaceChanges, SpaceRole, TaskKeyword, change_space, create_space_as_owner_in,
     list_spaces, read_space,
@@ -579,8 +581,24 @@ pub(crate) struct AgentEffectKeyResponse {
     key: String,
 }
 
-impl From<lorebay_core::AgentDepartureKey> for AgentEffectKeyResponse {
-    fn from(value: lorebay_core::AgentDepartureKey) -> Self {
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentIdentityResponse {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RemoveAgentResponse {
+    outcome: String,
+    agent: AgentIdentityResponse,
+    space: TaskSpaceResponse,
+    effects: AgentEffectsResponse,
+}
+
+impl From<AgentDepartureKey> for AgentEffectKeyResponse {
+    fn from(value: AgentDepartureKey) -> Self {
         Self {
             space_id: value.space_id,
             key: value.key,
@@ -588,8 +606,8 @@ impl From<lorebay_core::AgentDepartureKey> for AgentEffectKeyResponse {
     }
 }
 
-impl From<lorebay_core::AgentDeparture> for AgentEffectsResponse {
-    fn from(effects: lorebay_core::AgentDeparture) -> Self {
+impl From<AgentDeparture> for AgentEffectsResponse {
+    fn from(effects: AgentDeparture) -> Self {
         Self {
             spaces: effects.spaces,
             working_tasks: effects.working_tasks,
@@ -612,22 +630,6 @@ impl From<lorebay_core::AgentDeparture> for AgentEffectsResponse {
                 .collect(),
         }
     }
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct AgentIdentityResponse {
-    id: String,
-    name: String,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct RemoveAgentResponse {
-    outcome: String,
-    agent: AgentIdentityResponse,
-    space: TaskSpaceResponse,
-    effects: AgentEffectsResponse,
 }
 
 #[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
