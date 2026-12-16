@@ -1,3 +1,4 @@
+use crate::helpers::done_body;
 use std::fs;
 use std::path::Path;
 use std::process::Output;
@@ -64,7 +65,15 @@ pub async fn person_request_json(server: &Server, arguments: &[&str]) -> Value {
     if arguments[0] == "list" {
         json!(list_items(&output))
     } else {
-        parent_submission(body(&output).clone())
+        let result = if arguments[0] == "show" {
+            body(&output)
+        } else {
+            done_body(&output)
+        };
+        if matches!(arguments[0], "create" | "change" | "delete") {
+            assert_eq!(result["requests"].as_array().unwrap().len(), 1);
+        }
+        parent_submission(result)
     }
 }
 
@@ -446,6 +455,27 @@ pub async fn assert_human_request_creation(server: &Server, space: &str, content
         &show_person_request(server, space, &request_key(2)).await,
         "human.md",
     );
+    let notice = server
+        .run(&[
+            "request",
+            "create",
+            "notice.md",
+            "--space",
+            space,
+            "--summary",
+            "Notice",
+            "--content",
+            "password=secret12",
+        ])
+        .await;
+    assert_success(&notice);
+    assert_eq!(
+        String::from_utf8_lossy(&notice.stderr),
+        "1 secret removed from R-3's proposal; rotate it.\n"
+    );
+    assert!(
+        String::from_utf8_lossy(&notice.stdout).contains("password=[secret removed by Lorebay]")
+    );
 }
 
 pub async fn assert_pending_request_listing(server: &Server, space: &str) {
@@ -595,6 +625,13 @@ pub async fn create_contributor_request(server: &Server, space: &str) {
 }
 
 pub fn parent_submission(mut value: Value) -> Value {
+    if let Some(request) = value
+        .get("requests")
+        .and_then(Value::as_array)
+        .and_then(|requests| requests.first())
+    {
+        value = request.clone();
+    }
     value.as_object_mut().unwrap().remove("say");
     if let Some(ids) = value
         .as_object_mut()

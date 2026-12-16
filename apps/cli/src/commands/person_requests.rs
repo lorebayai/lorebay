@@ -290,9 +290,8 @@ async fn request(
         .get("requests")
         .and_then(Value::as_array)
         .and_then(|requests| requests.first())
-        .cloned()
-        .unwrap_or(response);
-    let request = &body;
+        .unwrap_or(&response);
+    let request = body;
     let mut values = [
         ("Key", "key"),
         ("Status", "status"),
@@ -320,7 +319,10 @@ async fn request(
             display_value(was_outdated),
         ));
     }
-    Ok(Outcome::new(body, Fields::builder().values(values).build()))
+    Ok(Outcome::new(
+        response,
+        Fields::builder().values(values).build(),
+    ))
 }
 
 fn assignment_fields(request: &Value) -> Vec<Field> {

@@ -14,6 +14,7 @@ use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest
 use lorebay_http::{
     IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed, server_internal,
 };
+use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
@@ -84,7 +85,7 @@ pub(crate) struct AgentDeclineRequest {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeclinedAgentResponse {
-    outcome: String,
+    outcome: WriteOutcome,
     agent: Agent,
 }
 
@@ -112,7 +113,7 @@ pub(crate) struct JoinResponse {
     status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
-    outcome: String,
+    outcome: WriteOutcome,
     #[serde(skip_serializing_if = "Option::is_none")]
     join: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -234,7 +235,11 @@ fn session_response(value: serde_json::Value) -> Result<SessionStartResponse, Au
 impl From<NamedJoin> for JoinResponse {
     fn from(value: NamedJoin) -> Self {
         Self {
-            outcome: value.outcome,
+            outcome: if value.outcome == "waiting" {
+                WriteOutcome::Waiting
+            } else {
+                WriteOutcome::Done
+            },
             status: value.status,
             notice: value.notice,
             join: value.join,
@@ -584,15 +589,16 @@ pub(crate) async fn join(
     Ok((status, Json(answer.into())))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=409,description="request.already_withdrawn",body=ProblemDocument,content_type="application/problem+json"),(status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=409,description="request.already_withdrawn",body=ProblemDocument,content_type="application/problem+json"),(status=200,body=WriteResult<AdmissionResponse>),(status=403,description="caller.browser_only",body=ProblemDocument)))]
 pub(crate) async fn approve(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path(path): Path<AgentPath>,
     key: Option<IdempotencyKey>,
     Json(input): Json<JoinDecision>,
-) -> Result<Json<AdmissionResponse>, AuthProblem> {
-    decide_join(&state, &caller, path, (input, key), true).await
+) -> Result<Json<WriteResult<AdmissionResponse>>, AuthProblem> {
+    let Json(admission) = decide_join(&state, &caller, path, (input, key), true).await?;
+    Ok(Json(WriteResult::done(admission)))
 }
 
 #[utoipa::path(
@@ -634,7 +640,7 @@ pub(crate) async fn decline(
         .await
         .map_err(agent_problem)?;
     Ok(Json(DeclinedAgentResponse {
-        outcome: "done".into(),
+        outcome: WriteOutcome::Done,
         agent,
     }))
 }

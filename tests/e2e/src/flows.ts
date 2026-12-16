@@ -19,7 +19,14 @@ import type { Org, Person } from "./target";
 export function cliRecord<T>(result: CliResult): T {
   expect(result.problem).toBeUndefined();
   expect(result.exitCode).toBe(0);
-  return result.output[0] as T;
+  const record = result.output[0];
+  if (typeof record === "object" && record !== null && "requests" in record) {
+    expect(record).toMatchObject({ outcome: "done" });
+    const requests = record.requests as readonly unknown[];
+    expect(requests).toHaveLength(1);
+    return requests[0] as T;
+  }
+  return record as T;
 }
 
 /** Every item a successful CLI list printed, without its `next` line. */

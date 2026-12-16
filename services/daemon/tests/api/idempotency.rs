@@ -57,21 +57,22 @@ pub(crate) async fn replay(
     let key = Uuid::now_v7().to_string();
     let first = send(server, tokens, (method.clone(), path, &key), body.clone()).await;
     let observed = first.status();
-    let first = if status == StatusCode::NO_CONTENT {
-        assert_eq!(first.bytes().await.unwrap().len(), 0);
-        Value::Null
-    } else {
-        first.json::<Value>().await.unwrap()
-    };
+    let first = first.json::<Value>().await.unwrap();
+    if status.is_success() && first["outcome"] != "preview" {
+        assert_eq!(
+            first["outcome"],
+            if status == StatusCode::ACCEPTED {
+                "waiting"
+            } else {
+                "done"
+            },
+            "{path}: {first}"
+        );
+    }
     assert_eq!(observed, status, "{path}: {first}");
     let repeated = send(server, tokens, (method.clone(), path, &key), body).await;
     let observed = repeated.status();
-    let repeated = if status == StatusCode::NO_CONTENT {
-        assert_eq!(repeated.bytes().await.unwrap().len(), 0);
-        Value::Null
-    } else {
-        repeated.json::<Value>().await.unwrap()
-    };
+    let repeated = repeated.json::<Value>().await.unwrap();
     assert_eq!(observed, status, "{path}: {repeated}");
     let mut expected = first.clone();
     strip_notices(&mut expected);

@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 
 use crate::agent_files::helpers::{complete, register};
 use crate::helpers::{
-    Server, authorize_for, call, call_error, millis, request, task_key, upload_ok, with_millis,
+    Server, authorize_for, call, call_error, done_result, millis, request, task_key, upload_ok,
+    with_millis,
 };
 
 use super::helpers::{SPACE, append, create, outline, read, setup, tasks_path};
@@ -120,5 +121,5 @@ async fn cancel_task(server: &Server, person: &Value, task: &Value) -> Value {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    response.json::<Value>().await.unwrap()
+    done_result(response.json::<Value>().await.unwrap())
 }

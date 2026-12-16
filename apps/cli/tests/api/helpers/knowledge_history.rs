@@ -1,3 +1,4 @@
+use crate::helpers::done_body;
 use crate::helpers::{list_items, next_command, output_args};
 use serde_json::{Value, json};
 
@@ -24,6 +25,11 @@ pub async fn knowledge_json(server: &Server, arguments: &[&str]) -> Value {
     assert!(output.stderr.is_empty());
     if matches!(arguments[1], "list" | "history") {
         json!(list_items(&output))
+    } else if matches!(
+        arguments[1],
+        "create" | "edit" | "remove" | "restore" | "move"
+    ) {
+        done_body(&output)
     } else {
         body(&output)
     }

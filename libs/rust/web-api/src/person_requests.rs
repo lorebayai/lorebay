@@ -1,3 +1,5 @@
+use lorebay_http::WriteOutcome;
+use lorebay_http::WriteResult;
 use std::collections::BTreeMap;
 
 use axum::extract::{Request, State};
@@ -100,7 +102,7 @@ pub(crate) struct WithdrawResponse {
     #[serde(flatten)]
     request: PersonRequestResponse,
     #[schema(example = "done")]
-    outcome: &'static str,
+    outcome: WriteOutcome,
 }
 
 /// A proposal UUID.
@@ -320,11 +322,13 @@ pub(crate) struct SubmittedResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SubmittedBatchResponse {
+    outcome: WriteOutcome,
     requests: Vec<SubmittedResponse>,
 }
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RevisedResponse {
+    outcome: WriteOutcome,
     #[serde(flatten)]
     request: PersonRequestResponse,
     proposal_id: String,
@@ -631,10 +635,23 @@ impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
         })
     }
 }
+impl RevisedResponse {
+    fn replayed(request: PersonRequest, proposal_id: String) -> Result<Self, ApiProblem> {
+        Ok(Self {
+            outcome: WriteOutcome::Done,
+            request: request.try_into()?,
+            proposal_id,
+            was_outdated: None,
+            removed: Vec::new(),
+        })
+    }
+}
+
 impl TryFrom<RevisedPersonRequest> for RevisedResponse {
     type Error = ApiProblem;
     fn try_from(revised: RevisedPersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
+            outcome: WriteOutcome::Done,
             request: revised.person_request.try_into()?,
             removed: revised.removed,
             proposal_id: revised.proposal_id,
@@ -904,6 +921,7 @@ pub(crate) async fn submit<S: WebApiState>(
     Ok((
         StatusCode::CREATED,
         Json(SubmittedBatchResponse {
+            outcome: WriteOutcome::Done,
             requests: submitted
                 .into_iter()
                 .map(TryInto::try_into)
@@ -997,12 +1015,7 @@ pub(crate) async fn revise<S: WebApiState>(
             let id = outcome.result_ids[0].to_string();
             let (request, _) =
                 read_person_request_by_proposal_id(state.library(), &caller, &id).await?;
-            RevisedResponse {
-                request: request.try_into()?,
-                proposal_id: id,
-                was_outdated: None,
-                removed: Vec::new(),
-            }
+            RevisedResponse::replayed(request, id)?
         }
     };
     Ok((StatusCode::CREATED, Json(response)))
@@ -1019,7 +1032,7 @@ pub(crate) async fn revise<S: WebApiState>(
     ),
     request_body = DecisionRequest,
     responses(
-        (status = 200, body = PersonRequestResponse),
+        (status = 200, body = WriteResult<PersonRequestResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1042,7 +1055,7 @@ pub(crate) async fn approve<S: WebApiState>(
     ApiPath(path): ApiPath<ProposalPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<DecisionRequest>,
-) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+) -> Result<Json<WriteResult<PersonRequestResponse>>, ApiProblem> {
     let space = if key.is_some() {
         let space = read_space(state.library(), &caller, &path.space).await?;
         caller.person()?;
@@ -1096,7 +1109,7 @@ pub(crate) async fn approve<S: WebApiState>(
             request.try_into()?
         }
     };
-    Ok(Json(response))
+    Ok(Json(WriteResult::done(response)))
 }
 
 #[utoipa::path(
@@ -1185,6 +1198,7 @@ pub(crate) async fn decline<S: WebApiState>(
             )
             .await?;
             DeclinedRequestResponse {
+                outcome: WriteOutcome::Done,
                 request: request.try_into()?,
                 removed: Vec::new(),
             }
@@ -1415,7 +1429,7 @@ async fn withdraw_in<S: WebApiState>(
     };
     Ok(Json(WithdrawResponse {
         request: request.try_into()?,
-        outcome: "done",
+        outcome: WriteOutcome::Done,
     }))
 }
 
@@ -1489,6 +1503,7 @@ async fn static_method_refusal(request: Request) -> Response {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeclinedRequestResponse {
+    outcome: WriteOutcome,
     #[serde(flatten)]
     request: PersonRequestResponse,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1499,6 +1514,7 @@ impl TryFrom<PersonRequestWrite> for DeclinedRequestResponse {
     type Error = ApiProblem;
     fn try_from(written: PersonRequestWrite) -> Result<Self, Self::Error> {
         Ok(Self {
+            outcome: WriteOutcome::Done,
             request: written.request.try_into()?,
             removed: written.removed,
         })

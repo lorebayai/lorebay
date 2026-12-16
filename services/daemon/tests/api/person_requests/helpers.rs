@@ -1,3 +1,4 @@
+use crate::helpers::done_result;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -42,6 +43,7 @@ pub async fn body(response: Response, status: StatusCode) -> Value {
     let observed = response.status();
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(observed, status, "{body}");
+    let body = done_result(body);
     if let Some(requests) = body.get("requests").and_then(Value::as_array) {
         assert_eq!(requests.len(), 1);
         let mut submitted = requests[0].clone();

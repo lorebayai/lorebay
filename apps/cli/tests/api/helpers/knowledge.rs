@@ -1,3 +1,4 @@
+use crate::helpers::done_body;
 use std::fs;
 use std::path::Path;
 use std::process::{Output, Stdio};
@@ -41,7 +42,7 @@ pub async fn create_entry(
         .await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
-    body(&output).clone()
+    done_body(&output)
 }
 
 pub async fn show_entry(server: &Server, space: &str, entry: &str) -> Value {
@@ -289,7 +290,7 @@ pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &
     assert_eq!(latest["summary"], json!(null));
     assert_eq!(latest["applied_by"], server.username);
     if mode == "json" {
-        assert_eq!(body(&deleted), latest);
+        assert_eq!(done_body(&deleted), latest);
     } else {
         assert!(String::from_utf8_lossy(&deleted.stdout).contains("Kind: deletion\n"));
     }
@@ -356,7 +357,7 @@ pub async fn assert_foreign_knowledge_id(server: &Server, space: &str) {
         .internal_json(Method::POST, &root, json!({"name":"Foreign"}), token)
         .await;
     let path = format!("{root}/foreign/knowledge");
-    let foreign = server
+    let mut foreign = server
         .internal_json(
             Method::POST,
             &path,
@@ -364,6 +365,10 @@ pub async fn assert_foreign_knowledge_id(server: &Server, space: &str) {
             token,
         )
         .await;
+    assert_eq!(
+        foreign.as_object_mut().unwrap().remove("outcome"),
+        Some(json!("done"))
+    );
     let id = foreign["id"].as_str().unwrap();
     for arguments in [
         vec!["knowledge", "show", id, "--space", space, "--json"],

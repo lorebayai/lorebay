@@ -9,6 +9,7 @@ use lorebay_core::{
     NewSpace, Space, SpaceChanges, SpaceRole, TaskKeyword, change_space, create_space_as_owner_in,
     list_spaces, read_space,
 };
+use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
@@ -253,13 +254,13 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path),("space"=String,Path)),responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=JoinPromptResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path),("space"=String,Path)),responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>)))]
 pub(crate) async fn rotate_join_code<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
-) -> Result<Json<JoinPromptResponse>, ApiProblem> {
+) -> Result<Json<WriteResult<JoinPromptResponse>>, ApiProblem> {
     let space = if key.is_some() {
         resolve_write_space(
             state.library(),
@@ -298,11 +299,9 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
         ))
     })
     .await?;
-    Ok(Json(
-        lorebay_core::get_space_join_prompt(state.library(), &caller, &space)
-            .await?
-            .into(),
-    ))
+    Ok(Json(WriteResult::done(JoinPromptResponse::from(
+        lorebay_core::get_space_join_prompt(state.library(), &caller, &space).await?,
+    ))))
 }
 
 #[utoipa::path(
@@ -314,7 +313,7 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
     ),
     request_body = CreateSpaceRequest,
     responses(
-        (status = 201, body = SpaceResponse),
+        (status = 201, body = WriteResult<SpaceResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -336,7 +335,7 @@ pub(crate) async fn create<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateSpaceRequest>,
-) -> Result<(StatusCode, Json<SpaceResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<WriteResult<SpaceResponse>>), ApiProblem> {
     let call = ("POST", SPACES_ROUTE, vec![]);
     let keyed = keyed_write(&caller, key, call, Some(&request))?;
     let call = WriteCall {
@@ -362,7 +361,10 @@ pub(crate) async fn create<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    Ok((StatusCode::CREATED, Json(space.try_into()?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(WriteResult::done(SpaceResponse::try_from(space)?)),
+    ))
 }
 
 #[utoipa::path(
@@ -444,7 +446,7 @@ pub(crate) async fn read<S: WebApiState>(
     ),
     request_body = ChangeSpaceRequest,
     responses(
-        (status = 200, body = SpaceResponse),
+        (status = 200, body = WriteResult<SpaceResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -467,7 +469,7 @@ pub(crate) async fn change<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeSpaceRequest>,
-) -> Result<Json<SpaceResponse>, ApiProblem> {
+) -> Result<Json<WriteResult<SpaceResponse>>, ApiProblem> {
     let changes = request.clone().try_into()?;
     let space = if key.is_some() {
         resolve_write_space(
@@ -511,7 +513,7 @@ pub(crate) async fn change<S: WebApiState>(
             read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
         }
     };
-    Ok(Json(space.try_into()?))
+    Ok(Json(WriteResult::done(SpaceResponse::try_from(space)?)))
 }
 
 fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {

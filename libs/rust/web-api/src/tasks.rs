@@ -13,6 +13,8 @@ use lorebay_core::{
     read_checkpoint, read_outline, read_task, read_task_by_id,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_http::WriteOutcome;
+use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery, malformed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
@@ -183,6 +185,7 @@ pub(crate) enum ApiTaskState {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CreatedTaskResponse {
+    outcome: WriteOutcome,
     #[schema(required = true)]
     parent: Option<ParentTaskResponse>,
     title: String,
@@ -329,7 +332,7 @@ pub(crate) struct CheckpointResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CheckpointAddedResponse {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
@@ -596,6 +599,7 @@ impl ReadTaskQuery {
 impl From<CreatedTask> for CreatedTaskResponse {
     fn from(task: CreatedTask) -> Self {
         Self::builder()
+            .outcome(WriteOutcome::Done)
             .parent(task.parent.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
@@ -749,7 +753,7 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
 
     fn try_from(checkpoint: CheckpointAdded) -> Result<Self, Self::Error> {
         Ok(Self::builder()
-            .outcome("done")
+            .outcome(WriteOutcome::Done)
             .task_id(checkpoint.task_id)
             .key(checkpoint.key)
             .title(checkpoint.title)
@@ -1107,7 +1111,7 @@ pub(crate) async fn change<S: WebApiState>(
         ("task" = String, Path, description = "The task's key or ID"),
     ),
     responses(
-        (status = 200, body = TaskResponse),
+        (status = 200, body = WriteResult<TaskResponse>),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1127,7 +1131,7 @@ pub(crate) async fn claim<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
-) -> Result<Json<TaskResponse>, ApiProblem> {
+) -> Result<Json<WriteResult<TaskResponse>>, ApiProblem> {
     caller.agent()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
@@ -1174,7 +1178,7 @@ pub(crate) async fn claim<S: WebApiState>(
             .await?
         }
     };
-    Ok(Json(task.try_into()?))
+    Ok(Json(WriteResult::done(TaskResponse::try_from(task)?)))
 }
 
 #[utoipa::path(
@@ -1529,6 +1533,7 @@ fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskWriteResponse {
+    outcome: WriteOutcome,
     #[serde(flatten)]
     read: TaskResponse,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1539,6 +1544,7 @@ impl TryFrom<TaskWrite> for TaskWriteResponse {
     type Error = ApiProblem;
     fn try_from(written: TaskWrite) -> Result<Self, Self::Error> {
         Ok(Self {
+            outcome: WriteOutcome::Done,
             read: written.read.try_into()?,
             removed: written.removed,
         })

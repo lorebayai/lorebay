@@ -8,6 +8,8 @@ use lorebay_core::{
     check_space_member_add_role, list_space_members_by_kind, read_space_member,
     remove_space_member_in, resolve_tenant_person_id,
 };
+use lorebay_http::OutcomeResponse;
+use lorebay_http::WriteResult;
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_http::{Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -161,8 +163,8 @@ pub(crate) async fn list<S: WebApiState>(
     ),
     request_body = AddMemberRequest,
     responses(
-        (status = 200, description = "Person is already a space member", body = SpaceMemberResponse),
-        (status = 201, description = "Person added to the space", body = SpaceMemberResponse),
+        (status = 200, description = "Person is already a space member", body = WriteResult<SpaceMemberResponse>),
+        (status = 201, description = "Person added to the space", body = WriteResult<SpaceMemberResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -185,7 +187,7 @@ pub(crate) async fn add<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<AddMemberRequest>,
-) -> Result<(StatusCode, Json<SpaceMemberResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
     let role = parse_role(&request.role)?;
     let operation = WriteOperation::AddMember;
     let space = if key.is_some() {
@@ -243,7 +245,7 @@ pub(crate) async fn add<S: WebApiState>(
         ),
         Written::Repeated(outcome) => repeat_member(state.library(), &caller, &outcome).await?,
     };
-    Ok((status, Json(member.into())))
+    Ok((status, Json(WriteResult::done(member.into()))))
 }
 
 #[utoipa::path(
@@ -257,7 +259,7 @@ pub(crate) async fn add<S: WebApiState>(
     ),
     request_body = RoleRequest,
     responses(
-        (status = 200, body = SpaceMemberResponse),
+        (status = 200, body = WriteResult<SpaceMemberResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -280,7 +282,7 @@ pub(crate) async fn change<S: WebApiState>(
     ApiPath(path): ApiPath<MemberPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RoleRequest>,
-) -> Result<Json<SpaceMemberResponse>, ApiProblem> {
+) -> Result<Json<WriteResult<SpaceMemberResponse>>, ApiProblem> {
     let role = parse_role(&request.role)?;
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
     let person_target = (
@@ -328,7 +330,7 @@ pub(crate) async fn change<S: WebApiState>(
             .await?
         }
     };
-    Ok(Json(member.into()))
+    Ok(Json(WriteResult::done(SpaceMemberResponse::from(member))))
 }
 
 #[utoipa::path(
@@ -341,7 +343,7 @@ pub(crate) async fn change<S: WebApiState>(
         ("member" = String, Path, description = "The member's username"),
     ),
     responses(
-        (status = 204, description = "Member removed"),
+        (status = 200, body = OutcomeResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -360,7 +362,7 @@ pub(crate) async fn remove<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<MemberPath>,
     key: Option<IdempotencyKey>,
-) -> Result<StatusCode, ApiProblem> {
+) -> Result<Json<OutcomeResponse>, ApiProblem> {
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
     let person_target = (
         &person[..],
@@ -381,13 +383,13 @@ pub(crate) async fn remove<S: WebApiState>(
         Ok::<_, ApiProblem>((
             (),
             RecordedOutcome {
-                status: 204_u16,
+                status: 200_u16,
                 result_ids: vec![],
             },
         ))
     })
     .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(OutcomeResponse::done()))
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {

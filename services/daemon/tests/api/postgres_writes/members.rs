@@ -67,7 +67,7 @@ async fn change_space_member_returns_not_found_when_removal_commits_first() {
     wait(&server, 2).await;
     gate.release().await;
     let mut responses = responses(vec![removal, change]).await;
-    assert_eq!(responses.remove(0).status(), StatusCode::NO_CONTENT);
+    assert_eq!(responses.remove(0).status(), StatusCode::OK);
     assert_problem(
         responses.pop().unwrap(),
         StatusCode::NOT_FOUND,
@@ -108,7 +108,7 @@ async fn remove_space_member_returns_not_found_when_removal_is_repeated_concurre
     gate.release().await;
     let mut responses = responses(requests).await;
     responses.sort_by_key(|response| response.status().as_u16());
-    assert_eq!(responses[0].status(), StatusCode::NO_CONTENT);
+    assert_eq!(responses[0].status(), StatusCode::OK);
     assert_problem(
         responses.pop().unwrap(),
         StatusCode::NOT_FOUND,

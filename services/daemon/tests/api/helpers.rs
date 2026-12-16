@@ -14,8 +14,8 @@ pub use files::*;
 pub use fixtures::write_users;
 pub use mcp::*;
 pub use server::{
-    Server, Settings, assert_problem, create_space, create_space_with_slug, list, list_page,
-    list_response, request, two_people, walk,
+    Server, Settings, assert_problem, create_space, create_space_with_slug, done_result, list,
+    list_page, list_response, request, two_people, walk,
 };
 pub use sign_in::*;
 

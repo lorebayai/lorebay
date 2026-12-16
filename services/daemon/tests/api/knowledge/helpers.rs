@@ -1,3 +1,4 @@
+use crate::helpers::done_result;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -23,7 +24,7 @@ pub async fn body(response: Response, status: StatusCode) -> Value {
     let observed = response.status();
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(observed, status);
-    body
+    done_result(body)
 }
 
 pub async fn create(
@@ -125,11 +126,7 @@ pub fn padded_body(mut body: String, length: usize) -> String {
 }
 
 pub async fn read(server: &Server, caller: &Value, path: &str) -> Value {
-    body(
-        request(server, caller, Method::GET, path, Value::Null).await,
-        StatusCode::OK,
-    )
-    .await
+    list_page(server, caller, path, &[]).await
 }
 
 pub async fn change(server: &Server, owner: &Value, path: &str, mut changes: Value) -> Value {

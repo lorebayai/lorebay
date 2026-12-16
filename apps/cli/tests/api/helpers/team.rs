@@ -18,6 +18,7 @@ pub async fn create(server: &Server, name: &str) -> String {
     let output = server.run(&["space", "create", name, "--json"]).await;
     assert_success(&output);
     let body = body(&output);
+    assert_eq!(body["outcome"], "done");
     assert_eq!(body["name"], name);
     assert!(body["about"].is_null());
     assert_eq!(body["role"], "owner");
@@ -30,7 +31,7 @@ pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
     if mode == "json" {
         assert_eq!(
             body(output),
-            json!({"type": "human", "username": SECOND_USERNAME, "name":SECOND_USERNAME, "role": role})
+            json!({"outcome":"done", "type": "human", "username": SECOND_USERNAME, "name":SECOND_USERNAME, "role": role})
         );
     } else {
         assert_eq!(
@@ -128,7 +129,7 @@ pub fn assert_removal(removed: &Output, mode: &str) {
     assert_success(removed);
     assert!(removed.stderr.is_empty());
     if mode == "json" {
-        assert_eq!(body(removed), json!({"detail":"Member removed."}));
+        assert_eq!(body(removed), json!({"outcome":"done"}));
     } else {
         assert_eq!(removed.stdout, b"Member removed.\n");
     }

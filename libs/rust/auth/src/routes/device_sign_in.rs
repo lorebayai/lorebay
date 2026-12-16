@@ -2,6 +2,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use lorebay_http::WriteOutcome;
 use lorebay_http::{ApiTime, ClientIp, IdempotencyKey};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Clock, Secret};
@@ -142,7 +143,7 @@ pub(crate) async fn decide(
         no_store_headers(),
         Json(
             DeviceDecisionResponse::builder()
-                .outcome("done")
+                .outcome(WriteOutcome::Done)
                 .decision(input.decision)
                 .build(),
         ),
@@ -180,7 +181,7 @@ struct DeviceNamespaceResponse {
 #[builder(field_defaults(setter(into)))]
 struct DeviceDecisionResponse {
     /// Always `done`.
-    outcome: &'static str,
+    outcome: WriteOutcome,
     decision: Decision,
 }
 

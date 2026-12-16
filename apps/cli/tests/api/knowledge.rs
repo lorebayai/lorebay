@@ -1,3 +1,4 @@
+use crate::helpers::done_body;
 use std::fs;
 
 use serde_json::{Value, json};
@@ -105,7 +106,7 @@ async fn knowledge_edit_adds_version_shown_in_history() {
         assert!(!String::from_utf8_lossy(&output.stdout).contains("secret12"));
         let latest = show_entry(&server, &space, &key).await;
         if mode == "json" {
-            let mut changed = body(&output).clone();
+            let mut changed = done_body(&output);
             assert_eq!(
                 changed.as_object_mut().unwrap().remove("removed"),
                 Some(json!(["1 secret removed from guide.md; rotate it."]))
@@ -230,7 +231,7 @@ async fn knowledge_move_changes_path_and_keeps_field_edits_separate() {
         ])
         .await;
     assert_success(&renamed);
-    let moved = body(&renamed);
+    let moved = done_body(&renamed);
     assert_eq!(moved["id"], entry["id"]);
     assert_eq!(moved["key"], entry["key"]);
     assert_eq!(moved["path"], name);
@@ -500,7 +501,7 @@ async fn knowledge_edit_reads_content_from_standard_input() {
     .await;
     assert_success(&output);
     let latest = show_entry(&server, &space, &knowledge_key(1)).await;
-    assert_eq!(body(&output), latest);
+    assert_eq!(done_body(&output), latest);
     assert_eq!(latest["content"], content);
     assert_eq!(latest["summary"], "Keep summary");
     assert_eq!(latest["version"], 2);

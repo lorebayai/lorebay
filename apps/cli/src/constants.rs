@@ -60,3 +60,12 @@ pub(crate) const WEB_API_GROUPS: [&str; 10] = [
     PERSON_GROUP,
     OPEN_COMMAND,
 ];
+
+pub(crate) const PARTLY_DONE_EXIT: u8 = 6;
+pub(crate) const OUTCOME: &str = "outcome";
+pub(crate) const OUTCOME_WAITING: &str = "waiting";
+pub(crate) const OUTCOME_PARTLY_DONE: &str = "partly_done";
+pub(crate) const ITEMS: &str = "items";
+pub(crate) const WAITING_ON: &str = "waiting_on";
+pub(crate) const DESTINATION: &str = "destination";
+pub(crate) const REQUEST_ID: &str = "request_id";

@@ -1,9 +1,8 @@
 use axum::Json;
 use axum::extract::State;
-use lorebay_http::IdempotencyKey;
+use lorebay_http::{IdempotencyKey, OutcomeResponse};
 use lorebay_problem::ProblemDocument;
 
-use super::people::OutcomeResponse;
 use crate::AuthState;
 use crate::caller::PersonAccount;
 use crate::domain::person_sign_in;
@@ -21,5 +20,5 @@ pub(crate) async fn log_out(
     key: Option<IdempotencyKey>,
 ) -> Result<Json<OutcomeResponse>, AuthProblem> {
     person_sign_in::log_out(&state, &state.database, caller, key).await?;
-    Ok(Json(OutcomeResponse::builder().outcome("done").build()))
+    Ok(Json(OutcomeResponse::done()))
 }

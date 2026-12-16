@@ -1,4 +1,5 @@
 use crate::helpers as api_helpers;
+use crate::helpers::done_result;
 use crate::idempotency;
 use reqwest::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
@@ -168,7 +169,7 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
         &owner,
         (Method::DELETE, &carol),
         (Value::Null, None),
-        StatusCode::NO_CONTENT,
+        StatusCode::OK,
     )
     .await;
     change(&server, &owner, "bob", "admin").await;
@@ -409,7 +410,7 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"type":"human", "username":"bob", "name":"bob", "role":"viewer"})
+        json!({"outcome":"done","type":"human", "username":"bob", "name":"bob", "role":"viewer"})
     );
     assert_target_role(&server, &owner, "bob", "viewer").await;
     for username in ["carol", "unknown"] {
@@ -474,7 +475,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let space = response.json::<Value>().await.unwrap();
+    let space = done_result(response.json::<Value>().await.unwrap());
     let expected = expected_space(
         &created,
         ("Renamed", Some("Admin about")),
@@ -513,7 +514,7 @@ async fn assert_admin_carol_management(server: &Server, owner: &Value, bob: &Val
     change(server, bob, "carol", "viewer").await;
     assert_target_role(server, owner, "carol", "viewer").await;
     let response = mutation(server, bob, Method::DELETE, "carol", "").await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.status(), StatusCode::OK);
     assert!(
         !list(server, owner, &members_path())
             .await
@@ -649,8 +650,11 @@ async fn remove_space_member_blocks_person_and_their_agent() {
         3
     );
     let response = mutation(&server, &owner, Method::DELETE, "bob", "").await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_eq!(response.text().await.unwrap(), "");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"outcome":"done"})
+    );
     for tokens in [&bob, &agent] {
         assert_hidden_space(&server, tokens).await;
         if tokens == &agent {
@@ -718,7 +722,7 @@ async fn remove_space_member_fails_when_target_is_owner() {
         mutation(&server, &owner, Method::DELETE, "bob", "")
             .await
             .status(),
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     assert_hidden_space(&server, &login(&server, "bob").await).await;
     server.stop().await;
@@ -752,7 +756,7 @@ async fn remove_space_member_allows_admin_to_remove_non_owners() {
             mutation(&server, &bob, Method::DELETE, username, "")
                 .await
                 .status(),
-            StatusCode::NO_CONTENT
+            StatusCode::OK
         );
         assert_hidden_space(&server, &login(&server, username).await).await;
     }

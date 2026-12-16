@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError, TenantError, TenantInputError, TenantSlug};
+use lorebay_http::WriteOutcome;
 use lorebay_http::{ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall};
 use lorebay_problem::{Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
@@ -112,7 +113,7 @@ pub(crate) async fn accept(
         .updated_at(ApiTime(account.updated_at.to_utc()))
         .build();
     let body = AcceptUsernameResponse::builder()
-        .outcome("done")
+        .outcome(WriteOutcome::Done)
         .account(account)
         .build();
     Ok((no_store_headers(), Json(body)).into_response())
@@ -121,7 +122,7 @@ pub(crate) async fn accept(
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct AcceptUsernameResponse {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     account: AccountRecord,
 }
 

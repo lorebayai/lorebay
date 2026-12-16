@@ -686,6 +686,15 @@ pub fn assert_success(output: &Output) {
     );
 }
 
+pub fn done_body(output: &Output) -> Value {
+    let mut result = body(output);
+    assert_eq!(
+        result.as_object_mut().unwrap().remove("outcome"),
+        Some(json!("done"))
+    );
+    result
+}
+
 pub fn body(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }

@@ -4,6 +4,7 @@ use lorebay_core::{
     VersionedKnowledgeTarget, WriteCall, WriteOperation, Written, authorize_repeat,
     list_knowledge_rules, read_knowledge_rule_change, read_space, rule_knowledge, write_once,
 };
+use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyKey, Page, PageQuery, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
@@ -31,7 +32,7 @@ pub(crate) struct RuleRequest {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RuleAnswer {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     #[serde(flatten)]
     entry: KnowledgeEntryResponse,
     rules_before: UsageResponse,
@@ -75,7 +76,7 @@ impl TryFrom<KnowledgeRuleChange> for RuleAnswer {
 
     fn try_from(change: KnowledgeRuleChange) -> Result<Self, Self::Error> {
         Ok(Self {
-            outcome: "done",
+            outcome: WriteOutcome::Done,
             entry: change.entry.try_into()?,
             rules_before: change.rules_before.into(),
             rules_after: change.rules_after.into(),

@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{VendorMark, read_namespace};
+use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
@@ -208,7 +209,7 @@ pub(crate) async fn create_sign_in(
         no_store_headers(),
         Json(
             SignInDecisionResponse::builder()
-                .outcome("done")
+                .outcome(WriteOutcome::Done)
                 .redirect(outcome.redirect)
                 .build(),
         ),
@@ -319,7 +320,7 @@ enum SignInDecision {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct SignInDecisionResponse {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, nullable = false)]
     redirect: Option<Secret<String>>,

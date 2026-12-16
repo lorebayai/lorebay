@@ -1007,7 +1007,8 @@ async fn assert_sponsor_removal_on_rejoin(
         ),
     )
     .await;
-    assert!(del.starts_with("HTTP/1.1 204 "), "{del}");
+    assert!(del.starts_with("HTTP/1.1 200 "), "{del}");
+    assert!(del.contains(r#""outcome":"done""#), "{del}");
     assert_sponsor_removal_repeats(addresses.0, &tok, slug, &bob_prompt).await;
 }
 

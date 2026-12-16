@@ -14,6 +14,8 @@ use lorebay_core::{
     resolve_knowledge_target_id, roll_back_knowledge_entry,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_http::WriteOutcome;
+use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
@@ -531,7 +533,7 @@ pub(crate) async fn change<S: WebApiState>(
         RemoveQuery,
     ),
     responses(
-        (status = 200, description = "Removal version", body = KnowledgeEntryResponse),
+        (status = 200, description = "Removal version", body = WriteResult<KnowledgeEntryResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -552,7 +554,7 @@ pub(crate) async fn remove<S: WebApiState>(
     ApiPath(path): ApiPath<EntryPath>,
     ApiQuery(query): ApiQuery<RemoveQuery>,
     key: Option<IdempotencyKey>,
-) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+) -> Result<Json<WriteResult<KnowledgeEntryResponse>>, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, query.version)?;
     let space = if key.is_some() {
         read_space(state.library(), &caller, &path.space).await?.id
@@ -598,7 +600,9 @@ pub(crate) async fn remove<S: WebApiState>(
                 .await?
         }
     };
-    Ok(Json(entry.try_into()?))
+    Ok(Json(WriteResult::done(KnowledgeEntryResponse::try_from(
+        entry,
+    )?)))
 }
 
 #[utoipa::path(
@@ -654,7 +658,7 @@ pub(crate) async fn history<S: WebApiState>(
     ),
     request_body = RestoreRequest,
     responses(
-        (status = 200, body = KnowledgeEntryResponse),
+        (status = 200, body = WriteResult<KnowledgeEntryResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -677,7 +681,7 @@ pub(crate) async fn restore<S: WebApiState>(
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RestoreRequest>,
-) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+) -> Result<Json<WriteResult<KnowledgeEntryResponse>>, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     let space = if key.is_some() {
         read_space(state.library(), &caller, &path.space).await?.id
@@ -723,7 +727,9 @@ pub(crate) async fn restore<S: WebApiState>(
                 .await?
         }
     };
-    Ok(Json(entry.try_into()?))
+    Ok(Json(WriteResult::done(KnowledgeEntryResponse::try_from(
+        entry,
+    )?)))
 }
 
 #[utoipa::path(
@@ -737,7 +743,7 @@ pub(crate) async fn restore<S: WebApiState>(
     ),
     request_body = MoveRequest,
     responses(
-        (status = 200, body = KnowledgeEntryResponse),
+        (status = 200, body = WriteResult<KnowledgeEntryResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -760,7 +766,7 @@ pub(crate) async fn move_entry<S: WebApiState>(
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<MoveRequest>,
-) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+) -> Result<Json<WriteResult<KnowledgeEntryResponse>>, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     KnowledgeTarget::new(Some(request.to.clone()), None)?;
     let space = if key.is_some() {
@@ -807,7 +813,9 @@ pub(crate) async fn move_entry<S: WebApiState>(
                 .await?
         }
     };
-    Ok(Json(entry.try_into()?))
+    Ok(Json(WriteResult::done(KnowledgeEntryResponse::try_from(
+        entry,
+    )?)))
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
@@ -1166,6 +1174,7 @@ async fn resolve_operation<S: WebApiState>(
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeWriteResponse {
+    outcome: WriteOutcome,
     #[serde(flatten)]
     entry: KnowledgeEntryResponse,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1176,6 +1185,7 @@ impl TryFrom<KnowledgeEntryWrite> for KnowledgeWriteResponse {
     type Error = ApiProblem;
     fn try_from(written: KnowledgeEntryWrite) -> Result<Self, Self::Error> {
         Ok(Self {
+            outcome: WriteOutcome::Done,
             entry: written.entry.try_into()?,
             removed: written.removed,
         })

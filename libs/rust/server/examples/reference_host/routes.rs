@@ -1,3 +1,4 @@
+use lorebay_http::WriteOutcome;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -62,7 +63,7 @@ struct PersonBody {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct CreatedOrgResponse {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     tenant: CreatedTenant,
     person: CreatedAdmin,
 }
@@ -87,7 +88,7 @@ struct CreatedAdmin {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct InvitedPersonResponse {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     person: InvitedPerson,
 }
 
@@ -134,7 +135,7 @@ async fn create(
     Ok((
         StatusCode::CREATED,
         Json(CreatedOrgResponse {
-            outcome: "done",
+            outcome: WriteOutcome::Done,
             tenant: CreatedTenant {
                 id: created.tenant.id,
                 slug: created.tenant.slug,
@@ -237,7 +238,7 @@ async fn add(
     Ok((
         StatusCode::CREATED,
         Json(InvitedPersonResponse {
-            outcome: "done",
+            outcome: WriteOutcome::Done,
             person: InvitedPerson {
                 id: joined.id,
                 username: joined.username,

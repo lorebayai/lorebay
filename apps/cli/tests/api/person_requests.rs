@@ -1,3 +1,4 @@
+use crate::helpers::done_body;
 use std::fs;
 
 use reqwest::Method;
@@ -118,7 +119,7 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
             expected
         );
         if mode == "json" {
-            assert_eq!(parent_submission(body(&output)), person_request);
+            assert_eq!(parent_submission(done_body(&output)), person_request);
         } else {
             let target = format!(
                 "{} {}",
@@ -332,7 +333,7 @@ async fn person_request_create_reads_content_from_file() {
         .await;
     assert_success(&output);
     let person_request = show_person_request(&server, &space, &request_key(1)).await;
-    assert_eq!(parent_submission(body(&output)), person_request);
+    assert_eq!(parent_submission(done_body(&output)), person_request);
     assert_eq!(person_request["proposals"][0]["new_content"], content);
     assert_eq!(person_request["status"], "pending");
     assert_eq!(
@@ -537,7 +538,7 @@ async fn request_withdraw_withdraws_own_request() {
         assert_eq!(request["status"], "withdrawn");
         assert_eq!(request["proposals"][0]["status"], "withdrawn");
         if mode == "json" {
-            assert_eq!(body(&output)["outcome"], "done");
+            assert_eq!(done_body(&output), request);
         } else {
             assert_person_request_fields(&output, &request, "guide.md");
         }

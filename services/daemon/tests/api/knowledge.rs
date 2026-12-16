@@ -1,4 +1,5 @@
 use crate::helpers as api_helpers;
+use crate::helpers::done_result;
 use crate::idempotency;
 use crate::tasks::helpers as task_helpers;
 use reqwest::{Method, StatusCode};
@@ -26,7 +27,6 @@ async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
     let path = resource(&knowledge_path(), "guides/rule");
     change(&server, &owner, &path, json!({"content":"界".repeat(7000)})).await;
     let marked = mark(&server, &owner, &path, true).await;
-    assert_eq!(marked["outcome"], "done");
     assert_eq!(marked["version"], 3);
     assert_eq!(marked["rules_before"]["share"], 0);
     assert_eq!(
@@ -657,7 +657,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     let response = request(&server, &owner, Method::POST, &knowledge_path(),
         json!({"path":"Next", "name":format!("sk-{}", "1234567890abcdefghijkl"), "summary":"password=secret12", "content":format!("Bearer {}", "abcdefghijklmnop")})).await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let mut created = response.json::<Value>().await.unwrap();
+    let mut created = done_result(response.json::<Value>().await.unwrap());
     assert_eq!(created["name"], "[secret removed by Lorebay]");
     assert_eq!(created["summary"], "password=[secret removed by Lorebay]");
     assert_eq!(created["content"], "Bearer [secret removed by Lorebay]");

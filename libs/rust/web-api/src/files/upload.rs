@@ -9,6 +9,7 @@ use lorebay_core::{
     read_started_agent_file,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_http::WriteOutcome;
 use lorebay_http::malformed;
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
@@ -47,6 +48,7 @@ pub(super) struct UploadQuery {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct UploadProgress {
+    outcome: WriteOutcome,
     received: u64,
 }
 
@@ -121,6 +123,7 @@ pub(super) async fn upload<S: WebApiState>(
             )
             .await?;
             Ok(Json(UploadProgress {
+                outcome: WriteOutcome::Done,
                 received: progress.received,
             })
             .into_response())
