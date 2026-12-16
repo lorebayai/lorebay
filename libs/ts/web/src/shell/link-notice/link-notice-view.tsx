@@ -146,7 +146,7 @@ export function LinkNoticeView({
   const title = object
     ? (object.title ?? object.key)
     : "This page isn’t available here";
-  const recordKey = keyed ? record.key : undefined;
+  const recordKey = keyed && record.key ? record.key : undefined;
   const banner = change && (
     <Banner
       tone="neutral"
