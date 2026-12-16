@@ -692,242 +692,9 @@ impl TryFrom<FinishTaskRequest> for TaskFinishInput {
     }
 }
 
-fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
-    let errors: Vec<_> = [
-        ("reason", &request.reason),
-        ("tried", &request.tried),
-        ("needs", &request.needs),
-        ("next", &request.next),
-    ]
-    .into_iter()
-    .filter(|(_, value)| value.is_some())
-    .map(|(field, _)| {
-        InvalidField::builder()
-            .field(field)
-            .code("invalid")
-            .detail(format!("Send no `{field}` when `state` is `done`."))
-            .build()
-    })
-    .collect();
-    if !errors.is_empty() {
-        return Err(validation_failed(errors).into());
-    }
-    let result = request.result.map(TaskResult::try_from).transpose()?;
-    Ok(TaskFinishInput::builder()
-        .result(result)
-        .ending(TaskEnding::Done)
-        .build())
-}
-
-fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
-    let reason = request
-        .reason
-        .ok_or_else(|| ApiProblem::invalid("reason", "required", "Send a reason."))?;
-    let reason = TaskReason::try_from(reason).map_err(|error| text_problem("reason", error))?;
-    let tried = parse_optional_note("tried", request.tried)?;
-    let needs = parse_optional_note("needs", request.needs)?;
-    let next = parse_optional_note("next", request.next)?;
-    let result = request.result.map(TaskResult::try_from).transpose()?;
-    let failure = TaskFailureInput::builder()
-        .reason(reason)
-        .tried(tried)
-        .needs(needs)
-        .next(next)
-        .build();
-    Ok(TaskFinishInput::builder()
-        .result(result)
-        .ending(TaskEnding::Failed(failure))
-        .build())
-}
-
-fn parse_optional_title(title: Option<String>) -> Result<Option<TaskTitle>, ApiProblem> {
-    title
-        .map(TaskTitle::try_from)
-        .transpose()
-        .map_err(|error| text_problem("title", error))
-}
-
-fn parse_optional_note(field: &str, value: Option<String>) -> Result<Option<TaskNote>, ApiProblem> {
-    value
-        .map(TaskNote::try_from)
-        .transpose()
-        .map_err(|error| text_problem(field, error))
-}
-
-struct CancelReasonVisitor;
-
-impl<'de> Visitor<'de> for CancelReasonVisitor {
-    type Value = CancelReasonInput;
-
-    fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a string or cancel reason object")
-    }
-
-    fn visit_bool<E: DeError>(self, value: bool) -> Result<Self::Value, E> {
-        Ok(CancelReasonInput::Other(Value::Bool(value)))
-    }
-
-    fn visit_i64<E: DeError>(self, value: i64) -> Result<Self::Value, E> {
-        Ok(CancelReasonInput::Other(Value::Number(value.into())))
-    }
-
-    fn visit_u64<E: DeError>(self, value: u64) -> Result<Self::Value, E> {
-        Ok(CancelReasonInput::Other(Value::Number(value.into())))
-    }
-
-    fn visit_f64<E: DeError>(self, value: f64) -> Result<Self::Value, E> {
-        let number =
-            Number::from_f64(value).ok_or_else(|| DeError::custom("invalid JSON number"))?;
-        Ok(CancelReasonInput::Other(Value::Number(number)))
-    }
-
-    fn visit_str<E: DeError>(self, value: &str) -> Result<Self::Value, E> {
-        Ok(CancelReasonInput::Person(value.to_owned()))
-    }
-
-    fn visit_string<E: DeError>(self, value: String) -> Result<Self::Value, E> {
-        Ok(CancelReasonInput::Person(value))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-        Vec::<Value>::deserialize(SeqAccessDeserializer::new(seq))
-            .map(|items| CancelReasonInput::Other(Value::Array(items)))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-        AgentCancelReasonRequest::deserialize(MapAccessDeserializer::new(map))
-            .map(CancelReasonInput::Agent)
-    }
-}
-
 impl<'de> Deserialize<'de> for CancelReasonInput {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_any(CancelReasonVisitor)
-    }
-}
-
-fn parse_cancel_input(
-    caller: &Caller,
-    request: &CancelTaskRequest,
-) -> Result<CancelTaskInput, ApiProblem> {
-    if !caller.is_agent() {
-        return parse_person_cancel_input(request);
-    }
-    let reason = match request.reason.as_ref() {
-        None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
-        Some(CancelReasonInput::Agent(reason)) => parse_agent_cancel_reason(reason)?,
-        Some(CancelReasonInput::Person(_) | CancelReasonInput::Other(_)) => {
-            return Err(ApiProblem::invalid(
-                "reason",
-                "invalid",
-                "Send an agent cancel reason with code and words.",
-            ));
-        }
-    };
-    let side_effects = parse_optional_note("side_effects", request.side_effects.clone())?;
-    Ok(CancelTaskInput::builder()
-        .reason(reason)
-        .side_effects(side_effects)
-        .confirm(request.confirm)
-        .build())
-}
-
-fn parse_person_cancel_input(request: &CancelTaskRequest) -> Result<CancelTaskInput, ApiProblem> {
-    let reason = match request.reason.as_ref() {
-        None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
-        Some(CancelReasonInput::Person(words)) => {
-            TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason", error))?
-        }
-        Some(CancelReasonInput::Agent(_) | CancelReasonInput::Other(_)) => {
-            return Err(ApiProblem::invalid(
-                "reason",
-                "invalid",
-                "Send cancel words as a string.",
-            ));
-        }
-    };
-    if request.side_effects.is_some() {
-        return Err(ApiProblem::invalid(
-            "side_effects",
-            "invalid",
-            "People cannot send side_effects when canceling a task.",
-        ));
-    }
-    Ok(CancelTaskInput::builder()
-        .reason(TaskCancelReason::Person(reason))
-        .confirm(request.confirm)
-        .build())
-}
-
-fn parse_agent_cancel_reason(
-    reason: &AgentCancelReasonRequest,
-) -> Result<TaskCancelReason, ApiProblem> {
-    let code = parse_cancel_code(reason.code.as_ref())?;
-    let words = parse_cancel_words(reason.words.as_ref())?;
-    let of = parse_cancel_duplicate_of(code, reason.of.as_ref())?;
-    Ok(TaskCancelReason::Agent { code, words, of })
-}
-
-fn parse_cancel_code(value: Option<&Value>) -> Result<TaskCancelCode, ApiProblem> {
-    match value {
-        None => Err(ApiProblem::invalid(
-            "reason.code",
-            "required",
-            "Send a cancel code.",
-        )),
-        Some(Value::String(code)) => TaskCancelCode::try_from(code.as_str()).map_err(Into::into),
-        Some(_) => Err(ApiProblem::invalid(
-            "reason.code",
-            "invalid",
-            "Choose duplicate, not_needed, stopped or wont_do.",
-        )),
-    }
-}
-
-fn parse_cancel_words(value: Option<&Value>) -> Result<TaskReason, ApiProblem> {
-    match value {
-        None => Err(ApiProblem::invalid(
-            "reason.words",
-            "required",
-            "Send cancel words.",
-        )),
-        Some(Value::String(words)) => {
-            TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason.words", error))
-        }
-        Some(_) => Err(ApiProblem::invalid(
-            "reason.words",
-            "invalid",
-            "Send cancel words as a string.",
-        )),
-    }
-}
-
-fn parse_cancel_duplicate_of(
-    code: TaskCancelCode,
-    value: Option<&Value>,
-) -> Result<Option<String>, ApiProblem> {
-    if code != TaskCancelCode::Duplicate {
-        return match value {
-            None => Ok(None),
-            Some(_) => Err(ApiProblem::invalid(
-                "reason.of",
-                "invalid",
-                "Send reason.of only when code is duplicate.",
-            )),
-        };
-    }
-    match value {
-        Some(Value::String(of)) if !of.trim().is_empty() => Ok(Some(of.clone())),
-        None | Some(Value::String(_)) => Err(ApiProblem::invalid(
-            "reason.of",
-            "required",
-            "Name another task in this space.",
-        )),
-        Some(_) => Err(ApiProblem::invalid(
-            "reason.of",
-            "invalid",
-            "Name another task in this space.",
-        )),
     }
 }
 
@@ -1947,6 +1714,239 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
             post(cancel::<S>),
         )
+}
+
+fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
+    let errors: Vec<_> = [
+        ("reason", &request.reason),
+        ("tried", &request.tried),
+        ("needs", &request.needs),
+        ("next", &request.next),
+    ]
+    .into_iter()
+    .filter(|(_, value)| value.is_some())
+    .map(|(field, _)| {
+        InvalidField::builder()
+            .field(field)
+            .code("invalid")
+            .detail(format!("Send no `{field}` when `state` is `done`."))
+            .build()
+    })
+    .collect();
+    if !errors.is_empty() {
+        return Err(validation_failed(errors).into());
+    }
+    let result = request.result.map(TaskResult::try_from).transpose()?;
+    Ok(TaskFinishInput::builder()
+        .result(result)
+        .ending(TaskEnding::Done)
+        .build())
+}
+
+fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
+    let reason = request
+        .reason
+        .ok_or_else(|| ApiProblem::invalid("reason", "required", "Send a reason."))?;
+    let reason = TaskReason::try_from(reason).map_err(|error| text_problem("reason", error))?;
+    let tried = parse_optional_note("tried", request.tried)?;
+    let needs = parse_optional_note("needs", request.needs)?;
+    let next = parse_optional_note("next", request.next)?;
+    let result = request.result.map(TaskResult::try_from).transpose()?;
+    let failure = TaskFailureInput::builder()
+        .reason(reason)
+        .tried(tried)
+        .needs(needs)
+        .next(next)
+        .build();
+    Ok(TaskFinishInput::builder()
+        .result(result)
+        .ending(TaskEnding::Failed(failure))
+        .build())
+}
+
+fn parse_optional_title(title: Option<String>) -> Result<Option<TaskTitle>, ApiProblem> {
+    title
+        .map(TaskTitle::try_from)
+        .transpose()
+        .map_err(|error| text_problem("title", error))
+}
+
+fn parse_optional_note(field: &str, value: Option<String>) -> Result<Option<TaskNote>, ApiProblem> {
+    value
+        .map(TaskNote::try_from)
+        .transpose()
+        .map_err(|error| text_problem(field, error))
+}
+
+struct CancelReasonVisitor;
+
+impl<'de> Visitor<'de> for CancelReasonVisitor {
+    type Value = CancelReasonInput;
+
+    fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string or cancel reason object")
+    }
+
+    fn visit_bool<E: DeError>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Bool(value)))
+    }
+
+    fn visit_i64<E: DeError>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Number(value.into())))
+    }
+
+    fn visit_u64<E: DeError>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Number(value.into())))
+    }
+
+    fn visit_f64<E: DeError>(self, value: f64) -> Result<Self::Value, E> {
+        let number =
+            Number::from_f64(value).ok_or_else(|| DeError::custom("invalid JSON number"))?;
+        Ok(CancelReasonInput::Other(Value::Number(number)))
+    }
+
+    fn visit_str<E: DeError>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Person(value.to_owned()))
+    }
+
+    fn visit_string<E: DeError>(self, value: String) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Person(value))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        Vec::<Value>::deserialize(SeqAccessDeserializer::new(seq))
+            .map(|items| CancelReasonInput::Other(Value::Array(items)))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        AgentCancelReasonRequest::deserialize(MapAccessDeserializer::new(map))
+            .map(CancelReasonInput::Agent)
+    }
+}
+
+fn parse_cancel_input(
+    caller: &Caller,
+    request: &CancelTaskRequest,
+) -> Result<CancelTaskInput, ApiProblem> {
+    if !caller.is_agent() {
+        return parse_person_cancel_input(request);
+    }
+    let reason = match request.reason.as_ref() {
+        None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
+        Some(CancelReasonInput::Agent(reason)) => parse_agent_cancel_reason(reason)?,
+        Some(CancelReasonInput::Person(_) | CancelReasonInput::Other(_)) => {
+            return Err(ApiProblem::invalid(
+                "reason",
+                "invalid",
+                "Send an agent cancel reason with code and words.",
+            ));
+        }
+    };
+    let side_effects = parse_optional_note("side_effects", request.side_effects.clone())?;
+    Ok(CancelTaskInput::builder()
+        .reason(reason)
+        .side_effects(side_effects)
+        .confirm(request.confirm)
+        .build())
+}
+
+fn parse_person_cancel_input(request: &CancelTaskRequest) -> Result<CancelTaskInput, ApiProblem> {
+    let reason = match request.reason.as_ref() {
+        None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
+        Some(CancelReasonInput::Person(words)) => {
+            TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason", error))?
+        }
+        Some(CancelReasonInput::Agent(_) | CancelReasonInput::Other(_)) => {
+            return Err(ApiProblem::invalid(
+                "reason",
+                "invalid",
+                "Send cancel words as a string.",
+            ));
+        }
+    };
+    if request.side_effects.is_some() {
+        return Err(ApiProblem::invalid(
+            "side_effects",
+            "invalid",
+            "People cannot send side_effects when canceling a task.",
+        ));
+    }
+    Ok(CancelTaskInput::builder()
+        .reason(TaskCancelReason::Person(reason))
+        .confirm(request.confirm)
+        .build())
+}
+
+fn parse_agent_cancel_reason(
+    reason: &AgentCancelReasonRequest,
+) -> Result<TaskCancelReason, ApiProblem> {
+    let code = parse_cancel_code(reason.code.as_ref())?;
+    let words = parse_cancel_words(reason.words.as_ref())?;
+    let of = parse_cancel_duplicate_of(code, reason.of.as_ref())?;
+    Ok(TaskCancelReason::Agent { code, words, of })
+}
+
+fn parse_cancel_code(value: Option<&Value>) -> Result<TaskCancelCode, ApiProblem> {
+    match value {
+        None => Err(ApiProblem::invalid(
+            "reason.code",
+            "required",
+            "Send a cancel code.",
+        )),
+        Some(Value::String(code)) => TaskCancelCode::try_from(code.as_str()).map_err(Into::into),
+        Some(_) => Err(ApiProblem::invalid(
+            "reason.code",
+            "invalid",
+            "Choose duplicate, not_needed, stopped or wont_do.",
+        )),
+    }
+}
+
+fn parse_cancel_words(value: Option<&Value>) -> Result<TaskReason, ApiProblem> {
+    match value {
+        None => Err(ApiProblem::invalid(
+            "reason.words",
+            "required",
+            "Send cancel words.",
+        )),
+        Some(Value::String(words)) => {
+            TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason.words", error))
+        }
+        Some(_) => Err(ApiProblem::invalid(
+            "reason.words",
+            "invalid",
+            "Send cancel words as a string.",
+        )),
+    }
+}
+
+fn parse_cancel_duplicate_of(
+    code: TaskCancelCode,
+    value: Option<&Value>,
+) -> Result<Option<String>, ApiProblem> {
+    if code != TaskCancelCode::Duplicate {
+        return match value {
+            None => Ok(None),
+            Some(_) => Err(ApiProblem::invalid(
+                "reason.of",
+                "invalid",
+                "Send reason.of only when code is duplicate.",
+            )),
+        };
+    }
+    match value {
+        Some(Value::String(of)) if !of.trim().is_empty() => Ok(Some(of.clone())),
+        None | Some(Value::String(_)) => Err(ApiProblem::invalid(
+            "reason.of",
+            "required",
+            "Name another task in this space.",
+        )),
+        Some(_) => Err(ApiProblem::invalid(
+            "reason.of",
+            "invalid",
+            "Name another task in this space.",
+        )),
+    }
 }
 
 fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
