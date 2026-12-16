@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ use crate::DigestFrequency;
 use crate::entity::digest_setting::ActiveModel;
 use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
 use crate::repository::digest_setting::DigestSettingRows;
+use crate::repository::notification_delivery::DeliveryRows;
 
 /// Ensures missing digest defaults exist for eligible live accounts in `tx`, returning inserted row count.
 pub async fn ensure_digest_settings_in(
@@ -51,7 +52,7 @@ pub async fn backfill_digest_settings(
     database: &Database,
     clock: &dyn Clock,
     timer: Duration,
-) -> Result<u64, DbErr> {
+) -> Result<u64, WriteError<DbErr>> {
     let mut after = None;
     let mut inserted = 0_u64;
     loop {
@@ -71,8 +72,7 @@ pub async fn backfill_digest_settings(
         if !missing.is_empty() {
             inserted += database
                 .write(async |tx| ensure_digest_settings_in(tx, &missing, clock, timer).await)
-                .await
-                .map_err(write_error)?;
+                .await?;
         }
         if !full_page {
             break;
@@ -87,8 +87,8 @@ pub fn digest_defaults_consumer(clock: Arc<dyn Clock>, timer: Duration) -> Arc<d
 }
 
 const CONSUMER_NAME: &str = "notifications.digest_defaults";
-// Stays within erasure's 400-scope lookup cap and SQLite's 999-parameter bind limit.
-const DEFAULT_BATCH: usize = 250;
+// Fits one digest_setting bulk insert under SQLite's parameter cap and keeps pages within the write bound.
+const DEFAULT_BATCH: usize = 100;
 const DEFAULT_DIGEST_HOUR: u8 = 8;
 const PERSONAL_TENANT: &str = "personal";
 
@@ -152,22 +152,35 @@ async fn ensure_batch_in(
     }
     let rows = DigestSettingRows::new(tx);
     let existing = rows.existing_accounts(&eligible).await?;
-    let mut inserted = 0_u64;
-    for account_id in eligible {
-        if existing.contains(&account_id) {
-            continue;
-        }
-        let zone = parse_zone(account_id, &live[&account_id])?;
-        let model = default_model(tx, account_id, &zone, now, timer).await?;
-        inserted += u64::from(rows.insert_missing(model).await?);
+    let missing: Vec<(Uuid, TimeZone)> = eligible
+        .into_iter()
+        .filter(|id| !existing.contains(id))
+        .map(|id| Ok((id, parse_zone(id, &live[&id])?)))
+        .collect::<Result<Vec<_>, DbErr>>()?;
+    if missing.is_empty() {
+        return Ok(0);
     }
-    Ok(inserted)
+    let missing_ids: Vec<Uuid> = missing.iter().map(|(id, _)| *id).collect();
+    let sources = DeliveryRows::new(tx)
+        .digest_sources_for_accounts(&missing_ids)
+        .await?;
+    let mut models = Vec::with_capacity(missing.len());
+    for (account_id, zone) in missing {
+        models.push(default_model(
+            account_id,
+            &zone,
+            sources.get(&account_id),
+            now,
+            timer,
+        )?);
+    }
+    rows.insert_missing_many(&models).await
 }
 
-async fn default_model(
-    tx: &DatabaseTransaction,
+fn default_model(
     account_id: Uuid,
     zone: &TimeZone,
+    issued_sources: Option<&HashSet<String>>,
     now: DateTime<Utc>,
     timer: Duration,
 ) -> Result<ActiveModel, DbErr> {
@@ -178,9 +191,7 @@ async fn default_model(
         zone,
         timer,
     };
-    let next = schedule
-        .next_unissued(tx, account_id, now, &progress)
-        .await?;
+    let next = schedule.next_unissued_for_sources(issued_sources, now, &progress)?;
     let next_slot_at = progress.replace_next(next);
     let progress = progress.into_value()?;
     Ok(ActiveModel {
@@ -211,7 +222,7 @@ fn personal_accounts(events: &[Event]) -> AnyResult<Vec<Uuid>> {
     let mut accounts = Vec::new();
     for event in events {
         if event.kind == TENANT_CREATED.name
-            && event.schema_version == 1
+            && event.schema_version == TENANT_CREATED.version
             && event.metadata.get(TENANT_KIND).and_then(Value::as_str) == Some(PERSONAL_TENANT)
             && let Some(value) = event.metadata.get(CREATOR_ACCOUNT_ID)
             && let Some(account_id) = from_value::<Option<Uuid>>(value.clone())?
@@ -220,11 +231,4 @@ fn personal_accounts(events: &[Event]) -> AnyResult<Vec<Uuid>> {
         }
     }
     Ok(accounts)
-}
-
-fn write_error(error: WriteError<DbErr>) -> DbErr {
-    match error {
-        WriteError::Database(error) | WriteError::Operation(error) => error,
-        WriteError::Timeout(error) => DbErr::Custom(error.to_string()),
-    }
 }

@@ -64,7 +64,7 @@ impl PartialEq for AccountEmailState {
 
 impl Eq for AccountEmailState {}
 
-/// Maps tenant person IDs to their linked account IDs, preserving historical links past removal.
+/// Maps tenant person IDs to their linked account IDs, preserving historical links past person removal.
 pub async fn notification_accounts_in(
     connection: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -169,7 +169,7 @@ pub async fn personal_namespaces_in(
     Ok(namespaces)
 }
 
-/// Reads explicit account state for every requested account, promoting duplicate lookups to verified addresses.
+/// Reads explicit account state in one snapshot per batch, promoting duplicate lookups to verified addresses.
 pub async fn account_email_states_in(
     connection: &impl ConnectionTrait,
     accounts: &[AccountEmailRead],
@@ -180,9 +180,6 @@ pub async fn account_email_states_in(
     }
     let ids: Vec<Uuid> = lookups.keys().copied().collect();
     let account_repo = AccountRepository::builder().connection(connection).build();
-    let change_repo = AccountChangeRepository::builder()
-        .connection(connection)
-        .build();
     let mut states = HashMap::with_capacity(ids.len());
     for batch in ids.chunks(READ_BATCH) {
         let mut rows: HashMap<Uuid, AccountEmailRow> = account_repo
@@ -191,17 +188,8 @@ pub async fn account_email_states_in(
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
-        let deleting: HashSet<Uuid> = change_repo
-            .deleting_by_accounts(batch)
-            .await?
-            .into_iter()
-            .collect();
         for &account_id in batch {
-            let state = email_state_for_row(
-                rows.remove(&account_id),
-                deleting.contains(&account_id),
-                lookups[&account_id],
-            );
+            let state = email_state_for_row(rows.remove(&account_id), lookups[&account_id]);
             states.insert(account_id, state);
         }
     }
@@ -268,13 +256,12 @@ fn merged_lookups(accounts: &[AccountEmailRead]) -> BTreeMap<Uuid, AccountEmailL
 
 fn email_state_for_row(
     row: Option<AccountEmailRow>,
-    deleting: bool,
     lookup: AccountEmailLookup,
 ) -> AccountEmailState {
     let Some(row) = row else {
         return AccountEmailState::Gone;
     };
-    if deleting {
+    if row.deleting {
         return AccountEmailState::Deleting;
     }
     match lookup {

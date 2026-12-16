@@ -1,14 +1,15 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockType};
+use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, JoinType, LockType, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, Unchanged,
+    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, Unchanged,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::account::{ActiveModel, Column, Entity, Model};
-use crate::entity::account_person;
+use crate::entity::{account_change, account_person};
+use crate::repository::account_change::AccountChangeKind;
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -16,6 +17,7 @@ pub(crate) struct AccountEmailRow {
     pub id: Uuid,
     pub email: Option<String>,
     pub email_verified_at: Option<DateTimeWithTimeZone>,
+    pub deleting: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -26,7 +28,6 @@ pub(crate) struct AccountRepository<'a, C> {
 
 impl<C: ConnectionTrait> AccountRepository<'_, C> {
     pub async fn person_time_zone(&self, person: &str) -> Result<Option<String>, DbErr> {
-        use crate::entity::account_person;
         let Some(person) = super::super::domain::stored::stored_id(person) else {
             return Ok(None);
         };
@@ -149,11 +150,33 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
     }
 
     pub async fn email_rows_by_ids(&self, ids: &[Uuid]) -> Result<Vec<AccountEmailRow>, DbErr> {
-        Entity::find()
-            .select_only()
-            .columns([Column::Id, Column::Email, Column::EmailVerifiedAt])
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .into_model::<AccountEmailRow>()
+        let query = Query::select()
+            .columns([
+                (Entity, Column::Id),
+                (Entity, Column::Email),
+                (Entity, Column::EmailVerifiedAt),
+            ])
+            .expr_as(
+                Expr::col((account_change::Entity, account_change::Column::Id)).is_not_null(),
+                Alias::new("deleting"),
+            )
+            .from(Entity)
+            .join(
+                JoinType::LeftJoin,
+                account_change::Entity,
+                Cond::all()
+                    .add(
+                        Expr::col((account_change::Entity, account_change::Column::AccountId))
+                            .equals((Entity, Column::Id)),
+                    )
+                    .add(
+                        Expr::col((account_change::Entity, account_change::Column::Kind))
+                            .eq(AccountChangeKind::Deletion.to_value()),
+                    ),
+            )
+            .and_where(Expr::col((Entity, Column::Id)).is_in(ids.iter().copied()))
+            .to_owned();
+        AccountEmailRow::find_by_statement(self.connection.get_database_backend().build(&query))
             .all(self.connection)
             .await
     }

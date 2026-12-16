@@ -115,8 +115,12 @@ async fn restart_preserves_settings_and_repairs_missing_row() -> Result<()> {
     assert_ne!(repaired.id, saved.id);
     database.connection().clone().close().await?;
     fixture.close().await;
-    digest_defaults::verify_startup_defaults_backfill_and_purge().await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn startup_backfill_preserves_settings_and_purge_removes_deleted_account() -> Result<()> {
+    digest_defaults::run().await
 }
 
 #[tokio::test]
@@ -199,7 +203,7 @@ async fn block_initializers(database: &Database) -> Result<DatabaseTransaction> 
     Ok(gate)
 }
 
-async fn connect(fixture: &Fixture) -> Result<Database> {
+pub(super) async fn connect(fixture: &Fixture) -> Result<Database> {
     Ok(Database::connect(
         &DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap(),
     )

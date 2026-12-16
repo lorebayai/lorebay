@@ -46,7 +46,7 @@ Use `mark_read` and `mark_unread` with the account, update IDs and bus.
 Account-wide updates share read state across namespaces. Read and set Digest and
 Waiting on You with `notification_preferences` and
 `set_notification_preference`. Both default to `On`, which clears an override.
-`set_digest_setting` stores the schedule and email choice together; `digest_defaults_consumer`, `ensure_digest_settings_in` and `backfill_digest_settings` initialize `Daily` 08:00 `skip_quiet` defaults for Personal accounts while skipping deleting or erased accounts and preserving existing settings.
+`set_digest_setting` stores the schedule and email choice together; `digest_defaults_consumer`, `ensure_digest_settings_in` and `backfill_digest_settings` initialize `Daily` 08:00 `skip_quiet` defaults for Personal creations and existing accounts while skipping deleting or erased accounts and preserving existing settings.
 
 Codes are account-scoped, with lowercase `up_` and 4 to 8 Crockford base32
 characters. `parse_update_code` accepts surrounding whitespace and an optional

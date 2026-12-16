@@ -76,22 +76,26 @@ that depends on a crate under `libs/rust/` can observe.
   erasure journal replay so restored previous addresses are removed again.
   Deleted accounts no longer block email-change intake. Address retention
   commits through the Host adapter and skips locked rows on Postgres.
-- **Breaking (Library):** `lorebay-auth` adds chunked, deduplicated notification
-  read helpers (`notification_accounts_in`, `notification_tenant_links_in`,
+- `lorebay-auth` adds chunked, deduplicated notification read helpers
+  (`notification_accounts_in`, `notification_tenant_links_in`,
   `deleting_accounts_in`, `account_time_zones_in`, `personal_namespaces_in`,
   `account_email_states_in`, `account_ids_page_in` and
   `lock_live_accounts_key_share_in`) over `account`, `account_person` and
-  `account_change` so historical links survive space removal and account
+  `account_change` so historical links survive person removal and account
   verification, deletion and missing states stay explicit without error
   fallback.
 - **Breaking (Library):** `lorebay-notifications` adds
   `digest_defaults_consumer`, `ensure_digest_settings_in` and
   `backfill_digest_settings` to write `Daily` 08:00 `skip_quiet` digest defaults
-  inside Personal creation writes and at startup while skipping missing,
-  deleting or erased accounts and preserving existing choices. `ServerBuilder`
-  registers `lorebay_notifications::purge_functions` before erasure journal
-  replay, includes `digest_defaults_consumer` in OSS change consumers and runs
-  startup backfill; custom Hosts must invoke these directly.
+  inside Personal creation writes and in bounded startup batches while skipping
+  missing, deleting or erased accounts and preserving existing choices.
+  `ServerBuilder` now registers `lorebay_notifications::purge_functions` before
+  erasure journal replay, includes `digest_defaults_consumer` in OSS change
+  consumers and runs startup backfill automatically: Hosts built on
+  `ServerBuilder` must not re-register
+  `lorebay_notifications::purge_functions`, whereas custom Hosts assembling
+  `ErasureRegistry` or `EventLog` directly must invoke those helpers
+  themselves.
 - **Breaking (Library):** Request-created events name their waiter as a
   recipient and retain their public kind, blocking state and asker identities.
   Request resolutions include a personal asker among their recipients and

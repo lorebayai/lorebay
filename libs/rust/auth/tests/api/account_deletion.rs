@@ -10,10 +10,12 @@ use axum::http::{Extensions, Method, Request, StatusCode};
 use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountDeletionError, AccountInbound, AuthState, OrgTenant, OutsideIdentity, PersonCaller,
-    ProfileChange, ProfileError, TenantDeletionError, VerifiedCaller, account_purge_functions,
-    change_profile, delete_account, delete_org_tenant, org_role_in, previous_account_addresses_in,
-    remove_expired_credentials,
+    AccountDeletionError, AccountEmailLookup, AccountEmailRead, AccountEmailState, AccountInbound,
+    AuthState, OrgTenant, OutsideIdentity, PersonCaller, ProfileChange, ProfileError,
+    TenantDeletionError, VerifiedCaller, account_email_states_in, account_purge_functions,
+    change_profile, delete_account, delete_org_tenant, deleting_accounts_in,
+    notification_accounts_in, notification_tenant_links_in, org_role_in,
+    previous_account_addresses_in, remove_expired_credentials,
 };
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
@@ -1183,6 +1185,41 @@ async fn assert_s1_post_deletion_api(
     )
     .await?;
     assert_eq!(login_err["code"], "sign_in.failed");
+    assert_deleted_reads(harness, setup, false).await
+}
+
+async fn assert_deleted_reads(harness: &AuthHarness, s: &S1Setup, mid: bool) -> Result<()> {
+    let c = harness.state.database.connection();
+    let del = deleting_accounts_in(c, &[s.alice]).await?;
+    let read = |l| {
+        AccountEmailRead::builder()
+            .account_id(s.alice)
+            .lookup(l)
+            .build()
+    };
+    let reqs = [
+        read(AccountEmailLookup::Status),
+        read(AccountEmailLookup::VerifiedAddress),
+    ];
+    assert_eq!(
+        account_email_states_in(c, &reqs).await?[&s.alice],
+        AccountEmailState::Gone
+    );
+    if mid {
+        assert!(del.contains(&s.alice));
+    } else {
+        assert!(del.is_empty());
+        assert!(
+            notification_accounts_in(c, s.org_a, &[s.person_a])
+                .await?
+                .is_empty()
+        );
+        assert!(
+            notification_tenant_links_in(c, &[s.alice])
+                .await?
+                .is_empty()
+        );
+    }
     Ok(())
 }
 
@@ -1360,7 +1397,7 @@ async fn assert_s1_mid_state(
     assert!(!calls[0].0);
     assert_eq!(calls[0].1.issuer, TEST_ISSUER);
     assert_eq!(calls[0].1.subject, TEST_SUBJECT);
-    Ok(())
+    assert_deleted_reads(harness, setup, true).await
 }
 
 async fn assert_s3_journal_entries(
