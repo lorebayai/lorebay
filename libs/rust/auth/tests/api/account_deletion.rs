@@ -12,9 +12,9 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountDeletionError, AccountEmailLookup, AccountEmailRead, AccountEmailState, AccountInbound,
     AuthState, OrgTenant, OutsideIdentity, PersonCaller, ProfileChange, ProfileError,
-    TenantDeletionError, VerifiedCaller, account_email_states_in, account_purge_functions,
-    change_profile, delete_account, delete_org_tenant, deleting_accounts_in,
-    notification_accounts_in, notification_tenant_links_in, org_role_in,
+    TenantDeletionError, VerifiedCaller, account_email_states_in, account_is_live,
+    account_purge_functions, change_profile, delete_account, delete_org_tenant,
+    deleting_accounts_in, notification_accounts_in, notification_tenant_links_in, org_role_in,
     previous_account_addresses_in, remove_expired_credentials,
 };
 use lorebay_core::{
@@ -711,7 +711,9 @@ async fn deletion_resumes_after_a_crash_between_tenants() -> Result<()> {
         let person_a = person_id_in(&harness, org_a, "alice").await?;
         let person_b = person_id_in(&harness, org_b, "alice").await?;
         let retained = [retain_previous_email(&harness, alice).await?];
+        assert!(account_is_live(&harness.state, alice).await?);
         delete_account(&harness.state, alice).await?;
+        assert!(!account_is_live(&harness.state, alice).await?);
         harness.take_records();
 
         let aborted = harness.hold.arm(2);
@@ -751,6 +753,7 @@ async fn deletion_resumes_after_a_crash_between_tenants() -> Result<()> {
                 .await?
                 .is_empty()
         );
+        assert!(!account_is_live(&harness.state, alice).await?);
         Ok(())
     })
     .await

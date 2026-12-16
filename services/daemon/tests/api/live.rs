@@ -400,6 +400,7 @@ async fn watch_changes_drops_revoked_space_scope() -> Result<()> {
     sleep(Duration::from_millis(1100)).await;
     create(&server, &agent, "team", "Revoked scope").await;
     stream.hint("space", "access").await?;
+    create(&server, &agent, "team", "After drop").await;
     rename_person(&server, &owner, "Tenant sentinel").await;
     tenant_sentinel(&mut stream).await?;
     assert_problem(

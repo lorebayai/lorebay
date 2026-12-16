@@ -238,6 +238,9 @@ impl Drop for Process {
     fn drop(&mut self) {
         self.forwarding.abort();
         self.logs.abort();
+        if let Some((_, logs)) = &self.peer {
+            logs.abort();
+        }
     }
 }
 

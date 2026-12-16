@@ -1,5 +1,7 @@
+use std::error::Error;
 use std::sync::Arc;
 
+use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{FromRef, Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -7,12 +9,13 @@ use axum::{Json, Router};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
 use lorebay_core::{
-    SpaceError, TaskError, read_namespace, read_space, resolve_live_view, resolve_task_viewer,
+    TaskAccessError, TaskError, read_namespace, resolve_live_open, resolve_task_viewer,
     resolve_viewer_scopes,
 };
+use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    NOT_FOUND_GENERIC, RouteLimits, apply_limits, server_internal, set_openapi_bearer_auth,
-    validation_failed,
+    NOT_FOUND_GENERIC, RouteLimits, apply_limits, malformed, server_internal, server_timeout,
+    set_openapi_bearer_auth, validation_failed,
 };
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::Surface;
@@ -134,9 +137,11 @@ async fn namespace_changes(
     State(auth): State<AuthState>,
     State(live): State<LiveState>,
     caller: VerifiedCaller,
-    Path(path): Path<WatchPath>,
-    Query(query): Query<WatchQuery>,
+    path: Result<Path<WatchPath>, PathRejection>,
+    query: Result<Query<WatchQuery>, QueryRejection>,
 ) -> Result<Response, AuthProblem> {
+    let Path(path) = path.map_err(|_| not_found())?;
+    let Query(query) = query.map_err(|_| AuthProblem::from(malformed()))?;
     watch(auth, live, caller, path, query).await
 }
 
@@ -151,9 +156,11 @@ async fn space_changes(
     State(auth): State<AuthState>,
     State(live): State<LiveState>,
     caller: VerifiedCaller,
-    Path(path): Path<WatchPath>,
-    Query(query): Query<WatchQuery>,
+    path: Result<Path<WatchPath>, PathRejection>,
+    query: Result<Query<WatchQuery>, QueryRejection>,
 ) -> Result<Response, AuthProblem> {
+    let Path(path) = path.map_err(|_| not_found())?;
+    let Query(query) = query.map_err(|_| AuthProblem::from(malformed()))?;
     watch(auth, live, caller, path, query).await
 }
 
@@ -167,34 +174,31 @@ async fn watch(
     caller.person()?;
     let person = caller.web_session(&auth.bases.web)?;
     let core = caller.library_caller();
-    read_namespace(&auth.library, &core, &path.namespace).await?;
-    let space = match &path.space {
-        Some(space) => Some(
-            read_space(&auth.library, &core, space)
-                .await
-                .map_err(space_problem)?
-                .id,
-        ),
-        None => None,
-    };
-    let view = match (&path.space, &query.live_view) {
-        (Some(space), Some(key)) => Some(
-            LiveViewScope::builder()
-                .object_id(
-                    resolve_live_view(&auth.library, &core, space, key)
-                        .await
-                        .map_err(task_problem)?,
-                )
-                .person_id(parse_id(&person.person_id)?)
-                .build(),
-        ),
-        _ => None,
-    };
+    let open = resolve_live_open(
+        &auth.library,
+        &core,
+        &path.namespace,
+        path.space.as_deref(),
+        query.live_view.as_deref(),
+    )
+    .await
+    .map_err(|error| task_problem(error, "open change stream"))?;
+    let view = open
+        .live_view_id
+        .map(|object_id| {
+            Ok::<_, AuthProblem>(
+                LiveViewScope::builder()
+                    .object_id(object_id)
+                    .person_id(parse_id(&person.person_id)?)
+                    .build(),
+            )
+        })
+        .transpose()?;
     let ends_at = stream_expiry(&auth, person.expires_at);
     let scopes = StreamScopes::builder()
         .account_id(parse_id(&person.account_id)?)
         .tenant_id(Some(parse_id(&person.tenant_id)?))
-        .space_id(space.as_deref().map(parse_id).transpose()?)
+        .space_id(open.space_id)
         .live_view(view)
         .switcher(
             query
@@ -232,16 +236,17 @@ async fn task_viewers(
     State(auth): State<AuthState>,
     State(live): State<LiveState>,
     caller: VerifiedCaller,
-    Path(path): Path<ViewerPath>,
+    path: Result<Path<ViewerPath>, PathRejection>,
 ) -> Result<Json<Viewers>, AuthProblem> {
     caller.person()?;
     caller.web_session(&auth.bases.web)?;
+    let Path(path) = path.map_err(|_| not_found())?;
     let core = caller.library_caller();
     read_namespace(&auth.library, &core, &path.namespace).await?;
     let task = path.task.as_deref().ok_or_else(not_found)?;
     let id = resolve_task_viewer(&auth.library, &core, &path.space, task)
         .await
-        .map_err(task_problem)?;
+        .map_err(|error| task_problem(error, "read task viewers"))?;
     Ok(Json(Viewers {
         people: live.hub.viewers(id),
     }))
@@ -258,11 +263,13 @@ async fn space_viewers(
     State(auth): State<AuthState>,
     State(live): State<LiveState>,
     caller: VerifiedCaller,
-    Path(path): Path<ViewerPath>,
-    Query(query): Query<ViewerQuery>,
+    path: Result<Path<ViewerPath>, PathRejection>,
+    query: Result<Query<ViewerQuery>, QueryRejection>,
 ) -> Result<Json<ViewerItems>, AuthProblem> {
     caller.person()?;
     caller.web_session(&auth.bases.web)?;
+    let Path(path) = path.map_err(|_| not_found())?;
+    let Query(query) = query.map_err(|_| AuthProblem::from(malformed()))?;
     let core = caller.library_caller();
     read_namespace(&auth.library, &core, &path.namespace).await?;
     let ids = query
@@ -282,7 +289,7 @@ async fn space_viewers(
     }
     let ids = resolve_viewer_scopes(&auth.library, &core, &path.space, &ids)
         .await
-        .map_err(task_problem)?;
+        .map_err(|error| task_problem(error, "read space viewers"))?;
     Ok(Json(ViewerItems {
         items: ids
             .into_iter()
@@ -308,19 +315,24 @@ fn not_found() -> AuthProblem {
         .into()
 }
 
-fn task_problem(error: TaskError) -> AuthProblem {
+fn task_problem(error: TaskError, operation: &'static str) -> AuthProblem {
     match error {
         TaskError::Caller(error) => error.into(),
-        error if error.code().contains("not_found") => not_found(),
-        error => anyhow::Error::new(error).into(),
+        TaskError::NotFound | TaskError::Access(TaskAccessError::NotFound) => not_found(),
+        TaskError::Access(TaskAccessError::Space(error)) => error
+            .problem()
+            .map_or_else(|| internal(&error, operation), AuthProblem::from),
+        error => internal(&error, operation),
     }
 }
 
-fn space_problem(error: SpaceError) -> AuthProblem {
-    match error {
-        SpaceError::Caller(error) => error.into(),
-        error if error.code().contains("not_found") => not_found(),
-        error => anyhow::Error::new(error).into(),
+fn internal(error: &(dyn Error + 'static), operation: &'static str) -> AuthProblem {
+    if is_database_timeout(error) {
+        tracing::warn!(%error, "{operation} timed out");
+        server_timeout().into()
+    } else {
+        tracing::error!(%error, "{operation} failed");
+        server_internal().into()
     }
 }
 

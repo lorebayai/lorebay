@@ -612,16 +612,12 @@ async fn namespace_response(
     setup_links: SetupLinks,
 ) -> Result<()> {
     if template.ends_with("/changes") || template.ends_with("/viewers") {
-        let (status, code) = if public
-            || kind == AuthKind::BrowserSession
-            || response.status() == StatusCode::NOT_FOUND
-        {
-            (StatusCode::NOT_FOUND, "not_found.generic")
-        } else if kind == AuthKind::AgentSignIn {
-            (StatusCode::FORBIDDEN, "caller.person_only")
-        } else {
-            (StatusCode::FORBIDDEN, "caller.browser_only")
-        };
+        let (status, code) =
+            if public || matches!(kind, AuthKind::BrowserSession | AuthKind::AgentSignIn) {
+                (StatusCode::NOT_FOUND, "not_found.generic")
+            } else {
+                (StatusCode::FORBIDDEN, "caller.browser_only")
+            };
         return problem(response, status, code).await.map(|_| ());
     }
     if public && *method == Method::POST && template.ends_with("/sign-ins") {

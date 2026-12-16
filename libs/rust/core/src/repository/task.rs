@@ -272,6 +272,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn by_random_ids(&self, space: &str, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         self.query()
             .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(Column::RandomId.is_in(ids.iter().copied()))

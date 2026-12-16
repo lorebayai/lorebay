@@ -115,7 +115,8 @@ that depends on a crate under `libs/rust/` can observe.
   by default.
 - `live.bus` selects `in_process` or `postgres`. The server shares one bus
   between event wakes, audit, live hints, outbox recovery and streams. Split
-  Postgres processes require both `jobs.leases` and `live.bus` set to `postgres`.
+  Postgres processes require both `jobs.leases` and `live.bus` set to
+  `postgres`.
 - **Breaking (Library):** `lorebay_live::default_live_bus` takes the database
   and optional URL and returns a result; `lorebay_live::consumers` takes the
   shared bus and event kinds; `lorebay_live::state` returns a result and needs

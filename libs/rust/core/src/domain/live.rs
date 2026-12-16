@@ -1,41 +1,73 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, parse_key};
-use super::space_access::{READ_ROLES, check_active_person, check_space, roles_in_spaces};
+use super::space_access::{
+    READ_ROLES, SpaceAccessError, check_active_person, check_caller_namespace, check_space,
+    roles_in_spaces,
+};
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, TaskRepository};
-use crate::{CallContext, CallOperation, CallTarget, Caller, LibraryState, Scope, TaskError};
+use crate::{
+    CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, OperationHandle,
+    Scope, TaskAccessError, TaskError, TenantError,
+};
 
-/// Resolves the task key a page shows to its live-bus object ID.
-pub async fn resolve_live_view(
+/// Space and optional live-view scopes resolved when opening a browser change stream.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LiveOpen {
+    pub space_id: Option<Uuid>,
+    pub live_view_id: Option<Uuid>,
+}
+
+/// Resolves the namespace, optional space, and optional live-view task in one read snapshot.
+pub async fn resolve_live_open(
     state: &LibraryState,
     caller: &Caller,
-    space: &str,
-    live_view: &str,
-) -> Result<Uuid, TaskError> {
-    let number = parse_key(KeyKind::Task, live_view).ok_or(TaskError::NotFound)?;
+    namespace: &str,
+    space: Option<&str>,
+    live_view: Option<&str>,
+) -> Result<LiveOpen, TaskError> {
+    let number = match (space, live_view) {
+        (Some(_), Some(key)) => Some(parse_key(KeyKind::Task, key).ok_or(TaskError::NotFound)?),
+        _ => None,
+    };
+    let target = space.map_or(CallTarget::None, CallTarget::Space);
     state
-        .run_read(
-            caller,
-            "watch_changes",
-            CallTarget::Space(space),
-            async |handle| {
-                let authorized =
-                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES)
-                        .await
-                        .map_err(crate::TaskAccessError::from)?;
-                TaskRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .by_number(&authorized.space.id.to_string(), number)
-                    .await?
-                    .map(|task| task.id)
-                    .ok_or(TaskError::NotFound)
-            },
-        )
+        .run_read(caller, "watch_changes", target, async |handle| {
+            check_caller_namespace(handle.transaction(), caller, namespace)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            let Some(space) = space else {
+                return Ok(LiveOpen::builder()
+                    .space_id(None)
+                    .live_view_id(None)
+                    .build());
+            };
+            let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES)
+                .await
+                .map_err(TaskAccessError::from)?;
+            let live_view_id = match number {
+                Some(number) => Some(
+                    TaskRepository::builder()
+                        .connection(handle.transaction())
+                        .build()
+                        .by_number(&authorized.space.id.to_string(), number)
+                        .await?
+                        .map(|task| task.id)
+                        .ok_or(TaskError::NotFound)?,
+                ),
+                None => None,
+            };
+            Ok(LiveOpen::builder()
+                .space_id(Some(authorized.space.id))
+                .live_view_id(live_view_id)
+                .build())
+        })
         .await
 }
 
@@ -47,11 +79,9 @@ pub async fn check_live_scopes(
 ) -> Result<Vec<bool>> {
     state
         .run_server_read(async |handle| {
-            let Some(caller) = state.read_caller(handle.transaction(), caller).await? else {
+            let Some(caller) = active_live_caller(state, handle, caller).await? else {
                 return Ok(vec![false; scopes.len()]);
             };
-            // The caller resolver re-reads the active person and tenant in this snapshot.
-            check_active_person(handle, &caller).await?;
             let (task_spaces, allowed) = read_scope_spaces(handle, &caller, scopes).await?;
             let mut result = Vec::with_capacity(scopes.len());
             for scope in scopes {
@@ -157,23 +187,52 @@ pub async fn resolve_task_viewer(
         .await
 }
 
+async fn active_live_caller(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+) -> Result<Option<Caller>> {
+    let caller = match state.read_caller(handle.transaction(), caller).await {
+        Ok(Some(caller)) => caller,
+        Ok(None) => return Ok(None),
+        Err(error)
+            if error
+                .downcast_ref::<CallerError>()
+                .is_some_and(|error| matches!(error, CallerError::AccountDeleted))
+                || error
+                    .downcast_ref::<TenantError>()
+                    .is_some_and(|error| matches!(error, TenantError::NotFound)) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    // The caller resolver re-reads the active person and tenant in this snapshot.
+    match check_active_person(handle, &caller).await {
+        Ok(()) => Ok(Some(caller)),
+        Err(SpaceAccessError::Tenant(TenantError::NotFound)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 async fn read_scope_spaces(
-    handle: crate::OperationHandle<'_>,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     scopes: &[Scope],
 ) -> Result<(HashMap<Uuid, Uuid>, Vec<Uuid>)> {
+    let mut task_ids = scopes
+        .iter()
+        .filter_map(|scope| match scope {
+            Scope::LiveView { object_id, .. } => Some(*object_id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    task_ids.sort_unstable();
+    task_ids.dedup();
     let tasks = TaskRepository::builder()
         .connection(handle.transaction())
         .build()
-        .by_ids(
-            &scopes
-                .iter()
-                .filter_map(|scope| match scope {
-                    Scope::LiveView { object_id, .. } => Some(*object_id),
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
-        )
+        .by_ids(&task_ids)
         .await?;
     let task_spaces = tasks
         .into_iter()

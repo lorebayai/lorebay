@@ -13,8 +13,8 @@ use crate::operation::{OperationAccess, OperationHandle};
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, OrgRole, TenantError, TenantKind, person_by_id, read_role,
-    require_live_tenant, resolve_tenant_slug,
+    CallTarget, Caller, LibraryState, OrgRole, Tenant, TenantError, TenantKind, person_by_id,
+    read_role, require_live_tenant, resolve_tenant_slug,
 };
 
 #[derive(Debug, Error)]
@@ -167,17 +167,7 @@ async fn namespace_at(
     handle: OperationHandle<'_>,
 ) -> Result<Namespace, TenantError> {
     let transaction = handle.transaction();
-    let tenant = resolve_tenant_slug(transaction, slug).await?;
-    if tenant.id != caller.tenant_id {
-        return Err(TenantError::NotFound);
-    }
-    person_by_id(transaction, &tenant.id, caller.person_id())
-        .await?
-        .filter(|person| person.removed_at.is_none())
-        .ok_or(TenantError::NotFound)?;
-    if caller.tenant_kind == TenantKind::Org && caller.org_role.is_none() {
-        return Err(anyhow::anyhow!("missing org role").into());
-    }
+    let tenant = check_caller_namespace(transaction, caller, slug).await?;
     let permissions = state.permissions(transaction, caller).await?;
     let address = format!(
         "{}/{}",
@@ -197,6 +187,25 @@ async fn namespace_at(
         })
         .permissions(permissions)
         .build())
+}
+
+pub(crate) async fn check_caller_namespace(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    slug: &str,
+) -> Result<Tenant, TenantError> {
+    let tenant = resolve_tenant_slug(transaction, slug).await?;
+    if tenant.id != caller.tenant_id {
+        return Err(TenantError::NotFound);
+    }
+    person_by_id(transaction, &tenant.id, caller.person_id())
+        .await?
+        .filter(|person| person.removed_at.is_none())
+        .ok_or(TenantError::NotFound)?;
+    if caller.tenant_kind == TenantKind::Org && caller.org_role.is_none() {
+        return Err(anyhow::anyhow!("missing org role").into());
+    }
+    Ok(tenant)
 }
 
 pub async fn resolve_space(

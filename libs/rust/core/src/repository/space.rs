@@ -40,8 +40,15 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     }
 
     pub async fn by_ids(&self, ids: Vec<String>) -> Result<Vec<Model>, DbErr> {
+        let ids = ids
+            .into_iter()
+            .filter_map(|id| stored_id(&id))
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
-            .filter(Column::Id.is_in(ids.into_iter().filter_map(|id| stored_id(&id))))
+            .filter(Column::Id.is_in(ids))
             .all(self.connection)
             .await
     }

@@ -684,5 +684,16 @@ async fn single_role_process_refuses_in_process_live_bus() {
             "{error:?}"
         );
     }
+    let mut sources = configuration_sources(
+        &fixture,
+        json!({
+            "roles": ["serve", "work"], "jobs": {"leases":"postgres"}, "live":{"bus":"in_process"}
+        }),
+    );
+    sources.environment.insert(
+        "LOREBAY__DATABASE_URL".into(),
+        "postgres://localhost/lorebay".into(),
+    );
+    assert!(ServerConfig::load(&sources).is_ok());
     fixture.close().await;
 }

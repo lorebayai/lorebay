@@ -1,4 +1,5 @@
 use std::str::from_utf8;
+use std::time::Duration;
 
 use tokio::time::timeout;
 
@@ -13,7 +14,7 @@ use lorebay_testkit::{
     run_host_cases as host_cases,
 };
 use lorebay_testkit::{assert_isolation_problem as problem, read_isolation_json as read};
-use reqwest::{Method, Response, StatusCode};
+use reqwest::{Client, Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -448,7 +449,9 @@ async fn reference_host_split_processes_deliver_live_hints_and_refuse_in_process
     let server = start_split_with_provider(config).await?;
     let fixture = two_tenants(&server).await?;
     let org = fixture.org_a.as_ref().context("org namespace")?;
-    let mut response = reqwest::Client::new()
+    let mut response = Client::builder()
+        .no_proxy()
+        .build()?
         .get(format!(
             "{}/v1/namespaces/{}/changes",
             server.internal, org.slug
@@ -471,17 +474,41 @@ async fn reference_host_split_processes_deliver_live_hints_and_refuse_in_process
         "profile change failed: {}",
         changed.text().await?
     );
-    timeout(crate::STARTUP_TIMEOUT, async {
-        let mut received = String::new();
-        loop {
-            let chunk = response.chunk().await?.context("stream closed")?;
-            received.push_str(from_utf8(&chunk)?);
-            if received.contains("members") {
-                return Ok::<_, anyhow::Error>(());
-            }
-        }
-    })
+    timeout(
+        Duration::from_secs(45),
+        await_split_members_hint(&mut response),
+    )
     .await??;
     drop(response);
     server.finish().await
+}
+
+async fn await_split_members_hint(response: &mut Response) -> Result<()> {
+    let mut received = String::new();
+    loop {
+        while let Some(end) = received.find("\n\n") {
+            let frame = received[..end].to_owned();
+            received.drain(..end + 2);
+            if is_split_members_hint(&frame)? {
+                return Ok(());
+            }
+        }
+        let chunk = response.chunk().await?.context("stream closed")?;
+        received.push_str(from_utf8(&chunk)?);
+    }
+}
+
+fn is_split_members_hint(frame: &str) -> Result<bool> {
+    if !frame.starts_with("event: hint") {
+        return Ok(false);
+    }
+    let data = frame
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .context("missing SSE data")?;
+    let body: Value = serde_json::from_str(data)?;
+    Ok(body["scope"] == "tenant"
+        && body["kinds"]
+            .as_array()
+            .is_some_and(|kinds| kinds.contains(&json!("members"))))
 }

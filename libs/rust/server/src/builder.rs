@@ -410,9 +410,17 @@ impl ServerBuilder {
                 .parts(Arc::new(self.parts))
                 .build();
             let jobs = JobRunner::start(settings, self.jobs).await?;
-            serve_until_shutdown(listeners, routers, ready, jobs, (shutdown, hub_stop)).await
+            serve_until_shutdown(
+                listeners,
+                routers,
+                ready,
+                jobs,
+                (shutdown, hub_stop.clone()),
+            )
+            .await
         }
         .await;
+        hub_stop.cancel();
         let closed = database.close().await.context("could not close database");
         match (result, closed) {
             (Err(error), Err(close)) => Err(error.context(format!("{close:#}"))),
@@ -889,7 +897,10 @@ async fn serve_until_shutdown(
     let drain = async {
         let drain_server = async {
             tokio::select! {
-                result = &mut server => return result,
+                result = &mut server => {
+                    hub_stop.cancel();
+                    return result;
+                }
                 () = sleep(READINESS_PROPAGATION) => {},
             }
             let _ = stop.send(true);

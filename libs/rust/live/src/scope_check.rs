@@ -17,7 +17,14 @@ pub(crate) struct LiveScopeCheck {
 impl ScopeCheck for LiveScopeCheck {
     fn check<'a>(&'a self, scopes: &'a [Scope]) -> BoxFuture<'a, Result<Vec<bool>>> {
         Box::pin(async move {
-            let mut allowed = check_live_scopes(&self.auth.library, &self.caller, scopes).await?;
+            let mut allowed = if scopes
+                .iter()
+                .all(|scope| matches!(scope, Scope::Account { .. }))
+            {
+                vec![false; scopes.len()]
+            } else {
+                check_live_scopes(&self.auth.library, &self.caller, scopes).await?
+            };
             for (index, scope) in scopes.iter().enumerate() {
                 if let Scope::Account { account_id } = scope {
                     allowed[index] = account_is_live(&self.auth, *account_id).await?;

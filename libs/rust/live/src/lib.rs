@@ -30,7 +30,6 @@ mod payload;
 #[cfg(feature = "postgres")]
 mod postgres;
 mod routes;
+mod scope_check;
 mod state;
 mod stream;
-
-mod scope_check;
