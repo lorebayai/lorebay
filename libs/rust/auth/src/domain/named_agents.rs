@@ -63,6 +63,8 @@ pub enum NamedAgentError {
     #[error("A session key must be at most 256 UTF-8 bytes.")]
     InvalidSession,
     #[error(transparent)]
+    Knowledge(#[from] lorebay_core::KnowledgeError),
+    #[error(transparent)]
     Membership(#[from] lorebay_core::AgentMembershipError),
     #[error(
         "That name is already taken. Repeat the join with the same name to request sponsor consent."
@@ -176,14 +178,27 @@ pub struct NamedJoin {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
     pub outcome: String,
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub join: Option<String>,
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentIdentity>,
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub admission: Option<AgentAdmission>,
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short_link: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<lorebay_core::SessionRule>>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map: Option<lorebay_core::KnowledgeMap>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -311,7 +326,32 @@ pub async fn join_space(
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
     answer.notice = notice.map(|notice| notice.sentence);
+    attach_join_part5(state, caller, &mut answer).await?;
     Ok(answer)
+}
+
+async fn attach_join_part5(
+    state: &AuthState,
+    caller: &AgentCaller,
+    answer: &mut NamedJoin,
+) -> Result<(), NamedAgentError> {
+    if answer.join.as_deref() == Some("joined")
+        && let (Some(agent), Some(admission)) = (&answer.agent, &answer.admission)
+    {
+        let mut part5_caller = caller.clone();
+        part5_caller.agent = Some(agent.clone());
+        let library_caller = VerifiedCaller::Agent(part5_caller).library_caller();
+        let part5 = lorebay_core::read_space_knowledge_part5(
+            &state.library,
+            &library_caller,
+            &admission.space_id,
+        )
+        .await?;
+        answer.text = Some(part5.text);
+        answer.rules = Some(part5.rules);
+        answer.map = Some(part5.map);
+    }
+    Ok(())
 }
 
 async fn carried_join_agent(
@@ -1272,15 +1312,7 @@ async fn replay_hand_off(
 }
 
 fn canceled_join() -> NamedJoin {
-    NamedJoin {
-        outcome: "canceled".into(),
-        join: None,
-        agent: None,
-        admission: None,
-        short_link: None,
-        status: None,
-        notice: None,
-    }
+    NamedJoin::builder().outcome("canceled").build()
 }
 
 async fn replay_hand_off_connect(
@@ -1645,15 +1677,13 @@ async fn replay_join(
                         && wire_time(row.expires_at) > now
                 })
                 .ok_or(NamedAgentError::NotFound)?;
-            Ok(JoinAttempt::Answer(Box::new(NamedJoin {
-                outcome: "waiting".into(),
-                join: Some("waiting".into()),
-                agent: None,
-                admission: None,
-                short_link: Some(row.token),
-                status: None,
-                notice: None,
-            })))
+            Ok(JoinAttempt::Answer(Box::new(
+                NamedJoin::builder()
+                    .outcome("waiting")
+                    .join(Some("waiting".into()))
+                    .short_link(Some(row.token))
+                    .build(),
+            )))
         }
         200 => replay_admission(transaction, caller, &recorded.result_ids).await,
         _ => Err(anyhow::anyhow!("invalid recorded join outcome").into()),
@@ -2056,15 +2086,15 @@ async fn rename_join(
             .update(model)
             .await?;
     }
-    Ok(JoinAttempt::Answer(Box::new(NamedJoin {
-        outcome: "done".into(),
-        join: Some("joined".into()),
-        agent: Some(identity(&renamed)),
-        status: admission.status.clone(),
-        admission: Some(admission),
-        short_link: None,
-        notice: None,
-    })))
+    Ok(JoinAttempt::Answer(Box::new(
+        NamedJoin::builder()
+            .outcome("done")
+            .join(Some("joined".into()))
+            .agent(Some(identity(&renamed)))
+            .status(admission.status.clone())
+            .admission(Some(admission))
+            .build(),
+    )))
 }
 
 async fn continue_named_join(
@@ -2370,15 +2400,13 @@ async fn hand_off(
             Ok(_) => {
                 attempt.commit().await?;
                 write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
-                return Ok(JoinAttempt::Answer(Box::new(NamedJoin {
-                    outcome: "waiting".into(),
-                    join: Some("waiting".into()),
-                    agent: None,
-                    admission: None,
-                    short_link: Some(token),
-                    status: None,
-                    notice: None,
-                })));
+                return Ok(JoinAttempt::Answer(Box::new(
+                    NamedJoin::builder()
+                        .outcome("waiting")
+                        .join(Some("waiting".into()))
+                        .short_link(Some(token))
+                        .build(),
+                )));
             }
             Err(error) => {
                 attempt.rollback().await?;

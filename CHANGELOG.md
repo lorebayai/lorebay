@@ -8,6 +8,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `get_session_start` selects the session's space from `space` (`space_id` on
+  MCP) or the agent's sole space, or asks which space when the agent works in
+  multiple spaces without giving Rules or a map. Selected spaces, `create_space`
+  and admitted `join_space` responses carry live Rules in path order and a
+  200-line collapsed Knowledge map; pending joins omit them.
+- **Breaking (Library):** `lorebay_auth::get_session_start` takes an optional
+  `space` parameter, and `NamedJoin` includes optional `text`, `rules` and
+  `map` fields.
 - Agents can read their space's record through MCP `get_space` and its members
   through `list_members`, including pending agents, name and role filters,
   former memberships and active role counts on every page.

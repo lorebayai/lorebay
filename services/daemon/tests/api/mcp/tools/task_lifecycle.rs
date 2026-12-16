@@ -654,7 +654,11 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
     );
     assert!(work["tasks"]["next_cursor"].is_null());
     assert!(work["claimable"]["next_cursor"].is_null());
-    for future in ["goals", "bearings", "rules", "map"] {
+    assert!(start.get("space").is_some());
+    assert_eq!(start["rules"], json!([]));
+    assert_eq!(start["map"]["items"], json!([]));
+    assert!(start.get("text").is_some());
+    for future in ["goals", "bearings"] {
         assert!(start.get(future).is_none());
     }
 }

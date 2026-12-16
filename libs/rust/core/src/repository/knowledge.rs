@@ -56,6 +56,26 @@ pub(crate) struct KnowledgeRuleRow {
     pub characters: i64,
 }
 
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeFullRuleRow {
+    pub id: Uuid,
+    pub number: i64,
+    pub path: String,
+    pub display_name: Option<String>,
+    pub summary: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeMapRow {
+    pub path: String,
+    pub display_name: Option<String>,
+    pub rule: bool,
+    pub summary: String,
+}
+
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
@@ -90,6 +110,41 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await?
             .iter()
             .map(|row| KnowledgeRuleRow::from_query_result(row, ""))
+            .collect()
+    }
+
+    pub async fn rules_full(&self, space: &str) -> Result<Vec<KnowledgeFullRuleRow>, DbErr> {
+        let backend = self.connection.get_database_backend();
+        let position = collated(backend, Expr::col((Entity, Column::PathKey)));
+        let mut query = latest_rows(space);
+        query
+            .and_where(Expr::col((Entity, Column::Rule)).eq(true))
+            .columns([
+                (VersionEntity, VersionColumn::Summary),
+                (VersionEntity, VersionColumn::Content),
+            ])
+            .order_by_expr(position, Order::Asc);
+        self.connection
+            .query_all(&query)
+            .await?
+            .iter()
+            .map(|row| KnowledgeFullRuleRow::from_query_result(row, ""))
+            .collect()
+    }
+
+    pub async fn map_entries(&self, space: &str) -> Result<Vec<KnowledgeMapRow>, DbErr> {
+        let backend = self.connection.get_database_backend();
+        let position = collated(backend, Expr::col((Entity, Column::PathKey)));
+        let mut query = latest_rows(space);
+        query
+            .column((Entity, Column::Rule))
+            .column((VersionEntity, VersionColumn::Summary))
+            .order_by_expr(position, Order::Asc);
+        self.connection
+            .query_all(&query)
+            .await?
+            .iter()
+            .map(|row| KnowledgeMapRow::from_query_result(row, ""))
             .collect()
     }
 

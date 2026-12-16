@@ -1,7 +1,10 @@
+use std::slice::from_ref;
+
 use lorebay_core::{
-    AgentIdentity, Caller, CallerError, PageOptions, TaskFilters, TaskGroup, TaskGroupQuery,
-    list_task_groups, list_tasks, person_by_id, read_agent_session_start_spaces,
-    read_agent_waiting, read_space, read_tasks_by_id,
+    AgentIdentity, Caller, CallerError, PageOptions, SpacePart5, TaskFilters, TaskGroup,
+    TaskGroupQuery, and_list, list_task_groups, list_tasks, person_by_id,
+    read_agent_session_start_spaces, read_agent_waiting, read_space, read_space_knowledge_part5,
+    read_tasks_by_id, resolve_space,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -48,9 +51,20 @@ pub async fn get_space_session_start(
     let space = read_space(&state.library, &caller, space_id).await?;
     let waiting = read_agent_waiting(&state.library, &caller, row.posts).await?;
     let work = vec![supported_work(state, &caller, &space.id).await?];
-    Ok(
-        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":[space],"pending":[],"work":work,"waiting":waiting}),
-    )
+    let part5 = read_space_knowledge_part5(&state.library, &caller, &space.id).await?;
+    Ok(json!({
+        "agent": agent,
+        "sponsor": {"id": sponsor.id, "name": sponsor.name},
+        "binding": binding,
+        "spaces": [space],
+        "pending": [],
+        "work": work,
+        "waiting": waiting,
+        "space": part5.space,
+        "rules": part5.rules,
+        "map": part5.map,
+        "text": part5.text,
+    }))
 }
 
 pub async fn get_session_start(
@@ -58,6 +72,7 @@ pub async fn get_session_start(
     caller: &Caller,
     agent: Option<&str>,
     session: Option<&str>,
+    space: Option<&str>,
 ) -> Result<Value, NamedAgentError> {
     let (row, mut connection) = connection_caller(state, caller).await?;
     let selected = if let Some(agent) = agent {
@@ -79,7 +94,7 @@ pub async fn get_session_start(
         let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
         let notice =
             lorebay_core::consume_departure_notice(&state.library, &selected_caller).await?;
-        let mut answer = named_start(state, &connection, selected, session, row.posts)
+        let mut answer = named_start(state, &connection, selected, (session, space), row.posts)
             .await
             .map_err(|error| departure_error(error, notice.as_ref()))?;
         if let Some(notice) = notice {
@@ -173,7 +188,7 @@ async fn named_start(
     state: &AuthState,
     connection: &AgentCaller,
     agent: AgentIdentity,
-    session: Option<&str>,
+    (session, space): (Option<&str>, Option<&str>),
     generic: bool,
 ) -> Result<Value, NamedAgentError> {
     let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
@@ -185,20 +200,21 @@ async fn named_start(
         .into_iter()
         .filter(|row| row.state == "pending")
         .collect::<Vec<_>>();
-    let transaction = state.database.connection().begin().await?;
-    let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
-        .await?
-        .ok_or(NamedAgentError::NotFound)?;
-    transaction.commit().await?;
+    let (sponsor, target_space) = read_sponsor_and_target(state, &caller, space).await?;
+    let selected_part5 = match target_space {
+        Some(target) => match resolve_target_part5(state, &caller, &pending, &target.id).await? {
+            TargetSpaceStart::Pending(pending_response) => return Ok(pending_response),
+            TargetSpaceStart::Part5(part5) => Some(part5),
+        },
+        None => None,
+    };
     let spaces = read_agent_session_start_spaces(&state.library, &caller, page()).await?;
     let without_active_memberships = spaces.items.is_empty() && !has_active_memberships;
-    if without_active_memberships && !pending.is_empty() {
-        return Ok(
-            json!({"status":pending.iter().filter_map(|row| row.status.as_deref()).collect::<Vec<_>>().join("\n"),"joins":pending}),
-        );
+    if selected_part5.is_none() && without_active_memberships && !pending.is_empty() {
+        return Ok(pending_start_response(&pending));
     }
     let waiting = read_agent_waiting(&state.library, &caller, generic).await?;
-    if without_active_memberships {
+    if selected_part5.is_none() && without_active_memberships {
         return Ok(
             json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting.elsewhere,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, &caller).await?)}),
         );
@@ -208,9 +224,105 @@ async fn named_start(
         // Each public space read applies its own caller policy and current membership.
         work.push(supported_work(state, &caller, &space.id).await?);
     }
-    Ok(
-        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":spaces.items,"pending":pending,"work":work,"waiting":waiting}),
-    )
+    let mut response = json!({
+        "agent": agent,
+        "sponsor": {"id": sponsor.id, "name": sponsor.name},
+        "binding": binding,
+        "spaces": spaces.items,
+        "pending": pending,
+        "work": work,
+        "waiting": waiting,
+    });
+    let part5 = match selected_part5 {
+        Some(part5) => Some(part5),
+        None if spaces.items.len() == 1 && spaces.next_cursor.is_none() => {
+            Some(read_space_knowledge_part5(&state.library, &caller, &spaces.items[0].id).await?)
+        }
+        None => None,
+    };
+    attach_part5_or_prompt(
+        &mut response,
+        part5,
+        &spaces.items,
+        &agent.name,
+        &sponsor.name,
+    );
+    Ok(response)
+}
+
+enum TargetSpaceStart {
+    Part5(SpacePart5),
+    Pending(Value),
+}
+
+async fn read_sponsor_and_target(
+    state: &AuthState,
+    caller: &Caller,
+    space: Option<&str>,
+) -> Result<(lorebay_core::Person, Option<lorebay_core::SpaceReference>), NamedAgentError> {
+    let transaction = state.database.connection().begin().await?;
+    let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(NamedAgentError::NotFound)?;
+    let target_space = match space {
+        Some(target) => Some(resolve_space(&transaction, caller, target).await?),
+        None => None,
+    };
+    transaction.commit().await?;
+    Ok((sponsor, target_space))
+}
+
+async fn resolve_target_part5(
+    state: &AuthState,
+    caller: &Caller,
+    pending: &[lorebay_core::AgentAdmission],
+    space_id: &str,
+) -> Result<TargetSpaceStart, NamedAgentError> {
+    if let Some(admission) = pending.iter().find(|row| row.space_id == space_id) {
+        return Ok(TargetSpaceStart::Pending(pending_start_response(from_ref(
+            admission,
+        ))));
+    }
+    Ok(TargetSpaceStart::Part5(
+        read_space_knowledge_part5(&state.library, caller, space_id).await?,
+    ))
+}
+
+fn pending_start_response(pending: &[lorebay_core::AgentAdmission]) -> Value {
+    json!({
+        "status": pending
+            .iter()
+            .filter_map(|row| row.status.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "joins": pending,
+    })
+}
+
+fn attach_part5_or_prompt(
+    response: &mut Value,
+    part5: Option<SpacePart5>,
+    spaces: &[lorebay_core::Space],
+    agent_name: &str,
+    sponsor_name: &str,
+) {
+    if let Some(part5) = part5 {
+        response["space"] = json!(part5.space);
+        response["rules"] = json!(part5.rules);
+        response["map"] = json!(part5.map);
+        response["text"] = json!(part5.text);
+        return;
+    }
+    if spaces.len() > 1 {
+        let names = spaces
+            .iter()
+            .map(|space| space.name.clone())
+            .collect::<Vec<_>>();
+        response["text"] = json!(format!(
+            "{agent_name} works in {}; ask {sponsor_name} which one this session is for.",
+            and_list(&names)
+        ));
+    }
 }
 
 async fn supported_work(
