@@ -863,7 +863,7 @@ async fn assert_bob_cleaned_up(router: &Router, alice: &str, prior_bob: &str, me
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| item["username"] == "bob")
+            .any(|item| item["person"]["username"] == "bob")
     );
     assert_eq!(
         send_json(
