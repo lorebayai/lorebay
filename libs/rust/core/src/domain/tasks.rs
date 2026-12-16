@@ -48,6 +48,8 @@ use crate::{
     TargetKind, TextSanitizer, Write, WriteOperation,
 };
 
+pub(super) const LIST_TASKS: &str = "list_tasks";
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TaskError {
@@ -650,7 +652,7 @@ pub async fn list_namespace_tasks(
     );
     let after = namespace_task_position(&options, &binding)?;
     state
-        .run_read(caller, "list_tasks", CallTarget::None, async |handle| {
+        .run_read(caller, LIST_TASKS, CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
             let agent_id = if caller.is_agent() {
                 Some(require_stored_id(caller.agent()?)?)
@@ -662,10 +664,11 @@ pub async fn list_namespace_tasks(
                 person_id: caller.person_id(),
                 agent_id,
             };
+            let spaces = namespace_task_spaces(state, handle, caller, &query).await?;
             let mut records = TaskRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .list_namespace(&query, after.as_ref(), options.page_size + 1)
+                .list_namespace(&query, &spaces, after.as_ref(), options.page_size + 1)
                 .await?;
             let has_more = records.len() as u64 > options.page_size;
             records.truncate(options.page_size as usize);
@@ -693,7 +696,7 @@ pub async fn list_tasks(
     options.validate()?;
     let target = CallTarget::Space(space);
     state
-        .run_read(caller, "list_tasks", target, async |handle| {
+        .run_read(caller, LIST_TASKS, target, async |handle| {
             let space_id = listing_space(handle, caller, space, &filters).await?;
             let list = filters.cursor_version(space).map_err(anyhow::Error::from)?;
             let binding = cursor_binding(list, 2, caller);
@@ -1573,6 +1576,39 @@ fn namespace_task_position(
             _ => Err(TaskError::InvalidCursor),
         })
         .transpose()
+}
+
+async fn namespace_task_spaces(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    query: &NamespaceTaskQuery<'_>,
+) -> Result<Vec<Uuid>, TaskError> {
+    let candidates = TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .namespace_spaces(query)
+        .await?;
+    let mut allowed = Vec::new();
+    // Host policy accepts one call target at a time.
+    for id in candidates {
+        if state
+            .allow_caller_policy(
+                handle.transaction(),
+                &CallContext {
+                    caller,
+                    operation: LIST_TASKS.into(),
+                    target: CallTarget::Space(&id.to_string()),
+                    person_add: None,
+                },
+            )
+            .await?
+            .is_ok()
+        {
+            allowed.push(id);
+        }
+    }
+    Ok(allowed)
 }
 
 async fn namespace_task_items(

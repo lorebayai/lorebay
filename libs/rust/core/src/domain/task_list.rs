@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::stored::{require_stored_id, valid_wire_time, wire_time};
 use super::tasks::{
-    filter_person_id, listing_filter, listing_space, named_task, names_for, parents_for,
+    LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for, parents_for,
 };
 use super::time::now_millis;
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
@@ -78,7 +78,7 @@ pub async fn list_task_groups(
     state
         .run_read(
             caller,
-            "list_tasks",
+            LIST_TASKS,
             CallTarget::Space(space),
             async |handle| {
                 let space_id = listing_space(handle, caller, space, &filters).await?;
