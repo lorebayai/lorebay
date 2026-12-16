@@ -1,5 +1,5 @@
 use crate::helpers::WAIT;
-use crate::helpers::done_body;
+use crate::helpers::{create_task, done_body};
 use std::ffi::OsStr;
 use std::iter::once;
 use std::process::Output;
@@ -128,6 +128,10 @@ async fn space_rename_updates_name_and_about() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One member lifecycle checks preview, refusal and confirmation through the CLI."
+)]
 async fn member_change_changes_role_in_member_list() {
     let server = team().await;
     let space = create(&server, "Team").await;
@@ -178,7 +182,14 @@ async fn member_change_changes_role_in_member_list() {
         let removed = server
             .run(&output_args(
                 mode,
-                &["member", "remove", SECOND_USERNAME, "--space", &space],
+                &[
+                    "member",
+                    "remove",
+                    SECOND_USERNAME,
+                    "--space",
+                    &space,
+                    "--yes",
+                ],
             ))
             .await;
         assert_removal(&removed, mode);
@@ -634,6 +645,7 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
             .run(&[
                 "member",
                 "remove",
+                "--yes",
                 SECOND_USERNAME,
                 "--space",
                 space,
@@ -642,5 +654,201 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
             .await;
         assert_removal(&removed, "json");
         assert_removed(server, space).await;
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One member lifecycle checks preview, refusal and confirmation through the CLI."
+)]
+async fn member_remove_previews_and_confirms() {
+    use crate::helpers::terminal_answer;
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+    let server = team().await;
+    let space = create(&server, "Removal preview").await;
+    for mode in ["human", "json"] {
+        let added = server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await;
+        assert_success(&added);
+        let agent = server
+            .agent_as(&format!("Removal {mode}"), SECOND_USERNAME)
+            .await;
+        let task = create_task(&server, &space, &agent, "Removal work").await;
+
+        let args = output_args(
+            mode,
+            &["member", "remove", SECOND_USERNAME, "--space", &space],
+        );
+        for answer in [
+            None,
+            Some(b"yes\n".as_slice()),
+            Some(b"n\n".as_slice()),
+            Some(b"\n".as_slice()),
+        ] {
+            let output = match answer {
+                None => server.run(&args).await,
+                Some(b"yes\n") => {
+                    let mut child = server.cli(&args).stdin(Stdio::piped()).spawn().unwrap();
+                    child
+                        .stdin
+                        .take()
+                        .unwrap()
+                        .write_all(b"yes\n")
+                        .await
+                        .unwrap();
+                    child.wait_with_output().await.unwrap()
+                }
+                Some(answer) => terminal_answer(&server, &args, answer).await,
+            };
+            assert_removal_refusal(&output, mode, matches!(answer, Some(b"n\n" | b"\n")));
+            let shown = server
+                .run(&[
+                    "task",
+                    "show",
+                    task["key"].as_str().unwrap(),
+                    "--space",
+                    &space,
+                    "--json",
+                ])
+                .await;
+            assert_success(&shown);
+            assert_eq!(body(&shown)["state"], "working");
+            let roster = server
+                .run(&["member", "list", "--space", &space, "--json"])
+                .await;
+            assert!(
+                list_items(&roster)
+                    .iter()
+                    .any(|row| row["person"]["username"] == SECOND_USERNAME)
+            );
+        }
+        for answer in [b"y\n".as_slice(), b"yes\n".as_slice()] {
+            let removed = terminal_answer(&server, &args, answer).await;
+            assert_pty_removal(&removed, mode, answer == b"y\n");
+            assert_removed(&server, &space).await;
+            assert_success(
+                &server
+                    .run(&[
+                        "member",
+                        "add",
+                        SECOND_USERNAME,
+                        "--space",
+                        &space,
+                        "--role",
+                        "contributor",
+                    ])
+                    .await,
+            );
+        }
+        let removed = server
+            .run(&output_args(
+                mode,
+                &[
+                    "member",
+                    "remove",
+                    SECOND_USERNAME,
+                    "--space",
+                    &space,
+                    "--yes",
+                ],
+            ))
+            .await;
+        assert_removal(&removed, mode);
+        assert_removed(&server, &space).await;
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario parses CLI JSON stderr lines and asserts preview entries"
+)]
+fn assert_removal_refusal(output: &Output, mode: &str, pty: bool) {
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if mode != "json" {
+        assert_human_removal_preview(&stderr, true);
+        if pty {
+            assert!(stderr.contains("[y/N]"), "{stderr}");
+        }
+        assert!(
+            stderr.contains("This needs confirming. Run it again with --yes."),
+            "{stderr}"
+        );
+        return;
+    }
+    let lines: Vec<&str> = stderr.lines().collect();
+    if !pty {
+        assert_eq!(lines.len(), 1, "{stderr}");
+        let error: Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(error["code"], "cli.cancelled");
+        assert_eq!(error["exit_code"], 2);
+        assert_eq!(error["preview"].as_array().unwrap().len(), 3);
+        return;
+    }
+    assert_eq!(lines.len(), 3, "{stderr}");
+    let preview: Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(preview["preview"].as_array().unwrap().len(), 3);
+    assert_eq!(preview["preview"][2]["kind"], "agent");
+    assert!(lines[1].contains("[y/N]"), "{stderr}");
+    let error: Value = serde_json::from_str(lines[2]).unwrap();
+    assert_eq!(error["code"], "cli.cancelled");
+    assert_eq!(error["exit_code"], 2);
+    assert_eq!(error["preview"].as_array().unwrap().len(), 3);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario parses CLI JSON stderr preview lines"
+)]
+fn assert_pty_removal(removed: &Output, mode: &str, with_agent: bool) {
+    assert_success(removed);
+    let stderr = String::from_utf8_lossy(&removed.stderr);
+    if mode != "json" {
+        assert_human_removal_preview(&stderr, with_agent);
+        assert!(stderr.contains("[y/N]"), "{stderr}");
+        assert_eq!(removed.stdout, b"Member removed.\n");
+        return;
+    }
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    let preview: Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(
+        preview["preview"].as_array().unwrap().len(),
+        if with_agent { 3 } else { 2 }
+    );
+    assert!(lines[1].contains("[y/N]"), "{stderr}");
+    assert_eq!(body(removed), json!({"outcome": "done"}));
+}
+
+fn assert_human_removal_preview(stderr: &str, with_agent: bool) {
+    assert!(
+        stderr.contains(&format!(
+            "{SECOND_USERNAME} loses access to Removal preview now."
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("{SECOND_USERNAME}'s work stays marked as theirs.")),
+        "{stderr}"
+    );
+    if with_agent {
+        assert!(
+            stderr.contains(
+                "Agent Removal human leaves: 1 tasks canceled, 0 planned tasks returned, 0 requests withdrawn."
+            ),
+            "{stderr}"
+        );
     }
 }

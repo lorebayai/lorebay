@@ -5,12 +5,13 @@ use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError}
 pub use crate::repository::SpaceMemberCounts;
 pub use create_space::{create_space_as_owner, create_space_as_owner_in};
 pub use rules::{
-    MemberAddition, SpaceMember, SpaceMemberAgent, SpaceMemberAgentIdentity, SpaceMemberAgentState,
-    SpaceMemberError, SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind,
-    SpaceMemberPerson, SpaceMembersPage, add_space_member, add_space_member_in,
-    change_space_member_role, change_space_member_role_in, check_space_member_add_role,
-    list_space_members, read_role, read_space_member, remove_space_member, remove_space_member_in,
-    resolve_tenant_person_id,
+    AgentRemovalPreview, MemberAddition, MemberRemovalPreview, PassingRequestsPreview,
+    PreviewPerson, RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentIdentity,
+    SpaceMemberAgentState, SpaceMemberError, SpaceMemberFilters, SpaceMemberFormer,
+    SpaceMemberGroup, SpaceMemberKind, SpaceMemberPerson, SpaceMembersPage, add_space_member,
+    add_space_member_in, change_space_member_role, change_space_member_role_in,
+    check_space_member_add_role, list_space_members, read_role, read_space_member,
+    remove_space_member, remove_space_member_in, resolve_tenant_person_id,
 };
 
 /// Reads one person's memberships in a live tenant.

@@ -188,7 +188,11 @@ async fn list_users_allows_agent_and_refuses_people_only_routes() {
         for (method, path, body) in [
             (Method::POST, members.clone(), addition.clone()),
             (Method::PATCH, format!("{members}/bob"), role.clone()),
-            (Method::DELETE, format!("{members}/bob"), role.clone()),
+            (
+                Method::DELETE,
+                format!("{members}/bob"),
+                json!({"confirm":true}),
+            ),
         ] {
             let response = request(&server, &agent.tokens, method, &path, body).await;
             assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;

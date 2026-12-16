@@ -290,8 +290,8 @@ pub async fn remove_space_member(
         public,
         "DELETE",
         &format!("/api/v1/namespaces/team/spaces/{space_slug}/members/{person_id}"),
-        "",
-        &format!("Authorization: Bearer {owner}\r\n"),
+        r#"{"confirm":true}"#,
+        &format!("Authorization: Bearer {owner}\r\nContent-Type: application/json\r\n"),
     )
     .await;
     assert!(

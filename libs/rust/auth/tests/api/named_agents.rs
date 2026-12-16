@@ -3,6 +3,7 @@ use axum::http::Request;
 use axum::response::Response;
 use futures_util::{future::BoxFuture, stream};
 use lorebay_auth::{AgentCaller, JoinSpaceInput, NamedAgentError, VerifiedCaller};
+use lorebay_core::RemovalConfirmation;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::Parts;
 use std::future::pending;
@@ -763,7 +764,14 @@ async fn refuse_historical_lead(
         (StatusCode::NOT_FOUND, "not_found.generic"),
     ] {
         if status == StatusCode::NOT_FOUND {
-            lorebay_core::remove_space_member(&auth.library, &carol, space, "alice").await?;
+            lorebay_core::remove_space_member(
+                &auth.library,
+                &carol,
+                space,
+                "alice",
+                RemovalConfirmation::Confirmed,
+            )
+            .await?;
         }
         let refusal = auth_json(
             auth,
@@ -4974,7 +4982,14 @@ async fn lead_approval_departure(
         .context("lead and Host waiters")?;
     assert!(waiters.contains(&json!(host.to_string())));
     assert!(waiters.contains(&json!(owner.person_id)));
-    lorebay_core::remove_space_member(&auth.library, &owner, &team.space.id, "dana").await?;
+    lorebay_core::remove_space_member(
+        &auth.library,
+        &owner,
+        &team.space.id,
+        "dana",
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     let (passed, _) = read_person_request_by_id(
         &auth.library,
         &owner,
@@ -5061,7 +5076,14 @@ async fn lead_approval_departure(
         problem.detail,
         "The space role does not allow this operation"
     );
-    lorebay_core::remove_space_member(&auth.library, &owner, &team.space.id, "eve").await?;
+    lorebay_core::remove_space_member(
+        &auth.library,
+        &owner,
+        &team.space.id,
+        "eve",
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     for _ in 0..2 {
         let refused = join(
             auth,

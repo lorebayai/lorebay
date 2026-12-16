@@ -1,4 +1,7 @@
+use std::ffi::OsStr;
+use std::fs::{File, OpenOptions};
 use std::process::Output;
+use tokio::time::timeout;
 
 use serde_json::{Value, json};
 
@@ -135,7 +138,14 @@ pub fn assert_usage(output: &Output) {
 
 pub fn assert_removal(removed: &Output, mode: &str) {
     assert_success(removed);
-    assert!(removed.stderr.is_empty());
+    if mode == "json" {
+        let preview: Value = serde_json::from_slice(&removed.stderr).unwrap();
+        assert!(preview["preview"].as_array().unwrap().len() >= 2);
+    } else {
+        let preview = String::from_utf8_lossy(&removed.stderr);
+        assert!(preview.contains("loses access"));
+        assert!(preview.contains("work stays marked as theirs"));
+    }
     if mode == "json" {
         assert_eq!(body(removed), json!({"outcome":"done"}));
     } else {
@@ -191,4 +201,26 @@ pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
         vec!["agent", "disconnect", segment, "--yes"],
         vec!["agent", "disconnect", segment],
     ]
+}
+
+pub async fn terminal_answer(server: &Server, args: &[&str], answer: &[u8]) -> Output {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+    grantpt(&master).unwrap();
+    unlockpt(&master).unwrap();
+    let name = ptsname(&master, Vec::new()).unwrap();
+    let slave = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(OsStr::from_bytes(name.to_bytes()))
+        .unwrap();
+    let child = server.cli(args).stdin(slave).spawn().unwrap();
+    let mut master = File::from(master);
+    master.write_all(answer).unwrap();
+    timeout(super::WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap()
 }

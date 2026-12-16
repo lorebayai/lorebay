@@ -2963,6 +2963,7 @@ dependencies = [
  "lorebay-types",
  "percent-encoding",
  "reqwest",
+ "rustix",
  "sea-orm",
  "serde",
  "serde_json",

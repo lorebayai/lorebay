@@ -1003,7 +1003,7 @@ async fn assert_sponsor_removal_on_rejoin(
             &format!("/api/v1/namespaces/team/spaces/{slug}/members/alice"),
             Some(bob),
             "Content-Type: application/json\r\n",
-            "",
+            r#"{"confirm":true}"#,
         ),
     )
     .await;

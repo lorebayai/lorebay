@@ -173,7 +173,7 @@ async fn call_list_members_returns_grouped_members_with_filters_and_refusals() {
         &person,
         Method::DELETE,
         &format!("{}/bob", members_path()),
-        Value::Null,
+        json!({"confirm":true}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

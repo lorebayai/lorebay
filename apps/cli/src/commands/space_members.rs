@@ -2,16 +2,25 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::addressing::Space;
-use crate::args::MemberCommand;
+use crate::args::{MemberCommand, OutputMode};
 use crate::constants::MEMBER_GROUP;
+use crate::constants::{CLI_CONNECTION, NOT_FOUND_GENERIC, VALIDATION_FAILED};
 use crate::credentials::Store;
+use crate::error::Failure;
 use crate::error::Result;
 use crate::http::Http;
+use crate::output;
 use crate::output::{Outcome, Table};
+use crate::writes::WriteKey;
+use std::io::{self, IsTerminal, Write};
 
 use super::{Listing, api_path, list_page};
 
-pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(
+    command: MemberCommand,
+    store: &Store,
+    mode: OutputMode,
+) -> Result<Outcome> {
     match command {
         MemberCommand::Add {
             space,
@@ -33,7 +42,11 @@ pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome
             )
             .await
         }
-        MemberCommand::Remove { space, username } => remove(store, &space, &username).await,
+        MemberCommand::Remove {
+            space,
+            username,
+            yes,
+        } => remove(store, &space, &username, yes, mode).await,
         MemberCommand::Change {
             space,
             username,
@@ -59,18 +72,102 @@ async fn add(store: &Store, space: &str, username: &str, role: &str) -> Result<O
     Ok(space_member_output(body))
 }
 
-async fn remove(store: &Store, space: &str, username: &str) -> Result<Outcome> {
+async fn remove(
+    store: &Store,
+    space: &str,
+    username: &str,
+    yes: bool,
+    mode: OutputMode,
+) -> Result<Outcome> {
     api_path(&[username])?;
     let space = Space::resolve(store, space, MEMBER_GROUP)?;
-    let body = Http::new()?
+    let http = Http::new()?;
+    let path = space.path(&[SPACE_MEMBERS, username])?;
+    let result = http
+        .authorized_without_key(
+            &space.session,
+            Method::DELETE,
+            &path,
+            Some(&json!({"confirm": false})),
+        )
+        .await;
+    let preview = match result {
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            Some(body["preview"].clone())
+        }
+        Err(Failure::Server { body, .. })
+            if body["code"] == NOT_FOUND_GENERIC
+                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
+                    .await? =>
+        {
+            None
+        }
+        Err(error) => return Err(error),
+        Ok(_) => {
+            return Err(Failure::local(
+                CLI_CONNECTION,
+                "The server did not return a confirmation preview.",
+            ));
+        }
+    };
+    if let Some(preview) = preview {
+        print_preview(&preview, mode, yes)?;
+        if !yes {
+            output::confirm("Remove", &format!("{username} from {}", space.slug)).map_err(
+                |error| {
+                    if matches!(mode, OutputMode::Json) {
+                        error.local_with_preview(preview)
+                    } else {
+                        error
+                    }
+                },
+            )?;
+        }
+    }
+    let body = http
         .authorized(
             &space.session,
             Method::DELETE,
-            &space.path(&[SPACE_MEMBERS, username])?,
-            None,
+            &path,
+            Some(&json!({"confirm": true})),
         )
         .await?;
     Ok(Outcome::completion_with_body(body, "Member removed."))
+}
+
+fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result<()> {
+    if matches!(mode, OutputMode::Json) {
+        if yes || io::stdin().is_terminal() {
+            writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
+        }
+        return Ok(());
+    }
+    for item in preview.as_array().into_iter().flatten() {
+        let line = if let Some(line) = item.as_str() {
+            line.to_owned()
+        } else if item["kind"] == "agent" {
+            format!(
+                "Agent {} leaves: {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
+                item["agent_name"].as_str().unwrap_or_default(),
+                item["tasks_canceled"],
+                item["planned_tasks_returned"],
+                item["requests_withdrawn"]
+            )
+        } else if item["kind"] == "requests" {
+            format!(
+                "{} open request(s) pass to {} (@{}).",
+                item["count"],
+                item["recipient"]["name"].as_str().unwrap_or_default(),
+                item["recipient"]["username"].as_str().unwrap_or_default()
+            )
+        } else {
+            item.to_string()
+        };
+        output::hint(&line)?;
+    }
+    Ok(())
 }
 
 async fn set_role(store: &Store, space: &str, username: &str, role: &str) -> Result<Outcome> {

@@ -19,7 +19,11 @@ pub(crate) enum Failure {
     #[error(transparent)]
     Credentials(#[from] io::Error),
     #[error("{detail}")]
-    Local { code: &'static str, detail: String },
+    Local {
+        code: &'static str,
+        detail: String,
+        preview: Option<Value>,
+    },
     #[error("Server refused the operation")]
     Server { body: Value, exit: u8 },
     #[error("{0}")]
@@ -39,6 +43,18 @@ impl Failure {
         Self::Local {
             code,
             detail: detail.into(),
+            preview: None,
+        }
+    }
+
+    pub fn local_with_preview(self, preview: Value) -> Self {
+        match self {
+            Self::Local { code, detail, .. } => Self::Local {
+                code,
+                detail,
+                preview: Some(preview),
+            },
+            other => other,
         }
     }
 
@@ -107,7 +123,17 @@ impl Failure {
         let mut body = match self {
             Self::Usage(detail) => json!({(CODE): CLI_USAGE, (DETAIL): detail}),
             Self::Credentials(_) => json!({(CODE): CLI_CREDENTIALS, (DETAIL): self.to_string()}),
-            Self::Local { code, detail } => json!({(CODE): code, (DETAIL): detail}),
+            Self::Local {
+                code,
+                detail,
+                preview,
+            } => {
+                let mut body = json!({(CODE): code, (DETAIL): detail});
+                if let Some(preview) = preview {
+                    body["preview"] = preview.clone();
+                }
+                body
+            }
             Self::Server { body, .. } => body.clone(),
         };
         body[EXIT_CODE] = json!(self.exit_code());

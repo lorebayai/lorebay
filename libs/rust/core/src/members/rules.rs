@@ -6,7 +6,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use crate::domain::request_routing::pass_ineligible_requests;
+use crate::domain::request_routing::{pass_ineligible_requests, preview_passing_requests};
 use crate::domain::role_in_space;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::tenant_space;
@@ -22,6 +22,51 @@ use crate::{
     lock_tenant_for_write, person_name_search_key, require_live_tenant, resolve_space,
 };
 
+/// Whether a member removal has been confirmed after its preview.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RemovalConfirmation {
+    Confirmed,
+    Preview,
+}
+
+/// The current effects of removing one person from a space.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct MemberRemovalPreview {
+    pub person_name: String,
+    pub space_name: String,
+    pub agents: Vec<AgentRemovalPreview>,
+    pub requests: Vec<PassingRequestsPreview>,
+}
+
+/// Work affected when a sponsored agent leaves.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentRemovalPreview {
+    pub agent_id: String,
+    pub agent_name: String,
+    pub tasks_canceled: u64,
+    pub planned_tasks_returned: u64,
+    pub requests_withdrawn: u64,
+}
+
+/// Open requests passing to one remaining person.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PassingRequestsPreview {
+    pub recipient: PreviewPerson,
+    pub count: u64,
+}
+
+/// The person receiving open requests in a removal preview.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PreviewPerson {
+    pub id: String,
+    pub username: String,
+    pub name: String,
+}
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum SpaceMemberError {
@@ -29,6 +74,8 @@ pub enum SpaceMemberError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("Confirm this member removal.")]
+    ConfirmPreview(MemberRemovalPreview),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -241,7 +288,7 @@ pub async fn add_space_member_in(
         .map_err(SpaceAccessError::from)?;
     // Removal locks the person before changing member rows, so locking the person first avoids deadlock.
     let target = lock_member_person(write.transaction(), caller, person).await?;
-    let authorized = check_locked_space(write.transaction(), caller, slug).await?;
+    let (authorized, _) = check_locked_space(write.transaction(), caller, slug).await?;
     check_space_member_add_role(authorized.role, role)?;
     let account = target.ok_or(SpaceMemberError::UserNotFound)?;
     let username = account.username.as_str();
@@ -298,7 +345,7 @@ pub async fn change_space_member_role_in(
         )
         .await??;
     caller.person()?;
-    let (target, name) =
+    let (target, _, _) =
         mutation_target(write.transaction(), caller, slug, person, Some(role)).await?;
     let affected_space = target.space_id;
     let changed_person = target.account_id;
@@ -339,7 +386,7 @@ pub async fn change_space_member_role_in(
         .by_id(&caller.tenant_id, &changed_person.to_string())
         .await?
         .ok_or(SpaceMemberError::NotFound)?;
-    Ok(person_member(&account.username, name, role))
+    Ok(person_member(&account.username, account.name, role))
 }
 
 pub async fn remove_space_member(
@@ -347,10 +394,11 @@ pub async fn remove_space_member(
     caller: &Caller,
     slug: &str,
     username: &str,
+    confirmation: RemovalConfirmation,
 ) -> Result<(), SpaceMemberError> {
     state
         .run_write(async |write| {
-            remove_space_member_in(write, caller, slug, (username, None)).await
+            remove_space_member_in(write, caller, slug, (username, None), confirmation).await
         })
         .await
 }
@@ -360,6 +408,7 @@ pub async fn remove_space_member_in(
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
+    confirmation: RemovalConfirmation,
 ) -> Result<(), SpaceMemberError> {
     write
         .begin_operation(
@@ -369,12 +418,34 @@ pub async fn remove_space_member_in(
         )
         .await??;
     caller.person()?;
-    let (target, _) = mutation_target(write.transaction(), caller, slug, person, None).await?;
-    let affected_space = target.space_id;
-    let changed_person = target.account_id;
+    let (target, account, space_name) =
+        mutation_target(write.transaction(), caller, slug, person, None).await?;
     let removing_lead = (target.account_id.to_string() != caller.person_id)
         .then(|| require_stored_id(&caller.person_id))
         .transpose()?;
+    if confirmation == RemovalConfirmation::Preview {
+        return Err(SpaceMemberError::ConfirmPreview(
+            removal_preview(
+                write.transaction(),
+                caller,
+                &target,
+                (account.name, space_name),
+                removing_lead,
+            )
+            .await?,
+        ));
+    }
+    apply_member_removal(write, caller, target, removing_lead).await
+}
+
+async fn apply_member_removal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: member::Model,
+    removing_lead: Option<Uuid>,
+) -> Result<(), SpaceMemberError> {
+    let affected_space = target.space_id;
+    let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
     MemberRepository::builder()
         .connection(write.transaction())
@@ -661,12 +732,12 @@ async fn mutation_target(
     slug: &str,
     person: (&str, Option<Uuid>),
     role: Option<SpaceRole>,
-) -> Result<(member::Model, String), SpaceMemberError> {
+) -> Result<(member::Model, space_person::Model, String), SpaceMemberError> {
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
     let target_person = lock_member_person(transaction, caller, person).await?;
-    let authorized = check_locked_space(transaction, caller, slug).await?;
+    let (authorized, space_name) = check_locked_space(transaction, caller, slug).await?;
     let account = target_person.ok_or(SpaceMemberError::NotFound)?;
     let target = MemberRepository::builder()
         .connection(transaction)
@@ -693,7 +764,7 @@ async fn mutation_target(
             return Err(SpaceMemberError::LastOwner);
         }
     }
-    Ok((target, account.name))
+    Ok((target, account, space_name))
 }
 
 struct AuthorizedSpace {
@@ -715,8 +786,9 @@ async fn check_locked_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     slug: &str,
-) -> Result<AuthorizedSpace, SpaceAccessError> {
+) -> Result<(AuthorizedSpace, String), SpaceAccessError> {
     let (space, _) = tenant_space(transaction, caller, slug).await?;
+    let name = space.name;
     let space = SpaceReference {
         id: space.id.to_string(),
     };
@@ -725,7 +797,10 @@ async fn check_locked_space(
         .build()
         .lock_space(&space.id)
         .await?;
-    check_role(transaction, caller, space, MANAGE_ROLES).await
+    Ok((
+        check_role(transaction, caller, space, MANAGE_ROLES).await?,
+        name,
+    ))
 }
 
 async fn check_role(
@@ -816,4 +891,35 @@ async fn lock_member_person(
             .lock_active_by_username(&caller.tenant_id, username)
             .await
     }
+}
+
+async fn removal_preview(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: &member::Model,
+    names: (String, String),
+    removing_lead: Option<Uuid>,
+) -> Result<MemberRemovalPreview, SpaceMemberError> {
+    let (agents, withdrawn) = crate::preview_sponsored_agent_departures(
+        transaction,
+        &caller.tenant_id,
+        &target.account_id.to_string(),
+        target.space_id,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    let requests = preview_passing_requests(
+        transaction,
+        &caller.tenant_id,
+        target.space_id,
+        (target.account_id, removing_lead),
+        &withdrawn,
+    )
+    .await?;
+    Ok(MemberRemovalPreview {
+        person_name: names.0,
+        space_name: names.1,
+        agents,
+        requests,
+    })
 }

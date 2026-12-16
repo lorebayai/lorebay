@@ -1,3 +1,4 @@
+use lorebay_core::RemovalConfirmation;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -659,7 +660,14 @@ async fn assert_sponsor_departure_words(fixture: &Fixture, canceled: &[String]) 
         })
         .await?;
         let before = joined.last().context("new agent's join event")?.position;
-        lorebay_core::remove_space_member(state, actor, SPACE, "alice").await?;
+        lorebay_core::remove_space_member(
+            state,
+            actor,
+            SPACE,
+            "alice",
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
         let events = wait_for_events(&fixture.database, 1, |event| {
             event.position > before && event.kind == "member.removed"
         })
@@ -786,8 +794,14 @@ async fn assert_sponsor_departure_words(fixture: &Fixture, canceled: &[String]) 
         lorebay_core::person_by_id(&fixture.database, &observer.tenant_id, &observer.person_id)
             .await?
             .context("temporary space owner")?;
-    lorebay_core::remove_space_member(state, &fixture.person, SPACE, &observer_person.username)
-        .await?;
+    lorebay_core::remove_space_member(
+        state,
+        &fixture.person,
+        SPACE,
+        &observer_person.username,
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     Ok(())
 }
 
@@ -1253,7 +1267,14 @@ async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()>
         CallTarget::Object(TargetKind::Request, &id),
     )
     .await?;
-    remove_space_member(&fixture.state, &fixture.person, SPACE, "canceler").await?;
+    remove_space_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "canceler",
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     assert!(
         withdraw(None)
             .await

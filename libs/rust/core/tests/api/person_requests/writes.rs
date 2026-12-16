@@ -1,4 +1,5 @@
 use futures_util::future::try_join_all;
+use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
     Caller, CreatedTask, DeclineReason, Event, KnowledgeChanges, KnowledgeEntryState,
     KnowledgeTarget, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges,
@@ -754,7 +755,14 @@ async fn removal_passes_to_lead(
         SpaceRole::Owner,
     )
     .await?;
-    remove_space_member(&fixture.state, carol, SPACE, "bob").await?;
+    remove_space_member(
+        &fixture.state,
+        carol,
+        SPACE,
+        "bob",
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     let handed = read_person_request(
         &fixture.state,
         carol,
@@ -782,7 +790,14 @@ async fn self_leave_passes_to_remaining_owner(
     leaving: &Caller,
     before: &PersonRequest,
 ) -> anyhow::Result<()> {
-    remove_space_member(&fixture.state, leaving, SPACE, "carol").await?;
+    remove_space_member(
+        &fixture.state,
+        leaving,
+        SPACE,
+        "carol",
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     let after =
         read_person_request(&fixture.state, &fixture.person, SPACE, &before.details.id).await?;
     assert_eq!(
@@ -949,7 +964,8 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     grants(fixture, &carol, Some("first")).await?;
     grants(fixture, &dave, Some("fallback")).await?;
     member(fixture, "dave", SpaceRole::Viewer).await?;
-    remove_space_member(&fixture.state, &fixture.person, SPACE, "dave").await?;
+    let confirm = RemovalConfirmation::Confirmed;
+    remove_space_member(&fixture.state, &fixture.person, SPACE, "dave", confirm).await?;
     let pending = proposal(fixture, &fixture.person, "Guide").await?;
     fixture
         .state
@@ -1403,7 +1419,14 @@ async fn assert_inaccessible_arrivals(
 ) -> anyhow::Result<()> {
     let dave = person(fixture, "dave").await?;
     member(fixture, "dave", SpaceRole::Owner).await?;
-    remove_space_member(&fixture.state, &dave, SPACE, "alice").await?;
+    remove_space_member(
+        &fixture.state,
+        &dave,
+        SPACE,
+        "alice",
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     assert!(
         lorebay_core::request_arrivals(&fixture.state, &fixture.agent)
             .await?
@@ -1856,9 +1879,15 @@ async fn assert_last_owner_cannot_leave(fixture: &Fixture, bob: &Caller, carol: 
         SpaceMemberError::Access(SpaceAccessError::PermissionRequired)
     ));
     assert!(matches!(
-        remove_space_member(&fixture.state, carol, SPACE, "carol")
-            .await
-            .unwrap_err(),
+        remove_space_member(
+            &fixture.state,
+            carol,
+            SPACE,
+            "carol",
+            RemovalConfirmation::Confirmed
+        )
+        .await
+        .unwrap_err(),
         SpaceMemberError::LastOwner
     ));
 }

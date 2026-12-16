@@ -4,9 +4,9 @@ use axum::routing::{get, patch};
 use axum::{Json, Router};
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{
-    SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters,
-    SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole, TaskKeyword,
-    add_space_member_in, change_space_member_role_in, check_space_member_add_role,
+    RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts,
+    SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole,
+    TaskKeyword, add_space_member_in, change_space_member_role_in, check_space_member_add_role,
     list_space_members, read_space_member, remove_space_member_in, resolve_tenant_person_id,
 };
 use lorebay_http::OutcomeResponse;
@@ -481,6 +481,14 @@ pub(crate) async fn change<S: WebApiState>(
     Ok(Json(WriteResult::done(SpaceMemberResponse::from(member))))
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RemoveMemberRequest {
+    #[serde(default)]
+    pub confirm: bool,
+}
+
 #[utoipa::path(
     delete,
     path = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
@@ -490,14 +498,18 @@ pub(crate) async fn change<S: WebApiState>(
         ("space" = String, Path, description = "The space's slug or ID"),
         ("member" = String, Path, description = "The member's username"),
     ),
+    request_body = RemoveMemberRequest,
     responses(
         (status = 200, body = OutcomeResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -510,6 +522,7 @@ pub(crate) async fn remove<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<MemberPath>,
     key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<RemoveMemberRequest>,
 ) -> Result<Json<OutcomeResponse>, ApiProblem> {
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
     let person_target = (
@@ -519,7 +532,7 @@ pub(crate) async fn remove<S: WebApiState>(
             .map_err(anyhow::Error::from)?,
     );
     let call = ("DELETE", MEMBER_ROUTE, ids);
-    let keyed = keyed_write(&caller, key, call, None::<&()>)?;
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
@@ -527,7 +540,18 @@ pub(crate) async fn remove<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     write_once(state.library(), call, async |write| {
-        remove_space_member_in(write, &caller, &space, person_target).await?;
+        remove_space_member_in(
+            write,
+            &caller,
+            &space,
+            person_target,
+            if request.confirm {
+                RemovalConfirmation::Confirmed
+            } else {
+                RemovalConfirmation::Preview
+            },
+        )
+        .await?;
         Ok::<_, ApiProblem>((
             (),
             RecordedOutcome {

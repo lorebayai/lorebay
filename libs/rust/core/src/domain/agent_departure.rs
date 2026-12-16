@@ -17,8 +17,8 @@ use super::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space_person_request, space_task};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRepository,
-    PersonRequestRepository, SpaceRepository, TaskRepository,
+    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
+    PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallOperation, CallTarget, Caller, CallerError, EventKind,
@@ -1596,4 +1596,130 @@ async fn readable_work_spaces(
         }
     }
     Ok((tasks, requests))
+}
+
+pub(crate) async fn preview_sponsored_agent_departures(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: &str,
+    space: Uuid,
+) -> Result<(Vec<crate::AgentRemovalPreview>, BTreeSet<Uuid>), AgentMembershipError> {
+    let members = sponsored_members(transaction, tenant, person, Some(space)).await?;
+    let agents = members
+        .iter()
+        .filter_map(|row| row.agent_id)
+        .collect::<Vec<_>>();
+    let rows = departure_rows_for(
+        transaction,
+        tenant,
+        &agents,
+        (Some(space), AgentMembershipEffect::Remove),
+    )
+    .await?;
+    let now = super::request_decide::database_now(transaction).await?;
+    let withdrawn = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_ids_at(
+            &rows.requests.iter().map(|row| row.id).collect::<Vec<_>>(),
+            now,
+        )
+        .await?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let mut previews = members
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row.agent_id?,
+                crate::AgentRemovalPreview {
+                    agent_id: row.agent_id?.to_string(),
+                    agent_name: row.agent_name.clone()?,
+                    tasks_canceled: 0,
+                    planned_tasks_returned: 0,
+                    requests_withdrawn: 0,
+                },
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let tasks = departure_task_agents(&rows, &agents);
+    for task in &rows.tasks {
+        if let Some(preview) = tasks.get(&task.id).and_then(|id| previews.get_mut(id)) {
+            if rows.returns(task) {
+                preview.planned_tasks_returned += 1;
+            } else {
+                preview.tasks_canceled += 1;
+            }
+        }
+    }
+    count_departure_requests(transaction, &rows, &withdrawn, &tasks, &mut previews).await?;
+    let mut previews = previews.into_values().collect::<Vec<_>>();
+    previews.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
+    Ok((previews, withdrawn))
+}
+
+fn departure_task_agents(rows: &DepartureRows, agents: &[Uuid]) -> BTreeMap<Uuid, Uuid> {
+    let mut result = BTreeMap::new();
+    for task in &rows.tasks {
+        let agent = if task.state == "planned" {
+            task.planner_agent_id
+        } else {
+            task.agent_id
+        };
+        if let Some(agent) = agent.filter(|id| agents.contains(id)) {
+            result.insert(task.id, agent);
+        }
+    }
+    loop {
+        let before = result.len();
+        for task in &rows.tasks {
+            if !result.contains_key(&task.id)
+                && let Some(agent) = task.parent_id.and_then(|id| result.get(&id).copied())
+            {
+                result.insert(task.id, agent);
+            }
+        }
+        if result.len() == before {
+            return result;
+        }
+    }
+}
+
+async fn count_departure_requests(
+    transaction: &DatabaseTransaction,
+    rows: &DepartureRows,
+    withdrawn: &BTreeSet<Uuid>,
+    tasks: &BTreeMap<Uuid, Uuid>,
+    previews: &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+) -> Result<(), AgentMembershipError> {
+    let approvals = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_requests(&withdrawn.iter().copied().collect::<Vec<_>>())
+        .await?;
+    for request in rows
+        .requests
+        .iter()
+        .filter(|row| withdrawn.contains(&row.id))
+    {
+        let mut agent = request
+            .from_task_id
+            .and_then(|id| tasks.get(&id).copied())
+            .or(request.requester_agent_id);
+        if agent.is_none() {
+            agent = approvals
+                .iter()
+                .filter(|approval| approval.request_id == request.id)
+                .find_map(|approval| {
+                    rows.members
+                        .iter()
+                        .find(|row| row.id == approval.member_id)
+                        .and_then(|row| row.agent_id)
+                });
+        }
+        if let Some(preview) = agent.and_then(|id| previews.get_mut(&id)) {
+            preview.requests_withdrawn += 1;
+        }
+    }
+    Ok(())
 }

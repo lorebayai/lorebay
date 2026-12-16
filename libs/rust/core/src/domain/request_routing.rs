@@ -1,15 +1,16 @@
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
 use crate::domain::stored::stored_time;
 use crate::entity::{
-    member, space_person_request, space_request_assignment, space_request_rotation,
+    member, space_agent_approval, space_person_request, space_request_assignment,
+    space_request_rotation,
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRepository, PersonRequestRepository, RequestAssignmentRepository,
-    RequestRotationRepository, TaskRepository,
+    AgentApprovalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
+    RequestAssignmentRepository, RequestRotationRepository, TaskRepository,
 };
 use crate::{Caller, Write, WriteOperation};
 
@@ -193,16 +194,114 @@ async fn next_waiter(
         .await?
         .map(|(owner, waiter)| (Some(person), owner, waiter)));
     }
-    if row.status != "pending" || row.waits_on != Some(person) || eligible(row, roster) {
+    let Some(successor) = planned_pass(row, roster, (person, removing_lead), &[]) else {
         return Ok(None);
+    };
+    Ok(Some((row.waits_on, successor, successor)))
+}
+
+fn planned_pass(
+    row: &space_person_request::Model,
+    roster: &[member::Model],
+    (person, removing_lead): (Uuid, Option<Uuid>),
+    approvals: &[space_agent_approval::Model],
+) -> Option<Option<Uuid>> {
+    if row.kind == "agent_join" {
+        let rows = approvals
+            .iter()
+            .filter(|approval| approval.request_id == row.id)
+            .cloned()
+            .collect::<Vec<_>>();
+        return super::agent_approval_departure::plan_join_lead_pass(&rows, person, roster)
+            .filter(|plan| !plan.admits)
+            .map(|plan| plan.recipient);
     }
-    let successor = removing_lead.or_else(|| {
+    if row.status != "pending" || row.waits_on != Some(person) || eligible(row, roster) {
+        return None;
+    }
+    Some(removing_lead.or_else(|| {
         roster
             .iter()
             .find(|member| member.role == "owner")
             .map(|member| member.account_id)
+    }))
+}
+
+pub(crate) async fn preview_passing_requests(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    space: Uuid,
+    departing: (Uuid, Option<Uuid>),
+    withdrawn: &BTreeSet<Uuid>,
+) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
+    let requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build();
+    let pending = requests.pending_waiting_on(&[space], departing.0).await?;
+    let now = super::request_decide::database_now(transaction).await?;
+    let effective = requests
+        .pending_ids_at(&pending.iter().map(|row| row.id).collect::<Vec<_>>(), now)
+        .await?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let mut roster = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(tenant, &space.to_string())
+        .await?;
+    roster.retain(|row| row.account_id != departing.0);
+    let approvals = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_requests(
+            &pending
+                .iter()
+                .filter(|row| row.kind == "agent_join")
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let mut counts = BTreeMap::<Uuid, u64>::new();
+    for row in pending
+        .iter()
+        .filter(|row| !withdrawn.contains(&row.id) && effective.contains(&row.id))
+    {
+        if let Some(Some(recipient)) = planned_pass(row, &roster, departing, &approvals) {
+            *counts.entry(recipient).or_default() += 1;
+        }
+    }
+    passing_request_groups(transaction, tenant, counts).await
+}
+
+async fn passing_request_groups(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    counts: BTreeMap<Uuid, u64>,
+) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
+    let people = PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(
+            tenant,
+            &counts.keys().map(ToString::to_string).collect::<Vec<_>>(),
+        )
+        .await?;
+    let mut result = Vec::new();
+    for person in people {
+        let count = counts[&person.id];
+        result.push(crate::PassingRequestsPreview {
+            count,
+            recipient: crate::PreviewPerson {
+                id: person.id.to_string(),
+                username: person.username,
+                name: person.name,
+            },
+        });
+    }
+    result.sort_by(|a, b| {
+        (&a.recipient.username, &a.recipient.id).cmp(&(&b.recipient.username, &b.recipient.id))
     });
-    Ok(Some((row.waits_on, successor, successor)))
+    Ok(result)
 }
 
 type SpaceRosters = HashMap<Uuid, Vec<member::Model>>;
