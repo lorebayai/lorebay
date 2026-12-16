@@ -486,7 +486,8 @@ impl LibraryState {
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let transaction = self.database.begin_read().await?;
-        let result = read(OperationHandle::Read(&transaction)).await;
+        // Domain read callbacks must not inflate enclosing transaction futures.
+        let result = Box::pin(read(OperationHandle::Read(&transaction))).await;
         match self.database.end_read(transaction).await {
             Err(cause) if result.is_ok() => Err(cause.into()),
             Err(cause) => {

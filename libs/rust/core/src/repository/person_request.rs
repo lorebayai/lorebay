@@ -164,6 +164,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .add(
                         Condition::all()
                             .add(Column::Kind.ne("agent_join"))
+                            .add(Column::FromTaskId.is_null())
                             .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
                             .add(Column::SpaceId.is_in(spaces.iter().copied())),
                     ),

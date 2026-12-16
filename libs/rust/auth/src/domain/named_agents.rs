@@ -3218,5 +3218,5 @@ async fn disconnection_reason(
         .await
         .map_err(anyhow::Error::from)?
         .ok_or(NamedAgentError::NotFound)?;
-    Ok(format!("disconnected by {}", actor.name))
+    Ok(lorebay_core::agent_work_reason(&actor.name, None))
 }

@@ -14,8 +14,11 @@ pub(crate) struct AgentDepartureNoticeRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentDepartureNoticeRepository<'_, C> {
-    pub async fn upsert(&self, model: ActiveModel) -> Result<(), DbErr> {
-        Entity::insert(model)
+    pub async fn upsert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        if models.is_empty() {
+            return Ok(());
+        }
+        Entity::insert_many(models)
             .on_conflict(
                 OnConflict::column(Column::AgentId)
                     .update_columns([

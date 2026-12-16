@@ -402,6 +402,7 @@ fn new_request(
         status: "pending".into(),
         kind: kind.into(),
         cause: None,
+        reason: None,
         decided_by: None,
         decided_at: None,
         created_at: now.fixed_offset(),

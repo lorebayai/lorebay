@@ -17,7 +17,10 @@ that depends on a crate under `libs/rust/` can observe.
 - Disconnects, removals and Viewer changes return held plans with their original
   planner and last-agent history, cancel started work with a readable reason,
   and withdraw its requests. Claiming a returned plan clears that reason.
-  Member and person removal events include the keys of actually canceled tasks.
+  Requests attached to another agent's held task and completed membership
+  history stay unchanged. Generated reasons flatten line breaks and shorten
+  names to fit the task limit. Member and person removal events include the
+  keys of actually canceled tasks.
 - Confirmed disconnect replays report no new work effects after an agent rejoins.
 
 - **Breaking:** Only agents create tasks. On MCP `create_task` and Web API

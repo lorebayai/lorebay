@@ -1,9 +1,8 @@
 # lorebay-core
 
-Core operations for tenant people, spaces, tasks, checkpoints, files,
-Knowledge and requests, with versioned Rule marks, shares and a Rules list.
-It rotates waiters and handles departures. Hosts supply `takes_ownerless`
-grants; `lorebayd` is the first Host.
+Core manages tenant people, spaces, tasks, checkpoints, files, Knowledge,
+requests, versioned Rule marks, shares and Rules lists. It rotates waiters and
+handles departures. Hosts supply `takes_ownerless`; `lorebayd` is the first Host.
 
 ## Usage
 
@@ -87,20 +86,13 @@ Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks.
 `Caller` carries stable `AgentIdentity` independently of its connection.
 An agent's active space membership is capped by its sponsor's current role.
 Names and attribution need no Auth tables; pending joins retain approvals.
-Any active space Owner or Admin can decide the space's pending join
-approval; the assigned lead still receives its wait and notices. Named
-Host approvals remain independent, and one person cannot give two OKs.
+Space Owners and Admins decide pending joins; the assigned lead keeps waits
+and notices. Host approvals are independent; each person gives at most one OK.
 `ServerWords` replaces or suppresses six Host instruction places.
 `create_space_for_agent` makes the sponsor Owner and admits the named agent;
 `remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.
-`preview_sponsored_agent_departure` reads complete scoped work effects in a
-transaction; its membership mode distinguishes Viewer changes from removals.
-`end_sponsored_agent_work` applies them inside an already-authorized Host write.
-The Host supplies the membership scope and machine cause, completes its own
-access change in that transaction and commits once through `finish_write`.
-`AgentDeparture` gives counts and scoped canceled, returned and withdrawn keys.
-Agent work reasons are separate from membership/request machine cause codes;
-request reads expose both `cause` and `reason`.
+Hosts authorize sponsored departures and apply access changes in one transaction
+through `end_sponsored_agent_work`, then commit once through `finish_write`.
 `withdraw_person_request` takes a request target and optional proposal ID.
 `LibraryState::permissions` reads the Host's hook in an existing transaction.
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`

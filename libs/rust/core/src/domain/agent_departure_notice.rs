@@ -1,9 +1,12 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use sea_orm::{DatabaseTransaction, Set};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_space_access::agent_memberships;
 use super::stored::{require_stored_id, stored_time};
-use crate::entity::{agent_departure_notice, member};
+use crate::entity::{agent_departure_notice, member, space};
 use crate::repository::{
     AgentDepartureNoticeRepository, MemberRepository, PersonRepository, SpaceRepository,
     TenantRepository,
@@ -98,19 +101,27 @@ pub(crate) async fn take_departure(
     }))
 }
 
-pub(crate) async fn remember_departure(
+pub(crate) async fn remember_departures(
     transaction: &DatabaseTransaction,
     tenant: &str,
     input: &AgentDepartureInput,
     members: &[member::Model],
 ) -> anyhow::Result<()> {
-    let Some(last) = members
+    let mut last = BTreeMap::<Uuid, &member::Model>::new();
+    for member in members
         .iter()
         .filter(|row| matches!(row.state.as_str(), "active" | "pending"))
-        .max_by_key(|row| row.space_id)
-    else {
+    {
+        if let Some(agent) = member.agent_id {
+            let entry = last.entry(agent).or_insert(member);
+            if member.space_id > entry.space_id {
+                *entry = member;
+            }
+        }
+    }
+    if last.is_empty() {
         return Ok(());
-    };
+    }
     let spaces = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -119,49 +130,74 @@ pub(crate) async fn remember_departure(
     let active = MemberRepository::builder()
         .connection(transaction)
         .build()
-        .agent_memberships(
-            require_stored_id(&input.agent_id)?,
+        .active_for_agents(
             &spaces.iter().map(|space| space.id).collect::<Vec<_>>(),
+            &last.keys().copied().collect::<Vec<_>>(),
         )
         .await?;
-    if active.iter().any(|row| row.state == "active") {
-        return Ok(());
+    for agent in active.iter().filter_map(|row| row.agent_id) {
+        last.remove(&agent);
     }
-    let sponsor = PersonRepository::builder()
+    let people = last
+        .values()
+        .map(|row| row.account_id.to_string())
+        .chain(input.actor_id.iter().cloned())
+        .collect::<BTreeSet<_>>();
+    let names = PersonRepository::builder()
         .connection(transaction)
         .build()
-        .by_id(tenant, &last.account_id.to_string())
+        .by_ids(tenant, &people.into_iter().collect::<Vec<_>>())
         .await?
-        .ok_or_else(|| anyhow::anyhow!("Missing departure sponsor"))?;
-    let actor = match &input.actor_id {
-        Some(actor) => PersonRepository::builder()
-            .connection(transaction)
-            .build()
-            .by_id(tenant, actor)
-            .await?
-            .map(|row| row.name),
-        None => None,
-    };
-    let space = spaces
-        .iter()
-        .find(|space| space.id == last.space_id)
-        .ok_or_else(|| anyhow::anyhow!("Missing departure space"))?;
+        .into_iter()
+        .map(|person| (person.id, person.name))
+        .collect();
+    let notices = departure_notices(require_stored_id(tenant)?, input, last, &spaces, &names)?;
     AgentDepartureNoticeRepository::builder()
         .connection(transaction)
         .build()
-        .upsert(agent_departure_notice::ActiveModel {
-            agent_id: Set(require_stored_id(&input.agent_id)?),
-            tenant_id: Set(require_stored_id(tenant)?),
-            space_id: Set(space.id),
-            space_name: Set(space.name.clone()),
-            agent_name: Set(last.agent_name.clone().unwrap_or_default()),
-            sponsor_name: Set(sponsor.name),
-            cause: Set(input.cause.clone()),
-            actor_name: Set(actor),
-            occurred_at: Set(stored_time(input.now)?),
-        })
+        .upsert_many(notices)
         .await?;
     Ok(())
+}
+
+fn departure_notices(
+    tenant: Uuid,
+    input: &AgentDepartureInput,
+    members: BTreeMap<Uuid, &member::Model>,
+    spaces: &[space::Model],
+    names: &BTreeMap<Uuid, String>,
+) -> anyhow::Result<Vec<agent_departure_notice::ActiveModel>> {
+    let actor = input
+        .actor_id
+        .as_deref()
+        .map(require_stored_id)
+        .transpose()?;
+    let spaces = spaces
+        .iter()
+        .map(|space| (space.id, &space.name))
+        .collect::<BTreeMap<_, _>>();
+    members
+        .into_iter()
+        .map(|(agent, member)| {
+            let sponsor = names
+                .get(&member.account_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing departure sponsor"))?;
+            let space = spaces
+                .get(&member.space_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing departure space"))?;
+            Ok(agent_departure_notice::ActiveModel {
+                agent_id: Set(agent),
+                tenant_id: Set(tenant),
+                space_id: Set(member.space_id),
+                space_name: Set((*space).clone()),
+                agent_name: Set(member.agent_name.clone().unwrap_or_default()),
+                sponsor_name: Set(sponsor.clone()),
+                cause: Set(input.cause.clone()),
+                actor_name: Set(actor.and_then(|id| names.get(&id)).cloned()),
+                occurred_at: Set(stored_time(input.now)?),
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn removed_member_error(

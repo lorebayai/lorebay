@@ -387,9 +387,7 @@ async fn apply_task_facts(
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
 ) -> Result<Vec<(Uuid, Uuid)>, AgentListError> {
     let task_repo = TaskRepository::builder().connection(tx).build();
-    let agent_set: HashSet<Uuid> = agent_ids.iter().copied().collect();
-    let waiting_requests =
-        apply_open_tasks(&task_repo, catalog, (agent_ids, &agent_set), facts).await?;
+    let waiting_requests = apply_open_tasks(&task_repo, catalog, agent_ids, facts).await?;
     apply_ended_tasks(&task_repo, catalog, agent_ids, facts).await?;
     Ok(waiting_requests)
 }
@@ -397,21 +395,14 @@ async fn apply_task_facts(
 async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
     task_repo: &TaskRepository<'_, C>,
     catalog: &SpaceCatalog,
-    (agent_ids, agent_set): (&[Uuid], &HashSet<Uuid>),
+    agent_ids: &[Uuid],
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
 ) -> Result<Vec<(Uuid, Uuid)>, AgentListError> {
     let open_tasks = task_repo.open_for_agents(agent_ids, &catalog.ids).await?;
     let mut best_open: HashMap<Uuid, (i64, Uuid, space_task::Model)> = HashMap::new();
     let mut waiting_requests = Vec::new();
     for task in open_tasks {
-        if !matches!(task.state.as_str(), "working" | "waiting") {
-            continue;
-        }
-        let Some(owner) = task
-            .holder
-            .filter(|id| agent_set.contains(id))
-            .or_else(|| task.agent_id.filter(|id| agent_set.contains(id)))
-        else {
+        let Some(owner) = task.holder else {
             continue;
         };
         if task.state == "waiting"

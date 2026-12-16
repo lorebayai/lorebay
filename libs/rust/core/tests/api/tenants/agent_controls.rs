@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    AgentIdentity, CallTarget, Caller, CreatedTask, NewKnowledgeEntry, NewSpace, PersonDetails,
-    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    SpaceChanges, SpaceRole, TargetKind, TaskState, TenantKind, WriteOperation, add_person,
-    add_space_member, authorize_repeat, change_space, change_space_member_role, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join,
-    list_space_members, plan_task, read_agent_admissions, read_person_request,
-    read_person_request_after_withdrawal, read_person_request_by_id,
+    AgentDeparture, AgentIdentity, CallTarget, Caller, CreatedTask, NewKnowledgeEntry, NewSpace,
+    PersonDetails, PersonRequestContent, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, SpaceChanges, SpaceRole, TargetKind, TaskState, TenantKind,
+    WriteOperation, add_person, add_space_member, authorize_repeat, change_person, change_space,
+    change_space_member_role, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_task, decide_agent_join, list_space_members, plan_task, read_agent_admissions,
+    read_person_request, read_person_request_after_withdrawal, read_person_request_by_id,
     read_person_request_in_namespace, remove_agent, remove_space_member, submit_person_request,
     withdraw_person_request,
 };
@@ -48,11 +48,13 @@ struct RemovalWork {
     tasks: [CreatedTask; 2],
     requests: [String; 2],
     planned: CreatedTask,
+    shared: CreatedTask,
+    shared_request: String,
     peer: Caller,
     unrelated: CreatedTask,
     other: String,
     other_work: CreatedTask,
-    before: [Value; 3],
+    before: [Value; 4],
 }
 
 async fn removal_preview_and_repeat(fixture: &Fixture) -> Result<(String, Caller, String)> {
@@ -66,10 +68,11 @@ async fn removal_preview_and_repeat(fixture: &Fixture) -> Result<(String, Caller
 async fn removal_work(fixture: &Fixture) -> Result<RemovalWork> {
     let working = fixture.task("Work to cancel").await;
     let waiting = fixture.task("Waiting for a decision").await;
-    let planned = held_plan(fixture, &working).await?;
+    let planned = planned_assignment(fixture, &working, Some(&fixture.agent)).await?;
     let requests = removal_requests(fixture, &planned).await?;
     let peer = fixture.agent_named(&fixture.person, "Other agent").await;
     let unrelated = new_work(fixture, &peer, SPACE, "Other agent work").await?;
+    let (shared, shared_request) = shared_plan_request(fixture, &peer, &working).await?;
     let other = create_space_as_owner(
         &fixture.state,
         &fixture.person,
@@ -82,11 +85,14 @@ async fn removal_work(fixture: &Fixture) -> Result<RemovalWork> {
         serde_json::to_value(fixture.read(&working).await.task)?,
         serde_json::to_value(fixture.read(&unrelated).await.task)?,
         serde_json::to_value(fixture.read_in_space(&other.slug, &other_work).await.task)?,
+        serde_json::to_value(fixture.read(&shared).await.task)?,
     ];
     Ok(RemovalWork::builder()
         .tasks([working, waiting])
         .requests(requests)
         .planned(planned)
+        .shared(shared)
+        .shared_request(shared_request)
         .peer(peer)
         .unrelated(unrelated)
         .other(other.slug)
@@ -136,7 +142,7 @@ async fn removal_requests(fixture: &Fixture, waiting: &CreatedTask) -> Result<[S
     ])
 }
 
-async fn preview_removal(fixture: &Fixture, work: &RemovalWork) -> Result<lorebay_core::AgentDeparture> {
+async fn preview_removal(fixture: &Fixture, work: &RemovalWork) -> Result<AgentDeparture> {
     let transaction = fixture.database.begin().await?;
     let sponsor = lorebay_core::preview_sponsored_agent_departure(
         &transaction,
@@ -152,7 +158,7 @@ async fn preview_removal(fixture: &Fixture, work: &RemovalWork) -> Result<loreba
             sponsor.working_tasks,
             sponsor.planned_assignments
         ),
-        (2, 4, 1)
+        (2, 4, 2)
     );
     let preview = remove_agent(
         &fixture.state,
@@ -182,11 +188,25 @@ async fn preview_removal(fixture: &Fixture, work: &RemovalWork) -> Result<loreba
     Ok(preview.effects)
 }
 
-async fn remove_control_work(fixture: &Fixture, work: &RemovalWork, preview: &lorebay_core::AgentDeparture) -> Result<()> {
+async fn remove_control_work(
+    fixture: &Fixture,
+    work: &RemovalWork,
+    preview: &AgentDeparture,
+) -> Result<()> {
     let state = &fixture.state;
     let removed = remove_agent(state, &fixture.person, SPACE, fixture.agent.agent()?, true).await?;
     assert_eq!(removed.outcome, "done");
-    assert_eq!(serde_json::to_value(&removed.effects)?, serde_json::to_value(preview)?);
+    assert_eq!(
+        serde_json::to_value(&removed.effects)?,
+        serde_json::to_value(preview)?
+    );
+    assert_eq!(
+        serde_json::to_value(fixture.read(&work.shared).await.task)?,
+        work.before[3]
+    );
+    let (shared, _) =
+        read_person_request_by_id(state, &fixture.person, &work.shared_request).await?;
+    assert_eq!(shared.details.status, PersonRequestStatus::Pending);
     assert_eq!(removed.effects.returned_task_keys[0].key, work.planned.key);
     for task in &work.tasks {
         let task = fixture.read(task).await.task;
@@ -199,7 +219,10 @@ async fn remove_control_work(fixture: &Fixture, work: &RemovalWork, preview: &lo
         let (withdrawn, _) = read_person_request_by_id(state, &fixture.person, id).await?;
         assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
         assert_eq!(withdrawn.details.cause.as_deref(), Some("agent_removed"));
-        assert_eq!(withdrawn.details.reason.as_deref(), Some("disconnected by alice"));
+        assert_eq!(
+            withdrawn.details.reason.as_deref(),
+            Some("disconnected by alice")
+        );
         assert!(withdrawn.details.waits_on.is_none());
         assert!(withdrawn.decided_at.is_some());
     }
@@ -224,10 +247,15 @@ async fn assert_control_isolation_and_repeat(fixture: &Fixture, work: &RemovalWo
     assert_eq!(planned.state, TaskState::Planned);
     assert!(planned.holder.is_none());
     assert_eq!(planned.agent_id.as_deref(), Some(fixture.agent.agent()?));
-    assert_eq!(planned.state_reason.as_deref(), Some("disconnected by alice"));
-    let claimed = fixture.state.run_write(async |write| {
-        claim_task(write, &work.peer, target(&work.planned)).await
-    }).await?.task;
+    assert_eq!(
+        planned.state_reason.as_deref(),
+        Some("disconnected by alice")
+    );
+    let claimed = fixture
+        .state
+        .run_write(async |write| claim_task(write, &work.peer, target(&work.planned)).await)
+        .await?
+        .task;
     assert_eq!(claimed.state, TaskState::Working);
     assert!(claimed.state_reason.is_none());
     assert_eq!(claimed.started_at, planned.started_at);
@@ -275,7 +303,52 @@ async fn new_work(
         .await?)
 }
 
-async fn held_plan(fixture: &Fixture, parent: &CreatedTask) -> Result<CreatedTask> {
+async fn shared_plan_request(
+    fixture: &Fixture,
+    peer: &Caller,
+    parent: &CreatedTask,
+) -> Result<(CreatedTask, String)> {
+    let state = &fixture.state;
+    let planned = planned_assignment(fixture, parent, None).await?;
+    let mut ids = Vec::new();
+    for (caller, wait) in [(&fixture.agent, false), (peer, true)] {
+        if wait {
+            state
+                .run_write(async |write| claim_task(write, peer, target(&planned)).await)
+                .await?;
+        }
+        let source = if wait {
+            PersonRequestSource::WaitingTask(target(&planned))
+        } else {
+            PersonRequestSource::Task(target(&planned))
+        };
+        let request = state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    caller,
+                    source,
+                    PersonRequestContent::Create(NewKnowledgeEntry::new(
+                        format!("shared-{wait}"),
+                        None,
+                        "Review".into(),
+                        "Body".into(),
+                    )?),
+                )
+                .await
+            })
+            .await?;
+        ids.push(request.person_request.details.id);
+    }
+    assert_eq!(ids[0], ids[1]);
+    Ok((planned, ids.remove(0)))
+}
+
+async fn planned_assignment(
+    fixture: &Fixture,
+    parent: &CreatedTask,
+    holder: Option<&Caller>,
+) -> Result<CreatedTask> {
     let planned = fixture
         .state
         .run_write(async |write| {
@@ -289,10 +362,12 @@ async fn held_plan(fixture: &Fixture, parent: &CreatedTask) -> Result<CreatedTas
             .await
         })
         .await?;
-    fixture
-        .state
-        .run_write(async |write| claim_task(write, &fixture.agent, target(&planned)).await)
-        .await?;
+    if let Some(holder) = holder {
+        fixture
+            .state
+            .run_write(async |write| claim_task(write, holder, target(&planned)).await)
+            .await?;
+    }
     Ok(planned)
 }
 
@@ -303,6 +378,7 @@ struct PendingDemotion {
     joiner: Caller,
     request: String,
     taskless: String,
+    held: CreatedTask,
 }
 
 async fn demotion_owner(fixture: &Fixture) -> Result<Caller> {
@@ -339,9 +415,34 @@ async fn demotion_owner(fixture: &Fixture) -> Result<Caller> {
     Ok(bob)
 }
 
+async fn assert_declined_join_unchanged(fixture: &Fixture, owner: &Caller) -> Result<()> {
+    let state = &fixture.state;
+    let declined = fixture
+        .agent_named(&fixture.person, "Declined joiner")
+        .await;
+    let declined_request = pending_join_id(fixture, &declined).await?;
+    decide_agent_join(state, owner, &declined_request, false).await?;
+    for confirm in [false, true] {
+        let effects = remove_agent(state, &fixture.person, SPACE, declined.agent()?, confirm)
+            .await?
+            .effects;
+        assert_eq!(effects.spaces, 0);
+    }
+    assert_eq!(
+        read_agent_admissions(state, owner, declined.agent()?)
+            .await?
+            .remove(0)
+            .state,
+        "declined"
+    );
+    Ok(())
+}
+
 async fn pending_join_before_demotion(fixture: &Fixture, peer: &Caller) -> Result<PendingDemotion> {
     let state = &fixture.state;
     let bob = demotion_owner(fixture).await?;
+    assert_declined_join_unchanged(fixture, &bob).await?;
+    let held = new_work(fixture, peer, SPACE, "Long-name departure").await?;
     let pending = Caller {
         agent: Some(AgentIdentity {
             id: Uuid::now_v7().to_string(),
@@ -373,6 +474,7 @@ async fn pending_join_before_demotion(fixture: &Fixture, peer: &Caller) -> Resul
         .await?;
     Ok(PendingDemotion::builder()
         .owner(bob)
+        .held(held)
         .joiner(pending)
         .request(request)
         .taskless(taskless.person_request.details.id)
@@ -384,6 +486,13 @@ async fn pending_join_survives_demotion(
     demotion: &PendingDemotion,
 ) -> Result<()> {
     let state = &fixture.state;
+    let owner = &fixture.person;
+    let details = PersonDetails::new("alice".into(), format!("雪\r\n{}", "é".repeat(1997)))?;
+    state
+        .run_write(async |write| {
+            change_person(write, &owner.tenant_id, owner.person_id(), details).await
+        })
+        .await?;
     change_space_member_role(state, &demotion.owner, SPACE, "alice", SpaceRole::Viewer).await?;
     let (parent, _) = read_person_request_by_id(state, &demotion.owner, &demotion.request).await?;
     assert_eq!(parent.details.status, PersonRequestStatus::Pending);
@@ -396,6 +505,14 @@ async fn pending_join_survives_demotion(
         withdrawn.details.cause.as_deref(),
         Some("sponsor_role_changed")
     );
+    let reason = withdrawn.details.reason.context("bounded Viewer reason")?;
+    assert_eq!(reason.chars().count(), 2000);
+    assert!(reason.starts_with("雪  é"));
+    assert!(reason.ends_with("… became a Viewer of Team"));
+    assert!(!reason.chars().any(char::is_control));
+    let held = fixture.read(&demotion.held).await.task;
+    assert_eq!(held.state, TaskState::Canceled);
+    assert_eq!(held.state_reason.as_deref(), Some(reason.as_str()));
     state
         .run_write(async |write| {
             create_knowledge_entry(
@@ -537,6 +654,10 @@ async fn assert_sponsor_departure_words(fixture: &Fixture, canceled: &str) -> Re
         );
         assert!(sentence.contains("an owner or admin of Team can add alice back."));
         assert!(!sentence.contains("Server admin"));
+        if verb == "left" {
+            end_remaining_memberships(fixture, &observer).await?;
+            fixture.join_agent(&fixture.agent, "agent-owned-work").await;
+        }
         let targeted = lorebay_core::read_space(state, &fixture.agent, SPACE)
             .await
             .err()
@@ -572,6 +693,38 @@ async fn assert_sponsor_departure_words(fixture: &Fixture, canceled: &str) -> Re
             .context("temporary space owner")?;
     lorebay_core::remove_space_member(state, &fixture.person, SPACE, &observer_person.username)
         .await?;
+    Ok(())
+}
+
+async fn end_remaining_memberships(fixture: &Fixture, actor: &Caller) -> Result<()> {
+    let input = lorebay_core::AgentDepartureInput::builder()
+        .agent_id(fixture.agent.agent()?)
+        .space_id(None)
+        .cause("agent_disconnected")
+        .reason("disconnected by an owner")
+        .actor_id(Some(actor.person_id.clone()))
+        .now(chrono::Utc::now().timestamp_millis())
+        .membership(lorebay_core::AgentMembershipEffect::Remove)
+        .build();
+    let tx = fixture.database.begin().await?;
+    let preview = lorebay_core::preview_agent_departure(&tx, &actor.tenant_id, &input).await?;
+    tx.rollback().await?;
+    assert_eq!(preview.spaces, 1);
+    let applied = fixture
+        .state
+        .run_write(async |write| {
+            write
+                .begin_operation(actor, WriteOperation::RemoveAgent, CallTarget::None)
+                .await??;
+            let effects = lorebay_core::end_agent_work(write, &actor.tenant_id, &input).await?;
+            write.record(WriteOperation::RemoveAgent, &actor.tenant_id, Vec::new());
+            Ok::<_, anyhow::Error>(effects)
+        })
+        .await?;
+    assert_eq!(
+        serde_json::to_value(applied)?,
+        serde_json::to_value(preview)?
+    );
     Ok(())
 }
 
