@@ -16,7 +16,8 @@ use super::request_hold::{effective_request_status, expired_holds};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
 use crate::entity::{
-    member, space, space_agent_approval as approval, space_request_assignment as assignment,
+    member, space, space_agent_approval as approval, space_knowledge as knowledge,
+    space_knowledge_proposal as proposal, space_request_assignment as assignment,
     space_request_hold as hold, space_slug,
 };
 use crate::{WaitingRequestOrder, WaitingRequestView};
@@ -179,9 +180,40 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                         .add(Column::WaitsOn.is_null())
                         .add(Column::WaitsOn.ne(stored_id(self.person))),
                 )
-                .filter(Column::RequestedBy.ne(stored_id(self.person))),
+                .filter(Column::RequestedBy.ne(stored_id(self.person)))
+                .filter(self.also_decide_eligible()),
             WaitingRequestView::Waiting => query.filter(self.waiting()),
         }
+    }
+
+    fn also_decide_eligible(&self) -> Condition {
+        let lead_spaces = Query::select()
+            .column(member::Column::SpaceId)
+            .from(member::Entity)
+            .and_where(member::Column::AccountId.eq(stored_id(self.person)))
+            .and_where(member::Column::AgentId.is_null())
+            .and_where(member::Column::State.eq("active"))
+            .and_where(member::Column::Role.is_in(["owner", "admin"]))
+            .to_owned();
+        let non_rule_child = Query::select()
+            .expr(Expr::val(1))
+            .from(proposal::Entity)
+            .inner_join(
+                knowledge::Entity,
+                Expr::col((proposal::Entity, proposal::Column::KnowledgeId))
+                    .equals((knowledge::Entity, knowledge::Column::Id)),
+            )
+            .and_where(
+                Expr::col((proposal::Entity, proposal::Column::RequestId))
+                    .equals((Entity, Column::Id)),
+            )
+            .and_where(proposal::Column::Status.eq("pending"))
+            .and_where(proposal::Column::NewRule.is_null())
+            .and_where(knowledge::Column::Rule.eq(false))
+            .to_owned();
+        Condition::any()
+            .add(Column::SpaceId.in_subquery(lead_spaces))
+            .add(Expr::exists(non_rule_child))
     }
 
     pub async fn counts(&self) -> Result<BTreeMap<Uuid, u64>, DbErr> {

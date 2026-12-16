@@ -7578,10 +7578,13 @@ async fn seed_rule(
         KnowledgeTarget::new(Some(path.into()), None)?,
         entry.version.context("rule entry version")?,
     )?;
-    Ok(library
+    let lorebay_core::KnowledgeWriteOutcome::Direct(change) = library
         .run_write(async |write| rule_knowledge(write, owner, space, target, true).await)
         .await?
-        .entry)
+    else {
+        anyhow::bail!("expected direct rule change");
+    };
+    Ok(change.entry)
 }
 
 async fn start_query(

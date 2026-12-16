@@ -6,19 +6,20 @@ use typed_builder::TypedBuilder;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{
-    append_version, check_version, direct_space, display_name_or_derived, latest, locked_entry,
-    named_entry, next_version,
+    append_version, check_version, display_name_or_derived, knowledge_write_space, latest,
+    locked_entry, locked_target, named_entry, next_version,
 };
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::space_access::{READ_ROLES, check_space};
+use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::stored_time;
 use super::time::now_millis;
-use crate::entity::space_knowledge;
+use crate::entity::{space_knowledge, space_knowledge_proposal};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{KnowledgeRepository, KnowledgeRuleRow, KnowledgeVersionRepository};
 use crate::{
-    CallTarget, Caller, KnowledgeEntry, KnowledgeError, KnowledgeTarget, LibraryState, Page,
-    PageOptions, VersionedKnowledgeTarget, Write, WriteOperation,
+    CallTarget, Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeTarget,
+    KnowledgeWriteOutcome, LibraryState, Page, PageOptions, PersonRequestContent,
+    VersionedKnowledgeTarget, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -123,7 +124,7 @@ pub async fn rule_knowledge(
     space: &str,
     target: VersionedKnowledgeTarget,
     rule: bool,
-) -> Result<KnowledgeRuleChange, KnowledgeError> {
+) -> Result<KnowledgeWriteOutcome<KnowledgeRuleChange>, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -131,8 +132,25 @@ pub async fn rule_knowledge(
             CallTarget::Space(space),
         )
         .await??;
-    let space = direct_space(write, caller, space).await?;
+    let (space, role) = knowledge_write_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space, &target.target).await?;
+    if role == SpaceRole::Contributor {
+        let changes =
+            KnowledgeChanges::new(None, super::DisplayNameChange::Keep, None, None, Some(rule))?;
+        return super::person_requests::submit_in_space(
+            write,
+            caller,
+            WriteOperation::RuleKnowledge,
+            &space,
+            PersonRequestContent::Change {
+                target: locked_target(&entry, target.version)?,
+                changes,
+                rationale: None,
+            },
+        )
+        .await
+        .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
+    }
     check_version(&entry, target.version)?;
     let (count, used) = KnowledgeRepository::builder()
         .connection(write.transaction())
@@ -154,7 +172,7 @@ pub async fn rule_knowledge(
     let after = usage(count, used);
     let version = latest(write.transaction(), &entry).await?;
     let entry = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    Ok(change(entry, before, after))
+    Ok(KnowledgeWriteOutcome::Direct(change(entry, before, after)))
 }
 
 /// Rebuilds a completed Rule write from the entry and usage currently visible to its caller.
@@ -191,21 +209,49 @@ pub async fn read_knowledge_rule_change(
         .await
 }
 
-pub(super) fn refuse_unproven_change(entry: &space_knowledge::Model) -> Result<(), KnowledgeError> {
-    if entry.rule {
-        return Err(KnowledgeError::RuleApprovalRequired {
-            path: entry.path.clone(),
-        });
+pub(super) const RULE_STEP_UP_UNAVAILABLE_DETAIL: &str = "Approving a Rule change requires a step-up on the step-up page, which is not served on this server yet.";
+
+pub(super) fn is_rule_change(
+    entry: &space_knowledge::Model,
+    proposal: &space_knowledge_proposal::Model,
+) -> bool {
+    entry.rule || proposal.new_rule.is_some()
+}
+
+pub(super) async fn check_proposal_rules_limit(
+    transaction: &DatabaseTransaction,
+    entry: &space_knowledge::Model,
+    new_rule: Option<bool>,
+    new_content: Option<&str>,
+) -> Result<(), KnowledgeError> {
+    let target_rule = new_rule.unwrap_or(entry.rule);
+    if !target_rule {
+        return Ok(());
     }
-    Ok(())
+    let stored;
+    let content = match new_content {
+        Some(content) => content,
+        None => {
+            stored = KnowledgeVersionRepository::builder()
+                .connection(transaction)
+                .build()
+                .last_content(&entry.id.to_string())
+                .await?
+                .content
+                .ok_or_else(|| anyhow::anyhow!("A Rule needs an effective body"))?;
+            &stored
+        }
+    };
+    check_rules_limit(transaction, entry, true, content).await
 }
 
 pub(super) async fn check_rules_limit(
     transaction: &DatabaseTransaction,
     entry: &space_knowledge::Model,
+    target_rule: bool,
     content: &str,
 ) -> Result<(), KnowledgeError> {
-    if !entry.rule {
+    if !target_rule {
         return Ok(());
     }
     let (_, mut used) = KnowledgeRepository::builder()
@@ -213,7 +259,7 @@ pub(super) async fn check_rules_limit(
         .build()
         .rules_usage(&entry.space_id.to_string())
         .await?;
-    if entry.deleted_at.is_none() {
+    if entry.rule && entry.deleted_at.is_none() {
         let current = KnowledgeVersionRepository::builder()
             .connection(transaction)
             .build()

@@ -641,6 +641,7 @@ fn mutate(
                             DisplayNameChange::Keep,
                             Some("Revised".into()),
                             None,
+                            None,
                         )?),
                     },
                 )
@@ -1025,6 +1026,7 @@ fn change_proposal(key: &str) -> PersonRequestContent {
             DisplayNameChange::Keep,
             None,
             Some("Proposed".into()),
+            None,
         )
         .unwrap(),
         rationale: Some("Improve the guide".into()),
@@ -1098,6 +1100,7 @@ async fn concurrent_disjoint_approvals_rebase_and_refuse_the_old_hash() {
                             None,
                             DisplayNameChange::Keep,
                             Some("Concurrent summary".into()),
+                            None,
                             None,
                         )?,
                         rationale: None,

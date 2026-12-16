@@ -52,7 +52,7 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
     assert_eq!(
         person_request["proposals"][0]["hash"],
         lorebay_types::sha256_hex(
-            r#"{"body":"Content","name":"Guide","path":"Guide","summary":"Summary"}"#
+            r#"{"body":"Content","name":"Guide","path":"Guide","rule":false,"summary":"Summary"}"#
         )
     );
     assert_eq!(
@@ -306,6 +306,18 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
             problem["errors"][0]["detail"],
             "Must not contain NUL bytes."
         );
+    }
+    for body in [
+        json!({"action":"create","path":"RuleCreate","summary":"Summary","content":"Body","rule":true}),
+        json!({"action":"delete","version":1,"target_key":knowledge_key(1),"rule":true}),
+    ] {
+        let problem = assert_problem(
+            request(&server, &owner, Method::POST, &submit_path(), batch(body)).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "rule");
     }
     for body in [
         json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":null}),

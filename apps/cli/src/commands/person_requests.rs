@@ -339,11 +339,17 @@ fn person_request_field(request: &Value, field: &str) -> String {
                 decisions
                     .iter()
                     .map(|decision| {
-                        decision["label"]
+                        let label = decision["label"]
                             .as_str()
                             .or_else(|| decision["operation"].as_str())
-                            .unwrap_or_default()
-                            .to_owned()
+                            .unwrap_or_default();
+                        if decision["requires_step_up"].as_bool() == Some(true) {
+                            let limit =
+                                decision["channel_limit"].as_str().unwrap_or("step_up_page");
+                            format!("{label} (requires step-up · {limit})")
+                        } else {
+                            label.to_owned()
+                        }
                     })
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -632,6 +638,8 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
         ("Action", "action"),
         ("Status", "status"),
         ("Target", "target"),
+        ("Rule change", "rule_change"),
+        ("Proposed rule", "new_rule"),
         ("Proposed path", "new_path"),
         ("Proposed name", "new_name"),
         ("Clear name", "clear_name"),
@@ -654,6 +662,7 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
         ("Decisions", "decisions"),
     ]
     .into_iter()
+    .filter(|(_, field)| *field != "new_rule" || !proposal["new_rule"].is_null())
     .map(|(label, field)| {
         let value = person_request_field(proposal, field);
         if field == "new_content" {

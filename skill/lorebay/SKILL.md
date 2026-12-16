@@ -243,7 +243,11 @@ version, read and reconcile it before proposing again. Non-conflicting edits
 re-base open proposals automatically; conflicting edits leave them out of date
 until revised, and removing the entry makes them stale.
 Knowledge proposals never hold a task Waiting and take no `wait` argument;
-pass `task_id` to link them to the task.
+pass `task_id` to link them to the task. On `action: "change"`, pass
+`rule: true` or `rule: false` to propose marking or unmarking a Rule; only
+space leads can approve or decline a Rule change (through step-up), and if
+`say` states that step-up approval is not served on the server yet, tell the
+person accurately without inventing a link.
 
 The task may be `done` by then: the confirmation answers your question and is
 no ask for more work, so submit from the task without reopening it, then

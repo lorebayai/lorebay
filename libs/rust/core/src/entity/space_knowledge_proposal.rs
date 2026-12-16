@@ -32,6 +32,7 @@ pub struct Model {
     pub new_summary: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub new_content: Option<String>,
+    pub new_rule: Option<bool>,
     pub requested_by: Uuid,
     pub requester_agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]

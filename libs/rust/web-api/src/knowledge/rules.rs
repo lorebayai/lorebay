@@ -1,3 +1,5 @@
+use axum::http::StatusCode;
+use axum::response::Response;
 use axum::{Json, extract::State};
 use lorebay_core::{
     CallTarget, KnowledgeRuleChange, KnowledgeRuleListItem, KnowledgeTarget, RulesUsage,
@@ -5,18 +7,21 @@ use lorebay_core::{
     list_knowledge_rules, read_knowledge_rule_change, read_space, rule_knowledge, write_once,
 };
 use lorebay_http::WriteOutcome;
-use lorebay_http::{IdempotencyKey, Page, PageQuery, RecordedOutcome};
+use lorebay_http::{IdempotencyKey, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{EntryPath, KnowledgeEntryResponse};
+use super::{
+    EntryPath, KnowledgeEntryResponse, KnowledgeOutcome, record_write_outcome, repeat_proposal,
+};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::pagination::page_options;
+use crate::person_requests::SubmittedBatchResponse;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 
@@ -146,6 +151,7 @@ pub(crate) async fn list_rules<S: WebApiState>(
     request_body = RuleRequest,
     responses(
         (status = 200, body = RuleAnswer),
+        (status = 201, description = "Proposal opened for a Contributor", body = SubmittedBatchResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -168,7 +174,7 @@ pub(crate) async fn rule<S: WebApiState>(
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RuleRequest>,
-) -> Result<Json<RuleAnswer>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     let space = if key.is_some() {
         read_space(state.library(), &caller, &path.space).await?.id
@@ -193,23 +199,35 @@ pub(crate) async fn rule<S: WebApiState>(
     if key.is_some() {
         authorize_repeat(state.library(), &caller, call.operation, call.target).await?;
     }
-    let change = match write_once(state.library(), call, async |write| {
-        let change = rule_knowledge(write, &caller, &space, target, request.rule).await?;
-        let outcome = RecordedOutcome {
-            status: 200,
-            result_ids: vec![Uuid::parse_str(&change.entry.id).map_err(anyhow::Error::from)?],
-        };
-        Ok::<_, ApiProblem>((change, outcome))
+    let outcome = match write_once(state.library(), call, async |write| {
+        let outcome = rule_knowledge(write, &caller, &space, target, request.rule).await?;
+        record_write_outcome(
+            outcome,
+            200_u16,
+            |change| &change.entry.id,
+            RuleAnswer::try_from,
+        )
     })
     .await?
     {
-        Written::First(change) => change,
+        Written::First(outcome) => outcome,
         Written::Repeated(outcome) => {
-            let target = KnowledgeTarget::new(None, Some(outcome.result_ids[0].to_string()))?;
-            read_knowledge_rule_change(state.library(), &caller, &space, target).await?
+            // POST .../rule returns 200 for leads and 201 for Contributors; [request_id, proposal_id] marks a proposal replay without a schema change.
+            if outcome.result_ids.len() == 2 {
+                KnowledgeOutcome::Proposal(
+                    repeat_proposal(state.library(), &caller, &outcome).await?,
+                )
+            } else {
+                let target = KnowledgeTarget::new(None, Some(outcome.result_ids[0].to_string()))?;
+                KnowledgeOutcome::Direct(
+                    read_knowledge_rule_change(state.library(), &caller, &space, target)
+                        .await?
+                        .try_into()?,
+                )
+            }
         }
     };
-    Ok(Json(change.try_into()?))
+    Ok(outcome.into_response_with(StatusCode::OK))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

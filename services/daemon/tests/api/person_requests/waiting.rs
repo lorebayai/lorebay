@@ -15,6 +15,7 @@ use crate::helpers::{
     create_space, exchange_client_with, list_page, list_response, login, namespace_path,
     namespace_space_path, request, two_people, walk,
 };
+use crate::knowledge::helpers::create as create_knowledge;
 use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::helpers::*;
@@ -605,7 +606,92 @@ async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_
         request1
     );
     assert_request_decisions(&server, &alice, &bob, &request1).await;
+    assert_rule_waiting_and_demotion(&server, &alice, &bob).await;
     server.stop().await;
+}
+
+async fn assert_rule_waiting_and_demotion(server: &Server, alice: &Value, bob: &Value) {
+    space_member(server, alice, Method::PATCH, "admin").await;
+    let seed_entry = create_knowledge(server, alice, "RuleWaitEntry", "Summary", "Content").await;
+    let entry_key = seed_entry["key"].as_str().unwrap();
+    let mut waited_on_bob = None;
+    for _ in 0..2 {
+        let candidate = submit(
+            server,
+            alice,
+            json!({"action":"change","version":1,"target_key":entry_key,"rule":true}),
+        )
+        .await;
+        if candidate["waits_on"]["name"] == "bob" {
+            waited_on_bob = Some(candidate);
+            break;
+        }
+    }
+    let rule_req = waited_on_bob.expect("rotation assigns bob");
+    let req_key = rule_req["key"].as_str().unwrap();
+    let proposal_id = rule_req["proposals"][0]["id"].as_str().unwrap();
+    let hash = rule_req["proposals"][0]["hash"].as_str().unwrap();
+    assert_demoted_rule_handoff(server, alice, bob, (req_key, proposal_id, hash)).await;
+}
+
+async fn assert_demoted_rule_handoff(
+    server: &Server,
+    alice: &Value,
+    bob: &Value,
+    (req_key, proposal_id, hash): (&str, &str, &str),
+) {
+    let bob_member = format!("{}/members/bob", namespace_space_path("team"));
+    body(
+        request(
+            server,
+            alice,
+            Method::PATCH,
+            &bob_member,
+            json!({"role":"contributor"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let rerouted = read(server, alice, req_key).await;
+    assert_eq!(rerouted["waits_on"]["name"], "alice");
+    assert_eq!(
+        read(server, bob, req_key).await["proposals"][0]["decisions"],
+        json!([])
+    );
+
+    let also = list_page(
+        server,
+        bob,
+        &namespace_path("/requests"),
+        &[("space", "team"), ("view", "also_decide")],
+    )
+    .await;
+    assert!(
+        !also["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["proposals"][0]["rule_change"] == true)
+    );
+    for decision in ["approve", "decline"] {
+        assert_problem(
+            request(
+                server,
+                bob,
+                Method::POST,
+                &format!(
+                    "{}/knowledge/proposals/{proposal_id}/{decision}",
+                    namespace_space_path("team")
+                ),
+                json!({"hash": hash}),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+    }
 }
 
 #[tokio::test]

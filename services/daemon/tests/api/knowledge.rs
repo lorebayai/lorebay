@@ -1122,27 +1122,86 @@ async fn assert_viewer_knowledge_refusals(server: &Server, owner: &Value, bob: &
 
 async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value, path: &str) {
     assert_eq!(mark(server, bob, path, true).await["rule"], true);
-    for role in ["contributor", "viewer"] {
-        space_member(server, owner, Method::PATCH, role).await;
-        assert_eq!(
-            list_page(server, bob, &resource(&knowledge_path(), "rules"), &[]).await["usage"]["count"],
-            1
-        );
-        assert_problem(
-            request(
-                server,
-                bob,
-                Method::POST,
-                &resource(path, "rule"),
-                json!({"version":2,"rule":false}),
-            )
-            .await,
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
-        )
-        .await;
-    }
+    space_member(server, owner, Method::PATCH, "contributor").await;
+    assert_eq!(
+        list_page(server, bob, &resource(&knowledge_path(), "rules"), &[]).await["usage"]["count"],
+        1
+    );
+    let (proposed, _) = idempotency::replay(
+        server,
+        bob,
+        (Method::POST, &resource(path, "rule")),
+        (json!({"version":2,"rule":false}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let first = &proposed["requests"][0];
+    assert_eq!(first["status"], "pending");
+    assert_eq!(first["waits_on"]["name"], "alice");
+    let say = first["say"].as_str().unwrap();
+    assert!(say.contains("step-up") && !say.contains("http") && !say.contains("/r/"));
+    let proposal = &first["proposals"][0];
+    assert_eq!(proposal["action"], "change");
+    assert_eq!(proposal["rule_change"], true);
+    assert_eq!(proposal["new_rule"], false);
+    assert!(proposal["rationale"].is_null());
+    assert_contributor_rule_edge_cases(server, owner, bob, path).await;
     assert_eq!(read(server, owner, path).await["rule"], true);
+}
+
+async fn assert_contributor_rule_edge_cases(
+    server: &Server,
+    owner: &Value,
+    bob: &Value,
+    path: &str,
+) {
+    // OQ 5: Contributor marking with the current rule value still opens a proposal.
+    let same = assert_contributor_proposal(
+        server,
+        owner,
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(path, "rule"),
+            json!({"version":2,"rule":true}),
+        )
+        .await,
+        "change",
+    )
+    .await;
+    assert_eq!(same["proposals"][0]["rule_change"], true);
+    assert_eq!(same["proposals"][0]["new_rule"], true);
+
+    let heavy = create(server, owner, "Heavy", "Heavy", &"x".repeat(9_995)).await;
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(&by_key(heavy["key"].as_str().unwrap()), "rule"),
+            json!({"version":1,"rule":true}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.rules_limit_reached",
+    )
+    .await;
+
+    space_member(server, owner, Method::PATCH, "viewer").await;
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(path, "rule"),
+            json!({"version":2,"rule":false}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -2262,6 +2321,15 @@ async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
     space_member(server, owner, Method::PATCH, "admin").await;
     let (body, key) = assert_keyed_rule(server, &bob, &path).await;
     space_member(server, owner, Method::PATCH, "contributor").await;
+    let replayed = idempotency::send(
+        server,
+        &bob,
+        (Method::POST, &resource(&path, "rule"), &key),
+        body.clone(),
+    )
+    .await;
+    assert_eq!(replayed.status(), StatusCode::OK);
+    space_member(server, owner, Method::PATCH, "viewer").await;
     assert_problem(
         idempotency::send(
             server,

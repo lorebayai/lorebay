@@ -65,7 +65,7 @@ pub(super) fn get_knowledge() -> (ToolName, Tool) {
 pub(super) fn propose_knowledge() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ProposeKnowledge,
-        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary or content. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. Only your party's tasks accept submissions, including finished tasks. Knowledge proposals never hold a task Waiting. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
+        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary, content or rule. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. Only your party's tasks accept submissions, including finished tasks. Knowledge proposals never hold a task Waiting. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
         json!({
             "task_id":{"type":"string"},
             "action":{"type":"string", "enum":["change", "create", "delete"]},
@@ -74,7 +74,8 @@ pub(super) fn propose_knowledge() -> (ToolName, Tool) {
             "target_path":path(), "target_entry_id":entry_id(), "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS,
-                "description":"Nonempty Markdown, at most 50,000 characters."}
+                "description":"Nonempty Markdown, at most 50,000 characters."},
+            "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only with action change."}
         }),
         &["task_id", "action", "rationale"],
         false,
@@ -108,10 +109,11 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 pub(super) fn revise_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary or content; omit replacement fields to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
+        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
         json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."}, "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
-            "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS}}),
+            "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS},
+            "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only when revising a change proposal."}}),
         &["request_id", "proposal_id"],
         false,
     ))

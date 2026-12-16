@@ -395,6 +395,7 @@ fn waiting_receipt(body: &Value) -> String {
         (WAITING_ON, "Waiting on"),
         (DESTINATION, "Destination"),
         (REQUEST_ID, "Request ID"),
+        (DETAIL, "Detail"),
     ]
     .into_iter()
     .filter_map(|(field, label)| {

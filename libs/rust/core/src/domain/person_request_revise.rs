@@ -111,14 +111,7 @@ async fn revise_in_space(
         (&proposal_id, WriteOperation::RevisePersonRequest),
     )
     .await?;
-    if Some(proposal.requested_by) != stored_id(&caller.person_id)
-        || proposal.requester_agent_id != caller.agent_id()
-    {
-        return Err(SpaceAccessError::PermissionRequired.into());
-    }
-    if proposal.action == "delete" && changes.is_some() {
-        return Err(super::KnowledgeInputError::NoChanges.into());
-    }
+    check_revision_target(caller, &proposal, changes.as_ref())?;
     let (parent_space_id, number) = parent_space_and_number(&parent)?;
     let mut sanitizer = TextSanitizer::new();
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
@@ -170,6 +163,25 @@ fn parent_space_and_number(
     Ok((space_id, number))
 }
 
+fn check_revision_target(
+    caller: &Caller,
+    proposal: &space_knowledge_proposal::Model,
+    changes: Option<&KnowledgeChanges>,
+) -> Result<(), PersonRequestError> {
+    if Some(proposal.requested_by) != stored_id(&caller.person_id)
+        || proposal.requester_agent_id != caller.agent_id()
+    {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    if proposal.action == "delete" && changes.is_some() {
+        return Err(super::KnowledgeInputError::NoChanges.into());
+    }
+    if proposal.action == "create" && changes.is_some_and(|changes| changes.rule.is_some()) {
+        return Err(super::KnowledgeInputError::NotAccepted("rule").into());
+    }
+    Ok(())
+}
+
 async fn refresh_proposal(
     write: &Write<'_>,
     caller: &Caller,
@@ -201,6 +213,16 @@ async fn refresh_proposal(
         }
         proposal.new_summary = changes.summary.or(proposal.new_summary);
         proposal.new_content = changes.content.or(proposal.new_content);
+        proposal.new_rule = changes.rule.or(proposal.new_rule);
+    }
+    if proposal.action == "change" {
+        super::knowledge_rules::check_proposal_rules_limit(
+            write.transaction(),
+            &entry,
+            proposal.new_rule,
+            proposal.new_content.as_deref(),
+        )
+        .await?;
     }
     refresh_reserved_entry(write, &proposal, entry).await?;
     proposal.revision = proposal

@@ -185,14 +185,16 @@ pub(super) async fn revise(
     let name = arguments.display_name_change();
     let summary = arguments.optional_string("summary");
     let content = arguments.optional_string("content");
+    let rule = arguments.optional_bool("rule")?;
     let changes = if path.is_none()
         && name == lorebay_core::DisplayNameChange::Keep
         && summary.is_none()
         && content.is_none()
+        && rule.is_none()
     {
         None
     } else {
-        Some(KnowledgeChanges::new(path, name, summary, content)?)
+        Some(KnowledgeChanges::new(path, name, summary, content, rule)?)
     };
     let call = arguments.write_call(
         caller,

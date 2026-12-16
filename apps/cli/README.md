@@ -88,8 +88,8 @@ Downloads save a safe name in `--to` (current dir); `--replace` overwrites.
 Knowledge targets take paths, keys, IDs or references; `--name` sets display
 name; `move --to` sets path; move/restore read current version. Edit, remove
 and Rule take `--version`; restore takes a prior one; `--rule false` unmarks.
-Contributor `knowledge write`/`edit`/`move`/`remove`/`restore` open proposals;
-Owner/Admin write directly; uploads, file deletes and deleted lists have no CLI.
+Contributor `knowledge write`/`edit`/`move`/`remove`/`restore`/`rule` propose;
+Owner/Admin write directly; Rule approvals step up. No upload/delete/trash CLI.
 
 ## Configuration
 

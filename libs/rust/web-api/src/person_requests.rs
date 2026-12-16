@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentWaitingRequestsPage, CallTarget, RequestDecision, RequestHold, RequestReceipts,
-    RequestResolution, RequestWords, WriteCall, WriteOperation, Written,
-    list_agent_waiting_requests, write_once,
+    AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget, RequestDecision,
+    RequestHold, RequestReceipts, RequestResolution, RequestWords, SpaceError, StepUpWait,
+    WriteCall, WriteOperation, Written, list_agent_waiting_requests, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget,
@@ -26,7 +26,7 @@ use lorebay_core::{
     read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
     revise_person_request, submit_person_requests, withdraw_person_request,
 };
-use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
@@ -76,6 +76,9 @@ pub(crate) struct ProposalRequest {
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     content: Option<String>,
+    #[serde(default, deserialize_with = "present_bool")]
+    #[schema(nullable = false)]
+    rule: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -174,6 +177,9 @@ pub(crate) struct ReviseRequest {
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     content: Option<String>,
+    #[serde(default, deserialize_with = "present_bool")]
+    #[schema(nullable = false)]
+    rule: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -251,6 +257,9 @@ pub(crate) struct KnowledgeProposalResponse {
     new_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     new_content: Option<String>,
+    rule_change: bool,
+    #[schema(required = true)]
+    new_rule: Option<bool>,
     #[schema(required = true)]
     base_version: Option<i64>,
     #[schema(required = true)]
@@ -337,6 +346,26 @@ pub(crate) struct PersonRequestResponse {
     #[schema(required = true)]
     decided_at: Option<ApiTime>,
 }
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WaitingApprovalResponse {
+    outcome: WriteOutcome,
+    waiting_on: String,
+    request_id: String,
+    detail: String,
+}
+
+impl From<StepUpWait> for WaitingApprovalResponse {
+    fn from(wait: StepUpWait) -> Self {
+        Self {
+            outcome: WriteOutcome::Waiting,
+            waiting_on: wait.waiting_on,
+            request_id: wait.request_id,
+            detail: wait.detail,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SubmittedResponse {
@@ -582,6 +611,8 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             new_path: proposal.new_path,
             new_summary: proposal.new_summary,
             new_content: proposal.new_content,
+            rule_change: proposal.rule_change,
+            new_rule: proposal.new_rule,
             base_version: proposal.base_version,
             rationale: proposal.rationale,
             base_name: proposal.base_name,
@@ -613,6 +644,7 @@ impl TryFrom<ProposalRequest> for PersonRequestContent {
                     value.name.into(),
                     value.summary,
                     value.content,
+                    value.rule,
                 )?,
                 rationale: value.rationale,
             },
@@ -622,6 +654,13 @@ impl TryFrom<ProposalRequest> for PersonRequestContent {
                         "name",
                         "invalid",
                         "`name` is not accepted.",
+                    ));
+                }
+                if value.rule.is_some() {
+                    return Err(ApiProblem::invalid(
+                        "rule",
+                        "invalid",
+                        "`rule` is not accepted.",
                     ));
                 }
                 refuse_fields(&[
@@ -653,6 +692,13 @@ fn create_proposal(value: ProposalRequest) -> Result<PersonRequestContent, ApiPr
         ("target_path", &value.target_path),
         ("target_key", &value.target_key),
     ])?;
+    if value.rule.is_some() {
+        return Err(ApiProblem::invalid(
+            "rule",
+            "invalid",
+            "`rule` is not accepted.",
+        ));
+    }
     if value.version.is_some() {
         return Err(ApiProblem::invalid(
             "version",
@@ -982,7 +1028,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.path_taken; knowledge.version_changed; task.not_holder", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.path_taken; knowledge.rules_limit_reached; knowledge.version_changed; task.not_holder", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1072,7 +1118,7 @@ pub(crate) async fn submit<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.rules_limit_reached; request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1157,13 +1203,14 @@ pub(crate) async fn revise<S: WebApiState>(
     request_body = DecisionRequest,
     responses(
         (status = 200, body = WriteResult<PersonRequestResponse>),
+        (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; knowledge.rule_approval_required; request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1179,7 +1226,7 @@ pub(crate) async fn approve<S: WebApiState>(
     ApiPath(path): ApiPath<ProposalPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<DecisionRequest>,
-) -> Result<Json<WriteResult<PersonRequestResponse>>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     if request.hash.trim().is_empty() || request.hash.contains('\0') {
         return Err(PersonRequestError::InvalidHash.into());
     }
@@ -1190,52 +1237,120 @@ pub(crate) async fn approve<S: WebApiState>(
     } else {
         path.space.clone()
     };
-    let call = (
-        "POST",
-        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
-        if key.is_some() {
-            vec![
-                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
-                Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?,
-            ]
-        } else {
-            Vec::new()
-        },
-    );
-    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let keyed = keyed_approve(&caller, key, &space, &path.proposal, &request)?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::ApprovePersonRequest,
         target: CallTarget::Space(&space),
     };
-    let response = match write_once(state.library(), call, async |write| {
-        let request =
-            approve_person_request(write, &caller, &space, &path.proposal, request.hash).await?;
-        Ok::<_, ApiProblem>((
-            request,
-            RecordedOutcome {
-                status: 200_u16,
-                result_ids: vec![
-                    Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?,
-                ],
-            },
-        ))
-    })
-    .await?
-    {
-        Written::First(request) => request.try_into()?,
-        Written::Repeated(outcome) => {
+    let written = write_once(
+        state.library(),
+        call,
+        async |write| match approve_person_request(
+            write,
+            &caller,
+            &space,
+            &path.proposal,
+            request.hash,
+        )
+        .await
+        .map_err(ApiProblem::from)
+        .map_err(ApproveExit::Problem)?
+        {
+            ApprovePersonRequestOutcome::Done(request) => Ok((
+                request,
+                RecordedOutcome {
+                    status: 200_u16,
+                    result_ids: vec![
+                        Uuid::parse_str(&path.proposal)
+                            .map_err(|_| ApproveExit::Problem(ApiProblem::not_found()))?,
+                    ],
+                },
+            )),
+            ApprovePersonRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
+        },
+    )
+    .await;
+    finish_approve(&state, &caller, written).await
+}
+
+fn keyed_approve(
+    caller: &lorebay_core::Caller,
+    key: Option<IdempotencyKey>,
+    space: &str,
+    proposal: &str,
+    request: &DecisionRequest,
+) -> Result<Option<lorebay_http::KeyedWrite>, ApiProblem> {
+    let ids = if key.is_some() {
+        vec![
+            Uuid::parse_str(space).map_err(anyhow::Error::from)?,
+            Uuid::parse_str(proposal).map_err(|_| ApiProblem::not_found())?,
+        ]
+    } else {
+        Vec::new()
+    };
+    keyed_write(
+        caller,
+        key,
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
+            ids,
+        ),
+        Some(request),
+    )
+}
+
+async fn finish_approve<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    written: Result<Written<Box<PersonRequest>>, ApproveExit>,
+) -> Result<Response, ApiProblem> {
+    let response: PersonRequestResponse = match written {
+        Ok(Written::First(request)) => (*request).try_into()?,
+        Ok(Written::Repeated(outcome)) => {
             let (request, _) = read_person_request_by_proposal_id(
                 state.library(),
-                &caller,
+                caller,
                 &outcome.result_ids[0].to_string(),
             )
             .await?;
             request.try_into()?
         }
+        Err(ApproveExit::Waiting(wait)) => {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(WaitingApprovalResponse::from(wait)),
+            )
+                .into_response());
+        }
+        Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
-    Ok(Json(WriteResult::done(response)))
+    Ok((StatusCode::OK, Json(WriteResult::done(response))).into_response())
+}
+
+enum ApproveExit {
+    Problem(ApiProblem),
+    Waiting(StepUpWait),
+}
+
+impl From<IdempotencyError> for ApproveExit {
+    fn from(error: IdempotencyError) -> Self {
+        Self::Problem(error.into())
+    }
+}
+
+impl From<SpaceError> for ApproveExit {
+    fn from(error: SpaceError) -> Self {
+        Self::Problem(error.into())
+    }
+}
+
+impl From<anyhow::Error> for ApproveExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Problem(error.into())
+    }
 }
 
 #[utoipa::path(
@@ -1606,6 +1721,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
 }
 
+fn present_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(deserializer).map(Some)
+}
+
 fn present_i64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
     i64::deserialize(deserializer).map(Some)
 }
@@ -1707,6 +1826,7 @@ impl TryFrom<ReviseRequest> for PersonRequestRevision {
             && request.name.is_none()
             && request.summary.is_none()
             && request.content.is_none()
+            && request.rule.is_none()
         {
             None
         } else {
@@ -1715,6 +1835,7 @@ impl TryFrom<ReviseRequest> for PersonRequestRevision {
                 request.name.into(),
                 request.summary,
                 request.content,
+                request.rule,
             )?)
         };
         Ok(Self {

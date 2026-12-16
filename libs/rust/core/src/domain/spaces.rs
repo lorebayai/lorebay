@@ -1058,7 +1058,7 @@ fn repeat_roles(
         StartTask,
     };
     match operation {
-        AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode | RuleKnowledge => {
+        AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             caller.person()?;
             Ok(CHANGE_ROLES)
         }
@@ -1073,7 +1073,8 @@ fn repeat_roles(
         | DeleteKnowledgeEntry
         | OkAgent
         | RejectPersonRequest
-        | RollBackKnowledgeEntry => {
+        | RollBackKnowledgeEntry
+        | RuleKnowledge => {
             caller.person()?;
             Ok(WRITE_ROLES)
         }

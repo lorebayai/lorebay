@@ -484,6 +484,100 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
         person_request["proposals"][0]["new_content"]
     );
     assert_eq!(read["version"], 1);
+    assert_rule_proposal_waiting_and_decline(&server, &space).await;
+}
+
+async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) {
+    let target = create_entry(server, space, "rule.md", "Rule", "Body").await;
+    let opened = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "knowledge",
+                "rule",
+                target["key"].as_str().unwrap_or_default(),
+                "--space",
+                space,
+                "--version",
+                "1",
+                "--rule",
+                "true",
+                "--json",
+            ],
+        )
+        .await;
+    assert_success(&opened);
+    let req = &done_body(&opened)["requests"][0];
+    let req_key = req["key"].as_str().unwrap_or_default();
+    let proposal_id = req["proposals"][0]["id"].as_str().unwrap_or_default();
+    let hash = req["proposals"][0]["hash"].as_str().unwrap_or_default();
+
+    let shown = server
+        .run(&["request", "show", req_key, "--space", space])
+        .await;
+    assert_success(&shown);
+    let shown_text = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown_text.contains("Rule change: true\n"));
+    assert!(shown_text.contains("Proposed rule: true\n"));
+    assert!(shown_text.contains("Decisions: Approve (requires step-up · step_up_page), Decline\n"));
+
+    assert_cli_waiting_approval(server, space, req_key, proposal_id, hash).await;
+
+    let declined = server
+        .run(&["request", "decline", req_key, "--space", space])
+        .await;
+    assert_success(&declined);
+    assert_eq!(
+        show_person_request(server, space, req_key).await["proposals"][0]["status"],
+        "rejected"
+    );
+}
+
+async fn assert_cli_waiting_approval(
+    server: &Server,
+    space: &str,
+    req_key: &str,
+    proposal_id: &str,
+    hash: &str,
+) {
+    let commands = [
+        vec![
+            "knowledge",
+            "approve",
+            proposal_id,
+            "--space",
+            space,
+            "--hash",
+            hash,
+        ],
+        vec!["request", "approve", req_key, "--space", space],
+    ];
+    for args in commands {
+        let human = server.run(&args).await;
+        assert_eq!(human.status.code(), Some(5));
+        let text = String::from_utf8_lossy(&human.stdout);
+        assert!(text.contains("Waiting on:"));
+        assert!(text.contains("Request ID:"));
+        assert!(text.contains("Detail:"));
+        assert!(!text.contains("Destination:"));
+
+        let mut json_args = args;
+        json_args.push("--json");
+        let json_out = server.run(&json_args).await;
+        assert_eq!(json_out.status.code(), Some(5));
+        let parsed = body(&json_out);
+        assert_eq!(parsed["outcome"], "waiting");
+        assert!(
+            parsed["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("step-up"))
+        );
+        assert!(parsed.get("destination").is_none());
+    }
+    assert_eq!(
+        show_person_request(server, space, req_key).await["proposals"][0]["status"],
+        "pending"
+    );
 }
 
 #[tokio::test]

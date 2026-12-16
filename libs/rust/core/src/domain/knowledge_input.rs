@@ -29,7 +29,7 @@ pub enum KnowledgeInputError {
         "Expected nonempty path levels without dot levels, control characters or surrounding whitespace."
     )]
     Name,
-    #[error("Provide path, name, summary or content.")]
+    #[error("Provide path, name, summary, content or rule.")]
     NoChanges,
     #[error("This field is not accepted.")]
     NotAccepted(&'static str),
@@ -165,6 +165,7 @@ pub struct KnowledgeChanges {
     pub(crate) display_name: DisplayNameChange,
     pub(crate) summary: Option<String>,
     pub(crate) content: Option<String>,
+    pub(crate) rule: Option<bool>,
 }
 
 impl KnowledgeChanges {
@@ -173,11 +174,13 @@ impl KnowledgeChanges {
         display_name: DisplayNameChange,
         summary: Option<String>,
         content: Option<String>,
+        rule: Option<bool>,
     ) -> Result<Self, KnowledgeInputError> {
         if path.is_none()
             && display_name == DisplayNameChange::Keep
             && summary.is_none()
             && content.is_none()
+            && rule.is_none()
         {
             return Err(KnowledgeInputError::NoChanges);
         }
@@ -198,6 +201,7 @@ impl KnowledgeChanges {
             display_name,
             summary,
             content,
+            rule,
         })
     }
 }

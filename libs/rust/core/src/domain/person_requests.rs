@@ -446,9 +446,32 @@ async fn submit_batches(
         result.say =
             super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
                 .await?;
+        append_rule_step_up_note(result);
         result.removed = removed;
     }
     Ok(results)
+}
+
+fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest) {
+    if !submitted
+        .person_request
+        .details
+        .proposals
+        .iter()
+        .any(|proposal| proposal.rule_change)
+    {
+        return;
+    }
+    match &mut submitted.say {
+        Some(say) => {
+            say.push(' ');
+            say.push_str(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL);
+        }
+        None => {
+            submitted.say =
+                Some(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned());
+        }
+    }
 }
 
 fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
@@ -874,6 +897,15 @@ async fn proposed_model(
 ) -> Result<proposal::Model, PersonRequestError> {
     let (version, rationale) = proposal_basis(caller, &content, entries)?;
     let (action, entry, changes) = proposal_content(transaction, parent, content, entries).await?;
+    if action == "change" {
+        super::knowledge_rules::check_proposal_rules_limit(
+            transaction,
+            &entry,
+            changes.rule,
+            changes.content.as_deref(),
+        )
+        .await?;
+    }
     let (new_display_name, clear_display_name) = match changes.display_name {
         super::DisplayNameChange::Keep => (None, false),
         super::DisplayNameChange::Clear => (None, true),
@@ -900,6 +932,7 @@ async fn proposed_model(
         new_path: changes.path,
         new_summary: changes.summary,
         new_content: changes.content,
+        new_rule: changes.rule,
         requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_id: caller.agent_id(),
         status: "pending".to_owned(),
@@ -1035,6 +1068,7 @@ async fn proposal_content(
                 ),
                 Some(input.summary),
                 Some(input.content),
+                None,
             )?;
             Ok(("create", entry, changes))
         }
@@ -1049,6 +1083,7 @@ async fn proposal_content(
                 display_name: super::DisplayNameChange::Keep,
                 summary: None,
                 content: None,
+                rule: None,
             },
         )),
     }
