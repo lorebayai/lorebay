@@ -14,7 +14,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_files::agent_file_refs;
+use super::agent_files::{agent_file_refs, link_person_names};
 use super::agent_names::{agent_name, agent_names};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
@@ -963,7 +963,7 @@ async fn task_read_pages(
     let agents = agent_names(transaction, &[require_stored_id(space)?]).await?;
     let identity = space_identity(transaction, space).await?;
     let checkpoints = first_checkpoint_pages(transaction, &ids, page_size).await?;
-    let files = task_page_files(transaction, &ids, &agents).await?;
+    let files = task_page_files(transaction, &caller.tenant_id, &ids, &agents).await?;
     records
         .into_iter()
         .map(|task| {
@@ -1395,7 +1395,7 @@ pub(super) async fn full_task(
     )
     .await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
-    let files = completed_agent_files(handle.transaction(), &task.id.to_string()).await?;
+    let files = completed_agent_files(handle.transaction(), tenant, &task.id.to_string()).await?;
     let task = named_task(task, &names, now, true, &parents)?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     read.waiting_requests = waiting_request_records(holding, &names)?;
@@ -1496,6 +1496,7 @@ pub(super) async fn task_in_space(
 
 async fn completed_agent_files(
     transaction: &DatabaseTransaction,
+    tenant: &str,
     task_id: &str,
 ) -> Result<Vec<AgentFile>, DbErr> {
     let rows = AgentFileRepository::builder()
@@ -1508,10 +1509,11 @@ async fn completed_agent_files(
         &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
     )
     .await?;
+    let people = link_person_names(transaction, tenant, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let name = agent_name(&names, row.agent_id)?;
-            AgentFile::try_from((row, name))
+            AgentFile::from_row(row, name, &people)
         })
         .collect()
 }
@@ -1937,22 +1939,24 @@ async fn settle_task_requests(
 
 async fn task_page_files(
     transaction: &DatabaseTransaction,
+    tenant: &str,
     ids: &[Uuid],
     agents: &HashMap<Uuid, String>,
 ) -> Result<HashMap<Uuid, Vec<AgentFile>>, DbErr> {
-    let mut files: HashMap<_, Vec<_>> = HashMap::new();
-    for row in AgentFileRepository::builder()
+    let rows = AgentFileRepository::builder()
         .connection(transaction)
         .build()
         .completed_for_tasks(ids)
-        .await?
-    {
+        .await?;
+    let people = link_person_names(transaction, tenant, &rows).await?;
+    let mut files: HashMap<_, Vec<_>> = HashMap::new();
+    for row in rows {
         let task = row.task_id;
         let name = agent_name(agents, row.agent_id)?;
         files
             .entry(task)
             .or_default()
-            .push(AgentFile::try_from((row, name))?);
+            .push(AgentFile::from_row(row, name, &people)?);
     }
     Ok(files)
 }

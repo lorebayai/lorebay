@@ -58,6 +58,7 @@ use crate::{files, knowledge, namespaces, person_requests, space_members, spaces
     knowledge::list_rules,
     files::list,
     files::read,
+    files::link,
     files::start,
     files::upload,
     files::content,

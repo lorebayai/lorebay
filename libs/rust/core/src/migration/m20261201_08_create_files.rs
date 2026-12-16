@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, json_binary_null, text, text_null, text_uniq,
-    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    big_integer, big_integer_null, boolean, json_binary_null, text_null, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::*;
@@ -26,27 +26,21 @@ impl MigrationTrait for Migration {
 }
 
 fn agent_file() -> TableCreateStatement {
+    let mut storage_key = text_null(SpaceAgentFile::StorageKey);
+    storage_key.unique_key();
     let mut table = Table::create()
         .table(SpaceAgentFile::Table)
         .col(uuid(SpaceAgentFile::Id).primary_key())
         .col(uuid(SpaceAgentFile::SpaceId))
         .col(uuid(SpaceAgentFile::TaskId))
         .col(uuid(SpaceAgentFile::AgentId))
+        .col(uuid_null(SpaceAgentFile::RecordedForPersonId))
         .col(big_integer(SpaceAgentFile::Number))
-        .col(text(SpaceAgentFile::FileName))
-        .check((
-            "space_agent_file_file_name_check",
-            length(SpaceAgentFile::FileName).between(1, 255),
-        ))
-        .col(text(SpaceAgentFile::Summary))
-        .check((
-            "space_agent_file_summary_check",
-            length(SpaceAgentFile::Summary).between(1, 500),
-        ))
-        .col(text(SpaceAgentFile::Role).default("requested"))
+        .col(text_null(SpaceAgentFile::FileName))
+        .col(text_null(SpaceAgentFile::Summary))
+        .col(text_null(SpaceAgentFile::Role))
         .col(text_null(SpaceAgentFile::Text))
-        .check(Expr::col(SpaceAgentFile::Role).is_in(["requested", "supporting"]))
-        .col(text_uniq(SpaceAgentFile::StorageKey))
+        .col(storage_key)
         .col(big_integer_null(SpaceAgentFile::Size))
         .col(timestamp_with_time_zone(SpaceAgentFile::CreatedAt))
         .col(timestamp_with_time_zone_null(SpaceAgentFile::CompletedAt))
@@ -58,15 +52,12 @@ fn agent_file() -> TableCreateStatement {
                 .col(SpaceAgentFile::SpaceId)
                 .col(SpaceAgentFile::Number),
         )
-        .check(
-            Expr::col(SpaceAgentFile::CompletedAt)
-                .is_null()
-                .eq(Expr::col(SpaceAgentFile::Size).is_null()),
-        )
-        .check(
-            Expr::col(SpaceAgentFile::RefusedAt)
-                .is_null()
-                .or(Expr::col(SpaceAgentFile::CompletedAt).is_null()),
+        .index(
+            Index::create()
+                .name("space_agent_file_task_id_link_address_key")
+                .unique()
+                .col(SpaceAgentFile::TaskId)
+                .col(SpaceAgentFile::LinkAddress),
         )
         .foreign_key(
             ForeignKey::create()
@@ -83,8 +74,158 @@ fn agent_file() -> TableCreateStatement {
                 .on_delete(ForeignKeyAction::Cascade),
         )
         .to_owned();
+    file_checks(&mut table);
     store_columns(&mut table);
+    link_columns(&mut table);
     table
+}
+
+fn file_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_agent_file_file_name_check",
+            Expr::col(SpaceAgentFile::FileName)
+                .is_null()
+                .or(length(SpaceAgentFile::FileName).between(1, 255)),
+        ))
+        .check((
+            "space_agent_file_summary_check",
+            Expr::col(SpaceAgentFile::Summary)
+                .is_null()
+                .or(length(SpaceAgentFile::Summary).between(1, 500)),
+        ))
+        .check((
+            "space_agent_file_role_check",
+            Expr::col(SpaceAgentFile::LinkAddress)
+                .is_null()
+                .and(Expr::col(SpaceAgentFile::Role).is_not_null())
+                .and(Expr::col(SpaceAgentFile::Role).is_in(["requested", "supporting"]))
+                .or(
+                    Expr::col(SpaceAgentFile::LinkAddress).is_not_null().and(
+                        Expr::col(SpaceAgentFile::Role)
+                            .is_null()
+                            .or(Expr::col(SpaceAgentFile::Role)
+                                .is_in(["produced", "used", "evidence"])),
+                    ),
+                ),
+        ))
+        .check((
+            "space_agent_file_completed_at_size_check",
+            Expr::col(SpaceAgentFile::LinkAddress)
+                .is_not_null()
+                .or(Expr::col(SpaceAgentFile::CompletedAt)
+                    .is_null()
+                    .eq(Expr::col(SpaceAgentFile::Size).is_null())),
+        ))
+        .check(
+            Expr::col(SpaceAgentFile::RefusedAt)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::CompletedAt).is_null()),
+        );
+}
+
+fn link_columns(table: &mut TableCreateStatement) {
+    table
+        .col(text_null(SpaceAgentFile::LinkAddress))
+        .check((
+            "space_agent_file_link_address_check",
+            Expr::col(SpaceAgentFile::LinkAddress)
+                .is_null()
+                .or(length(SpaceAgentFile::LinkAddress).between(1, 2048)),
+        ))
+        .col(text_null(SpaceAgentFile::LinkSource))
+        .check((
+            "space_agent_file_link_source_check",
+            Expr::col(SpaceAgentFile::LinkSource)
+                .is_null()
+                .or(length(SpaceAgentFile::LinkSource).between(1, 255)),
+        ))
+        .col(text_null(SpaceAgentFile::LinkSourceKind))
+        .check((
+            "space_agent_file_link_source_kind_check",
+            Expr::col(SpaceAgentFile::LinkSourceKind)
+                .is_null()
+                .or(length(SpaceAgentFile::LinkSourceKind).between(1, 255)),
+        ))
+        .col(text_null(SpaceAgentFile::LinkTitle))
+        .check((
+            "space_agent_file_link_title_check",
+            Expr::col(SpaceAgentFile::LinkTitle)
+                .is_null()
+                .or(length(SpaceAgentFile::LinkTitle).between(1, 255)),
+        ))
+        .col(text_null(SpaceAgentFile::LinkVersion))
+        .check((
+            "space_agent_file_link_version_check",
+            Expr::col(SpaceAgentFile::LinkVersion)
+                .is_null()
+                .or(length(SpaceAgentFile::LinkVersion).between(1, 255)),
+        ))
+        .col(text_null(SpaceAgentFile::LinkStatus))
+        .check((
+            "space_agent_file_link_status_check",
+            Expr::col(SpaceAgentFile::LinkStatus)
+                .is_null()
+                .or(length(SpaceAgentFile::LinkStatus).between(1, 255)),
+        ))
+        .col(timestamp_with_time_zone_null(SpaceAgentFile::LinkStatusAt))
+        .col(text_null(SpaceAgentFile::LinkAudience))
+        .col(json_binary_null(SpaceAgentFile::LinkAudiencePeople));
+    link_checks(table);
+}
+
+fn link_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_agent_file_link_audience_check",
+            Expr::col(SpaceAgentFile::LinkAudience)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::LinkAudience).is_in([
+                    "space",
+                    "org",
+                    "people",
+                    "restricted",
+                    "unknown",
+                ])),
+        ))
+        .check((
+            "space_agent_file_link_audience_people_check",
+            Expr::col(SpaceAgentFile::LinkAudience)
+                .is_not_null()
+                .and(Expr::col(SpaceAgentFile::LinkAudience).eq("people"))
+                .eq(Expr::col(SpaceAgentFile::LinkAudiencePeople).is_not_null()),
+        ))
+        .check((
+            "space_agent_file_kind_check",
+            Expr::col(SpaceAgentFile::LinkAddress)
+                .is_null()
+                .and(Expr::col(SpaceAgentFile::FileName).is_not_null())
+                .and(Expr::col(SpaceAgentFile::Summary).is_not_null())
+                .and(Expr::col(SpaceAgentFile::StorageKey).is_not_null())
+                .and(Expr::col(SpaceAgentFile::DeclaredSize).is_not_null())
+                .and(Expr::col(SpaceAgentFile::ExpiresAt).is_not_null())
+                .and(Expr::col(SpaceAgentFile::RecordedForPersonId).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkSource).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkSourceKind).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkTitle).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkVersion).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkStatus).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkStatusAt).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkAudience).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkAudiencePeople).is_null())
+                .or(Expr::col(SpaceAgentFile::LinkAddress)
+                    .is_not_null()
+                    .and(Expr::col(SpaceAgentFile::FileName).is_null())
+                    .and(Expr::col(SpaceAgentFile::StorageKey).is_null())
+                    .and(Expr::col(SpaceAgentFile::DeclaredSize).is_null())
+                    .and(Expr::col(SpaceAgentFile::ExpiresAt).is_null())
+                    .and(Expr::col(SpaceAgentFile::Size).is_null())
+                    .and(Expr::col(SpaceAgentFile::Text).is_null())
+                    .and(Expr::col(SpaceAgentFile::CompletedAt).is_not_null())
+                    .and(Expr::col(SpaceAgentFile::RefusedAt).is_null())
+                    .and(Expr::col(SpaceAgentFile::Scanned).eq(false))
+                    .and(Expr::col(SpaceAgentFile::RecordedForPersonId).is_not_null())),
+        ));
 }
 
 fn store_columns(table: &mut TableCreateStatement) {
@@ -95,10 +236,10 @@ fn store_columns(table: &mut TableCreateStatement) {
         .col(text_storage_key)
         .col(big_integer_null(SpaceAgentFile::TextSize))
         .col(big_integer_null(SpaceAgentFile::HiddenRuns))
-        .col(big_integer(SpaceAgentFile::DeclaredSize))
+        .col(big_integer_null(SpaceAgentFile::DeclaredSize))
         .col(big_integer(SpaceAgentFile::Received).default(0))
         .col(json_binary_null(SpaceAgentFile::Multipart))
-        .col(timestamp_with_time_zone(SpaceAgentFile::ExpiresAt))
+        .col(timestamp_with_time_zone_null(SpaceAgentFile::ExpiresAt))
         .col(text_null(SpaceAgentFile::EndCode))
         .col(text_null(SpaceAgentFile::EndDetail))
         .check((
@@ -132,7 +273,9 @@ fn store_columns(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_agent_file_declared_size_check",
-            Expr::col(SpaceAgentFile::DeclaredSize).gte(0),
+            Expr::col(SpaceAgentFile::DeclaredSize)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::DeclaredSize).gte(0)),
         ));
     text_checks(table);
 }

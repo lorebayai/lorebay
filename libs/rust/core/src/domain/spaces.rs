@@ -1053,8 +1053,9 @@ fn repeat_roles(
     use WriteOperation::{
         AddCheckpoint, AddMember, ApprovePersonRequest, ChangeKnowledgeEntry, ChangeMember,
         ChangeSpace, ClaimTask, CompleteAgentFile, CreateKnowledgeEntry, CreateSpace, CreateTask,
-        DeclineAgent, DeleteKnowledgeEntry, OkAgent, RegisterAgentFile, RejectPersonRequest,
-        RemoveMember, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, StartTask,
+        DeclineAgent, DeleteKnowledgeEntry, LinkFile, OkAgent, RegisterAgentFile,
+        RejectPersonRequest, RemoveMember, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        StartTask,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode | RuleKnowledge => {
@@ -1081,6 +1082,7 @@ fn repeat_roles(
         | ClaimTask
         | CompleteAgentFile
         | CreateTask
+        | LinkFile
         | RegisterAgentFile
         | StartTask => {
             caller.agent()?;

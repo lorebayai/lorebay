@@ -58,10 +58,12 @@ introduces Lorebay and its rules on requests, decisions and writes. On
 2026-07-28, each successful `get_session_start` result opens with the same
 introduction as its first text content block.
 
-`list_files` pages a space's library (grouped by task) or one task's files
-(`requested` first). `get_file` returns a completed version's extracted text
-(hidden runs omitted and counted, cut past 1 MB) for scanned text and PDF files,
-or metadata and `download` otherwise.
+`link_file` records or updates an external `http`/`https` link on a held
+working or waiting task. `list_files` pages a space's library (grouped by
+task) or one task's files (`requested` first, then `supporting`, then links).
+`get_file` returns a completed version's extracted text (hidden runs omitted
+and counted, cut past 1 MB) for scanned text and PDF files, metadata and
+`download` for other stored files, or metadata for link records.
 
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`
 from the workspace root. `moon run root:request-card` checks the request

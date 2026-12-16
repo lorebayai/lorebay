@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType};
+use sea_orm::sea_query::{
+    CaseStatement, Expr, ExprTrait, JoinType, LockBehavior, LockType, Order, SimpleExpr,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityName,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
@@ -57,9 +59,17 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
                 ItemRef::Key(number) => Some(number),
                 _ => None,
             };
-            query = query
-                .filter(space_task::Column::Number.eq(number))
-                .filter(Column::FileName.eq(name));
+            query = query.filter(space_task::Column::Number.eq(number)).filter(
+                Condition::any().add(Column::FileName.eq(name)).add(
+                    Condition::all().add(Column::LinkAddress.is_not_null()).add(
+                        Condition::any().add(Column::LinkTitle.eq(name)).add(
+                            Condition::all()
+                                .add(Column::LinkTitle.is_null())
+                                .add(Column::LinkAddress.eq(name)),
+                        ),
+                    ),
+                ),
+            );
         }
         query
     }
@@ -159,7 +169,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         if locations.is_empty() {
             return Ok(Vec::new());
         }
-        let rows: Vec<(String, Option<String>)> = Entity::find()
+        let rows: Vec<(Option<String>, Option<String>)> = Entity::find()
             .select_only()
             .column(Column::StorageKey)
             .column(Column::TextStorageKey)
@@ -175,7 +185,9 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         let wanted: HashSet<&str> = locations.iter().map(String::as_str).collect();
         let mut matched = Vec::with_capacity(rows.len());
         for (storage_key, text_storage_key) in rows {
-            if wanted.contains(storage_key.as_str()) {
+            if let Some(storage_key) = storage_key
+                && wanted.contains(storage_key.as_str())
+            {
                 matched.push(storage_key);
             }
             if let Some(text_key) = text_storage_key
@@ -194,6 +206,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         after: Option<TaskFileAfter>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
+        let rank_expr = task_file_rank_expr();
         let mut query = Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(Column::TaskId.eq(task_id))
@@ -201,20 +214,29 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .filter(Column::RefusedAt.is_null());
         if let Some(after) = after {
             query = query.filter(
-                Condition::any()
-                    .add(Column::Role.gt(after.role.as_str()))
-                    .add(
-                        Condition::all()
-                            .add(Column::Role.eq(after.role.as_str()))
-                            .add(Column::Number.gt(after.number)),
-                    ),
+                Condition::any().add(rank_expr.clone().gt(after.rank)).add(
+                    Condition::all()
+                        .add(rank_expr.clone().eq(after.rank))
+                        .add(Column::Number.gt(after.number)),
+                ),
             );
         }
-        query
-            .order_by_asc(Column::Role)
+        QueryOrder::order_by(query, rank_expr, Order::Asc)
             .order_by_asc(Column::Number)
             .limit(limit)
             .all(self.connection)
+            .await
+    }
+
+    pub async fn by_task_and_link_address(
+        &self,
+        task_id: Uuid,
+        address: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TaskId.eq(task_id))
+            .filter(Column::LinkAddress.eq(address))
+            .one(self.connection)
             .await
     }
 
@@ -348,6 +370,19 @@ pub(crate) struct SpaceFileListRequest<'a> {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskFileAfter {
-    pub role: String,
+    pub rank: i32,
     pub number: i64,
+}
+
+fn task_file_rank_expr() -> SimpleExpr {
+    CaseStatement::new()
+        .case(
+            Expr::col(Column::LinkAddress)
+                .is_null()
+                .and(Expr::col(Column::Role).eq("requested")),
+            0,
+        )
+        .case(Expr::col(Column::LinkAddress).is_null(), 1)
+        .finally(2)
+        .into()
 }

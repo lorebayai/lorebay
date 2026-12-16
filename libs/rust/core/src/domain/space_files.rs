@@ -1,11 +1,13 @@
 use std::collections::HashMap;
+use std::slice::from_ref;
 
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_files::link_person_names;
 use super::agent_names::{agent_name, agent_names};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
@@ -57,7 +59,8 @@ pub struct SpaceFileSummary {
     pub name: String,
     pub title: String,
     pub kind: String,
-    pub version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -186,7 +189,7 @@ pub async fn read_space_file(
                     ItemRef::parse(KeyKind::File, file),
                 )
                 .await?;
-                file_detail(handle.transaction(), file).await
+                file_detail(handle.transaction(), &caller.tenant_id, file).await
             },
         )
         .await
@@ -194,6 +197,7 @@ pub async fn read_space_file(
 
 pub(super) async fn file_detail(
     tx: &DatabaseTransaction,
+    tenant_id: &str,
     file: space_agent_file::Model,
 ) -> Result<AgentFileDetail, AgentFileError> {
     let identity = space_identity(tx, &file.space_id.to_string()).await?;
@@ -203,8 +207,14 @@ pub(super) async fn file_detail(
         .by_id(&file.task_id.to_string())
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    let people = link_person_names(tx, tenant_id, from_ref(&file)).await?;
     Ok(AgentFileDetail {
-        file: file_summary(file, &task, &agent_names(tx, &[task.space_id]).await?)?,
+        file: file_summary(
+            file,
+            &task,
+            &agent_names(tx, &[task.space_id]).await?,
+            &people,
+        )?,
         space: identity,
         task: Some(task.into()),
         attached_to: None,
@@ -217,17 +227,31 @@ fn file_summary(
     file: space_agent_file::Model,
     task: &space_task::Model,
     names: &HashMap<Uuid, String>,
+    people: &HashMap<String, String>,
 ) -> Result<SpaceFileSummary, AgentFileError> {
+    let task_key = format_key(KeyKind::Task, task.number);
+    let (title, kind, version) = if let Some(address) = file.link_address.as_deref() {
+        let title = file.link_title.as_deref().unwrap_or(address).to_owned();
+        (title, "link".to_owned(), None)
+    } else {
+        let file_name = file
+            .file_name
+            .as_deref()
+            .ok_or_else(|| DbErr::Type("Missing file name".into()))?;
+        (
+            file_name.to_owned(),
+            classify_file_kind(file_name).to_owned(),
+            Some(CURRENT_FILE_VERSION),
+        )
+    };
+    let name = format!("{task_key}/{title}");
+    let agent = agent_name(names, file.agent_id)?;
     Ok(SpaceFileSummary {
-        name: format!(
-            "{}/{}",
-            format_key(KeyKind::Task, task.number),
-            file.file_name
-        ),
-        title: file.file_name.clone(),
-        kind: classify_file_kind(&file.file_name).to_owned(),
-        version: CURRENT_FILE_VERSION,
-        file: (file.clone(), agent_name(names, file.agent_id)?).try_into()?,
+        name,
+        title,
+        kind,
+        version,
+        file: AgentFile::from_row(file, agent, people)?,
     })
 }
 
@@ -249,17 +273,27 @@ fn task_file_after(
     let SortKey::Text(key) = position.sort_key else {
         return Err(AgentFileError::InvalidCursor);
     };
-    let (role, number) = key.split_once(':').ok_or(AgentFileError::InvalidCursor)?;
+    let (rank, number) = key.split_once(':').ok_or(AgentFileError::InvalidCursor)?;
+    let Ok(rank) = rank.parse::<i32>() else {
+        return Err(AgentFileError::InvalidCursor);
+    };
     let Ok(number) = number.parse::<i64>() else {
         return Err(AgentFileError::InvalidCursor);
     };
-    if !matches!(role, "requested" | "supporting") || number < 1 {
+    if !(0..=2).contains(&rank) || number < 1 {
         return Err(AgentFileError::InvalidCursor);
     }
-    Ok(Some(TaskFileAfter {
-        role: role.to_owned(),
-        number,
-    }))
+    Ok(Some(TaskFileAfter { rank, number }))
+}
+
+fn task_file_rank(file: &space_agent_file::Model) -> i32 {
+    if file.link_address.is_some() {
+        2
+    } else if file.role.as_deref() == Some("requested") {
+        0
+    } else {
+        1
+    }
 }
 
 async fn list_task_file_page(
@@ -291,14 +325,15 @@ async fn list_task_file_page(
     let next_cursor = files.last().filter(|_| more).map(|file| {
         encode_keyset(
             read.binding,
-            SortKey::Text(format!("{}:{}", file.role, file.number)),
+            SortKey::Text(format!("{}:{}", task_file_rank(file), file.number)),
             file.id,
         )
     });
     let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
+    let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let items = files
         .into_iter()
-        .map(|file| file_summary(file, &task, &names))
+        .map(|file| file_summary(file, &task, &names, &people))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Page { items, next_cursor })
 }
@@ -368,6 +403,7 @@ async fn list_file_page(
         .map(|task| (task.id, task))
         .collect();
     let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
+    let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let mut items = Vec::with_capacity(tasks.len());
     for (id, _) in tasks {
         let task = task_rows.get(&id).ok_or(AgentFileError::NotFound)?;
@@ -376,7 +412,7 @@ async fn list_file_page(
             files: files
                 .iter()
                 .filter(|file| file.task_id == id)
-                .map(|file| file_summary(file.clone(), task, &names))
+                .map(|file| file_summary(file.clone(), task, &names, &people))
                 .collect::<Result<_, _>>()?,
         });
     }

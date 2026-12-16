@@ -125,16 +125,17 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
 
     fn try_from(completed: AgentFileCompleted) -> Result<Self, Self::Error> {
         let file = completed.agent_file;
+        let missing = || anyhow::anyhow!("Missing completed file field");
         Ok(Self {
             outcome: WriteOutcome::Done,
             id: file.id,
             key: file.key,
-            name: file.file_name,
-            description: file.summary,
-            role: file.role.into(),
+            name: file.file_name.ok_or_else(missing)?,
+            description: file.summary.ok_or_else(missing)?,
+            role: file.role.ok_or_else(missing)?.into(),
             text: file.text,
-            size: file.size,
-            scanned: file.scanned,
+            size: file.size.ok_or_else(missing)?,
+            scanned: file.scanned.ok_or_else(missing)?,
             created_at: api_time(file.created_at)?,
             completed_at: api_time(file.completed_at)?,
             task_title: completed.task_title,

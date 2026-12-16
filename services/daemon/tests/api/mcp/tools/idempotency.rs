@@ -49,6 +49,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     )
     .await;
     assert_eq!(updated["result_version"], 1);
+    assert_link_file_replay(&server, &agent, &task).await;
     let mut request = person_requests::creation("Guide");
     request["task_id"] = task["task_id"].clone();
     request["rationale"] = json!("Improve the guide");
@@ -83,6 +84,26 @@ async fn assert_withdraw_replay(server: &Server, agent: &Value, request: &Value)
     assert_eq!(withdrawn["status"], "withdrawn");
 }
 
+async fn assert_link_file_replay(server: &Server, agent: &Value, task: &Value) {
+    let linked = resend(
+        server,
+        agent,
+        "link_file",
+        json!({"task_id":task["task_id"], "address":"https://example.com/idempotent"}),
+    )
+    .await;
+    assert_eq!(linked["outcome"], "done");
+    let task_with_link = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    assert_eq!(task_with_link["files"].as_array().unwrap().len(), 1);
+    assert_eq!(task_with_link["files"][0]["id"], linked["id"]);
+}
+
 #[tokio::test]
 async fn write_tools_write_nothing_when_key_is_refused() {
     let (server, _, agent) = tasks::setup().await;
@@ -102,6 +123,10 @@ async fn write_tools_write_nothing_when_key_is_refused() {
         (
             "claim_task",
             json!({"task_id":task["task_id"], "idempotency_key":KEY}),
+        ),
+        (
+            "link_file",
+            json!({"task_id":task["task_id"], "address":"https://example.com/reused", "idempotency_key":KEY}),
         ),
     ] {
         assert_eq!(

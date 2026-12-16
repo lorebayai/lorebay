@@ -1,21 +1,26 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, SystemTime};
 
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_file_links::parse_link_audience;
 use super::agent_file_stores::schedule_deleted_file_purge;
 use super::agent_names::{agent_name, agent_names};
 use super::key::{ItemRef, KeyKind, format_key};
+use super::people::people_names;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::require_stored_id;
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
-use super::{AgentFileSummary, AgentFileTextError, CallerError, NewAgentFile, TaskTarget};
+use super::{
+    AgentFileLink, AgentFileSummary, AgentFileTextError, CallerError, LinkRole, NewAgentFile,
+    TaskTarget,
+};
 use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
 use crate::operation::OperationAccess;
@@ -93,12 +98,20 @@ pub struct AgentFile {
     pub key: String,
     pub agent_id: String,
     pub agent_name: String,
-    pub file_name: String,
-    pub summary: String,
-    pub role: AgentFileRole,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<AgentFileRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    pub size: i64,
-    pub scanned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scanned: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<AgentFileLink>,
     pub created_at: i64,
     pub completed_at: i64,
 }
@@ -111,31 +124,104 @@ pub struct AgentFileCompleted {
     pub task_title: String,
 }
 
-impl TryFrom<(agent_file::Model, String)> for AgentFile {
-    type Error = DbErr;
+impl AgentFile {
+    pub(super) fn from_row(
+        model: agent_file::Model,
+        agent_name: String,
+        people: &HashMap<String, String>,
+    ) -> Result<Self, DbErr> {
+        if model.link_address.is_some() {
+            Self::link_from_row(model, agent_name, people)
+        } else {
+            Self::stored_from_row(model, agent_name)
+        }
+    }
 
-    fn try_from((model, name): (agent_file::Model, String)) -> Result<Self, Self::Error> {
+    fn link_from_row(
+        model: agent_file::Model,
+        agent_name: String,
+        people: &HashMap<String, String>,
+    ) -> Result<Self, DbErr> {
+        let address = model
+            .link_address
+            .ok_or_else(|| DbErr::Type("Missing link address".into()))?;
+        let sponsor_id = model
+            .recorded_for_person_id
+            .ok_or_else(|| DbErr::Type("Missing link sponsor".into()))?
+            .to_string();
+        let sponsor_name = people
+            .get(&sponsor_id)
+            .cloned()
+            .ok_or_else(|| DbErr::Type("Missing link sponsor name".into()))?;
+        let role = model.role.as_deref().map(LinkRole::try_from).transpose()?;
+        let audience =
+            parse_link_audience(model.link_audience.as_deref(), model.link_audience_people)?;
+        let link = AgentFileLink::builder()
+            .address(address)
+            .source(model.link_source)
+            .source_kind(model.link_source_kind)
+            .title(model.link_title)
+            .role(role)
+            .version(model.link_version)
+            .status(model.link_status)
+            .status_at(model.link_status_at.map(wire_time))
+            .audience(audience)
+            .recorded_for_person_id(sponsor_id)
+            .recorded_for_name(sponsor_name)
+            .build();
         Ok(Self::builder()
             .id(model.id.to_string())
             .key(format_key(KeyKind::File, model.number))
             .agent_id(model.agent_id.to_string())
-            .agent_name(name)
-            .file_name(model.file_name)
+            .agent_name(agent_name)
+            .file_name(None)
             .summary(model.summary)
-            .role(AgentFileRole::try_from(model.role.as_str())?)
-            .text(model.text)
-            .scanned(model.scanned)
-            .size(
-                model
-                    .size
-                    .ok_or_else(|| DbErr::Type("Incomplete file size".into()))?,
-            )
+            .role(None)
+            .text(None)
+            .size(None)
+            .scanned(None)
+            .link(Some(link))
             .created_at(wire_time(model.created_at))
             .completed_at(wire_time(
                 model
                     .completed_at
                     .ok_or_else(|| DbErr::Type("Incomplete file time".into()))?,
             ))
+            .build())
+    }
+
+    fn stored_from_row(model: agent_file::Model, agent_name: String) -> Result<Self, DbErr> {
+        let file_name = model
+            .file_name
+            .ok_or_else(|| DbErr::Type("Missing file name".into()))?;
+        let role = AgentFileRole::try_from(
+            model
+                .role
+                .as_deref()
+                .ok_or_else(|| DbErr::Type("Missing file role".into()))?,
+        )?;
+        let size = model
+            .size
+            .ok_or_else(|| DbErr::Type("Incomplete file size".into()))?;
+        let completed_at = wire_time(
+            model
+                .completed_at
+                .ok_or_else(|| DbErr::Type("Incomplete file time".into()))?,
+        );
+        Ok(Self::builder()
+            .id(model.id.to_string())
+            .key(format_key(KeyKind::File, model.number))
+            .agent_id(model.agent_id.to_string())
+            .agent_name(agent_name)
+            .file_name(Some(file_name))
+            .summary(model.summary)
+            .role(Some(role))
+            .text(model.text)
+            .size(Some(size))
+            .scanned(Some(model.scanned))
+            .link(None)
+            .created_at(wire_time(model.created_at))
+            .completed_at(completed_at)
             .build())
     }
 }
@@ -286,9 +372,9 @@ pub(super) async fn insert_registration(
             task_id: Set(task_id),
             agent_id: Set(require_stored_id(caller.agent()?)?),
             number: Set(number),
-            file_name: Set(input.file_name.into()),
-            summary: Set(summary),
-            role: Set(input.role.as_str().to_owned()),
+            file_name: Set(Some(input.file_name.into())),
+            summary: Set(Some(summary)),
+            role: Set(Some(input.role.as_str().to_owned())),
             text: Set(text),
             storage_key: store.storage_key,
             size: Set(None),
@@ -315,9 +401,33 @@ pub(super) async fn completed(
     let names = agent_names(transaction, &[agent_file.space_id]).await?;
     let name = agent_name(&names, agent_file.agent_id)?;
     Ok(AgentFileCompleted {
-        agent_file: AgentFile::try_from((agent_file, name))?,
+        agent_file: AgentFile::from_row(agent_file, name, &HashMap::new())?,
         task_title,
     })
+}
+
+pub(super) async fn link_person_names(
+    connection: &impl ConnectionTrait,
+    tenant: &str,
+    rows: &[agent_file::Model],
+) -> Result<HashMap<String, String>, DbErr> {
+    let ids: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.recorded_for_person_id.map(|id| id.to_string()))
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    people_names(connection, tenant, &ids).await
+}
+
+pub(super) fn file_display_name(model: &agent_file::Model) -> String {
+    model
+        .file_name
+        .clone()
+        .or_else(|| model.link_title.clone())
+        .or_else(|| model.link_address.clone())
+        .unwrap_or_default()
 }
 
 pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
@@ -377,7 +487,7 @@ fn deleted_file_names(file: &agent_file::Model, task: &task::Model) -> BTreeMap<
         (
             file.id,
             FactName {
-                name: file.file_name.clone(),
+                name: file_display_name(file),
                 scopes: file_scopes,
             },
         ),

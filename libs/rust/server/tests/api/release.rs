@@ -1599,6 +1599,7 @@ post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel web_api publi
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload web_api public
 get /v1/namespaces/{namespace}/tasks web_api public

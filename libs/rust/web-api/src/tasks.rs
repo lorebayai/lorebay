@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::files::LinkRecordResponse;
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
@@ -384,13 +385,20 @@ pub(crate) struct AgentFileResponse {
     key: String,
     agent_id: String,
     agent_name: String,
-    file_name: String,
-    summary: String,
-    role: ApiAgentFileRole,
-    #[schema(required = true)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<ApiAgentFileRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
-    size: i64,
-    scanned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scanned: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<LinkRecordResponse>,
     created_at: ApiTime,
     completed_at: ApiTime,
 }
@@ -855,10 +863,11 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .agent_name(file.agent_name)
             .file_name(file.file_name)
             .summary(file.summary)
-            .role(file.role)
+            .role(file.role.map(Into::into))
             .text(file.text)
             .size(file.size)
             .scanned(file.scanned)
+            .link(file.link.map(TryInto::try_into).transpose()?)
             .created_at(api_time(file.created_at)?)
             .completed_at(api_time(file.completed_at)?)
             .build())

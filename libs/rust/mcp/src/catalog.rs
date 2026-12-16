@@ -4,8 +4,9 @@ use serde_json::{Value, json};
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, DEFAULT_PAGE_SIZE,
-    KEYWORD_MAX_CHARACTERS, MAX_PEOPLE_FILTER_IDS, RESULT_MAX_CHARACTERS,
-    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TaskGroup,
+    KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE,
+    MAX_PEOPLE_FILTER_IDS, RESULT_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS,
+    TaskGroup,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
@@ -26,6 +27,7 @@ pub(crate) enum ToolName {
     GetPersonRequest,
     GetSpace,
     GetTask,
+    LinkFile,
     ListFiles,
     ListKnowledge,
     ListMembers,
@@ -54,6 +56,7 @@ impl ToolName {
             Self::GetPersonRequest => "get_request",
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
+            Self::LinkFile => "link_file",
             Self::ListFiles => "list_files",
             Self::ListKnowledge => "list_knowledge",
             Self::ListMembers => "list_members",
@@ -115,6 +118,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
             false,
         ),
         upload_agent_file(),
+        link_file(),
         list_files(),
         get_file(),
         get_agent_file_url(),
@@ -254,6 +258,36 @@ fn upload_agent_file() -> (ToolName, Tool) {
     )
 }
 
+fn link_file() -> (ToolName, Tool) {
+    tool(
+        ToolName::LinkFile,
+        "Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent.",
+        json!({
+            "task_id":{"type":"string"},
+            "address":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"External http or https URL (never fetched or unfurled; must not contain a secret or surrounding whitespace)."},
+            "source":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
+            "source_kind":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
+            "title":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
+            "summary":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS},
+            "role":{"type":"string", "enum":["produced", "used", "evidence"]},
+            "version":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Version identifier (such as a commit or revision), or \"live\" if this link follows the latest."},
+            "status":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
+            "status_at":{"type":"string", "format":"date-time", "description":"RFC 3339 timestamp for the external status."},
+            "audience":{
+                "type":"object",
+                "properties":{
+                    "kind":{"type":"string", "enum":["space", "org", "people", "restricted", "unknown"]},
+                    "people":{"type":"array", "items":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES}, "minItems":1, "maxItems":LINK_AUDIENCE_MAX_PEOPLE}
+                },
+                "required":["kind"],
+                "additionalProperties":false
+            }
+        }),
+        &["task_id", "address"],
+        false,
+    )
+}
+
 fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
@@ -267,7 +301,7 @@ fn get_agent_file_url() -> (ToolName, Tool) {
 fn list_files() -> (ToolName, Tool) {
     tool(
         ToolName::ListFiles,
-        "List completed files in a space's library, grouped by task, or pass task_id to list one task's files (requested first) with role, version, size and scanned. Pass space_id from list_spaces, and follow next_cursor with cursor and the same arguments.",
+        "List completed files and link records in a space's library, grouped by task, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Pass space_id from list_spaces, and follow next_cursor with cursor and the same arguments.",
         paged(json!({
             "space_id": space_id(),
             "task_id": {"type":"string", "description":"Optional task ID from list_tasks or get_task to list one task's files."}
@@ -280,9 +314,9 @@ fn list_files() -> (ToolName, Tool) {
 fn get_file() -> (ToolName, Tool) {
     tool(
         ToolName::GetFile,
-        "Read a completed file by file_id and optional version v (defaults to the latest version). For text and PDF files, returns extracted text with hidden runs omitted, hidden_runs count and text_cut past 1 MB. For other kinds, returns description, kind, size and any image text rendition. Also returns download, the authenticated content address.",
+        "Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). For text and PDF files, returns extracted text with hidden runs omitted, hidden_runs count and text_cut past 1 MB. For other stored kinds, returns description, kind, size, any image text rendition and download, the authenticated content address. For links, returns kind link, summary and link metadata.",
         json!({
-            "file_id": {"type":"string", "description":"File ID from list_files, get_task or upload_file."},
+            "file_id": {"type":"string", "description":"File ID from list_files, get_task, upload_file or link_file."},
             "v": {"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Version number to read; defaults to the latest version."}
         }),
         &["file_id"],

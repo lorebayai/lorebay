@@ -21,6 +21,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateSpace
         | WriteOperation::CreateTask
         | WriteOperation::JoinSpace
+        | WriteOperation::LinkFile
         | WriteOperation::RegisterAgentFile
         | WriteOperation::WithdrawRequest
         | WriteOperation::RevisePersonRequest

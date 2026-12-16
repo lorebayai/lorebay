@@ -6,12 +6,14 @@ use std::time::{Duration, SystemTime};
 use futures_util::TryStreamExt;
 use lorebay_core::{
     AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AgentFileText,
-    AgentFileTextError, ByteRange, CallTarget, Caller, CreatedTask, FileAt, FileStreams,
-    LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT, Space,
+    AgentFileTextError, ByteRange, CallTarget, Caller, CreatedTask, FILE_LINKED, FileAt,
+    FileStreams, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFileLink,
+    NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT, Space,
     SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TenantDetails,
     TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space,
     create_space_as_owner, create_task, delete_agent_file, delete_task, delete_tenant,
-    list_space_files, put_agent_file_part, read_agent_file, read_space_file,
+    link_agent_file, list_space_files, list_task_files, parse_link_status_at, put_agent_file_part,
+    read_agent_file, read_agent_file_content, read_linked_agent_file, read_space_file,
     read_started_agent_file, read_task, report_agent_file, tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
@@ -110,7 +112,7 @@ async fn upload_streams_sealed_parts_and_commits() {
                 .any(|record| record.operation == WriteOperation::CompleteAgentFile)
         );
         assert_eq!(fixture.read(&task).await.files[0].id, file.id);
-        assert!(!fixture.read(&task).await.files[0].scanned);
+        assert_eq!(fixture.read(&task).await.files[0].scanned, Some(false));
         assert_repeat_read(store, &task, &file).await;
         assert_space_file_record(fixture, &task, &file)
             .await
@@ -709,8 +711,8 @@ async fn assert_report(
     let result = report(store, state, task, file, input.len() as u64)
         .await
         .unwrap();
-    assert!(!result.agent_file.scanned);
-    assert_eq!(result.agent_file.size, input.len() as i64);
+    assert_eq!(result.agent_file.scanned, Some(false));
+    assert_eq!(result.agent_file.size, Some(input.len() as i64));
     assert_eq!(
         report(store, state, task, file, input.len() as u64)
             .await
@@ -1219,7 +1221,7 @@ async fn put_agent_file_part_refuses_other_store() {
                 .unwrap()
                 .agent_file
                 .size,
-            4
+            Some(4)
         );
     })
     .await;
@@ -1492,14 +1494,15 @@ async fn upload_and_assert_scanned(
     let saved = report(store, &fixture.state, task, &file, bytes.len() as u64)
         .await
         .unwrap();
-    assert!(saved.agent_file.scanned);
-    assert!(
+    assert_eq!(saved.agent_file.scanned, Some(true));
+    assert_eq!(
         read_space_file(&fixture.state, &fixture.person, SPACE, &file.id)
             .await
             .unwrap()
             .file
             .file
-            .scanned
+            .scanned,
+        Some(true)
     );
     let read = read_agent_file(
         &fixture.state,
@@ -1539,13 +1542,14 @@ async fn assert_historical_unscanned(store: &StoreFixture, task: &CreatedTask, f
         )
         .await
         .unwrap();
-    assert!(
-        !read_space_file(&fixture.state, &fixture.person, SPACE, file_id)
+    assert_eq!(
+        read_space_file(&fixture.state, &fixture.person, SPACE, file_id)
             .await
             .unwrap()
             .file
             .file
-            .scanned
+            .scanned,
+        Some(false)
     );
     let unscanned = read_agent_file(
         &fixture.state,
@@ -1556,19 +1560,20 @@ async fn assert_historical_unscanned(store: &StoreFixture, task: &CreatedTask, f
     )
     .await
     .unwrap();
-    assert!(!unscanned.detail.file.file.scanned);
+    assert_eq!(unscanned.detail.file.file.scanned, Some(false));
     assert_eq!(unscanned.detail.file.file.text, None);
     assert_eq!(unscanned.hidden_runs, None);
     assert_eq!(unscanned.text_cut, None);
-    assert!(
-        !fixture
+    assert_eq!(
+        fixture
             .read(task)
             .await
             .files
             .iter()
             .find(|f| f.id == file_id)
             .unwrap()
-            .scanned
+            .scanned,
+        Some(false)
     );
 }
 
@@ -1595,4 +1600,286 @@ fn assert_scan_settlements(records: &Records, entitlements: &StoresRecorded) {
     entitlements.settled.lock().unwrap().clear();
     records.lock().unwrap().clear();
     entitlements.checked.lock().unwrap().clear();
+}
+
+#[tokio::test]
+async fn link_agent_file_records_updates_reads_and_purges() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("External links").await;
+        let entitlements = Arc::new(StoresRecorded {
+            refuse_stores: true,
+            ..Default::default()
+        });
+        let records = Records::default();
+        let state = fixture.state_on(
+            &fixture.database,
+            Gates {
+                records: Some(records.clone()),
+                entitlements: Some(entitlements.clone()),
+                ..Default::default()
+            },
+        );
+        let stored_err = start(store, &state, &task, 4).await.unwrap_err();
+        assert_eq!(stored_err.code(), "store.limit_reached");
+        assert_eq!(FILE_LINKED.name, "file.linked");
+        assert_eq!(
+            authorize_repeat(
+                &state,
+                &fixture.person,
+                WriteOperation::LinkFile,
+                CallTarget::Object(TargetKind::Task, task.task_id.expose()),
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            "task.agent_only"
+        );
+        assert_link_address_refusals();
+        let replaced = assert_link_record_and_replace(&state, fixture, &task).await;
+        assert_link_core_reads(store, &state, fixture, &task, &replaced.file).await;
+        assert_eq!(
+            records
+                .lock()
+                .unwrap()
+                .iter()
+                .flatten()
+                .filter(|r| r.operation == WriteOperation::LinkFile)
+                .count(),
+            2
+        );
+        assert_link_deletes_and_purge(store, &state, fixture, &task, &replaced.file).await;
+    })
+    .await;
+}
+
+fn assert_link_address_refusals() {
+    for bad in [
+        "javascript:alert(1)",
+        " https://example.com/trimmed",
+        "https://user:secret12@example.com/p",
+    ] {
+        assert!(matches!(
+            LinkAddress::try_from(bad.to_owned()),
+            Err(AgentFileTextError::NotHttpAddress | AgentFileTextError::AddressContainsSecret)
+        ));
+    }
+}
+
+async fn assert_link_record_and_replace(
+    state: &LibraryState,
+    fixture: &Fixture,
+    task: &CreatedTask,
+) -> lorebay_core::AgentFileLinkOutcome {
+    let first = record_initial_link(state, fixture, task).await;
+    let replace_input = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from("https://example.com/pr/42".to_owned()).unwrap())
+        .build();
+    let replaced = state
+        .run_write(async |write| {
+            link_agent_file(write, &fixture.agent, target(task), replace_input).await
+        })
+        .await
+        .unwrap();
+    assert!(!replaced.created);
+    assert_eq!(replaced.file.id, first.file.id);
+    assert_eq!(replaced.file.key, first.file.key);
+    assert_eq!(replaced.file.created_at, first.file.created_at);
+    assert_eq!(
+        replaced.omitted,
+        vec![
+            "source",
+            "source_kind",
+            "title",
+            "summary",
+            "role",
+            "version",
+            "status",
+            "status_at",
+            "audience",
+        ]
+    );
+    assert!(replaced.version_prompt.is_some());
+    assert_eq!(replaced.file.link.as_ref().unwrap().title, None);
+    assert_eq!(replaced.file.link.as_ref().unwrap().audience, None);
+    replaced
+}
+
+async fn record_initial_link(
+    state: &LibraryState,
+    fixture: &Fixture,
+    task: &CreatedTask,
+) -> lorebay_core::AgentFileLinkOutcome {
+    let first_input = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from("https://example.com/pr/42".to_owned()).unwrap())
+        .source(Some(LinkText::try_from("GitHub".to_owned()).unwrap()))
+        .source_kind(Some(LinkText::try_from("pull_request".to_owned()).unwrap()))
+        .title(Some(LinkText::try_from("Initial PR".to_owned()).unwrap()))
+        .summary(Some(
+            AgentFileSummary::try_from("First pass".to_owned()).unwrap(),
+        ))
+        .role(Some(LinkRole::Produced))
+        .version(Some(LinkText::try_from("abc1234".to_owned()).unwrap()))
+        .status(Some(LinkText::try_from("open".to_owned()).unwrap()))
+        .status_at(Some(parse_link_status_at("2026-12-16T12:00:00Z").unwrap()))
+        .audience(Some(LinkAudience::people(vec!["Sam".to_owned()]).unwrap()))
+        .build();
+    let first = state
+        .run_write(async |write| {
+            link_agent_file(write, &fixture.agent, target(task), first_input).await
+        })
+        .await
+        .unwrap();
+    assert!(first.created);
+    assert!(first.omitted.is_empty());
+    assert_eq!(first.version_prompt, None);
+    let link = first.file.link.as_ref().unwrap();
+    assert_eq!(link.recorded_for_name, "alice");
+    assert_eq!(first.file.agent_name, "research");
+    let task_after = read_task(state, &fixture.person, SPACE, task.task_id.expose(), None)
+        .await
+        .unwrap();
+    assert!(task_after.task.last_activity_at >= first.file.completed_at);
+    first
+}
+
+async fn assert_link_core_reads(
+    store: &StoreFixture,
+    state: &LibraryState,
+    fixture: &Fixture,
+    task: &CreatedTask,
+    file: &lorebay_core::AgentFile,
+) {
+    let replayed = read_linked_agent_file(state, &fixture.person, &file.id)
+        .await
+        .unwrap();
+    assert_eq!(replayed.file.id, file.id);
+    let space_page = list_space_files(
+        state,
+        &fixture.person,
+        SPACE,
+        PageOptions::new(None, None).unwrap(),
+        SpaceFileFilters::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(space_page.items.len(), 1);
+    assert_eq!(space_page.items[0].files.len(), 1);
+    assert_eq!(space_page.items[0].files[0].kind, "link");
+    assert_eq!(space_page.items[0].files[0].version, None);
+    let task_page = list_task_files(
+        state,
+        &fixture.person,
+        SPACE,
+        task.task_id.expose(),
+        PageOptions::new(None, None).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(task_page.items.len(), 1);
+    assert_eq!(task_page.items[0].file.id, file.id);
+    let detail = read_space_file(state, &fixture.person, SPACE, &file.key)
+        .await
+        .unwrap();
+    assert_eq!(detail.file.kind, "link");
+    assert_link_agent_read_and_refusals(store, state, fixture, file).await;
+}
+
+async fn assert_link_agent_read_and_refusals(
+    store: &StoreFixture,
+    state: &LibraryState,
+    fixture: &Fixture,
+    file: &lorebay_core::AgentFile,
+) {
+    let agent_read = read_agent_file(state, &store.streams, &fixture.person, &file.id, None)
+        .await
+        .unwrap();
+    assert_eq!(agent_read.download, None);
+    assert_eq!(agent_read.detail.file.version, None);
+    assert_eq!(
+        read_agent_file(state, &store.streams, &fixture.person, &file.id, Some(1))
+            .await
+            .unwrap_err()
+            .code(),
+        "agent_file.not_found"
+    );
+    assert_eq!(
+        read_agent_file_content(
+            state,
+            &store.streams,
+            &fixture.person,
+            lorebay_core::FileContentRead {
+                space: SPACE,
+                key: &file.key,
+                range: None,
+            },
+        )
+        .await
+        .unwrap_err()
+        .code(),
+        "agent_file.not_found"
+    );
+}
+
+async fn assert_link_deletes_and_purge(
+    store: &StoreFixture,
+    state: &LibraryState,
+    fixture: &Fixture,
+    task: &CreatedTask,
+    file: &lorebay_core::AgentFile,
+) {
+    state
+        .run_write(async |write| {
+            delete_agent_file(write, &fixture.person, target(task), &file.key).await
+        })
+        .await
+        .unwrap();
+    let second = state
+        .run_write(async |write| {
+            link_agent_file(
+                write,
+                &fixture.agent,
+                target(task),
+                NewAgentFileLink::builder()
+                    .address(LinkAddress::try_from("https://example.com/doc/2".to_owned()).unwrap())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_space_file(state, &fixture.person, SPACE, &second.file.key)
+            .await
+            .unwrap_err()
+            .code(),
+        "agent_file.not_found"
+    );
+    let third_task = fixture.task("Tenant purge link").await;
+    state
+        .run_write(async |write| {
+            link_agent_file(
+                write,
+                &fixture.agent,
+                target(&third_task),
+                NewAgentFileLink::builder()
+                    .address(LinkAddress::try_from("https://example.com/doc/3".to_owned()).unwrap())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            delete_tenant(write, None, TENANT_ID, TenantKind::Org, &registry()).await
+        })
+        .await
+        .unwrap();
+    purge_prefix_and_wait(store, &format!("lorebay/tenants/{TENANT_ID}/")).await;
 }

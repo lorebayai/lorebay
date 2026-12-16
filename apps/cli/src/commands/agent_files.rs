@@ -87,7 +87,17 @@ const FILE_FIELDS: [(&str, &str); 7] = [
     ("Agent name", "agent_name"),
 ];
 
+const LINK_FIELDS: [(&str, &str); 4] = [
+    ("Key", "key"),
+    ("Name", "name"),
+    ("Title", "title"),
+    ("Kind", "kind"),
+];
+
 fn file_output(body: Value) -> Outcome {
+    if body["link"].is_object() {
+        return link_output(body);
+    }
     let mut values: Vec<_> = FILE_FIELDS
         .into_iter()
         .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
@@ -109,6 +119,75 @@ fn file_output(body: Value) -> Outcome {
     }
     values.push(Field::Multiline("Text", display_field(&body, "text")));
     Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn link_output(body: Value) -> Outcome {
+    let link = &body["link"];
+    let mut values: Vec<_> = LINK_FIELDS
+        .into_iter()
+        .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
+        .collect();
+    if let Some(summary) = body["summary"].as_str() {
+        values.push(Field::SingleLine("Summary", summary.to_owned()));
+    }
+    values.push(Field::SingleLine(
+        "Address",
+        display_value(&link["address"]),
+    ));
+    for (label, field) in [
+        ("Source", "source"),
+        ("Source kind", "source_kind"),
+        ("Role", "role"),
+        ("Version", "version"),
+        ("Status", "status"),
+        ("Status at", "status_at"),
+    ] {
+        if let Some(value) = link[field].as_str() {
+            values.push(Field::SingleLine(label, value.to_owned()));
+        }
+    }
+    if link["audience"].is_object() {
+        values.push(Field::SingleLine(
+            "Audience",
+            format_audience(&link["audience"]),
+        ));
+    }
+    values.push(Field::SingleLine(
+        "Recorded for",
+        display_value(&link["recorded_for_name"]),
+    ));
+    values.push(Field::SingleLine(
+        "Agent name",
+        display_field(&body, "agent_name"),
+    ));
+    values.push(Field::SingleLine(
+        "Task",
+        display_value(&body["task"]["key"]),
+    ));
+    values.push(Field::SingleLine(
+        "Created at",
+        display_field(&body, "created_at"),
+    ));
+    values.push(Field::SingleLine(
+        "Completed at",
+        display_field(&body, "completed_at"),
+    ));
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn format_audience(audience: &Value) -> String {
+    let kind = audience["kind"].as_str().unwrap_or_default();
+    if kind == "people" {
+        let people = audience["people"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!("people: {people}");
+    }
+    kind.to_owned()
 }
 
 async fn save(

@@ -526,6 +526,16 @@ async fn read_knowledge_names(
     Ok(())
 }
 
+type AuditFileRow = (
+    Uuid,
+    Uuid,
+    Uuid,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+
 async fn read_file_names(
     connection: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -536,13 +546,15 @@ async fn read_file_names(
     if ids.is_empty() {
         return Ok(());
     }
-    let rows: Vec<(Uuid, Uuid, Uuid, String, i64)> = space_agent_file::Entity::find()
+    let rows: Vec<AuditFileRow> = space_agent_file::Entity::find()
         .select_only()
         .columns([
             space_agent_file::Column::Id,
             space_agent_file::Column::SpaceId,
             space_agent_file::Column::TaskId,
             space_agent_file::Column::FileName,
+            space_agent_file::Column::LinkTitle,
+            space_agent_file::Column::LinkAddress,
             space_agent_file::Column::Number,
         ])
         .join(JoinType::InnerJoin, space_agent_file::Relation::Space.def())
@@ -551,14 +563,14 @@ async fn read_file_names(
         .into_tuple()
         .all(connection)
         .await?;
-    for (id, space_id, task_id, file_name, number) in rows {
+    for (id, space_id, task_id, file_name, link_title, link_address, number) in rows {
         parents.insert(id, (space_id, Some(task_id)));
         targets.insert(
             id,
             AuditTargetName {
                 public_id: None,
                 key: Some(format_key(KeyKind::File, number)),
-                name: Some(file_name),
+                name: file_name.or(link_title).or(link_address),
             },
         );
     }

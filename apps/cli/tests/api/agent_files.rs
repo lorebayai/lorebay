@@ -25,6 +25,7 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     let task = task_with_agent_files(server, &space, &agent, "Download file", "Report ready").await;
     let file = &task["files"][0];
     assert_file_scan_output(server, &space, &agent, &task).await;
+    assert_link_record_output(server, &space, &agent, &task).await;
     let key = file["key"].as_str().unwrap();
     let anonymous = server
         .client
@@ -346,4 +347,80 @@ async fn assert_file_scan_output(server: &Server, space: &str, agent: &Value, ta
             !scanned
         );
     }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates CLI link record display from the daemon."
+)]
+async fn assert_link_record_output(server: &Server, space: &str, agent: &Value, task: &Value) {
+    let task_id = task["task_id"].as_str().unwrap();
+    let link_path = format!("{}/tasks/{task_id}/link", space_path(space));
+    let titled = server
+        .json(
+            Method::POST,
+            &link_path,
+            json!({
+                "address": "https://example.com/pr/42",
+                "source": "GitHub",
+                "source_kind": "pull_request",
+                "title": "Add link records",
+                "summary": "Implementation PR",
+                "role": "produced",
+                "version": "abc1234",
+                "status": "open",
+                "status_at": "2026-12-16T12:00:00Z",
+                "audience": {"kind": "people", "people": ["Sam", "Ana"]}
+            }),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let untitled = server
+        .json(
+            Method::POST,
+            &link_path,
+            json!({"address": "https://example.com/untitled"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_link_show(server, space, &titled).await;
+    let task_show = server
+        .run(&[
+            "task",
+            "show",
+            task["key"].as_str().unwrap(),
+            "--space",
+            space,
+        ])
+        .await;
+    assert_success(&task_show);
+    let task_text = String::from_utf8_lossy(&task_show.stdout);
+    assert!(task_text.contains("Add link records"));
+    assert!(task_text.contains(untitled["link"]["address"].as_str().unwrap()));
+    assert!(task_text.contains("link"));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates CLI link record display from the daemon."
+)]
+async fn assert_link_show(server: &Server, space: &str, titled: &Value) {
+    let target = format!("team/{space}#{}", titled["key"].as_str().unwrap());
+    let human = server.run(&["open", &target]).await;
+    assert_success(&human);
+    let text = String::from_utf8_lossy(&human.stdout);
+    for expected in [
+        "Address: https://example.com/pr/42",
+        "Source: GitHub",
+        "Source kind: pull_request",
+        "Role: produced",
+        "Version: abc1234",
+        "Status: open",
+        "Audience: people: Sam, Ana",
+        "Recorded for: ",
+    ] {
+        assert!(text.contains(expected), "missing {expected} in:\n{text}");
+    }
+    assert!(!text.contains("Size:"));
+    assert!(!text.contains("Not scanned for secrets"));
 }

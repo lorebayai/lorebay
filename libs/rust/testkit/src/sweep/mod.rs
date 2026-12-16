@@ -207,6 +207,7 @@ macro_rules! isolation_sweep {
             DisconnectSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             EndAbandonedStores => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             JoinSpace => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            LinkFile => $crate::IsolationWriteDriver::Tool("link_file"),
             MarkUnusedAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             OkAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             PassPersonRequest => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

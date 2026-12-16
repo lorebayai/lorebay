@@ -211,6 +211,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
     ),
     ("GET", "/v1/namespaces/{namespace}/inbox/counts"),
