@@ -1504,6 +1504,7 @@ pub enum WriteOperation {
     DisconnectSignIn,
     EndAbandonedStores,
     JoinSpace,
+    LinkFile,
     MarkUnusedAgentSignIn,
     OkAgent,
     PassPersonRequest,

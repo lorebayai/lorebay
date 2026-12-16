@@ -358,7 +358,7 @@ async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
         checkpoint_pause.release();
         let checkpoint = checkpoint.await.unwrap();
         assert!(checkpoint.checkpoint.at > older);
-        assert_eq!(complete.await.unwrap().unwrap().agent_file.size, 6);
+        assert_eq!(complete.await.unwrap().unwrap().agent_file.size, Some(6));
         let read = fixture.read(&task).await;
         assert_eq!(read.task.last_activity_at, checkpoint.checkpoint.at);
         assert_eq!(read.files.len(), 1);

@@ -58,6 +58,11 @@ pub const SPACE_JOIN_CODE_ROTATED: EventKind = EventKind {
     name: "space.join_code_rotated",
     version: 1,
 };
+/// `LinkFile`: an external link recorded on a task.
+pub const FILE_LINKED: EventKind = EventKind {
+    name: "file.linked",
+    version: 1,
+};
 /// `RefuseAgentFile`: a store that ended with nothing committed.
 pub const FILE_STORE_ENDED: EventKind = EventKind {
     name: "file.store_ended",
@@ -264,6 +269,7 @@ const CORE_KINDS: &[EventKind] = &[
     MEMBER_JOINED,
     AGENT_REMOVED,
     SPACE_JOIN_CODE_ROTATED,
+    FILE_LINKED,
     FILE_STORE_ENDED,
     FILE_UPLOADED,
     FILE_VERSION_DELETED,
@@ -367,6 +373,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DisconnectSignIn => "DisconnectSignIn",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::JoinSpace => "JoinSpace",
+        WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
         WriteOperation::OkAgent => "OkAgent",
         WriteOperation::WithdrawPersonRequest => "WithdrawPersonRequest",
@@ -440,6 +447,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DisconnectSignIn => None,
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::JoinSpace => None,
+        WriteOperation::LinkFile => Some(FILE_LINKED),
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
@@ -922,14 +930,7 @@ async fn keep_reference_name(
             find_column::<space_task::Entity>(transaction, reference.id, space_task::Column::Title)
                 .await?
         }
-        "file" => {
-            find_column::<space_agent_file::Entity>(
-                transaction,
-                reference.id,
-                space_agent_file::Column::FileName,
-            )
-            .await?
-        }
+        "file" => file_name(transaction, reference.id).await?,
         "knowledge" => knowledge_name(transaction, reference.id).await?,
         "person" => {
             find_column::<space_person::Entity>(
@@ -972,6 +973,22 @@ where
         .into_tuple::<String>()
         .one(transaction)
         .await?)
+}
+
+async fn file_name(transaction: &DatabaseTransaction, id: Uuid) -> Result<Option<String>> {
+    let row = space_agent_file::Entity::find_by_id(id)
+        .select_only()
+        .columns([
+            space_agent_file::Column::FileName,
+            space_agent_file::Column::LinkTitle,
+            space_agent_file::Column::LinkAddress,
+        ])
+        .into_tuple::<(Option<String>, Option<String>, Option<String>)>()
+        .one(transaction)
+        .await?;
+    Ok(row.and_then(|(file_name, link_title, link_address)| {
+        file_name.or(link_title).or(link_address)
+    }))
 }
 
 async fn knowledge_name(transaction: &DatabaseTransaction, id: Uuid) -> Result<Option<String>> {

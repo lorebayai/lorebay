@@ -36,7 +36,196 @@ async fn space_files_keep_task_groups_and_filter_files_before_reading_details() 
     )
     .await;
     assert_file_visibility(&server, &alice, (&first, &by_task), &created[1]).await;
+    assert_link_records(&server, (&alice, &agent), &first).await;
     server.stop().await;
+}
+
+async fn assert_link_records(server: &Server, (alice, agent): (&Value, &Value), first: &Value) {
+    let task_id = first["task_id"].as_str().unwrap();
+    let link_path = format!("{}/tasks/{task_id}/link", namespace_space_path(SPACE));
+    let address = "https://example.com/pr/42";
+    let live_link = post_link_updates(server, agent, &link_path, address).await;
+    assert_link_record_reads(server, alice, first, &live_link, address).await;
+    for bad in ["javascript:alert(1)", "https://user:secret12@example.com/p"] {
+        let problem = assert_problem(
+            request(
+                server,
+                agent,
+                Method::POST,
+                &link_path,
+                json!({"address": bad}),
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "address");
+    }
+}
+
+async fn post_link_updates(
+    server: &Server,
+    agent: &Value,
+    link_path: &str,
+    address: &str,
+) -> Value {
+    let created_link = post_initial_link(server, agent, link_path, address).await;
+    let updated_res = request(
+        server,
+        agent,
+        Method::POST,
+        link_path,
+        json!({
+            "address": address,
+            "title": "PR 42",
+            "version": "abc1234",
+            "role": "produced",
+            "audience": {"kind": "space"}
+        }),
+    )
+    .await;
+    assert_eq!(updated_res.status(), StatusCode::OK);
+    let updated_link = updated_res.json::<Value>().await.unwrap();
+    assert_eq!(updated_link["id"], created_link["id"]);
+    assert_eq!(updated_link["key"], created_link["key"]);
+    assert_eq!(updated_link["created_at"], created_link["created_at"]);
+    assert!(updated_link.get("version_prompt").is_none());
+    assert_eq!(
+        updated_link["omitted"],
+        json!(["source", "source_kind", "summary", "status", "status_at"])
+    );
+    let live_res = request(
+        server,
+        agent,
+        Method::POST,
+        link_path,
+        json!({"address": address, "version": "live"}),
+    )
+    .await;
+    assert_eq!(live_res.status(), StatusCode::OK);
+    let live_link = live_res.json::<Value>().await.unwrap();
+    assert_eq!(live_link["link"]["version"], "live");
+    assert!(live_link.get("version_prompt").is_none());
+    live_link
+}
+
+async fn post_initial_link(
+    server: &Server,
+    agent: &Value,
+    link_path: &str,
+    address: &str,
+) -> Value {
+    let first_res = request(
+        server,
+        agent,
+        Method::POST,
+        link_path,
+        json!({"address": address}),
+    )
+    .await;
+    assert_eq!(first_res.status(), StatusCode::CREATED);
+    let created_link = first_res.json::<Value>().await.unwrap();
+    assert_eq!(created_link["outcome"], "done");
+    assert_eq!(created_link["link"]["address"], address);
+    assert_eq!(
+        created_link["omitted"],
+        json!([
+            "source",
+            "source_kind",
+            "title",
+            "summary",
+            "role",
+            "version",
+            "status",
+            "status_at",
+            "audience"
+        ])
+    );
+    assert!(created_link["version_prompt"].is_string());
+    assert!(created_link.get("size").is_none());
+    assert!(created_link.get("scanned").is_none());
+    assert!(created_link.get("file_name").is_none());
+    created_link
+}
+
+async fn assert_link_record_reads(
+    server: &Server,
+    alice: &Value,
+    first: &Value,
+    live_link: &Value,
+    address: &str,
+) {
+    let task_id = first["task_id"].as_str().unwrap();
+    let root = format!("{}/files", namespace_space_path(SPACE));
+    let by_task = list_page(
+        server,
+        alice,
+        &root,
+        &[("task", first["key"].as_str().unwrap())],
+    )
+    .await;
+    let task_files = by_task["items"][0]["files"].as_array().unwrap();
+    assert_eq!(task_files.len(), 7);
+    let listed_link = task_files
+        .iter()
+        .find(|file| file["id"] == live_link["id"])
+        .unwrap();
+    assert_eq!(listed_link["kind"], "link");
+    assert_eq!(listed_link["link"]["address"], address);
+    assert!(listed_link.get("size").is_none());
+    assert!(listed_link.get("scanned").is_none());
+    let by_name = list_page(
+        server,
+        alice,
+        &root,
+        &[(
+            "name",
+            &format!("{}/{address}", first["key"].as_str().unwrap()),
+        )],
+    )
+    .await;
+    assert_eq!(by_name["items"][0]["files"].as_array().unwrap().len(), 1);
+    let detail = list_page(
+        server,
+        alice,
+        &format!("{root}/{}", live_link["id"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    assert_eq!(detail["kind"], "link");
+    assert_eq!(detail["link"]["address"], address);
+    assert_link_task_and_content(server, alice, &root, task_id, live_link).await;
+}
+
+async fn assert_link_task_and_content(
+    server: &Server,
+    alice: &Value,
+    root: &str,
+    task_id: &str,
+    live_link: &Value,
+) {
+    let task_read = list_page(
+        server,
+        alice,
+        &format!("{}/tasks/{task_id}", namespace_space_path(SPACE)),
+        &[],
+    )
+    .await;
+    assert_eq!(task_read["files"].as_array().unwrap().len(), 7);
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::GET,
+            &format!("{root}/{}/content", live_link["id"].as_str().unwrap()),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
 }
 
 async fn upload_record_files(

@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use api_helpers::{
-    Server, assert_problem, authorize_for, held_upload, list_page, namespace_space_path,
-    raw_upload, read_headers, request, upload,
+    Server, TEST_TIMEOUT, assert_problem, authorize_for, create_space, grant_org_admin,
+    held_upload, list_page, namespace_space_path, raw_upload, read_headers, request, upload,
 };
 use task_helpers::{SPACE, create, read, setup};
+use tokio::time::{Duration, sleep, timeout};
 
 use helpers::{complete, content, prepare, register, registration};
 
@@ -41,6 +42,7 @@ async fn upload_file_stores_inline_content() {
     let mut expected = Vec::new();
     for suffix in [
         "/tasks/T-999/upload",
+        "/tasks/T-999/link",
         "/files/F-999/upload?store=01900000-0000-7000-8000-000000000000&sent=0",
     ] {
         let path = format!("{}{suffix}", namespace_space_path("missing"));
@@ -48,8 +50,10 @@ async fn upload_file_stores_inline_content() {
             .internal(Method::POST, &path, "127.0.0.1")
             .bearer_auth(person["access_token"].as_str().unwrap())
             .header("Idempotency-Key", uuid::Uuid::now_v7().to_string());
-        let response = if suffix.starts_with("/tasks") {
+        let response = if suffix.ends_with("/upload") && suffix.starts_with("/tasks") {
             response.json(&json!({"name":"file.txt","size":0,"description":"File"}))
+        } else if suffix.ends_with("/link") {
+            response.json(&json!({"address":"https://example.com/human"}))
         } else {
             response
         };
@@ -103,6 +107,33 @@ async fn upload_file_stores_inline_content() {
         task["task_id"].as_str().unwrap()
     );
     idempotency::replay(&server, &agent, (Method::POST, &path), (json!({"name":"keyed.txt", "size":1, "description":"password=secret12", "content":"x", "encoding":"utf-8"}), Some(json!({"name":"other.txt", "size":1, "description":"Other", "content":"x", "encoding":"utf-8"}))), StatusCode::CREATED).await;
+    let link_path = format!(
+        "{}/tasks/{}/link",
+        namespace_space_path(SPACE),
+        task["task_id"].as_str().unwrap()
+    );
+    idempotency::replay(
+        &server,
+        &agent,
+        (Method::POST, &link_path),
+        (
+            json!({"address":"https://example.com/keyed"}),
+            Some(json!({"address":"https://example.com/other"})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    idempotency::replay(
+        &server,
+        &agent,
+        (Method::POST, &link_path),
+        (
+            json!({"address":"https://example.com/keyed","title":"Updated","version":"v2"}),
+            Some(json!({"address":"https://example.com/keyed","title":"Different","version":"v2"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
     let free = uuid::Uuid::now_v7().to_string();
     assert_problem(
         idempotency::send(
@@ -924,4 +955,48 @@ async fn assert_scan_report_repeats(server: &Server, agent: &Value, store: &Valu
             .flat_map(|group| group["files"].as_array().unwrap())
             .all(|file| file["id"] != store["id"])
     );
+}
+
+#[tokio::test]
+async fn link_file_records_audit_target_name() {
+    let server = Server::configured(|config| config["audit"] = json!(true)).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let agent = authorize_for(&server, &owner, "Link agent").await;
+    let task = create(&server, &agent, SPACE, "Audited link").await;
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!(
+            "{}/tasks/{}/link",
+            namespace_space_path(SPACE),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({"address": "https://example.com/spec", "title": "Design link"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    grant_org_admin(&server, &owner, "alice").await;
+    let audit = timeout(TEST_TIMEOUT, async {
+        loop {
+            let page = list_page(
+                &server,
+                &owner,
+                "/v1/namespaces/team/audit-events",
+                &[("kind", "file.linked")],
+            )
+            .await;
+            if !page["items"].as_array().unwrap().is_empty() {
+                break page;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let event = &audit["items"][0];
+    assert_eq!(event["kind"], "file.linked");
+    assert_eq!(event["target"]["name"], "Design link");
+    server.stop().await;
 }

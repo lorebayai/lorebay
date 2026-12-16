@@ -2,9 +2,11 @@ use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileCompleted, CallTarget, Caller, FileAt, FileStreams, LibraryState, SpaceFileFilters,
     StartedAgentFile, StorePart, StoreReport, TargetKind, WriteOperation, complete_agent_file,
-    list_space_files, list_task_files, prepare_agent_file_report, put_agent_file_part,
-    read_agent_file, read_started_agent_file, report_agent_file, start_agent_file_store,
+    link_agent_file, list_space_files, list_task_files, prepare_agent_file_report,
+    put_agent_file_part, read_agent_file, read_linked_agent_file, read_started_agent_file,
+    report_agent_file, start_agent_file_store,
 };
+use lorebay_http::WriteResult;
 use serde_json::Value;
 
 use super::{Arguments, ToolError, page_response, target, value};
@@ -42,6 +44,29 @@ pub(super) async fn read(
         )
         .await?,
     )
+}
+
+pub(super) async fn link(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = arguments.new_link()?;
+    let task_id = arguments.string("task_id")?;
+    let call = arguments.write_call(caller, WriteOperation::LinkFile, target(&task_id));
+    let outcome = match write_once(state, call, async |write| {
+        let out = link_agent_file(write, caller, target(&task_id), input).await?;
+        let id = record_id(&out.file.id)?;
+        Ok::<_, ToolError>((out, recorded(id)))
+    })
+    .await?
+    {
+        Written::First(out) => out,
+        Written::Repeated(outcome) => {
+            read_linked_agent_file(state, caller, &first_id(&outcome)?.to_string()).await?
+        }
+    };
+    value(WriteResult::done(outcome))
 }
 
 pub(super) async fn upload(

@@ -313,10 +313,24 @@ fn task_files(files: &Value) -> String {
         .into_iter()
         .flatten()
         .map(|file| {
+            let link = &file["link"];
+            let (name, size) = if link.is_object() {
+                let name = link["title"]
+                    .as_str()
+                    .or_else(|| link["address"].as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                (name, "link".to_owned())
+            } else {
+                (
+                    display_value(&file["file_name"]),
+                    format!("{} bytes", display_value(&file["size"])),
+                )
+            };
             vec![
                 display_value(&file["key"]),
-                display_value(&file["file_name"]),
-                format!("{} bytes", display_value(&file["size"])),
+                name,
+                size,
                 display_value(&file["summary"]),
                 display_value(&file["agent_name"]),
                 display_field(file, "created_at"),

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 
+use super::link::LinkRecordResponse;
 use super::upload::FilePath;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
@@ -52,14 +53,20 @@ pub(crate) struct SpaceFileResponse {
     name: String,
     title: String,
     kind: String,
-    summary: String,
-    role: ApiAgentFileRole,
-    #[schema(required = true)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<ApiAgentFileRole>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     agent_id: String,
     agent_name: String,
-    size: i64,
-    scanned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scanned: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<LinkRecordResponse>,
     created_at: ApiTime,
     completed_at: ApiTime,
 }
@@ -74,12 +81,13 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             title: file.title,
             kind: file.kind,
             summary: file.file.summary,
-            role: file.file.role.into(),
+            role: file.file.role.map(Into::into),
             text: file.file.text,
             agent_id: file.file.agent_id,
             agent_name: file.file.agent_name,
             size: file.file.size,
             scanned: file.file.scanned,
+            link: file.file.link.map(TryInto::try_into).transpose()?,
             created_at: api_time(file.file.created_at)?,
             completed_at: api_time(file.file.completed_at)?,
         })

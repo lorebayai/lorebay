@@ -23,6 +23,7 @@ pub const TOOLS: &[&str] = &[
     "get_space",
     "get_task",
     "join_space",
+    "link_file",
     "list_files",
     "list_knowledge",
     "list_members",
@@ -190,6 +191,9 @@ fn arguments(name: &str, target: &Target) -> Value {
             "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
             "description":"foreign file", "size":1, "content":"x", "encoding":"utf-8"}),
+        "link_file" => {
+            json!({"task_id":target.task["task_id"], "address":"https://example.com/work"})
+        }
         _ => json!({"task_id":target.task["task_id"]}),
     }
 }

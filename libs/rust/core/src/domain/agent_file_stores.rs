@@ -109,7 +109,8 @@ pub struct AgentFileRead {
     pub hidden_runs: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_cut: Option<String>,
-    pub download: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -139,6 +140,10 @@ pub struct AgentFileStore {
 
 /// A started file as it stands.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "AgentFileCompleted carries optional link metadata beside open store state"
+)]
 pub enum StartedAgentFile {
     Completed(AgentFileCompleted),
     Open(AgentFileStore),
@@ -257,10 +262,10 @@ pub async fn start_agent_file_store(
     let multipart = Multipart::new()?;
     let store = file::ActiveModel {
         id: Set(id),
-        storage_key: Set(location.as_str().to_owned()),
-        declared_size: Set(input.size as i64),
+        storage_key: Set(Some(location.as_str().to_owned())),
+        declared_size: Set(Some(input.size as i64)),
         received: Set(0),
-        expires_at: Set(DateTime::<Utc>::from(expires).fixed_offset()),
+        expires_at: Set(Some(DateTime::<Utc>::from(expires).fixed_offset())),
         multipart: Set(Some(
             serde_json::to_value(multipart).map_err(anyhow::Error::from)?,
         )),
@@ -303,6 +308,7 @@ pub async fn read_started_agent_file(
                     .build()
                     .by_id(&caller.tenant_id, file_id, false)
                     .await?
+                    .filter(|(row, _)| row.link_address.is_none())
                     .ok_or(AgentFileError::NotFound)?;
                 check_space(
                     OperationAccess::Read(handle),
@@ -357,7 +363,8 @@ pub async fn put_agent_file_part(
         });
     }
     let multipart = multipart(&row)?;
-    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    let declared_size = stored_declared_size(&row)?;
+    let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     let key = streams.keys.for_write(&scope_chain(caller, &row)?).await?;
     let overrun = Arc::new(OnceLock::new());
     let body = stream::iter(first.map(Ok)).chain(body).boxed();
@@ -367,9 +374,9 @@ pub async fn put_agent_file_part(
         &ObjectHeader::from_bytes(&multipart.header)?,
         PartBounds {
             offset: part.offset,
-            object_len: row.declared_size as u64,
+            object_len: declared_size,
         },
-        counted(body, &row, part.offset, overrun.clone()),
+        counted(body, declared_size, part.offset, overrun.clone()),
     )
     .await;
     match overrun.get() {
@@ -381,8 +388,7 @@ pub async fn put_agent_file_part(
         StorageError::InvalidRange { .. } => AgentFileError::PartMisaligned,
         error => error.into(),
     })?;
-    if part.offset + sealed.plain_len < row.declared_size as u64 && sealed.plain_len < PART_MIN_SIZE
-    {
+    if part.offset + sealed.plain_len < declared_size && sealed.plain_len < PART_MIN_SIZE {
         return Err(AgentFileError::PartMisaligned);
     }
     send_part(state, streams, caller, &part, sealed).await
@@ -415,7 +421,7 @@ pub async fn prepare_agent_file_report<'a>(
     let mut extracted = None;
     if row.completed_at.is_none() {
         finish_object(streams, caller, &row).await?;
-        if matches!(file_scan::scan_path(&row.file_name), ScanPath::Inline) {
+        if matches!(file_scan::scan_path(stored_name(&row)?), ScanPath::Inline) {
             (scanned, extracted) =
                 scan_and_prepare_text(state, streams, caller, &report, &row).await?;
         }
@@ -456,7 +462,7 @@ pub async fn complete_agent_file(
         return completed(write.transaction(), row, task.title).await;
     }
     check_file_report(write.transaction(), &task, caller).await?;
-    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(caller, &row)?).await?;
     if !take_bytes(write.transaction(), &location).await? {
         return Err(AgentFileError::StoreEnded);
@@ -502,14 +508,15 @@ pub async fn read_agent_file_content(
     read: FileContentRead<'_>,
 ) -> Result<AgentFileContent, AgentFileError> {
     let row = read_content_row(state, caller, read.space, read.key).await?;
-    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    let file_name = stored_name(&row)?.to_owned();
+    let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     let key = streams.keys.for_read(&scope_chain(caller, &row)?).await?;
     let size = row.size.ok_or(AgentFileError::NotUploaded)? as u64;
     let range = read.range.and_then(|range| range.resolve(size));
     let sealed_size = sealed_len(size);
     let bytes = content_bytes(streams, &key, &location, sealed_size, range.clone()).await?;
     Ok(AgentFileContent {
-        file_name: row.file_name,
+        file_name,
         size,
         range,
         bytes,
@@ -575,35 +582,7 @@ pub async fn read_agent_file(
             caller,
             "get_file",
             CallTarget::Object(TargetKind::File, file_id),
-            async |handle| {
-                handle
-                    .check_live_tenant(&caller.tenant_id)
-                    .await
-                    .map_err(SpaceAccessError::from)?;
-                let space = AgentFileRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .space_of(&caller.tenant_id, file_id)
-                    .await?
-                    .ok_or(AgentFileError::NotFound)?;
-                let row = checked_content(handle, caller, &space.to_string(), file_id)
-                    .await
-                    .map_err(unknown_file)?;
-                if version.unwrap_or(1) != 1 {
-                    return Err(AgentFileError::NotFound);
-                }
-                let text_ref = scanned_text_ref(caller, &row)?;
-                let download = content_address(
-                    handle,
-                    caller,
-                    &row,
-                    &state.settings().authorization_server,
-                    "content",
-                )
-                .await?;
-                let detail = file_detail(handle.transaction(), row).await?;
-                Ok((detail, download, text_ref))
-            },
+            async |handle| read_agent_file_record(state, handle, caller, file_id, version).await,
         )
         .await?;
     if let Some((location, plain_size, chain)) = text_ref {
@@ -625,6 +604,63 @@ pub async fn read_agent_file(
     })
 }
 
+async fn read_agent_file_record(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    file_id: &str,
+    version: Option<i64>,
+) -> Result<
+    (
+        AgentFileDetail,
+        Option<String>,
+        Option<(Location, u64, ScopeChain)>,
+    ),
+    AgentFileError,
+> {
+    handle
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let space = AgentFileRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .space_of(&caller.tenant_id, file_id)
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    let row = completed_file(
+        handle,
+        caller,
+        &space.to_string(),
+        ItemRef::parse(KeyKind::File, file_id),
+    )
+    .await
+    .map_err(unknown_file)?;
+    if row.link_address.is_some() {
+        if version.is_some() {
+            return Err(AgentFileError::NotFound);
+        }
+        let detail = file_detail(handle.transaction(), &caller.tenant_id, row).await?;
+        return Ok((detail, None, None));
+    }
+    version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
+    check_scopes(handle.transaction(), caller, &row).await?;
+    if version.unwrap_or(1) != 1 {
+        return Err(AgentFileError::NotFound);
+    }
+    let text_ref = scanned_text_ref(caller, &row)?;
+    let download = content_address(
+        handle,
+        caller,
+        &row,
+        &state.settings().authorization_server,
+        "content",
+    )
+    .await?;
+    let detail = file_detail(handle.transaction(), &caller.tenant_id, row).await?;
+    Ok((detail, Some(download), text_ref))
+}
+
 async fn store_answer(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -642,14 +678,14 @@ async fn store_answer(
             "{}?store={id}",
             content_address(handle, caller, row, base, "upload").await?
         ),
-        declared_size: row.declared_size as u64,
+        declared_size: stored_declared_size(row)?,
         received: row.received as u64,
-        expires_at: wire_time(row.expires_at),
+        expires_at: stored_expires_at(row)?,
         task_title,
     })
 }
 
-fn unknown_file(error: AgentFileError) -> AgentFileError {
+pub(super) fn unknown_file(error: AgentFileError) -> AgentFileError {
     match error {
         AgentFileError::Access(
             TaskAccessError::NotFound | TaskAccessError::Space(SpaceAccessError::NotFound),
@@ -965,6 +1001,7 @@ async fn checked_store(
     let (row, own_task) = repo
         .by_id(&caller.tenant_id, store, false)
         .await?
+        .filter(|(row, _)| row.link_address.is_none())
         .ok_or(AgentFileError::NotFound)?;
     if let Some(at) = at {
         let space = tenant_space(handle.transaction(), caller, at.space)
@@ -1028,7 +1065,7 @@ async fn checked_content(
     file: &str,
 ) -> Result<file::Model, AgentFileError> {
     let row = completed_file(handle, caller, space, ItemRef::parse(KeyKind::File, file)).await?;
-    version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     check_scopes(handle.transaction(), caller, &row).await?;
     Ok(row)
 }
@@ -1063,7 +1100,7 @@ fn part_open(row: &file::Model, offset: u64) -> Result<bool, AgentFileError> {
         return Ok(false);
     }
     let now = now_millis()?;
-    if wire_time(row.expires_at) <= now {
+    if stored_expires_at(row)? <= now {
         return Err(AgentFileError::StoreEnded);
     }
     if offset > row.received as u64 {
@@ -1101,7 +1138,7 @@ fn report_ready(row: &file::Model, caller: &Caller, sent: u64) -> Result<(), Age
             received: row.received as u64,
         });
     }
-    if sent > row.received as u64 || sent < row.declared_size as u64 {
+    if sent > row.received as u64 || sent < stored_declared_size(row)? {
         return Err(AgentFileError::StoreIncomplete {
             received: row.received as u64,
         });
@@ -1111,11 +1148,11 @@ fn report_ready(row: &file::Model, caller: &Caller, sent: u64) -> Result<(), Age
 
 fn counted<'a>(
     body: ByteStream<'a>,
-    row: &file::Model,
+    declared_size: u64,
     offset: u64,
     overrun: Arc<OnceLock<Overrun>>,
 ) -> ByteStream<'a> {
-    let remaining = (row.declared_size as u64).saturating_sub(offset);
+    let remaining = declared_size.saturating_sub(offset);
     let limit = PART_SIZE_LIMIT.min(remaining);
     let mut received = 0;
     body.map(move |chunk| {
@@ -1148,8 +1185,9 @@ async fn send_part(
         });
     }
     let current = multipart(&row)?;
+    let storage_key = stored_key(&row)?;
     let ours = if current.upload_id.is_none() {
-        Some(streams.blobs.create_multipart(&row.storage_key).await?)
+        Some(streams.blobs.create_multipart(storage_key).await?)
     } else {
         None
     };
@@ -1278,7 +1316,7 @@ async fn claim_part(
         fingerprint: sealed.fingerprint,
     });
     let upload = Upload {
-        location: row.storage_key.clone(),
+        location: stored_key(&row)?.to_owned(),
         upload_id: multipart.upload_id.clone().ok_or(StorageError::Corrupt)?,
     };
     let mut row = row.into_active_model();
@@ -1330,7 +1368,9 @@ async fn end_scan_refusal(
     if row.completed_at.is_some() {
         return Ok(row.scanned);
     }
-    if let Err(error) = streams.blobs.delete(&row.storage_key).await {
+    if let Some(storage_key) = row.storage_key.as_deref()
+        && let Err(error) = streams.blobs.delete(storage_key).await
+    {
         tracing::warn!(%error, "ended store deletion failed");
     }
     Err(if row.refused_at.is_some() {
@@ -1383,7 +1423,9 @@ async fn end_oversized(
     {
         return Err(AgentFileError::StoreEnded);
     }
-    if let Err(error) = streams.blobs.delete(&row.storage_key).await {
+    if let Some(storage_key) = row.storage_key.as_deref()
+        && let Err(error) = streams.blobs.delete(storage_key).await
+    {
         tracing::warn!(%error, "ended store deletion failed");
     }
     Err(AgentFileError::LargerThanDeclared)
@@ -1395,9 +1437,11 @@ async fn finish_object(
     row: &file::Model,
 ) -> Result<(), AgentFileError> {
     let state = multipart(row)?;
-    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    let storage_key = stored_key(row)?;
+    let declared_size = stored_declared_size(row)?;
+    let location = version_location(storage_key)?.ok_or(AgentFileError::NotFound)?;
     let header = ObjectHeader::from_bytes(&state.header)?;
-    let result = if row.declared_size == 0 {
+    let result = if declared_size == 0 {
         let key = streams.keys.for_write(&scope_chain(caller, row)?).await?;
         let sealed = seal_part(
             &key,
@@ -1410,7 +1454,7 @@ async fn finish_object(
             stream::empty().boxed(),
         )
         .await?;
-        streams.blobs.create(&row.storage_key, sealed.bytes).await
+        streams.blobs.create(storage_key, sealed.bytes).await
     } else {
         let parts = state
             .parts
@@ -1424,7 +1468,7 @@ async fn finish_object(
             .blobs
             .complete(
                 &Upload {
-                    location: row.storage_key.clone(),
+                    location: storage_key.to_owned(),
                     upload_id: state.upload_id.ok_or(StorageError::Corrupt)?,
                 },
                 parts,
@@ -1432,7 +1476,7 @@ async fn finish_object(
             .await
     };
     if let Err(original) = result {
-        let probe = read_header(streams, &row.storage_key, header.as_bytes().len() as u64).await;
+        let probe = read_header(streams, storage_key, header.as_bytes().len() as u64).await;
         match probe {
             Ok(bytes) if bytes == header.as_bytes() => return Ok(()),
             Err(error) => tracing::warn!(%error, "completed object probe failed"),
@@ -1509,7 +1553,9 @@ pub(super) async fn schedule_deleted_file_purge(
     class: PurgeClass,
     deadline: SystemTime,
 ) -> Result<(), AgentFileError> {
-    if let Some(location) = version_location(&row.storage_key)? {
+    if let Some(storage_key) = row.storage_key.as_deref()
+        && let Some(location) = version_location(storage_key)?
+    {
         // Storage retention APIs take one location at a time; no bulk form exists.
         take_bytes(tx, &location).await?;
         record_bytes(tx, &location, class, deadline).await?;
@@ -1574,7 +1620,7 @@ async fn scan_and_prepare_text(
     report: &StoreReport<'_>,
     row: &file::Model,
 ) -> Result<(bool, Option<PreparedText>), AgentFileError> {
-    let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+    let location = version_location(stored_key(row)?)?.ok_or(AgentFileError::NotFound)?;
     let key = streams.keys.for_read(&scope_chain(caller, row)?).await?;
     let bytes = collect_stream(
         content_bytes(
@@ -1588,11 +1634,11 @@ async fn scan_and_prepare_text(
         row.received as usize,
     )
     .await?;
-    let file_name = row.file_name.clone();
+    let file_name = stored_name(row)?.to_owned();
     let outcome = spawn_blocking(move || file_scan::scan_and_extract(&file_name, &bytes))
         .await
         .map_err(anyhow::Error::from)?;
-    if let Some(error) = outcome.verdict.refusal(&row.file_name) {
+    if let Some(error) = outcome.verdict.refusal(stored_name(row)?) {
         let scanned = end_scan_refusal(state, streams, caller, report, error).await?;
         return Ok((scanned, None));
     }
@@ -1790,6 +1836,26 @@ async fn read_runs_bytes(
         runs_len,
     )
     .await
+}
+
+fn stored_key(row: &file::Model) -> Result<&str, AgentFileError> {
+    row.storage_key.as_deref().ok_or(AgentFileError::NotFound)
+}
+
+fn stored_name(row: &file::Model) -> Result<&str, AgentFileError> {
+    row.file_name.as_deref().ok_or(AgentFileError::NotFound)
+}
+
+fn stored_declared_size(row: &file::Model) -> Result<u64, AgentFileError> {
+    row.declared_size
+        .map(|size| size as u64)
+        .ok_or(AgentFileError::NotFound)
+}
+
+fn stored_expires_at(row: &file::Model) -> Result<i64, AgentFileError> {
+    row.expires_at
+        .map(wire_time)
+        .ok_or(AgentFileError::NotFound)
 }
 
 async fn collect_stream(

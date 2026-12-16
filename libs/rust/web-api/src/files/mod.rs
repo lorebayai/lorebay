@@ -9,6 +9,7 @@ use lorebay_http::{RouteLimits, apply_limits, idempotency_layer};
 use crate::WebApiState;
 
 pub(crate) use content::__path_content;
+pub(crate) use link::{__path_link, LinkRecordResponse};
 pub use slots::UploadSlots;
 pub(crate) use start::__path_start;
 pub(crate) use upload::__path_upload;
@@ -16,6 +17,7 @@ pub(crate) use upload::__path_upload;
 pub(crate) use records::{__path_list, __path_read};
 mod content;
 mod headers;
+mod link;
 mod problems;
 mod records;
 mod slots;
@@ -45,6 +47,13 @@ pub fn routes<S: WebApiState>() -> Router<S> {
             .media_types(vec!["application/octet-stream"])
             .build(),
     );
+    let link = apply_limits(
+        Router::new().route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
+            post(link::link::<S>),
+        ),
+        RouteLimits::builder().build(),
+    );
     let download = apply_limits(
         Router::new()
             .route(
@@ -63,6 +72,7 @@ pub fn routes<S: WebApiState>() -> Router<S> {
     );
     start
         .merge(upload)
+        .merge(link)
         .layer(idempotency_layer())
         .merge(download)
         .layer(map_response(secure_response))

@@ -7,20 +7,30 @@ use super::key::{KeyKind, is_key_shaped};
 
 pub const AGENT_FILE_NAME_MAX_BYTES: usize = 255;
 pub const AGENT_FILE_SUMMARY_MAX_CHARACTERS: usize = 500;
+pub const LINK_ADDRESS_MAX_BYTES: usize = 2048;
+pub const LINK_AUDIENCE_MAX_PEOPLE: usize = 50;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum AgentFileTextError {
+    #[error("Must not contain a secret.")]
+    AddressContainsSecret,
     #[error("Must not be empty.")]
     Empty,
+    #[error("Must be an RFC 3339 timestamp.")]
+    InvalidTimestamp,
     #[error("Must not start with a level shaped like a file key, such as F-3.")]
     KeyShapedName,
+    #[error("Must be an http or https URL.")]
+    NotHttpAddress,
     #[error("Must not contain NUL bytes.")]
     NulByte,
     #[error("Must be at most {0} bytes.")]
     TooManyBytes(usize),
     #[error("Must be at most {0} characters.")]
     TooManyCharacters(usize),
+    #[error("Must list at most {0} people.")]
+    TooManyPeople(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +63,14 @@ pub enum AgentFileRole {
     #[default]
     Requested,
     Supporting,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkRole {
+    Evidence,
+    Produced,
+    Used,
 }
 
 impl TryFrom<String> for AgentFileName {
@@ -138,6 +156,29 @@ impl TryFrom<&str> for AgentFileRole {
             "requested" => Ok(Self::Requested),
             "supporting" => Ok(Self::Supporting),
             _ => Err(DbErr::Type("Invalid file role".into())),
+        }
+    }
+}
+
+impl LinkRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Evidence => "evidence",
+            Self::Produced => "produced",
+            Self::Used => "used",
+        }
+    }
+}
+
+impl TryFrom<&str> for LinkRole {
+    type Error = DbErr;
+
+    fn try_from(value: &str) -> Result<Self, DbErr> {
+        match value {
+            "evidence" => Ok(Self::Evidence),
+            "produced" => Ok(Self::Produced),
+            "used" => Ok(Self::Used),
+            _ => Err(DbErr::Type("Invalid link role".into())),
         }
     }
 }

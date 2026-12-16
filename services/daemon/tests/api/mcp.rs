@@ -573,6 +573,7 @@ async fn assert_tools(version: &str, response: Response) {
         ("add_checkpoint", false),
         ("claim_task", false),
         ("upload_file", false),
+        ("link_file", false),
         ("list_files", true),
         ("get_file", true),
         ("get_file_url", true),

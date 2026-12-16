@@ -46,6 +46,7 @@ pub struct StoreFixture {
 pub struct StoresRecorded {
     pub fail_settle: bool,
     pub refuse_reports: bool,
+    pub refuse_stores: bool,
     pub checked: Mutex<Vec<(Uuid, u64, Caller)>>,
     pub settled: Mutex<Vec<(Uuid, Option<u64>)>>,
 }
@@ -128,6 +129,16 @@ impl Entitlements for StoresRecorded {
             .lock()
             .unwrap()
             .push((ask.store_id, ask.size, ask.caller.clone()));
+        if self.refuse_stores {
+            return async {
+                Ok(Allowance::Refused(Refusal {
+                    kind: RefusalKind::Limit,
+                    code: "store.limit_reached",
+                    sentence: "The storage limit was reached.".into(),
+                }))
+            }
+            .boxed();
+        }
         async { Ok(Allowance::Allowed) }.boxed()
     }
     fn settle_store<'a>(

@@ -9,20 +9,22 @@ pub struct Model {
     pub id: Uuid,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
     pub space_id: Uuid,
+    #[sea_orm(unique_key = "space_agent_file_task_id_link_address_key")]
     pub task_id: Uuid,
     pub agent_id: Uuid,
+    pub recorded_for_person_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
     pub number: i64,
-    #[sea_orm(column_type = "Text")]
-    pub file_name: String,
-    #[sea_orm(column_type = "Text")]
-    pub summary: String,
-    #[sea_orm(column_type = "Text")]
-    pub role: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub file_name: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub summary: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub role: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub text: Option<String>,
-    #[sea_orm(column_type = "Text", unique)]
-    pub storage_key: String,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub storage_key: Option<String>,
     pub size: Option<i64>,
     pub created_at: DateTimeWithTimeZone,
     pub completed_at: Option<DateTimeWithTimeZone>,
@@ -32,15 +34,36 @@ pub struct Model {
     pub text_storage_key: Option<String>,
     pub text_size: Option<i64>,
     pub hidden_runs: Option<i64>,
-    pub declared_size: i64,
+    pub declared_size: Option<i64>,
     pub received: i64,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub multipart: Option<Json>,
-    pub expires_at: DateTimeWithTimeZone,
+    pub expires_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub end_code: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub end_detail: Option<String>,
+    #[sea_orm(
+        column_type = "Text",
+        nullable,
+        unique_key = "space_agent_file_task_id_link_address_key"
+    )]
+    pub link_address: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub link_source: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub link_source_kind: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub link_title: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub link_version: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub link_status: Option<String>,
+    pub link_status_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub link_audience: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub link_audience_people: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
