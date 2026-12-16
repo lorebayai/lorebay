@@ -62,8 +62,11 @@ export function canCancelTask(
   );
 }
 
+/** A returned plan keeps the agent that let it go, which may act for someone else. */
 function agentName(task: TaskDetail) {
-  return task.agent_name ?? task.planner_agent_name;
+  return task.state === "planned"
+    ? (task.planner_agent_name ?? task.agent_name)
+    : (task.agent_name ?? task.planner_agent_name);
 }
 
 function stateActor(task: TaskDetail) {
