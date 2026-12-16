@@ -1,10 +1,13 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_core::{Event, HandlerFailure, Position, parked_events, read_events};
+use lorebay_core::{
+    Event, HandlerFailure, Position, applied_event_ids_in, event_positions_in, parked_events,
+    read_events,
+};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -73,12 +76,15 @@ async fn retention_keeps_source_until_final_parked_publication_recovers() {
         append(&db.database, &empty_log(), &[target.clone(), fresh.clone()])
             .await
             .unwrap();
+        let positions = positions_without_consumer(db, target.id).await;
         let original = start_at(db, first, aged).await;
         assert!(
             wait_effects(db, "parked_replay", 1).await,
             "the consumer parks the old event and applies the later event"
         );
         original.stop().await;
+
+        assert_replay_applied(db, &positions, None).await;
 
         let pause = Arc::new(CommitPause::new(CommitResult::Fail));
         let replay = Arc::new(Recorder {
@@ -92,6 +98,7 @@ async fn retention_keeps_source_until_final_parked_publication_recovers() {
             reached && applied_park(db, target.id, aged).await,
             "parked completion is old enough for cleanup and its publication is interrupted"
         );
+        assert_replay_applied(db, &positions, Some(target.id)).await;
         assert!(
             retained(db, now, &[target.id, fresh.id]).await
                 && applied_park(db, target.id, aged).await,
@@ -105,8 +112,42 @@ async fn retention_keeps_source_until_final_parked_publication_recovers() {
                     .is_ok_and(|rows| rows.is_empty()),
             "retention removes the old source and completed park after final publication recovers"
         );
+        assert!(
+            event_positions_in(db.database.connection(), &[target.id])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_replay_applied(db, &positions, Some(target.id)).await;
     })
     .await;
+}
+
+async fn positions_without_consumer(db: &EventsDatabase, event: Uuid) -> BTreeMap<Uuid, Position> {
+    let positions = event_positions_in(db.database.connection(), &[event, event])
+        .await
+        .unwrap();
+    assert_eq!(positions.len(), 1);
+    assert!(
+        applied_event_ids_in(db.database.connection(), "not_registered", &positions)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    positions
+}
+
+async fn assert_replay_applied(
+    db: &EventsDatabase,
+    positions: &BTreeMap<Uuid, Position>,
+    expected: Option<Uuid>,
+) {
+    assert_eq!(
+        applied_event_ids_in(db.database.connection(), "parked_replay", positions)
+            .await
+            .unwrap(),
+        expected.into_iter().collect(),
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

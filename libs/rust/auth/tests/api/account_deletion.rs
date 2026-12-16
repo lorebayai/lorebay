@@ -10,9 +10,10 @@ use axum::http::{Extensions, Method, Request, StatusCode};
 use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountDeletionError, AuthState, OrgTenant, OutsideIdentity, PersonCaller, ProfileChange,
-    ProfileError, TenantDeletionError, VerifiedCaller, change_profile, delete_account,
-    delete_org_tenant, org_role_in, remove_expired_credentials,
+    AccountDeletionError, AccountInbound, AuthState, OrgTenant, OutsideIdentity, PersonCaller,
+    ProfileChange, ProfileError, TenantDeletionError, VerifiedCaller, change_profile,
+    delete_account, delete_org_tenant, org_role_in, previous_account_addresses_in,
+    remove_expired_credentials,
 };
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
@@ -707,6 +708,7 @@ async fn deletion_resumes_after_a_crash_between_tenants() -> Result<()> {
         let alice = harness.account_id_from_records(&alice_p.to_string())?;
         let person_a = person_id_in(&harness, org_a, "alice").await?;
         let person_b = person_id_in(&harness, org_b, "alice").await?;
+        let retained = [retain_previous_email(&harness, alice).await?];
         delete_account(&harness.state, alice).await?;
         harness.take_records();
 
@@ -718,6 +720,12 @@ async fn deletion_resumes_after_a_crash_between_tenants() -> Result<()> {
         assert_commits(
             &harness.take_records(),
             &[vec![remove_person_record(org_a, person_a)]],
+        );
+        assert_eq!(
+            previous_account_addresses_in(db.database.connection(), &retained)
+                .await?
+                .len(),
+            1
         );
 
         let runner = harness.start_job(db).await?;
@@ -736,9 +744,37 @@ async fn deletion_resumes_after_a_crash_between_tenants() -> Result<()> {
                 vec![],
             ],
         );
+        assert!(
+            previous_account_addresses_in(db.database.connection(), &retained)
+                .await?
+                .is_empty()
+        );
         Ok(())
     })
     .await
+}
+
+async fn retain_previous_email(harness: &AuthHarness, account: Uuid) -> Result<Uuid> {
+    let inbound = AccountInbound::new(harness.state.clone());
+    for address in ["before@example.test", "after@example.test"] {
+        inbound
+            .change_account_email(account, address, Utc::now())
+            .await?;
+    }
+    let changes = wait_for_events(harness.state.database.connection(), 1, |event| {
+        event.kind == "account.email_changed"
+            && event.account_id == Some(account)
+            && event.metadata.get("had_previous_address") == Some(&json!(true))
+    })
+    .await?;
+    let retained = [changes[0].id];
+    assert_eq!(
+        previous_account_addresses_in(harness.state.database.connection(), &retained)
+            .await?
+            .len(),
+        1
+    );
+    Ok(retained[0])
 }
 
 #[tokio::test]

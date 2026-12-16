@@ -28,6 +28,7 @@ use crate::repository::account_change::{AccountChangeKind, AccountChangeReposito
 use crate::repository::account_deletion::AccountDeletionRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::account_previous_email::AccountPreviousEmailRepository;
 use crate::repository::device::DeviceRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -470,6 +471,11 @@ async fn delete_account_rows(
         .delete_by_account(account_id)
         .await?;
     AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await?;
+    AccountPreviousEmailRepository::builder()
         .connection(transaction)
         .build()
         .delete_by_account(account_id)

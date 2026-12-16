@@ -142,6 +142,17 @@ pub(super) enum Account {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum AccountPreviousEmail {
+    AccountId,
+    Address,
+    CreatedAt,
+    EventId,
+    EventSeq,
+    EventXid,
+    Table,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum AccountChange {
     AccountId,
     CreatedAt,

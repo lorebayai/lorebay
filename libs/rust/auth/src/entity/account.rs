@@ -32,6 +32,8 @@ pub enum Relation {
     AccountIdentity,
     #[sea_orm(has_many = "super::account_person::Entity")]
     AccountPerson,
+    #[sea_orm(has_many = "super::account_previous_email::Entity")]
+    AccountPreviousEmail,
     #[sea_orm(has_many = "super::device::Entity")]
     Device,
     #[sea_orm(has_many = "super::device_sign_in_request::Entity")]
@@ -53,6 +55,12 @@ impl Related<super::account_identity::Entity> for Entity {
 impl Related<super::account_person::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AccountPerson.def()
+    }
+}
+
+impl Related<super::account_previous_email::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AccountPreviousEmail.def()
     }
 }
 

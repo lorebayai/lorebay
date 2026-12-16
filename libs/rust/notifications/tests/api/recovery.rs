@@ -11,7 +11,7 @@ use futures_util::{FutureExt, StreamExt, poll};
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventWake, HandlerFailure, HandlerVersion, Hint, LiveBus,
     LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler, Presence, Scope, Start,
-    parked_events,
+    applied_event_ids_in, event_positions_in, parked_events,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, JobRunner, LeaseKey, ProcessRole, RunMode, RunningJobs};
@@ -95,6 +95,9 @@ async fn pipeline_job_advances_when_recipient_target_is_full() -> Result<()> {
         bus.stop(jobs).await?;
         committed.context("the first write did not commit")?;
         let connection = db.database.connection();
+        let positions = event_positions_in(connection, &[next.id]).await?;
+        assert!(applied_event_ids_in(connection, NOTIFICATIONS_CONSUMER, &positions).await?.is_empty(),
+            "A partial fan-out cannot release its retained event data");
         for (account, expected) in [(1, vec![event.id, next.id]), (2, vec![event.id]), (500, vec![event.id]), (1001, vec![account_event.id])] {
             let updates = list_inbox(connection, &inbox_query(Uuid::from_u128(account), tenant, 10)).await?;
             assert_eq!(

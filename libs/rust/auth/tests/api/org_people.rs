@@ -12,7 +12,7 @@ use lorebay_auth::{
     AccountInbound, AuthState, ChangedOrgPerson, CheckedOrgPerson, CreatedOrg, NewOrg,
     OrgPersonChange, OrgPersonError, OrgPersonTarget, PersonCaller, ProfileChange, VerifiedCaller,
     active_org_admins_in, change_org_person_checked_in, change_org_person_in, change_profile,
-    create_org, delete_account, org_members_in, org_role_in,
+    create_org, delete_account, org_members_in, org_role_in, previous_account_addresses_in,
 };
 use lorebay_core::OrgRole::{Admin, Member};
 use lorebay_core::RoleChange::{Changed, Unchanged};
@@ -102,9 +102,7 @@ async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Re
         let state = &configured;
         let alice = harness.personal_tenant("alice").await?;
         let account = harness.account_id_from_records(&alice.id)?;
-        AccountInbound::new(state.clone())
-            .change_account_email(account, "alice@example.com", Utc::now())
-            .await?;
+        assign_first_verified_email(state, account).await?;
         let bob = harness.personal_tenant("bob").await?;
         change_profile(
             state,
@@ -183,6 +181,26 @@ async fn make_org(harness: &AuthHarness, username: &str, slug: &str) -> Result<C
         },
     )
     .await?)
+}
+
+async fn assign_first_verified_email(state: &AuthState, account: Uuid) -> Result<()> {
+    AccountInbound::new(state.clone())
+        .change_account_email(account, "alice@example.com", Utc::now())
+        .await?;
+    let changes = wait_for_events(state.database.connection(), 1, |event| {
+        event.kind == "account.email_changed" && event.account_id == Some(account)
+    })
+    .await?;
+    assert_eq!(
+        json!(changes[0].metadata),
+        json!({"had_previous_address": false})
+    );
+    assert!(
+        previous_account_addresses_in(state.database.connection(), &[changes[0].id])
+            .await?
+            .is_empty()
+    );
+    Ok(())
 }
 
 #[tokio::test]

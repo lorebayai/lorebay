@@ -39,7 +39,6 @@ const SESSION_HISTORY: &[RetentionChild] = &[RetentionChild {
 }];
 
 pub fn retention_rules(_config: &Config, sign_in_retention: Duration) -> Vec<RetentionRule> {
-    // TODO(#434): retain the previous addresses of email changes.
     vec![
         RetentionRule::builder()
             .table("agent_sign_in")

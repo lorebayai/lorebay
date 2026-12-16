@@ -3,8 +3,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
+use lorebay_auth::EMAIL_HAD_PREVIOUS_ADDRESS;
 use lorebay_core::{Event, FAN_OUT_PART, HandlerFailure};
 use lorebay_database::Database;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::preferences::preferences_for_accounts;
@@ -311,6 +313,12 @@ async fn read_addresses(
     updates: &mut HashMap<Uuid, PreparedUpdate>,
     deleting: &HashSet<Uuid>,
 ) -> Result<()> {
+    let ids = previous_event_ids(events, updates, deleting);
+    let previous = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        directory.previous_addresses(&ids).await?
+    };
     for event in events {
         let Some(update) = updates
             .get_mut(&event.id)
@@ -331,11 +339,41 @@ async fn read_addresses(
                 .iter()
                 .any(|recipient| !deleting.contains(&recipient.id))
         {
-            delivery.destination = Destination::Previous;
-            delivery.address = directory.previous_address(event.id).await?;
+            if event.metadata.get(EMAIL_HAD_PREVIOUS_ADDRESS) == Some(&Value::Bool(false)) {
+                delivery.pace = None;
+                delivery.relay = RelayCopy::Off;
+            } else {
+                delivery.destination = Destination::Previous;
+                delivery.address = previous.get(&event.id).cloned().flatten();
+            }
         }
     }
     Ok(())
+}
+
+fn previous_event_ids(
+    events: &[Event],
+    updates: &HashMap<Uuid, PreparedUpdate>,
+    deleting: &HashSet<Uuid>,
+) -> Vec<Uuid> {
+    events
+        .iter()
+        .filter(|event| {
+            event.kind == "account.email_changed"
+                && event.metadata.get(EMAIL_HAD_PREVIOUS_ADDRESS) != Some(&Value::Bool(false))
+                && updates.get(&event.id).is_some_and(|update| {
+                    update.delivery.pace.is_some()
+                        && !update.delivery.addressed()
+                        && update
+                            .recipients
+                            .iter()
+                            .any(|recipient| !deleting.contains(&recipient.id))
+                })
+        })
+        .map(|event| event.id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug)]

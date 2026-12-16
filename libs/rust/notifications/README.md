@@ -57,8 +57,8 @@ Register `NotificationRetentionJob` with the same bus and clock. It expires
 updates by event time in bounded batches after 90 days and queues an Inbox
 hint per affected account. It clears read state when the last generation
 disappears, holds codes at least 90 more days, keeps held counts accurate and
-prunes delivery intents. Give `retention_rules` (batch windows, assigned relay
-items) to `RetentionJob` and `purge_functions` to the erasure registry.
+prunes delivery intents and Auth's previous addresses after active intake fully applies them, excluding partial and unapplied parked events, even without email sending.
+Give `retention_rules` (batch windows, assigned relay items) to `RetentionJob` and `purge_functions` to the erasure registry.
 
 Run the checks from the repository root. Postgres integration needs Docker.
 

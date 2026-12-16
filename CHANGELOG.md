@@ -39,6 +39,15 @@ that depends on a crate under `libs/rust/` can observe.
   keys of actually canceled tasks.
 - Confirmed disconnect replays report no new work effects after an agent rejoins.
 
+- **Breaking (schema):** The accounts create migration adds
+  `account_previous_email`. Recreate development databases. Verified email
+  replacements retain the previous address per event until notification intake
+  fully applies it; account erasure removes retained addresses. First verified
+  assignments keep their Inbox update without sending to a previous address.
+- **Breaking (Library):** Email-change events include the address-free
+  `had_previous_address` flag. Notification intake reads predecessors once per
+  batch through `RecipientDirectory::previous_addresses`, whose default bridges
+  the existing singular read.
 - **Breaking (Library):** Request-created events name their waiter as a
   recipient and retain their public kind, blocking state and asker identities.
   Request resolutions include a personal asker among their recipients and

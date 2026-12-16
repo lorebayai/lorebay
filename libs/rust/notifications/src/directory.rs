@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
 use anyhow::Result;
@@ -54,6 +54,20 @@ pub trait RecipientDirectory: Send + Sync {
     /// The caller treats an absent required address as a handler failure. Errors from the
     /// read preserve their cause and carry safe diagnostics without the address.
     fn previous_address(&self, event_id: Uuid) -> BoxFuture<'_, Result<Option<String>>>;
+
+    /// Reads once per intake batch; storage-backed directories override the legacy bridge with a bulk read.
+    fn previous_addresses<'a>(
+        &'a self,
+        event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, Option<String>>>> {
+        Box::pin(async move {
+            let mut addresses = HashMap::new();
+            for id in event_ids.iter().copied().collect::<BTreeSet<_>>() {
+                addresses.insert(id, self.previous_address(id).await?);
+            }
+            Ok(addresses)
+        })
+    }
 
     /// The tenant ID and person ID of each account's Personal namespace.
     fn personal_namespaces<'a>(

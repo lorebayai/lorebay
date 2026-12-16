@@ -392,17 +392,31 @@ macro_rules! __account_hosted_scenarios {
                     "alice",
                     Some("new@example.com"),
                 )?;
-                driver.assert_account_event(
+                let first = driver.assert_account_event(
                     "account.email_changed",
                     "ChangeProfile",
                     session.account,
-                    json!({}),
+                    json!({"had_previous_address": true}),
                 );
                 driver
                     .inbound()
                     .change_account_email(session.account, "new@example.com", driver.now())
                     .await?;
                 assert!(driver.take_events().is_empty());
+                driver.account_store()
+                    .change_email(None, &session.account.to_string(), "newer@example.com")
+                    .await?;
+                let second = driver.assert_account_event(
+                    "account.email_changed", "ChangeProfile", session.account,
+                    json!({"had_previous_address": true}),
+                );
+                let previous = ::lorebay_auth::previous_account_addresses_in(
+                    driver.state().database.connection(), &[first, second, first],
+                ).await?;
+                assert_eq!(previous.len(), 2);
+                assert_eq!(previous[&first].expose(), "alice@example.com");
+                assert_eq!(previous[&second].expose(), "new@example.com");
+                assert!(!format!("{previous:?}").contains("@example.com"));
                 assert!(matches!(
                     driver
                         .inbound()
@@ -413,7 +427,7 @@ macro_rules! __account_hosted_scenarios {
                 driver.assert_profile(
                     &driver.profile(&session.bearer).await?,
                     "alice",
-                    Some("new@example.com"),
+                    Some("newer@example.com"),
                 )?;
                 assert_eq!(driver.profile(&other.bearer).await?, unchanged);
                 assert!(driver.take_events().is_empty());
@@ -1669,7 +1683,7 @@ macro_rules! __identity_lifecycle_support {
             operation: &str,
             account: Uuid,
             metadata: Value,
-        ) {
+        ) -> Uuid {
             let events: Vec<_> = self
                 .take_events()
                 .into_iter()
@@ -1690,6 +1704,7 @@ macro_rules! __identity_lifecycle_support {
             assert!(event.states.is_none());
             assert_eq!(event.refs, Refs::default());
             assert_ne!(event.position, Position::START);
+            event.id
         }
 
         pub async fn assert_ended(&self, bearer: &Secret<String>) -> Result<()> {

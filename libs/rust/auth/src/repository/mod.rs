@@ -12,6 +12,7 @@ pub(crate) mod account_change;
 pub(crate) mod account_deletion;
 pub(crate) mod account_identity;
 pub(crate) mod account_person;
+pub(crate) mod account_previous_email;
 pub(crate) mod agent_sign_in;
 pub(crate) mod device;
 pub(crate) mod device_sign_in_request;

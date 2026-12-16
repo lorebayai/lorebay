@@ -113,9 +113,10 @@ pub(crate) async fn append_account_event(
     library: &LibraryState,
     transaction: &DatabaseTransaction,
     event: AccountEvent,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Uuid> {
+    let id = Uuid::now_v7();
     let event = Event::builder()
-        .id(Uuid::now_v7())
+        .id(id)
         .kind(event.kind.name())
         .schema_version(1_i16)
         .operation(event.operation)
@@ -124,7 +125,7 @@ pub(crate) async fn append_account_event(
         .metadata(event.metadata)
         .build();
     library.events().append(transaction, &[event]).await?;
-    Ok(())
+    Ok(id)
 }
 
 impl AccountEventKind {

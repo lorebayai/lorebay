@@ -14,6 +14,7 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(account()).await?;
+        create_previous_email_table(manager).await?;
         manager.create_table(account_change()).await?;
         manager.create_table(account_deletion()).await?;
         manager.create_table(account_identity()).await?;
@@ -70,6 +71,36 @@ impl MigrationTrait for Migration {
             .await?;
         Ok(())
     }
+}
+
+async fn create_previous_email_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let table = Table::create()
+        .table(AccountPreviousEmail::Table)
+        .col(uuid(AccountPreviousEmail::EventId).primary_key())
+        .col(uuid(AccountPreviousEmail::AccountId))
+        .col(big_integer(AccountPreviousEmail::EventXid))
+        .col(big_integer(AccountPreviousEmail::EventSeq))
+        .col(text(AccountPreviousEmail::Address))
+        .col(timestamp_with_time_zone(AccountPreviousEmail::CreatedAt))
+        .check((
+            "account_previous_email_address_check",
+            length(AccountPreviousEmail::Address).between(1, 254),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("account_previous_email_account_id_fkey")
+                .from(AccountPreviousEmail::Table, AccountPreviousEmail::AccountId)
+                .to(Account::Table, Account::Id),
+        )
+        .to_owned();
+    manager.create_table(table).await?;
+    manager
+        .create_index(index(
+            "account_previous_email_account_id_idx",
+            AccountPreviousEmail::Table,
+            [AccountPreviousEmail::AccountId],
+        ))
+        .await
 }
 
 fn person_sign_in() -> TableCreateStatement {
