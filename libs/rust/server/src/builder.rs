@@ -11,9 +11,9 @@ use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
     AccountStore, AllowlistChange, AllowlistError, AuthState, Identity, OrgTenant, PeopleSource,
-    SignInMethod, UsersFileAccountMap, UsersFileAccounts, change_allowlist_in,
-    default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
-    token_verifier,
+    SetupLinkUsedCallback, SignInMethod, SignUpPolicy, UsersFileAccountMap, UsersFileAccounts,
+    change_allowlist_in, default_account_store, default_bot_check, default_sign_in_methods,
+    default_sign_up_policy, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -248,6 +248,12 @@ impl ServerBuilder {
         self
     }
 
+    /// Runs the host's callback inside every fresh acceptance that uses a setup link.
+    pub fn on_setup_link_used(mut self, callback: Arc<dyn SetupLinkUsedCallback>) -> Self {
+        self.parts.insert(callback);
+        self
+    }
+
     /// Declares the problem codes the host's own operations answer, each once and outside
     /// Core's categories; a breach refuses startup, naming the code.
     pub fn problem_codes(mut self, codes: Vec<ErrorCode>) -> Self {
@@ -283,6 +289,13 @@ impl ServerBuilder {
     /// with a users file and none otherwise; a host adds its own `SignInMethod` for others.
     pub fn sign_in_methods(mut self, methods: Vec<Arc<dyn SignInMethod>>) -> Self {
         self.parts.insert(methods);
+        self
+    }
+
+    /// Replaces `default_sign_up_policy`, which a host may build from the same identity
+    /// configuration and wrap. Existing accounts sign in without asking it.
+    pub fn sign_up_policy(mut self, policy: Arc<dyn SignUpPolicy>) -> Self {
+        self.parts.insert(policy);
         self
     }
 

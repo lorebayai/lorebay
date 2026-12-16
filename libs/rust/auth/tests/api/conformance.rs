@@ -26,6 +26,7 @@ async fn make_hosted(scenario: impl AsyncFnOnce(&IdentityDriver) -> Result<()>) 
                 .session("platform_session")
                 .amr("authentication")
                 .build(),
+            None,
         )
         .await?;
         let result = scenario(&driver).await;

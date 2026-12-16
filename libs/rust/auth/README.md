@@ -27,7 +27,7 @@ problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 `org_role_in`, `active_org_admins_in` and `org_members_in` read the supplied connection: active roles/admins and members' verified addresses/deletion state, tenant-scoped.
 `change_org_person_in` shares PATCH authorization and changes name/role in a Host write, retaining its caller channel.
 `create_setup_link` gives/renews 72h org links with codes only on creation; `setup_link_address` builds their URL.
-`create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction.
+`create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`.
 `read_setup_link_in` borrows that transaction; `normalized_address` and `keyed_hash` share the server's address keys.
 `create_org` owns the org/admin/optional-space write; `create_org_in_write` takes a Host's `Write`. Commit joint rows through `finish_write`, or roll back on error.
 `add_org_person` adds/restores as admin. `invite_org_person` checks admin/policy

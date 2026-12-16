@@ -956,6 +956,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- A first password sign-in that the sign-up policy refuses answers
+  `403 sign_up.not_allowed` instead of `500 server.internal`.
 - Startup bounds each erasure-journal network call at five seconds and names
   a timed-out step. Lock-check timeouts log the journal bucket and step.
   Duplicate job or lease keys among known jobs are refused before creating
@@ -1053,6 +1055,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `lorebay-server` adds `ServerBuilder::sign_up_policy`, which replaces the
+  configured policy on every path that decides a new account and in
+  discovery's `sign_up`. A Host may wrap `default_sign_up_policy`. Existing
+  accounts sign in without asking it.
+- `lorebay-auth` adds `SetupLinkUsedCallback`, registered with
+  `ServerBuilder::on_setup_link_used`. Every fresh acceptance that uses a
+  setup link calls it once in its own transaction, before in-write consumers,
+  whether the person is added or already in. A retry after a rollback calls
+  it again; a replay does not. Its error fails the acceptance, and a Host
+  that supplied the transaction must roll it back.
 - **Breaking:** `@lorebay/web` gates, matches and navigates host pages alongside
   shared pages, including named search, nav modes and declared live hints.
   Host context and endpoints retain host surface names; role choices honor

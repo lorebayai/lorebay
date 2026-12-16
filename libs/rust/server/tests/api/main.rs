@@ -22,6 +22,7 @@ mod blob_store;
 mod commands;
 mod discovery;
 mod helpers;
+mod host_accounts;
 mod namespaces;
 mod org_directory;
 mod reference_host;
