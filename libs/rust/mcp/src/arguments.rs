@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use rmcp::model::{JsonObject, Tool};
 use serde::de::DeserializeOwned;
@@ -7,9 +8,10 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, Caller, CheckpointBody, CheckpointHeadline, CheckpointSteps, NewCheckpoint,
-    PageOptions, TaskChanges, TaskFilters, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude,
-    TaskKeyword, TaskResult, TaskState, TaskStateError, TaskTitle, WriteOperation,
+    CallTarget, Caller, CheckpointBody, CheckpointHeadline, CheckpointSteps, MAX_PEOPLE_FILTER_IDS,
+    NewCheckpoint, OrgRole, PageOptions, PeopleListOptions, PeopleSort, TaskChanges, TaskFilters,
+    TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult, TaskState,
+    TaskStateError, TaskTitle, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -203,6 +205,67 @@ impl Arguments {
         };
         changes.validate()?;
         Ok(changes)
+    }
+
+    pub fn people(&self) -> Result<PeopleListOptions, ToolError> {
+        let person_ids = self
+            .values
+            .get("person_id")
+            .map(|value| {
+                let invalid = || {
+                    ToolError::validation_field(
+                        "person_id",
+                        "invalid",
+                        "Send 1 to 100 canonical lowercase hyphenated person UUIDs.",
+                    )
+                };
+                let values = value.as_array().ok_or_else(invalid)?;
+                if values.is_empty() || values.len() > MAX_PEOPLE_FILTER_IDS {
+                    return Err(invalid());
+                }
+                values
+                    .iter()
+                    .map(|value| {
+                        let text = value.as_str().ok_or_else(invalid)?;
+                        Uuid::parse_str(text)
+                            .ok()
+                            .filter(|id| id.to_string() == text)
+                            .ok_or_else(invalid)
+                    })
+                    .collect::<Result<BTreeSet<_>, _>>()
+            })
+            .transpose()?;
+        let role = self
+            .optional_string("role")
+            .map(|role| {
+                OrgRole::parse(&role).ok_or_else(|| {
+                    ToolError::validation_field(
+                        "role",
+                        "invalid",
+                        "`role` must be admin or member.",
+                    )
+                })
+            })
+            .transpose()?;
+        let sort = match self.optional_string("sort").as_deref() {
+            None | Some("name") => PeopleSort::Name,
+            Some("role") => PeopleSort::Role,
+            _ => {
+                return Err(ToolError::validation_field(
+                    "sort",
+                    "invalid",
+                    "`sort` must be name or role.",
+                ));
+            }
+        };
+        Ok(PeopleListOptions::builder()
+            .former(self.enabled("former"))
+            .find(self.optional_string("find"))
+            .role(role)
+            .person_ids(person_ids)
+            .sort(sort)
+            .page(self.page()?)
+            .build())
     }
 
     pub fn spaces_q(&self) -> Result<Option<TaskKeyword>, ToolError> {

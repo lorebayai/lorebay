@@ -5,7 +5,8 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use lorebay_core::{
-    MAX_PEOPLE_FILTER_IDS, OrgRole, PageOptions, PeopleListOptions, PeopleSort, read_namespace,
+    ListedDirectoryPerson, MAX_PEOPLE_FILTER_IDS, OrgRole, PageOptions, PeopleListOptions,
+    PeopleSort, read_namespace,
 };
 use lorebay_http::{
     ApiTime, PageQuery, ProblemResponse, malformed, server_internal, validation_failed,
@@ -19,8 +20,8 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
+use crate::domain::list_users;
 use crate::domain::stored::stored_id;
-use crate::domain::{DirectoryPerson, list_users};
 use crate::me::namespaces::NamespaceListRole;
 use crate::problem::{not_found, person_problem, tenant_problem};
 
@@ -284,9 +285,9 @@ pub(crate) struct PeoplePage {
     responses(
         (status = 200, body = PeoplePage),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.disconnected; agent.no_space; caller.person_only; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
@@ -322,7 +323,7 @@ pub(crate) async fn list(
     ))
 }
 
-fn person_list_item(item: DirectoryPerson) -> Result<PersonListItem, ProblemResponse> {
+fn person_list_item(item: ListedDirectoryPerson) -> Result<PersonListItem, ProblemResponse> {
     let role = item
         .role
         .as_deref()

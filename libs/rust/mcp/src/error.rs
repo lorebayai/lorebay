@@ -3,7 +3,8 @@ use std::error::Error;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, CheckpointStepsError, KnowledgeError, KnowledgeInputError,
-    PersonRequestError, SpaceError, TaskChangeError, TaskError, TaskTextError,
+    PersonError, PersonRequestError, SpaceError, TaskChangeError, TaskError, TaskTextError,
+    TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -209,6 +210,26 @@ impl ToolError {
         }
         tracing::error!(%error, "MCP operation failed");
         Self::internal()
+    }
+}
+
+impl From<PersonError> for ToolError {
+    fn from(error: PersonError) -> Self {
+        match &error {
+            PersonError::Caller(error) | PersonError::Tenant(TenantError::Caller(error)) => {
+                Self::from_caller(error)
+            }
+            PersonError::Tenant(TenantError::NotFound) => Self::operation(
+                NOT_FOUND_GENERIC.code,
+                "This namespace doesn't exist or you don't have access.".into(),
+            ),
+            PersonError::InvalidCursor => Self::invalid_cursor(),
+            PersonError::InvalidPageSize(_) => Self::invalid_limit(),
+            PersonError::InvalidFilter { field, detail } => {
+                Self::validation_field(field, "invalid", detail)
+            }
+            error => Self::from_operation(error.code(), error),
+        }
     }
 }
 

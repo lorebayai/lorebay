@@ -50,7 +50,7 @@ pub(crate) struct PeopleQuery<'a> {
     pub sort: PeopleSort,
     pub after: Option<PeopleAfter>,
     pub limit: u64,
-    pub role_source: SelectStatement,
+    pub role_source: Option<SelectStatement>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -146,7 +146,8 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
     }
 
     pub async fn query_page(&self, request: PeopleQuery<'_>) -> Result<PersonQueryPage, DbErr> {
-        if request.person_ids.is_some_and(BTreeSet::is_empty)
+        if (request.role_source.is_none() && request.role.is_some())
+            || request.person_ids.is_some_and(BTreeSet::is_empty)
             || request.find.is_some_and(|find| find.contains('\0'))
         {
             return Ok(PersonQueryPage::builder()
@@ -249,12 +250,15 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
 
 fn base_people_query(backend: DbBackend, request: &PeopleQuery<'_>) -> SelectStatement {
     let mut query = Query::select();
-    query.from(Entity).join_subquery(
-        JoinType::LeftJoin,
-        request.role_source.clone(),
-        Roles::Table,
-        Expr::col((Entity, Column::Id)).eq(Expr::col((Roles::Table, Roles::PersonId))),
-    );
+    query.from(Entity);
+    if let Some(role_source) = &request.role_source {
+        query.join_subquery(
+            JoinType::LeftJoin,
+            role_source.clone(),
+            Roles::Table,
+            Expr::col((Entity, Column::Id)).eq(Expr::col((Roles::Table, Roles::PersonId))),
+        );
+    }
     let mut condition =
         Condition::all().add(Expr::col((Entity, Column::TenantId)).eq(stored_id(request.tenant)));
     if !request.former {
@@ -293,14 +297,19 @@ fn build_page_query(
         .column((Entity, Column::CreatedAt))
         .column((Entity, Column::RemovedAt))
         .column((Entity, Column::Left))
-        .column((Entity, Column::TakesOwnerless))
-        .column((Roles::Table, Roles::Role));
+        .column((Entity, Column::TakesOwnerless));
+    let has_roles = request.role_source.is_some();
+    if has_roles {
+        query.column((Roles::Table, Roles::Role));
+    } else {
+        query.expr_as(Expr::val(None::<String>), Roles::Role);
+    }
     if let Some(after) = request.after {
-        query.cond_where(after_condition(backend, after));
+        query.cond_where(after_condition(backend, after, has_roles));
     }
     let name_expr = collated(backend, Expr::col((Entity, Column::Name)));
     if request.sort == PeopleSort::Role {
-        query.order_by_expr(role_rank_expr(), Order::Asc);
+        query.order_by_expr(role_rank_expr(has_roles), Order::Asc);
     }
     query
         .order_by_expr(name_expr, Order::Asc)
@@ -309,7 +318,10 @@ fn build_page_query(
     query
 }
 
-fn role_rank_expr() -> SimpleExpr {
+fn role_rank_expr(has_roles: bool) -> SimpleExpr {
+    if !has_roles {
+        return Expr::val(2);
+    }
     CaseStatement::new()
         .case(Expr::col((Roles::Table, Roles::Role)).eq("admin"), 0)
         .case(Expr::col((Roles::Table, Roles::Role)).eq("member"), 1)
@@ -317,13 +329,13 @@ fn role_rank_expr() -> SimpleExpr {
         .into()
 }
 
-fn after_condition(backend: DbBackend, after: PeopleAfter) -> Condition {
+fn after_condition(backend: DbBackend, after: PeopleAfter, has_roles: bool) -> Condition {
     let name_expr = collated(backend, Expr::col((Entity, Column::Name)));
     let id_expr = Expr::col((Entity, Column::Id));
     match after {
         PeopleAfter::Name { name, id } => name_after_condition(name_expr, id_expr, name, id),
         PeopleAfter::Role { rank, name, id } => {
-            let rank_expr = role_rank_expr();
+            let rank_expr = role_rank_expr(has_roles);
             let name_after = name_after_condition(name_expr, id_expr, name, id);
             Condition::any()
                 .add(rank_expr.clone().gt(rank))

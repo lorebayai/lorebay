@@ -561,6 +561,7 @@ async fn assert_tools(version: &str, response: Response) {
     let tools = body["result"]["tools"].as_array().unwrap();
     let expected = [
         ("list_spaces", true),
+        ("list_people", true),
         ("ask_approval", false),
         ("ask_question", false),
         ("create_task", false),
@@ -620,7 +621,12 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
     assert_eq!(tool["annotations"]["openWorldHint"], false);
     if matches!(
         name,
-        "list_spaces" | "list_tasks" | "list_knowledge" | "list_requests" | "get_task"
+        "list_spaces"
+            | "list_people"
+            | "list_tasks"
+            | "list_knowledge"
+            | "list_requests"
+            | "get_task"
     ) {
         assert_paged_tool(tool, name);
     }

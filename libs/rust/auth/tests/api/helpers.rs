@@ -25,10 +25,10 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AgentSignInTimers, AuthState, Config,
     FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep,
-    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver,
-    cli_sign_in_routes, consent_decision_route, consent_request_routes, default_account_store,
-    default_sign_up_policy, hash_password, jobs, link_routes, oauth_routes, profile_routes, routes,
-    session_routes, state as auth_state, token_verifier,
+    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
+    caller_resolver, cli_sign_in_routes, consent_decision_route, consent_request_routes,
+    default_account_store, default_sign_up_policy, hash_password, jobs, link_routes, oauth_routes,
+    profile_routes, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
@@ -499,6 +499,7 @@ impl AuthHarness {
         let identity =
             Arc::new(Identity::new(&config, bases.api.as_str(), &parts, org_tenant).await?);
         parts.insert(identity);
+        parts.insert(token_verifier(&parts)?);
         parts.insert(build_library_state_with_consumers(
             db.database.clone(),
             records.clone(),
@@ -506,7 +507,6 @@ impl AuthHarness {
             Vec::new(),
             &parts,
         )?);
-        parts.insert(token_verifier(&parts)?);
         parts.insert(default_sign_up_policy(&config));
         Ok(Self::builder()
             .dir(dir)
@@ -531,6 +531,9 @@ impl AuthHarness {
         overrides.clock = Some(state.clock.clone());
         overrides.rate_limits = self.parts.get::<Arc<dyn RateLimitStore>>();
         overrides.hash_key = Some(state.identity.hash_key());
+        if overrides.caller.is_none() {
+            overrides.caller = Some(caller_resolver(&self.parts, WEB_API_SURFACE)?);
+        }
         let mut updated = state.clone();
         updated.library = build_library_state_with(
             state.database.clone(),
@@ -555,6 +558,7 @@ impl AuthHarness {
             self.hold.clone(),
             vec![host.clone()],
             LibraryOverrides {
+                caller: Some(caller_resolver(&self.parts, WEB_API_SURFACE)?),
                 policy: Some(host.clone()),
                 entitlements: Some(entitlements),
                 clock: Some(state.clock.clone()),
@@ -630,6 +634,7 @@ impl AuthHarness {
             )
             .await?,
         ));
+        parts.insert(token_verifier(parts)?);
         parts.insert(build_library_state_with_consumers(
             self.state.database.clone(),
             self.records.clone(),
@@ -637,7 +642,6 @@ impl AuthHarness {
             consumers,
             parts,
         )?);
-        parts.insert(token_verifier(parts)?);
         self.state = auth_state(parts)?;
         Ok(())
     }
@@ -1965,6 +1969,7 @@ fn build_library_state_with_consumers(
         hold,
         consumers,
         LibraryOverrides {
+            caller: Some(caller_resolver(parts, WEB_API_SURFACE)?),
             entitlements: parts.get::<Arc<dyn Entitlements>>(),
             clock: parts.get::<Arc<dyn Clock>>(),
             rate_limits: parts.get::<Arc<dyn RateLimitStore>>(),

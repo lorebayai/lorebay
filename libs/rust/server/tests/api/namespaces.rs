@@ -1019,6 +1019,16 @@ fn assert_people_openapi(document: &Value) {
             assert_eq!(p["in"], "query", "{p}");
         }
     }
+    assert!(
+        people_op["responses"]["401"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("agent_sign_in.ended")
+    );
+    assert_eq!(
+        people_op["responses"]["403"]["description"],
+        "agent.disconnected; agent.no_space; caller.person_only; space.sponsor_removed; a refusal's own code, for a rule"
+    );
     assert_people_query_schemas(document, &param);
     assert_people_response_schema(document, people_op);
 }

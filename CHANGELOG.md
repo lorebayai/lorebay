@@ -8,6 +8,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (Library):** `lorebay_core::list_people` accepts agent callers.
+- Agents can list namespace people through MCP `list_people` and the Web API,
+  with name search, role and person-ID filters, former people, ordering, paging
+  and totals. Name search never searches email addresses.
+- **Library:** `list_directory_people` shares directory roles and live sponsored
+  agent counts through `CallerResolver::tenant_roles_select` and
+  `CallerResolver::sponsored_agent_counts`. Their defaults return no roles and
+  zero agent counts.
 - **Library:** Hosts register request kinds with `ServerBuilder::request_kinds`
   and ask them in a space with `ask_request`. Decisions enforce the registered
   required parts and run the host's check and effect in the decision

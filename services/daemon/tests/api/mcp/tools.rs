@@ -17,6 +17,7 @@ mod body_errors;
 mod filters;
 mod idempotency;
 mod knowledge;
+mod people;
 mod person_requests;
 mod task_lifecycle;
 mod task_review;

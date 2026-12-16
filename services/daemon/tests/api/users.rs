@@ -153,7 +153,7 @@ fn assert_rfc3339_millis(raw: &str) {
 }
 
 #[tokio::test]
-async fn list_users_fails_when_caller_is_agent() {
+async fn list_users_allows_agent_and_refuses_people_only_routes() {
     let server = Server::restart_with_users(
         TempDir::new().unwrap(),
         &[
@@ -175,12 +175,11 @@ async fn list_users_fails_when_caller_is_agent() {
             .len(),
         4
     );
-    assert_problem(
-        list_response(&namespace_path("/people"), &server, &agent.tokens, &[]).await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
+    let person_page = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
+    assert_eq!(
+        list_page(&server, &agent.tokens, &namespace_path("/people"), &[]).await,
+        person_page
+    );
     assert_agent_namespaces_refused(&server, &agent.tokens).await;
     let addition = json!({"person":"bob","role":"viewer"});
     let role = json!({"role":"viewer"});

@@ -83,6 +83,68 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
     })
 }
 
+// The daemon has no setup-link issuer; this fixture links hosted accounts into its org.
+pub async fn link_org(server: &Server, account: &str, username: &str, role: &str) -> Result<()> {
+    let database = server.open_database().await;
+    let transaction = database.begin().await?;
+    let person = Uuid::now_v7();
+    let tenant = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("space_tenant"))
+        .and_where(Expr::col(Alias::new("slug")).eq("team"))
+        .to_owned();
+    let select = Query::select()
+        .expr(Expr::value(person))
+        .expr(Expr::col(Alias::new("id")))
+        .expr(Expr::value(username))
+        .expr(Expr::value(username))
+        .expr(Expr::value(person_name_search_key(username)))
+        .expr(Expr::value(Utc::now().fixed_offset()))
+        .expr(Expr::value(false))
+        .from(Alias::new("space_tenant"))
+        .and_where(Expr::col(Alias::new("slug")).eq("team"))
+        .to_owned();
+    let columns = [
+        "id",
+        "tenant_id",
+        "username",
+        "name",
+        "name_folded",
+        "created_at",
+        "left",
+    ]
+    .map(Alias::new);
+    let role = if role == "owner" { "admin" } else { "member" };
+    transaction
+        .execute(
+            &Query::insert()
+                .into_table(Alias::new("space_person"))
+                .columns(columns)
+                .select_from(select)?
+                .to_owned(),
+        )
+        .await?;
+    let select = Query::select()
+        .expr(Expr::value(Uuid::parse_str(account)?))
+        .expr(Expr::col(Alias::new("id")))
+        .expr(Expr::value(person))
+        .expr(Expr::value(role))
+        .from_subquery(tenant, Alias::new("org"))
+        .to_owned();
+    transaction
+        .execute(
+            &Query::insert()
+                .into_table(Alias::new("account_person"))
+                .columns(["account_id", "tenant_id", "person_id", "role"].map(Alias::new))
+                .select_from(select)?
+                .to_owned(),
+        )
+        .await?;
+    transaction.commit().await?;
+    database.close().await?;
+    Ok(())
+}
+
 const AUDIENCE: &str = "identity-conformance";
 
 struct DaemonHost {
@@ -113,7 +175,7 @@ impl FixtureHost for DaemonHost {
                 .build();
             let account_id = profile["id"].as_str().context("profile id")?.to_owned();
             if let Some(role) = role {
-                self.link_org(&account_id, &username, &role).await?;
+                link_org(&self.server, &account_id, &username, &role).await?;
             }
             let namespaces: Value = self
                 .server
@@ -200,70 +262,6 @@ impl FixtureHost for DaemonHost {
 }
 
 impl DaemonHost {
-    // The setup-link issuer has no daemon route. This is the single enumerated
-    // setup write: link a hosted account into the already bootstrapped org.
-    // The org is selected in SQL; all discovery and assertions stay on HTTP.
-    async fn link_org(&self, account: &str, username: &str, role: &str) -> Result<()> {
-        let database = self.server.open_database().await;
-        let transaction = database.begin().await?;
-        let person = Uuid::now_v7();
-        let tenant = Query::select()
-            .column(Alias::new("id"))
-            .from(Alias::new("space_tenant"))
-            .and_where(Expr::col(Alias::new("slug")).eq("team"))
-            .to_owned();
-        let select = Query::select()
-            .expr(Expr::value(person))
-            .expr(Expr::col(Alias::new("id")))
-            .expr(Expr::value(username))
-            .expr(Expr::value(username))
-            .expr(Expr::value(person_name_search_key(username)))
-            .expr(Expr::value(Utc::now().fixed_offset()))
-            .expr(Expr::value(false))
-            .from(Alias::new("space_tenant"))
-            .and_where(Expr::col(Alias::new("slug")).eq("team"))
-            .to_owned();
-        let columns = [
-            "id",
-            "tenant_id",
-            "username",
-            "name",
-            "name_folded",
-            "created_at",
-            "left",
-        ]
-        .map(Alias::new);
-        let role = if role == "owner" { "admin" } else { "member" };
-        transaction
-            .execute(
-                &Query::insert()
-                    .into_table(Alias::new("space_person"))
-                    .columns(columns)
-                    .select_from(select)?
-                    .to_owned(),
-            )
-            .await?;
-        let select = Query::select()
-            .expr(Expr::value(Uuid::parse_str(account)?))
-            .expr(Expr::col(Alias::new("id")))
-            .expr(Expr::value(person))
-            .expr(Expr::value(role))
-            .from_subquery(tenant, Alias::new("org"))
-            .to_owned();
-        transaction
-            .execute(
-                &Query::insert()
-                    .into_table(Alias::new("account_person"))
-                    .columns(["account_id", "tenant_id", "person_id", "role"].map(Alias::new))
-                    .select_from(select)?
-                    .to_owned(),
-            )
-            .await?;
-        transaction.commit().await?;
-        database.close().await?;
-        Ok(())
-    }
-
     async fn cli_token(&self, person: &PersonHandle, namespace: &OrgHandle) -> Result<Value> {
         let pending = codes(&self.server).await;
         let path = format!(

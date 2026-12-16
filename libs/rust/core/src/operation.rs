@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt;
 use std::num::NonZeroU32;
@@ -18,6 +19,7 @@ use lorebay_http::{
 use lorebay_types::{Clock, HashKey, SystemClock};
 
 use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::SelectStatement;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -106,6 +108,21 @@ impl Caller {
 }
 
 pub trait CallerResolver: Send + Sync {
+    /// Supplies directory roles; without an override roles are null and role filters match no one.
+    fn tenant_roles_select(&self, _tenant_id: Uuid) -> Option<SelectStatement> {
+        None
+    }
+
+    /// Counts live sponsored agents in the read transaction; without an override counts are zero.
+    fn sponsored_agent_counts<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sponsors: &'a [Uuid],
+    ) -> BoxFuture<'a, InterfaceResult<HashMap<Uuid, u64>>> {
+        Box::pin(async { Ok(HashMap::new()) })
+    }
+
     fn connected_agent_in_space<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
@@ -464,6 +481,21 @@ impl LibraryState {
             records: context.records,
             rate_limit_reservation: context.rate_limit_reservation,
         })
+    }
+
+    pub(crate) fn tenant_roles_select(&self, tenant_id: Uuid) -> Option<SelectStatement> {
+        self.caller.tenant_roles_select(tenant_id)
+    }
+
+    pub(crate) async fn sponsored_agent_counts(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsors: &[Uuid],
+    ) -> InterfaceResult<HashMap<Uuid, u64>> {
+        self.caller
+            .sponsored_agent_counts(transaction, tenant_id, sponsors)
+            .await
     }
 
     /// Asks the caller policy inside the read's transaction before the read's first statement.

@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, DEFAULT_PAGE_SIZE,
-    KEYWORD_MAX_CHARACTERS, RESULT_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
-    TITLE_MAX_CHARACTERS, TaskGroup,
+    KEYWORD_MAX_CHARACTERS, MAX_PEOPLE_FILTER_IDS, RESULT_MAX_CHARACTERS,
+    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TaskGroup,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
@@ -25,6 +25,7 @@ pub(crate) enum ToolName {
     GetPersonRequest,
     GetTask,
     ListKnowledge,
+    ListPeople,
     ListPersonRequests,
     ListSpaces,
     ListTasks,
@@ -48,6 +49,7 @@ impl ToolName {
             Self::GetPersonRequest => "get_request",
             Self::GetTask => "get_task",
             Self::ListKnowledge => "list_knowledge",
+            Self::ListPeople => "list_people",
             Self::ListPersonRequests => "list_requests",
             Self::ListSpaces => "list_spaces",
             Self::ListTasks => "list_tasks",
@@ -71,6 +73,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
             &[],
             true,
         ),
+        list_people(),
         knowledge::ask_approval(),
         knowledge::ask_question(),
         create_task(),
@@ -141,6 +144,22 @@ fn tool(
             .open_world(false),
     );
     (name, definition)
+}
+
+fn list_people() -> (ToolName, Tool) {
+    tool(
+        ToolName::ListPeople,
+        "List people in this namespace with display names, usernames, org roles, join and departure times, and live sponsored-agent counts. Find by display name, never email. Filter by role or person_id, include former people with former, and order by name or role. Follow next_cursor with cursor and the same filters and sort to read the next page; total counts all matches.",
+        paged(json!({
+            "former": {"type":"boolean", "default":false},
+            "find": {"type":"string", "description":"Find people by display name, never email address."},
+            "role": {"type":"string", "enum":["admin", "member"]},
+            "person_id": {"type":"array", "items":{"type":"string", "format":"uuid"}, "minItems":1, "maxItems":MAX_PEOPLE_FILTER_IDS, "description":"Filter to 1 to 100 canonical lowercase hyphenated person UUIDs."},
+            "sort": {"type":"string", "enum":["name", "role"], "default":"name"}
+        })),
+        &[],
+        true,
+    )
 }
 
 fn space_id() -> Value {

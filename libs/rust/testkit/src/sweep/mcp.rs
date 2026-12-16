@@ -22,6 +22,7 @@ pub const TOOLS: &[&str] = &[
     "get_task",
     "join_space",
     "list_knowledge",
+    "list_people",
     "list_requests",
     "list_spaces",
     "list_tasks",
@@ -157,6 +158,7 @@ fn arguments(name: &str, target: &Target) -> Value {
             json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"action":"Deploy?"})
         }
         "list_spaces" => json!({}),
+        "list_people" => json!({"person_id":[target.person_id]}),
         "create_space" => {
             json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})
         }
@@ -194,6 +196,12 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
         ensure!(
             rows.iter().all(|row| row["id"] != target.space["id"]),
             "foreign space listed"
+        );
+    } else if name == "list_people" {
+        ensure!(result["isError"] == false, "own people list: {result}");
+        ensure!(
+            result["structuredContent"] == json!({"items":[], "total":0, "next_cursor":null}),
+            "foreign person listed: {result}"
         );
     } else if matches!(name, "create_space" | "get_session_start" | "join_space") {
         let expected = if matches!(name, "create_space" | "get_session_start") {

@@ -35,7 +35,7 @@ use super::{
 
 mod start;
 
-pub use start::{TestIssuer, start};
+pub use start::{TestIssuer, link_org, start};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
