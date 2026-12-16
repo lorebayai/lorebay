@@ -425,7 +425,8 @@ impl LibraryState {
             rate_limit_reservation: None,
             write_limit_charged: false,
         };
-        let value = write(&mut context).await?;
+        // Domain callbacks must not inflate every enclosing transaction future.
+        let value = Box::pin(write(&mut context)).await?;
         if !matches!(context.progress, WriteProgress::Completed) {
             return Err(anyhow::anyhow!("A write must complete every library operation").into());
         }
