@@ -1,4 +1,5 @@
 export * from "./world";
+export { roleCapExample } from "./registry";
 export { storyAgentSpendInput } from "../widgets/agent-spend/agent-spend.fixtures";
 export { storyCantOpenInput } from "../widgets/cant-open/cant-open.fixtures";
 export { storyConnectedToolsHome } from "../widgets/connected-tools/connected-tools.fixtures";

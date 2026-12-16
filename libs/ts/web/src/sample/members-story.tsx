@@ -38,17 +38,26 @@ import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { AnswerRecord } from "../views/spaces/tasks/task-page/use-task";
 import type { Request } from "../views/spaces/requests/request";
-import { coreRoles } from "../host";
+import {
+  coreRoles,
+  type HostRole,
+  type HostRoleAdapter,
+  type RoleChange,
+} from "../host";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { SettingsFrame } from "../shell/settings-frame";
 import { MembersView as OrgRosterView } from "../views/people/members/members-view";
-import { PersonRecordView } from "../views/people/members/person-record-view";
+import {
+  PersonRecordView,
+  type PersonRecordViewProps,
+} from "../views/people/members/person-record-view";
 import { manyAgents, manyEffects, sampleOperation } from "./org-members-states";
-import type {
-  MemberRecord,
-  RemovalImpact,
-  MembersFilters,
-  MemberTarget,
+import {
+  memberRole,
+  type MemberRecord,
+  type RemovalImpact,
+  type MembersFilters,
+  type MemberTarget,
 } from "../views/people/members/model";
 import {
   useMountedSettingsStoryFrame,
@@ -58,7 +67,7 @@ import { Button } from "@lorebay/ui/button";
 import { SpaceLedger, type DirectorySpace } from "@lorebay/ui/space-card";
 import { AppFrame, FrameWebBase } from "../shell/app-frame";
 import { mountedStoryFrame, SampleAppFrame } from "./frame-search";
-import { member, person, world } from "@lorebay/ui/story-data";
+import { member, person, roleCapExample, world } from "@lorebay/ui/story-data";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { DirectoryStory } from "./directory-story";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
@@ -1748,6 +1757,11 @@ function MembersScenario({
   );
 }
 
+const readerRole: HostRole = {
+  ...roleCapExample.option,
+  surface: "reader_role",
+};
+
 export const MembersStory = withStoryPins(MembersScenario);
 
 export function OrgMembersStory({
@@ -1800,6 +1814,18 @@ export function OrgMembersStory({
   const retry = () => {
     setDemoState("default");
   };
+  const offersHostRole = state === "host-role" || state === "host-role-filter";
+  const orgRoles: readonly HostRole[] =
+    offersHostRole || state === "host-role-off"
+      ? [...coreRoles, readerRole]
+      : coreRoles;
+  const [hostRoles, setHostRoles] = useState<
+    Readonly<Record<string, string | undefined>>
+  >(() =>
+    state === "host-role-off" || state === "host-role-filter"
+      ? { priya: readerRole.id }
+      : {},
+  );
   const [shortcuts, setShortcuts] = useState(true);
   const [filters, setFilters] = useState<MembersFilters>({
     q:
@@ -1808,6 +1834,7 @@ export function OrgMembersStory({
         : state === "no-match"
           ? "Unlisted person"
           : "",
+    role: state === "host-role-filter" ? readerRole.id : undefined,
     former: state === "former",
   });
   const [page, setPage] = useState(
@@ -1858,6 +1885,7 @@ export function OrgMembersStory({
           username: id,
           name: who.name,
           role: (override ?? sampleRole) === "Admin" ? "admin" : "member",
+          hostRoleId: hostRoles[id],
           added_at: `${joined}, 2026`,
           removed_at: removed ? "2026-11-25" : null,
           left: removed ? false : null,
@@ -1980,7 +2008,7 @@ export function OrgMembersStory({
   const visible = records.filter(
     (row) =>
       (!row.removed_at || filters.former) &&
-      (!filters.role || row.role === filters.role) &&
+      (!filters.role || memberRole(row, orgRoles) === filters.role) &&
       row.name.toLowerCase().includes((filters.q ?? "").trim().toLowerCase()),
   );
   function follow(href: string) {
@@ -2014,6 +2042,104 @@ export function OrgMembersStory({
     },
     scope,
   );
+  const released = offersHostRole
+    ? new Set([...mountedFrame.released, "reader_role"])
+    : mountedFrame.released;
+  const crewSpaceName =
+    world.spaces.find(({ id }) => id === "crew")?.name ?? "Crew launch";
+  const successorName = stepUpRecords.removal.subject.successor.name;
+  const successorFirst = successorName.split(" ")[0] ?? successorName;
+  const coreRoleChange: NonNullable<
+    NonNullable<PersonRecordViewProps["roleChange"]>["core"]
+  > = (target, role) => {
+    if (!canManage || !targetRecord(target))
+      return Promise.resolve({
+        refusal: "This member’s role is no longer available to change.",
+      });
+    session.account.setRole(
+      target.namespaceId,
+      target.personId,
+      role === "admin" ? "Admin" : "Member",
+    );
+    return Promise.resolve({
+      outcome: "done",
+      person: { id: target.personId, role },
+    });
+  };
+  const hostChangeRole: HostRoleAdapter["changeRole"] = (
+    namespaceId,
+    personId,
+    roleId,
+    confirm,
+  ) => {
+    if (
+      !canManage ||
+      !targetRecord({ namespaceId, personId }) ||
+      !orgRoles.some(({ id }) => id === roleId)
+    ) {
+      return confirm
+        ? Promise.resolve({
+            applied: false,
+            preview: [],
+            hostLines: ["This member’s role is no longer available to change."],
+          })
+        : Promise.reject(
+            new Error("This member’s role is no longer available to change."),
+          );
+    }
+    if (!confirm) {
+      return Promise.resolve({
+        applied: false,
+        preview:
+          roleId === readerRole.id
+            ? [
+                {
+                  space: { id: "crew", name: crewSpaceName },
+                  from: "Admin",
+                  to: "Viewer",
+                  lines: [],
+                },
+              ]
+            : [],
+        hostLines: [],
+      });
+    }
+    if (roleId === readerRole.id) {
+      setHostRoles((current) => ({ ...current, [personId]: roleId }));
+    } else {
+      setHostRoles((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([id]) => id !== personId),
+        ),
+      );
+      session.account.setRole(
+        namespaceId,
+        personId,
+        roleId === "admin" ? "Admin" : "Member",
+      );
+    }
+    return Promise.resolve({ applied: true, preview: [], hostLines: [] });
+  };
+  function hostImpactFor(
+    _preview: RoleChange,
+    target: MemberTarget & { roleId: string },
+  ) {
+    if (target.roleId !== readerRole.id) {
+      return { agents: [], passes: "Nothing" };
+    }
+    const record = records.find(({ id }) => id === target.personId);
+    const agents = (record?.sponsoredAgents ?? []).map(
+      ({ name, harness, tone }) => ({ name, harness, tone }),
+    );
+    const [firstAgent] = agents;
+    const passes =
+      agents.length === 1 && firstAgent
+        ? `${firstAgent.name}’s work passes to ${successorFirst}`
+        : agents.length > 1
+          ? `Their work passes to ${successorFirst}`
+          : "";
+    return { agents, passes };
+  }
   return (
     <SettingsFrame
       {...mountedFrame}
@@ -2053,8 +2179,8 @@ export function OrgMembersStory({
       ) : (
         <OrgRosterView
           namespace={namespace}
-          released={mountedFrame.released}
-          roles={coreRoles}
+          released={released}
+          roles={orgRoles}
           viewerId={viewerId}
           members={visible.slice((page - 1) * pageSize, page * pageSize)}
           phone={phone}
@@ -2076,9 +2202,9 @@ export function OrgMembersStory({
           {current && (
             <PersonRecordView
               namespace={namespace}
-              released={mountedFrame.released}
+              released={released}
               viewerId={viewerId}
-              roles={coreRoles}
+              roles={orgRoles}
               member={current}
               phone={phone}
               availability={recordAvailability}
@@ -2091,24 +2217,15 @@ export function OrgMembersStory({
               canManage={canManage}
               canReadRegistry={admin}
               onNavigate={mountedFrame.onNavigate}
-              roleChange={{
-                core: (target, role) => {
-                  if (!canManage || !targetRecord(target))
-                    return Promise.resolve({
-                      refusal:
-                        "This member’s role is no longer available to change.",
-                    });
-                  session.account.setRole(
-                    target.namespaceId,
-                    target.personId,
-                    role === "admin" ? "Admin" : "Member",
-                  );
-                  return Promise.resolve({
-                    outcome: "done",
-                    person: { id: target.personId, role },
-                  });
-                },
-              }}
+              roleChange={
+                offersHostRole
+                  ? {
+                      core: coreRoleChange,
+                      host: hostChangeRole,
+                      impactFor: hostImpactFor,
+                    }
+                  : { core: coreRoleChange }
+              }
               removal={{
                 preview: (target) => {
                   const row = targetRecord(target);
