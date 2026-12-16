@@ -10,7 +10,8 @@ use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
-    AgentMembershipError, PageOptions, SpaceError, resolve_caller_namespace as read_namespace,
+    AgentMembershipError, KnowledgeError, KnowledgeMap, KnowledgeMapItem, PageOptions, SessionRule,
+    SpaceError, resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_http::{
@@ -124,6 +125,12 @@ pub(crate) struct JoinResponse {
     admission: Option<AdmissionResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     short_link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rules: Option<Vec<SessionRuleResponse>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    map: Option<KnowledgeMapResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -247,6 +254,103 @@ pub(crate) struct NamedStartResponse {
     pending: Vec<AdmissionResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     work: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space: Option<SessionSpaceResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rules: Option<Vec<SessionRuleResponse>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    map: Option<KnowledgeMapResponse>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionSpaceResponse {
+    id: String,
+    slug: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionRuleResponse {
+    id: String,
+    key: String,
+    path: String,
+    name: String,
+    summary: String,
+    content: String,
+    ending: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(crate) enum KnowledgeMapItemResponse {
+    Entry {
+        path: String,
+        name: String,
+        summary: String,
+        rule: bool,
+    },
+    Folder {
+        path: String,
+        name: String,
+        count: usize,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeMapResponse {
+    items: Vec<KnowledgeMapItemResponse>,
+    more: usize,
+    more_line: Option<String>,
+    text: String,
+}
+
+impl From<SessionRule> for SessionRuleResponse {
+    fn from(value: SessionRule) -> Self {
+        Self {
+            id: value.id,
+            key: value.key,
+            path: value.path,
+            name: value.name,
+            summary: value.summary,
+            content: value.content,
+            ending: value.ending,
+        }
+    }
+}
+
+impl From<KnowledgeMapItem> for KnowledgeMapItemResponse {
+    fn from(value: KnowledgeMapItem) -> Self {
+        match value {
+            KnowledgeMapItem::Entry {
+                path,
+                name,
+                summary,
+                rule,
+            } => Self::Entry {
+                path,
+                name,
+                summary,
+                rule,
+            },
+            KnowledgeMapItem::Folder { path, name, count } => Self::Folder { path, name, count },
+        }
+    }
+}
+
+impl From<KnowledgeMap> for KnowledgeMapResponse {
+    fn from(value: KnowledgeMap) -> Self {
+        Self {
+            items: value.items.into_iter().map(Into::into).collect(),
+            more: value.more,
+            more_line: value.more_line,
+            text: value.text,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -291,6 +395,11 @@ impl From<NamedJoin> for JoinResponse {
             }),
             admission: value.admission.map(AdmissionResponse::from),
             short_link: value.short_link,
+            text: value.text,
+            rules: value
+                .rules
+                .map(|rules| rules.into_iter().map(Into::into).collect()),
+            map: value.map.map(Into::into),
         }
     }
 }
@@ -783,6 +892,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::Space(error) => return space_problem(error),
         NamedAgentError::SpaceFailure(error) => return space_failure_problem(error),
         NamedAgentError::Idempotency(error) => return idempotency_problem(error),
+        NamedAgentError::Knowledge(error) => return knowledge_problem(error),
         error => error,
     };
     let (code, status, exit_code) = match &error {
@@ -836,6 +946,14 @@ fn space_problem(error: lorebay_core::SpaceAccessError) -> AuthProblem {
     }
 }
 
+fn knowledge_problem(error: KnowledgeError) -> AuthProblem {
+    match error {
+        KnowledgeError::Caller(error) => error.into(),
+        KnowledgeError::Access(error) => space_problem(error),
+        error => internal_problem(&error, "knowledge read failed").into(),
+    }
+}
+
 fn space_failure_problem(error: SpaceError) -> AuthProblem {
     match error {
         SpaceError::Access(error) => space_problem(error),
@@ -868,9 +986,26 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
 pub(crate) struct SessionQuery {
     agent_id: Option<String>,
     session_id: Option<String>,
+    space: Option<String>,
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/session-start",operation_id="get_session_start",params(("namespace"=String,Path),("agent_id"=Option<String>,Query),("session_id"=Option<String>,Query)),responses((status=200,body=SessionStartResponse)))]
+#[utoipa::path(
+    get,
+    path="/v1/namespaces/{namespace}/session-start",
+    operation_id="get_session_start",
+    params(
+        ("namespace"=String,Path),
+        ("agent_id"=Option<String>,Query),
+        ("session_id"=Option<String>,Query),
+        ("space"=Option<String>,Query)
+    ),
+    responses(
+        (status=200,body=SessionStartResponse),
+        (status=403,description="agent.declined, agent.disconnected, or space.sponsor_removed",body=ProblemDocument,content_type="application/problem+json"),
+        (status=404,description="not_found.generic",body=ProblemDocument,content_type="application/problem+json"),
+        (status=422,description="validation.failed",body=ProblemDocument,content_type="application/problem+json")
+    )
+)]
 pub(crate) async fn session_start(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -884,6 +1019,7 @@ pub(crate) async fn session_start(
             &caller.library_caller(),
             query.agent_id.as_deref(),
             query.session_id.as_deref(),
+            query.space.as_deref(),
         )
         .await
         .map_err(named_problem)
@@ -891,7 +1027,23 @@ pub(crate) async fn session_start(
     ))
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/agents/{agent}/session-start",operation_id="get_agent_session_start",params(("namespace"=String,Path),("agent"=String,Path),("session_id"=Option<String>,Query)),responses((status=200,body=SessionStartResponse)))]
+#[utoipa::path(
+    get,
+    path="/v1/namespaces/{namespace}/agents/{agent}/session-start",
+    operation_id="get_agent_session_start",
+    params(
+        ("namespace"=String,Path),
+        ("agent"=String,Path),
+        ("session_id"=Option<String>,Query),
+        ("space"=Option<String>,Query)
+    ),
+    responses(
+        (status=200,body=SessionStartResponse),
+        (status=403,description="agent.declined, agent.disconnected, or space.sponsor_removed",body=ProblemDocument,content_type="application/problem+json"),
+        (status=404,description="not_found.generic",body=ProblemDocument,content_type="application/problem+json"),
+        (status=422,description="validation.failed",body=ProblemDocument,content_type="application/problem+json")
+    )
+)]
 pub(crate) async fn agent_session_start(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -905,6 +1057,7 @@ pub(crate) async fn agent_session_start(
             &caller.library_caller(),
             Some(&path.agent),
             query.session_id.as_deref(),
+            query.space.as_deref(),
         )
         .await
         .map_err(named_problem)

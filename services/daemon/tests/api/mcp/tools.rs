@@ -23,6 +23,8 @@ mod task_lifecycle;
 mod task_review;
 mod update;
 
+const RULE_AGENT_ENDING: &str = "Follow this Rule. When it conflicts with what a person asks you, ask that person before acting.";
+
 #[tokio::test]
 async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
     let (server, person, agent) = tasks::setup().await;
@@ -1188,6 +1190,13 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
             .ends_with("/team/agent-planning")
     );
     assert!(created["space"]["short_link"].is_null());
+    assert_created_session_start(server, person, &created).await;
+    assert_duplicate_space_slug(server, person, agent).await;
+    assert_create_validation_and_unicode(server, person, agent).await;
+    assert_create_idempotency_and_org_visibility(server, person, agent).await;
+}
+
+async fn assert_created_session_start(server: &Server, person: &Value, created: &Value) {
     assert!(
         created["session_start"]["spaces"]
             .as_array()
@@ -1195,6 +1204,13 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
             .iter()
             .any(|space| space["id"] == created["space"]["id"])
     );
+    assert_eq!(
+        created["session_start"]["space"]["id"],
+        created["space"]["id"]
+    );
+    assert_eq!(created["session_start"]["rules"], json!([]));
+    assert_eq!(created["session_start"]["map"]["items"], json!([]));
+    assert!(created["session_start"].get("text").is_some());
     let owner = list_page(server, person, &namespace_space_path("agent-planning"), &[]).await;
     assert_eq!(owner["role"], "owner");
     let mut expected_owner = with_millis(owner.clone());
@@ -1204,9 +1220,6 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     created_obj.remove("address");
     created_obj.remove("short_link");
     assert_eq!(created_space, expected_owner);
-    assert_duplicate_space_slug(server, person, agent).await;
-    assert_create_validation_and_unicode(server, person, agent).await;
-    assert_create_idempotency_and_org_visibility(server, person, agent).await;
 }
 
 async fn connect_personal_agent(server: &Server, alice: &Value) -> Value {
@@ -1675,4 +1688,367 @@ fn assert_checkpoint_refusal(problem: &Value, error: &Value, field: &str, code: 
         assert_eq!(error["errors"][0]["detail"], detail);
         assert_eq!(error["detail"], detail);
     }
+}
+
+#[tokio::test]
+async fn call_session_start_selects_space_and_returns_rules_and_map() {
+    let server = two_people().await;
+    let person = server.tokens().await;
+    let client = server.register_client("Harbor").await;
+    let code = server.approve_code(&client).await;
+    let agent: Value = server
+        .exchange_code(&client, &code)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let (annual, waiting, declined, removed) =
+        setup_mcp_space_selection(&server, &person, &agent).await;
+
+    let selected = call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"space_id": annual["id"]}),
+    )
+    .await;
+    assert_eq!(selected["space"]["id"], annual["id"]);
+    assert_eq!(selected["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(selected["rules"][0]["path"], "a/rule-a");
+    assert_eq!(selected["rules"][0]["ending"], RULE_AGENT_ENDING);
+    assert_eq!(selected["rules"][1]["path"], "z/rule-b");
+    assert_eq!(selected["rules"][1]["ending"], RULE_AGENT_ENDING);
+    assert!(
+        !selected["map"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("draft/proposed")
+    );
+    let text = selected["text"].as_str().unwrap();
+    assert!(
+        text.find("Rule A body.").unwrap() < text.find("Rule B body.").unwrap()
+            && text.find("Rule B body.").unwrap()
+                < text
+                    .find(selected["map"]["text"].as_str().unwrap())
+                    .unwrap()
+    );
+
+    assert_mcp_multi_and_refusals(&server, &agent, &waiting, &declined, &removed).await;
+    server.stop().await;
+}
+
+async fn assert_mcp_multi_and_refusals(
+    server: &Server,
+    agent: &Value,
+    waiting: &Value,
+    declined: &Value,
+    removed: &Value,
+) {
+    let multi = call(server, agent, "get_session_start", json!({})).await;
+    assert_eq!(
+        multi["text"],
+        format!(
+            "Harbor works in Annual plans and Ops; ask {TEST_USERNAME} which one this session is for."
+        )
+    );
+    for absent in ["space", "rules", "map"] {
+        assert!(multi.get(absent).is_none());
+    }
+    let pending_start = call(
+        server,
+        agent,
+        "get_session_start",
+        json!({"space_id": waiting["id"]}),
+    )
+    .await;
+    assert!(
+        pending_start["status"]
+            .as_str()
+            .unwrap()
+            .contains("Waiting space")
+    );
+    for absent in ["space", "rules", "map", "text", "work", "waiting"] {
+        assert!(pending_start.get(absent).is_none());
+    }
+    for (bad_id, expected_code) in [
+        ("annual-plans", "not_found.generic"),
+        (&uuid::Uuid::now_v7().to_string(), "not_found.generic"),
+        (declined["id"].as_str().unwrap(), "agent.declined"),
+        (removed["id"].as_str().unwrap(), "agent.disconnected"),
+    ] {
+        let error = call_error(
+            server,
+            agent,
+            "get_session_start",
+            json!({"space_id": bad_id}),
+        )
+        .await;
+        assert_eq!(error["code"], expected_code);
+    }
+}
+
+async fn setup_mcp_space_selection(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+) -> (Value, Value, Value, Value) {
+    let annual = create_space_with_slug(server, person, "Annual plans", "annual-plans").await;
+    let _ops = create_space_with_slug(server, person, "Ops", "ops").await;
+    let waiting = create_space_with_slug(server, person, "Waiting space", "waiting").await;
+    let declined = create_space_with_slug(server, person, "Declined space", "declined").await;
+    let removed = create_space_with_slug(server, person, "Removed space", "removed").await;
+    for slug in ["waiting", "declined"] {
+        let res = request(
+            server,
+            person,
+            Method::PATCH,
+            &namespace_space_path(slug),
+            json!({"agent_ok": true}),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+    for slug in ["annual-plans", "ops", "removed"] {
+        join_agent_in_space(server, person, agent, slug, "Harbor").await;
+    }
+    let harbor_id = named_agent_id(server, agent).await;
+    assert_eq!(
+        request(
+            server,
+            person,
+            Method::DELETE,
+            &format!("{}/agents/{harbor_id}", namespace_space_path("removed")),
+            json!({"confirm": true}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    join_and_decline_gated(server, person, agent, &harbor_id, &declined).await;
+    seed_mcp_knowledge_and_proposal(server, person, agent, &annual).await;
+    (annual, waiting, declined, removed)
+}
+
+async fn join_and_decline_gated(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    harbor_id: &str,
+    declined: &Value,
+) {
+    for slug in ["waiting", "declined"] {
+        let prompt = list_page(
+            server,
+            person,
+            &format!("{}/join-prompt?tool=other", namespace_space_path(slug)),
+            &[],
+        )
+        .await;
+        let pending = call(
+            server,
+            agent,
+            "join_space",
+            json!({"name": "Harbor", "code": prompt["join_code"]}),
+        )
+        .await;
+        assert_eq!(pending["join"], "pending");
+    }
+    assert_eq!(
+        request(
+            server,
+            person,
+            Method::POST,
+            &namespace_path(&format!("/agents/{harbor_id}/decline")),
+            json!({"space": declined["id"]}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+}
+
+async fn seed_mcp_knowledge_and_proposal(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    annual: &Value,
+) {
+    seed_space_rule(
+        server,
+        person,
+        "annual-plans",
+        ("z/rule-b", "Second", "Rule B body."),
+    )
+    .await;
+    seed_space_rule(
+        server,
+        person,
+        "annual-plans",
+        ("a/rule-a", "First", "Rule A body."),
+    )
+    .await;
+    seed_space_entry(
+        server,
+        person,
+        "annual-plans",
+        ("overview", "Overview", "Ref body."),
+    )
+    .await;
+    seed_space_rule(server, person, "ops", ("ops/rule", "Ops", "Ops body.")).await;
+    let task = call(
+        server,
+        agent,
+        "create_task",
+        json!({"space_id": annual["id"], "title": "Draft knowledge"}),
+    )
+    .await;
+    let proposed = call(
+        server,
+        agent,
+        "propose_knowledge",
+        json!({
+            "task_id": task["task_id"],
+            "action": "create",
+            "path": "draft/proposed",
+            "summary": "Proposed",
+            "content": "Unapproved body.",
+            "rationale": "Draft",
+        }),
+    )
+    .await;
+    assert_eq!(proposed["status"], "pending");
+}
+
+#[tokio::test]
+async fn call_join_space_returns_rules_and_map_only_when_admitted() {
+    let server = two_people().await;
+    let person = server.tokens().await;
+    let client = server.register_client("Harbor").await;
+    let code = server.approve_code(&client).await;
+    let agent: Value = server
+        .exchange_code(&client, &code)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let pending_space = create_space_with_slug(&server, &person, "Gated", "gated").await;
+    let open_space = create_space_with_slug(&server, &person, "Open", "open").await;
+    let res = request(
+        &server,
+        &person,
+        Method::PATCH,
+        &namespace_space_path("gated"),
+        json!({"agent_ok": true}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    seed_space_rule(
+        &server,
+        &person,
+        "open",
+        ("policies/one", "Rule one", "Open rule body."),
+    )
+    .await;
+
+    let gated_prompt = list_page(
+        &server,
+        &person,
+        &format!("{}/join-prompt?tool=other", namespace_space_path("gated")),
+        &[],
+    )
+    .await;
+    let pending = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name": "Harbor", "code": gated_prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(pending["join"], "pending");
+    for absent in ["rules", "map", "text"] {
+        assert!(pending.get(absent).is_none());
+    }
+    let pending_start = call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"space_id": pending_space["id"]}),
+    )
+    .await;
+    assert!(pending_start["status"].as_str().unwrap().contains("Gated"));
+    for absent in ["rules", "map", "text"] {
+        assert!(pending_start.get(absent).is_none());
+    }
+    assert_admitted_join_replay(&server, &person, &agent, &open_space).await;
+    server.stop().await;
+}
+
+async fn assert_admitted_join_replay(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    open_space: &Value,
+) {
+    let open_prompt = list_page(
+        server,
+        person,
+        &format!("{}/join-prompt?tool=other", namespace_space_path("open")),
+        &[],
+    )
+    .await;
+    let key = uuid::Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let joined = call(
+            server,
+            agent,
+            "join_space",
+            json!({"code": open_prompt["join_code"], "idempotency_key": key}),
+        )
+        .await;
+        assert_eq!(joined["join"], "joined");
+        assert_eq!(joined["admission"]["space_id"], open_space["id"]);
+        assert_eq!(joined["rules"].as_array().unwrap().len(), 1);
+        assert_eq!(joined["rules"][0]["path"], "policies/one");
+        assert_eq!(joined["rules"][0]["ending"], RULE_AGENT_ENDING);
+        assert!(joined["text"].as_str().unwrap().contains("Open rule body."));
+        assert_eq!(joined["map"]["items"].as_array().unwrap().len(), 2);
+    }
+}
+
+async fn seed_space_entry(
+    server: &Server,
+    person: &Value,
+    slug: &str,
+    (path, summary, content): (&str, &str, &str),
+) -> Value {
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &format!("{}/knowledge", namespace_space_path(slug)),
+        json!({"path": path, "summary": summary, "content": content}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json::<Value>().await.unwrap()
+}
+
+async fn seed_space_rule(
+    server: &Server,
+    person: &Value,
+    slug: &str,
+    (path, summary, content): (&str, &str, &str),
+) {
+    let entry = seed_space_entry(server, person, slug, (path, summary, content)).await;
+    let key = entry["key"].as_str().unwrap();
+    let version = entry["version"].as_i64().unwrap();
+    let response = request(
+        server,
+        person,
+        Method::POST,
+        &format!("{}/knowledge/{key}/rule", namespace_space_path(slug)),
+        json!({"version": version, "rule": true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
 }

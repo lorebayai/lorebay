@@ -62,11 +62,12 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
 
 fn start_tool(state: AuthState) -> McpTool {
     McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("get_session_start")
-        .description("Read your identity, session binding and currently supported work. Supply agent_id to bind a carried agent to this session.")
-        .input_schema(json!({"type":"object","properties":{"agent_id":{"type":"string","format":"uuid"},"session_id":{"type":"string"}},"additionalProperties":false}).as_object().cloned().unwrap_or_default())
+        .description("Read your identity, session binding, supported work and space Rules and map. Supply agent_id to bind a carried agent to this session, and space_id for the session's space.")
+        .input_schema(json!({"type":"object","properties":{"agent_id":{"type":"string","format":"uuid"},"session_id":{"type":"string"},"space_id":{"type":"string","format":"uuid"}},"additionalProperties":false}).as_object().cloned().unwrap_or_default())
         .handler(Arc::new(move |caller:Caller,value:Value|{let state=state.clone();async move {
             let args:StartArguments=serde_json::from_value(value).map_err(invalid_input)?;
-            lorebay_auth::get_session_start(&state,&caller,args.agent_id.as_deref(),args.session_id.as_deref()).await.map_err(|error| failure(&state, error))
+            let space_id = args.space_id.map(id_only);
+            lorebay_auth::get_session_start(&state,&caller,args.agent_id.as_deref(),args.session_id.as_deref(),space_id.as_deref()).await.map_err(|error| failure(&state, error))
         }.boxed()})).build()
 }
 
@@ -88,6 +89,13 @@ struct JoinArguments {
 struct StartArguments {
     agent_id: Option<String>,
     session_id: Option<String>,
+    space_id: Option<String>,
+}
+
+// Tools take the ID alone, so an ordinary slug or key is emptied and finds nothing.
+fn id_only(value: String) -> String {
+    let is_id = Uuid::parse_str(&value).is_ok_and(|id| id.hyphenated().to_string() == value);
+    if is_id { value } else { String::new() }
 }
 
 fn failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
