@@ -102,6 +102,8 @@ export function AllList({
               const isUnread = unread.has(item.id);
               const time = readTime(item.minutes);
               const error = errors?.[item.id];
+              const spaceName = item.space && spaces[item.space]?.name;
+              const otherSpace = spaceName !== item.object && spaceName;
               return (
                 <li
                   key={item.id}
@@ -133,14 +135,7 @@ export function AllList({
                   ) : (
                     <span className={css.activityContext} aria-hidden="true">
                       <span className={css.activitySpace}>
-                        {[
-                          item.note,
-                          item.space &&
-                            spaces[item.space]?.name !== item.object &&
-                            spaces[item.space]?.name,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
+                        {[item.note, otherSpace].filter(Boolean).join(" · ")}
                       </span>
                       <span
                         className={css.activityState}
@@ -177,9 +172,7 @@ export function AllList({
                     <VisuallyHidden>
                       {item.kind && `${item.kind} · `}
                       <Sentence item={item} />
-                      {item.space && spaces[item.space] && (
-                        <> · {spaces[item.space]?.name}</>
-                      )}
+                      {otherSpace && ` · ${otherSpace}`}
                       {item.state && ` · ${item.state}`}
                       {isUnread && " · Unread"} · {time.label}
                     </VisuallyHidden>
