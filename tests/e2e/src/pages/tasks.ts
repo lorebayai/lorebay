@@ -92,13 +92,30 @@ export class TaskPage {
     await expect(row).toContainText(summary);
   }
 
-  async openCancel(title: string): Promise<Locator> {
+  private async openMenu(title: string): Promise<void> {
     await this.page
       .getByRole("button", { name: `More for ${title}`, exact: true })
       .click();
-    await this.page
-      .getByRole("menuitem", { name: "Cancel task…", exact: true })
-      .click();
+  }
+
+  private cancelItem(): Locator {
+    return this.page.getByRole("menuitem", {
+      name: "Cancel task…",
+      exact: true,
+    });
+  }
+
+  async expectNoCancel(title: string): Promise<void> {
+    await this.openMenu(title);
+    await expect(
+      this.page.getByRole("menuitem", { name: "Copy task link", exact: true }),
+    ).toBeVisible();
+    await expect(this.cancelItem()).toHaveCount(0);
+  }
+
+  async openCancel(title: string): Promise<Locator> {
+    await this.openMenu(title);
+    await this.cancelItem().click();
     const dialog = this.cancelDialog();
     await expect(dialog).toBeVisible();
     return dialog;
@@ -112,7 +129,7 @@ export class TaskPage {
     return dialog.getByLabel("Reason (required)", { exact: true });
   }
 
-  /** The confirm action while no reason is given. */
+  /** The cancel action while no reason is given. */
   blockedCancel(dialog: Locator): Locator {
     return dialog.getByRole("button", {
       name: "Add a reason to cancel",
@@ -120,7 +137,22 @@ export class TaskPage {
     });
   }
 
-  confirmCancel(dialog: Locator): Locator {
-    return dialog.getByRole("button", { name: "Cancel task", exact: true });
+  /** Sends the reason, and expects the server's sentence about the task to take the focus. */
+  async previewCancel(dialog: Locator, key: string): Promise<void> {
+    await dialog
+      .getByRole("button", { name: "Cancel task", exact: true })
+      .click();
+    await expect(
+      dialog.getByText(
+        `Cancel ${key}? This closes its record but cannot stop its agent. The person it acts for is told why.`,
+        { exact: true },
+      ),
+    ).toBeFocused();
+  }
+
+  async confirmCancel(dialog: Locator): Promise<void> {
+    await dialog
+      .getByRole("button", { name: "Yes, cancel task", exact: true })
+      .click();
   }
 }

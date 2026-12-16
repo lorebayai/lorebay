@@ -132,6 +132,28 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     }
   });
 
+  const [waiting, lapsed, resumed] =
+    await test.step("the agent asks about one task and goes quiet on two", async () => {
+      const waiting = await start("Choose the status page host");
+      const spaces = toolRecord<{
+        items: readonly { caller_person_id: string }[];
+      }>(await agent.call("list_spaces", {}));
+      toolRecord(
+        await toolWrite(agent, "ask_question", {
+          space_id: space.id,
+          to: spaces.items[0]?.caller_person_id,
+          question: "Should the status page stay on our own servers?",
+          task_id: waiting.task_id,
+          wait: true,
+        }),
+      );
+      return [
+        waiting,
+        await start("Review the vendor contract"),
+        await start("Rebuild the search index"),
+      ] as const;
+    });
+
   await test.step("the person previews and confirms abandoned work", async () => {
     cliRecord<TaskRecord>(
       await session.cli.run("task", "show", done.key, "--space", space.slug),
@@ -220,55 +242,65 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     expect(canceledTask.side_effects).toBe(canceled.sideEffects);
   });
 
-  const [working, ending] =
-    await test.step("the agent leaves two more tasks working", async () => [
-      await start("Review the vendor contract"),
-      await start("Rebuild the search index"),
-    ]);
-
   const taskPage = new TaskPage(session.page, org.web ?? discovery.bases.web);
   if (!test.needs("surface.space_pages")) {
     await test.step("the unreleased task page shows the link notice", async () => {
-      await taskPage.open(org.slug, space.slug, working.key);
+      await taskPage.open(org.slug, space.slug, waiting.key);
       await expectLinkNotice(session.page);
     });
     return;
   }
 
-  await test.step("the person cancels a working task from its page with a reason", async () => {
+  await test.step("a live task's page offers no Cancel", async () => {
+    await taskPage.open(org.slug, space.slug, waiting.key);
+    await taskPage.expectState("Waiting on you");
+    await taskPage.expectNoCancel("Choose the status page host");
+  });
+
+  await test.step("both quiet tasks' claims lapsed during the same wait", async () => {
+    for (const { key } of [lapsed, resumed]) {
+      const { claim } = cliRecord<{ claim: { lapsed: boolean } }>(
+        await session.cli.run("task", "show", key, "--space", space.slug),
+      );
+      expect(claim.lapsed).toBe(true);
+    }
+  });
+
+  await test.step("the person confirms the server's preview and cancels a lapsed task from its page", async () => {
     const reason = "The vendor dropped out";
-    await taskPage.open(org.slug, space.slug, working.key);
+    await taskPage.open(org.slug, space.slug, lapsed.key);
     await taskPage.expectState("Working");
     const dialog = await taskPage.openCancel("Review the vendor contract");
     await expect(taskPage.blockedCancel(dialog)).toBeDisabled();
     await taskPage.cancelReason(dialog).fill(reason);
-    await taskPage.confirmCancel(dialog).click();
+    await taskPage.previewCancel(dialog, lapsed.key);
+    await taskPage.confirmCancel(dialog);
     await taskPage.expectState("Canceled");
     await taskPage.expectText(reason);
-    expect(
-      toolRecord<TaskRecord>(
-        await agent.call("get_task", { task_id: working.task_id }),
-      ).state,
-    ).toBe("canceled");
+    const task = toolRecord<TaskRecord>(
+      await agent.call("get_task", { task_id: lapsed.task_id }),
+    );
+    expect(task.state).toBe("canceled");
+    expect(task.state_reason).toBe(reason);
   });
 
-  await test.step("a cancel of a task that ended meanwhile is refused and keeps the reason", async () => {
+  await test.step("a confirm is refused and keeps the reason when the agent came back after the preview", async () => {
     const reason = "No longer needed";
-    await taskPage.open(org.slug, space.slug, ending.key);
+    await taskPage.open(org.slug, space.slug, resumed.key);
     const dialog = await taskPage.openCancel("Rebuild the search index");
     await taskPage.cancelReason(dialog).fill(reason);
+    await taskPage.previewCancel(dialog, resumed.key);
     toolRecord(
-      await toolWrite(agent, "update_task", {
-        task_id: ending.task_id,
-        state: "failed",
-        state_reason: "The index build ran out of disk",
+      await toolWrite(agent, "add_checkpoint", {
+        task_id: resumed.task_id,
+        headline: "Indexed the first half",
       }),
     );
-    await taskPage.confirmCancel(dialog).click();
+    await taskPage.confirmCancel(dialog);
     await expect(dialog.getByRole("alert")).toContainText(
-      "Operation is not allowed while the task is failed",
+      `${resumed.key} isn’t abandoned, so only its agent ends it.`,
     );
     await expect(taskPage.cancelReason(dialog)).toHaveValue(reason);
-    await taskPage.expectState("Failed");
+    await taskPage.expectState("Working");
   });
 });
