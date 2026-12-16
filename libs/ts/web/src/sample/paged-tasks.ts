@@ -12,7 +12,7 @@ import {
 } from "../views/spaces/tasks/tasks-list/tasks-list-view";
 
 const pageSize = 20;
-const loadingMs = 800;
+const loadingMs = 120;
 
 function field(
   id: string,
