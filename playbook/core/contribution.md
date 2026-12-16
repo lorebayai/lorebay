@@ -37,7 +37,7 @@ cleanup. Applies to every change in the repo. Issues follow
 
 - For a UI change in a repo with a `skills-lock.json`, restore the agent
   skills it pins, from the worktree's root:
-  `npx skills@1.11.0 install --frozen-lockfile --agent claude-code codex`.
+  `pnpm dlx skills@1.11.0 install --frozen-lockfile --agent claude-code codex`.
 - Env files are never committed or printed. A missing value comes from the
   main checkout's env files, never from a guess.
 - Push the branch the first time with `git push -u origin "$BRANCH"`.
