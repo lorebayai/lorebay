@@ -217,6 +217,16 @@ async fn request_actions_clean_text_and_preserve_refusal_order_with_keys() {
                 .contains(&json!(field))
         );
     }
+    assert_eq!(
+        schemas["PersonRequestEntryResponse"]["properties"]["key"]["type"],
+        json!(["string", "null"])
+    );
+    assert!(
+        schemas["PersonRequestEntryResponse"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("key"))
+    );
     keyed_refusal_order(&server, &alice, &agent).await;
     assert_problem(
         request(

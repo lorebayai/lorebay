@@ -1692,3 +1692,33 @@ impl TryFrom<ReviseRequest> for PersonRequestRevision {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::PersonRequestEntryResponse;
+    use lorebay_core::PersonRequestEntry;
+    use serde_json::json;
+
+    #[test]
+    fn host_target_response_serializes_null_key_and_version_one() {
+        let entry = PersonRequestEntry {
+            kind: "vendor".into(),
+            id: "vendor-42".into(),
+            key: None,
+            path: String::new(),
+            title: "Vendor 42".into(),
+            version: Some(1),
+        };
+        let value = serde_json::to_value(PersonRequestEntryResponse::from(entry)).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "kind": "vendor",
+                "id": "vendor-42",
+                "key": null,
+                "title": "Vendor 42",
+                "version": 1,
+            })
+        );
+    }
+}

@@ -20,7 +20,7 @@ use tokio::time::{sleep, timeout};
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, filters, next_pid, with_postgres, with_sqlite,
 };
-use super::questions::{backdate, request_events, settlement_job_with};
+use super::questions::{backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
 
 #[derive(Default)]
@@ -390,6 +390,63 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
             .count(),
         1
     );
+    decides_task_linked_at_result_v2(fixture, &state, &counts).await?;
+    Ok(())
+}
+
+async fn decides_task_linked_at_result_v2(
+    fixture: &Fixture,
+    state: &LibraryState,
+    counts: &Counts,
+) -> anyhow::Result<()> {
+    let task = fixture.task("Vendor decision at result v2").await;
+    change_result(fixture, &task, "First result").await?;
+    change_result(fixture, &task, "Second result").await?;
+    assert_eq!(fixture.read(&task).await.task.result_version, 2);
+    let mut request = input(&fixture.person, RequestForm::Approval);
+    request.task_id = Some(task.task_id.clone());
+    let opened = ask(state, &fixture.agent, request).await?;
+    let read =
+        read_person_request(state, &fixture.person, SPACE, &opened.request.details.id).await?;
+    let details = serde_json::to_value(read.details)?;
+    let advertised = details["target"]["version"].as_i64().unwrap();
+    assert_eq!(advertised, 1);
+    assert_eq!(
+        details["decisions"][0]["bound"],
+        json!({"version": advertised})
+    );
+    change_result(fixture, &task, "Third result").await?;
+    assert_eq!(
+        read_person_request(state, &fixture.person, SPACE, &opened.request.details.id)
+            .await?
+            .details
+            .status,
+        PersonRequestStatus::Pending
+    );
+    let approved = state
+        .run_write(async |write| {
+            approve_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &opened.request.details.id,
+                RequestApproval {
+                    version: Some(advertised),
+                },
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(
+        approved.request.details.status,
+        PersonRequestStatus::Resolved
+    );
+    let resolution = serde_json::to_value(approved.request.details.resolution)?;
+    assert_eq!(resolution["version"], advertised);
+    assert_eq!(resolution["bound"], json!({"version": advertised}));
+    assert_eq!(counts.check.load(Ordering::SeqCst), 2);
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
     Ok(())
 }
 

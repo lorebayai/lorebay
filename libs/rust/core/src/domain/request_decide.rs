@@ -323,7 +323,7 @@ pub(super) async fn withdraw_task_requests(
     let mut rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_task(task.id, i64::MAX)
+        .pending_task(task.id, i64::MAX, true)
         .await?;
     let now = database_now(write.transaction()).await?;
     for row in &mut rows {
@@ -368,7 +368,7 @@ pub(super) async fn stale_task_requests(
     let rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_task(task.id, task.result_version)
+        .pending_task(task.id, task.result_version, false)
         .await?;
     for mut row in rows {
         settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;

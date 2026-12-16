@@ -175,6 +175,8 @@ pub async fn ask_request(
         && task
             .as_ref()
             .is_none_or(|task| is_task_holding_caller(caller, task));
+    // Host targets have no Core version and use version 1 even when linked to a task.
+    row.target_version = 1;
     row.host_kind = Some(input.kind);
     row.host_target = input
         .target
