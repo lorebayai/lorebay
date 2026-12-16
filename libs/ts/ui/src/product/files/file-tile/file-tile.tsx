@@ -126,6 +126,7 @@ export function FileTile({
         {verdict && <StatusLabel object="review" state={verdict} />}
       </span>
     ) : null;
+  const scanNotice = unscanned && !preparing ? <ScanNotice /> : null;
   const summary = [
     pinned ? undefined : version,
     preparing ? undefined : size,
@@ -173,6 +174,7 @@ export function FileTile({
                         </span>
                       )}
                       {status}
+                      {scanNotice}
                     </>
                   ) : (
                     (status || summary) && (
@@ -235,7 +237,7 @@ export function FileTile({
           Download
         </Button>
       )}
-      {!row && unscanned && !preparing && <ScanNotice />}
+      {!row && scanNotice}
     </div>
   );
 }

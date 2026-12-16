@@ -3,6 +3,7 @@ import { noticeDate } from "../../tables/notice-change";
 import { ageText } from "../../views/spaces/requests/request";
 import {
   fileNameKind,
+  fileWarning,
   type FileRecord,
 } from "../../views/spaces/tasks/task-page/files-model";
 import type { HistoryChapter } from "../../views/spaces/tasks/task-page/history/history";
@@ -291,8 +292,10 @@ function taskContent(
           ...latestCheckpoint(task, checkpoints),
           result,
           drafts: task.files.map((file) => {
-            const { id, title, kind, size } = taskFile(file, task);
-            return { id, label: title, kind, size };
+            const record = taskFile(file, task);
+            const { id, title, kind, size } = record;
+            const unscanned = Boolean(fileWarning(record));
+            return { id, label: title, kind, size, unscanned };
           }),
         },
       };

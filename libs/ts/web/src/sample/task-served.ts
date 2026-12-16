@@ -450,6 +450,13 @@ export const servedContent: Partial<
           kind: "document",
           size: 6_144,
         },
+        {
+          id: "support-macros-export",
+          label: "support-macros-export.zip",
+          kind: "archive",
+          size: 2_411_724,
+          unscanned: true,
+        },
       ],
     },
     history: workingHistory,

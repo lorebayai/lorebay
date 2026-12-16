@@ -56,6 +56,7 @@ type Draft = {
   kind?: FileKind;
   /** Bytes. */
   size?: number;
+  unscanned?: boolean;
 };
 
 type TaskReference = Reference & { agent: string; state: string };
@@ -430,7 +431,7 @@ function Drafts({
       )}
       {items.length > 0 && (
         <ul>
-          {items.map(({ id, label, href, kind, size }) => (
+          {items.map(({ id, label, href, kind, size, unscanned }) => (
             <li key={id}>
               <FileTile
                 draft
@@ -438,6 +439,7 @@ function Drafts({
                 name={label}
                 kind={kind && fileKindName(kind)}
                 size={size === undefined ? undefined : sizeText(size)}
+                unscanned={unscanned}
                 href={href}
                 plain={!href}
                 onClick={
