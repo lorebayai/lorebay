@@ -10,13 +10,14 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
     Allowance, AuditLog, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
-    CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, Person,
-    PersonAddOffer, PersonAddVia, PersonChange, PersonDetails, PersonError, Refusal, RefusalKind,
-    RoleChange, SpaceChanges, SpaceError, SpaceInputError, SpaceRole, Tenant, TenantDetails,
-    TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
-    add_person, add_person_from_setup_link, add_space_member, change_person, change_person_as,
-    change_space, change_tenant, create_space_as_owner, create_task, create_tenant,
-    default_entitlements, delete_tenant, list_namespace_tasks, list_spaces, lock_tenant_for_rename,
+    CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, PageOptions,
+    PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia, PersonChange,
+    PersonDetails, PersonError, Refusal, RefusalKind, RoleChange, SpaceChanges, SpaceError,
+    SpaceInputError, SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind,
+    TenantSlug, Write, WriteOperation, WriteScope, add_person, add_person_from_setup_link,
+    add_space_member, change_person, change_person_as, change_space, change_tenant,
+    create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
+    list_directory_people, list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename,
     people_in_tenant, person_by_id, plan_task, read_namespace, read_role, read_space,
     release_tenant_slug_reservations, remove_person, remove_person_as, resolve_space,
     tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
@@ -1402,6 +1403,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     assert_preserved_history(&state, fixture, &original, &removed, &replacement).await?;
     restore_explicit_history(&state, fixture, &original, &replacement, &observer).await?;
     rejoin_original_history(fixture, &state, &observer, &first, &second).await?;
+    assert_default_directory_people(&state, &observer).await?;
     assert_partial_person_index(fixture).await?;
     mixed_membership_removal(fixture, &replacement.id).await?;
     Ok(())
@@ -1444,6 +1446,76 @@ async fn rejoin_original_history(
         .await?;
     assert_eq!(fixture.read(first).await.task.person, "Original Alice");
     assert_eq!(fixture.read(second).await.task.person, "Replacement Alice");
+    Ok(())
+}
+
+async fn assert_default_directory_people(
+    state: &LibraryState,
+    observer: &Caller,
+) -> anyhow::Result<()> {
+    for sort in [PeopleSort::Name, PeopleSort::Role] {
+        let mut opts = PeopleListOptions::builder()
+            .sort(sort)
+            .page(PageOptions::new(Some(1), None)?)
+            .build();
+        let first_page = list_directory_people(state, observer, opts.clone()).await?;
+        assert_eq!(first_page.total, 2);
+        assert_eq!(first_page.items.len(), 1);
+        assert_eq!(first_page.items[0].person.name, "Alex");
+        assert_eq!(first_page.items[0].role, None);
+        assert_eq!(first_page.items[0].agents, 0);
+        opts.page.cursor = Some(first_page.next_cursor.context("expected next cursor")?);
+        let second_page = list_directory_people(state, observer, opts).await?;
+        assert_eq!(second_page.total, 2);
+        assert_eq!(second_page.items.len(), 1);
+        assert_eq!(second_page.items[0].person.name, "Original Alice");
+        assert_eq!(second_page.items[0].role, None);
+        assert_eq!(second_page.items[0].agents, 0);
+        assert_eq!(second_page.next_cursor, None);
+    }
+    let filtered = list_directory_people(
+        state,
+        observer,
+        PeopleListOptions::builder()
+            .role(Some(OrgRole::Admin))
+            .page(page())
+            .build(),
+    )
+    .await?;
+    assert!(filtered.items.is_empty());
+    assert_eq!(filtered.total, 0);
+    assert_eq!(filtered.next_cursor, None);
+    assert_people_prepare_precedence(state, observer).await
+}
+
+async fn assert_people_prepare_precedence(
+    state: &LibraryState,
+    observer: &Caller,
+) -> anyhow::Result<()> {
+    let no_space_agent = Caller {
+        agent: Some(lorebay_core::AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Unspaced agent".into(),
+        }),
+        ..observer.clone()
+    };
+    let bad_cursor = PeopleListOptions::builder()
+        .page(PageOptions::new(Some(1), Some("invalid".into()))?)
+        .build();
+    assert!(matches!(
+        list_directory_people(state, &no_space_agent, bad_cursor.clone()).await,
+        Err(PersonError::InvalidCursor)
+    ));
+    assert!(matches!(
+        list_people(
+            state,
+            &no_space_agent,
+            bad_cursor,
+            Query::select().from(Alias::new("space_person")).to_owned(),
+        )
+        .await,
+        Err(PersonError::InvalidCursor)
+    ));
     Ok(())
 }
 

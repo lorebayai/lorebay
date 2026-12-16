@@ -480,9 +480,10 @@ pub async fn list_people(
     options: PeopleListOptions,
     role_source: SelectStatement,
 ) -> Result<ListedPeoplePage, PersonError> {
+    let prepared = prepare_people_page(caller, options)?;
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
-            run_people_page(handle.transaction(), caller, options, Some(role_source)).await
+            run_people_page(handle.transaction(), caller, prepared, Some(role_source)).await
         })
         .await
 }
@@ -493,13 +494,14 @@ pub async fn list_directory_people(
     caller: &Caller,
     options: PeopleListOptions,
 ) -> Result<ListedDirectoryPage, PersonError> {
+    let prepared = prepare_people_page(caller, options)?;
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             let tenant_id = require_stored_id(&caller.tenant_id)?;
             let page = run_people_page(
                 handle.transaction(),
                 caller,
-                options,
+                prepared,
                 state.tenant_roles_select(tenant_id),
             )
             .await?;
@@ -532,12 +534,19 @@ pub async fn list_directory_people(
         .await
 }
 
-async fn run_people_page(
-    transaction: &DatabaseTransaction,
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PreparedPeoplePage {
+    options: PeopleListOptions,
+    find: Option<String>,
+    binding: CursorBinding,
+    after: Option<PeopleAfter>,
+}
+
+fn prepare_people_page(
     caller: &Caller,
     options: PeopleListOptions,
-    role_source: Option<SelectStatement>,
-) -> Result<ListedPeoplePage, PersonError> {
+) -> Result<PreparedPeoplePage, PersonError> {
     options.page.validate()?;
     if options
         .person_ids
@@ -557,7 +566,27 @@ async fn run_people_page(
         .map(str::to_owned);
     let binding = people_cursor_binding(caller, &options, find.as_deref())?;
     let after = decode_people_after(&binding, options.page.cursor.as_deref(), options.sort)?;
+    Ok(PreparedPeoplePage::builder()
+        .options(options)
+        .find(find)
+        .binding(binding)
+        .after(after)
+        .build())
+}
+
+async fn run_people_page(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    prepared: PreparedPeoplePage,
+    role_source: Option<SelectStatement>,
+) -> Result<ListedPeoplePage, PersonError> {
     require_live_tenant(transaction, &caller.tenant_id).await?;
+    let PreparedPeoplePage {
+        options,
+        find,
+        binding,
+        after,
+    } = prepared;
     let page_size = options.page.page_size;
     let page = PersonRepository::builder()
         .connection(transaction)
