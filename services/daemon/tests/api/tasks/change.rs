@@ -706,11 +706,6 @@ async fn assert_agent_cancel_invalid(
             "reason.of",
             "required",
         ),
-        (
-            json!({"reason":{"code":"stopped","words":"Stopped","of":"T-1"}}),
-            "reason.of",
-            "invalid",
-        ),
     ] {
         let error = assert_problem(
             request(server, agent, Method::POST, &cancel_path, body).await,
@@ -720,6 +715,32 @@ async fn assert_agent_cancel_invalid(
         .await;
         assert_eq!(error["errors"][0]["field"], field);
         assert_eq!(error["errors"][0]["code"], code);
+        assert_eq!(&read(server, person, &task_key(1)).await, original);
+    }
+    assert_non_duplicate_of_rejected(server, person, agent, &cancel_path, original).await;
+}
+
+async fn assert_non_duplicate_of_rejected(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    cancel_path: &str,
+    original: &Value,
+) {
+    for of in [json!("T-1"), json!(""), json!("  "), json!(123)] {
+        let body = json!({"reason":{"code":"stopped","words":"Stopped","of":of}});
+        let error = assert_problem(
+            request(server, agent, Method::POST, cancel_path, body).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(error["errors"][0]["field"], "reason.of");
+        assert_eq!(error["errors"][0]["code"], "invalid");
+        assert_eq!(
+            error["errors"][0]["detail"],
+            "Send reason.of only when code is duplicate."
+        );
         assert_eq!(&read(server, person, &task_key(1)).await, original);
     }
 }

@@ -344,6 +344,7 @@ async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) 
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
     }
+    assert_non_duplicate_of_rejected(server, agent, task).await;
     for bad_reason in ["", "  ", "First\0Second", "First\nSecond", "First\rSecond"] {
         for body in [
             json!({"task_id":task["task_id"],"state":"failed","reason":bad_reason}),
@@ -354,6 +355,23 @@ async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) 
                 "validation.failed"
             );
         }
+    }
+}
+
+async fn assert_non_duplicate_of_rejected(server: &Server, agent: &Value, task: &Value) {
+    for of in ["T-1", "", "  "] {
+        let body = json!({
+            "task_id": task["task_id"],
+            "state": "canceled",
+            "reason": {"code": "stopped", "words": "Stopped", "of": of}
+        });
+        let error = call_error(server, agent, "update_task", body).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], "reason.of");
+        assert_eq!(
+            error["errors"][0]["detail"],
+            "Send reason.of only when code is duplicate."
+        );
     }
 }
 

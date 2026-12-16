@@ -1003,9 +1003,7 @@ async fn assert_draft_reports(
         error,
         TaskError::Validation {
             field: "result.headline",
-            ..
-        } | TaskError::Text {
-            field: "result.headline",
+            code: "required",
             ..
         }
     ));
