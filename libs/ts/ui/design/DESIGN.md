@@ -794,8 +794,8 @@ here.
 - **FocusedPage.** Outside the app shell, use one raised card under a small
   wordmark for email receipts and confirmations, expired links, fresh
   sign-in, CLI confirmation and code entry, deleted accounts, agent consent
-  and outcomes, the administrator connector, setup links, unsubscribe and
-  the unavailable-address page. Center the title, lead, trust marks and
+  and outcomes, the administrator connector, setup links, unsubscribe, the
+  unavailable-address page and a link notice outside the shell. Center the title, lead, trust marks and
   seal, including in loading cards. Keep factual rows, fields, notices,
   person rows and asides aligned to the start. Put notices below the lead.
   Use the headline size for the four forms, the connector and cards with
@@ -2156,12 +2156,17 @@ here.
   object was removed, the link names an earlier version, or the server says
   what happened, a neutral banner above the header states it: a short
   statement, then who did it and when, or the version the link names. A
-  CapabilityLine says the page isn't shown. The read sentence names access
+  CapabilityLine says the page isn't shown. An address with no object is
+  titled "This page isn’t available here". The read sentence names access
   through an agent or the Lorebay CLI. The decision sentence uses the request
   kind's verb and directs the reader to the Lorebay CLI. For a space the
   reader is in, the join-prompt sentence and its command follow. Commands
   break after a slash and never inside a flag. When the clipboard refuses
   one, select it and show the copy keys under it until it's copied.
+  Outside the shell the notice is a FocusedPage card with one primary way
+  back, "Go back". The start page has no page to go back to, so it opens the
+  namespace by name, or offers Sign in when there is none. The binoculars
+  seal shows only when there is no object.
 
 ```yaml
 components:

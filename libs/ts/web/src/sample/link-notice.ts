@@ -146,31 +146,43 @@ function proposalNotice(
   };
 }
 
-export const oneKnowledgeChange = proposalNotice(
-  {
-    id: "019ba8d1-c480-7e21-9a4b-6c0d8e2f1a35",
-    kind: "proposal",
-    verb: "review",
-    key: "R-20",
-    status: "pending",
-    space: opsRead,
-    task: { key: "T-41" },
-    requested_by: "Miles Carter",
-    requester_agent_name: "Harbor",
-    waits_on: { id: readerId, name: reader.name },
-    target: {
-      kind: "entry",
-      key: "K-3",
-      path: refundPolicy.path,
-      title: refundPolicy.title,
-    },
-    proposals: [
-      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
-    ],
-    decisions: [],
+const refundChange: RequestRead = {
+  id: "019ba8d1-c480-7e21-9a4b-6c0d8e2f1a35",
+  kind: "proposal",
+  verb: "review",
+  key: "R-20",
+  status: "pending",
+  space: opsRead,
+  task: { key: "T-41" },
+  requested_by: "Miles Carter",
+  requester_agent_name: "Harbor",
+  waits_on: { id: readerId, name: reader.name },
+  target: {
+    kind: "entry",
+    key: "K-3",
+    path: refundPolicy.path,
+    title: refundPolicy.title,
   },
+  proposals: [
+    { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+  ],
+  decisions: [],
+};
+
+export const oneKnowledgeChange = proposalNotice(
+  refundChange,
   readerFrame(opsRead.id, true, 1),
 );
+
+const refundChangeLink =
+  sampleBases.web + routePath("request_link", { token: "b7Qm2xK9tR" });
+
+export const requestShortLink = {
+  ...requestNotice(refundChange, refundChangeLink, undefined, readerId),
+  address: refundChangeLink,
+  frame: "standalone",
+  back: { href: sampleBases.web + routePath("start") },
+} satisfies LinkNoticeSample;
 
 export const knowledgeBatch = proposalNotice(
   {
@@ -300,6 +312,16 @@ export const spaceWithJoin = {
 export const startPage = {
   ...namespaceNotice,
   frame: "standalone",
+  back: {
+    href: namespaceNotice.address,
+    label: `Open ${world.org.name}`,
+  },
+} satisfies LinkNoticeSample;
+
+export const noObject = {
+  address: sampleBases.web + routePath("api_reference"),
+  frame: "standalone",
+  back: { href: sampleBases.web + routePath("start") },
 } satisfies LinkNoticeSample;
 
 function knowledgeAddress(

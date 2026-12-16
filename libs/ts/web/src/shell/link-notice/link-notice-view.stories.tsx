@@ -12,8 +12,10 @@ import {
   longKnowledgeChange,
   longRemovedEntry,
   namespaceNotice,
+  noObject,
   oneKnowledgeChange,
   removedEntry,
+  requestShortLink,
   spaceWithJoin,
   startPage,
   unassignedKnowledgeBatch,
@@ -124,6 +126,34 @@ export const AgentJoinRequest: Story = {
 export const StartPage: Story = {
   name: "Link notice for the start page",
   args: startPage,
+};
+
+export const StartPagePhone: Story = {
+  ...StartPage,
+  name: "Link notice for the start page on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const NoObject: Story = {
+  name: "Link notice for an address with no object",
+  args: noObject,
+};
+
+export const NoObjectPhone: Story = {
+  ...NoObject,
+  name: "Link notice for an address with no object on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RequestShortLink: Story = {
+  name: "Link notice for a request's short link",
+  args: requestShortLink,
+};
+
+export const RequestShortLinkPhone: Story = {
+  ...RequestShortLink,
+  name: "Link notice for a request's short link on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const RemovedEntry: Story = {

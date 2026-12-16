@@ -1,11 +1,15 @@
 "use client";
 
 import { Banner } from "@lorebay/ui/banner";
+import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CodeBlock } from "@lorebay/ui/code-block";
+import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Icon } from "@lorebay/ui/icon";
+import { Logo } from "@lorebay/ui/logo";
 import { ManualCopyHint } from "@lorebay/ui/manual-copy";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { Seal } from "@lorebay/ui/seal";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import {
   BookOpen,
@@ -47,14 +51,18 @@ export type NoticeChange = {
   detail?: string;
 };
 
+export type NoticeWayBack = { href: string; label?: string };
+
 export type LinkNoticeViewProps = {
   object?: NoticeObject;
   address: string;
   decide?: { verb?: string; commands: readonly string[] };
   change?: NoticeChange;
   join?: string;
-  frame: "shell" | "standalone";
-};
+} & (
+  | { frame: "shell"; back?: never }
+  | { frame: "standalone"; back?: NoticeWayBack }
+);
 
 function NoticeCommand({
   command,
@@ -96,9 +104,9 @@ export function LinkNoticeView({
   change,
   join,
   frame,
+  back,
 }: LinkNoticeViewProps) {
   const [refused, setRefused] = useState<symbol>();
-  const Container = frame === "standalone" ? "main" : "section";
   const record = object?.kind === "namespace" ? undefined : object;
   const kind = record && kinds[record.kind];
   const keyed = record?.title !== undefined && record.kind !== "space";
@@ -135,44 +143,38 @@ export function LinkNoticeView({
     });
   }
 
-  return (
-    <Container className={styles.notice} data-frame={frame}>
-      {change && (
-        <Banner
-          tone="neutral"
-          titleElement="span"
-          icon={change.kind === "version" ? History : undefined}
-          title={change.title}
-        >
-          {change.detail}
-        </Banner>
-      )}
-      <PageHeader
-        variant="record"
-        recordKey={keyed ? record.key : undefined}
-        status={
-          waitsOn ? (
-            <StatusLabel
-              object="request"
-              state="waiting"
-              who={waitsOn.name}
-              viewer={waitsOn.you ? waitsOn.name : undefined}
-            />
-          ) : undefined
-        }
-        title={object ? (object.title ?? object.key) : "This address"}
-        metadataLeading={
-          kind && (
-            <Icon icon={kind.icon} size="sm" className={styles.kindIcon} />
-          )
-        }
-        metadata={
-          object?.kind === "namespace"
-            ? `On ${object.host}`
-            : kind &&
-              (record.space ? `${kind.label} in ${record.space}` : kind.label)
-        }
-      />
+  const title = object
+    ? (object.title ?? object.key)
+    : "This page isn’t available here";
+  const recordKey = keyed ? record.key : undefined;
+  const banner = change && (
+    <Banner
+      tone="neutral"
+      titleElement="span"
+      icon={change.kind === "version" ? History : undefined}
+      title={change.title}
+    >
+      {change.detail}
+    </Banner>
+  );
+  const status = waitsOn && (
+    <StatusLabel
+      object="request"
+      state="waiting"
+      who={waitsOn.name}
+      viewer={waitsOn.you ? waitsOn.name : undefined}
+    />
+  );
+  const kindIcon = kind && (
+    <Icon icon={kind.icon} size="sm" className={styles.kindIcon} />
+  );
+  const metadata =
+    object?.kind === "namespace"
+      ? `On ${object.host}`
+      : kind &&
+        (record.space ? `${kind.label} in ${record.space}` : kind.label);
+  const body = (
+    <>
       <CapabilityLine cause="unsupported">
         This server's web doesn't show this page.
       </CapabilityLine>
@@ -189,6 +191,69 @@ export function LinkNoticeView({
           ))}
         </div>
       ))}
-    </Container>
+    </>
+  );
+
+  if (frame === "standalone") {
+    return (
+      <FocusedPage
+        fullScreen
+        brand={<Logo />}
+        titleSize={object ? "section" : "headline"}
+        trust={
+          object ? (
+            (banner ?? recordKey ?? status) && (
+              <div className={styles.record}>
+                {banner}
+                {(recordKey ?? status) && (
+                  <div className={styles.identity}>
+                    {recordKey && (
+                      <span className={styles.key}>{recordKey}</span>
+                    )}
+                    {status}
+                  </div>
+                )}
+              </div>
+            )
+          ) : (
+            <Seal pose="not-found" size="moment" />
+          )
+        }
+        title={<h1>{title}</h1>}
+        description={
+          metadata && (
+            <span className={styles.metadata}>
+              {kindIcon}
+              {metadata}
+            </span>
+          )
+        }
+        primaryAction={
+          back && (
+            <Button variant="primary" size="lg" render={<a href={back.href} />}>
+              {back.label ?? "Go back"}
+            </Button>
+          )
+        }
+        actionLayout="stack"
+      >
+        {body}
+      </FocusedPage>
+    );
+  }
+
+  return (
+    <section className={styles.notice}>
+      {banner}
+      <PageHeader
+        variant="record"
+        recordKey={recordKey}
+        status={status}
+        title={title}
+        metadataLeading={kindIcon}
+        metadata={metadata}
+      />
+      {body}
+    </section>
   );
 }

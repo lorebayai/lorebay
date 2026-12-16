@@ -55,15 +55,31 @@ export default async function StartPage() {
     throw error;
   });
   if (resolution.kind === "move") redirect(resolution.address);
-  const notice =
-    resolution.kind === "current"
-      ? namespaceNotice(resolution.namespace)
-      : undefined;
+  if (resolution.kind === "current") {
+    const notice = namespaceNotice(resolution.namespace);
+    return (
+      <LinkNoticeView
+        {...notice}
+        frame="standalone"
+        back={{
+          href: notice.address,
+          label: `Open ${resolution.namespace.name}`,
+        }}
+      />
+    );
+  }
   return (
     <LinkNoticeView
-      object={notice?.object}
-      address={notice?.address ?? start.href}
+      address={start.href}
       frame="standalone"
+      back={
+        isReleased("sign_in", released)
+          ? {
+              href: webAddress(host.bases, routePath("sign_in")).href,
+              label: "Sign in",
+            }
+          : undefined
+      }
     />
   );
 }

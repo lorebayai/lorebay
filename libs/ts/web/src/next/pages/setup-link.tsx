@@ -19,6 +19,7 @@ import {
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { NewPasswordClient, SetupLinkEnded } from "./new-password-client";
+import { noticeWayBack } from "./notice-namespace";
 import { SignUpPageContent } from "./sign-up";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -61,7 +62,11 @@ export default withAuthPageRetry(async function SetupLinkPage() {
     return (
       <>
         <StripCode />
-        <LinkNoticeView address={url.href} frame="standalone" />
+        <LinkNoticeView
+          address={url.href}
+          frame="standalone"
+          back={noticeWayBack()}
+        />
       </>
     );
   }

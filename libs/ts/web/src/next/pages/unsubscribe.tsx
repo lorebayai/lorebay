@@ -16,6 +16,7 @@ import {
 } from "../../views/catch-up/notifications/unsubscribe/unsubscribe-view";
 import { keepEmailSettings, unsubscribeAction } from "../actions/unsubscribe";
 import { withAuthPageRetry } from "../auth/auth-page";
+import { noticeWayBack } from "./notice-namespace";
 import { UnsubscribeClient } from "./unsubscribe-client";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -56,7 +57,13 @@ export default withAuthPageRetry(async function UnsubscribePage({
   if (!isReleased("unsubscribe", released)) {
     const address = new URL(await requestAddress(), host.bases.web);
     address.searchParams.delete("token");
-    return <LinkNoticeView address={address.href} frame="standalone" />;
+    return (
+      <LinkNoticeView
+        address={address.href}
+        frame="standalone"
+        back={noticeWayBack()}
+      />
+    );
   }
 
   const context =
