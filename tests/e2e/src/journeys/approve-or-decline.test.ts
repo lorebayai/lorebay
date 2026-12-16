@@ -1,7 +1,6 @@
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
-  approveRequest,
   cliRecord,
   createEntry,
   joinSpace,
@@ -95,7 +94,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     const proposal = await readProposal(request);
     cliRecord(
       await session.cli.run(
-        "request",
+        "knowledge",
         "approve",
         proposal.id,
         "--revision",
@@ -121,8 +120,8 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     const proposal = await readProposal(request);
     cliRecord(
       await session.cli.run(
-        "request",
-        "reject",
+        "knowledge",
+        "decline",
         proposal.id,
         "--reason",
         "Keep the steps",
@@ -148,7 +147,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         title: "Confirm the release",
       }),
     );
-    const approval = toolRecord<{ id: string }>(
+    const approval = toolRecord<{ id: string; key: string }>(
       await toolWrite(agent, "ask_approval", {
         space_id: space.id,
         task_id: task.task_id,
@@ -165,7 +164,15 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       state: "waiting",
       waiting_requests: [{ id: approval.id, kind: "approval" }],
     });
-    await approveRequest(discovery, session, org, space, approval.id);
+    cliRecord(
+      await session.cli.run(
+        "request",
+        "approve",
+        approval.key,
+        "--space",
+        space.slug,
+      ),
+    );
     expect(await read()).toMatchObject({
       state: "working",
       waiting_requests: [],

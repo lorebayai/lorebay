@@ -102,7 +102,7 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
   // TODO(#660): Bind the approval to the version read.
   const approve = (revision: number) =>
     owners.cli.run(
-      "request",
+      "knowledge",
       "approve",
       proposal.id,
       "--revision",

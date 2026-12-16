@@ -7,7 +7,7 @@ use tokio::time::timeout;
 
 use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, add_namespace, assert_namespace_refusals,
-    assert_private_credentials, assert_success, assert_usage_lines, body, list_items,
+    assert_private_credentials, assert_success, assert_usage, assert_usage_lines, body, list_items,
     reject_device_login,
 };
 
@@ -303,7 +303,9 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["request", "create", "--help"],
     &["request", "delete", "--help"],
     &["request", "list", "--help"],
-    &["request", "reject", "--help"],
+    &["request", "decline", "--help"],
+    &["knowledge", "approve", "--help"],
+    &["knowledge", "decline", "--help"],
     &["request", "revise", "--help"],
     &["request", "show", "--help"],
     &["space", "--help"],
@@ -346,7 +348,29 @@ async fn assert_version_preserves_credentials(server: &Server) {
     );
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario reads the command help and usage problem."
+)]
 async fn assert_command_help_documented(server: &Server) {
+    for group in ["request", "knowledge"] {
+        let output = server.run(&[group, "--help"]).await;
+        assert_success(&output);
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.contains("decline"));
+        assert!(!help.contains("reject"));
+    }
+    let removed = server
+        .run(&["request", "reject", "R-1", "--space", "team", "--json"])
+        .await;
+    assert_usage(&removed);
+    let error: Value = serde_json::from_slice(&removed.stderr).unwrap();
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("unrecognized subcommand 'reject'")
+    );
     for arguments in HELP_COMMANDS {
         let output = server.run(arguments).await;
         assert_success(&output);

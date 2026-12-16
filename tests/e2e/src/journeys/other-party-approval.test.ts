@@ -92,7 +92,7 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
   // TODO(#660): Bind the decision to the version read and exercise the decline reason choices.
   await test.step("the proposer's own person can't approve it, and an admin can", async () => {
     const decide = [
-      "request",
+      "knowledge",
       "approve",
       proposal.id,
       "--revision",
@@ -124,8 +124,8 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
     );
     cliRecord(
       await admins.cli.run(
-        "request",
-        "reject",
+        "knowledge",
+        "decline",
         proposal.id,
         "--reason",
         "Ana needs a break",

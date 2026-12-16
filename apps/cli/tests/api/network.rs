@@ -20,8 +20,10 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_success, assert_usage, body, create, create_task, knowledge_json,
-    list_items, next_command, oauth, output_args, path_commands, promote_admin, run_list_hint,
+    agents_path, api, ask_approval_request, assert_success, assert_usage, body, create,
+    create_person_request, create_task, knowledge_json, list_items, next_command, oauth,
+    output_args, path_commands, person_request_json, promote_admin, run_list_hint,
+    show_person_request, update_task,
 };
 
 #[tokio::test]
@@ -584,6 +586,8 @@ const RULE_PAGE_ONE: u8 = 50;
 const WRITE_WAITING: u8 = 51;
 const WRITE_PARTLY_DONE: u8 = 52;
 const WRITE_REFUSED: u8 = 53;
+const STALE_REQUEST_READ: u8 = 54;
+const LOSE_REQUEST_WRITE: u8 = 55;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -624,17 +628,17 @@ const KNOWLEDGE_WRITES: &[(&str, &str, &str)] = &[
         "requests/R-3/revisions",
     ),
     (
-        "request approve $R-3 --space retry-team --revision 2",
+        "knowledge approve $R-3 --space retry-team --revision 2",
         "POST",
         "knowledge/proposals/$R-3/approve",
     ),
     (
-        "request reject $R-1 --space retry-team --revision 1 --reason Withdrawn",
+        "knowledge decline $R-1 --space retry-team --revision 1 --reason Withdrawn",
         "POST",
         "knowledge/proposals/$R-1/decline",
     ),
     (
-        "request reject $R-2 --space retry-team --revision 1 --reason Withdrawn",
+        "knowledge decline $R-2 --space retry-team --revision 1 --reason Withdrawn",
         "POST",
         "knowledge/proposals/$R-2/decline",
     ),
@@ -843,14 +847,20 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
             .await
             .push(json!({"status": status, "error": error, "elapsed_ms": elapsed}));
     }
-    if (headers.starts_with("POST ")
-        && headers.contains("/knowledge/")
-        && take_fault(&state.fault, LOSE_KNOWLEDGE_WRITE))
-        || (refresh && take_fault(&state.fault, LOSE_REFRESH))
-    {
+    if lose_write_reply(&state, &headers) || (refresh && take_fault(&state.fault, LOSE_REFRESH)) {
         return Ok(());
     }
     write_response(&mut socket, &state, &response).await
+}
+
+fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
+    headers.starts_with("POST ")
+        && [
+            ("/knowledge/", LOSE_KNOWLEDGE_WRITE),
+            ("/requests/", LOSE_REQUEST_WRITE),
+        ]
+        .into_iter()
+        .any(|(path, fault)| headers.contains(path) && take_fault(&state.fault, fault))
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
@@ -1134,10 +1144,16 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario controls the response and retry captures."
+)]
 fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
+    let knowledge = headers.contains("/knowledge/");
+    let request = headers.contains("/requests/");
     if !headers.starts_with("GET ")
-        || !headers.contains("/knowledge/")
-        || !take_fault(&state.fault, STALE_KNOWLEDGE_READ)
+        || !((knowledge && take_fault(&state.fault, STALE_KNOWLEDGE_READ))
+            || (request && take_fault(&state.fault, STALE_REQUEST_READ)))
     {
         return Ok(response);
     }
@@ -1146,12 +1162,18 @@ fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> i
         .position(|bytes| bytes == b"\r\n\r\n")
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
     let mut entry: Value = serde_json::from_slice(&response[start + 4..])?;
-    entry["version"] = json!(
-        entry["version"]
-            .as_i64()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?
-            - 1
-    );
+    if knowledge {
+        entry["version"] = json!(entry["version"].as_i64().unwrap() - 1);
+    } else if entry["kind"] == "proposal" {
+        entry["proposals"][0]["revision"] =
+            json!(entry["proposals"][0]["revision"].as_i64().unwrap() - 1);
+    } else {
+        for decision in entry["decisions"].as_array_mut().unwrap() {
+            if let Some(version) = decision["bound"]["version"].as_i64() {
+                decision["bound"]["version"] = json!(version - 1);
+            }
+        }
+    }
     let body = entry.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
@@ -1692,6 +1714,7 @@ async fn assert_knowledge_change_retries(proxy: &Proxy) {
         )
         .await;
     }
+    assert_request_change_retries(proxy).await;
 }
 
 #[expect(
@@ -1727,7 +1750,7 @@ async fn assert_versioned_knowledge_retry(
     let retried = proxy.server.run(arguments).await;
     assert_success(&retried);
     assert!(retried.stderr.is_empty());
-    assert_eq!(body(&retried)["id"], first["knowledge_target"]["id"]);
+    assert_eq!(body(&retried)["id"], first["write_target"]["id"]);
     assert_eq!(body(&retried)["key"], entry);
     assert_eq!(body(&retried)["version"], version);
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls + 3);
@@ -1743,7 +1766,7 @@ async fn assert_versioned_knowledge_retry(
         requests[0]["path"]
             .as_str()
             .unwrap()
-            .contains(first["knowledge_target"]["id"].as_str().unwrap())
+            .contains(first["write_target"]["id"].as_str().unwrap())
     );
     drop(requests);
     assert!(pending_writes(proxy).is_empty());
@@ -2117,4 +2140,132 @@ fn write_outcome_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
     };
     let body = write_outcome_body(fault).to_string();
     Some(format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario reads the proposal it just created."
+)]
+async fn assert_request_change_retries(proxy: &Proxy) {
+    let server = &proxy.server;
+    let space = "retry-team";
+    let agent = server.agent("Release agent").await;
+    let task = create_task(server, space, &agent, "Release").await;
+    for (version, result) in [(None, "First"), (Some(1), "Second")] {
+        update_task(
+            server,
+            &task,
+            &agent,
+            json!({"result":result,"result_version":version}),
+        )
+        .await;
+    }
+    for action in ["approve", "decline"] {
+        let approval = ask_approval_request(server, space, &agent, Some(&task)).await;
+        assert_request_decision_retry(proxy, &approval, action).await;
+    }
+    let proposal =
+        create_person_request(server, space, "retry-proposal.md", "Retry", "First").await;
+    let key = proposal["key"].as_str().unwrap();
+    let revised = person_request_json(
+        server,
+        &["revise", key, "--space", space, "--content", "Second"],
+    )
+    .await;
+    assert_eq!(revised["proposals"][0]["revision"], 2);
+    assert_request_decision_retry(proxy, &revised, "approve").await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario controls the response and retry captures."
+)]
+async fn assert_request_decision_retry(proxy: &Proxy, request: &Value, action: &str) {
+    let space = "retry-team";
+    let key = request["key"].as_str().unwrap();
+    let arguments = ["request", action, key, "--space", space, "--json"];
+    let proposal = request["kind"] == "proposal";
+    let target_id = if proposal {
+        &request["proposals"][0]["id"]
+    } else {
+        &request["id"]
+    };
+    proxy.fault.store(STALE_REQUEST_READ, Ordering::SeqCst);
+    let stale = proxy.server.run(&arguments).await;
+    assert_eq!(stale.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stale.stderr).unwrap()["code"],
+        if proposal {
+            "knowledge.proposal_changed"
+        } else {
+            "request.version_changed"
+        }
+    );
+    assert!(pending_writes(proxy).is_empty());
+    assert_eq!(
+        show_person_request(&proxy.server, space, key).await["status"],
+        "pending"
+    );
+    proxy.requests.lock().await.clear();
+    let calls = proxy.calls.load(Ordering::SeqCst);
+    proxy.fault.store(
+        if proposal {
+            LOSE_KNOWLEDGE_WRITE
+        } else {
+            LOSE_REQUEST_WRITE
+        },
+        Ordering::SeqCst,
+    );
+    assert_eq!(proxy.server.run(&arguments).await.status.code(), Some(8));
+    let pending = pending_writes(proxy)[0].clone();
+    assert_eq!(pending["write_target"]["id"], *target_id);
+    assert_eq!(pending["write_target"]["version"], 2);
+    if proposal {
+        assert_eq!(pending["write_target"]["kind"], "proposal");
+    }
+    let retried = proxy.server.run(&arguments).await;
+    assert_success(&retried);
+    assert_eq!(done_body(&retried)["status"], "resolved");
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls + 3);
+    assert_request_retry_capture(proxy, (target_id, proposal), action, &pending).await;
+    assert!(pending_writes(proxy).is_empty());
+    assert_eq!(
+        show_person_request(&proxy.server, space, key).await["status"],
+        "resolved"
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario reads its captured HTTP requests."
+)]
+async fn assert_request_retry_capture(
+    proxy: &Proxy,
+    (target_id, proposal): (&Value, bool),
+    action: &str,
+    pending: &Value,
+) {
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    for captured in requests.iter() {
+        assert_eq!(captured["key"], pending["key"]);
+        assert_eq!(captured["status"], 200);
+        let suffix = if proposal {
+            "knowledge/proposals"
+        } else {
+            "requests"
+        };
+        assert!(captured["path"].as_str().unwrap().ends_with(&format!(
+            "/{suffix}/{}/{action} HTTP/1.1",
+            target_id.as_str().unwrap()
+        )));
+        assert_eq!(
+            serde_json::from_str::<Value>(captured["body"].as_str().unwrap()).unwrap(),
+            if proposal {
+                json!({"revision":2})
+            } else {
+                json!({"version":2})
+            }
+        );
+    }
 }

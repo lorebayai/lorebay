@@ -17,7 +17,7 @@ pub async fn assert_outdated_approval(
         let arguments = output_args(
             mode,
             &[
-                "request",
+                "knowledge",
                 "approve",
                 &key,
                 "--space",
@@ -48,10 +48,10 @@ pub async fn assert_outdated_approval(
 
 pub async fn require_seen_versions(server: &Server, space: &str) {
     for args in [
-        vec!["request", "approve", &request_key(1), "--space", space],
+        vec!["knowledge", "approve", &request_key(1), "--space", space],
         vec![
-            "request",
-            "reject",
+            "knowledge",
+            "decline",
             &request_key(1),
             "--space",
             space,
@@ -91,7 +91,7 @@ pub async fn require_seen_versions(server: &Server, space: &str) {
         args.extend(["--json"]);
         let output = server.run(&args).await;
         assert_usage(&output);
-        let flag = if args[0] == "request" && matches!(args[1], "approve" | "reject") {
+        let flag = if args[0] == "knowledge" && matches!(args[1], "approve" | "decline") {
             "--revision"
         } else {
             "--version"
@@ -154,7 +154,7 @@ pub async fn assert_revised_approval(server: &Server, space: &str, key: &str) {
     let proposal = request_proposal_id(server, space, key).await;
     let approved = server
         .run(&[
-            "request",
+            "knowledge",
             "approve",
             &proposal,
             "--space",

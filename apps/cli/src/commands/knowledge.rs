@@ -5,16 +5,28 @@ use uuid::Uuid;
 use crate::addressing::Space;
 use crate::args::{ContentOptions, KnowledgeCommand, KnowledgeEdits, Page};
 use crate::constants::KNOWLEDGE_GROUP;
-use crate::credentials::{KnowledgeWriteTarget, Store};
+use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 
-use super::{Listing, content, display_field, list_page};
+use super::{Listing, content, display_field, knowledge_rules, list_page};
 
 pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outcome> {
     match command {
+        KnowledgeCommand::Approve {
+            space,
+            proposal,
+            revision,
+        } => approve_proposal(store, (space, proposal), revision).await,
+        KnowledgeCommand::Decline {
+            space,
+            proposal,
+            reason,
+            revision,
+        } => decline_proposal(store, (space, proposal), reason, revision).await,
+
         KnowledgeCommand::Edit {
             space,
             entry,
@@ -35,9 +47,7 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             version,
         } => delete_entry(store, space.as_deref(), &entry, version, yes).await,
         KnowledgeCommand::History { space, entry, page } => {
-            let (space, entry) =
-                Space::knowledge(store, space.as_deref(), &entry, KNOWLEDGE_GROUP)?;
-            history(&space, &entry, page).await
+            history(store, (space, entry), page).await
         }
         KnowledgeCommand::List {
             space,
@@ -49,18 +59,14 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             entry,
             version,
         } => restore(store, space.as_deref(), &entry, version).await,
-        KnowledgeCommand::Move { space, entry, to } => {
-            versioned_request(store, space.as_deref(), &entry, ("move", json!({"to":to}))).await
-        }
+        KnowledgeCommand::Move { space, entry, to } => move_entry(store, space, entry, to).await,
         KnowledgeCommand::Rule {
             space,
             entry,
             version,
             rule,
         } => mark_rule(store, space.as_deref(), &entry, version, rule).await,
-        KnowledgeCommand::Rules { space, page } => {
-            super::knowledge_rules::list(store, &space, page).await
-        }
+        KnowledgeCommand::Rules { space, page } => knowledge_rules::list(store, &space, page).await,
         KnowledgeCommand::Show {
             space,
             entry,
@@ -168,7 +174,7 @@ async fn versioned_request(
     let http = Http::new()?;
     let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
     let result = async {
-        let target = match write.knowledge_target(store).await? {
+        let target = match write.target(store).await? {
             Some(target) => target,
             None => {
                 let current = http
@@ -191,12 +197,9 @@ async fn versioned_request(
                     .filter(|version| *version > 0)
                     .ok_or_else(invalid_response)?;
                 write
-                    .bind_knowledge_target(
+                    .bind_target(
                         store,
-                        KnowledgeWriteTarget::builder()
-                            .id(id)
-                            .version(version)
-                            .build(),
+                        WriteTarget::builder().id(id).version(Some(version)).build(),
                     )
                     .await?
             }
@@ -247,15 +250,20 @@ async fn show(
     read(&space, &entry, version).await
 }
 
-async fn history(space: &Space, entry: &str, page: Page) -> Result<Outcome> {
+async fn history(
+    store: &Store,
+    (supplied, entry): (Option<String>, String),
+    page: Page,
+) -> Result<Outcome> {
+    let (space, entry) = Space::knowledge(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP)?;
     list_page(
         &space.session,
         page,
         Listing::builder()
-            .path(space.knowledge_path(entry, Some("history"))?)
+            .path(space.knowledge_path(&entry, Some("history"))?)
             .command(format!(
                 "knowledge history {} --space {}",
-                output::shell_word(entry),
+                output::shell_word(&entry),
                 space.argument()
             ))
             .columns(vec![
@@ -350,4 +358,58 @@ fn entry_outcome(body: Value) -> Outcome {
         }
     }
     outcome
+}
+
+async fn approve_proposal(
+    store: &Store,
+    (supplied, proposal): (Option<String>, String),
+    revision: i64,
+) -> Result<Outcome> {
+    let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
+    decide_proposal(&space, &key, "approve", json!({"revision":revision}))
+        .await
+        .map_err(super::person_requests::outdated_guidance)
+}
+
+async fn decline_proposal(
+    store: &Store,
+    (supplied, proposal): (Option<String>, String),
+    reason: String,
+    revision: i64,
+) -> Result<Outcome> {
+    let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
+    decide_proposal(
+        &space,
+        &key,
+        "decline",
+        json!({"revision":revision,"reason":reason}),
+    )
+    .await
+}
+
+async fn decide_proposal(
+    space: &Space,
+    proposal: &str,
+    action: &str,
+    body: Value,
+) -> Result<Outcome> {
+    super::person_requests::request(
+        &space.session,
+        (
+            Method::POST,
+            space.path(&["knowledge", "proposals", proposal, action])?,
+        ),
+        Some(&body),
+        None,
+    )
+    .await
+}
+
+async fn move_entry(
+    store: &Store,
+    space: Option<String>,
+    entry: String,
+    to: String,
+) -> Result<Outcome> {
+    versioned_request(store, space.as_deref(), &entry, ("move", json!({"to":to}))).await
 }

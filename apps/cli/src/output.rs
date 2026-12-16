@@ -153,6 +153,10 @@ impl Outcome {
         }
     }
 
+    pub fn sentence(body: Value, text: impl Into<String>) -> Self {
+        Self::new(body, Sentence::builder().text(text).build())
+    }
+
     pub fn completion_with_body(body: Value, message: &'static str) -> Self {
         Self::new(body, Completion::builder().message(message).build())
     }

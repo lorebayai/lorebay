@@ -51,9 +51,9 @@ cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team -
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test'
 cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
-cargo run -p lorebay-cli -- request approve <proposal-uuid> --space acme/team --revision 1
-cargo run -p lorebay-cli -- request reject <proposal-uuid> --space acme/team --reason 'Superseded' --revision 1
-cargo run -p lorebay-cli -- request withdraw R-1 --space acme/team
+cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --revision 1
+cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason 'Superseded' --revision 1
+cargo run -p lorebay-cli -- request decline R-2 --space acme/team --reason 'Not now'
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
@@ -64,10 +64,10 @@ Sign-in always uses a device code; `--device` is accepted with no effect.
 The CLI keeps one sign-in per server and namespace. Use `--namespace` to
 choose a namespace on the current server. `--json` prints JSON lines and
 adds a `next` line for one continuation. With several task continuations,
-each group's labeled command goes to stderr. `--space acme/team` selects
-the space. A bare slug uses the selected namespace. Request show displays
-its parent, waiting person, proposals and decisions. Read the proposal UUID
-and revision before deciding. Revision names the parent and `--proposal-id`.
+each group's command goes to stderr. `--space` takes a bare slug in the current
+namespace or `<namespace>/<space>`. `request approve` and `request decline` take
+Approval or single Knowledge proposal keys or IDs. Read the proposal UUID and
+revision before deciding. Revision names the parent and `--proposal-id`.
 Task, Knowledge, request and file targets take full text references such as
 `acme/team#T-1`; keys, IDs and `#T-1` need `--space`, except request withdrawal by UUID using the selected namespace.
 `open` prints what a short link, address or reference names as its read does,
