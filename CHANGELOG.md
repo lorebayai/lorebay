@@ -10,14 +10,25 @@ that depends on a crate under `libs/rust/` can observe.
 
 - Agents list and agent detail (`GET /v1/namespaces/{namespace}/agents` and
   `GET /v1/namespaces/{namespace}/agents/{agent}`) derive `quiet` from
-  Working tasks (with `last_write_at` when visible), include open in-space
-  Questions, Approvals, and pending `agent_join` requests waiting on the reader
-  in `waiting_on_you` and `waiting` (`kind`: `proposal`, `question`,
-  `approval`, `agent_join`), expose `waiting_on` and `waiting_on_name` when
-  `status` is `waiting_on` (redacted when the source space is a Private space
-  the reader cannot find), and sort `attention` bands as
-  `waiting_on_you`, `quiet`, `waiting_on`/`working`, `idle`, then
-  disconnected.
+  Working tasks (with `last_write_at` when visible), set `waiting_on_you` from
+  open in-space Questions, Approvals, and pending `agent_join` requests waiting
+  on the reader, include open requests waiting on the agent's sponsor in
+  `waiting` (`kind`: `proposal`, `question`, `approval`, `agent_join`), expose
+  `waiting_on` and `waiting_on_name` when `status` is `waiting_on` (redacted
+  when the source space is a Private space the reader cannot find), and sort
+  `attention` bands as `waiting_on_you`, `quiet`, `waiting_on`/`working`,
+  `idle`, then disconnected.
+- Agents registry reads (`GET /v1/namespaces/{namespace}/agents?all=true`)
+  include `resolved_requests` (`items` of resolved `approval` requests about
+  agents ordered newest `decided_at` first, `next_cursor`, and first-page
+  `private_spaces` count for spaces the reader is not in), paged 100 at a time
+  via `resolved_requests_cursor`.
+- **Breaking (Library):** `lorebay_core::AgentListFactsRequest` adds
+  `include_resolved_requests` and `resolved_requests_after`,
+  `lorebay_core::AgentListFacts` adds `resolved_requests`, and `lorebay_core`
+  adds `RESOLVED_AGENT_REQUESTS_PAGE_SIZE`, `ResolvedAgentRequestsFacts`,
+  `ResolvedAgentRequest`, `ResolvedRequestSpace`, `ResolvedRequestAsker`, and
+  `ResolvedRequestTarget`.
 - **Breaking (Web API, OpenAPI):** Removed unserved `failed` and `blocked`
   from `AgentStatus`, `AgentStatusCounts`, `ListAgentsQuery.status` (requests
   with `?status=failed` or `?status=blocked` answer `422 validation.failed`),

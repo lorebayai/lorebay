@@ -554,6 +554,7 @@ pub(crate) struct ListAgentsQuery {
     q: Option<String>,
     #[param(inline, value_type = Option<AgentSort>)]
     sort: Option<String>,
+    resolved_requests_cursor: Option<String>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ListAgentsQuery {
@@ -565,9 +566,6 @@ impl<S: Send + Sync> FromRequestParts<S> for ListAgentsQuery {
             .map_err(|_| ProblemResponse::from(malformed()))?;
         let mut query = Self::default();
         let mut seen_all = false;
-        let mut seen_sponsor = false;
-        let mut seen_q = false;
-        let mut seen_sort = false;
         for (name, value) in values {
             match name.as_str() {
                 "all" => {
@@ -585,36 +583,35 @@ impl<S: Send + Sync> FromRequestParts<S> for ListAgentsQuery {
                         }
                     };
                 }
-                "sponsor" => {
-                    if seen_sponsor {
-                        return Err(single_value_problem("sponsor"));
-                    }
-                    seen_sponsor = true;
-                    query.sponsor = Some(value);
-                }
+                "sponsor" => set_single_query_value(&mut query.sponsor, "sponsor", value)?,
                 "status" => query.status.push(value),
                 "connection" => query.connection.push(value),
                 "vendor" => query.vendor.push(value),
                 "space" => query.space.push(value),
-                "q" => {
-                    if seen_q {
-                        return Err(single_value_problem("q"));
-                    }
-                    seen_q = true;
-                    query.q = Some(value);
-                }
-                "sort" => {
-                    if seen_sort {
-                        return Err(single_value_problem("sort"));
-                    }
-                    seen_sort = true;
-                    query.sort = Some(value);
-                }
+                "q" => set_single_query_value(&mut query.q, "q", value)?,
+                "sort" => set_single_query_value(&mut query.sort, "sort", value)?,
+                "resolved_requests_cursor" => set_single_query_value(
+                    &mut query.resolved_requests_cursor,
+                    "resolved_requests_cursor",
+                    value,
+                )?,
                 _ => {}
             }
         }
         Ok(query)
     }
+}
+
+fn set_single_query_value(
+    slot: &mut Option<String>,
+    field: &str,
+    value: String,
+) -> Result<(), ProblemResponse> {
+    if slot.is_some() {
+        return Err(single_value_problem(field));
+    }
+    *slot = Some(value);
+    Ok(())
 }
 
 fn single_value_problem(field: &str) -> ProblemResponse {
@@ -673,6 +670,7 @@ pub(crate) async fn list(
         .space(query.space)
         .q(query.q)
         .sort(query.sort)
+        .resolved_requests_cursor(query.resolved_requests_cursor)
         .build();
     let listed = agents::list(&state, &caller, options, (can_manage, &namespace.name))
         .await

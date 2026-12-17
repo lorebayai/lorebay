@@ -2,22 +2,35 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use lorebay_types::KeysetPosition;
 use sea_orm::{DatabaseTransaction, DbErr};
+use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::person_request_input::PersonRequestError;
+use super::person_request_list::{
+    PersonRequestListItem, RequestProjectionMode, RequestResolution, RequestWords,
+    project_requests_at,
+};
 use super::reject_nul;
 use super::space_access::SpaceRole;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use crate::entity::{member, space_task};
+use crate::entity::{member, space_person_request, space_task};
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
     SpaceSlugRepository, TaskRepository,
 };
-use crate::{CallTarget, Caller, CallerError, LibraryState, TenantError};
+use crate::{
+    CallTarget, Caller, CallerError, LibraryState, OperationHandle, RequestKinds, TenantError,
+};
+
+/// Fixed page size for `resolved_requests` returned on registry `list_agents` reads.
+pub const RESOLVED_AGENT_REQUESTS_PAGE_SIZE: u64 = 100;
 
 /// Failure while loading Core facts and resolving filters for `list_agents`.
 #[derive(Debug, Error)]
@@ -43,6 +56,10 @@ pub struct AgentListFactsRequest {
     pub sponsor_ids: Vec<Uuid>,
     pub sponsor_filter: Option<String>,
     pub space_filters: Vec<String>,
+    #[builder(default = false)]
+    pub include_resolved_requests: bool,
+    #[builder(default = None)]
+    pub resolved_requests_after: Option<KeysetPosition>,
 }
 
 /// One reader-visible active space membership of an agent.
@@ -106,6 +123,71 @@ pub struct AgentListItemFacts {
     pub waiting_on_name: Option<String>,
 }
 
+/// Space identity on a resolved agent request.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ResolvedRequestSpace {
+    pub id: String,
+    pub slug: String,
+}
+
+/// Caller that opened a resolved agent request.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResolvedRequestAsker {
+    Agent {
+        id: String,
+        name: String,
+        sponsor: String,
+    },
+    Person {
+        id: String,
+        name: String,
+    },
+}
+
+/// Target record on a resolved agent request.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ResolvedRequestTarget {
+    pub kind: String,
+    pub id: String,
+    #[schema(required = true)]
+    pub key: Option<String>,
+    pub title: String,
+    pub version: i64,
+}
+
+/// One resolved Approval request about an agent.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ResolvedAgentRequest {
+    pub id: String,
+    #[schema(required = true)]
+    pub key: Option<String>,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
+    pub kind: String,
+    pub verb: String,
+    #[schema(required = true)]
+    pub space: Option<ResolvedRequestSpace>,
+    pub state: String,
+    pub asker: ResolvedRequestAsker,
+    pub target: ResolvedRequestTarget,
+    #[schema(required = true)]
+    pub words: Option<RequestWords>,
+    pub resolution: RequestResolution,
+}
+
+/// One page of resolved Approval requests about agents and the hidden Private-space count.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ResolvedAgentRequestsFacts {
+    pub items: Vec<ResolvedAgentRequest>,
+    pub next: Option<KeysetPosition>,
+    pub private_spaces: Option<u64>,
+}
+
 /// Batched Core facts and resolved filters for `list_agents`.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -114,6 +196,7 @@ pub struct AgentListFacts {
     pub sponsors: HashMap<Uuid, String>,
     pub resolved_sponsor: Option<Uuid>,
     pub resolved_space_ids: Vec<Uuid>,
+    pub resolved_requests: Option<ResolvedAgentRequestsFacts>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -136,6 +219,7 @@ where
 {
     let now_ms = state.now_millis().map_err(AgentListError::from)?;
     let claim_lease = state.settings().task_timers.claim_lease;
+    let kinds = &state.settings().request_kinds;
     state
         .run_read(caller, "list_agents", CallTarget::None, async |handle| {
             handle
@@ -147,18 +231,20 @@ where
                 .map_err(AgentListError::from)?
                 .with_timezone(&Utc);
             let (prepared, request) = prepare(tx).await?;
-            let facts = load_facts_in_tx(tx, caller, request, (now, claim_lease)).await?;
+            let facts =
+                load_facts_in_tx((handle, kinds), caller, request, (now, claim_lease)).await?;
             Ok((prepared, facts))
         })
         .await
 }
 
 pub(super) async fn load_facts_in_tx(
-    tx: &DatabaseTransaction,
+    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
     caller: &Caller,
     request: AgentListFactsRequest,
     snapshot: (DateTime<Utc>, Duration),
 ) -> Result<AgentListFacts, AgentListError> {
+    let tx = handle.transaction();
     let reader_person_id = require_stored_id(caller.person_id())?;
     let catalog = load_space_catalog(tx, caller, reader_person_id).await?;
     let resolved_sponsor =
@@ -186,11 +272,25 @@ pub(super) async fn load_facts_in_tx(
         }
         facts
     };
+    let resolved_requests = if request.include_resolved_requests {
+        Some(
+            load_resolved_agent_requests(
+                (handle, kinds),
+                caller,
+                (&catalog, snapshot.0),
+                request.resolved_requests_after.as_ref(),
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     Ok(AgentListFacts {
         agents,
         sponsors,
         resolved_sponsor,
         resolved_space_ids,
+        resolved_requests,
     })
 }
 
@@ -515,11 +615,8 @@ async fn apply_request_facts(
             facts.entry(agent_id).or_default().waiting_on_you = true;
         }
     }
-    let mut request_ids: Vec<Uuid> = holding.iter().map(|row| row.id).collect();
-    request_ids.sort_unstable();
-    request_ids.dedup();
     let pending = repo
-        .pending_for_agents(&catalog.ids, agent_ids, &request_ids, now)
+        .pending_for_agents(&catalog.ids, agent_ids, now)
         .await?;
     for row in &pending {
         if row.kind == "agent_join"
@@ -555,6 +652,126 @@ async fn apply_request_facts(
         }
     }
     Ok(waiting_people)
+}
+
+async fn load_resolved_agent_requests(
+    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
+    caller: &Caller,
+    (catalog, now): (&SpaceCatalog, DateTime<Utc>),
+    after: Option<&KeysetPosition>,
+) -> Result<ResolvedAgentRequestsFacts, AgentListError> {
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let repo = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build();
+    let (rows, next) = repo
+        .resolved_for_agents_page(
+            (tenant_id, catalog.reader_id),
+            after,
+            RESOLVED_AGENT_REQUESTS_PAGE_SIZE,
+        )
+        .await?;
+    let private_spaces = if after.is_none() {
+        Some(
+            repo.private_resolved_agent_spaces_count(tenant_id, catalog.reader_id)
+                .await?,
+        )
+    } else {
+        None
+    };
+    let projected = project_requests_at(
+        (handle, kinds),
+        &caller.tenant_id,
+        None,
+        &rows,
+        (RequestProjectionMode::Summary, now),
+    )
+    .await
+    .map_err(map_request_error)?;
+    let items = rows
+        .iter()
+        .zip(projected)
+        .map(|(row, item)| map_resolved_agent_request(row, item))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ResolvedAgentRequestsFacts {
+        items,
+        next,
+        private_spaces,
+    })
+}
+
+fn map_resolved_agent_request(
+    row: &space_person_request::Model,
+    item: PersonRequestListItem,
+) -> Result<ResolvedAgentRequest, AgentListError> {
+    let resolution = item
+        .resolution
+        .ok_or_else(|| anyhow::anyhow!("Resolved agent request has no resolution"))?;
+    let space = item.space.map(|space| ResolvedRequestSpace {
+        id: space.id,
+        slug: space.slug,
+    });
+    let target = match item.target {
+        Some(target) => ResolvedRequestTarget {
+            kind: target.kind,
+            id: target.id,
+            key: target.key,
+            title: target.title,
+            version: target.version.unwrap_or(1),
+        },
+        None => {
+            let agent_id = row
+                .requester_agent_id
+                .ok_or_else(|| anyhow::anyhow!("Agent join request has no agent"))?;
+            let title = item
+                .requester_agent_name
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("Agent join request has no agent name"))?;
+            ResolvedRequestTarget {
+                kind: "agent".to_owned(),
+                id: agent_id.to_string(),
+                key: None,
+                title,
+                version: 1,
+            }
+        }
+    };
+    let asker = match row.requester_agent_id {
+        Some(agent_id) => ResolvedRequestAsker::Agent {
+            id: agent_id.to_string(),
+            name: item
+                .requester_agent_name
+                .unwrap_or_else(|| target.title.clone()),
+            sponsor: row.requested_by.to_string(),
+        },
+        None => ResolvedRequestAsker::Person {
+            id: row.requested_by.to_string(),
+            name: item.requested_by,
+        },
+    };
+    Ok(ResolvedAgentRequest {
+        id: item.id,
+        key: item.key,
+        short_link: None,
+        // Normalize both `agent_join` and `approval` rows to `"approval"` per the request contract.
+        kind: "approval".to_owned(),
+        verb: item.verb,
+        space,
+        state: item.status.as_str().to_owned(),
+        asker,
+        target,
+        words: item.words,
+        resolution,
+    })
+}
+
+fn map_request_error(error: PersonRequestError) -> AgentListError {
+    match error {
+        PersonRequestError::Caller(error) => AgentListError::Caller(error),
+        PersonRequestError::Database(error) => AgentListError::Database(error),
+        PersonRequestError::Internal(error) => AgentListError::Internal(error),
+        other => AgentListError::Internal(other.into()),
+    }
 }
 
 fn invalid_filter(field: &'static str, detail: &str) -> AgentListError {

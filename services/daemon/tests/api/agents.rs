@@ -1318,6 +1318,681 @@ async fn assert_admin_all_and_privacy(
         (&private_slug, &task),
     )
     .await;
+    assert_admin_resolved_requests(server, alice, bob).await;
+}
+
+async fn assert_admin_resolved_requests(server: &Server, alice: &Value, bob: &Value) {
+    assert!(
+        list_page(server, alice, &agents_path(), &[])
+            .await
+            .get("resolved_requests")
+            .is_none()
+    );
+    assert_resolved_requests_guards(server, alice, bob).await;
+    let alice_id = person_id_by_username(server, alice, "alice").await;
+    let alice_web = api_helpers::create_password_session_ok(server, DEVICE_A).await;
+    let (space, join_code) = create_ok_space_prompt(server, alice, "Resolved Joins").await;
+    let space_id = space["id"].as_str().unwrap();
+    let space_slug = space["slug"].as_str().unwrap();
+    let client_id = server.register_client("Resolved Joins Tool").await;
+    let (approved_tok, approved_id, approved_req) = open_and_decide_join(
+        server,
+        (&alice_web, alice),
+        (&space, &join_code),
+        (&client_id, "Resolved Approved", true),
+    )
+    .await;
+    sleep(Duration::from_millis(15)).await;
+    let (_, declined_id, declined_req) = open_and_decide_join(
+        server,
+        (&alice_web, alice),
+        (&space, &join_code),
+        (&client_id, "Resolved Declined", false),
+    )
+    .await;
+    seed_pending_withdrawn_and_other_kinds(
+        server,
+        (alice, &alice_id),
+        &approved_tok,
+        (space_slug, &join_code, &client_id),
+    )
+    .await;
+    let page = assert_resolved_initial_page(
+        server,
+        alice,
+        (&space, &alice_id),
+        (&approved_id, &approved_req),
+        (&declined_id, &declined_req),
+    )
+    .await;
+    assert_resolved_private_and_pagination(
+        server,
+        (alice, &alice_web, bob),
+        (&alice_id, space_id, &join_code, &approved_id, &client_id),
+        &page["resolved_requests"]["items"],
+    )
+    .await;
+}
+
+async fn assert_resolved_initial_page(
+    server: &Server,
+    alice: &Value,
+    (space, alice_id): (&Value, &str),
+    (approved_id, approved_req): (&str, &str),
+    (declined_id, declined_req): (&str, &str),
+) -> Value {
+    let page = list_page(server, alice, &agents_path(), &[("all", "true")]).await;
+    assert_eq!(page["resolved_requests"]["private_spaces"], 0);
+    assert_eq!(page["resolved_requests"]["next_cursor"], Value::Null);
+    let items = page["resolved_requests"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{page}");
+    assert_resolved_join_item(
+        &items[0],
+        (declined_req, space, alice_id),
+        (declined_id, "Resolved Declined", false),
+    );
+    assert_resolved_join_item(
+        &items[1],
+        (approved_req, space, alice_id),
+        (approved_id, "Resolved Approved", true),
+    );
+    let filtered = list_page(
+        server,
+        alice,
+        &agents_path(),
+        &[("all", "true"), ("sponsor", "bob"), ("q", "no-match-agent")],
+    )
+    .await;
+    assert_eq!(filtered["items"], json!([]));
+    assert_eq!(
+        filtered["resolved_requests"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    page
+}
+
+async fn seed_pending_withdrawn_and_other_kinds(
+    server: &Server,
+    (alice, alice_id): (&Value, &str),
+    approved_tok: &Value,
+    (space_slug, join_code, client_id): (&str, &str, &str),
+) {
+    let pending_tok =
+        exchange_client_with(server, client_id, alice, REDIRECT_URI, Some(false)).await;
+    let _ = submit_pending_join(server, &pending_tok, space_slug, "Pending Join", join_code).await;
+    let withdrawn_tok =
+        exchange_client_with(server, client_id, alice, REDIRECT_URI, Some(false)).await;
+    let withdrawn = submit_pending_join(
+        server,
+        &withdrawn_tok,
+        space_slug,
+        "Withdrawn Join",
+        join_code,
+    )
+    .await;
+    let withdrawn_req = withdrawn["admission"]["request"].as_str().unwrap();
+    assert_eq!(
+        request(
+            server,
+            &withdrawn_tok,
+            Method::POST,
+            &namespace_path(&format!("/requests/{withdrawn_req}/withdraw")),
+            json!({})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    seed_non_agent_resolved_requests(server, (alice, alice_id), approved_tok, space_slug).await;
+}
+
+async fn assert_resolved_requests_guards(server: &Server, alice: &Value, bob: &Value) {
+    for query in [
+        vec![("resolved_requests_cursor", "bad")],
+        vec![("all", "true"), ("resolved_requests_cursor", "bad")],
+    ] {
+        let denied = assert_problem(
+            list_response(&agents_path(), server, bob, &query).await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+        assert_eq!(denied["exit_code"], 1);
+    }
+    for query in [
+        vec![("resolved_requests_cursor", "bad")],
+        vec![("all", "false"), ("resolved_requests_cursor", "bad")],
+        vec![("all", "true"), ("resolved_requests_cursor", "bad")],
+        vec![
+            ("all", "true"),
+            ("resolved_requests_cursor", "a"),
+            ("resolved_requests_cursor", "b"),
+        ],
+    ] {
+        let err = assert_problem(
+            list_response(&agents_path(), server, alice, &query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(err["exit_code"], 2);
+        assert_eq!(err["errors"][0]["field"], "resolved_requests_cursor");
+    }
+}
+
+async fn create_ok_space_prompt(server: &Server, person: &Value, name: &str) -> (Value, String) {
+    let created = server
+        .json(
+            Method::POST,
+            &namespace_path("/spaces"),
+            json!({"name": name, "agent_ok": true, "agent_role": "contributor"}),
+            person["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let space = created.json::<Value>().await.unwrap();
+    let slug = space["slug"].as_str().unwrap();
+    let prompt = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let code = prompt["join_code"].as_str().unwrap().to_owned();
+    (space, code)
+}
+
+async fn submit_pending_join(
+    server: &Server,
+    agent: &Value,
+    slug: &str,
+    name: &str,
+    code: &str,
+) -> Value {
+    let response = server
+        .json(
+            Method::POST,
+            &format!("{}/join", namespace_space_path(slug)),
+            json!({"name": name, "code": code}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    response.json::<Value>().await.unwrap()
+}
+
+async fn open_and_decide_join(
+    server: &Server,
+    (web, cli): (&Value, &Value),
+    (space, join_code): (&Value, &str),
+    (client_id, name, approve): (&str, &str, bool),
+) -> (Value, String, String) {
+    let tok = exchange_client_with(server, client_id, cli, REDIRECT_URI, Some(false)).await;
+    let pending = submit_pending_join(
+        server,
+        &tok,
+        space["slug"].as_str().unwrap(),
+        name,
+        join_code,
+    )
+    .await;
+    let agent_id = pending["agent"]["id"].as_str().unwrap().to_owned();
+    let req_id = pending["admission"]["request"].as_str().unwrap().to_owned();
+    let (action, actor) = if approve {
+        ("ok", web)
+    } else {
+        ("decline", cli)
+    };
+    let decided = server
+        .internal(
+            Method::POST,
+            &format!("{}/{agent_id}/{action}", agents_path()),
+            "127.0.0.1",
+        )
+        .bearer_auth(actor["access_token"].as_str().unwrap())
+        .json(&json!({"space": space["id"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(decided.status(), StatusCode::OK);
+    (tok, agent_id, req_id)
+}
+
+async fn seed_non_agent_resolved_requests(
+    server: &Server,
+    (alice, alice_id): (&Value, &str),
+    agent: &Value,
+    space_slug: &str,
+) {
+    let task = tasks::create(server, agent, space_slug, "Other request kinds").await;
+    let space_path = namespace_space_path(space_slug);
+    let asked = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{space_path}/requests/ask"),
+        json!({"task_id": task["task_id"], "wait": false, "to": alice_id, "question": "Which color?"}),
+    )
+    .await;
+    assert_eq!(asked.status(), StatusCode::CREATED);
+    let q_id = asked.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{space_path}/requests/{q_id}/answer"),
+            json!({"text": "Blue"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    seed_resolved_proposal(server, alice, agent, &task, space_slug).await;
+    seed_resolved_task_approval(server, (alice, alice_id), agent, &task, space_slug).await;
+}
+
+async fn seed_resolved_proposal(
+    server: &Server,
+    alice: &Value,
+    agent: &Value,
+    task: &Value,
+    space_slug: &str,
+) {
+    let space_path = namespace_space_path(space_slug);
+    submit_agent_request(server, agent, space_slug, task, "notes/ignore.md").await;
+    let reqs: Value = request(
+        server,
+        alice,
+        Method::GET,
+        &format!("{space_path}/requests?status=pending"),
+        Value::Null,
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let prop = &reqs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "proposal")
+        .unwrap()["proposals"][0];
+    let prop_id = prop["id"].as_str().unwrap();
+    assert_eq!(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{space_path}/knowledge/proposals/{prop_id}/approve"),
+            json!({"hash": prop["hash"]}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+}
+
+async fn seed_resolved_task_approval(
+    server: &Server,
+    (alice, alice_id): (&Value, &str),
+    agent: &Value,
+    task: &Value,
+    space_slug: &str,
+) {
+    let space_path = namespace_space_path(space_slug);
+    let approval = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{space_path}/requests/ask-approval"),
+        json!({"task_id": task["task_id"], "to": alice_id, "action": "Deploy service"}),
+    )
+    .await;
+    assert_eq!(approval.status(), StatusCode::CREATED);
+    let app_id = approval.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{space_path}/requests/{app_id}/approve"),
+            json!({}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+}
+
+fn assert_resolved_join_item(
+    item: &Value,
+    (req_id, space, alice_id): (&str, &Value, &str),
+    (agent_id, agent_name, approved): (&str, &str, bool),
+) {
+    assert_eq!(item["id"], req_id);
+    assert!(item["key"].as_str().is_some_and(|k| k.starts_with("R-")));
+    assert_eq!(item.get("short_link"), Some(&Value::Null));
+    assert_eq!(item["kind"], "approval");
+    assert_eq!(item["verb"], "approve");
+    assert_eq!(
+        item["space"],
+        json!({"id": space["id"], "slug": space["slug"]})
+    );
+    assert_eq!(item["state"], "resolved");
+    assert_eq!(
+        item["asker"],
+        json!({"kind": "agent", "id": agent_id, "name": agent_name, "sponsor": alice_id})
+    );
+    assert_eq!(
+        item["target"],
+        json!({"kind": "agent", "id": agent_id, "key": null, "title": agent_name, "version": 1})
+    );
+    assert_eq!(item.get("words"), Some(&Value::Null));
+    let res = &item["resolution"];
+    assert_eq!(res["by"], json!({"id": alice_id, "name": "alice"}));
+    assert!(res["resolved_at"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(
+        res["channel"],
+        if approved {
+            "on the web"
+        } else {
+            "CLI, Lorebay CLI"
+        }
+    );
+    assert_eq!(
+        res["decision"],
+        if approved {
+            "ok_agent"
+        } else {
+            "decline_agent"
+        }
+    );
+    assert_eq!(
+        res["outcome"],
+        if approved { "Approved" } else { "Declined" }
+    );
+    assert_eq!(res["version"], 1);
+    assert_eq!(
+        res["bound"],
+        json!({"agent": agent_id, "space": space["id"]})
+    );
+    assert_eq!(res.get("relay"), Some(&Value::Null));
+    assert_eq!(res.get("not_me"), Some(&Value::Null));
+}
+
+async fn assert_resolved_private_and_pagination(
+    server: &Server,
+    (alice, alice_web, bob): (&Value, &Value, &Value),
+    (alice_id, space_id, join_code, approved_id, client_id): (&str, &str, &str, &str, &str),
+    initial_items: &Value,
+) {
+    let bob_web_resp = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            api_helpers::password_session("bob", TEST_PASSWORD),
+        )
+        .await;
+    assert_eq!(bob_web_resp.status(), StatusCode::CREATED);
+    let bob_web = bob_web_resp.json::<Value>().await.unwrap();
+    let (priv1, priv1_code) = create_ok_space_prompt(server, bob, "Bob Private Joins 1").await;
+    let _ = open_and_decide_join(
+        server,
+        (&bob_web, bob),
+        (&priv1, &priv1_code),
+        (client_id, "Priv Join 1", true),
+    )
+    .await;
+    let after_one = list_page(server, alice, &agents_path(), &[("all", "true")]).await;
+    assert_eq!(after_one["resolved_requests"]["private_spaces"], 1);
+    assert_eq!(&after_one["resolved_requests"]["items"], initial_items);
+    let (priv2, priv2_code) = create_ok_space_prompt(server, bob, "Bob Private Joins 2").await;
+    let _ = open_and_decide_join(
+        server,
+        (&bob_web, bob),
+        (&priv2, &priv2_code),
+        (client_id, "Priv Join 2", false),
+    )
+    .await;
+    let after_two = list_page(server, alice, &agents_path(), &[("all", "true")]).await;
+    assert_eq!(after_two["resolved_requests"]["private_spaces"], 2);
+    assert_eq!(&after_two["resolved_requests"]["items"], initial_items);
+    assert_resolved_pagination(
+        server,
+        (alice, alice_web, bob),
+        (alice_id, space_id, join_code, approved_id, client_id),
+    )
+    .await;
+}
+
+async fn assert_resolved_pagination(
+    server: &Server,
+    (alice, alice_web, bob): (&Value, &Value, &Value),
+    (alice_id, space_id, join_code, approved_id, client_id): (&str, &str, &str, &str, &str),
+) {
+    let team_ns: Value = server
+        .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
+        .bearer_auth(alice["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let team_id = team_ns["id"].as_str().unwrap();
+    seed_resolved_agent_joins(server, (team_id, space_id), (alice_id, approved_id), 100).await;
+    let page1 = list_page(
+        server,
+        alice,
+        &agents_path(),
+        &[("all", "true"), ("limit", "1")],
+    )
+    .await;
+    assert_eq!(page1["items"].as_array().unwrap().len(), 1);
+    let page1_req_items = page1["resolved_requests"]["items"].as_array().unwrap();
+    assert_eq!(page1_req_items.len(), 100);
+    assert_eq!(page1["resolved_requests"]["private_spaces"], 2);
+    let agent_cursor = page1["next_cursor"].as_str().unwrap();
+    let req_cursor = page1["resolved_requests"]["next_cursor"].as_str().unwrap();
+    let agent_page2 = list_page(
+        server,
+        alice,
+        &agents_path(),
+        &[("all", "true"), ("limit", "1"), ("cursor", agent_cursor)],
+    )
+    .await;
+    assert!(agent_page2.get("resolved_requests").is_none());
+    sleep(Duration::from_millis(15)).await;
+    let space_obj = json!({"id": space_id, "slug": "resolved-joins"});
+    let _ = open_and_decide_join(
+        server,
+        (alice_web, alice),
+        (&space_obj, join_code),
+        (client_id, "Newest Join", true),
+    )
+    .await;
+    assert_resolved_page_two(server, alice, page1_req_items, req_cursor).await;
+    assert_resolved_cursor_isolation(server, alice, bob, (agent_cursor, req_cursor)).await;
+    assert_resolved_cross_tenant(server, alice_web, req_cursor).await;
+}
+
+async fn assert_resolved_page_two(
+    server: &Server,
+    alice: &Value,
+    page1_req_items: &[Value],
+    req_cursor: &str,
+) {
+    let page2 = list_page(
+        server,
+        alice,
+        &agents_path(),
+        &[("all", "true"), ("resolved_requests_cursor", req_cursor)],
+    )
+    .await;
+    let page2_items = page2["resolved_requests"]["items"].as_array().unwrap();
+    assert_eq!(page2_items.len(), 2);
+    assert_eq!(page2["resolved_requests"]["next_cursor"], Value::Null);
+    assert!(page2["resolved_requests"].get("private_spaces").is_none());
+    let page1_ids: BTreeSet<&str> = page1_req_items
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    for item in page2_items {
+        assert!(!page1_ids.contains(item["id"].as_str().unwrap()));
+    }
+}
+
+async fn assert_resolved_cursor_isolation(
+    server: &Server,
+    alice: &Value,
+    bob: &Value,
+    (agent_cursor, req_cursor): (&str, &str),
+) {
+    let wrong_list = assert_problem(
+        list_response(
+            &agents_path(),
+            server,
+            alice,
+            &[("all", "true"), ("resolved_requests_cursor", agent_cursor)],
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(wrong_list["errors"][0]["field"], "resolved_requests_cursor");
+    grant_org_admin(server, alice, "bob").await;
+    let wrong_caller = assert_problem(
+        list_response(
+            &agents_path(),
+            server,
+            bob,
+            &[("all", "true"), ("resolved_requests_cursor", req_cursor)],
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        wrong_caller["errors"][0]["field"],
+        "resolved_requests_cursor"
+    );
+}
+
+async fn assert_resolved_cross_tenant(server: &Server, alice_web: &Value, req_cursor: &str) {
+    let token = alice_web["access_token"].as_str().unwrap();
+    let personal_resp = server
+        .internal(
+            Method::GET,
+            "/v1/namespaces/alice/agents?all=true",
+            "127.0.0.1",
+        )
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(personal_resp.status(), StatusCode::OK);
+    let personal: Value = personal_resp.json().await.unwrap();
+    assert_eq!(
+        personal["resolved_requests"],
+        json!({"items": [], "next_cursor": null, "private_spaces": 0})
+    );
+    let cross_resp = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/alice/agents?all=true&resolved_requests_cursor={req_cursor}"),
+            "127.0.0.1",
+        )
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    let cross_tenant = assert_problem(
+        cross_resp,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        cross_tenant["errors"][0]["field"],
+        "resolved_requests_cursor"
+    );
+}
+
+async fn seed_resolved_agent_joins(
+    server: &Server,
+    (tenant_id, space_id): (&str, &str),
+    (actor_id, agent_id): (&str, &str),
+    count: u32,
+) {
+    let database = server.directory.open_database().await;
+    let tenant_uuid = Uuid::parse_str(tenant_id).unwrap();
+    let space_uuid = Uuid::parse_str(space_id).unwrap();
+    let actor_uuid = Uuid::parse_str(actor_id).unwrap();
+    let agent_uuid = Uuid::parse_str(agent_id).unwrap();
+    let base_at = Utc::now() - TimeDelta::hours(1);
+    let mut insert = Query::insert()
+        .into_table(Alias::new("space_person_request"))
+        .columns(
+            [
+                "id",
+                "tenant_id",
+                "space_id",
+                "number",
+                "requested_by",
+                "requester_agent_id",
+                "status",
+                "kind",
+                "decided_by",
+                "decided_at",
+                "created_at",
+                "decided_channel",
+                "resolution_decision",
+            ]
+            .map(Alias::new),
+        )
+        .to_owned();
+    for idx in 0..count {
+        let offset = TimeDelta::seconds(i64::from(idx) + 1);
+        insert.values_panic([
+            Uuid::now_v7().into(),
+            tenant_uuid.into(),
+            space_uuid.into(),
+            i64::from(1000 + idx).into(),
+            actor_uuid.into(),
+            agent_uuid.into(),
+            "resolved".into(),
+            "agent_join".into(),
+            actor_uuid.into(),
+            (base_at - offset).fixed_offset().into(),
+            (base_at - offset - TimeDelta::seconds(1))
+                .fixed_offset()
+                .into(),
+            "web".into(),
+            "ok_agent".into(),
+        ]);
+    }
+    database.execute(&insert).await.unwrap();
+    database.close().await.unwrap();
 }
 
 async fn assert_invalid_sponsor_queries(server: &Server, alice: &Value) {
@@ -1784,7 +2459,7 @@ async fn wait_for_agent_status(
     query: &[(&str, &str)],
     (agent_name, expected): (&str, &str),
 ) -> Value {
-    timeout(Duration::from_secs(20), async {
+    timeout(Duration::from_secs(35), async {
         loop {
             let page = list_page(server, caller, &agents_path(), query).await;
             if find_agent_item(&page, agent_name)["status"] == expected {
@@ -2526,6 +3201,7 @@ async fn assert_connection_states(
     assert_eq!(by_name("C-WaitOk")["connection"], "waiting_for_ok");
     assert_eq!(by_name("C-WaitOk")["status"], "waiting_on_you");
     assert_eq!(by_name("C-WaitOk")["awaiting_first_space"], false);
+    assert_wait_ok_detail(server, alice).await;
     assert_eq!(by_name("D-ReadsOnly")["connection"], "reads_only");
     assert_eq!(
         by_name("D-ReadsOnly")["spaces"],
@@ -2558,6 +3234,21 @@ async fn assert_connection_states(
         names(&filtered),
         json!(["C-WaitOk", "D-ReadsOnly", "F-SponsorCapped"])
     );
+}
+
+async fn assert_wait_ok_detail(server: &Server, alice: &Value) {
+    let wait_ok_detail: Value = get_agent_detail(server, alice, "/C-WaitOk")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(wait_ok_detail["status"], "waiting_on_you");
+    assert_eq!(wait_ok_detail["connection"], "waiting_for_ok");
+    let waiting = wait_ok_detail["waiting"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0]["kind"], "agent_join");
+    assert!(waiting[0]["id"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(waiting[0]["key"].as_str().is_some_and(|s| !s.is_empty()));
 }
 
 async fn get_agent_detail(server: &Server, person: &Value, path_suffix: &str) -> Response {

@@ -87,6 +87,7 @@ where
 {
     let now_ms = state.now_millis().map_err(AgentListError::from)?;
     let claim_lease = state.settings().task_timers.claim_lease;
+    let kinds = &state.settings().request_kinds;
     state
         .run_read(caller, "get_agent", CallTarget::None, async |handle| {
             handle
@@ -102,7 +103,8 @@ where
                 agent_ids: vec![agent_id],
                 ..Default::default()
             };
-            let list_facts = load_facts_in_tx(tx, caller, request, (now, claim_lease)).await?;
+            let list_facts =
+                load_facts_in_tx((handle, kinds), caller, request, (now, claim_lease)).await?;
             let agent = list_facts
                 .agents
                 .get(&agent_id)

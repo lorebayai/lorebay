@@ -8,7 +8,10 @@ use lorebay_core::{Allowance, HeldJoin, Refusal, RefusalKind};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use super::{PRIVATE_SESSION_POLICY_CAUSE, TestCallerPolicy, TestHostJoinKind, signed_in_server};
+use super::{
+    PRIVATE_SESSION_POLICY_CAUSE, TestCallerPolicy, TestHostJoinKind, promote_admin,
+    signed_in_server,
+};
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, mcp_tool_call,
@@ -54,6 +57,24 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     *policy.join.lock().unwrap() = None;
     approval_disconnect_race(addresses, &alice, &prompt).await;
     required_approvals(addresses, &alice, &prompt, &policy, &join_kind).await;
+    let people = json_call(
+        addresses.0,
+        ("GET", "/api/v1/namespaces/team/people"),
+        &alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let alice_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "alice")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    promote_admin(&fixture, alice_id).await;
+    assert_spaceless_host_joins_in_resolved_requests(internal, &alice).await;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -939,7 +960,7 @@ async fn assert_declined_agent_rejoins_as_new_agent(
             &format!("/v1/namespaces/team/requests/{r1}/decline"),
         ),
         bob_browser,
-        json!({}),
+        json!({"reason": "Blocked by host policy"}),
         200,
     )
     .await;
@@ -1034,6 +1055,68 @@ async fn assert_rejoin_after_host_decline(
         200,
     )
     .await;
+}
+
+async fn assert_spaceless_host_joins_in_resolved_requests(internal: SocketAddr, alice: &str) {
+    let page = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team/agents?all=true"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let items = page["resolved_requests"]["items"].as_array().unwrap();
+    let approved = items
+        .iter()
+        .find(|item| item["asker"]["name"] == "HostOnly worker")
+        .unwrap();
+    assert_spaceless_host_join_item(approved, "HostOnly worker", ("approve_request", "Approved"));
+    let declined = items
+        .iter()
+        .find(|item| {
+            item["asker"]["name"] == "HostDeclined worker"
+                && item["resolution"]["decision"] == "decline_request"
+        })
+        .unwrap();
+    assert_spaceless_host_join_item(
+        declined,
+        "HostDeclined worker",
+        ("decline_request", "Blocked by host policy"),
+    );
+}
+
+fn assert_spaceless_host_join_item(
+    item: &Value,
+    agent_name: &str,
+    (decision, outcome): (&str, &str),
+) {
+    assert_eq!(item.get("space"), Some(&Value::Null));
+    assert_eq!(item.get("key"), Some(&Value::Null));
+    assert_eq!(item.get("short_link"), Some(&Value::Null));
+    assert_eq!(item["kind"], "approval");
+    assert_eq!(item["verb"], "approve");
+    assert_eq!(item["state"], "resolved");
+    assert_eq!(item["asker"]["kind"], "agent");
+    assert_eq!(item["asker"]["name"], agent_name);
+    assert_eq!(
+        item["words"],
+        json!({"action": format!("Allow {agent_name} to join"), "values": []})
+    );
+    assert_eq!(
+        item["target"],
+        json!({
+            "kind": "agent",
+            "id": item["asker"]["id"],
+            "key": null,
+            "title": agent_name,
+            "version": 1
+        })
+    );
+    assert_eq!(item["resolution"]["decision"], decision);
+    assert_eq!(item["resolution"]["outcome"], outcome);
+    assert_eq!(item["resolution"]["bound"], json!({"version": 1}));
+    assert_eq!(item["resolution"]["by"]["name"], "bob");
 }
 
 async fn open_host_only_prompt(

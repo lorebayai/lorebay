@@ -9,7 +9,7 @@ use lorebay_web_api::WebApiState;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{TestHostJoinKind, signed_in_server};
+use super::{TestHostJoinKind, promote_admin, signed_in_server};
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, oauth_agent_connection, sign_in_config,
     users_file_builder,
@@ -17,6 +17,8 @@ use crate::helpers::{
 use crate::listeners::{configure, serve};
 
 struct T12Setup {
+    alice: String,
+    alice_id: String,
     bob: String,
     agent_a: String,
     agent_b: String,
@@ -52,6 +54,17 @@ async fn space_less_ask_request_answers_its_id_and_inbox_over_namespace_routes()
     let library = library.get().unwrap();
     let setup = setup_t12_actors(addresses, (&alice, bob), library).await;
     verify_space_less_ask_and_namespace_reads(addresses, library, &setup).await;
+    promote_admin(&fixture, &setup.alice_id).await;
+    let registry = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team/agents?all=true"),
+        &setup.alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(registry["resolved_requests"]["items"], json!([]));
+    assert_eq!(registry["resolved_requests"]["private_spaces"], 0);
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -80,7 +93,7 @@ async fn setup_t12_actors(
     let asking_agent = Caller::builder()
         .tenant_id(tenant_id)
         .tenant_kind(TenantKind::Org)
-        .person_id(alice_id)
+        .person_id(alice_id.clone())
         .org_role(Some(OrgRole::Admin))
         .agent(lorebay_core::AgentIdentity {
             id: joined_agent_id,
@@ -98,6 +111,8 @@ async fn setup_t12_actors(
     .unwrap();
     let _ = prompt;
     T12Setup {
+        alice: alice.to_owned(),
+        alice_id,
         bob,
         agent_a,
         agent_b,
