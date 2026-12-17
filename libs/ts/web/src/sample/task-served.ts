@@ -65,7 +65,7 @@ const canceledScene: Scene = {
 
 const agentCanceledScene: Scene = {
   ...canceledScene,
-  why: "Canceled on Nov 24",
+  why: "Ended on Nov 24",
   statusBy: undefined,
 };
 

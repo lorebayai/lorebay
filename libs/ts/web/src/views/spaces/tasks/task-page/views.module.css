@@ -390,6 +390,12 @@
   text-wrap: pretty;
 }
 
+.reasons dd .reasonBody {
+  --prose-line: 1.6rem;
+
+  font: var(--type-body-lg);
+}
+
 .replacement {
   display: grid;
   gap: var(--space-3xs);

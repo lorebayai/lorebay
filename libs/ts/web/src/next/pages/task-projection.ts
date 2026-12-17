@@ -250,7 +250,7 @@ function taskStatus(
         "canceled",
         "quiet",
         "canceled",
-        "Canceled",
+        "Ended",
       );
   }
 }

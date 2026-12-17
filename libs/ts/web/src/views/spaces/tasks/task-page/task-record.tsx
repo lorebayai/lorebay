@@ -1,6 +1,5 @@
-import { TaskLink as Link } from "./frame";
+import { forWhom, Name, TaskLink as Link, Who } from "./frame";
 import type { ReactNode } from "react";
-import { Name, Who } from "./frame";
 import { isReleased } from "../../../../capabilities";
 import type { TaskView } from "./use-task";
 import css from "./task-record.module.css";
@@ -49,6 +48,10 @@ export function TaskRecordFacts({ view }: { view: TaskView }) {
       {taskRecord?.ended && (
         <RecordRow label="Ended" value={taskRecord.ended} />
       )}
+      <RecordRow
+        label="Works for"
+        value={<Who name={scene.sponsor} words={forWhom(scene)} />}
+      />
     </>
   );
 }

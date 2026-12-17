@@ -22,10 +22,10 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   ArrowRight,
   BookOpen,
-  Check,
   ChevronRight,
   FileText,
   FileX,
+  Layers,
   Mail,
   RotateCcw,
   Waypoints,
@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
-import { forWhom, Mark, Name, Named, StepsLine, Who } from "./frame";
+import { Mark, Name, Named, StepsLine, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
 import { followRouteLink } from "../../../../shell/route-navigation";
@@ -220,16 +220,7 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function Agent({ view }: { view: TaskView }) {
-  const { scene } = view;
-  const sponsor = forWhom(scene);
-  return (
-    <>
-      <TaskRecordFacts view={view} />
-      <Detail label="Works for">
-        <Who name={scene.sponsor} words={sponsor} />
-      </Detail>
-    </>
-  );
+  return <TaskRecordFacts view={view} />;
 }
 
 function SponsorQuestions({ view }: { view: TaskView }) {
@@ -823,6 +814,7 @@ export function FailedView({
           variant="compact"
           headingLevel={underTitle(view)}
           topDepth="first"
+          className={css.reasonBody}
         />
       ),
     });
@@ -1005,6 +997,7 @@ export function CanceledView({
           variant="compact"
           headingLevel={underTitle(view)}
           topDepth="first"
+          className={css.reasonBody}
         />
       ),
     });
@@ -1016,7 +1009,7 @@ export function CanceledView({
     });
   if (content.sideEffect) {
     rows.push({
-      icon: Check,
+      icon: Layers,
       label: "Side effects",
       detail: <Named>{content.sideEffect}</Named>,
     });

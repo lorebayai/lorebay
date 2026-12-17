@@ -1,6 +1,6 @@
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
-import { forWhom, Who } from "./frame";
+import { Who } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
 import { Row, Says, WhenAppeared } from "./tabs";
 import { ResultRecord } from "./task-record";
@@ -152,13 +152,6 @@ export function DetailsTab({ view }: { view: TaskView }) {
   ];
   return (
     <>
-      <div className={css.detailPeople}>
-        <Who
-          name={view.scene.sponsor}
-          words={<>Works for {forWhom(view.scene)}</>}
-          size="md"
-        />
-      </div>
       {items.length > 0 && (
         <ul className={css.list}>
           {items.map(({ id, name, meta, body }) => (
