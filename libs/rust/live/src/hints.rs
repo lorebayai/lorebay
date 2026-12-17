@@ -22,7 +22,6 @@ pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
 /// A holder further behind than this skips to the head and resyncs every stream.
 pub const LIVE_HINTS_SKIP_AFTER: Duration = Duration::from_secs(1);
 
-// TODO(#596): register on the server's bus with Core's event kinds.
 /// Hints the pages that read Core: each event's space, live view, tenant or account scope, by the object's kind.
 pub struct LiveHintConsumer {
     bus: Arc<dyn LiveBus>,
@@ -91,9 +90,13 @@ impl LogHandler for LiveHintConsumer {
     ) -> BoxFuture<'a, Result<Applied>> {
         Box::pin(async move {
             let kind = hint_kind(event.object());
+            let mut kinds = BTreeSet::from([kind.to_owned()]);
+            if event.kind == "tenant.deleted" {
+                kinds.insert(crate::ACCESS_KIND.to_owned());
+            }
             let hints: Vec<_> = targets(event)
                 .into_iter()
-                .map(|scope| hint(scope, kind))
+                .map(|scope| Hint::builder().scope(scope).kinds(kinds.clone()).build())
                 .collect();
             self.bus.publish(transaction, &hints).await?;
             Ok(Applied::Done)
@@ -166,12 +169,12 @@ fn hint(scope: Scope, kind: &str) -> Hint {
 
 fn hint_kind(object: &str) -> &str {
     match object {
-        "agent" => "agents",
+        "agent" | "agent_sign_in" => "agents",
         "comment" => "comments",
         "figure" => "figures",
         "file" => "files",
         "goal" => "goals",
-        "member" => "members",
+        "member" | "person" => "members",
         "pin" => "pins",
         "request" => "requests",
         "space" => "spaces",

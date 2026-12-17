@@ -14,13 +14,12 @@ use self::presence::Announcements;
 use self::registry::Registry;
 use self::worker::{Worker, wait_until};
 use crate::stream::{Mailbox, SWITCHER_LIMIT};
-use crate::{EndReason, LiveStream, PageScope, ScopeCheck, StreamScopes};
+use crate::{EndReason, LiveStream, PageScope, ScopeCheck, StreamPresence, StreamScopes};
 
 mod presence;
 mod registry;
 mod worker;
 
-// TODO(#596): start one per serve process and serve watch_changes through it.
 /// A process's registry of open streams by scope.
 #[derive(Clone)]
 pub struct Hub {
@@ -63,9 +62,9 @@ impl Hub {
     ) -> LiveStream {
         let held = held_scopes(&scopes);
         let id = Uuid::now_v7();
-        let view = scopes
-            .live_view
-            .filter(|_| held.contains_key(&PageScope::LiveView));
+        let view = scopes.live_view.filter(|_| {
+            held.contains_key(&PageScope::LiveView) && scopes.presence == StreamPresence::Announced
+        });
         let mailbox = Arc::new(Mailbox::new(held.clone()));
         self.state.edit(|registry| {
             registry.register(

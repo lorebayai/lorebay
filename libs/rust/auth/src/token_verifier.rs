@@ -2,6 +2,7 @@ use std::iter::once;
 use std::sync::Arc;
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_types::{Clock, Parts, Secret, unix_millis};
 use sea_orm::{DatabaseConnection, TransactionTrait};
@@ -35,6 +36,9 @@ pub struct TokenVerifierCapabilities {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Verified {
+    /// Expiry authenticated by the verifier, when the verifier supplies it.
+    #[builder(default = None)]
+    pub expires_at: Option<DateTime<Utc>>,
     pub account: String,
     pub session: String,
     /// How the session was signed in.
@@ -149,6 +153,7 @@ async fn verify_outside_session(
     }
     Ok(Some(
         Verified::builder()
+            .expires_at(Some(token.expires_at))
             .account(account.to_string())
             .session(session.id.to_string())
             .method(session.method)
@@ -159,6 +164,9 @@ async fn verify_outside_session(
 }
 
 async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
+    let expires_at = i64::try_from(claims.exp)
+        .ok()
+        .and_then(DateTime::from_timestamp_secs);
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
     match person_sign_in::verify(&parts.database, claims, parts.clock.as_ref()).await {
@@ -169,6 +177,7 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
             let (PersonSignIn::Cli(session) | PersonSignIn::Session(session)) = caller.sign_in;
             Ok(Some(
                 Verified::builder()
+                    .expires_at(expires_at)
                     .account(caller.account_id)
                     .session(session)
                     .method(CLI_SIGN_IN_METHOD)
@@ -182,6 +191,9 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
 }
 
 async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
+    let expires_at = i64::try_from(claims.exp)
+        .ok()
+        .and_then(DateTime::from_timestamp_secs);
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
     match verify_agent(
@@ -199,6 +211,7 @@ async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Opt
             }
             Ok(Some(
                 Verified::builder()
+                    .expires_at(expires_at)
                     .account(caller.account_id)
                     .session(caller.agent_sign_in_id)
                     .method(AGENT_SIGN_IN_METHOD)
@@ -249,6 +262,11 @@ async fn verify_browser_session(
     };
     transaction.commit().await?;
     Ok(Verified::builder()
+        .expires_at(
+            i64::try_from(claims.exp)
+                .ok()
+                .and_then(DateTime::from_timestamp_secs),
+        )
         .account(session.account_id.to_string())
         .session(session.id.to_string())
         .method(session.method)

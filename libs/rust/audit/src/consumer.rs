@@ -2,6 +2,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -51,6 +52,7 @@ pub struct AuditConsumer {
     bus: Option<Arc<dyn LiveBus>>,
     gate: Arc<dyn AuditGate>,
     kinds: BTreeMap<String, Vec<i16>>,
+    pending_drain: AtomicBool,
 }
 
 impl AuditConsumer {
@@ -60,14 +62,15 @@ impl AuditConsumer {
             bus: None,
             gate,
             kinds,
+            pending_drain: AtomicBool::new(false),
         }
     }
 
-    // TODO(#596): pass the server's live bus.
     /// Publishes live hints for new entries. All holders sharing a position must use the same bus configuration.
     pub fn with_bus(self, bus: Arc<dyn LiveBus>) -> Self {
         Self {
             bus: Some(bus),
+            pending_drain: AtomicBool::new(false),
             ..self
         }
     }
@@ -98,6 +101,7 @@ impl AuditConsumer {
         {
             bus.publish(transaction, &[audit_hint(tenant_id, AUDIT_CONSUMER)])
                 .await?;
+            self.pending_drain.store(true, Ordering::Release);
         }
         Ok(())
     }
@@ -240,8 +244,12 @@ impl LogHandler for AuditConsumer {
         _events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            if let Some(bus) = &self.bus {
-                bus.drain(database, Duration::ZERO).await?;
+            if let Some(bus) = &self.bus
+                && self.pending_drain.swap(false, Ordering::AcqRel)
+                && let Err(error) = bus.drain(database, Duration::ZERO).await
+            {
+                self.pending_drain.store(true, Ordering::Release);
+                return Err(error);
             }
             Ok(())
         })

@@ -19,6 +19,7 @@ pub(crate) enum AmrEntry {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct OutsideToken {
+    pub(crate) expires_at: DateTime<Utc>,
     pub(crate) issuer: String,
     pub(crate) subject: String,
     pub(crate) session_key: Option<String>,
@@ -62,6 +63,7 @@ impl OutsideToken {
             .map_or(config.emails_verified, |claim| claim == &Value::Bool(true));
         Some(
             Self::builder()
+                .expires_at(timestamp("exp").and_then(DateTime::from_timestamp_secs)?)
                 .issuer(issuer)
                 .subject(subject)
                 .session_key(session_key)

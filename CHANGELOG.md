@@ -129,6 +129,22 @@ that depends on a crate under `libs/rust/` can observe.
   readable with the version they were written for until their proposer revises.
 - Removing an entry makes its open proposals stale. Requests with no pending
   proposals settle as stale, or resolve under their last existing decider.
+- Browser pages can watch namespace and space changes through Internal-only
+  Server-Sent Events. Streams recheck access, keep alive every 15 seconds and
+  end at verified token expiry or shutdown. Task and batch space viewer reads
+  expose deduplicated presence behind `presence`; `live` and `presence` are on
+  by default.
+- `live.bus` selects `in_process` or `postgres`. The server shares one bus
+  between event wakes, audit, live hints, outbox recovery and streams. Split
+  Postgres processes require both `jobs.leases` and `live.bus` set to
+  `postgres`.
+- **Breaking (Library):** `lorebay_live::default_live_bus` takes the database
+  and optional URL and returns a result; `lorebay_live::consumers` takes the
+  shared bus and event kinds; `lorebay_live::state` returns a result and needs
+  `Hub` and `Released`. `lorebay_audit::consumers` also takes the shared bus.
+- Library: `Verified` and `PersonCaller` carry optional verified `expires_at`;
+  `StreamScopes` carries `StreamPresence`. Core exposes live scope and viewer
+  resolution reads, and auth exposes `account_is_live` for stream rechecks.
 - When departure cancels a parent, its Planned descendants are canceled too,
   including held plans being released by that departure. Their parent links and
   planner history remain, and their open requests are withdrawn with the

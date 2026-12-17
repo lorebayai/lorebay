@@ -45,7 +45,8 @@ async fn live_hint_consumer_publishes_kinds_to_related_scopes() -> Result<()> {
         ("request.created", "requests"),
         ("knowledge.created", "knowledge"),
         ("tenant.created", "tenant"),
-        ("person.created", "person"),
+        ("person.created", "members"),
+        ("agent_sign_in.created", "agents"),
         ("host.created", "host"),
     ];
     let tenant = Uuid::now_v7();
@@ -57,7 +58,8 @@ async fn live_hint_consumer_publishes_kinds_to_related_scopes() -> Result<()> {
         Scope::Tenant { tenant_id: tenant },
         kinds.map(|(_, kind)| kind.to_owned()).into(),
     );
-    let events: Vec<_> = events.into_iter().chain(tenant_events).collect();
+    let mut events: Vec<_> = events.into_iter().chain(tenant_events).collect();
+    add_deleted_tenant_event(&mut events, &mut expected);
     db.database
         .write(async |tx| {
             let read = Parts::default();
@@ -76,6 +78,20 @@ async fn live_hint_consumer_publishes_kinds_to_related_scopes() -> Result<()> {
         "each view refreshes only the Core kinds its scopes received"
     );
     Ok(())
+}
+
+fn add_deleted_tenant_event(
+    events: &mut Vec<Event>,
+    expected: &mut BTreeMap<Scope, BTreeSet<String>>,
+) {
+    let deleted_tenant = Uuid::now_v7();
+    events.push(event("tenant.deleted", Some(deleted_tenant), Utc::now()));
+    expected.insert(
+        Scope::Tenant {
+            tenant_id: deleted_tenant,
+        },
+        ["access".into(), "tenant".into()].into(),
+    );
 }
 
 #[tokio::test]

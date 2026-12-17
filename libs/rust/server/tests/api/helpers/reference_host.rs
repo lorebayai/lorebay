@@ -36,6 +36,12 @@ pub async fn start_with_provider(config: TestConfig) -> Result<(RunningServer, S
     Ok((server_handle(config, host), provider_url))
 }
 
+pub async fn start_split_with_provider(config: TestConfig) -> Result<RunningServer> {
+    let mut host = open_host(&config).await?;
+    host.process.split_roles().await?;
+    Ok(server_handle(config, host))
+}
+
 pub async fn start_with_sign_up(
     config: TestConfig,
     mode: Option<&str>,

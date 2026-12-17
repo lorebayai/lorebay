@@ -2,6 +2,8 @@ use std::error::Error as StdError;
 use std::iter::once;
 use std::slice::from_ref;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -83,6 +85,8 @@ impl Job for LogConsumerJob {
                 context,
                 handler,
                 clock: &*self.clock,
+                needs_resync: AtomicBool::new(false),
+                timed_out: AtomicBool::new(false),
             };
             let taken = context
                 .step(take(context.database(), name, handler, runtime.now()))
@@ -104,24 +108,7 @@ impl Job for LogConsumerJob {
             };
 
             runtime.recover_inherited(&mut taken).await?;
-            let mut parked_pending = process_parked(&runtime, &taken, ParkedPass::Replay).await?;
-            let mut recover_after = Instant::now() + POLL_INTERVAL;
-            while !context.is_stopping() {
-                if (parked_pending || taken.published != taken.applied)
-                    && Instant::now() >= recover_after
-                {
-                    runtime.recover_live(&mut taken).await?;
-                    // A partial fan-out can carry its publication gap into a new park.
-                    parked_pending = process_parked(&runtime, &taken, ParkedPass::Recover).await?;
-                    recover_after = Instant::now() + POLL_INTERVAL;
-                }
-                if runtime.run_batch(&mut taken).await? == 0
-                    && !runtime.idle(&taken, &self.wake).await?
-                {
-                    break;
-                }
-            }
-            Ok(())
+            runtime.process_log(&mut taken, &self.wake).await
         })
     }
 }
@@ -146,15 +133,67 @@ pub fn log_jobs(
     Ok(jobs)
 }
 
+const TIMEOUT_BACKOFF_MULTIPLIER: u32 = 4;
+
+fn delay_after(timed_out: &AtomicBool) -> Duration {
+    if timed_out.swap(false, Ordering::Relaxed) {
+        POLL_INTERVAL * TIMEOUT_BACKOFF_MULTIPLIER
+    } else {
+        POLL_INTERVAL
+    }
+}
+
 pub(super) struct ConsumerRun<'a> {
     pub context: &'a JobContext,
     pub handler: &'a dyn LogHandler,
     clock: &'a dyn Clock,
+    needs_resync: AtomicBool,
+    timed_out: AtomicBool,
 }
 
 impl ConsumerRun<'_> {
     pub fn now(&self) -> DateTime<Utc> {
         self.clock.now().into()
+    }
+
+    async fn process_log(&self, taken: &mut Taken, wake: &EventWake) -> Result<()> {
+        let mut parked_pending = process_parked(self, taken, ParkedPass::Replay).await?;
+        let mut recover_after = Instant::now() + POLL_INTERVAL;
+        while !self.context.is_stopping() {
+            let pending_before = parked_pending || taken.published != taken.applied;
+            if pending_before && Instant::now() >= recover_after {
+                self.recover_live(taken).await?;
+                // A partial fan-out can carry its publication gap into a new park.
+                parked_pending = process_parked(self, taken, ParkedPass::Recover).await?;
+                recover_after = Instant::now() + delay_after(&self.timed_out);
+            }
+            if !self.step_log(taken, wake).await? {
+                break;
+            }
+            if !pending_before && taken.published != taken.applied {
+                recover_after = Instant::now() + delay_after(&self.timed_out);
+            }
+        }
+        Ok(())
+    }
+
+    async fn step_log(&self, taken: &mut Taken, wake: &EventWake) -> Result<bool> {
+        match self.run_batch(taken).await {
+            Ok(0) => self.idle(taken, wake).await,
+            Ok(_) => Ok(true),
+            Err(error)
+                if error.chain().any(|cause| cause.is::<WriteLockTimeout>())
+                    && !self.context.is_stopping() =>
+            {
+                warn!(consumer = taken.consumer, %error, "event batch timed out");
+                tokio::select! {
+                    biased;
+                    () = self.context.stopped() => Ok(false),
+                    () = sleep(POLL_INTERVAL * TIMEOUT_BACKOFF_MULTIPLIER) => Ok(true),
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn read(&self, events: &[Event]) -> Result<Parts, StepError> {
@@ -165,6 +204,8 @@ impl ConsumerRun<'_> {
     }
 
     async fn recover_inherited(&self, taken: &mut Taken) -> Result<()> {
+        self.needs_resync
+            .store(taken.published != taken.applied, Ordering::Relaxed);
         while !self.context.is_stopping() {
             self.recover_live(taken).await?;
             if taken.published == taken.applied
@@ -175,7 +216,7 @@ impl ConsumerRun<'_> {
             tokio::select! {
                 biased;
                 () = self.context.stopped() => break,
-                () = sleep(POLL_INTERVAL) => {}
+                () = sleep(delay_after(&self.timed_out)) => {}
             }
         }
         Ok(())
@@ -183,39 +224,45 @@ impl ConsumerRun<'_> {
 
     async fn recover_live(&self, taken: &mut Taken) -> Result<()> {
         if taken.published == taken.applied {
+            self.needs_resync.store(false, Ordering::Relaxed);
             return Ok(());
         }
         let database = self.context.database();
-        let mut after = taken.published.position;
-        while after < taken.applied.position && !self.context.is_stopping() {
-            let mut page = self
-                .context
-                .step(read_events(database.connection(), after, BATCH_SIZE))
-                .await?;
-            page.retain(|event| event.position <= taken.applied.position);
-            after = page
-                .last()
-                .ok_or_else(|| {
-                    DbErr::RecordNotFound("the unpublished log range is missing".into())
-                })?
-                .position;
-            // A skipped range covers scopes even for kinds the handler passes by.
-            if !self.resync(&taken.consumer, &page).await {
-                return Ok(());
+        if self.needs_resync.load(Ordering::Relaxed) {
+            let mut after = taken.published.position;
+            while after < taken.applied.position && !self.context.is_stopping() {
+                let mut page = self
+                    .context
+                    .step(read_events(database.connection(), after, BATCH_SIZE))
+                    .await?;
+                page.retain(|event| event.position <= taken.applied.position);
+                after = page
+                    .last()
+                    .ok_or_else(|| {
+                        DbErr::RecordNotFound("the unpublished log range is missing".into())
+                    })?
+                    .position;
+                // A skipped range covers scopes even for kinds the handler passes by.
+                if !self.resync(&taken.consumer, &page).await {
+                    return Ok(());
+                }
             }
-        }
-        if let Some((id, _)) = taken.applied.fan_out
-            && !self.context.is_stopping()
-        {
-            let events = self
-                .context
-                .step(events_by_id(database.connection(), [id]))
-                .await?;
-            if events.is_empty() {
-                return Err(missing_fan_out(id).into());
+            if let Some((id, _)) = taken.applied.fan_out
+                && !self.context.is_stopping()
+            {
+                let events = self
+                    .context
+                    .step(events_by_id(database.connection(), [id]))
+                    .await?;
+                if events.is_empty() {
+                    return Err(missing_fan_out(id).into());
+                }
+                if !self.resync(&taken.consumer, &events).await {
+                    return Ok(());
+                }
             }
-            if !self.resync(&taken.consumer, &events).await {
-                return Ok(());
+            if !self.context.is_stopping() {
+                self.needs_resync.store(false, Ordering::Relaxed);
             }
         }
         self.acknowledge(taken).await
@@ -231,6 +278,9 @@ impl ConsumerRun<'_> {
             .step(self.handler.resync(database, events))
             .await
         {
+            if is_database_timeout(error.as_ref()) {
+                self.timed_out.store(true, Ordering::Relaxed);
+            }
             error!(consumer, %error, "event publication recovery failed");
             return false;
         }
@@ -238,13 +288,31 @@ impl ConsumerRun<'_> {
     }
 
     async fn acknowledge(&self, taken: &mut Taken) -> Result<()> {
-        if !self.context.is_stopping() {
-            self.context
-                .step(publish_position(self.context.database(), taken))
-                .await?;
-            taken.published = taken.applied;
+        if self.context.is_stopping() {
+            return Ok(());
         }
-        Ok(())
+        match self
+            .context
+            .step(publish_position(self.context.database(), taken))
+            .await
+        {
+            Ok(()) => {
+                taken.published = taken.applied;
+                Ok(())
+            }
+            Err(error)
+                if matches!(error, WriteError::Timeout(_)) || is_database_timeout(&error) =>
+            {
+                self.timed_out.store(true, Ordering::Relaxed);
+                warn!(
+                    consumer = taken.consumer,
+                    %error,
+                    "event publication acknowledgement timed out"
+                );
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Waits for more events; returns `false` when the job stops or the consumer loses its position.
@@ -454,27 +522,30 @@ impl ConsumerRun<'_> {
     }
 
     async fn after_commit(&self, taken: &mut Taken, commit: BatchCommit) -> Result<()> {
-        let caught_up = taken.published == taken.applied;
         taken.applied = commit.progress;
         for parked in commit.parked {
             error!(consumer = taken.consumer, event_id = %parked.event_id, code = parked.code, "event parked");
         }
-        self.publish(taken, &commit.applied, caught_up).await
+        self.publish(taken, &commit.applied).await
     }
 
-    async fn publish(&self, taken: &mut Taken, events: &[Event], caught_up: bool) -> Result<()> {
+    async fn publish(&self, taken: &mut Taken, events: &[Event]) -> Result<()> {
         let database = self.context.database();
         if let Err(error) = self
             .context
             .step(self.handler.committed(database, events))
             .await
         {
+            self.needs_resync.store(true, Ordering::Relaxed);
+            if is_database_timeout(error.as_ref()) {
+                self.timed_out.store(true, Ordering::Relaxed);
+            }
             error!(consumer = taken.consumer, %error, "event publication failed");
             return Ok(());
         }
 
-        // A later drain cannot prove that hints from the outstanding range reached their listeners.
-        if caught_up {
+        // A later drain cannot prove that hints from an earlier failed publication reached listeners.
+        if !self.needs_resync.load(Ordering::Relaxed) {
             self.acknowledge(taken).await?;
         }
         Ok(())
@@ -500,7 +571,6 @@ impl ConsumerRun<'_> {
         }
 
         let now = self.now();
-        let caught_up = taken.published == taken.applied;
         let progress = Progress {
             position: head,
             fan_out: None,
@@ -520,9 +590,13 @@ impl ConsumerRun<'_> {
             .await
             .map_err(StepError::from_write)?;
         taken.applied = progress;
-        self.publish(taken, &[], caught_up).await
+        self.publish(taken, &[]).await
     }
 }
+
+#[derive(Debug, Error)]
+#[error(transparent)]
+struct WriteLockTimeout(#[from] anyhow::Error);
 
 #[derive(Debug, Error)]
 pub(super) enum StepError {
@@ -543,9 +617,12 @@ impl StepError {
 
     pub fn from_write(error: WriteError<Self>) -> Self {
         match error {
+            WriteError::Database(error) if is_database_timeout(&error) => {
+                Self::Runtime(WriteLockTimeout(EventError::from(error).into()).into())
+            }
             WriteError::Database(error) => Self::Runtime(EventError::from(error).into()),
             WriteError::Operation(error) => error,
-            WriteError::Timeout(error) => Self::Runtime(error.into()),
+            WriteError::Timeout(error) => Self::Runtime(WriteLockTimeout(error.into()).into()),
         }
     }
 }

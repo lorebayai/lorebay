@@ -152,6 +152,7 @@ pub(crate) async fn load_verified_caller(
     };
     Ok(VerifiedCaller::Person(
         PersonCaller::builder()
+            .expires_at(verified.expires_at)
             .sign_in_device(device)
             .tenant_id(tenant_id)
             .account_id(account_id.to_string())

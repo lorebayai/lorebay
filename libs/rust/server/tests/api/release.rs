@@ -331,7 +331,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     live presence focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "account_deletion appearance
-    single_key_shortcuts notifications unsubscribe inbox live presence personal_spaces";
+    single_key_shortcuts notifications unsubscribe inbox personal_spaces";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     previews rich_previews seen_state knowledge_search file_search space_looks
@@ -1179,26 +1179,26 @@ async fn assert_off_gate_internal_responses(internal: SocketAddr, token: &str) {
         username["errors"],
         json!([{"field":"username","code":"required","detail":"Give a username."}])
     );
-    let profile = mounted_request(
-        internal,
-        ("GET", "/v1/me/profile", Some(token), headers, ""),
-    )
-    .await;
-    assert_eq!(
-        mounted_body(&profile, 501),
-        json!({
-            "type": "about:blank", "title": "Feature unsupported", "status": 501,
-            "code": "server.feature_unsupported", "exit_code": 7,
-            "detail": "This Lorebay server doesn't support web-api."
-        })
-    );
-    let bad = mounted_request(
-        internal,
-        ("GET", "/v1/me/profile", Some("bad"), headers, ""),
-    )
-    .await;
-    assert!(bad.contains("www-authenticate: Bearer\r\n"), "{bad}");
-    assert_eq!(mounted_body(&bad, 401)["code"], "auth.unauthorized");
+    for path in [
+        "/v1/me/profile",
+        "/v1/namespaces/missing/changes",
+        "/v1/namespaces/missing/spaces/missing/changes",
+        "/v1/namespaces/missing/spaces/missing/tasks/missing/viewers",
+        "/v1/namespaces/missing/spaces/missing/viewers",
+    ] {
+        let profile = mounted_request(internal, ("GET", path, Some(token), headers, "")).await;
+        assert_eq!(
+            mounted_body(&profile, 501),
+            json!({
+                "type": "about:blank", "title": "Feature unsupported", "status": 501,
+                "code": "server.feature_unsupported", "exit_code": 7,
+                "detail": "This Lorebay server doesn't support web-api."
+            })
+        );
+        let bad = mounted_request(internal, ("GET", path, Some("bad"), headers, "")).await;
+        assert!(bad.contains("www-authenticate: Bearer\r\n"), "{bad}");
+        assert_eq!(mounted_body(&bad, 401)["code"], "auth.unauthorized");
+    }
     let namespaces = mounted_request(
         internal,
         ("GET", "/v1/namespaces", Some(token), headers, ""),
@@ -1300,6 +1300,8 @@ async fn assert_release_documents() {
         json!({"oauth":false}),
         json!({"inbox":true}),
         json!({"audit_log":false}),
+        json!({"live":false}),
+        json!({"presence":false}),
         json!({"api_reference":false}),
         json!({"inbox":true,"web_api":false}),
     ] {
@@ -1522,7 +1524,11 @@ fn assert_document_schemas(document: &Value) {
     }
 }
 
-const DOCUMENTED_ROUTES: &str = "get /v1/discovery - public
+const DOCUMENTED_ROUTES: &str = "get /v1/namespaces/{namespace}/changes web_api,live internal-only
+get /v1/namespaces/{namespace}/spaces/{space}/changes web_api,live internal-only
+get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers web_api,presence internal-only
+get /v1/namespaces/{namespace}/spaces/{space}/viewers web_api,presence internal-only
+get /v1/discovery - public
 get /v1/me/device-requests/{user_code} cli_sign_in internal-only
 post /v1/me/device-requests/{user_code} cli_sign_in internal-only
 get /v1/me/profile web_api,profile public

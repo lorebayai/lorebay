@@ -71,6 +71,29 @@ pub async fn delete_account(
     Ok(())
 }
 
+/// Rechecks account deletion for an already authenticated live stream.
+pub async fn account_is_live(state: &AuthState, account_id: Uuid) -> Result<bool> {
+    state
+        .library
+        .run_server_read(async |handle| {
+            let exists = AccountRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_id(account_id)
+                .await?
+                .is_some();
+            if !exists {
+                return Ok(false);
+            }
+            match refuse_deleted_account(handle.transaction(), account_id).await {
+                Ok(()) => Ok(true),
+                Err(AccessError::AccountDeleted) => Ok(false),
+                Err(error) => Err(error.into()),
+            }
+        })
+        .await
+}
+
 pub(crate) async fn refuse_deleted_account<C: ConnectionTrait>(
     connection: &C,
     account_id: Uuid,

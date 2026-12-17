@@ -564,6 +564,12 @@ async fn assert_audit_duplicate(
         recording.pending(database).await?.is_empty(),
         "an idempotent audit replay queues no ordinary hint"
     );
+    handler.committed(database, from_ref(event)).await?;
+    assert_eq!(
+        recording.delivered()?.len(),
+        1,
+        "an audit batch that publishes no hints skips draining the live bus"
+    );
     assert_eq!(
         entry_ids(&tenant_audit_entries(database.connection(), tenant, 10).await?),
         [event.id],

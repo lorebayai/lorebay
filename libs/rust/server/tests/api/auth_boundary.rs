@@ -1,8 +1,9 @@
 use std::array;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::ready;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::str::from_utf8;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -13,10 +14,12 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
+use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountStore, AuthState, Identity, OrgTenant, TokenVerifier, UsersFileAccounts,
-    WEB_API_SURFACE, begin_org_write, caller_resolver, delete_account, token_verifier,
+    WEB_API_SURFACE, begin_org_write, caller_resolver, delete_account, delete_org_tenant,
+    token_verifier,
 };
 use lorebay_core::{
     Allowance, CallContext, CallOperation, Caller, CallerPolicy, NewSpace, OperationWriteRecord,
@@ -239,6 +242,7 @@ pub(super) async fn with_mounted_users(
     if role == ProcessRole::Serve {
         config.roles = vec![ProcessRole::Serve];
         config.jobs.leases = LeaseBackend::Postgres;
+        config.live.bus = lorebay_live::LiveBusBackend::Postgres;
     }
     let map = RecordingAccountMap::builder().build();
     let (send_auth, receive_auth) = oneshot::channel();
@@ -3286,4 +3290,247 @@ pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)
         Ok(())
     }).await?;
     stored.context("missing stored content")
+}
+
+#[tokio::test]
+async fn watch_changes_drops_deleted_tenant_and_ends_on_account_deletion() -> Result<()> {
+    let fixture = Fixture::new().await;
+    with_mounted(&fixture, assert_account_deletion_ends_stream).await?;
+    fixture.close().await;
+
+    let fixture = Fixture::new().await;
+    with_mounted(&fixture, assert_tenant_deletion_drops_scopes).await?;
+    fixture.close().await;
+    Ok(())
+}
+
+async fn assert_account_deletion_ends_stream(mounted: Mounted) -> Result<()> {
+    let (mut response, _, _, mut buffer) = open_mounted_space_stream(&mounted).await?;
+    sleep(Duration::from_millis(1100)).await;
+    let alice_account = *mounted
+        .accounts
+        .get("alice")
+        .context("missing alice account")?;
+    delete_account(&mounted.auth, alice_account).await?;
+    insert_outbox_hint(&mounted.auth, "all", None, None, &["resync"]).await?;
+    await_scope_lost(&mut response, &mut buffer).await
+}
+
+async fn assert_tenant_deletion_drops_scopes(mounted: Mounted) -> Result<()> {
+    let (mut response, team_id, space_id, mut buffer) = open_mounted_space_stream(&mounted).await?;
+    sleep(Duration::from_millis(1100)).await;
+    delete_org_tenant(&mounted.auth, None, &team_id.to_string()).await?;
+    insert_outbox_hint(
+        &mounted.auth,
+        "space",
+        Some(team_id),
+        Some(space_id),
+        &["tasks"],
+    )
+    .await?;
+    let dropped = await_access_drops(&mut response, &mut buffer, 2).await?;
+    assert!(dropped.contains("tenant"), "{dropped:?}");
+    assert!(dropped.contains("space"), "{dropped:?}");
+
+    sleep(Duration::from_millis(1100)).await;
+    let alice_account = *mounted
+        .accounts
+        .get("alice")
+        .context("missing alice account")?;
+    delete_account(&mounted.auth, alice_account).await?;
+    insert_outbox_hint(
+        &mounted.auth,
+        "account",
+        None,
+        Some(alice_account),
+        &["account"],
+    )
+    .await?;
+    await_scope_lost(&mut response, &mut buffer).await
+}
+
+async fn open_mounted_space_stream(
+    mounted: &Mounted,
+) -> Result<(reqwest::Response, Uuid, Uuid, String)> {
+    let cli_token = log_in(&mounted.auth).await?;
+    let session = sign_in_session(&mounted.auth).await?;
+    let token = session["access_token"].as_str().context("browser token")?;
+    let space = mounted_body(
+        &mounted_request(
+            mounted.public,
+            (
+                "POST",
+                "/api/v1/namespaces/team/spaces",
+                Some(&cli_token),
+                "Content-Type: application/json\r\n",
+                r#"{"name":"Live"}"#,
+            ),
+        )
+        .await,
+        201,
+    );
+    let team = mounted_body(
+        &mounted_request(
+            mounted.public,
+            ("GET", "/api/v1/namespaces/team", Some(&cli_token), "", ""),
+        )
+        .await,
+        200,
+    );
+    let team_id = Uuid::parse_str(team["id"].as_str().context("team id")?)?;
+    let space_id = Uuid::parse_str(space["id"].as_str().context("space id")?)?;
+    let slug = space["slug"].as_str().context("space slug")?;
+    let path = format!(
+        "http://{}/v1/namespaces/team/spaces/{slug}/changes",
+        mounted.internal
+    );
+    let mut response = reqwest::Client::builder()
+        .no_proxy()
+        .build()?
+        .get(&path)
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?;
+    mounted_body(
+        &mounted_request(
+            mounted.public,
+            (
+                "POST",
+                &format!("/api/v1/namespaces/team/spaces/{slug}/knowledge"),
+                Some(&cli_token),
+                "Content-Type: application/json\r\n",
+                r#"{"path":"ready","name":"Ready","summary":"Stream ready","content":"Ready"}"#,
+            ),
+        )
+        .await,
+        201,
+    );
+    let mut buffer = String::new();
+    await_space_ready(&mut response, &mut buffer).await?;
+    Ok((response, team_id, space_id, buffer))
+}
+
+async fn await_space_ready(response: &mut reqwest::Response, buffer: &mut String) -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let (event, body) = read_sse_frame(response, buffer).await?;
+            let ready_hint = event == "hint"
+                && body["scope"] == "space"
+                && body["kinds"]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.contains(&json!("knowledge")));
+            if ready_hint || event == "resync" {
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+    })
+    .await?
+}
+
+async fn await_access_drops(
+    response: &mut reqwest::Response,
+    buffer: &mut String,
+    expected: usize,
+) -> Result<BTreeSet<String>> {
+    let mut dropped = BTreeSet::new();
+    timeout(Duration::from_secs(10), async {
+        while dropped.len() < expected {
+            let (event, body) = read_sse_frame(response, buffer).await?;
+            if event == "end" {
+                anyhow::bail!("unexpected stream end on tenant deletion: {body}");
+            }
+            if let Some(scope) = access_drop_scope(&event, &body) {
+                dropped.insert(scope.to_owned());
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    Ok(dropped)
+}
+
+fn access_drop_scope<'a>(event: &str, body: &'a Value) -> Option<&'a str> {
+    if event != "hint" {
+        return None;
+    }
+    let has_access = body["kinds"]
+        .as_array()
+        .is_some_and(|kinds| kinds.contains(&json!("access")));
+    has_access.then(|| body["scope"].as_str()).flatten()
+}
+
+async fn await_scope_lost(response: &mut reqwest::Response, buffer: &mut String) -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let (event, body) = read_sse_frame(response, buffer).await?;
+            if event == "end" && body["reason"] == "scope_lost" {
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+    })
+    .await?
+}
+
+async fn insert_outbox_hint(
+    auth: &AuthState,
+    scope_kind: &str,
+    tenant_id: Option<Uuid>,
+    scope_id: Option<Uuid>,
+    kinds: &[&str],
+) -> Result<()> {
+    let insert = Query::insert()
+        .into_table(Alias::new("live_outbox"))
+        .columns(
+            [
+                "id",
+                "scope_kind",
+                "tenant_id",
+                "scope_id",
+                "kinds",
+                "created_at",
+            ]
+            .map(Alias::new),
+        )
+        .values_panic([
+            Expr::val(Uuid::now_v7()),
+            Expr::val(scope_kind),
+            Expr::val(tenant_id),
+            Expr::val(scope_id),
+            Expr::val(json!(kinds)),
+            Expr::val((Utc::now() - TimeDelta::seconds(2)).fixed_offset()),
+        ])
+        .to_owned();
+    auth.database
+        .write(async |transaction| transaction.execute(&insert).await.map(|_| ()))
+        .await?;
+    Ok(())
+}
+
+async fn read_sse_frame(
+    response: &mut reqwest::Response,
+    buffer: &mut String,
+) -> Result<(String, Value)> {
+    loop {
+        if let Some(end) = buffer.find("\n\n") {
+            let raw = buffer[..end].to_owned();
+            buffer.drain(..end + 2);
+            if raw.starts_with(':') {
+                continue;
+            }
+            let event = raw
+                .lines()
+                .find_map(|line| line.strip_prefix("event: "))
+                .unwrap_or_default()
+                .to_owned();
+            let data = raw
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .context("missing SSE data")?;
+            return Ok((event, serde_json::from_str(data)?));
+        }
+        let chunk = response.chunk().await?.context("stream closed")?;
+        buffer.push_str(from_utf8(&chunk)?);
+    }
 }

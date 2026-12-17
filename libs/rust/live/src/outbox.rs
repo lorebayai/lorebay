@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{Hint, LiveBus, RESYNC_KIND, Scope};
+use lorebay_database::is_database_timeout;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
 
 use sea_orm::sea_query::{LockBehavior, LockType};
@@ -15,6 +16,8 @@ use sea_orm::{
     QueryOrder, QuerySelect, Select, Set,
 };
 use serde_json::Value;
+use tokio::time::sleep;
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::entity::live_outbox::{ActiveModel, Column, Entity, Model};
@@ -22,7 +25,6 @@ use crate::entity::live_outbox::{ActiveModel, Column, Entity, Model};
 /// The minimum age of rows recovered by the outbox job.
 pub const OUTBOX_AGE: Duration = Duration::from_secs(1);
 
-// TODO(#596): register with the server's jobs.
 /// Drains outbox rows a stopped writer left, once a second, on every work process.
 pub struct LiveOutboxJob {
     bus: Arc<dyn LiveBus>,
@@ -59,13 +61,36 @@ impl Job for LiveOutboxJob {
         let tick_context = context.clone();
         let bus = self.bus.clone();
         Box::pin(every(context, Duration::from_secs(1), async move || {
-            let tick_context = tick_context.clone();
-            let bus = bus.clone();
-            tick_context
-                .step(bus.drain(tick_context.database(), OUTBOX_AGE))
-                .await
+            drain_tick(&bus, &tick_context).await
         }))
     }
+}
+
+async fn drain_tick(bus: &Arc<dyn LiveBus>, context: &JobContext) -> Result<()> {
+    let timed_out = context
+        .step(async {
+            let cutoff = drain_cutoff(OUTBOX_AGE)?;
+            if !has_rows(context.database().connection(), cutoff).await? {
+                return Ok(false);
+            }
+            match bus.drain(context.database(), OUTBOX_AGE).await {
+                Ok(()) => Ok(false),
+                Err(error) if is_database_timeout(error.as_ref()) => {
+                    warn!(%error, "live outbox drain timed out");
+                    Ok(true)
+                }
+                Err(error) => Err(error),
+            }
+        })
+        .await?;
+    if timed_out {
+        tokio::select! {
+            biased;
+            () = context.stopped() => {}
+            () = sleep(OUTBOX_AGE * 3) => {}
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn drain_cutoff(age: Duration) -> Result<DateTime<Utc>> {
@@ -74,15 +99,15 @@ pub(crate) fn drain_cutoff(age: Duration) -> Result<DateTime<Utc>> {
         .context("live outbox cutoff is outside the timestamp range")
 }
 
-pub(crate) async fn has_rows(
-    transaction: &DatabaseTransaction,
+pub(crate) async fn has_rows<C: ConnectionTrait>(
+    connection: &C,
     older_than: DateTime<Utc>,
 ) -> Result<bool, DbErr> {
     Ok(eligible_rows(older_than)
         .select_only()
         .column(Column::Id)
         .into_tuple::<Uuid>()
-        .one(transaction)
+        .one(connection)
         .await?
         .is_some())
 }

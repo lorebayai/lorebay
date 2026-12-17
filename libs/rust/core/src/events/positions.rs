@@ -305,7 +305,10 @@ pub(super) async fn fence(
     ensure_held(updated.rows_affected, &taken.consumer)
 }
 
-pub(super) async fn publish_position(database: &Database, taken: &Taken) -> Result<(), EventError> {
+pub(super) async fn publish_position(
+    database: &Database,
+    taken: &Taken,
+) -> Result<(), WriteError<EventError>> {
     database
         .write(async |transaction| {
             let through = taken.applied;
@@ -329,7 +332,6 @@ pub(super) async fn publish_position(database: &Database, taken: &Taken) -> Resu
             ensure_held(updated.rows_affected, &taken.consumer)
         })
         .await
-        .map_err(event_write_error)
 }
 
 pub(super) async fn lock_retention(transaction: &DatabaseTransaction) -> Result<(), DbErr> {

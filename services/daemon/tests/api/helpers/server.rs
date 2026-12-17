@@ -228,6 +228,7 @@ impl Server {
                 config["storage"]["key_file"] = json!(key_file);
                 config["roles"] = json!(["serve"]);
                 config["jobs"]["leases"] = json!("postgres");
+                config["live"]["bus"] = json!("postgres");
                 configure(config);
             },
             (None, BTreeMap::new()),

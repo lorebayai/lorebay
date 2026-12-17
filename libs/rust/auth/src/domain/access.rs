@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
     AgentIdentity, Caller, CallerError, OrgRole, Person, RequestAudience, ServerWords, Tenant,
     TenantError, TenantKind, lock_tenant_for_write, person_by_id, person_matches_identity,
@@ -66,6 +66,8 @@ pub enum PersonSignIn {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonCaller {
+    #[builder(default = None)]
+    pub expires_at: Option<DateTime<Utc>>,
     #[builder(default = None)]
     pub sign_in_device: Option<String>,
     pub tenant_id: String,
