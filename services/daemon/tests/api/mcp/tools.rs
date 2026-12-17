@@ -1211,8 +1211,8 @@ async fn assert_preview_boundary(server: &Server, agent: &Value) {
 
 async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoints: &[Value]) {
     let key = task["key"].as_str().unwrap();
-    let [path, missing] =
-        [key, &task_key(999)].map(|key| format!("{}/{key}/history", tasks_path()));
+    let [path, other, missing] =
+        [key, &task_key(2), &task_key(999)].map(|key| format!("{}/{key}/history", tasks_path()));
     let history = async |query: &[(&str, &str)], arguments: Value| {
         let web = with_millis(list_page(server, agent, &path, query).await);
         assert_eq!(
@@ -1235,6 +1235,10 @@ async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoint
         let response = list_response(path, server, agent, query).await;
         assert_problem(response, status, code).await["errors"][0]["field"].clone()
     };
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    let foreign = [("cursor", cursor)];
+    let refused = refuse(&other, &foreign, invalid, "validation.failed").await;
+    assert_eq!(refused, "cursor");
     for (field, value) in [
         ("limit", json!(0)),
         ("limit", json!(101)),
@@ -1248,7 +1252,6 @@ async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoint
         if value.is_array() {
             query = vec![(field, cursor); 2];
         }
-        let invalid = StatusCode::UNPROCESSABLE_ENTITY;
         let refused = refuse(&path, &query, invalid, "validation.failed").await;
         assert_eq!(refused, field);
         refuse(&missing, &query, StatusCode::NOT_FOUND, "not_found.generic").await;
@@ -1257,9 +1260,11 @@ async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoint
         let error = call_error(server, agent, "get_task_history", arguments.clone()).await;
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
-        arguments["task_id"] = json!(key);
-        let error = call_error(server, agent, "get_task_history", arguments).await;
-        assert_eq!(error["code"], "not_found.generic");
+        for task_id in [key, &"0".repeat(26)] {
+            arguments["task_id"] = json!(task_id);
+            let error = call_error(server, agent, "get_task_history", arguments.clone()).await;
+            assert_eq!(error["code"], "not_found.generic");
+        }
     }
 }
 

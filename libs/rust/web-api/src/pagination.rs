@@ -14,12 +14,13 @@ pub(crate) fn api_page<T, U: TryFrom<T, Error = ApiProblem>>(
     page: CorePage<T>,
 ) -> Result<Page<U>, ApiProblem> {
     Ok(Page::builder()
-        .items(
-            page.items
-                .into_iter()
-                .map(U::try_from)
-                .collect::<Result<Vec<_>, _>>()?,
-        )
+        .items(api_items(page.items)?)
         .next_cursor(page.next_cursor)
         .build())
+}
+
+pub(crate) fn api_items<T, U: TryFrom<T, Error = ApiProblem>>(
+    items: Vec<T>,
+) -> Result<Vec<U>, ApiProblem> {
+    items.into_iter().map(U::try_from).collect()
 }

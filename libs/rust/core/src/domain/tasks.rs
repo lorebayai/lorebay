@@ -1465,12 +1465,11 @@ async fn checkpoint_added(
     checkpoint: checkpoint::Model,
 ) -> Result<CheckpointAdded, TaskError> {
     let names = agent_names(transaction, from_ref(&task.space_id)).await?;
-    let name = agent_name(&names, checkpoint.agent_id)?;
     Ok(CheckpointAdded {
         task_id: Secret::from(encode_task_id(task.random_id)),
         key: format_key(KeyKind::Task, task.number),
         title: task.title.clone(),
-        checkpoint: Checkpoint::try_from((checkpoint, name))?,
+        checkpoint: named_checkpoint(&names, checkpoint)?,
         removed: Vec::new(),
     })
 }
@@ -1527,14 +1526,19 @@ fn checkpoint_records(
         .items(
             records
                 .into_iter()
-                .map(|row| {
-                    let name = agent_name(names, row.agent_id)?;
-                    Checkpoint::try_from((row, name))
-                })
-                .collect::<Result<Vec<_>, DbErr>>()?,
+                .map(|row| named_checkpoint(names, row))
+                .collect::<Result<Vec<_>, _>>()?,
         )
         .next_cursor(next_cursor)
         .build())
+}
+
+pub(super) fn named_checkpoint(
+    names: &HashMap<Uuid, String>,
+    row: checkpoint::Model,
+) -> Result<Checkpoint, DbErr> {
+    let name = agent_name(names, row.agent_id)?;
+    Checkpoint::try_from((row, name))
 }
 
 pub(super) fn listing_filter<'a>(

@@ -1,15 +1,15 @@
 use lorebay_database::cursor_timestamp;
 use lorebay_http::DEFAULT_PAGE_LIMIT;
 use lorebay_types::{KeysetPosition, SortKey};
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::agent_names;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::tasks::{readable_task, task_in_space};
-use super::{Checkpoint, MAX_PAGE_SIZE, PageSizeError, TaskError, TaskTarget};
+use super::tasks::{named_checkpoint, readable_task, task_in_space};
+use super::{Checkpoint, PageOptions, PageSizeError, TaskError, TaskTarget};
 use crate::domain::stored::valid_wire_time;
 use crate::entity::space_task;
 use crate::repository::CheckpointRepository;
@@ -61,9 +61,7 @@ impl HistoryPageInput {
             Some(PageArgument::Json(value)) => value.as_u64(),
             Some(PageArgument::Text(text)) => text.parse().ok(),
         };
-        limit
-            .filter(|limit| (1..=MAX_PAGE_SIZE).contains(limit))
-            .ok_or(PageSizeError)
+        PageOptions::new(Some(limit.ok_or(PageSizeError)?), None).map(|page| page.page_size)
     }
 
     fn cursor(&self) -> Result<Option<&str>, TaskError> {
@@ -118,11 +116,8 @@ async fn history_page(
     let items = rows
         .items
         .into_iter()
-        .map(|row| {
-            let name = agent_name(&names, row.agent_id)?;
-            Checkpoint::try_from((row, name))
-        })
-        .collect::<Result<Vec<_>, DbErr>>()?;
+        .map(|row| named_checkpoint(&names, row))
+        .collect::<Result<Vec<_>, _>>()?;
     let next_cursor = rows
         .next
         .map(|next| encode_keyset(&binding, next.sort_key, next.id));
@@ -160,8 +155,7 @@ pub(super) async fn checkpoint_preview(
         let Some(last) = rows.last() else { break };
         before = Some((last.created_at, last.id));
         for row in rows {
-            let name = agent_name(&names, row.agent_id)?;
-            let checkpoint = Checkpoint::try_from((row, name))?;
+            let checkpoint = named_checkpoint(&names, row)?;
             let comma = usize::from(!preview.items.is_empty());
             let omitted = preview.omitted - 1;
             used += comma + size(&checkpoint)?;

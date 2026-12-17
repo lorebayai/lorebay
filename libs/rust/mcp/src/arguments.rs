@@ -634,7 +634,6 @@ fn skips_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> 
     }
 }
 
-/// Whether the read answers an agent's checkpoint preview, which takes no paging.
 fn previews(caller: &Caller, values: &JsonObject) -> bool {
     let enabled = |name| values.get(name) == Some(&Value::Bool(true));
     caller.is_agent() && enabled("include_outline") && !enabled("include_results")

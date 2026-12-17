@@ -43,7 +43,7 @@ use crate::extract::{
 };
 use crate::files::LinkRecordResponse;
 use crate::idempotency::{keyed_write, resolve_write_space};
-use crate::pagination::{api_page, page_options};
+use crate::pagination::{api_items, api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
 use crate::times::{api_time, optional_time};
@@ -1274,13 +1274,7 @@ impl TryFrom<AgentCheckpointPreview> for AgentCheckpointPreviewResponse {
 
     fn try_from(preview: AgentCheckpointPreview) -> Result<Self, Self::Error> {
         Ok(Self::builder()
-            .items(
-                preview
-                    .items
-                    .into_iter()
-                    .map(CheckpointResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
+            .items(api_items(preview.items)?)
             .omitted(preview.omitted)
             .build())
     }
@@ -1291,13 +1285,7 @@ impl TryFrom<TaskHistory> for TaskHistoryResponse {
 
     fn try_from(history: TaskHistory) -> Result<Self, Self::Error> {
         Ok(Self::builder()
-            .items(
-                history
-                    .items
-                    .into_iter()
-                    .map(CheckpointResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
+            .items(api_items(history.items)?)
             .count(history.count)
             .next_cursor(history.next_cursor)
             .build())
