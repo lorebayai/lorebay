@@ -154,7 +154,7 @@ that depends on a crate under `libs/rust/` can observe.
   `{"count":n}` line after the items on every page.
 - **Breaking (Library):** `lorebay-core` adds `TaskInclude::Preview` (exhaustive
   matches on `TaskInclude` must add it), `TaskInclude::previews`,
-  `TaskRead.preview`, `AgentCheckpointPreview`, `CheckpointSize` and
+  `TaskIncludeRequest`, `TaskRead.preview`, `AgentCheckpointPreview`, `CheckpointSize` and
   `CHECKPOINT_PREVIEW_MAX_CHARACTERS`. It also adds `read_task_history`,
   `HistoryPageInput`, `PageArgument` and `TaskHistory`. A Host's `CallerPolicy`
   also receives `CallOperation::Read("get_task_history")`, with

@@ -274,10 +274,18 @@ pub enum TaskInclude {
     Results(PageOptions),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskIncludeRequest {
+    Both,
+    None,
+    Outline,
+    Results,
+}
+
 impl TaskInclude {
     /// Whether the read is an agent's checkpoint preview, which ignores paging.
-    pub fn previews(caller: &Caller, (outline, results): (bool, bool)) -> bool {
-        caller.is_agent() && outline && !results
+    pub fn previews(caller: &Caller, requested: TaskIncludeRequest) -> bool {
+        caller.is_agent() && requested == TaskIncludeRequest::Outline
     }
 }
 

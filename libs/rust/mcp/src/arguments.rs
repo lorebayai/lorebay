@@ -12,9 +12,9 @@ use lorebay_core::{
     CheckpointSteps, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageArgument,
     PageOptions, PeopleListOptions, PeopleSort, SpaceMemberFilters, SpaceMemberKind, SpaceRole,
     TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFilters,
-    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote,
-    TaskReason, TaskResult, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifyTaskInput, WriteOperation,
+    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest,
+    TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState, TaskStateError, TaskTitle,
+    VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -147,35 +147,34 @@ impl Arguments {
     }
 
     pub fn include(&self, caller: &Caller) -> Result<Option<TaskInclude>, ToolError> {
-        if previews(caller, &self.values) {
+        let requested = requested_include(&self.values);
+        if TaskInclude::previews(caller, requested) {
             return Ok(Some(TaskInclude::Preview(checkpoint_size)));
         }
-        if self.enabled("include_results") {
-            if self.enabled("include_outline") {
-                return Err(ToolError::validation_field(
-                    "include_outline",
+        match requested {
+            TaskIncludeRequest::Both => Err(ToolError::validation_field(
+                "include_outline",
+                "invalid",
+                "Choose only one of `include_outline` and `include_results`.",
+            )),
+            TaskIncludeRequest::Results => self.page().map(TaskInclude::Results).map(Some),
+            TaskIncludeRequest::Outline => self.page().map(TaskInclude::Outline).map(Some),
+            TaskIncludeRequest::None => {
+                let Some(name) = PAGING_FIELDS.iter().find(|name| self.contains(name)) else {
+                    return Ok(None);
+                };
+                let includes = if caller.is_agent() {
+                    "`include_results`"
+                } else {
+                    "`include_outline` or `include_results`"
+                };
+                Err(ToolError::validation_field(
+                    name,
                     "invalid",
-                    "Choose only one of `include_outline` and `include_results`.",
-                ));
+                    &format!("`{name}` requires {includes}."),
+                ))
             }
-            return self.page().map(TaskInclude::Results).map(Some);
         }
-        if self.enabled("include_outline") {
-            return self.page().map(TaskInclude::Outline).map(Some);
-        }
-        let Some(name) = PAGING_FIELDS.iter().find(|name| self.contains(name)) else {
-            return Ok(None);
-        };
-        let includes = if caller.is_agent() {
-            "`include_results`"
-        } else {
-            "`include_outline` or `include_results`"
-        };
-        Err(ToolError::validation_field(
-            name,
-            "invalid",
-            &format!("`{name}` requires {includes}."),
-        ))
     }
 
     pub fn checkpoint(&self) -> Result<NewCheckpoint, ToolError> {
@@ -635,9 +634,19 @@ fn skips_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> 
 }
 
 fn previews(caller: &Caller, values: &JsonObject) -> bool {
-    let enabled = |name| values.get(name) == Some(&Value::Bool(true));
-    let asked = (enabled("include_outline"), enabled("include_results"));
-    TaskInclude::previews(caller, asked)
+    TaskInclude::previews(caller, requested_include(values))
+}
+
+fn requested_include(values: &JsonObject) -> TaskIncludeRequest {
+    match (
+        values.get("include_outline") == Some(&Value::Bool(true)),
+        values.get("include_results") == Some(&Value::Bool(true)),
+    ) {
+        (true, true) => TaskIncludeRequest::Both,
+        (false, false) => TaskIncludeRequest::None,
+        (true, false) => TaskIncludeRequest::Outline,
+        (false, true) => TaskIncludeRequest::Results,
+    }
 }
 
 fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {

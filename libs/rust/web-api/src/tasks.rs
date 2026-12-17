@@ -12,8 +12,8 @@ use lorebay_core::{
     TargetKind, TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim,
     TaskEnding, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
     TaskFlag, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
-    TaskKeyword, TaskNote, TaskRead, TaskReason, TaskResult, TaskResultVersion, TaskState,
-    TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskWrite, VerifiedActorKind,
+    TaskIncludeRequest, TaskKeyword, TaskNote, TaskRead, TaskReason, TaskResult, TaskResultVersion,
+    TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskWrite, VerifiedActorKind,
     VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
     VerifyTaskInput, VerifyTaskResult, add_checkpoint, cancel_task, change_task, claim_task,
     create_task, decode_task_id, encode_task_id, finish_task, list_namespace_tasks,
@@ -1052,8 +1052,13 @@ impl TryFrom<ListTasksQuery> for TaskGroupQuery {
 }
 
 impl ReadTaskQuery {
-    fn included(&self) -> (bool, bool) {
-        (self.include_outline, self.include_results)
+    fn included(&self) -> TaskIncludeRequest {
+        match (self.include_outline, self.include_results) {
+            (true, true) => TaskIncludeRequest::Both,
+            (false, false) => TaskIncludeRequest::None,
+            (true, false) => TaskIncludeRequest::Outline,
+            (false, true) => TaskIncludeRequest::Results,
+        }
     }
 
     fn include(
@@ -1062,14 +1067,14 @@ impl ReadTaskQuery {
         page: &PageQuery,
     ) -> Result<Option<TaskInclude>, ApiProblem> {
         match self.included() {
-            (true, true) => Err(ApiProblem::invalid(
+            TaskIncludeRequest::Both => Err(ApiProblem::invalid(
                 "include_results",
                 "invalid",
                 "Send `include_outline` or `include_results`, not both.",
             )),
-            (true, false) => Ok(Some(TaskInclude::Outline(page_options(page)))),
-            (false, true) => Ok(Some(TaskInclude::Results(page_options(page)))),
-            (false, false) if page.cursor().is_some() => Err(ApiProblem::invalid(
+            TaskIncludeRequest::Outline => Ok(Some(TaskInclude::Outline(page_options(page)))),
+            TaskIncludeRequest::Results => Ok(Some(TaskInclude::Results(page_options(page)))),
+            TaskIncludeRequest::None if page.cursor().is_some() => Err(ApiProblem::invalid(
                 "cursor",
                 "invalid",
                 if caller.is_agent() {
@@ -1078,7 +1083,7 @@ impl ReadTaskQuery {
                     "Send a cursor with `include_outline` or `include_results`."
                 },
             )),
-            (false, false) => Ok(None),
+            TaskIncludeRequest::None => Ok(None),
         }
     }
 }
