@@ -46,6 +46,13 @@ function ResultComments({ view }: { view: TaskView }) {
 
 function ResultTabs({ view, compact }: { view: TaskView; compact?: boolean }) {
   const shown = view.tabs;
+  const sideHasReview =
+    !compact &&
+    !view.phone &&
+    !view.embedded &&
+    view.decisionAsk?.kind === "verdict" &&
+    view.mode !== "changes" &&
+    view.mode !== "decline";
   return (
     <Tabs
       className={css.tabsRoot}
@@ -87,7 +94,7 @@ function ResultTabs({ view, compact }: { view: TaskView; compact?: boolean }) {
                 }
               />
             ))}
-          {!view.historyRequest && view.result && (
+          {!view.historyRequest && view.result && !sideHasReview && (
             <ResultReview
               review={view.result}
               phone={view.phone}

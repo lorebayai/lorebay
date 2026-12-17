@@ -146,6 +146,12 @@
   padding-block-start: var(--space-sm);
 }
 
+.panel[data-result]:not([hidden]) {
+  display: grid;
+  gap: var(--space-lg);
+  align-content: start;
+}
+
 .page[data-delivered] .panel {
   --task-row-bleed: 0px;
   --task-row-padding-inline: var(--space-sm);
