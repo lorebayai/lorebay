@@ -153,16 +153,12 @@ fn prepare_projection<'a>(
     {
         return None;
     }
-    let delivery = DeliveryEffects::new(notice, &settings.notifier);
-    if notice.update_kind.is_none() && delivery.pace.is_none() && !delivery.relay.enabled() {
+    let (projection, policy) = Projection::for_event(notice, event)?;
+    let delivery = DeliveryEffects::new(notice, &policy, &settings.notifier);
+    if policy.update_kind.is_none() && delivery.pace.is_none() && !delivery.relay.enabled() {
         return None;
     }
-    Some((
-        event,
-        notice,
-        Projection::for_event(notice, event)?,
-        delivery,
-    ))
+    Some((event, notice, projection, delivery))
 }
 
 async fn tenant_accounts(

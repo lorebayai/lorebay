@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::iter;
 
 use chrono::{DateTime, Utc};
 use lorebay_database::{Database, WriteError};
@@ -54,13 +55,13 @@ pub fn always_sent(
             .chain(&host)
             .any(|notice| notice.relay_copy.enabled() && notice.address.is_none());
 
-    let phrase = |notice| always_sent_phrase(notice, &capabilities.classes);
+    let phrases_for = |notice| always_sent_phrases(notice, &capabilities.classes);
     let mut seen = BTreeSet::new();
     let phrases: Vec<_> = core
         .into_iter()
-        .filter_map(phrase)
+        .flat_map(phrases_for)
         .chain(relay.then_some(RELAY_COPY_PHRASE))
-        .chain(host.into_iter().filter_map(phrase))
+        .chain(host.into_iter().flat_map(phrases_for))
         .filter(|phrase| {
             let key = match *phrase {
                 "Security" => SECURITY_PHRASE,
@@ -174,8 +175,26 @@ impl Choice {
     }
 }
 
-fn always_sent_phrase<'a>(notice: &'a NotificationType, classes: &[EmailClass]) -> Option<&'a str> {
-    match (notice.class, &notice.email) {
+fn always_sent_phrases<'a>(
+    notice: &'a NotificationType,
+    classes: &'a [EmailClass],
+) -> impl Iterator<Item = &'a str> + 'a {
+    iter::once((notice.class, &notice.email))
+        .chain(
+            notice
+                .extra_policies
+                .iter()
+                .map(|policy| (policy.class, &policy.email)),
+        )
+        .filter_map(move |(class, email)| always_sent_phrase(class, email, classes))
+}
+
+fn always_sent_phrase<'a>(
+    class: NotificationClass,
+    email: &'a EmailRule,
+    classes: &[EmailClass],
+) -> Option<&'a str> {
+    match (class, email) {
         (NotificationClass::Security, EmailRule::Always { .. })
             if classes.contains(&EmailClass::Security) =>
         {

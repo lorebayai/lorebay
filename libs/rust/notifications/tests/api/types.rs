@@ -4,7 +4,11 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, HandlerFailure, LogHandler, RecordRef, Refs, States,
+    Actor, ActorChannel, ActorKind, AgentAdmissionInput, AgentIdentity, Caller, CreatedTask, Event,
+    HandlerFailure, LogHandler, OrgRole, Position, RecordRef, Refs, States, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskReason, TaskResult, TaskState, TaskTarget, TenantKind,
+    admit_named_agent, agent_join_code, claim_task, create_task, finish_task, plan_task,
+    read_events, read_task, resolve_space,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -20,7 +24,7 @@ use uuid::Uuid;
 use crate::delivery::{delivery_when, email_consumer, queue_mail};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
-    request_facts, run_worker, with_database, worker_settings,
+    request_facts, run_worker, until, with_database, worker_settings,
 };
 use crate::inbox::{inbox_query, only_update, project};
 use crate::pipeline::{Directory, account_event, commit_part};
@@ -159,7 +163,7 @@ fn spaces_removed_joins_canceled_task_keys() -> Result<()> {
 }
 
 #[tokio::test]
-async fn tasks_failed_writes_update_filed_under_agent() -> Result<()> {
+async fn tasks_finished_failed_writes_update_filed_under_agent() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
         raise(
@@ -172,7 +176,7 @@ async fn tasks_failed_writes_update_filed_under_agent() -> Result<()> {
         let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
         assert_eq!(
             (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
-            ("tasks.failed", Some("task"), Some(HARBOR))
+            ("tasks.finished", Some("task"), Some(HARBOR))
         );
         let text = render(&directory, &row, None).await?;
         assert_eq!(text.lines, ["Harbor's T-38 failed · Annual plans"]);
@@ -201,13 +205,13 @@ async fn tasks_failed_writes_update_filed_under_agent() -> Result<()> {
                 .is_empty(),
             "the sponsor's own ID is not the task's agent"
         );
-        Ok(())
+        assert_no_email(db, "a failed finish sends no email").await
     })
     .await
 }
 
 #[tokio::test]
-async fn tasks_failed_writes_nothing_when_task_finished_done() -> Result<()> {
+async fn tasks_finished_done_writes_result_update_without_email() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
         raise(
@@ -216,16 +220,65 @@ async fn tasks_failed_writes_nothing_when_task_finished_done() -> Result<()> {
             &task_event("task.finished", "FinishTask", Some("done"))?,
         )
         .await?;
-        assert!(
-            list_inbox(
-                db.database.connection(),
-                &inbox_query(LARK_ACCOUNT, TENANT, 10)
-            )
-            .await?
-            .is_empty(),
-            "a successful finish raises no update for the sponsor"
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
+            ("tasks.finished", Some("result"), Some(HARBOR))
         );
-        Ok(())
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(
+            text.lines,
+            ["Harbor delivered a result on T-38 · Annual plans"]
+        );
+        assert_eq!(
+            text.action,
+            Some(Action {
+                sentence: "Open T-38 in Lorebay.".into(),
+                link: None,
+            })
+        );
+        assert_no_email(db, "a delivery update sends no email").await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn finish_task_delivers_result_update_and_silences_unreviewed_planned_done() -> Result<()> {
+    with_database(async |db| {
+        let harness = super::helpers::InboxHarness::new(db).await?;
+        let space_id = harness.space("alice").await?;
+        let owner = owner_caller(&harness);
+        let agent = admit_task_agent(&harness, &owner, &space_id.to_string()).await?;
+        let (direct, planned, failed) =
+            finish_task_scenarios(&harness, &agent, &space_id.to_string()).await?;
+
+        let finished = until(async || {
+            let events = read_events(db.database.connection(), Position::START, 1_000)
+                .await?
+                .into_iter()
+                .filter(|event| {
+                    event.tenant_id == Some(harness.tenant) && event.kind == "task.finished"
+                })
+                .collect::<Vec<_>>();
+            let ready = events.iter().any(|event| {
+                event
+                    .refs
+                    .record
+                    .as_ref()
+                    .and_then(|record| record.key.as_deref())
+                    == Some(failed.key.as_str())
+            });
+            Ok(ready.then_some(events))
+        })
+        .await?;
+        assert_eq!(
+            finished.len(),
+            3,
+            "repeating bare Done emits no second task.finished event"
+        );
+        assert_finished_events(&finished, &harness, &agent, (&direct, &planned, &failed))?;
+        consume_and_verify_task_updates(db, &harness, &owner, &finished, (&direct, &failed)).await
     })
     .await
 }
@@ -233,14 +286,30 @@ async fn tasks_failed_writes_nothing_when_task_finished_done() -> Result<()> {
 #[tokio::test]
 async fn tasks_canceled_writes_update_naming_canceler() -> Result<()> {
     with_database(async |db| {
+        let directory = directory();
         let event = task_event("task.canceled", "CancelTask", None)?;
         let (row, text) = raise_and_render(db, &event).await?;
         assert_eq!(
-            (row.type_key.as_str(), row.agent_id),
-            ("tasks.canceled", Some(HARBOR))
+            (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
+            ("tasks.canceled", Some("task"), Some(HARBOR))
         );
         assert_eq!(text.lines, ["Sam canceled Harbor's T-38 · Annual plans"]);
-        Ok(())
+        assert_no_email(db, "a canceled task sends no email").await?;
+
+        let mut silent_cancel = task_event("task.canceled", "CancelTask", None)?;
+        silent_cancel.recipients.clear();
+        raise(db, &directory, &silent_cancel).await?;
+        assert_eq!(
+            list_inbox(
+                db.database.connection(),
+                &inbox_query(LARK_ACCOUNT, TENANT, 10)
+            )
+            .await?
+            .len(),
+            1,
+            "an agent or sponsor cancel with no recipients adds no update"
+        );
+        assert_no_email(db, "a silent cancel sends no email").await
     })
     .await
 }
@@ -611,7 +680,11 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     for (key, ids, texts) in [
         ("spaces.added", &["space_id"][..], &[][..]),
         ("spaces.removed", &["space_id"], &[]),
-        ("tasks.failed", &["space_id", "agent_id"], &["task_key"]),
+        (
+            "tasks.finished",
+            &["space_id", "agent_id"],
+            &["task_key", "state"],
+        ),
         ("tasks.canceled", &["space_id", "agent_id"], &["task_key"]),
         ("knowledge.out_of_date", &["space_id"], &["entry_key"]),
         (
@@ -684,6 +757,14 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
             "a malformed {field} in {key} is not mistaken for an absent one"
         );
     }
+    let mut unknown_state = valid_fields("tasks.finished");
+    unknown_state.insert("state".into(), json!("canceled"));
+    assert!(
+        registry
+            .render("tasks.finished", &Fields(unknown_state), context)
+            .is_none(),
+        "tasks.finished renders nothing for an unexpected state"
+    );
     context.request = None;
     for key in ["requests.waiting", "requests.reminder"] {
         assert!(
@@ -715,7 +796,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     };
     let mut fields = match key {
         "spaces.added" | "spaces.removed" => ids(&["space_id"]),
-        "tasks.failed" | "tasks.canceled" => ids(&["space_id", "agent_id"]),
+        "tasks.finished" | "tasks.canceled" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
         "agents.disconnected" => ids(&["agent_id"]),
@@ -724,6 +805,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     };
     for (name, value) in [
         ("task_key", json!("T-38")),
+        ("state", json!("failed")),
         ("entry_key", json!("launch-notes")),
         ("at", json!(AT)),
         ("verified", json!(true)),
@@ -732,7 +814,8 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     ] {
         if matches!(
             (key, name),
-            ("tasks.failed" | "tasks.canceled", "task_key")
+            ("tasks.finished" | "tasks.canceled", "task_key")
+                | ("tasks.finished", "state")
                 | ("knowledge.out_of_date", "entry_key")
                 | ("agents.new_sign_in", "at" | "verified")
                 | ("requests.waiting", "kind" | "trigger")
@@ -817,7 +900,7 @@ fn activity_catalog() -> [CatalogRow; 6] {
     [
         ("member.added", "spaces.added", UpdateKind::Space),
         ("member.removed", "spaces.removed", UpdateKind::Space),
-        ("task.finished", "tasks.failed", UpdateKind::Task),
+        ("task.finished", "tasks.finished", UpdateKind::Task),
         ("task.canceled", "tasks.canceled", UpdateKind::Task),
         (
             "knowledge.out_of_date",
@@ -1136,4 +1219,303 @@ fn mailed_sign_in() -> Result<(Arc<TestClock>, Directory, Event)> {
         directory,
         event,
     ))
+}
+
+fn owner_caller(harness: &super::helpers::InboxHarness) -> Caller {
+    Caller::builder()
+        .tenant_id(harness.tenant.to_string())
+        .person_id(harness.person.to_string())
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Member))
+        .build()
+}
+
+async fn admit_task_agent(
+    harness: &super::helpers::InboxHarness,
+    owner: &Caller,
+    space: &str,
+) -> Result<Caller> {
+    let agent = Caller {
+        account_id: None,
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Harbor".into(),
+        }),
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..owner.clone()
+    };
+    harness
+        .auth
+        .library
+        .run_write(async |write| {
+            let resolved = resolve_space(write.transaction(), &agent, space).await?;
+            let code = agent_join_code(write.transaction(), &agent.tenant_id, &resolved.id).await?;
+            write
+                .begin_agent_join(&agent, &resolved.id, "Harbor", true)
+                .await?;
+            admit_named_agent(
+                write,
+                &agent,
+                AgentAdmissionInput {
+                    graph_changed: false,
+                    agent: agent.agent.clone().context("agent identity")?,
+                    code,
+                    held: None,
+                    now: lorebay_types::now_millis()?,
+                },
+            )
+            .await?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await?;
+    Ok(agent)
+}
+
+fn task_target(task: &CreatedTask) -> TaskTarget<'_> {
+    TaskTarget {
+        path_space: None,
+        task_id: task.task_id.expose(),
+    }
+}
+
+async fn finish_task_scenarios(
+    harness: &super::helpers::InboxHarness,
+    agent: &Caller,
+    space: &str,
+) -> Result<(CreatedTask, CreatedTask, CreatedTask)> {
+    let library = &harness.auth.library;
+    let direct_title = "Direct delivery".to_owned().try_into()?;
+    let direct = library
+        .run_write(async |write| create_task(write, agent, space, direct_title).await)
+        .await?;
+    let planned_title = "Planned work".to_owned().try_into()?;
+    let planned = library
+        .run_write(async |write| {
+            plan_task(write, agent, space, direct.task_id.expose(), planned_title).await
+        })
+        .await?;
+    library
+        .run_write(async |write| claim_task(write, agent, task_target(&planned)).await)
+        .await?;
+    let failed_title = "Failed delivery".to_owned().try_into()?;
+    let failed = library
+        .run_write(async |write| create_task(write, agent, space, failed_title).await)
+        .await?;
+
+    let direct_done = done_finish_input("Delivered summary")?;
+    let bare_done = TaskFinishInput::builder().ending(TaskEnding::Done).build();
+    let planned_done = done_finish_input("Planned summary")?;
+    let failed_input = TaskFinishInput::builder()
+        .ending(TaskEnding::Failed(
+            TaskFailureInput::builder()
+                .reason(TaskReason::try_from("Blocked".to_owned())?)
+                .build(),
+        ))
+        .build();
+    for (task, input) in [
+        (&direct, direct_done),
+        (&direct, bare_done),
+        (&planned, planned_done),
+        (&failed, failed_input),
+    ] {
+        library
+            .run_write(async |write| finish_task(write, agent, task_target(task), input).await)
+            .await?;
+    }
+    Ok((direct, planned, failed))
+}
+
+fn done_finish_input(headline: &str) -> Result<TaskFinishInput> {
+    Ok(TaskFinishInput::builder()
+        .ending(TaskEnding::Done)
+        .result(Some(TaskResult::try_new(
+            Some(headline.to_owned()),
+            Some("Complete output".to_owned()),
+        )?))
+        .build())
+}
+
+fn assert_finished_events(
+    finished: &[Event],
+    harness: &super::helpers::InboxHarness,
+    agent: &Caller,
+    (direct, planned, failed): (&CreatedTask, &CreatedTask, &CreatedTask),
+) -> Result<()> {
+    let agent_id = agent.agent.as_ref().map(|identity| identity.id.as_str());
+    let direct_event = event_by_task_key(finished, &direct.key)?;
+    assert_eq!(direct_event.operation, "FinishTask");
+    assert_eq!(
+        (
+            event_state(direct_event, true),
+            event_state(direct_event, false),
+            direct_event.refs.version,
+            direct_event.metadata.get("agent").and_then(Value::as_str),
+        ),
+        (Some("working"), Some("done"), Some(1), agent_id)
+    );
+    assert_eq!(direct_event.recipients, [harness.person]);
+
+    let planned_event = event_by_task_key(finished, &planned.key)?;
+    assert_eq!(event_state(planned_event, false), Some("done"));
+    assert!(planned_event.recipients.is_empty());
+
+    let failed_event = event_by_task_key(finished, &failed.key)?;
+    assert_eq!(event_state(failed_event, false), Some("failed"));
+    assert_eq!(failed_event.recipients, [harness.person]);
+    Ok(())
+}
+
+fn event_by_task_key<'a>(events: &'a [Event], key: &str) -> Result<&'a Event> {
+    events
+        .iter()
+        .find(|event| {
+            event
+                .refs
+                .record
+                .as_ref()
+                .and_then(|record| record.key.as_deref())
+                == Some(key)
+        })
+        .context("missing task.finished event")
+}
+
+fn event_state(event: &Event, before: bool) -> Option<&str> {
+    let states = event.states.as_ref()?;
+    if before {
+        states.before.as_deref()
+    } else {
+        states.after.as_deref()
+    }
+}
+
+async fn consume_and_verify_task_updates(
+    db: &TestDatabase,
+    harness: &super::helpers::InboxHarness,
+    owner: &Caller,
+    finished: &[Event],
+    (direct, failed): (&CreatedTask, &CreatedTask),
+) -> Result<()> {
+    let directory = Directory {
+        accounts: HashMap::from([(harness.person, harness.account)]),
+        slugs: HashMap::from([(harness.tenant, "team".into())]),
+        database: Some(db.database.clone()),
+        ..Directory::default()
+    };
+    let rows = project_twice(db, harness, &directory, finished).await?;
+    assert_eq!(rows.len(), 2);
+
+    let direct_row = rows
+        .iter()
+        .find(|row| row.kind.as_deref() == Some("result"))
+        .context("missing Result update for direct Done task")?;
+    assert_direct_delivery_update(&directory, harness, owner, direct_row, direct).await?;
+
+    let failed_row = rows
+        .iter()
+        .find(|row| row.kind.as_deref() == Some("task"))
+        .context("missing Task update for Failed task")?;
+    assert_eq!(failed_row.type_key, "tasks.finished");
+    let failed_text = render(
+        &directory,
+        failed_row,
+        Some((harness.account, harness.person)),
+    )
+    .await?;
+    assert_eq!(
+        failed_text.lines,
+        [format!("Harbor's {} failed · alice", failed.key)]
+    );
+    assert!(
+        list_deliveries(db.database.connection(), harness.account)
+            .await?
+            .is_empty(),
+        "task finishes send no delivery email"
+    );
+    Ok(())
+}
+
+async fn project_twice(
+    db: &TestDatabase,
+    harness: &super::helpers::InboxHarness,
+    directory: &Directory,
+    events: &[Event],
+) -> Result<Vec<InboxUpdate>> {
+    let consumer = Arc::new(consumer_for(directory)?);
+    db.register(consumer.clone()).await?;
+    let read = consumer.read(&db.database, events).await?;
+    for event in events {
+        commit_part(&db.database, &consumer, event, &read, None).await?;
+    }
+    let first_rows = list_inbox(
+        db.database.connection(),
+        &inbox_query(harness.account, harness.tenant, 50),
+    )
+    .await?;
+    for event in events {
+        commit_part(&db.database, &consumer, event, &read, None).await?;
+    }
+    let rows = list_inbox(
+        db.database.connection(),
+        &inbox_query(harness.account, harness.tenant, 50),
+    )
+    .await?;
+    fn keys(list: &[InboxUpdate]) -> Vec<(Uuid, &str)> {
+        list.iter().map(|row| (row.id, row.code.as_str())).collect()
+    }
+    assert_eq!(
+        keys(&rows),
+        keys(&first_rows),
+        "replaying committed task.finished events makes no duplicate Inbox update"
+    );
+    Ok(rows)
+}
+
+async fn assert_direct_delivery_update(
+    directory: &Directory,
+    harness: &super::helpers::InboxHarness,
+    owner: &Caller,
+    direct_row: &InboxUpdate,
+    direct: &CreatedTask,
+) -> Result<()> {
+    assert_eq!(direct_row.type_key, "tasks.finished");
+    let direct_text = render(
+        directory,
+        direct_row,
+        Some((harness.account, harness.person)),
+    )
+    .await?;
+    assert_eq!(
+        direct_text.lines,
+        [format!(
+            "Harbor delivered a result on {} · alice",
+            direct.key
+        )]
+    );
+    assert_eq!(
+        direct_text.action,
+        Some(Action {
+            sentence: format!("Open {} in Lorebay.", direct.key),
+            link: None,
+        })
+    );
+    let stored_space = direct_row.space_id.context("missing space_id")?.to_string();
+    let stored_key = direct_row
+        .fields
+        .0
+        .get("task_key")
+        .and_then(Value::as_str)
+        .context("missing stored task_key")?;
+    let task_read = read_task(
+        &harness.auth.library,
+        owner,
+        &stored_space,
+        stored_key,
+        None,
+    )
+    .await?;
+    assert_eq!(task_read.task.key, direct.key);
+    assert_eq!(task_read.task.state, TaskState::Done);
+    Ok(())
 }

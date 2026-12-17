@@ -461,7 +461,9 @@ pub(super) fn task_event(
     if let Some(record) = reference.record.as_mut() {
         record.key = Some(format!("T-{}", row.number));
     }
-    let recipients = if kind == TASK_FINISHED
+    let recipients = if (kind == TASK_FINISHED
+        && (row.state != "done"
+            || (row.planner_person_id.is_none() && row.planner_agent_id.is_none())))
         || (kind == TASK_CANCELED
             && write
                 .task_fact_caller(at)

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
+use std::iter;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -46,6 +47,22 @@ pub trait TypeHandler: Send + Sync {
     fn agent(&self, event: &Event) -> Option<Uuid> {
         event.actor.as_ref().and_then(|actor| actor.agent_id)
     }
+
+    /// The policy this type applies to an event's stored fields, when it overrides the default.
+    fn policy(&self, _fields: &Fields) -> Option<EventPolicy> {
+        None
+    }
+}
+
+/// A notification type's class, Inbox update kind and email rule for one event variant.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct EventPolicy {
+    pub class: NotificationClass,
+    /// How the Inbox files its update. Email-only policies omit a kind.
+    #[builder(default = None)]
+    pub update_kind: Option<UpdateKind>,
+    pub email: EmailRule,
 }
 
 /// Looks up the recipient and send state for an addressed email.
@@ -82,6 +99,9 @@ pub struct NotificationType {
     #[builder(default = None)]
     pub update_kind: Option<UpdateKind>,
     pub email: EmailRule,
+    /// Additional policies the handler may select per event through `TypeHandler::policy`.
+    #[builder(default = Vec::new())]
+    pub extra_policies: Vec<EventPolicy>,
     /// The event kinds it takes, each with the schema versions its handler reads.
     pub moments: BTreeMap<String, Vec<i16>>,
     /// The surface that gates its rows. With no surface, every server shows the type.
@@ -297,6 +317,33 @@ impl RelayCopy {
     }
 }
 
+impl NotificationType {
+    /// The type's baseline policy when no per-event override is selected.
+    pub fn default_policy(&self) -> EventPolicy {
+        EventPolicy {
+            class: self.class,
+            update_kind: self.update_kind.clone(),
+            email: self.email.clone(),
+        }
+    }
+
+    /// The baseline policy followed by every declared extra policy.
+    pub fn all_policies(&self) -> impl Iterator<Item = EventPolicy> + '_ {
+        iter::once(self.default_policy()).chain(self.extra_policies.iter().cloned())
+    }
+
+    /// Resolves the declared policy for these fields, rejecting undeclared overrides.
+    pub fn policy_for(&self, fields: &Fields) -> Option<EventPolicy> {
+        match self.handler.policy(fields) {
+            None => Some(self.default_policy()),
+            Some(policy) => self
+                .all_policies()
+                .any(|declared| declared == policy)
+                .then_some(policy),
+        }
+    }
+}
+
 impl Debug for NotificationType {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter
@@ -305,6 +352,7 @@ impl Debug for NotificationType {
             .field("class", &self.class)
             .field("update_kind", &self.update_kind)
             .field("email", &self.email)
+            .field("extra_policies", &self.extra_policies)
             .field("moments", &self.moments)
             .field("surface", &self.surface)
             .field("relay_copy", &self.relay_copy)
@@ -318,6 +366,15 @@ impl Category {
         match self {
             Self::Digest => "digest",
             Self::WaitingOnYou => "waiting_on_you",
+        }
+    }
+}
+
+impl EmailRule {
+    pub(crate) const fn pace(&self) -> Option<EmailPace> {
+        match self {
+            Self::Always { pace, .. } | Self::ByCategory { pace } => Some(*pace),
+            Self::Never => None,
         }
     }
 }

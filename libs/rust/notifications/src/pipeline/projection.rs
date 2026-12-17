@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::entity::notification::ActiveModel;
-use crate::{NotificationObject, NotificationRefs, NotificationType};
+use crate::{EventPolicy, NotificationObject, NotificationRefs, NotificationType};
 
 use super::Recipient;
 
@@ -25,13 +25,18 @@ pub(super) struct Projection {
 }
 
 impl Projection {
-    pub(super) fn for_event(notice: &NotificationType, event: &Event) -> Option<Self> {
-        let kind = notice
+    pub(super) fn for_event(
+        notice: &NotificationType,
+        event: &Event,
+    ) -> Option<(Self, EventPolicy)> {
+        let fields = notice.handler.fields(event)?;
+        let policy = notice.policy_for(&fields)?;
+        let kind = policy
             .update_kind
             .as_ref()
             .map(|kind| kind.key().to_owned());
-        let fields = (notice.handler.fields(event)?).0.into_iter().collect();
-        Some(Self {
+        let fields = fields.0.into_iter().collect();
+        let projection = Self {
             type_key: notice.key.clone(),
             agent_id: notice.handler.agent(event),
             event_id: event.id,
@@ -48,7 +53,8 @@ impl Projection {
             record_id: event.refs.record.as_ref().map(|record| record.id),
             outermost_id: event.refs.outermost.as_ref().map(|record| record.id),
             space_id: event.refs.space_id,
-        })
+        };
+        Some((projection, policy))
     }
 
     pub(super) fn row(

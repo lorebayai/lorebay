@@ -8,6 +8,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Finishing a direct task `Done` delivers one `Result`-kind Activity Inbox
+  update (with no email) naming the agent, task and space; finishing a planned
+  task `Done` without review notifies no one; `Failed` continues to deliver a
+  `Task`-kind Activity update to the sponsor.
+- **Breaking (Library):** `lorebay-notifications` adds `EventPolicy`,
+  `NotificationType::extra_policies`, `NotificationType::default_policy`,
+  `NotificationType::all_policies`, `NotificationType::policy_for` and
+  `TypeHandler::policy`; renames the `task.finished` v1 type key from
+  `"tasks.failed"` to `"tasks.finished"`; and raises
+  `NOTIFICATIONS_HANDLER_VERSION` from `9` to `10`.
 - Agents list and agent detail (`GET /v1/namespaces/{namespace}/agents` and
   `GET /v1/namespaces/{namespace}/agents/{agent}`) derive `quiet` from
   Working tasks (with `last_write_at` when visible), include open in-space

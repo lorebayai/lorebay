@@ -17,8 +17,8 @@ use crate::entity::{notification_delivery, notification_relay_item};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::RelayItemRows;
 use crate::{
-    Category, Choice, EmailClass, EmailPace, EmailRule, NotificationClass, NotificationPreferences,
-    NotificationType, NotifierCapabilities, RelayCopy,
+    Category, Choice, EmailClass, EmailPace, EmailRule, EventPolicy, NotificationClass,
+    NotificationPreferences, NotificationType, NotifierCapabilities, RelayCopy,
 };
 
 use super::{Kept, PreparedUpdate, Recipient};
@@ -44,15 +44,19 @@ pub(super) struct DeliveryEffects {
 }
 
 impl DeliveryEffects {
-    pub(super) fn new(notice: &NotificationType, notifier: &NotifierCapabilities) -> Self {
-        let class = EmailClass::from(notice.class);
+    pub(super) fn new(
+        notice: &NotificationType,
+        policy: &EventPolicy,
+        notifier: &NotifierCapabilities,
+    ) -> Self {
+        let class = EmailClass::from(policy.class);
         let destination = if notice.address.is_some() {
             Destination::Record
         } else {
             Destination::Account
         };
         let (pace, category) = if notifier.offers_email(class) {
-            match (&notice.email, notice.class) {
+            match (&policy.email, policy.class) {
                 (EmailRule::Always { pace, .. }, _) => (Some(*pace), None),
                 (EmailRule::ByCategory { pace }, NotificationClass::Activity { category }) => {
                     (Some(*pace), category)

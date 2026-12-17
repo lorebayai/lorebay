@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use lorebay_core::Event;
 use lorebay_notifications::{
     AddressRead, AddressedSend, Category, Channel, DIGEST_TYPE_KEY, EmailClass, EmailPace,
-    EmailRule, Fields, HostKind, KindGroup, NotificationClass, NotificationType,
+    EmailRule, EventPolicy, Fields, HostKind, KindGroup, NotificationClass, NotificationType,
     NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RenderContext, RenderedText, TypeHandler,
     TypeRegistry, TypeRegistryError, UpdateKind, always_sent, core_types,
 };
@@ -188,6 +188,23 @@ fn registry_rejects_inbox_kind_for_addressed_type() {
         TypeRegistryError::AddressedInbox { key: key.into() },
         "An addressed email has no account whose Inbox could show it"
     );
+
+    let mut extra_inbox = declaration(key, &[]);
+    extra_inbox.class = NotificationClass::Activity { category: None };
+    extra_inbox.email = always();
+    extra_inbox.address = Some(Arc::new(AddressedNotice));
+    extra_inbox.extra_policies = vec![
+        EventPolicy::builder()
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(UpdateKind::Answer))
+            .email(always())
+            .build(),
+    ];
+    assert_eq!(
+        TypeRegistry::new(vec![extra_inbox]).unwrap_err(),
+        TypeRegistryError::AddressedInbox { key: key.into() },
+        "Extra policies on an addressed email cannot claim an Inbox kind"
+    );
 }
 
 #[test]
@@ -228,21 +245,47 @@ fn registry_enforces_class_and_email_matrix() {
     ] {
         for (address, outcomes) in [(None, plain), (Some(address_read.clone()), addressed)] {
             for (email, accepted) in rules.iter().zip(outcomes) {
-                let mut notice = declaration(key, &[]);
-                notice.class = class;
-                notice.email = email.clone();
-                notice.address = address.clone();
-                notice.update_kind = None;
-                let expected_error =
-                    (!accepted).then(|| TypeRegistryError::ClassAndEmail { key: key.into() });
-                assert_eq!(
-                    TypeRegistry::new(vec![notice]).err(),
-                    expected_error,
-                    "A notification declaration must match the email policy for its class and address read"
-                );
+                assert_matrix_case(key, class, email, &address, accepted);
             }
         }
     }
+}
+
+fn assert_matrix_case(
+    key: &str,
+    class: NotificationClass,
+    email: &EmailRule,
+    address: &Option<Arc<dyn AddressRead>>,
+    accepted: bool,
+) {
+    let expected_error = (!accepted).then(|| TypeRegistryError::ClassAndEmail { key: key.into() });
+    let mut notice = declaration(key, &[]);
+    notice.class = class;
+    notice.email = email.clone();
+    notice.address = address.clone();
+    notice.update_kind = None;
+    assert_eq!(
+        TypeRegistry::new(vec![notice]).err(),
+        expected_error,
+        "A notification declaration must match the email policy for its class and address read"
+    );
+    let mut extra = declaration(key, &[]);
+    if address.is_some() {
+        extra.class = NotificationClass::Activity { category: None };
+        extra.email = always();
+    }
+    extra.address = address.clone();
+    extra.extra_policies = vec![
+        EventPolicy::builder()
+            .class(class)
+            .email(email.clone())
+            .build(),
+    ];
+    assert_eq!(
+        TypeRegistry::new(vec![extra]).err(),
+        expected_error,
+        "Every extra policy must obey the same class and email matrix"
+    );
 }
 
 fn matrix_rules() -> [EmailRule; 5] {
@@ -308,6 +351,19 @@ fn registry_rejects_malformed_host_kind() {
             TypeRegistryError::MalformedHostKind { key: key.into() },
             "a Host kind needs a namespaced key and display words"
         );
+        let mut extra = declaration("example.reviewed", &[]);
+        extra.extra_policies = vec![
+            EventPolicy::builder()
+                .class(NotificationClass::Transactional)
+                .update_kind(Some(host_kind(key, label, KindGroup::ResultsAndTasks)))
+                .email(EmailRule::Never)
+                .build(),
+        ];
+        assert_eq!(
+            TypeRegistry::new(vec![extra]).unwrap_err(),
+            TypeRegistryError::MalformedHostKind { key: key.into() },
+            "a Host kind inside an extra policy also needs a valid key and label"
+        );
     }
 }
 
@@ -327,7 +383,96 @@ fn registry_rejects_conflicting_host_kind() {
             TypeRegistryError::ConflictingHostKind { key: key.into() },
             "A saved kind must have one label and group"
         );
+        let mut combined = declaration("example.reviewed", &[]);
+        combined.update_kind = Some(host_kind(key, "Review", KindGroup::ResultsAndTasks));
+        combined.extra_policies = vec![
+            EventPolicy::builder()
+                .class(NotificationClass::Transactional)
+                .update_kind(Some(host_kind(key, label, group)))
+                .email(EmailRule::Never)
+                .build(),
+        ];
+        assert_eq!(
+            TypeRegistry::new(vec![combined]).unwrap_err(),
+            TypeRegistryError::ConflictingHostKind { key: key.into() },
+            "An extra policy cannot redefine a Host kind with another label or group"
+        );
     }
+}
+
+#[test]
+fn registry_rejects_conflicting_batched_categories() -> Result<()> {
+    let key = "example.reviewed";
+    let mut conflicting = batched_declaration(key, Category::Digest);
+    conflicting.extra_policies = vec![batched_policy(Category::WaitingOnYou, None)];
+    assert_eq!(
+        TypeRegistry::new(vec![conflicting]).unwrap_err(),
+        TypeRegistryError::ConflictingBatchedCategory { key: key.into() },
+        "A type cannot declare batched policies with conflicting Activity categories"
+    );
+
+    let mut extra_conflicting = declaration(key, &[]);
+    extra_conflicting.extra_policies = vec![
+        batched_policy(Category::Digest, Some(UpdateKind::Task)),
+        batched_policy(Category::WaitingOnYou, Some(UpdateKind::Result)),
+    ];
+    assert_eq!(
+        TypeRegistry::new(vec![extra_conflicting]).unwrap_err(),
+        TypeRegistryError::ConflictingBatchedCategory { key: key.into() },
+        "Extra policies cannot declare batched policies with conflicting Activity categories"
+    );
+
+    let mut same_category = batched_declaration("example.same_category", Category::WaitingOnYou);
+    same_category.extra_policies = vec![batched_policy(
+        Category::WaitingOnYou,
+        Some(UpdateKind::Result),
+    )];
+
+    let mut mixed_paces = batched_declaration("example.mixed_paces", Category::Digest);
+    mixed_paces.extra_policies = vec![
+        policy(NotificationClass::Transactional, EmailRule::Never),
+        policy(NotificationClass::Transactional, always()),
+        policy(
+            NotificationClass::Activity {
+                category: Some(Category::WaitingOnYou),
+            },
+            EmailRule::ByCategory {
+                pace: EmailPace::Reminder,
+            },
+        ),
+    ];
+
+    let registry = TypeRegistry::new(vec![same_category, mixed_paces])?;
+    assert!(registry.get("example.same_category").is_some());
+    assert!(registry.get("example.mixed_paces").is_some());
+    Ok(())
+}
+
+fn batched_declaration(key: &str, category: Category) -> NotificationType {
+    let mut notice = declaration(key, &[]);
+    notice.class = NotificationClass::Activity {
+        category: Some(category),
+    };
+    notice.email = EmailRule::ByCategory {
+        pace: EmailPace::Batched,
+    };
+    notice
+}
+
+fn batched_policy(category: Category, update_kind: Option<UpdateKind>) -> EventPolicy {
+    EventPolicy::builder()
+        .class(NotificationClass::Activity {
+            category: Some(category),
+        })
+        .update_kind(update_kind)
+        .email(EmailRule::ByCategory {
+            pace: EmailPace::Batched,
+        })
+        .build()
+}
+
+fn policy(class: NotificationClass, email: EmailRule) -> EventPolicy {
+    EventPolicy::builder().class(class).email(email).build()
 }
 
 #[test]
@@ -394,12 +539,12 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     };
     assert_eq!(
         always_sent(&registry, &all, |_| true),
-        "Security, changes to your access, copies of decisions recorded in your name, review receipts, and accepted handoffs.",
+        "Security, changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "the account setting groups Security, places the intrinsic copy before Host phrases, and omits dormant types"
     );
     assert_eq!(
         always_sent(&registry, &all, |_| false),
-        "Security, changes to your access, and accepted handoffs.",
+        "Security, changes to your access, accepted handoffs, and extra policy receipts.",
         "unreleased declarations cannot contribute their words or trigger a copy"
     );
 
@@ -418,7 +563,7 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     };
     assert_eq!(
         always_sent(&registry, &transactional_only, |_| true),
-        "Changes to your access, copies of decisions recorded in your name, review receipts, and accepted handoffs.",
+        "Changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "relay copies need a transactional identity independently of other classes"
     );
     let export = always_declaration("example.exports", "your exports");
@@ -444,7 +589,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
     for key in [
         "spaces.added",
         "spaces.removed",
-        "tasks.failed",
+        "tasks.finished",
         "tasks.canceled",
         "knowledge.out_of_date",
         "agents.new_sign_in",
@@ -476,12 +621,54 @@ fn always_sent_registry() -> Result<TypeRegistry> {
     addressed.relay_copy = RelayCopy::On;
     let mut dormant = always_declaration("example.f_dormant", "dormant notices");
     dormant.moments = [("example.dormant".into(), Vec::new())].into();
+    let mut extra = declaration("example.g_extra", &[("example.extra", &[1])]);
+    extra.extra_policies = vec![
+        EventPolicy::builder()
+            .class(NotificationClass::Transactional)
+            .email(EmailRule::Always {
+                phrase: "extra policy receipts".into(),
+                pace: EmailPace::AtOnce,
+            })
+            .build(),
+    ];
 
     let mut registry = core_types();
     registry.extend([
-        review, handoff, duplicate, security, relay, addressed, dormant,
+        review, handoff, duplicate, security, relay, addressed, dormant, extra,
     ]);
     Ok(TypeRegistry::new(registry)?)
+}
+
+#[test]
+fn policy_for_rejects_undeclared_override() {
+    struct UndeclaredPolicyNotice;
+
+    impl TypeHandler for UndeclaredPolicyNotice {
+        fn fields(&self, _event: &Event) -> Option<Fields> {
+            None
+        }
+
+        fn policy(&self, _fields: &Fields) -> Option<EventPolicy> {
+            Some(
+                EventPolicy::builder()
+                    .class(NotificationClass::Transactional)
+                    .update_kind(Some(UpdateKind::Result))
+                    .email(EmailRule::Never)
+                    .build(),
+            )
+        }
+
+        fn render(&self, _fields: &Fields, _context: &RenderContext) -> Option<RenderedText> {
+            None
+        }
+    }
+
+    let mut notice = declaration("example.undeclared", &[]);
+    notice.handler = Arc::new(UndeclaredPolicyNotice);
+    assert!(
+        notice.policy_for(&Fields::default()).is_none(),
+        "TypeHandler::policy cannot select an EventPolicy missing from extra_policies"
+    );
 }
 
 fn always_declaration(key: &str, phrase: &str) -> NotificationType {
