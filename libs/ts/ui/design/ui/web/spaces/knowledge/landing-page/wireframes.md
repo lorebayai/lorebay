@@ -7,7 +7,8 @@ The Knowledge screen's text wireframes, one state per heading. [Knowledge screen
 
 The first level of Crew launch's Knowledge. The cover gives its
 entry count, new entries and 14 days of reads. The title names what
-needs care. The waiting bar opens Review for Elena Ortiz.
+needs care. The waiting bar opens Review for Elena Ortiz. Personal context
+comes after New entry and tells nothing about what it holds.
 
 Stories in Storybook
 
@@ -23,7 +24,7 @@ Changed lately gives its three counts. Decks | List switches to rows.
 
 ```text
 ┌ Crew launch › Knowledge ─────────────────────────────────────────────────────────────┐
-│ Knowledge                                     [ Search Knowledge  / ]  [ New entry ] │
+│ Knowledge               [ Search Knowledge  / ]  [ New entry ]  [ Personal context ] │
 │ 312 entries · ◉ 7 changed since you looked · ◌ 4 waiting · ⚑ 3 flagged               │
 │ ┌ Waiting on you ──────────────────────────────────────────────────────────────────┐ │
 │ │ T-5 Refund policy cleanup · Quill (Codex) for Priya · 3 changes · 2 h [ Review ] │ │
@@ -46,7 +47,7 @@ Changed lately gives its three counts. Decks | List switches to rows.
 
 The empty workspace keeps its cover and zero entry total. It offers the space's
 prompt or Connect your tool, whichever the reader is given. It also includes a
-muted sample entry.
+muted sample entry. Personal context stays in the header.
 
 Stories in Storybook
 
@@ -56,8 +57,9 @@ Stories in Storybook
 ## Phone, the Knowledge tab
 
 The path bar and rows share one container. Search opens from
-the header at any level. A row opens its entry in place. The dock opens
-the waiting action in a sheet.
+the header at any level, and Personal context from More for Knowledge on the
+first one. A row opens its entry in place. The dock opens the waiting action
+in a sheet.
 
 Stories in Storybook
 
