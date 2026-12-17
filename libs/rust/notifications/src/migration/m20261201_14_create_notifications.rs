@@ -306,11 +306,7 @@ fn notification_generation_indexes() -> [IndexCreateStatement; 3] {
 }
 
 fn notification_table() -> TableCreateStatement {
-    let tenant = Expr::col(Notification::TenantId);
-    let person = Expr::col(Notification::PersonId);
-    let type_key = Expr::col(Notification::TypeKey);
-    let kind = Expr::col(Notification::Kind);
-    Table::create()
+    let mut table = Table::create()
         .table(Notification::Table)
         .col(uuid(Notification::Id))
         .col(integer(Notification::Generation))
@@ -335,6 +331,17 @@ fn notification_table() -> TableCreateStatement {
                 .col(Notification::Id)
                 .col(Notification::Generation),
         )
+        .to_owned();
+    notification_constraints(&mut table);
+    table
+}
+
+fn notification_constraints(table: &mut TableCreateStatement) {
+    let tenant = Expr::col(Notification::TenantId);
+    let person = Expr::col(Notification::PersonId);
+    let type_key = Expr::col(Notification::TypeKey);
+    let kind = Expr::col(Notification::Kind);
+    table
         .check((
             "notification_generation_check",
             Expr::col(Notification::Generation).gte(1),
@@ -359,7 +366,16 @@ fn notification_table() -> TableCreateStatement {
             "notification_kind_check",
             kind.clone().is_null().or(key_format_check(kind)),
         ))
-        .to_owned()
+        .foreign_key(
+            ForeignKey::create()
+                .name("notification_tenant_id_person_id_fkey")
+                .from(
+                    Notification::Table,
+                    (Notification::TenantId, Notification::PersonId),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        );
 }
 
 fn notification_read_table() -> TableCreateStatement {
@@ -498,9 +514,40 @@ fn notification_delivery_table(backend: DbBackend) -> TableCreateStatement {
                 .col(NotificationDelivery::Id),
         )
         .to_owned();
+    notification_delivery_tenant_constraints(&mut table);
     notification_delivery_source_checks(&mut table, backend);
     notification_delivery_outcome_checks(&mut table, backend);
     table
+}
+
+fn notification_delivery_tenant_constraints(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "notification_delivery_person_id_tenant_id_check",
+            Expr::col(NotificationDelivery::PersonId)
+                .is_null()
+                .or(Expr::col(NotificationDelivery::TenantId).is_not_null()),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("notification_delivery_tenant_id_fkey")
+                .from(NotificationDelivery::Table, NotificationDelivery::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("notification_delivery_tenant_id_person_id_fkey")
+                .from(
+                    NotificationDelivery::Table,
+                    (
+                        NotificationDelivery::TenantId,
+                        NotificationDelivery::PersonId,
+                    ),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        );
 }
 
 fn notification_delivery_source_checks(table: &mut TableCreateStatement, backend: DbBackend) {
@@ -685,6 +732,19 @@ fn notification_batch_window_table() -> TableCreateStatement {
             "notification_batch_window_count_check",
             integer_range_check(NotificationBatchWindow::Count, 0, i32::MAX),
         ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("notification_batch_window_tenant_id_person_id_fkey")
+                .from(
+                    NotificationBatchWindow::Table,
+                    (
+                        NotificationBatchWindow::TenantId,
+                        NotificationBatchWindow::PersonId,
+                    ),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
         .to_owned()
 }
 
@@ -718,6 +778,19 @@ fn notification_relay_item_table() -> TableCreateStatement {
                 .and(kept_until.clone().is_null())
                 .or(delivery.is_not_null().and(kept_until.is_not_null())),
         ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("notification_relay_item_tenant_id_person_id_fkey")
+                .from(
+                    NotificationRelayItem::Table,
+                    (
+                        NotificationRelayItem::TenantId,
+                        NotificationRelayItem::PersonId,
+                    ),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
         .to_owned()
 }
 
@@ -1019,4 +1092,17 @@ enum NotificationRelayItem {
     RecordId,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpacePerson {
+    Id,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceTenant {
+    Id,
+    Table,
 }

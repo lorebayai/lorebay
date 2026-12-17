@@ -21,8 +21,8 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::interrupted_intents;
-use crate::helpers::{TestClock, TestDatabase, open_auth_state, with_database};
+use super::{interrupted_intents, member_person};
+use crate::helpers::{TestClock, TestDatabase, open_auth_state, seed_tenant_people, with_database};
 
 const MULTI_PAGE_FILLER: usize = 98;
 
@@ -138,6 +138,10 @@ async fn seed_multipage(
         "2026-12-04T08:00:00Z".parse()?,
         "2026-12-03T08:00:00Z".parse()?,
     );
+    for id in 101..=200 {
+        let tenant = Uuid::from_u128(id);
+        seed_tenant_people(db, tenant, &[member_person(issued, tenant)]).await?;
+    }
     db.database
         .write(async |tx| {
             tx.execute(&interrupted_intents(

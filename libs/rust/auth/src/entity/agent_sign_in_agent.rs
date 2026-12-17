@@ -24,16 +24,16 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::agent::Entity",
-        from = "Column::AgentId",
-        to = "super::agent::Column::Id",
+        from = "(Column::TenantId, Column::AgentId)",
+        to = "(super::agent::Column::TenantId, super::agent::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     Agent,
     #[sea_orm(
         belongs_to = "super::agent_sign_in::Entity",
-        from = "Column::AgentSignInId",
-        to = "super::agent_sign_in::Column::Id",
+        from = "(Column::TenantId, Column::AgentSignInId)",
+        to = "(super::agent_sign_in::Column::TenantId, super::agent_sign_in::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

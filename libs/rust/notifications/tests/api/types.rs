@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::delivery::{delivery_when, email_consumer, queue_mail};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
-    request_facts, run_worker, until, with_database, worker_settings,
+    request_facts, run_worker, seed_directory, until, with_database, worker_settings,
 };
 use crate::inbox::{inbox_query, only_update, project};
 use crate::pipeline::{Directory, account_event, commit_part};
@@ -99,6 +99,7 @@ async fn spaces_removed_writes_update_for_removed_person_only() -> Result<()> {
 async fn spaces_removed_renders_from_kept_facts_when_space_name_is_gone() -> Result<()> {
     with_database(async |db| {
         let mut directory = directory();
+        seed_directory(db, Some(TENANT), &directory).await?;
         directory.names.write().unwrap().clear();
         directory.database = Some(db.database.clone());
         let mut event = member_event("member.removed", "RemoveMember", LARK, Some(SAM))?;
@@ -952,6 +953,7 @@ fn consumer_for(directory: &Directory) -> Result<NotificationConsumer> {
 }
 
 async fn raise(db: &TestDatabase, directory: &Directory, event: &Event) -> Result<()> {
+    seed_directory(db, Some(TENANT), directory).await?;
     let producer = Arc::new(consumer_for(directory)?);
     project(db, &producer, from_ref(event)).await
 }
@@ -1117,6 +1119,7 @@ fn token_event(reason: Option<&str>) -> Result<Event> {
 async fn agents_new_sign_in_emails_namespace_agents_link() -> Result<()> {
     with_database(async |db| {
         let (clock, directory, event) = mailed_sign_in()?;
+        seed_directory(db, Some(TENANT), &directory).await?;
         queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
         let notifier = Arc::new(CapturingNotifier::default());
         let settings = worker_settings(directory, clock, notifier.clone(), None)?;
@@ -1143,6 +1146,7 @@ async fn agents_new_sign_in_emails_namespace_agents_link() -> Result<()> {
 async fn agents_new_sign_in_email_retries_when_slug_read_fails() -> Result<()> {
     with_database(async |db| {
         let (clock, mut directory, event) = mailed_sign_in()?;
+        seed_directory(db, Some(TENANT), &directory).await?;
         directory.slugs_failure = Some(HandlerFailure {
             code: "slugs_unavailable",
             step: None,

@@ -50,6 +50,11 @@ mod isolation;
 mod knowledge;
 mod person_requests;
 mod task_claims;
+#[expect(
+    clippy::unwrap_used,
+    reason = "tenant foreign-key assertions fail the scenario"
+)]
+mod tenant_foreign_keys;
 mod tenants;
 mod transactions;
 mod vendors;

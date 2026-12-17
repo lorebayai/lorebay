@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::delivery::{declaration, delivery_when, queue_mail};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, moment, request_facts, run_worker, until,
-    with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, moment, request_facts, run_worker,
+    seed_directory, until, with_database, worker_settings,
 };
 use crate::pipeline::Directory;
 use crate::unsubscribe::keys;
@@ -221,6 +221,7 @@ async fn requests_reminder_stays_outside_agents_hour() -> Result<()> {
             ));
         }
         let directory = directory(&asks);
+        seed_directory(db, Some(TENANT), &directory).await?;
         let clock = Arc::new(TestClock::new(AT.parse()?));
         let events: Vec<_> = asks.into_iter().map(|(event, _)| event).collect();
         queue_mail(db, core_types(), &directory, &clock, &events).await?;
@@ -243,6 +244,7 @@ async fn requests_waiting_retries_when_read_answers_without_request() -> Result<
         let event = request_event("request.created", json!({"kind": "question"}))?;
         let bare = CurrentNotification::Ready(NotificationFacts::builder().names(names()).build());
         let directory = directory(&[(event.clone(), bare)]);
+        seed_directory(db, Some(TENANT), &directory).await?;
         let clock = Arc::new(TestClock::new(AT.parse()?));
         queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
         let notifier = Arc::new(CapturingNotifier::default());
@@ -285,6 +287,7 @@ async fn requests_waiting_writes_nothing_when_request_is_not_question_approval_o
             request_event("request.created", json!({"kind": "  "}))?,
         ];
         let directory = directory(&[]);
+        seed_directory(db, Some(TENANT), &directory).await?;
         let clock = Arc::new(TestClock::new(AT.parse()?));
         queue_mail(db, core_types(), &directory, &clock, &events).await?;
         assert!(
@@ -342,6 +345,7 @@ async fn identical_questions_write_one_intent() -> Result<()> {
 
         let stale = ask_at("question", start)?;
         let expired = ask_at("question", start)?;
+        seed_directory(db, Some(TENANT), &directory).await?;
         queue_mail(db, core_types(), &directory, &clock, from_ref(&stale)).await?;
         clock.set(later);
         let opening = [expired, first.clone(), approval.clone()];
@@ -380,6 +384,7 @@ async fn identical_questions_fail_read_when_directory_read_fails() -> Result<()>
         let first = request_event("request.created", json!({"kind": "question"}))?;
         let second = request_event("request.created", json!({"kind": "question"}))?;
         let mut directory = directory(&[]);
+        seed_directory(db, Some(TENANT), &directory).await?;
         let clock = Arc::new(TestClock::new(AT.parse()?));
         queue_mail(db, core_types(), &directory, &clock, from_ref(&first)).await?;
         directory.identical_failure = Some(HandlerFailure {
@@ -409,6 +414,7 @@ async fn sixth_request_email_in_hour_becomes_batched_summary() -> Result<()> {
     with_database(async |db| {
         let hours = Hours::new()?;
         let directory = hours.directory()?;
+        seed_directory(db, Some(TENANT), &directory).await?;
         let clock = Arc::new(TestClock::new(AT.parse()?));
 
         for events in [&hours.harbor, &hours.ledger, &hours.inkwell] {
@@ -444,6 +450,7 @@ async fn batched_summary_keeps_sentence_when_namespace_slug_is_blank() -> Result
     with_database(async |db| {
         let hours = Hours::new()?;
         let mut directory = hours.directory()?;
+        seed_directory(db, Some(TENANT), &directory).await?;
         directory.slugs.insert(TENANT, " ".into());
         let clock = Arc::new(TestClock::new(AT.parse()?));
         queue_mail(db, core_types(), &directory, &clock, &hours.harbor[..6]).await?;
@@ -1059,6 +1066,7 @@ async fn mail(
     now: DateTime<Utc>,
 ) -> Result<(Vec<RenderedEmail>, Vec<DeliveryIntent>)> {
     let directory = directory(&asks);
+    seed_directory(db, Some(TENANT), &directory).await?;
     let clock = Arc::new(TestClock::new(now));
     let events: Vec<_> = asks.into_iter().map(|(event, _)| event).collect();
     queue_mail(db, types(), &directory, &clock, &events).await?;

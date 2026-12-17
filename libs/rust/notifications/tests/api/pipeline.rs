@@ -37,8 +37,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    CapturingNotifier, TestDatabase, WAIT, append_positioned, moment, released, take_hints, until,
-    with_database,
+    CapturingNotifier, TestDatabase, WAIT, append_positioned, moment, released, seed_directory,
+    take_hints, until, with_database,
 };
 
 #[tokio::test]
@@ -65,6 +65,7 @@ async fn resync_parts(
         .collect();
     directory.deleting.clone_from(&deleting);
     let bus = Arc::new(InProcessLiveBus::default());
+    seed_directory(db, original.tenant_id, &directory).await?;
     let consumer = consumer(core_types(), directory, bus.clone(), 0)?;
     db.register(consumer.clone()).await?;
     let events = append_positioned(database, &[original]).await?;

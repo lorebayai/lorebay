@@ -26,7 +26,7 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::helpers::{TestDatabase, WAIT, append, with_database};
+use super::helpers::{TestDatabase, WAIT, append, seed_directory, with_database};
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, account_event, consumer, fan_out, hints_for};
 
@@ -83,6 +83,7 @@ async fn pipeline_job_advances_when_recipient_target_is_full() -> Result<()> {
     with_database(async |db| {
         let (event, directory) = fan_out(500)?;
         let tenant = event.tenant_id.context("missing fan-out org")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let next = Event { id: Uuid::now_v7(), ..event.clone() };
         let account_event = account_event(1001)?;
         let bus = Arc::new(InterruptedDrain::default());
@@ -114,6 +115,7 @@ async fn pipeline_job_advances_when_recipient_target_is_full() -> Result<()> {
 async fn pipeline_recovers_lost_account_and_personal_hints_under_current_lease() -> Result<()> {
     with_database(async |db| {
         let (removal, directory) = removal(1)?;
+        seed_directory(db, removal.tenant_id, &directory).await?;
         let account = Uuid::from_u128(2);
         let recipients = BTreeSet::from([Uuid::from_u128(1), account]);
         let interrupted = Arc::new(InterruptedDrain::default());
@@ -157,6 +159,7 @@ async fn pipeline_recovers_lost_account_and_personal_hints_under_current_lease()
 async fn pipeline_job_preserves_directory_failure_and_replays_parked_event() -> Result<()> {
     with_database(async |db| {
         let (event, directory) = removal(501)?;
+        seed_directory(db, event.tenant_id, &directory).await?;
         park_removal(db, &event, &directory).await?;
         let first = Uuid::from_u128(1);
         let last = Uuid::from_u128(501);

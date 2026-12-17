@@ -71,10 +71,19 @@ fn space() -> TableCreateStatement {
         .col(big_integer(Space::NextPersonRequestNumber).default(1))
         .col(timestamp_with_time_zone(Space::CreatedAt))
         .col(timestamp_with_time_zone(Space::UpdatedAt))
+        .index(
+            Index::create()
+                .name("space_tenant_id_id_key")
+                .unique()
+                .col(Space::TenantId)
+                .col(Space::Id),
+        )
         .foreign_key(
             ForeignKey::create()
+                .name("space_tenant_id_fkey")
                 .from(Space::Table, Space::TenantId)
-                .to(SpaceTenant::Table, SpaceTenant::Id),
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
 }
@@ -151,15 +160,10 @@ fn space_slug() -> TableCreateStatement {
         ))
         .foreign_key(
             ForeignKey::create()
-                .name("space_slug_space_id_fkey")
-                .from(SpaceSlug::Table, SpaceSlug::SpaceId)
-                .to(Space::Table, Space::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_slug_tenant_id_fkey")
-                .from(SpaceSlug::Table, SpaceSlug::TenantId)
-                .to(SpaceTenant::Table, SpaceTenant::Id),
+                .name("space_slug_tenant_id_space_id_fkey")
+                .from(SpaceSlug::Table, (SpaceSlug::TenantId, SpaceSlug::SpaceId))
+                .to(Space::Table, (Space::TenantId, Space::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
 }
@@ -184,5 +188,18 @@ fn agent_departure_notice() -> TableCreateStatement {
             "agent_departure_notice_cause_check",
             Expr::col(AgentDepartureNotice::Cause).is_in(DEPARTURE_CAUSES),
         ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_departure_notice_tenant_id_space_id_fkey")
+                .from(
+                    AgentDepartureNotice::Table,
+                    (
+                        AgentDepartureNotice::TenantId,
+                        AgentDepartureNotice::SpaceId,
+                    ),
+                )
+                .to(Space::Table, (Space::TenantId, Space::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
         .to_owned()
 }

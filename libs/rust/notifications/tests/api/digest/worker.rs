@@ -17,7 +17,8 @@ use uuid::Uuid;
 use super::{add_member, run_digest, seed_schedule, update_zone};
 use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail};
 use crate::helpers::{
-    CapturingNotifier, TestClock, TestDatabase, run_worker, with_database, worker_settings,
+    CapturingNotifier, TestClock, TestDatabase, run_worker, seed_directory, with_database,
+    worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, account_event, fan_out, set_unavailable_kept_reader};
@@ -168,6 +169,7 @@ async fn scoped_digest_inbox(
     directory
         .current_digest
         .insert((ACCOUNT, security_id), facts);
+    seed_directory(db, Some(tenant), &directory).await?;
     queue_mail(db, types, &directory, clock, &[changed, security]).await?;
     let inbox = list_inbox(
         db.database.connection(),
@@ -225,6 +227,7 @@ async fn digest_inbox(db: &TestDatabase, clock: &Arc<TestClock>) -> Result<Direc
         .current_digest
         .insert((ACCOUNT, boundary.id), current_org(tenant, "Next slot org"));
     events.push(boundary);
+    seed_directory(db, Some(tenant), &directory).await?;
     queue_mail(db, types_with_inbox_target()?, &directory, clock, &events).await?;
     Ok(directory)
 }

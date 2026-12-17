@@ -31,7 +31,7 @@ use uuid::Uuid;
 use super::digest::{add_member, assert_due, run_digest, scheduling_events, seed_schedule};
 use super::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, WAIT, append_positioned, released, run_worker,
-    take_hints, until, with_database, worker_settings,
+    seed_directory, take_hints, until, with_database, worker_settings,
 };
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, account_event, consumer, fan_out, run};
@@ -240,8 +240,20 @@ async fn switch_generation_returns_behind_when_rebuild_lags() -> Result<()> {
 async fn switch_generation_returns_behind_when_rebuild_lacks_partly_applied_event() -> Result<()> {
     with_database(async |db| {
         let (event, directory) = fan_out(501)?;
+        seed_directory(db, event.tenant_id, &directory).await?;
+        let served_start = head_position(db.database.connection()).await?;
+        let clock = Arc::new(TestClock::new(AT.parse()?));
+        let building = start_rebuild(
+            &db.database,
+            Arc::new(TypeRegistry::new(core_types())?),
+            scheduling_settings(directory.clone(), clock.clone()),
+            clock.clone(),
+        )
+        .await?;
+        apply_through(db, &building, served_start).await?;
+
         let interrupted = Arc::new(InterruptedDrain::default());
-        let active = consumer(core_types(), directory.clone(), interrupted.clone(), 0)?;
+        let active = consumer(core_types(), directory, interrupted.clone(), 0)?;
         db.register(active.clone()).await?;
         let partial = append_positioned(&db.database, from_ref(&event)).await?[0].position;
         let serving = run(db, active.clone()).await?;
@@ -249,14 +261,6 @@ async fn switch_generation_returns_behind_when_rebuild_lacks_partly_applied_even
         interrupted.stop(serving).await?;
         let served = position(db, active.name()).await?;
 
-        let clock = Arc::new(TestClock::new(AT.parse()?));
-        let building = start_rebuild(
-            &db.database,
-            Arc::new(TypeRegistry::new(core_types())?),
-            scheduling_settings(directory, clock.clone()),
-            clock.clone(),
-        )
-        .await?;
         let bus = InProcessLiveBus::default();
         let refused = switch_generation(&db.database, &bus, clock.clone()).await;
         assert!(
@@ -488,6 +492,7 @@ async fn rebuild_moves_next_digest_when_profile_change_is_past_active_position()
         add_member(&mut directory, account, tenant, account, "Europe/Berlin");
         seed_schedule(db, &clock, marker, (8, "Europe/Berlin"), timer).await?;
         add_member(&mut directory, marker, tenant, marker, "Europe/Berlin");
+        seed_directory(db, Some(tenant), &directory).await?;
         let registry = Arc::new(TypeRegistry::new(core_types())?);
         let settings = scheduling_settings(directory.clone(), clock.clone());
         let active = NotificationConsumer::new(registry.clone(), settings.clone());

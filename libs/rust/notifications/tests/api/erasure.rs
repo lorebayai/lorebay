@@ -30,8 +30,8 @@ use super::delivery::{
 };
 use super::digest::{add_member, run_digest, seed_schedule};
 use super::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, append_positioned, run_worker, with_database,
-    worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, append_positioned, run_worker, seed_directory,
+    seed_tenant_people, with_database, worker_settings,
 };
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, commit_part, fan_out, hints_for};
@@ -66,6 +66,7 @@ async fn space_purge_removes_updates_and_holds_codes() -> Result<()> {
     with_database(async |db| {
         let (base, directory) = fan_out(2)?;
         let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let accounts = [Uuid::from_u128(1), Uuid::from_u128(2)];
         let space = Uuid::now_v7();
         let both = in_space(&base, space);
@@ -131,6 +132,7 @@ async fn space_purge_resumes_after_full_batch() -> Result<()> {
         let account = Uuid::from_u128(1);
         let tenant = Uuid::from_u128(999);
         let (space, kept) = (Uuid::now_v7(), Uuid::now_v7());
+        seed_tenant_people(db, tenant, &[person(1, 1)]).await?;
         insert_updates(db, (account, tenant), space, 251).await?;
         insert_updates(db, (account, tenant), kept, 5).await?;
         let purges = purges(Arc::new(InProcessLiveBus::default()));
@@ -174,6 +176,7 @@ async fn file_purge_removes_updates_naming_file() -> Result<()> {
     with_database(async |db| {
         let (base, directory) = fan_out(1)?;
         let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let space = Uuid::now_v7();
         let (file, other) = (Uuid::now_v7(), Uuid::now_v7());
         let mut named = in_space(&base, space);
@@ -222,6 +225,7 @@ async fn tenant_purge_keeps_deletion_notice() -> Result<()> {
                 .insert(account, (Uuid::now_v7(), Uuid::now_v7()));
         }
         set_zones(&directory, &accounts)?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let mut deleted = added.clone();
         deleted.id = Uuid::now_v7();
         deleted.kind = "tenant.deleted".into();
@@ -273,6 +277,7 @@ async fn account_purge_removes_every_account_row() -> Result<()> {
     with_database(async |db| {
         let (base, directory) = fan_out(2)?;
         let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let (gone, kept) = (Uuid::from_u128(1), Uuid::from_u128(2));
         set_zones(&directory, &[gone, kept])?;
         let event = asked(&base)?;
@@ -344,6 +349,7 @@ async fn consumer_writes_no_update_or_intent_when_space_is_deleted() -> Result<(
     with_database(async |db| {
         let (base, directory) = fan_out(2)?;
         let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let deleted_space = Uuid::now_v7();
         let erasure = erasure(
             Scope::builder()
@@ -387,6 +393,7 @@ async fn consumer_keeps_update_when_record_is_removed() -> Result<()> {
     with_database(async |db| {
         let (base, directory) = fan_out(1)?;
         let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let record = Uuid::now_v7();
         let erasure = erasure(
             Scope::builder().kind(ScopeKind::Record).id(record).build(),
@@ -420,6 +427,7 @@ async fn consumer_writes_no_row_when_account_is_deleted() -> Result<()> {
     with_database(async |db| {
         let (base, directory) = fan_out(2)?;
         let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let (deleted, kept) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let erasure = erasure(
             Scope::builder()
@@ -472,6 +480,7 @@ async fn consumer_writes_no_row_when_file_is_deleted() -> Result<()> {
     with_database(async |db| {
         let (base, directory) = fan_out(1)?;
         let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let file = Uuid::now_v7();
         let erasure = erasure(
             Scope::builder().kind(ScopeKind::File).id(file).build(),
@@ -509,6 +518,7 @@ async fn consumer_writes_only_personal_update_when_tenant_is_deleted() -> Result
                 .personal
                 .insert(account, (Uuid::now_v7(), Uuid::now_v7()));
         }
+        seed_directory(db, Some(tenant), &directory).await?;
         let scope = Scope::builder().kind(ScopeKind::Tenant).id(tenant).build();
         tombstone(db, &erasure(scope, None, ErasureCause::Deletion)).await?;
         let mut personal = asked_type();
@@ -547,6 +557,7 @@ async fn consumer_holds_code_when_space_is_deleted_during_batch() -> Result<()> 
     with_database(async |db| {
         let (base, directory) = fan_out(1)?;
         let tenant = base.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let account = Uuid::from_u128(1);
         let deleted_space = Uuid::now_v7();
         let clock = Arc::new(TestClock::new(AT.parse::<DateTime<Utc>>()?));
@@ -667,11 +678,12 @@ async fn relay_and_digest_jobs_write_nothing_when_tenant_is_deleted() -> Result<
         kept.tenant_id = Some(other_tenant);
         let mut deleted = relay.event(PROMPT, at, ACCOUNT);
         deleted.tenant_id = Some(tenant);
-        relay.apply(db, &[kept, deleted]).await?;
-
         let slot = "2026-12-04T07:00:00Z".parse::<DateTime<Utc>>()?;
         let clock = Arc::new(TestClock::new(slot - TimeDelta::hours(1)));
         let (gone, kept_account) = (Uuid::from_u128(3), Uuid::from_u128(4));
+        seed_tenant_people(db, other_tenant, &[relay.person(MARKER), kept_account]).await?;
+        seed_tenant_people(db, tenant, &[relay.person(ACCOUNT), gone]).await?;
+        relay.apply(db, &[kept, deleted]).await?;
         let mut directory = Directory::default();
         add_member(&mut directory, gone, tenant, gone, "UTC");
         add_member(
@@ -704,24 +716,33 @@ async fn relay_and_digest_jobs_write_nothing_when_tenant_is_deleted() -> Result<
         )
         .await?;
 
-        assert!(
-            copies(db, ACCOUNT).await?.is_empty(),
-            "a deleted tenant owes no relay copy"
-        );
-        let digests: Vec<_> = list_deliveries(db.database.connection(), gone)
-            .await?
-            .into_iter()
-            .filter(|row| row.type_key == DIGEST_TYPE_KEY)
-            .collect();
-        assert!(digests.is_empty(), "a deleted tenant owes no digest");
-        assert_eq!(
-            next_slot(db, gone).await?,
-            slot + TimeDelta::days(1),
-            "a dropped digest intent still moves the schedule on"
-        );
+        verify_deleted_tenant_outputs(db, gone, slot).await?;
         Ok(())
     })
     .await
+}
+
+async fn verify_deleted_tenant_outputs(
+    db: &TestDatabase,
+    gone: Uuid,
+    slot: DateTime<Utc>,
+) -> Result<()> {
+    assert!(
+        copies(db, ACCOUNT).await?.is_empty(),
+        "a deleted tenant owes no relay copy"
+    );
+    let digests: Vec<_> = list_deliveries(db.database.connection(), gone)
+        .await?
+        .into_iter()
+        .filter(|row| row.type_key == DIGEST_TYPE_KEY)
+        .collect();
+    assert!(digests.is_empty(), "a deleted tenant owes no digest");
+    assert_eq!(
+        next_slot(db, gone).await?,
+        slot + TimeDelta::days(1),
+        "a dropped digest intent still moves the schedule on"
+    );
+    Ok(())
 }
 
 async fn queue_space_notices(

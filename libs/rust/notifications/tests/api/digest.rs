@@ -24,7 +24,10 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::delivery::{declaration, email_consumer};
-use super::helpers::{TestClock, TestDatabase, WAIT, append_positioned, until, with_database};
+use super::helpers::{
+    TestClock, TestDatabase, WAIT, append_positioned, seed_directory, seed_tenant_people, until,
+    with_database,
+};
 use super::pipeline::{Directory, commit_part, fan_out};
 mod defaults;
 mod worker;
@@ -56,6 +59,7 @@ async fn time_zone_change_moves_the_next_digest() -> Result<()> {
         .await?;
         add_member(&mut directory, account, tenant, person, "America/New_York");
         add_member(&mut directory, marker, tenant, marker, "Europe/Berlin");
+        seed_directory(db, event.tenant_id, &directory).await?;
 
         let producer = role_notice_consumer(directory.clone(), clock.clone())?;
         assert_eq!(producer.versions("person.changed"), Some([1, 2].as_slice()));
@@ -101,6 +105,7 @@ async fn profile_change_advances_digest_before_its_prior_hour() -> Result<()> {
         }
         seed_schedule(db, &clock, marker, (8, "Europe/Berlin"), timer).await?;
         add_member(&mut directory, marker, tenant, marker, "Europe/Berlin");
+        seed_directory(db, None, &directory).await?;
         let producer = scheduling_consumer(directory.clone(), clock.clone())?;
         apply_profiles(db, &producer, &[profile]).await?;
 
@@ -132,6 +137,7 @@ async fn digest_keeps_due_slot_when_schedule_phase_stays_same() -> Result<()> {
             add_member(&mut directory, account, tenant, account, "UTC");
             seed_schedule(db, &clock, account, (8, "UTC"), timer).await?;
         }
+        seed_directory(db, None, &directory).await?;
 
         profile.occurred_at = "2026-12-04T08:00:15Z".parse()?;
         clock.set(profile.occurred_at);
@@ -173,6 +179,7 @@ async fn digest_deduplicates_scaled_period_when_original_intent_expires() -> Res
         for reader in [account, marker, changed_timer] {
             add_member(&mut directory, reader, tenant, reader, "UTC");
         }
+        seed_directory(db, None, &directory).await?;
         seed_schedule(db, &clock, account, (0, "UTC"), timer).await?;
         seed_schedule(db, &clock, changed_timer, (0, "UTC"), alternate_timer).await?;
         let first = "2026-12-07T00:00:00Z".parse()?;
@@ -221,6 +228,7 @@ async fn digest_keeps_original_date_when_gap_moves_slot_past_midnight() -> Resul
         let mut directory = Directory::default();
         add_member(&mut directory, account, tenant, account, "America/Nuuk");
         add_member(&mut directory, marker, tenant, marker, "UTC");
+        seed_directory(db, None, &directory).await?;
         seed_schedule(db, &clock, account, (23, "America/Nuuk"), timer).await?;
         seed_schedule(db, &clock, marker, (1, "UTC"), timer).await?;
 
@@ -249,6 +257,7 @@ async fn digest_resolves_gap_and_fold_at_chosen_hour() -> Result<()> {
             add_member(&mut directory, account, tenant, account, "Europe/Berlin");
         }
         add_member(&mut directory, marker, tenant, marker, "UTC");
+        seed_directory(db, None, &directory).await?;
         seed_schedule(db, &clock, gap, (2, "Europe/Berlin"), timer).await?;
         seed_schedule(db, &clock, marker, (0, "UTC"), timer).await?;
         clock.set("2026-03-29T00:00:00Z".parse()?);
@@ -283,6 +292,7 @@ async fn digest_deduplicates_scaled_period_after_zone_change() -> Result<()> {
         let tenant = Uuid::from_u128(999);
         add_member(&mut directory, account, tenant, account, "Europe/Berlin");
         add_member(&mut directory, marker, tenant, marker, "America/New_York");
+        seed_directory(db, None, &directory).await?;
         seed_schedule(db, &clock, account, (8, "Europe/Berlin"), timer).await?;
         seed_schedule(db, &clock, marker, (8, "America/New_York"), timer).await?;
 
@@ -319,14 +329,16 @@ async fn digest_finishes_partial_fanout_after_schedule_changes() -> Result<()> {
         for reader in [account, off] {
             seed_schedule(db, &clock, reader, (8, "Europe/Berlin"), timer).await?;
             for tenant in 101..=202 {
+                let tenant = Uuid::from_u128(tenant);
                 add_member(
                     &mut directory,
                     reader,
-                    Uuid::from_u128(tenant),
-                    reader,
+                    tenant,
+                    member_person(reader, tenant),
                     "Europe/Berlin",
                 );
             }
+            seed_directory(db, None, &directory).await?;
             interrupt_fanout(db, reader, through).await?;
         }
         clock.set("2026-12-04T07:10:00Z".parse()?);
@@ -397,6 +409,7 @@ async fn digest_scans_all_pages_and_advances_empty_and_stale_slots() -> Result<(
             add_member(&mut directory, account, tenant, account, "UTC");
             seed_schedule(db, &clock, account, (8, "UTC"), timer).await?;
         }
+        seed_directory(db, None, &directory).await?;
         let first = "2026-12-04T08:00:00Z".parse()?;
         clock.set(first);
         run_digest(db, &directory, &clock, timer, (tail, 1)).await?;
@@ -419,6 +432,7 @@ async fn digest_scans_all_pages_and_advances_empty_and_stale_slots() -> Result<(
         }
 
         add_member(&mut directory, empty, tenant, empty, "UTC");
+        seed_tenant_people(db, tenant, &[empty]).await?;
         let next = "2026-12-05T07:00:00Z".parse()?;
         clock.set(next);
         run_digest(db, &directory, &clock, timer, (empty, 1)).await?;
@@ -441,6 +455,7 @@ async fn digest_preserves_due_slot_when_account_is_deleting() -> Result<()> {
             add_member(&mut directory, member, tenant, member, "UTC");
             seed_schedule(db, &clock, member, (7, "UTC"), timer).await?;
         }
+        seed_directory(db, None, &directory).await?;
         directory.deleting.insert(account);
         let slot = "2026-12-04T07:00:00Z".parse::<DateTime<Utc>>()?;
         clock.set(slot);
@@ -463,6 +478,7 @@ async fn scheduling_read_rejects_unavailable_profile_zones() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
         let (answer, directory) = fan_out(1)?;
+        seed_directory(db, answer.tenant_id, &directory).await?;
         let account = Uuid::from_u128(1);
         let clock = Arc::new(TestClock::new(answer.occurred_at));
         let producer = scheduling_consumer(directory.clone(), clock.clone())?;
@@ -529,6 +545,7 @@ async fn profile_apply_rejects_stale_zone_when_digest_is_enabled() -> Result<()>
         let at = "2026-12-04T05:00:00Z".parse::<DateTime<Utc>>()?;
         let clock = Arc::new(TestClock::new(at));
         let (template, directory) = fan_out(1)?;
+        seed_directory(db, template.tenant_id, &directory).await?;
         let (mut profile, _) = scheduling_events(template)?;
         profile.occurred_at = at;
 
@@ -864,7 +881,7 @@ pub(super) fn interrupted_intents(
             "account".into(),
             account.into(),
             tenant.into(),
-            account.into(),
+            member_person(account, tenant).into(),
             DIGEST_TYPE_KEY.into(),
             floor.fixed_offset().into(),
             json!({}).into(),
@@ -881,4 +898,8 @@ pub(super) fn interrupted_intents(
         ]);
     }
     insert
+}
+
+pub(super) fn member_person(account: Uuid, tenant: Uuid) -> Uuid {
+    Uuid::from_u128(account.as_u128() ^ tenant.as_u128().wrapping_mul(0x9e37_79b9_7f4a_7c15))
 }

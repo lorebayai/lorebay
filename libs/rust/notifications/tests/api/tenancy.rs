@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
+use std::fmt::Debug;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use chrono::{DateTime, FixedOffset};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler};
+use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
@@ -10,14 +13,16 @@ use lorebay_notifications::{
     NotificationType, RecipientDirectory, RenderContext, RenderedEmail, RenderedText, RowPlace,
     TypeRegistry, UpdateKind, core_types, list_inbox, with_moment_facts,
 };
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer};
 use crate::digest::{add_member, run_digest, seed_schedule};
 use crate::helpers::{
-    CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
-    run_worker, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
+    run_worker, seed_directory, seed_tenant_people, with_database, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part, fan_out};
@@ -194,6 +199,7 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
         let personal = (Uuid::now_v7(), Uuid::now_v7());
         let clock = Arc::new(TestClock::new(DELETED_AT.parse()?));
         let (event, names, directory) = deleted_org(db, personal)?;
+        seed_directory(db, event.tenant_id, &directory).await?;
         let timer = DEFAULT_DIGEST_TIMER;
         seed_schedule(db, &clock, ACCOUNT, (8, "Europe/Berlin"), timer).await?;
         let events = append_with_facts(&db.database, &event, &names).await?;
@@ -416,4 +422,592 @@ fn expected_fields(tenant: Uuid, actor: Option<Uuid>, left: Option<bool>) -> Fie
         fields.insert("canceled_tasks".into(), json!([]));
     }
     Fields(fields)
+}
+
+#[derive(DeriveIden)]
+enum Notification {
+    AccountId,
+    AgentId,
+    Code,
+    CreatedAt,
+    EventId,
+    Fields,
+    Generation,
+    Id,
+    Kind,
+    ObjectRefs,
+    OccurredAt,
+    OutermostId,
+    PersonId,
+    RecordId,
+    SpaceId,
+    Table,
+    TenantId,
+    TypeKey,
+}
+
+#[derive(DeriveIden)]
+enum NotificationBatchWindow {
+    AccountId,
+    AgentId,
+    Count,
+    EventId,
+    HourStartedAt,
+    Id,
+    PersonId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum NotificationDelivery {
+    Address,
+    AgentId,
+    Attempts,
+    BatchStartedAt,
+    Class,
+    CreatedAt,
+    DigestPeriodStartedAt,
+    DigestWindowStartedAt,
+    DueAt,
+    EventId,
+    EventKind,
+    EventSchemaVersion,
+    ExpiresAt,
+    Fields,
+    Id,
+    KeptUntil,
+    Lane,
+    NextAttemptAt,
+    ObjectRefs,
+    OutermostId,
+    PersonId,
+    ProviderMessage,
+    ProviderStatus,
+    Purpose,
+    Reason,
+    RecipientId,
+    RecipientKind,
+    RecordId,
+    SlotAt,
+    SourceKey,
+    SpaceId,
+    State,
+    Table,
+    TenantId,
+    TypeKey,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum NotificationRelayItem {
+    AccountId,
+    DecidedAt,
+    DeliveryId,
+    EventId,
+    Held,
+    Id,
+    KeptUntil,
+    PersonId,
+    RecordId,
+    Table,
+    TenantId,
+}
+
+struct NotificationTenants {
+    now: DateTime<FixedOffset>,
+    person_a: Uuid,
+    person_b: Uuid,
+    tenant_a: Uuid,
+    tenant_b: Uuid,
+}
+
+#[tokio::test]
+async fn notification_composite_foreign_keys_refuse_cross_tenant_links() -> Result<()> {
+    with_database(async |db| {
+        let ctx = NotificationTenants {
+            now: AT.parse()?,
+            person_a: Uuid::now_v7(),
+            person_b: Uuid::now_v7(),
+            tenant_a: Uuid::now_v7(),
+            tenant_b: Uuid::now_v7(),
+        };
+        seed_tenant_people(db, ctx.tenant_a, &[ctx.person_a]).await?;
+        seed_tenant_people(db, ctx.tenant_b, &[ctx.person_b]).await?;
+        let database = &db.database;
+
+        verify_batch_window_fks(database, &ctx).await?;
+        verify_relay_item_fks(database, &ctx).await?;
+        verify_notification_fks(database, &ctx).await?;
+        verify_delivery_fks(database, &ctx).await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn verify_batch_window_fks(db: &Database, ctx: &NotificationTenants) -> Result<()> {
+    assert_fk_error(
+        insert_batch_window(db, Uuid::now_v7(), ctx.tenant_a, ctx.person_b, ctx.now).await,
+        "notification_batch_window cross-tenant insert",
+    );
+    let valid_id = Uuid::now_v7();
+    insert_batch_window(db, valid_id, ctx.tenant_a, ctx.person_a, ctx.now).await?;
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(NotificationBatchWindow::Table)
+                .value(NotificationBatchWindow::PersonId, ctx.person_b)
+                .and_where(Expr::col(NotificationBatchWindow::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification_batch_window cross-tenant person_id update",
+    );
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(NotificationBatchWindow::Table)
+                .value(NotificationBatchWindow::TenantId, ctx.tenant_b)
+                .and_where(Expr::col(NotificationBatchWindow::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification_batch_window cross-tenant tenant_id update",
+    );
+    Ok(())
+}
+
+async fn verify_relay_item_fks(db: &Database, ctx: &NotificationTenants) -> Result<()> {
+    assert_fk_error(
+        insert_relay_item(db, Uuid::now_v7(), ctx.tenant_a, ctx.person_b, ctx.now).await,
+        "notification_relay_item cross-tenant insert",
+    );
+    let valid_id = Uuid::now_v7();
+    insert_relay_item(db, valid_id, ctx.tenant_a, ctx.person_a, ctx.now).await?;
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(NotificationRelayItem::Table)
+                .value(NotificationRelayItem::PersonId, ctx.person_b)
+                .and_where(Expr::col(NotificationRelayItem::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification_relay_item cross-tenant person_id update",
+    );
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(NotificationRelayItem::Table)
+                .value(NotificationRelayItem::TenantId, ctx.tenant_b)
+                .and_where(Expr::col(NotificationRelayItem::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification_relay_item cross-tenant tenant_id update",
+    );
+    Ok(())
+}
+
+async fn verify_notification_fks(db: &Database, ctx: &NotificationTenants) -> Result<()> {
+    assert_fk_error(
+        insert_notification(
+            db,
+            Uuid::now_v7(),
+            "cross01",
+            (Some(ctx.tenant_a), Some(ctx.person_b)),
+            ctx.now,
+        )
+        .await,
+        "notification cross-tenant insert",
+    );
+    insert_notification(db, Uuid::now_v7(), "acct001", (None, None), ctx.now).await?;
+    let valid_id = Uuid::now_v7();
+    insert_notification(
+        db,
+        valid_id,
+        "valid01",
+        (Some(ctx.tenant_a), Some(ctx.person_a)),
+        ctx.now,
+    )
+    .await?;
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(Notification::Table)
+                .value(Notification::PersonId, ctx.person_b)
+                .and_where(Expr::col(Notification::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification cross-tenant person_id update",
+    );
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(Notification::Table)
+                .value(Notification::TenantId, ctx.tenant_b)
+                .and_where(Expr::col(Notification::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification cross-tenant tenant_id update",
+    );
+    Ok(())
+}
+
+async fn verify_delivery_fks(db: &Database, ctx: &NotificationTenants) -> Result<()> {
+    let missing_tenant = Uuid::now_v7();
+    assert_fk_error(
+        insert_delivery(
+            db,
+            Uuid::now_v7(),
+            (Some(ctx.tenant_a), Some(ctx.person_b)),
+            ctx.now,
+        )
+        .await,
+        "notification_delivery cross-tenant insert",
+    );
+    assert_check_error(
+        insert_delivery(db, Uuid::now_v7(), (None, Some(ctx.person_a)), ctx.now).await,
+        "notification_delivery_person_id_tenant_id_check",
+    );
+    assert_fk_error(
+        insert_delivery(db, Uuid::now_v7(), (Some(missing_tenant), None), ctx.now).await,
+        "notification_delivery nonexistent tenant addressed insert",
+    );
+    insert_delivery(db, Uuid::now_v7(), (None, None), ctx.now).await?;
+    let addressed_id = Uuid::now_v7();
+    insert_delivery(db, addressed_id, (Some(ctx.tenant_a), None), ctx.now).await?;
+    let valid_id = Uuid::now_v7();
+    insert_delivery(
+        db,
+        valid_id,
+        (Some(ctx.tenant_a), Some(ctx.person_a)),
+        ctx.now,
+    )
+    .await?;
+    verify_delivery_updates(db, valid_id, addressed_id, missing_tenant, ctx).await
+}
+
+async fn verify_delivery_updates(
+    db: &Database,
+    valid_id: Uuid,
+    addressed_id: Uuid,
+    missing_tenant: Uuid,
+    ctx: &NotificationTenants,
+) -> Result<()> {
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(NotificationDelivery::Table)
+                .value(NotificationDelivery::PersonId, ctx.person_b)
+                .and_where(Expr::col(NotificationDelivery::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification_delivery cross-tenant person_id update",
+    );
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(NotificationDelivery::Table)
+                .value(NotificationDelivery::TenantId, ctx.tenant_b)
+                .and_where(Expr::col(NotificationDelivery::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification_delivery cross-tenant tenant_id update",
+    );
+    assert_check_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(NotificationDelivery::Table)
+                .value(NotificationDelivery::TenantId, Option::<Uuid>::None)
+                .and_where(Expr::col(NotificationDelivery::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "notification_delivery_person_id_tenant_id_check",
+    );
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(NotificationDelivery::Table)
+                .value(NotificationDelivery::TenantId, missing_tenant)
+                .and_where(Expr::col(NotificationDelivery::Id).eq(addressed_id))
+                .to_owned(),
+        )
+        .await,
+        "notification_delivery nonexistent tenant addressed update",
+    );
+    Ok(())
+}
+
+async fn insert_batch_window(
+    db: &Database,
+    id: Uuid,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    now: DateTime<FixedOffset>,
+) -> Result<ExecResult, DbErr> {
+    exec_write(
+        db,
+        &Query::insert()
+            .into_table(NotificationBatchWindow::Table)
+            .columns([
+                NotificationBatchWindow::Id,
+                NotificationBatchWindow::PersonId,
+                NotificationBatchWindow::AccountId,
+                NotificationBatchWindow::TenantId,
+                NotificationBatchWindow::AgentId,
+                NotificationBatchWindow::HourStartedAt,
+                NotificationBatchWindow::EventId,
+                NotificationBatchWindow::Count,
+            ])
+            .values_panic([
+                id.into(),
+                person_id.into(),
+                ACCOUNT.into(),
+                tenant_id.into(),
+                Uuid::now_v7().into(),
+                now.into(),
+                Option::<Uuid>::None.into(),
+                1_i32.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+}
+
+async fn insert_relay_item(
+    db: &Database,
+    id: Uuid,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    now: DateTime<FixedOffset>,
+) -> Result<ExecResult, DbErr> {
+    exec_write(
+        db,
+        &Query::insert()
+            .into_table(NotificationRelayItem::Table)
+            .columns([
+                NotificationRelayItem::Id,
+                NotificationRelayItem::PersonId,
+                NotificationRelayItem::TenantId,
+                NotificationRelayItem::AccountId,
+                NotificationRelayItem::EventId,
+                NotificationRelayItem::RecordId,
+                NotificationRelayItem::DecidedAt,
+                NotificationRelayItem::Held,
+                NotificationRelayItem::DeliveryId,
+                NotificationRelayItem::KeptUntil,
+            ])
+            .values_panic([
+                id.into(),
+                person_id.into(),
+                tenant_id.into(),
+                ACCOUNT.into(),
+                Uuid::now_v7().into(),
+                Option::<Uuid>::None.into(),
+                now.into(),
+                false.into(),
+                Option::<Uuid>::None.into(),
+                Option::<DateTime<FixedOffset>>::None.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+}
+
+async fn insert_notification(
+    db: &Database,
+    id: Uuid,
+    code: &str,
+    (tenant_id, person_id): (Option<Uuid>, Option<Uuid>),
+    now: DateTime<FixedOffset>,
+) -> Result<ExecResult, DbErr> {
+    exec_write(
+        db,
+        &Query::insert()
+            .into_table(Notification::Table)
+            .columns([
+                Notification::Id,
+                Notification::Generation,
+                Notification::Code,
+                Notification::AccountId,
+                Notification::TenantId,
+                Notification::PersonId,
+                Notification::EventId,
+                Notification::OccurredAt,
+                Notification::TypeKey,
+                Notification::Kind,
+                Notification::ObjectRefs,
+                Notification::SpaceId,
+                Notification::RecordId,
+                Notification::OutermostId,
+                Notification::AgentId,
+                Notification::Fields,
+                Notification::CreatedAt,
+            ])
+            .values_panic([
+                id.into(),
+                1_i32.into(),
+                code.into(),
+                ACCOUNT.into(),
+                tenant_id.into(),
+                person_id.into(),
+                Uuid::now_v7().into(),
+                now.into(),
+                "test.notice".into(),
+                Option::<String>::None.into(),
+                json!([]).into(),
+                Option::<Uuid>::None.into(),
+                Option::<Uuid>::None.into(),
+                Option::<Uuid>::None.into(),
+                Option::<Uuid>::None.into(),
+                json!({}).into(),
+                now.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+}
+
+fn delivery_columns() -> [NotificationDelivery; 35] {
+    [
+        NotificationDelivery::Id,
+        NotificationDelivery::SourceKey,
+        NotificationDelivery::EventId,
+        NotificationDelivery::EventKind,
+        NotificationDelivery::EventSchemaVersion,
+        NotificationDelivery::SlotAt,
+        NotificationDelivery::Purpose,
+        NotificationDelivery::RecipientKind,
+        NotificationDelivery::RecipientId,
+        NotificationDelivery::TenantId,
+        NotificationDelivery::PersonId,
+        NotificationDelivery::Address,
+        NotificationDelivery::TypeKey,
+        NotificationDelivery::ObjectRefs,
+        NotificationDelivery::SpaceId,
+        NotificationDelivery::RecordId,
+        NotificationDelivery::OutermostId,
+        NotificationDelivery::AgentId,
+        NotificationDelivery::BatchStartedAt,
+        NotificationDelivery::DigestPeriodStartedAt,
+        NotificationDelivery::DigestWindowStartedAt,
+        NotificationDelivery::Fields,
+        NotificationDelivery::Class,
+        NotificationDelivery::Lane,
+        NotificationDelivery::DueAt,
+        NotificationDelivery::ExpiresAt,
+        NotificationDelivery::State,
+        NotificationDelivery::Attempts,
+        NotificationDelivery::NextAttemptAt,
+        NotificationDelivery::ProviderMessage,
+        NotificationDelivery::Reason,
+        NotificationDelivery::ProviderStatus,
+        NotificationDelivery::KeptUntil,
+        NotificationDelivery::CreatedAt,
+        NotificationDelivery::UpdatedAt,
+    ]
+}
+
+async fn insert_delivery(
+    db: &Database,
+    id: Uuid,
+    (tenant_id, person_id): (Option<Uuid>, Option<Uuid>),
+    now: DateTime<FixedOffset>,
+) -> Result<ExecResult, DbErr> {
+    exec_write(
+        db,
+        &Query::insert()
+            .into_table(NotificationDelivery::Table)
+            .columns(delivery_columns())
+            .values_panic([
+                id.into(),
+                format!("event:{id}").into(),
+                Uuid::now_v7().into(),
+                "test.notice".into(),
+                1_i16.into(),
+                Option::<DateTime<FixedOffset>>::None.into(),
+                "request".into(),
+                "account".into(),
+                ACCOUNT.into(),
+                tenant_id.into(),
+                person_id.into(),
+                Option::<String>::None.into(),
+                "test.notice".into(),
+                Option::<Value>::None.into(),
+                Option::<Uuid>::None.into(),
+                Option::<Uuid>::None.into(),
+                Option::<Uuid>::None.into(),
+                Option::<Uuid>::None.into(),
+                Option::<DateTime<FixedOffset>>::None.into(),
+                Option::<DateTime<FixedOffset>>::None.into(),
+                Option::<DateTime<FixedOffset>>::None.into(),
+                json!({}).into(),
+                "activity".into(),
+                0_i16.into(),
+                now.into(),
+                now.into(),
+                "pending".into(),
+                0_i32.into(),
+                now.into(),
+                Option::<String>::None.into(),
+                Option::<String>::None.into(),
+                Option::<i16>::None.into(),
+                now.into(),
+                now.into(),
+                now.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+}
+
+async fn exec_write<S: StatementBuilder>(db: &Database, stmt: &S) -> Result<ExecResult, DbErr> {
+    let tx = db.begin_write().await?;
+    let result = tx.execute(stmt).await;
+    match result {
+        Ok(value) => {
+            db.commit_write(tx).await?;
+            Ok(value)
+        }
+        Err(error) => {
+            let _ = tx.rollback().await;
+            Err(error)
+        }
+    }
+}
+
+fn assert_fk_error<T: Debug>(result: Result<T, DbErr>, label: &str) {
+    assert!(
+        matches!(
+            &result,
+            Err(error) if matches!(
+                error.sql_err(),
+                Some(SqlErr::ForeignKeyConstraintViolation(_))
+            )
+        ),
+        "{label}: expected foreign key violation, got {result:?}"
+    );
+}
+
+fn assert_check_error<T: Debug>(result: Result<T, DbErr>, constraint: &str) {
+    assert!(
+        matches!(&result, Err(error) if error.to_string().contains(constraint)),
+        "expected CHECK constraint {constraint}, got {result:?}"
+    );
 }

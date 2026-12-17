@@ -22,7 +22,8 @@ use uuid::Uuid;
 use super::delivery::{TEST_ADDRESS, delivery_when, queue_mail};
 use super::digest::{add_member, run_digest, seed_schedule};
 use super::helpers::{
-    CapturingNotifier, TestClock, TestDatabase, run_worker, with_database, worker_settings,
+    CapturingNotifier, TestClock, TestDatabase, run_worker, seed_directory, with_database,
+    worker_settings,
 };
 use super::pipeline::{Directory, account_event, fan_out};
 
@@ -361,6 +362,7 @@ async fn prepare_digest(db: &TestDatabase) -> Result<(Arc<TestClock>, Uuid, Dire
     )
     .await?;
     event.occurred_at = start;
+    seed_directory(db, Some(tenant), &directory).await?;
     queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
     clock.set("2026-12-04T07:00:00Z".parse()?);
     run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (account, 1)).await?;

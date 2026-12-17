@@ -37,10 +37,10 @@ pub enum Relation {
     Account,
     #[sea_orm(
         belongs_to = "super::agent_sign_in::Entity",
-        from = "Column::AgentSignInId",
-        to = "super::agent_sign_in::Column::Id",
+        from = "(Column::TenantId, Column::AgentSignInId)",
+        to = "(super::agent_sign_in::Column::TenantId, super::agent_sign_in::Column::Id)",
         on_update = "NoAction",
-        on_delete = "SetNull"
+        on_delete = "NoAction"
     )]
     AgentSignIn,
     #[sea_orm(

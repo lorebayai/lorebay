@@ -4,7 +4,7 @@ use sea_orm_migration::schema::{
     uuid_null,
 };
 
-use super::identifiers::{SetupLink, SignUpAllowlist, SpaceTenant};
+use super::identifiers::{SetupLink, SignUpAllowlist, SpacePerson, SpaceTenant};
 use super::{index, length};
 
 #[derive(DeriveMigrationName)]
@@ -50,7 +50,8 @@ fn sign_up_allowlist() -> TableCreateStatement {
 }
 
 fn setup_link() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create();
+    table
         .table(SetupLink::Table)
         .col(uuid(SetupLink::Id))
         .primary_key(Index::create().name("setup_link_pkey").col(SetupLink::Id))
@@ -101,12 +102,24 @@ fn setup_link() -> TableCreateStatement {
             Expr::col(SetupLink::EmailKey)
                 .is_null()
                 .or(length(SetupLink::EmailKey).eq(64)),
-        ))
+        ));
+    add_setup_link_foreign_keys(&mut table);
+    table
+}
+
+fn add_setup_link_foreign_keys(table: &mut TableCreateStatement) {
+    table
         .foreign_key(
             ForeignKey::create()
                 .name("setup_link_tenant_id_fkey")
                 .from(SetupLink::Table, SetupLink::TenantId)
                 .to(SpaceTenant::Table, SpaceTenant::Id),
         )
-        .to_owned()
+        .foreign_key(
+            ForeignKey::create()
+                .name("setup_link_tenant_id_issued_by_fkey")
+                .from(SetupLink::Table, (SetupLink::TenantId, SetupLink::IssuedBy))
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        );
 }

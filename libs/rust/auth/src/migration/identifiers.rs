@@ -1,6 +1,13 @@
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveIden)]
+pub(super) enum Space {
+    Id,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpacePerson {
     Id,
     Table,

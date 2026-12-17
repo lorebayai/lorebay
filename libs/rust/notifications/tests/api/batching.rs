@@ -13,7 +13,7 @@ use lorebay_notifications::{
 use uuid::Uuid;
 
 use super::delivery::{declaration, email_consumer};
-use super::helpers::{TestClock, append_positioned, with_database};
+use super::helpers::{TestClock, append_positioned, seed_directory, with_database};
 use super::pipeline::{commit_part, fan_out};
 use super::retention::sweep_ages;
 
@@ -24,6 +24,7 @@ async fn sixth_batched_email_in_an_hour_becomes_one_summary() -> Result<()> {
     with_database(async |db| {
         let start = past_window_start()?;
         let (template, directory) = fan_out(1)?;
+        seed_directory(db, template.tenant_id, &directory).await?;
         let clock = Arc::new(TestClock::new(start + TimeDelta::minutes(6)));
         let account = Uuid::from_u128(1);
         let database = &db.database;
@@ -42,15 +43,10 @@ async fn sixth_batched_email_in_an_hour_becomes_one_summary() -> Result<()> {
         let disabled = build(vec![EmailClass::Security])?;
         project_ineligible(database, &producer, &disabled, &template, (agent, start)).await?;
 
-        let events = [
-            asked(&template, agent, start)?,
-            asked(&template, agent, start)?,
-            asked(&template, agent, start)?,
-            asked(&template, agent, start)?,
-            asked(&template, agent, start)?,
-            asked(&template, agent, start + TimeDelta::minutes(4))?,
-            asked(&template, agent, start + TimeDelta::minutes(5))?,
-        ];
+        let events = [0, 0, 0, 0, 0, 4, 5]
+            .into_iter()
+            .map(|mins| asked(&template, agent, start + TimeDelta::minutes(mins)))
+            .collect::<Result<Vec<_>>>()?;
         let mut positioned = project(database, &producer, &events[..5]).await?;
         apply(database, &producer, &positioned[..1]).await?;
         positioned.extend(project(database, &producer, &events[5..]).await?);
@@ -92,6 +88,7 @@ async fn batching_admits_late_events_without_reopening_swept_window() -> Result<
     with_database(async |db| {
         let start = past_window_start()?;
         let (template, directory) = fan_out(1)?;
+        seed_directory(db, template.tenant_id, &directory).await?;
         let account = Uuid::from_u128(1);
         let database = &db.database;
         let clock = Arc::new(TestClock::new(start));

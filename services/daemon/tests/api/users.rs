@@ -1039,9 +1039,11 @@ fn assert_credential_constraints(catalog: &SchemaCatalog) {
             "{table}: {clauses:?}"
         );
         assert!(
-            clauses
-                .iter()
-                .all(|clause| !clause.contains("space_person")),
+            clauses.iter().all(|clause| {
+                !clause.contains("space_person")
+                    || (matches!(table, "person_sign_in" | "agent_sign_in")
+                        && clause.contains("REFERENCESspace_person(tenant_id,id)"))
+            }),
             "{table}: {clauses:?}"
         );
     }
