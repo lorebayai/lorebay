@@ -43,7 +43,8 @@ use lorebay_storage::{
 };
 use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
 use lorebay_types::{Bases, Clock, Parts, Secret, Surface, SystemClock};
-use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DeriveIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use serde_json::{Map, Value, json};
 use tokio::time::{sleep, timeout};
@@ -141,11 +142,25 @@ pub(super) async fn seed_tenant_people(
     add_missing_people(db, &tenant_key, &missing).await
 }
 
+fn seeding_library(db: &TestDatabase) -> Result<LibraryState> {
+    inbox_library(
+        Arc::new(InboxHost {
+            tenant: Uuid::nil(),
+            database: db.database.clone(),
+            accounts: Arc::default(),
+            commits: Arc::default(),
+        }),
+        Arc::new(AllowAll),
+        vec![Arc::new(DropSeededEvents)],
+    )
+}
+
 async fn create_seeded_tenant(db: &TestDatabase, tenant_key: &str) -> Result<()> {
     let tenant_id: Uuid = tenant_key.parse()?;
     let slug = TenantSlug::try_from(format!("t-{}", tenant_id.simple()))?;
     let details = TenantDetails::new("Team".to_owned(), slug)?;
-    db.library
+    let library = seeding_library(db)?;
+    library
         .run_write(async |write| {
             let input = NewTenant::builder()
                 .id(tenant_key.to_owned())
@@ -161,8 +176,12 @@ async fn create_seeded_tenant(db: &TestDatabase, tenant_key: &str) -> Result<()>
 }
 
 async fn add_missing_people(db: &TestDatabase, tenant_key: &str, missing: &[Uuid]) -> Result<()> {
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let library = seeding_library(db)?;
     for person in missing {
-        db.library
+        library
             .run_write(async |write| {
                 let username = format!("p-{}", person.simple());
                 add_person(
@@ -587,6 +606,42 @@ impl ChangeConsumer for AppendedEvents {
             .map(|mut captured| captured.extend_from_slice(events))
             .map_err(|error| anyhow::anyhow!("{error}"));
         Box::pin(ready(result))
+    }
+}
+
+#[derive(DeriveIden)]
+enum EventLogTable {
+    Id,
+    #[sea_orm(iden = "event")]
+    Table,
+}
+
+struct DropSeededEvents;
+
+impl ChangeConsumer for DropSeededEvents {
+    fn name(&self) -> &str {
+        "drop_seeded_events"
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let ids: Vec<Uuid> = events.iter().map(|event| event.id).collect();
+            if !ids.is_empty() {
+                transaction
+                    .execute(
+                        &Query::delete()
+                            .from_table(EventLogTable::Table)
+                            .and_where(Expr::col(EventLogTable::Id).is_in(ids))
+                            .to_owned(),
+                    )
+                    .await?;
+            }
+            Ok(())
+        })
     }
 }
 
