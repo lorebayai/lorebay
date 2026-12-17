@@ -285,8 +285,8 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `surface-raised` | Sheets and cards, inputs, table bodies. |
 | `surface-sunken` | The sidebar and icon rail, trays, code blocks, wells, chips and meter tracks. |
 | `surface-tray` | The window behind the app shell and standalone pages. |
-| `surface-hover` | Hovered and current items. |
-| `button-hover` | Hovered secondary, ghost and icon buttons and disabled text buttons. |
+| `surface-hover` | Hovered and current items, and disabled buttons and fields. |
+| `button-hover` | Hovered secondary, ghost and icon buttons and disabled secondary icon buttons. |
 | `surface-overlay` | Menus, popovers, dialogs. |
 | `outline-subtle` | Dividers and card borders. |
 | `outline` | Stronger dividers, table borders and secondary button borders. |
@@ -689,7 +689,7 @@ here.
 - **Buttons.** Primary, secondary, ghost and danger, with at most one primary
   per view. Secondary buttons have an `outline` border. Ghost labels start
   muted and take `on-surface` on hover. A disabled text button has
-  `button-hover` behind `on-surface-muted` text and a transparent border.
+  `surface-hover` behind `on-surface-muted` text and a transparent border.
   Put its reason below the action by default, or name the missing step in the
   label when there is one. Loading retains the variant's colors and width.
   After `duration-loading-delay`, the visible label crossfades through a
@@ -881,7 +881,7 @@ here.
   the visible selection to the profile photo or organization logo. Cancel
   restores the latest saved selection or the opening view.
 - **Textarea.** Use an `outline-strong` border on the raised surface and a
-  `button-hover` fill for disabled fields. Reason and
+  `surface-hover` fill for disabled fields. Reason and
   goal text grow from three to eight lines, then scroll. For a reason,
   count Unicode code points from 160, warn from 180, and show an error
   above 200. Until the reason is valid, Send names the needed change and
@@ -2132,7 +2132,7 @@ here.
   and the line is read aloud once. In a comment composer the line replaces
   the composer's own failed-send line. While the server reports it still
   works on the write, or after no answer to a write that isn't safe to send
-  again, the action stays locked, has a disabled button's `button-hover`
+  again, the action stays locked, has a disabled button's `surface-hover`
   behind `on-surface-muted` text, and keeps its focus.
 - **LoadMore.** A list read in order, such as a feed, an inbox, comments or
   a roster, grows a page at a time from a secondary button centered under
@@ -2772,11 +2772,11 @@ components:
   button-ghost: {backgroundColor: transparent, textColor: "{colors.on-surface-muted}"}
   button-ghost-hover: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface}"}
   button-danger: {backgroundColor: "{colors.danger}", textColor: "{colors.surface-raised}"}
-  button-disabled: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface-muted}"}
+  button-disabled: {backgroundColor: "{colors.surface-hover}", textColor: "{colors.on-surface-muted}"}
   icon-button: {size: "{spacing.control-md}", rounded: "{rounded.md}", textColor: "{colors.on-surface-muted}"}
   icon-button-hover: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface}"}
   icon-button-disabled: {textColor: "{colors.on-surface-subtle}"}
-  icon-button-secondary-disabled: {textColor: "{colors.outline-strong}"}
+  icon-button-secondary-disabled: {backgroundColor: "{colors.button-hover}", textColor: "{colors.outline-strong}"}
   icon-button-sm: {size: "{spacing.control-sm}"}
   page-header-compact: {typography: "600 1.5rem/1.2 var(--font-fraunces)"}
   page-header-toolbar: {width: 340px}

@@ -85,7 +85,7 @@
     [data-disabled],
     [aria-disabled="true"]
   ) {
-  background: var(--button-disabled-background-color);
+  background: var(--icon-button-secondary-disabled-background-color);
   color: var(--icon-button-secondary-disabled-text-color);
   box-shadow: none;
 }

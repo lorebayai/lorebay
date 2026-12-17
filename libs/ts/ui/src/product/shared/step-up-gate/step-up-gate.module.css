@@ -101,7 +101,7 @@
 .verifyActions .provider[data-disabled] {
   background: color-mix(
     in srgb,
-    var(--color-button-hover) 65%,
+    var(--button-disabled-background-color) 65%,
     var(--color-surface-raised)
   );
   color: var(--color-on-surface-muted);
