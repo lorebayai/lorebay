@@ -76,7 +76,7 @@ pub async fn renew_task_claim(
             .holding_sign_in_id
             .zip(task.holding_session_key.as_deref())
             == caller.holding_session();
-    if task.state == "working" && same_session {
+    if matches!(task.state.as_str(), "working" | "waiting") && same_session {
         super::task_leases::renew_lease_only(write, caller, &mut task).await?;
     }
     let result = full_task(

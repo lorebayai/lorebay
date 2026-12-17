@@ -6,16 +6,17 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentFile, AgentFileRole, Caller, CallerError, CancelTaskInput, Checkpoint, CheckpointAdded,
+    AgentFile, AgentFileRole, Caller, CancelTaskInput, Checkpoint, CheckpointAdded,
     CheckpointSteps, CreatedTask, LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint,
     PageOptions, ParentTask, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason,
     TaskCancellation, TaskChanges, TaskClaim, TaskEnding, TaskFailure, TaskFailureInput,
     TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
     TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword, TaskNote, TaskRead, TaskReason,
     TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle,
-    TaskWrite, TenantError, add_checkpoint, cancel_task, change_task, claim_task, create_task,
-    decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    TaskWrite, add_checkpoint, cancel_task, change_task, claim_task, create_task, decode_task_id,
+    encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_outline, read_task, read_task_by_id, renew_task_claim,
+    validate_agent_session_key,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -2054,7 +2055,7 @@ struct ClaimRenewDigest {
 
 async fn prepare_claim_caller<S: WebApiState>(
     state: &S,
-    caller: Caller,
+    mut caller: Caller,
     request: &ClaimTaskRequest,
 ) -> Result<Caller, ApiProblem> {
     if !request.renew {
@@ -2071,15 +2072,7 @@ async fn prepare_claim_caller<S: WebApiState>(
     let Some(session_id) = request.session_id.as_deref() else {
         return Ok(caller);
     };
-    state
-        .caller_resolver()
-        .select_agent(&caller, None, Some(session_id))
-        .await
-        .map_err(|error| match error.downcast::<TenantError>() {
-            Ok(error) => ApiProblem::from(error),
-            Err(error) => match error.downcast::<CallerError>() {
-                Ok(error) => ApiProblem::from(error),
-                Err(error) => ApiProblem::internal(error.as_ref()),
-            },
-        })
+    validate_agent_session_key(Some(session_id))?;
+    caller.agent_session_key = Some(session_id.to_owned());
+    Ok(caller)
 }

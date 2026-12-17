@@ -1,12 +1,14 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, authorize_for_client, call, call_error,
-    invoke, knowledge_key, list_page, login, named_agent_id, request,
+    invoke, knowledge_key, list_page, login, millis, named_agent_id, request,
 };
 use crate::idempotency;
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
@@ -387,7 +389,11 @@ async fn assert_claim_renew_preserves_arrivals(
 ) {
     let task_id = task_1["task_id"].as_str().unwrap();
     let claim_path = format!("{}/{task_id}/claim", tasks_path());
-    for session_id in ["sess-a", "sess-b"] {
+    let mut prev_lapses_at: Option<i64> = None;
+    for session_id in ["sess-b", "sess-a"] {
+        if prev_lapses_at.is_some() {
+            sleep(Duration::from_millis(5)).await;
+        }
         let args = json!({"task_id":task_id,"renew":true,"session_id":session_id});
         let renewed = invoke(server, agent, "claim_task", args, NEWEST_VERSION).await;
         assert_eq!(renewed["isError"], false, "{renewed}");
@@ -398,6 +404,13 @@ async fn assert_claim_renew_preserves_arrivals(
                 .as_str()
                 .is_some_and(|text| text.starts_with("Arrived\n"))
         }));
+        let mcp_lapses = renewed["structuredContent"]["claim"]["lapses_at"]
+            .as_i64()
+            .unwrap();
+        if let Some(before) = prev_lapses_at {
+            assert!(mcp_lapses > before, "{mcp_lapses} <= {before}");
+            sleep(Duration::from_millis(5)).await;
+        }
         assert_mcp_arrivals(server, agent, Some("sess-a"), &[&req_1["id"]]).await;
         assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
         let body = json!({"renew":true,"session_id":session_id});
@@ -406,6 +419,13 @@ async fn assert_claim_renew_preserves_arrivals(
         let parsed = response.json::<Value>().await.unwrap();
         assert_eq!(parsed["outcome"], "done", "{parsed}");
         assert!(parsed.get("arrived").is_none(), "{parsed}");
+        let web_lapses = millis(&parsed["claim"]["lapses_at"]).as_i64().unwrap();
+        if prev_lapses_at.is_some() {
+            assert!(web_lapses > mcp_lapses, "{web_lapses} <= {mcp_lapses}");
+        } else {
+            assert_eq!(web_lapses, mcp_lapses);
+            prev_lapses_at = Some(mcp_lapses);
+        }
         assert_mcp_arrivals(server, agent, Some("sess-a"), &[&req_1["id"]]).await;
         assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
     }

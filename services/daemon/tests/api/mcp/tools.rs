@@ -587,10 +587,9 @@ async fn assert_multi_agent_selection(
     )
     .await;
     assert_eq!(unnamed["code"], "agent.not_named");
-    assert_eq!(
-        call(server, agent, "join_space", second).await["outcome"],
-        "done"
-    );
+    let second_joined = call(server, agent, "join_space", second).await;
+    assert_eq!(second_joined["outcome"], "done");
+    let second_agent_id = second_joined["agent"]["id"].as_str().unwrap();
     assert_eq!(
         call(server, agent, "get_session_start", json!({})).await["agents"]
             .as_array()
@@ -658,6 +657,34 @@ async fn assert_multi_agent_selection(
     )
     .await;
     assert_eq!(selected["agent"]["id"], joined["agent"]["id"]);
+    let second_start = call(
+        server,
+        agent,
+        "get_session_start",
+        json!({"agent_id":second_agent_id,"session_id":"sess-b"}),
+    )
+    .await;
+    assert_eq!(second_start["agent"]["id"], second_agent_id);
+    let agent_two_task = call(
+        server,
+        agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Second agent task","session_id":"sess-b"}),
+    )
+    .await;
+    let refused = request(
+        server,
+        agent,
+        Method::POST,
+        &format!(
+            "{}/{}/claim",
+            tasks_path(),
+            agent_two_task["task_id"].as_str().unwrap()
+        ),
+        json!({"renew":true,"session_id":"sess-b"}),
+    )
+    .await;
+    assert_problem(refused, StatusCode::CONFLICT, "task.held").await;
 
     let disconnected = request(
         server,

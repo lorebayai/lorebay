@@ -8,12 +8,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
-- `claim_task` (`POST .../tasks/{task}/claim` with optional `{renew, session_id}`
-  and MCP `claim_task` with optional `renew`) renews only a Working lease held
-  by the calling session, leaves `quiet` and `last_holder_write_at` untouched,
-  records no `task.claimed` event, omits arrivals, leaves any pending once-only
-  departure notice unconsumed, and returns any other non-held or Planned task
-  unchanged (`lorebay_core` adds `renew_task_claim`).
+- `claim_task` (`POST .../tasks/{task}/claim` with optional
+  `{renew, session_id}` and MCP `claim_task` with optional `renew`) renews only
+  a Working lease held by the calling session, leaves `quiet` and
+  `last_holder_write_at` untouched, records no `task.claimed` event, omits
+  arrivals, leaves any pending once-only departure notice unconsumed, and
+  returns another session's, Waiting, or Planned task unchanged (`lorebay_core`
+  adds `renew_task_claim`).
 - Periodic leased Core job `core.add_request_reminders` (`RequestRemindersJob`,
   `add_request_reminders`, `REQUEST_REMINDERS_LEASE`) records at most one
   `request.reminder_due` event (`REQUEST_REMINDER_DUE`) with its kept moment
