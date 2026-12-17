@@ -518,6 +518,7 @@ fn request_columns(table: &mut TableCreateStatement) {
     table
         .col(text_null(SpacePersonRequest::HostKind))
         .col(json_binary_null(SpacePersonRequest::HostTarget))
+        .col(text_null(SpacePersonRequest::HostTargetKind))
         .col(big_integer(SpacePersonRequest::TargetVersion).default(1))
         .check((
             "space_person_request_target_version_check",
@@ -634,6 +635,21 @@ fn request_checks(table: &mut TableCreateStatement) {
                 "question",
                 "approval",
             ]),
+        ))
+        .check((
+            "space_person_request_host_target_kind_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::HostTargetKind).is_null())
+                        .add(Expr::col(SpacePersonRequest::HostTarget).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::HostTargetKind).is_not_null())
+                        .add(Expr::col(SpacePersonRequest::HostTarget).is_not_null())
+                        .add(length(SpacePersonRequest::HostTargetKind).between(1, 64)),
+                ),
         ));
 }
 

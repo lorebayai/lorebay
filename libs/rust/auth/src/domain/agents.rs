@@ -8,9 +8,11 @@ use chrono::DateTime;
 use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
     AgentPromptError, AgentPromptInput, Caller, CallerError, Page, PageOptions, PromptKind,
-    Refusal, RefusalKind, SpaceRole, TenantError, VENDORS, WaitingProposal, load_agent_list_facts,
-    person_by_id, person_by_username, read_agent_prompt_transaction, read_agent_transaction,
+    Refusal, RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts, SpaceRole, TenantError,
+    VENDORS, WaitingProposal, load_agent_list_facts, person_by_id, person_by_username,
+    read_agent_prompt_transaction, read_agent_transaction,
 };
+use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
 use lorebay_types::{
     CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor, sha256_hex,
@@ -266,6 +268,17 @@ pub(crate) struct AgentCounts {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct ResolvedAgentRequestsPage {
+    pub items: Vec<ResolvedAgentRequest>,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub private_spaces: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentListPage {
     pub items: Vec<ListedAgent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -276,6 +289,9 @@ pub(crate) struct AgentListPage {
     pub total: Option<u64>,
     #[schema(required = true)]
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub resolved_requests: Option<ResolvedAgentRequestsPage>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -290,6 +306,7 @@ pub(crate) struct AgentListOptions {
     pub space: Vec<String>,
     pub q: Option<String>,
     pub sort: Option<String>,
+    pub resolved_requests_cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -615,12 +632,19 @@ struct ParsedListOptions {
     spaces: Vec<String>,
     q: Option<String>,
     sort: AgentSort,
+    resolved_requests_cursor: Option<String>,
 }
 
 impl ParsedListOptions {
     fn new(options: AgentListOptions) -> Result<Self, AgentError> {
         if !options.all && options.sponsor.is_some() {
             return Err(invalid_filter("sponsor", "Send `all=true` with `sponsor`."));
+        }
+        if !options.all && options.resolved_requests_cursor.is_some() {
+            return Err(invalid_filter(
+                "resolved_requests_cursor",
+                "Send `all=true` with `resolved_requests_cursor`.",
+            ));
         }
         let statuses = parse_enum_filters(&options.status, "status", "Choose a valid status.")?;
         let connections = parse_enum_filters(
@@ -655,6 +679,7 @@ impl ParsedListOptions {
             spaces: options.space,
             q,
             sort,
+            resolved_requests_cursor: options.resolved_requests_cursor,
         })
     }
 }
@@ -690,49 +715,83 @@ pub(crate) async fn list(
     let tenant = require_stored_id(&person.tenant_id)?;
     let sponsor = require_stored_id(&person.person_id)?;
     let library_caller = caller.library_caller();
+    let resolved_binding = resolved_requests_binding(&person.tenant_id, &person.account_id);
     let ((parsed, candidates, auth_facts), core_facts) =
         load_agent_list_facts(&state.library, &library_caller, async |tx| {
-            if (options.all || options.sponsor.is_some()) && !can_manage {
+            if (options.all
+                || options.sponsor.is_some()
+                || options.resolved_requests_cursor.is_some())
+                && !can_manage
+            {
                 return Err(role_not_allowed(tenant_name));
             }
             let parsed = ParsedListOptions::new(options.clone())?;
+            let resolved_after = decode_resolved_requests_cursor(
+                &resolved_binding,
+                parsed.resolved_requests_cursor.as_deref(),
+            )?;
             let (candidates, auth_facts) =
                 load_auth_candidates(tx, (tenant, sponsor), (parsed.all, cutoff, sign_in_cutoff))
                     .await?;
-            let request =
-                build_core_request(&candidates, parsed.all, &parsed.sponsor, &parsed.spaces);
+            let request = build_core_request(
+                &candidates,
+                &parsed,
+                options.page.cursor.as_deref(),
+                resolved_after,
+            );
             Ok(((parsed, candidates, auth_facts), request))
         })
         .await?;
-    let binding = list_cursor_binding(&person.tenant_id, &person.account_id, &parsed, &core_facts)?;
-    let after = decode_agent_cursor(&binding, options.page.cursor.as_deref())?;
-    let limit = options.page.page_size.min(MAX_AGENT_PAGE_LIMIT);
-    let index = AgentFactsIndex::new(&auth_facts);
+    build_list_page(
+        (&person.tenant_id, &person.account_id),
+        (&options.page, &resolved_binding),
+        (&parsed, candidates, &auth_facts, &core_facts),
+        time,
+    )
+}
+
+fn build_list_page(
+    (tenant_id, account_id): (&str, &str),
+    (page_options, resolved_binding): (&PageOptions, &CursorBinding),
+    (parsed, candidates, auth_facts, core_facts): (
+        &ParsedListOptions,
+        Vec<agent::Model>,
+        &AgentFacts,
+        &AgentListFacts,
+    ),
+    time: (i64, i64),
+) -> Result<AgentListPage, AgentError> {
+    let binding = list_cursor_binding(tenant_id, account_id, parsed, core_facts)?;
+    let after = decode_agent_cursor(&binding, page_options.cursor.as_deref())?;
+    let limit = page_options.page_size.min(MAX_AGENT_PAGE_LIMIT);
+    let index = AgentFactsIndex::new(auth_facts);
     let projected = build_projected_candidates(
         candidates,
         &index,
-        &core_facts,
+        core_facts,
         time,
         (parsed.all, parsed.sort),
     );
-    let (counts, total) = if options.page.cursor.is_none() {
+    let (counts, total) = if page_options.cursor.is_none() {
         let (counts, total) = compute_live_counts(&projected, parsed.all);
         (Some(counts), Some(total))
     } else {
         (None, None)
     };
-    let page =
-        filter_sort_and_paginate(projected, (&parsed, &core_facts), (after, limit, &binding))?;
+    let resolved_requests =
+        map_resolved_requests_page(resolved_binding, core_facts.resolved_requests.as_ref());
+    let page = filter_sort_and_paginate(projected, (parsed, core_facts), (after, limit, &binding))?;
     let items = page
         .0
         .into_iter()
-        .map(|entry| materialize_listed_agent(entry, &index, &core_facts, time))
+        .map(|entry| materialize_listed_agent(entry, &index, core_facts, time))
         .collect::<Result<Vec<_>, DbErr>>()?;
     Ok(AgentListPage {
         items,
         counts,
         total,
         next_cursor: page.1,
+        resolved_requests,
     })
 }
 
@@ -809,12 +868,12 @@ async fn load_auth_candidates(
 
 fn build_core_request(
     candidates: &[agent::Model],
-    all: bool,
-    sponsor_filter: &Option<String>,
-    space_filters: &[String],
+    parsed: &ParsedListOptions,
+    agent_cursor: Option<&str>,
+    resolved_requests_after: Option<KeysetPosition>,
 ) -> AgentListFactsRequest {
     let agent_ids: Vec<Uuid> = candidates.iter().map(|agent| agent.id).collect();
-    let sponsor_ids = if all {
+    let sponsor_ids = if parsed.all {
         let mut ids: Vec<Uuid> = candidates
             .iter()
             .map(|agent| agent.sponsor_person_id)
@@ -825,12 +884,66 @@ fn build_core_request(
     } else {
         Vec::new()
     };
+    let include_resolved_requests =
+        parsed.all && (agent_cursor.is_none() || resolved_requests_after.is_some());
     AgentListFactsRequest::builder()
         .agent_ids(agent_ids)
         .sponsor_ids(sponsor_ids)
-        .sponsor_filter(sponsor_filter.clone())
-        .space_filters(space_filters.to_vec())
+        .sponsor_filter(parsed.sponsor.clone())
+        .space_filters(parsed.spaces.clone())
+        .include_resolved_requests(include_resolved_requests)
+        .resolved_requests_after(resolved_requests_after)
         .build()
+}
+
+fn resolved_requests_binding(tenant_id: &str, account_id: &str) -> CursorBinding {
+    CursorBinding::builder()
+        .list(format!("agent-resolved-requests:{tenant_id}"))
+        .caller(account_id.to_owned())
+        .version(1_u16)
+        .build()
+}
+
+fn decode_resolved_requests_cursor(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<KeysetPosition>, AgentError> {
+    let Some(cursor) = cursor else {
+        return Ok(None);
+    };
+    let position = decode_keyset_cursor(binding, cursor).map_err(|_| {
+        invalid_filter(
+            "resolved_requests_cursor",
+            "Use the cursor from the previous page.",
+        )
+    })?;
+    let SortKey::Time(at) = position.sort_key else {
+        return Err(invalid_filter(
+            "resolved_requests_cursor",
+            "Use the cursor from the previous page.",
+        ));
+    };
+    if cursor_timestamp(at).is_none() {
+        return Err(invalid_filter(
+            "resolved_requests_cursor",
+            "Use the cursor from the previous page.",
+        ));
+    }
+    Ok(Some(position))
+}
+
+fn map_resolved_requests_page(
+    binding: &CursorBinding,
+    facts: Option<&ResolvedAgentRequestsFacts>,
+) -> Option<ResolvedAgentRequestsPage> {
+    facts.map(|facts| ResolvedAgentRequestsPage {
+        items: facts.items.clone(),
+        next_cursor: facts
+            .next
+            .as_ref()
+            .map(|position| encode_keyset_cursor(binding, position)),
+        private_spaces: facts.private_spaces,
+    })
 }
 
 fn list_cursor_binding(

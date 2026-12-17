@@ -196,11 +196,11 @@ pub async fn ask_request(
     // Host targets have no Core version and use version 1 even when linked to a task.
     row.target_version = 1;
     row.host_kind = Some(input.kind);
-    row.host_target = input
-        .target
-        .map(serde_json::to_value)
-        .transpose()
-        .map_err(anyhow::Error::from)?;
+    if let Some(target) = input.target {
+        validate_host_target_kind(&target.kind)?;
+        row.host_target_kind = Some(target.kind.clone());
+        row.host_target = Some(serde_json::to_value(target).map_err(anyhow::Error::from)?);
+    }
     persist_ask(write, caller, row, operation, cleaner).await
 }
 
@@ -577,6 +577,7 @@ fn new_request(
         reminded_at: None,
         host_kind: None,
         host_target: None,
+        host_target_kind: None,
     })
 }
 
@@ -780,4 +781,23 @@ fn prepare_host_words(
             },
         ),
     }
+}
+
+fn validate_host_target_kind(kind: &str) -> Result<(), PersonRequestError> {
+    const HOST_TARGET_KIND_MAX_CHARACTERS: usize = 64;
+    if kind.trim().is_empty() || kind.contains('\0') {
+        return Err(invalid(
+            "target.kind",
+            "target.kind must contain text without NUL bytes.",
+        ));
+    }
+    let actual = kind.chars().count();
+    if actual > HOST_TARGET_KIND_MAX_CHARACTERS {
+        return Err(PersonRequestError::TooManyCharacters {
+            field: "target.kind",
+            actual,
+            limit: HOST_TARGET_KIND_MAX_CHARACTERS,
+        });
+    }
+    Ok(())
 }

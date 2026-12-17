@@ -1465,8 +1465,9 @@ async fn open_host_request(
     (agent, host_waiter): (Uuid, Uuid),
     (host_kind, time): (String, DateTimeWithTimeZone),
 ) -> Result<Uuid, AgentMembershipError> {
+    let target_kind = "agent";
     let target = serde_json::to_value(HostTarget {
-        kind: "agent".into(),
+        kind: target_kind.into(),
         id: agent.to_string(),
         title: identity.name.clone(),
     })
@@ -1475,7 +1476,7 @@ async fn open_host_request(
         caller,
         identity,
         (agent, host_waiter),
-        (host_kind, target, time),
+        (host_kind, target_kind, target, time),
     )?;
     let r_id = r.id;
     PersonRequestRepository::builder()
@@ -1503,7 +1504,7 @@ fn build_host_request_model(
     caller: &Caller,
     identity: &AgentIdentity,
     (agent, host_waiter): (Uuid, Uuid),
-    (host_kind, target, time): (String, serde_json::Value, DateTimeWithTimeZone),
+    (host_kind, target_kind, target, time): (String, &str, serde_json::Value, DateTimeWithTimeZone),
 ) -> Result<space_person_request::Model, AgentMembershipError> {
     Ok(space_person_request::Model {
         id: Uuid::now_v7(),
@@ -1524,6 +1525,7 @@ fn build_host_request_model(
         created_at: time,
         host_kind: Some(host_kind),
         host_target: Some(target),
+        host_target_kind: Some(target_kind.into()),
         target_version: 1,
         blocking: true,
         if_no_answer_at: None,

@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
+use lorebay_database::cursor_timestamp;
+use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
     SelectStatement, WindowStatement,
@@ -370,26 +372,88 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         spaces: &[Uuid],
         agents: &[Uuid],
-        ids: &[Uuid],
         now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
-        if spaces.is_empty() || (agents.is_empty() && ids.is_empty()) {
+        if spaces.is_empty() || agents.is_empty() {
             return Ok(Vec::new());
-        }
-        let mut condition = Condition::any();
-        if !agents.is_empty() {
-            condition = condition.add(Column::RequesterAgentId.is_in(agents.iter().copied()));
-        }
-        if !ids.is_empty() {
-            condition = condition.add(Column::Id.is_in(ids.iter().copied()));
         }
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::Kind.eq("agent_join"))
+            .filter(Column::RequesterAgentId.is_in(agents.iter().copied()))
             .filter(effective_request_status(now).eq("pending"))
-            .filter(condition)
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
+    }
+
+    pub async fn resolved_for_agents_page(
+        &self,
+        (tenant, reader): (Uuid, Uuid),
+        after: Option<&KeysetPosition>,
+        limit: u64,
+    ) -> Result<(Vec<Model>, Option<KeysetPosition>), DbErr> {
+        if limit == 0 {
+            return Ok((Vec::new(), None));
+        }
+        let visible = reader_active_spaces(reader);
+        let mut query = resolved_agent_requests_query(tenant).filter(
+            Condition::any()
+                .add(Column::SpaceId.is_null())
+                .add(Column::SpaceId.in_subquery(visible)),
+        );
+        if let Some(after) = after {
+            let SortKey::Time(at) = after.sort_key else {
+                return Err(DbErr::Custom(
+                    "Invalid resolved agent request cursor sort key".into(),
+                ));
+            };
+            let after_at = cursor_timestamp(at).ok_or_else(|| {
+                DbErr::Custom("Resolved agent request cursor time is out of range".into())
+            })?;
+            let columns = Expr::tuple([Expr::col(Column::DecidedAt), Expr::col(Column::Id)]);
+            let values = Expr::tuple([Expr::val(after_at.fixed_offset()), Expr::val(after.id)]);
+            query = query.filter(columns.lt(values));
+        }
+        let fetch_limit = limit.saturating_add(1);
+        let mut rows = query
+            .order_by_desc(Column::DecidedAt)
+            .order_by_desc(Column::Id)
+            .limit(fetch_limit)
+            .all(self.connection)
+            .await?;
+        let page_limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        let has_more = rows.len() > page_limit;
+        rows.truncate(page_limit);
+        let next = if has_more {
+            rows.last().and_then(|row| {
+                row.decided_at.map(|at| KeysetPosition {
+                    sort_key: SortKey::Time(at.with_timezone(&Utc).into()),
+                    id: row.id,
+                })
+            })
+        } else {
+            None
+        };
+        Ok((rows, next))
+    }
+
+    pub async fn private_resolved_agent_spaces_count(
+        &self,
+        tenant: Uuid,
+        reader: Uuid,
+    ) -> Result<u64, DbErr> {
+        let visible = reader_active_spaces(reader);
+        let count: i64 = resolved_agent_requests_query(tenant)
+            .filter(Column::SpaceId.is_not_null())
+            .filter(Column::SpaceId.not_in_subquery(visible))
+            .select_only()
+            .expr(Func::count_distinct(Expr::col(Column::SpaceId)))
+            .into_tuple()
+            .one(self.connection)
+            .await?
+            .unwrap_or(0);
+        Ok(u64::try_from(Ord::max(count, 0)).unwrap_or(0))
     }
     pub async fn list(&self, request: PersonRequestListRequest<'_>) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find().filter(Column::SpaceId.eq(stored_id(request.space)));
@@ -550,6 +614,19 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         };
         found.try_get_by_index(0)
     }
+}
+
+fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {
+    Entity::find()
+        .filter(Column::TenantId.eq(tenant))
+        .filter(Column::Status.eq("resolved"))
+        .filter(
+            Condition::any().add(Column::Kind.eq("agent_join")).add(
+                Condition::all()
+                    .add(Column::Kind.eq("approval"))
+                    .add(Column::HostTargetKind.eq("agent")),
+            ),
+        )
 }
 
 fn live_tenants() -> SelectStatement {
