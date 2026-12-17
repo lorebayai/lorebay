@@ -860,6 +860,7 @@ fn new_parent(
         reminded_at: None,
         host_kind: None,
         host_target: None,
+        host_target_kind: None,
         cause: None,
         reason: None,
         decided_by: None,

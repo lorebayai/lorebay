@@ -397,12 +397,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             return Ok((Vec::new(), None));
         }
         let visible = reader_active_spaces(reader);
-        let mut query =
-            resolved_agent_requests_query(self.connection.get_database_backend(), tenant).filter(
-                Condition::any()
-                    .add(Column::SpaceId.is_null())
-                    .add(Column::SpaceId.in_subquery(visible)),
-            );
+        let mut query = resolved_agent_requests_query(tenant).filter(
+            Condition::any()
+                .add(Column::SpaceId.is_null())
+                .add(Column::SpaceId.in_subquery(visible)),
+        );
         if let Some(after) = after {
             let SortKey::Time(at) = after.sort_key else {
                 return Err(DbErr::Custom(
@@ -445,16 +444,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         reader: Uuid,
     ) -> Result<u64, DbErr> {
         let visible = reader_active_spaces(reader);
-        let count: i64 =
-            resolved_agent_requests_query(self.connection.get_database_backend(), tenant)
-                .filter(Column::SpaceId.is_not_null())
-                .filter(Column::SpaceId.not_in_subquery(visible))
-                .select_only()
-                .expr(Func::count_distinct(Expr::col(Column::SpaceId)))
-                .into_tuple()
-                .one(self.connection)
-                .await?
-                .unwrap_or(0);
+        let count: i64 = resolved_agent_requests_query(tenant)
+            .filter(Column::SpaceId.is_not_null())
+            .filter(Column::SpaceId.not_in_subquery(visible))
+            .select_only()
+            .expr(Func::count_distinct(Expr::col(Column::SpaceId)))
+            .into_tuple()
+            .one(self.connection)
+            .await?
+            .unwrap_or(0);
         Ok(u64::try_from(Ord::max(count, 0)).unwrap_or(0))
     }
     pub async fn list(&self, request: PersonRequestListRequest<'_>) -> Result<Vec<Model>, DbErr> {
@@ -618,14 +616,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     }
 }
 
-fn resolved_agent_requests_query(backend: DbBackend, tenant: Uuid) -> sea_orm::Select<Entity> {
-    let target_kind = if backend == DbBackend::Postgres {
-        Func::cust(Alias::new("jsonb_extract_path_text"))
-            .args([Expr::col(Column::HostTarget), Expr::val("kind")])
-    } else {
-        Func::cust(Alias::new("json_extract"))
-            .args([Expr::col(Column::HostTarget), Expr::val("$.kind")])
-    };
+fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {
     Entity::find()
         .filter(Column::TenantId.eq(tenant))
         .filter(Column::Status.eq("resolved"))
@@ -633,7 +624,7 @@ fn resolved_agent_requests_query(backend: DbBackend, tenant: Uuid) -> sea_orm::S
             Condition::any().add(Column::Kind.eq("agent_join")).add(
                 Condition::all()
                     .add(Column::Kind.eq("approval"))
-                    .add(Expr::expr(target_kind).eq("agent")),
+                    .add(Column::HostTargetKind.eq("agent")),
             ),
         )
 }

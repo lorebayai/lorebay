@@ -2,23 +2,27 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AskHostRequest, AskQuestionOption, AskedRequest, Caller, CallerError,
-    CreatedTask, DecisionRequiredParts, HostRequestKind, HostRequestWords, HostTarget,
+    ActorChannel, AgentListFactsRequest, AskHostRequest, AskQuestionOption, AskedRequest, Caller,
+    CallerError, CreatedTask, DecisionRequiredParts, HostRequestKind, HostRequestWords, HostTarget,
     KindDecision, KindDecisionAsk, KindOperation, LibraryState, PageOptions, PersonRequestError,
     PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, RequestAnswer,
     RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskGroup,
     TaskGroupQuery, TaskState, WaitingRequestFilters, Write, answer_request, approve_request,
     ask_request, change_space_member_role, decline_request, list_person_requests, list_task_groups,
-    list_waiting_requests, read_person_request, read_task_by_id,
+    list_waiting_requests, load_agent_list_facts, read_person_request, read_task_by_id,
 };
-use sea_orm::{DatabaseTransaction, DbBackend};
+use sea_orm::sea_query::{Alias, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, filters, next_pid, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, PERSON_ID, Pause, SPACE, TENANT_ID, filters, next_pid, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::questions::{backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
@@ -212,6 +216,89 @@ async fn refuses_ask(fixture: &Fixture) -> anyhow::Result<()> {
         .is_empty()
     );
     assert!(request_events(fixture).await?.is_empty());
+    assert_invalid_host_target_kinds(&state, fixture).await?;
+    assert_host_target_kind_constraint(fixture).await?;
+    Ok(())
+}
+
+async fn assert_invalid_host_target_kinds(
+    state: &LibraryState,
+    fixture: &Fixture,
+) -> anyhow::Result<()> {
+    for bad_kind in [
+        String::new(),
+        "   ".into(),
+        "agent\0".into(),
+        "a".repeat(65),
+    ] {
+        let mut request = input(&fixture.person, RequestForm::Approval);
+        request.target.as_mut().unwrap().kind = bad_kind;
+        let error = ask(state, &fixture.agent, request).await.unwrap_err();
+        assert_eq!(error.code(), "validation.failed");
+        assert!(
+            matches!(
+                error,
+                PersonRequestError::Validation {
+                    field: "target.kind",
+                    ..
+                } | PersonRequestError::TooManyCharacters {
+                    field: "target.kind",
+                    limit: 64,
+                    ..
+                }
+            ),
+            "unexpected error: {error:?}"
+        );
+    }
+    Ok(())
+}
+
+async fn assert_host_target_kind_constraint(fixture: &Fixture) -> anyhow::Result<()> {
+    let tenant_id = Uuid::parse_str(TENANT_ID)?;
+    let person_id = Uuid::parse_str(PERSON_ID)?;
+    let target = json!({"kind": "agent", "id": "a-1", "title": "Agent"});
+    let cases: [(&str, Option<Value>, Option<String>); 4] = [
+        ("missing target", None, Some("agent".into())),
+        ("missing kind", Some(target.clone()), None),
+        ("empty kind", Some(target.clone()), Some(String::new())),
+        ("overlong kind", Some(target), Some("a".repeat(65))),
+    ];
+    for (label, host_target, host_target_kind) in cases {
+        let statement = Query::insert()
+            .into_table(Alias::new("space_person_request"))
+            .columns(
+                [
+                    "id",
+                    "tenant_id",
+                    "requested_by",
+                    "status",
+                    "kind",
+                    "created_at",
+                    "host_kind",
+                    "host_target",
+                    "host_target_kind",
+                ]
+                .map(Alias::new),
+            )
+            .values_panic([
+                Uuid::now_v7().into(),
+                tenant_id.into(),
+                person_id.into(),
+                "pending".into(),
+                "approval".into(),
+                Utc::now().fixed_offset().into(),
+                "ref.vendor_check".into(),
+                host_target.into(),
+                host_target_kind.into(),
+            ])
+            .to_owned();
+        let err = fixture.database.execute(&statement).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("space_person_request_host_target_kind_check"),
+            "{label}: expected host_target_kind CHECK failure, got {err}"
+        );
+    }
     Ok(())
 }
 
@@ -311,6 +398,54 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
         1
     );
     decides_task_linked_at_result_v2(fixture, &state, &counts).await?;
+    assert_resolved_agent_target_filtering(fixture, &state).await?;
+    Ok(())
+}
+
+async fn assert_resolved_agent_target_filtering(
+    fixture: &Fixture,
+    state: &LibraryState,
+) -> anyhow::Result<()> {
+    let mut request = input(&fixture.person, RequestForm::Approval);
+    request.target = Some(HostTarget {
+        kind: "agent".into(),
+        id: "vendor-42".into(),
+        title: "Agent worker".into(),
+    });
+    let opened = ask(state, &fixture.agent, request).await?;
+    let agent_request_id = opened.request.details.id;
+    state
+        .run_write(async |write| {
+            approve_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &agent_request_id,
+                RequestApproval::default(),
+            )
+            .await
+        })
+        .await?;
+    let (_, facts) = load_agent_list_facts(state, &fixture.person, async |_| {
+        Ok::<_, lorebay_core::AgentListError>((
+            (),
+            AgentListFactsRequest::builder()
+                .agent_ids(Vec::new())
+                .sponsor_ids(Vec::new())
+                .sponsor_filter(None)
+                .space_filters(Vec::new())
+                .include_resolved_requests(true)
+                .build(),
+        ))
+    })
+    .await?;
+    let resolved = facts
+        .resolved_requests
+        .ok_or_else(|| anyhow::anyhow!("missing resolved requests"))?;
+    assert_eq!(resolved.items.len(), 1);
+    assert_eq!(resolved.items[0].id, agent_request_id);
+    assert_eq!(resolved.items[0].target.kind, "agent");
+    assert_eq!(resolved.private_spaces, Some(0));
     Ok(())
 }
 

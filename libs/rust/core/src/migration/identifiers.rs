@@ -111,6 +111,7 @@ pub(super) enum SpacePersonRequest {
     FromTaskId,
     HostKind,
     HostTarget,
+    HostTargetKind,
     Id,
     IfNoAnswerAt,
     IfNoAnswerText,

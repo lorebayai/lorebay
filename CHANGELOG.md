@@ -29,6 +29,10 @@ that depends on a crate under `libs/rust/` can observe.
   adds `RESOLVED_AGENT_REQUESTS_PAGE_SIZE`, `ResolvedAgentRequestsFacts`,
   `ResolvedAgentRequest`, `ResolvedRequestSpace`, `ResolvedRequestAsker`, and
   `ResolvedRequestTarget`.
+- **Breaking (schema):** The request create migration adds the nullable
+  `space_person_request.host_target_kind` column with
+  `space_person_request_host_target_kind_check`. Recreate development
+  databases.
 - **Breaking (Web API, OpenAPI):** Removed unserved `failed` and `blocked`
   from `AgentStatus`, `AgentStatusCounts`, `ListAgentsQuery.status` (requests
   with `?status=failed` or `?status=blocked` answer `422 validation.failed`),
