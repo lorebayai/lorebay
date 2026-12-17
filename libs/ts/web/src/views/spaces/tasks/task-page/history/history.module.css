@@ -58,6 +58,7 @@
 }
 
 .strip {
+  container: chapter-strip / inline-size;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: stretch;
@@ -95,13 +96,37 @@
 .chapters[data-scrolls] {
   --strip-edge-left: 0px;
   --strip-edge-right: 0px;
+  --strip-columns: 1;
 
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(var(--chapter-spine-column-width), 1fr);
+  grid-auto-columns: minmax(calc(100% / var(--strip-columns)), 1fr);
   overflow: auto hidden;
   overscroll-behavior-inline: contain;
+  scroll-snap-type: inline mandatory;
   scrollbar-width: none;
+}
+
+.chapters[data-scrolls] > li {
+  scroll-snap-align: start;
+}
+
+@container chapter-strip (width >= 27.5rem) {
+  .chapters[data-scrolls] {
+    --strip-columns: 2;
+  }
+}
+
+@container chapter-strip (width >= 38.5rem) {
+  .chapters[data-scrolls] {
+    --strip-columns: 3;
+  }
+}
+
+@container chapter-strip (width >= 49.5rem) {
+  .chapters[data-scrolls] {
+    --strip-columns: 4;
+  }
 }
 
 .chapters[data-scrolls]:is([data-fade-start], [data-fade-end]) {
