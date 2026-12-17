@@ -624,7 +624,7 @@ pub(crate) fn validate_schema(
     Ok(())
 }
 
-/// A preview ignores paging, and Core checks a history's once the caller may read the task.
+// A preview ignores paging, and Core checks a history's once the caller may read the task.
 fn skips_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> bool {
     match tool.handler {
         ToolHandler::Core(ToolName::GetTask) => previews(caller, values),
