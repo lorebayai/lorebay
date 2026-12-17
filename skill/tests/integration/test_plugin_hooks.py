@@ -666,6 +666,179 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 choices_after = json.loads((data_dir / "choices.json").read_text(encoding="utf-8"))
                 self.assertEqual(choices_after["repositories"][str(repo.resolve())]["agent_id"], "agent-b")
                 self.assertEqual(choices_after["repositories"][str(repo.resolve())]["agent_name"], "Tern")
+
+                # Switching agent via explicit agent_id without space_id must not inherit previous agent's space.
+                switch_no_space = _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-1",
+                        "cwd": str(repo),
+                        "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                        "tool_input": {"agent_id": "agent-c", "title": "Task C"},
+                        "tool_response": {"structuredContent": {"task": {"id": "task-3"}}},
+                    },
+                    env,
+                )
+                self.assertEqual(switch_no_space.returncode, 0, switch_no_space.stderr)
+                choices_c = json.loads((data_dir / "choices.json").read_text(encoding="utf-8"))
+                repo_c = choices_c["repositories"][str(repo.resolve())]
+                self.assertEqual(repo_c["agent_id"], "agent-c")
+                for stale_key in ("agent_name", "space_id", "space_slug"):
+                    self.assertNotIn(stale_key, repo_c)
+                sessions_c = json.loads((data_dir / "sessions.json").read_text(encoding="utf-8"))["sessions"]
+                self.assertEqual(sessions_c["sess-1"]["agent_id"], "agent-c")
+                for stale_key in ("agent_name", "space_id", "space_slug"):
+                    self.assertNotIn(stale_key, sessions_c["sess-1"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_switching_agent_clears_stale_space_in_choices_and_sessions(self):
+        next_response = {
+            "agent": {"id": "agent-a", "name": "Harbor"},
+            "space": {"id": "space-a", "slug": "alpha"},
+            "text": "ok-a",
+        }
+
+        def responder(_query, _auth, _count):
+            return 200, next_response
+
+        server = _start_fake_server(responder)
+        try:
+            port = server.server_address[1]
+            mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                repo = root / "repo"
+                repo.mkdir()
+                subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                env, data_dir = _setup_claude_env(root / "home", mcp_url)
+                choices_path = data_dir / "choices.json"
+                sessions_path = data_dir / "sessions.json"
+
+                # Start sess-1 and bind agent-a with space-a/alpha and an open-schema key.
+                self.assertEqual(
+                    _run_hook("session-start", {"session_id": "sess-1", "cwd": str(repo), "source": "startup"}, env).returncode,
+                    0,
+                )
+                self.assertEqual(
+                    _run_hook(
+                        "post-tool-use",
+                        {
+                            "session_id": "sess-1",
+                            "cwd": str(repo),
+                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_input": {},
+                            "tool_response": {
+                                "agent": {"id": "agent-a", "name": "Harbor"},
+                                "space": {"id": "space-a", "slug": "alpha"},
+                            },
+                        },
+                        env,
+                    ).returncode,
+                    0,
+                )
+                choices_doc = json.loads(choices_path.read_text(encoding="utf-8"))
+                choices_doc["repositories"][str(repo.resolve())]["confirmed"] = True
+                choices_path.write_text(json.dumps(choices_doc), encoding="utf-8")
+
+                # Switch from agent-a to agent-b via get_session_start with no space returned.
+                self.assertEqual(
+                    _run_hook(
+                        "post-tool-use",
+                        {
+                            "session_id": "sess-1",
+                            "cwd": str(repo),
+                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_input": {"agent_id": "agent-b"},
+                            "tool_response": {
+                                "agent": {"id": "agent-b", "name": "Tern"},
+                                "spaces": [{"id": "space-b1"}, {"id": "space-b2"}],
+                            },
+                        },
+                        env,
+                    ).returncode,
+                    0,
+                )
+                choices_after = json.loads(choices_path.read_text(encoding="utf-8"))
+                repo_choice = choices_after["repositories"][str(repo.resolve())]
+                self.assertEqual(repo_choice["agent_id"], "agent-b")
+                self.assertEqual(repo_choice["agent_name"], "Tern")
+                self.assertTrue(repo_choice["confirmed"])
+                self.assertNotIn("space_id", repo_choice)
+                self.assertNotIn("space_slug", repo_choice)
+
+                sessions_after = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]
+                self.assertEqual(sessions_after["sess-1"]["agent_id"], "agent-b")
+                self.assertEqual(sessions_after["sess-1"]["agent_name"], "Tern")
+                self.assertNotIn("space_id", sessions_after["sess-1"])
+                self.assertNotIn("space_slug", sessions_after["sess-1"])
+
+                # Subsequent compact hook requests agent-b without agent-a's space.
+                next_response = {"agent": {"id": "agent-b", "name": "Tern"}, "text": "compact-b"}
+                compact_res = _run_hook(
+                    "session-start",
+                    {"session_id": "sess-1", "cwd": str(repo), "source": "compact"},
+                    env,
+                )
+                self.assertEqual(compact_res.returncode, 0, compact_res.stderr)
+                compact_query = server.state["requests"][-1]["query"]
+                self.assertEqual(compact_query.get("agent_id"), "agent-b")
+                self.assertNotIn("space", compact_query)
+
+                # Same agent updating space_id without space_slug drops stale space_slug.
+                self.assertEqual(
+                    _run_hook(
+                        "post-tool-use",
+                        {
+                            "session_id": "sess-1",
+                            "cwd": str(repo),
+                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_input": {"agent_id": "agent-b", "space_id": "space-b1"},
+                            "tool_response": {
+                                "agent": {"id": "agent-b", "name": "Tern"},
+                                "space": {"id": "space-b1", "slug": "beta-one"},
+                            },
+                        },
+                        env,
+                    ).returncode,
+                    0,
+                )
+                self.assertEqual(
+                    _run_hook(
+                        "post-tool-use",
+                        {
+                            "session_id": "sess-1",
+                            "cwd": str(repo),
+                            "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                            "tool_input": {"space_id": "space-b2", "title": "Switch space"},
+                            "tool_response": {"structuredContent": {"task": {"id": "task-b2"}}},
+                        },
+                        env,
+                    ).returncode,
+                    0,
+                )
+                repo_space2 = json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo.resolve())]
+                self.assertEqual(repo_space2["space_id"], "space-b2")
+                self.assertNotIn("space_slug", repo_space2)
+                sess_space2 = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]
+                self.assertEqual(sess_space2["space_id"], "space-b2")
+                self.assertNotIn("space_slug", sess_space2)
+
+                # SessionStart update_session clears agent_name, space_id, and space_slug if server switches agent without them.
+                next_response = {"agent": {"id": "agent-d"}, "text": "ok-d"}
+                self.assertEqual(
+                    _run_hook(
+                        "session-start",
+                        {"session_id": "sess-1", "cwd": str(repo), "source": "compact"},
+                        env,
+                    ).returncode,
+                    0,
+                )
+                sess_d = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]
+                self.assertEqual(sess_d["agent_id"], "agent-d")
+                for stale_key in ("agent_name", "space_id", "space_slug"):
+                    self.assertNotIn(stale_key, sess_d)
         finally:
             server.shutdown()
             server.server_close()

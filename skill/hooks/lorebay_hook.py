@@ -49,6 +49,7 @@ WORK_TOOLS = frozenset({
     "ask_approval",
 })
 SERVER_SCOPED_FIELDS = ("agent_id", "agent_name", "space_id", "space_slug", "tenant", "namespace")
+AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug")
 
 
 class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -687,28 +688,22 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     if status != 200 or not isinstance(body, dict):
         return 0
 
-    agent_obj = body.get("agent") if isinstance(body.get("agent"), dict) else {}
-    space_obj = body.get("space") if isinstance(body.get("space"), dict) else {}
+    fields = _extract_fields("get_session_start", {}, body, None)
+    if fields is None:
+        space_obj = body.get("space") if isinstance(body.get("space"), dict) else {}
+        fields = {}
+        if isinstance(space_obj.get("id"), str) and space_obj["id"]:
+            fields["space_id"] = space_obj["id"]
+        if isinstance(space_obj.get("slug"), str) and space_obj["slug"]:
+            fields["space_slug"] = space_obj["slug"]
 
     def update_session(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
-        if _normalize_url(entry.get("server")) != mcp_url:
-            for key in SERVER_SCOPED_FIELDS:
-                entry.pop(key, None)
-        entry["start_cwd"] = entry.get("start_cwd") or start_cwd
-        entry["server"] = mcp_url
-        entry["tenant"] = namespace
-        entry["updated_at"] = time.time()
-        if isinstance(agent_obj.get("id"), str) and agent_obj["id"]:
-            entry["agent_id"] = agent_obj["id"]
-        if isinstance(agent_obj.get("name"), str) and agent_obj["name"]:
-            entry["agent_name"] = agent_obj["name"]
-        if isinstance(space_obj.get("id"), str) and space_obj["id"]:
-            entry["space_id"] = space_obj["id"]
-        if isinstance(space_obj.get("slug"), str) and space_obj["slug"]:
-            entry["space_slug"] = space_obj["slug"]
-        current[session_id] = entry
+        updated = _merge_entry(entry, fields, namespace, mcp_url)
+        updated["start_cwd"] = entry.get("start_cwd") or start_cwd
+        updated["updated_at"] = time.time()
+        current[session_id] = updated
         return {"version": 1, "sessions": prune_sessions(current)}
 
     update_json_file(paths["sessions"], update_session)
@@ -777,19 +772,21 @@ def _extract_fields(
         explicit_agent = tool_input.get("agent_id")
         if isinstance(explicit_agent, str) and explicit_agent.strip():
             agent_id = explicit_agent.strip()
-            if session_rec and agent_id == session_rec.get("agent_id"):
-                agent_name = session_rec.get("agent_name")
         elif session_rec:
             agent_id = session_rec.get("agent_id")
+        same_session_agent = bool(
+            session_rec and isinstance(agent_id, str) and agent_id and agent_id == session_rec.get("agent_id")
+        )
+        if same_session_agent:
             agent_name = session_rec.get("agent_name")
-        if isinstance(tool_input.get("space_id"), str) and tool_input["space_id"]:
-            space_id = tool_input["space_id"]
+        if isinstance(tool_input.get("space_id"), str) and tool_input["space_id"].strip():
+            space_id = tool_input["space_id"].strip()
         elif isinstance(result.get("space"), dict):
             space_id = result["space"].get("id")
             space_slug = result["space"].get("slug")
-        elif isinstance(result.get("space_id"), str) and result["space_id"]:
-            space_id = result["space_id"]
-        elif session_rec:
+        elif isinstance(result.get("space_id"), str) and result["space_id"].strip():
+            space_id = result["space_id"].strip()
+        elif same_session_agent:
             space_id = session_rec.get("space_id")
             space_slug = session_rec.get("space_slug")
     else:
@@ -812,19 +809,27 @@ def _merge_entry(entry: dict[str, Any], fields: dict[str, str], namespace: str, 
     if _normalize_url(merged.get("server")) != mcp_url:
         for key in SERVER_SCOPED_FIELDS:
             merged.pop(key, None)
-    old_agent_id = merged.get("agent_id")
-    old_space_id = merged.get("space_id")
-    merged["agent_id"] = fields["agent_id"]
+    new_agent_id = fields.get("agent_id")
+    if new_agent_id:
+        old_agent_id = merged.get("agent_id")
+        if old_agent_id and new_agent_id != old_agent_id:
+            for key in AGENT_SCOPED_FIELDS:
+                merged.pop(key, None)
+        elif not old_agent_id and "agent_name" not in fields:
+            merged.pop("agent_name", None)
+        merged["agent_id"] = new_agent_id
     if "agent_name" in fields:
         merged["agent_name"] = fields["agent_name"]
-    elif old_agent_id != fields["agent_id"]:
-        merged.pop("agent_name", None)
+    old_space_id = merged.get("space_id")
+    old_space_slug = merged.get("space_slug")
     if "space_id" in fields:
         merged["space_id"] = fields["space_id"]
         if old_space_id != fields["space_id"] and "space_slug" not in fields:
             merged.pop("space_slug", None)
     if "space_slug" in fields:
         merged["space_slug"] = fields["space_slug"]
+        if old_space_slug != fields["space_slug"] and "space_id" not in fields:
+            merged.pop("space_id", None)
     merged["tenant"] = namespace
     merged["server"] = mcp_url
     return merged
@@ -865,8 +870,11 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     session_rec = sessions.get(session_id) if (session_id and isinstance(sessions.get(session_id), dict)) else None
     save_cwd = (session_rec.get("start_cwd") if session_rec else None) or fallback_cwd
+    active_session_rec = (
+        session_rec if (session_rec and _normalize_url(session_rec.get("server")) == mcp_url) else None
+    )
 
-    fields = _extract_fields(bare_name, tool_input, result, session_rec)
+    fields = _extract_fields(bare_name, tool_input, result, active_session_rec)
     if fields is None:
         return 0
 
