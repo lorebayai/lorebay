@@ -730,8 +730,7 @@ here.
 - **Own-agent Approvals.** Own-agent Approvals show the agent's wanted act,
   the full recipient set once, the destination and role, and its cost line
   in the same decision block on the card, in Inbox and on step-up. A phone
-  keeps the approving action first in a full-width stack pinned below the
-  scrolling facts.
+  pins the actions in a full-width stack below the scrolling facts.
 - **Inbox All.** Use the same list and pane. Put the actor and kind mark,
   subject, space, state and time in the same places on every row. Use a
   fixed gutter for the unread dot and keep Mark as read or unread in the
@@ -808,12 +807,12 @@ here.
   size on Confirm and on its form. The wider card holds the connector
   values and instructions. Embedded prompts can use a leading title.
   On a phone the standalone card hugs its content. Stack full-width actions
-  beneath it, primary first, with a compact gap. For Step-up, center the
-  wordmark inside the decision card. On a phone the decision sits directly
-  on the page surface. A focused Goal confirmation uses the record
-  appearance with a content-height card up to 620px wide, including on a
-  phone. Put Back to goal with the brand and retain the checks, evidence
-  and consequences above the actions.
+  beneath it with a compact gap. For Step-up, center the wordmark inside
+  the decision card. On a phone the decision sits directly on the page
+  surface. A focused Goal confirmation uses the record appearance with a
+  content-height card up to 620px wide, including on a phone. Put Back to
+  goal with the brand and retain the checks, evidence and consequences
+  above the actions.
   Second step, authenticator recovery and Account deleted use the
   `outcome` appearance. Bring the desktop card up to the wordmark and leave
   24px between the phone card and its actions.
@@ -1807,11 +1806,11 @@ here.
   In personal setup, the action label stands on its own. When copying
   fails, select the value for manual copying.
 - **SecretOnceField.** Show a new token in a dialog with the token name in
-  the interface typeface and the secret in monospace. Put quiet Done before
-  filled Copy in the right-aligned desktop footer. On a phone, put Copy
-  first and stack both actions at full width and 48px or taller. Before a
-  successful copy, Done asks whether to close anyway or copy and close.
-  After dismissal, the token list shows the masked value.
+  the interface typeface and the secret in monospace. Pair quiet Done with
+  filled Copy, the main action. On a phone, stack both at full width and
+  48px or taller. Before a successful copy, Done asks whether to close
+  anyway or copy and close. After dismissal, the token list shows the
+  masked value.
   In the ordinary backup-code receipt, lay out ten codes in two rows on
   desktop and two columns in a phone sheet. Keep Copy and Download side by
   side until the available width would split a label, then stack them.
@@ -1896,21 +1895,27 @@ here.
   from its trigger at 97% scale over 150ms. Neighboring tips and keyboard
   focus open immediately. The hover exit takes 110ms. Use inverse Kbd caps
   for shortcuts and show a full name only when the visible name is cut off.
+- **Action placement.** Dialogs, popovers and sheets end with their actions,
+  and so do FocusedPage cards that confirm the reader's own step. On desktop
+  the other action comes first and the submitting action last. Dialogs align
+  them to the right, and FocusedPage cards give them equal widths.
+  Decision blocks and inline editors in a page align their actions to the
+  content's start edge, main action first. They include a request in chat,
+  in the Inbox, in a record pane or on step-up, and a settings row's field
+  editor. Headers, toolbars, rows and banners keep their actions at the
+  trailing end. Every phone stack puts the main action first.
 - **Dialogs.** A `headline-sm` title with its description 4px below it,
-  20px padding, buttons on the right 20px below the content, an
-  `outline-subtle` border and `shadow-float`. Alert dialogs use
-  `surface-raised`, with the description 6px below the title and the
-  buttons 16px below it. Opening by keyboard focuses the first control;
-  the dialog itself never shows a focus ring.
+  20px padding, buttons 20px below the content, an `outline-subtle`
+  border and `shadow-float`. Alert dialogs use `surface-raised`, with the
+  description 6px below the title and the buttons 16px below it. Opening
+  by keyboard focuses the first control; the dialog itself never shows a
+  focus ring.
   When a long form has a validation count needed to submit, keep it
   visible with the action as the form content scrolls. The divided 600px
   layout puts the close control on the title line, with rules below the
   header and above the pinned footer. Its phone sheet uses 16px insets
   and stacked 48px actions. A full phone panel replaces Close with Back.
   The `form` layout uses a 620px desktop frame with a scrollable middle.
-  Confirm and form dialogs put the other action first and the submitting
-  action at the right end on desktop. A phone stack puts the submitting
-  action first.
 - **CommandPalette.** Open and close instantly. On desktop it opens near
   the top of the page over a scrim, with a search field, a scrollable
   result list and a keyboard-hint footer. On phones search fills the
@@ -1931,9 +1936,8 @@ here.
   uses a sheet with a handle and Close, a short summary at its own height,
   and a long summary scrolling above the pinned actions.
   On small touch screens use a raised sheet with a drag handle and full-width
-  actions, with the confirm action at the top of the stack. When confirmation
-  requires typed text or a reason, the disabled confirm label says what's
-  missing in `on-surface-muted`.
+  actions. When confirmation requires typed text or a reason, the disabled
+  confirm label says what's missing in `on-surface-muted`.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -1958,8 +1962,7 @@ here.
 - **Sheets.** On small touch screens, selects, comboboxes and dialogs
   other than alert dialogs rise from the bottom edge with a drag handle,
   over `scrim`. Selects, comboboxes, dialogs and bottom drawers use
-  `surface-raised` with 18px top corners. A sheet's actions stack full
-  width, the main one first.
+  `surface-raised` with 18px top corners. A sheet's actions stack full width.
   Drawers are sheets from any edge, such as the navigation drawer in a compact
   standalone TopBar.
 - **Popover.** An anchored popover is 320px wide with 12px corners and grows
