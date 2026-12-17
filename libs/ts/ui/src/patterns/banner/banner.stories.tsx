@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { CircleX, FilePen, FolderInput, History, Unlink } from "lucide-react";
 import { useRef } from "react";
+import { fn } from "storybook/test";
 import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
 import { Tray } from "../../primitives/tray";
@@ -65,7 +66,7 @@ const meta = {
   component: Banner,
   tags: ["autodocs"],
   parameters: { layout: "fullscreen" },
-  args: change,
+  args: { ...change, onDismiss: fn() },
   render: (args) => <Column {...args} />,
 } satisfies Meta<typeof Banner>;
 

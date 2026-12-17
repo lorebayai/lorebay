@@ -39,6 +39,11 @@ export type BannerProps = Omit<PartProps<"div">, "title"> & {
   surface?: "default" | "sunken";
   /** Request a focus destination, with the next available control as a fallback. */
   dismissFocusTarget?: () => HTMLElement | null;
+  /**
+   * Called once when someone presses the X that `dismissFocusTarget` draws. Keep the banner
+   * mounted after the call: removing it at once skips the collapse and the announcement.
+   */
+  onDismiss?: () => void;
   dismissLabel?: string;
   /** Announced after dismissal. */
   dismissedAnnouncement?: string;
@@ -110,6 +115,7 @@ export function Banner({
   layout = "inline",
   surface = "default",
   dismissFocusTarget,
+  onDismiss,
   dismissLabel = "Dismiss",
   dismissedAnnouncement = "Banner dismissed",
   spot,
@@ -139,6 +145,7 @@ export function Banner({
         const root = clipper.current?.parentElement;
         if (root) moveDismissedBannerFocus(root, dismissFocusTarget());
         setDismissed(true);
+        onDismiss?.();
       }}
     />
   );
