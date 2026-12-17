@@ -135,7 +135,7 @@ export function InboxRecord({
     days: InboxViewProps["answerDays"];
     review: Request["review"];
   }>();
-  const { phone, actors, spaces, readTime } = view;
+  const { phone, actors, org, spaces, readTime } = view;
   const detailId = request?.id ?? activity?.id;
   const current = foldChild ?? request;
   const navigation =
@@ -199,6 +199,7 @@ export function InboxRecord({
           item={activity}
           phone={phone}
           actors={actors}
+          org={org}
           spaces={spaces}
           readTime={readTime}
           readAction={readAction}

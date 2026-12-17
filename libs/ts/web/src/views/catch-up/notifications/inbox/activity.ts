@@ -23,6 +23,8 @@ export type Activity = {
   id: string;
   actor?: string;
   actorType?: KindActor["type"];
+  /** True when the update belongs to the viewer's account rather than an org. */
+  account?: boolean;
   by?: string;
   verb?: string;
   object?: string;
@@ -146,11 +148,13 @@ export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
   const known = Object.hasOwn(updateKinds, update.kind)
     ? updateKinds[update.kind as keyof typeof updateKinds]
     : undefined;
+  const account = update.account && !update.org && !update.space;
   return {
     id: update.id,
     updateId: update.id,
     actor: update.agent?.name ?? update.org?.name,
     actorType: update.agent ? "agent" : update.org ? "org" : undefined,
+    account: account || undefined,
     by: update.agent?.name,
     text: update.text,
     note: "",

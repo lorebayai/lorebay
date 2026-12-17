@@ -99,6 +99,8 @@ interface InboxContentProps {
   unread: ReadonlySet<string>;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
   actors: Readonly<Record<string, KindActor>>;
+  /** Current org mark used for org-scoped rows without an actor. */
+  org?: KindActor;
   provenance: Readonly<Record<string, readonly ProvenanceSegment[]>>;
   readTime: ReadActivityTime;
   /** Waiting total for this namespace, independent of the loaded window. */

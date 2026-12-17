@@ -50,18 +50,38 @@ const openWords: Partial<Record<NonNullable<Activity["kind"]>, string>> = {
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+const lorebayActor: KindActor = { name: "Lorebay", type: "org" };
+
 function rowActor(
   item: Activity,
   actors: Readonly<Record<string, KindActor>>,
+  org?: KindActor,
 ): KindActor {
-  if (!item.actor) {
-    return actors.Lorebay ?? { name: "Lorebay", type: "org" };
+  if (item.actor) {
+    const known = actors[item.actor];
+    if (known) {
+      return item.actorType === "org" &&
+        org &&
+        item.actor === org.name &&
+        org.logo &&
+        !known.logo
+        ? { ...known, logo: org.logo }
+        : known;
+    }
+    if (item.actorType === "org" && org && item.actor === org.name) {
+      return org;
+    }
+    return item.actorType
+      ? { name: item.actor, type: item.actorType }
+      : { name: item.actor };
+  }
+  if (item.account) {
+    return actors.Lorebay ?? lorebayActor;
   }
   return (
-    actors[item.actor] ??
-    (item.actorType
-      ? { name: item.actor, type: item.actorType }
-      : { name: item.actor })
+    (org && (org.logo ? org : (actors[org.name] ?? org))) ??
+    actors.Lorebay ??
+    lorebayActor
   );
 }
 
@@ -69,6 +89,7 @@ export function AllList({
   rows,
   phone,
   actors,
+  org,
   spaces,
   readTime,
   selected,
@@ -84,6 +105,7 @@ export function AllList({
   rows: readonly Activity[];
   phone: boolean;
   actors: Readonly<Record<string, KindActor>>;
+  org?: KindActor;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
   readTime: ReadActivityTime;
   selected?: string;
@@ -136,7 +158,7 @@ export function AllList({
                   {item.kind && (
                     <KindMark
                       className={css.activityMark}
-                      actor={rowActor(item, actors)}
+                      actor={rowActor(item, actors, org)}
                       kind={item.kind}
                     />
                   )}
@@ -239,6 +261,7 @@ export function ActivityDetail({
   readAction,
   phone,
   actors,
+  org,
   spaces,
   readTime,
   navigation,
@@ -247,6 +270,7 @@ export function ActivityDetail({
   item: Activity;
   phone: boolean;
   actors: Readonly<Record<string, KindActor>>;
+  org?: KindActor;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
   readTime: ReadActivityTime;
   readAction?: { unread: boolean; disabled?: boolean; toggle: () => void };
@@ -333,7 +357,7 @@ export function ActivityDetail({
       </div>
       <div className={css.activityIdentity}>
         {item.kind && (
-          <KindMark actor={rowActor(item, actors)} kind={item.kind} />
+          <KindMark actor={rowActor(item, actors, org)} kind={item.kind} />
         )}
         <h2 className={css.activityTitle} data-pane-heading tabIndex={-1}>
           <Sentence item={item} />
