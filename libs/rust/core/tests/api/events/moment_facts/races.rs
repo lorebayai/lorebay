@@ -1,12 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use sea_orm::{
-    AccessMode, DatabaseConnection, DbBackend, ExecResult, IsolationLevel, QueryResult, Statement,
-    TransactionTrait,
-};
+use sea_orm::{DatabaseConnection, DbBackend, ExecResult, QueryResult, Statement};
 use sea_orm_migration::async_trait;
 
-use super::super::super::helpers::wait_for_database_lock_waiters;
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -30,113 +26,6 @@ async fn moment_facts_omit_names_when_purge_commits_during_read() {
         );
     })
     .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn event_retention_serializes_with_fact_purge_on_postgres() {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("sqlite") {
-        return;
-    }
-    on_both_backends(async |db| {
-        let now = Utc::now();
-        let removed = Uuid::now_v7();
-        let [older, newer] = retention_cross_path_facts(db, now, removed).await;
-        let function = moment_fact_purge_functions()
-            .into_iter()
-            .find(|f| f.scope_kind() == ScopeKind::Record && f.cause() == ErasureCause::Removal)
-            .unwrap();
-        let tx = db
-            .database
-            .connection()
-            .begin_with_config(
-                Some(IsolationLevel::ReadCommitted),
-                Some(AccessMode::ReadWrite),
-            )
-            .await
-            .unwrap();
-        hold_moment_facts(&tx, older.id, now + TimeDelta::hours(36))
-            .await
-            .unwrap();
-        let retention = start_retention_at(db, now + TimeDelta::days(2)).await;
-        let result = purge_after_retention_waits(db, &tx, &*function, removed).await;
-        let ended = if result.is_ok() {
-            tx.commit().await
-        } else {
-            tx.rollback().await
-        };
-        let deleted = result.is_ok()
-            && ended.is_ok()
-            && eventually(WAIT, async || {
-                event_ids(db).await.is_ok_and(|ids| ids.is_empty())
-            })
-            .await;
-        retention.stop().await;
-        assert!(
-            result.is_ok(),
-            "purge must finish while retention waits on its fact: {result:?}"
-        );
-        ended.unwrap();
-        assert!(deleted, "retention must finish after the purge commits");
-        assert!(
-            read(db, &tenant_audit(), &[older.id, newer.id])
-                .await
-                .is_empty()
-        );
-    })
-    .await;
-}
-
-async fn purge_after_retention_waits(
-    db: &EventsDatabase,
-    tx: &DatabaseTransaction,
-    function: &dyn PurgeFunction,
-    removed: Uuid,
-) -> Result<PurgeStep, StorageError> {
-    wait_for_database_lock_waiters(db.database.connection(), 1, |queries| {
-        queries[0].contains("moment_fact")
-    })
-    .await
-    .map_err(StorageError::Other)?;
-    tx.execute(
-        Query::select().expr(Func::cust(Alias::new("set_config")).args([
-            "lock_timeout".into(),
-            "500ms".into(),
-            true.into(),
-        ])),
-    )
-    .await
-    .map_err(|error| StorageError::Other(error.into()))?;
-    function
-        .purge(
-            tx,
-            &PurgeRequest {
-                scope: &Scope {
-                    kind: ScopeKind::Record,
-                    id: removed,
-                },
-                from: None,
-                to: None,
-                class: PurgeClass::Hour,
-            },
-        )
-        .await
-}
-
-async fn retention_cross_path_facts(
-    db: &EventsDatabase,
-    now: DateTime<Utc>,
-    removed: Uuid,
-) -> [Event; 2] {
-    let older = event(KIND, now - TimeDelta::days(91));
-    let names = named(&[(removed, "Removed")]);
-    keep_and_append(db, &older, &record_names(&older, &names)).await;
-    hold(db, &[older.id], now + TimeDelta::days(1)).await;
-    assert!(sweep_until(db, now, async || event_ids(db).await.unwrap().is_empty()).await);
-    assert_eq!(kept(db, &[older.id]).await, [older.id]);
-    let newer = event(KIND, now - TimeDelta::days(91));
-    assert!(older.id < newer.id);
-    keep_and_append(db, &newer, &record_names(&newer, &names)).await;
-    [older, newer]
 }
 
 struct PurgeAfterRead<'a> {

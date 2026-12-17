@@ -12,10 +12,10 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeFunction, PurgeRequest,
-    PurgeStep, Scope, ScopeKind, StorageError, erase, purge_functions,
+    Scope, ScopeKind, StorageError, erase, purge_functions,
 };
 use sea_orm::sea_query::{Alias, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
+use sea_orm::{ConnectionTrait, DbErr};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
