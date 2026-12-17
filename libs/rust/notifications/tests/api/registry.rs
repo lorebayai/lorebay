@@ -464,12 +464,12 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     };
     assert_eq!(
         always_sent(&registry, &all, |_| true),
-        "Security, changes to your access, copies of decisions recorded in your name, review receipts, and accepted handoffs.",
+        "Security, changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "the account setting groups Security, places the intrinsic copy before Host phrases, and omits dormant types"
     );
     assert_eq!(
         always_sent(&registry, &all, |_| false),
-        "Security, changes to your access, and accepted handoffs.",
+        "Security, changes to your access, accepted handoffs, and extra policy receipts.",
         "unreleased declarations cannot contribute their words or trigger a copy"
     );
 
@@ -488,7 +488,7 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     };
     assert_eq!(
         always_sent(&registry, &transactional_only, |_| true),
-        "Changes to your access, copies of decisions recorded in your name, review receipts, and accepted handoffs.",
+        "Changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "relay copies need a transactional identity independently of other classes"
     );
     let export = always_declaration("example.exports", "your exports");
@@ -546,12 +546,54 @@ fn always_sent_registry() -> Result<TypeRegistry> {
     addressed.relay_copy = RelayCopy::On;
     let mut dormant = always_declaration("example.f_dormant", "dormant notices");
     dormant.moments = [("example.dormant".into(), Vec::new())].into();
+    let mut extra = declaration("example.g_extra", &[("example.extra", &[1])]);
+    extra.extra_policies = vec![
+        EventPolicy::builder()
+            .class(NotificationClass::Transactional)
+            .email(EmailRule::Always {
+                phrase: "extra policy receipts".into(),
+                pace: EmailPace::AtOnce,
+            })
+            .build(),
+    ];
 
     let mut registry = core_types();
     registry.extend([
-        review, handoff, duplicate, security, relay, addressed, dormant,
+        review, handoff, duplicate, security, relay, addressed, dormant, extra,
     ]);
     Ok(TypeRegistry::new(registry)?)
+}
+
+#[test]
+fn policy_for_rejects_undeclared_override() {
+    struct UndeclaredPolicyNotice;
+
+    impl TypeHandler for UndeclaredPolicyNotice {
+        fn fields(&self, _event: &Event) -> Option<Fields> {
+            None
+        }
+
+        fn policy(&self, _fields: &Fields) -> Option<EventPolicy> {
+            Some(
+                EventPolicy::builder()
+                    .class(NotificationClass::Transactional)
+                    .update_kind(Some(UpdateKind::Result))
+                    .email(EmailRule::Never)
+                    .build(),
+            )
+        }
+
+        fn render(&self, _fields: &Fields, _context: &RenderContext) -> Option<RenderedText> {
+            None
+        }
+    }
+
+    let mut notice = declaration("example.undeclared", &[]);
+    notice.handler = Arc::new(UndeclaredPolicyNotice);
+    assert!(
+        notice.policy_for(&Fields::default()).is_none(),
+        "TypeHandler::policy cannot select an EventPolicy missing from extra_policies"
+    );
 }
 
 fn always_declaration(key: &str, phrase: &str) -> NotificationType {

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError};
@@ -6,14 +7,15 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_core::Event;
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
 use lorebay_notifications::{
     Action, AddressRead, AddressedSend, Category, Channel, CurrentNotification, Delivery,
-    DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, Link, NotificationClass,
-    NotificationFacts, Notifier, NotifierCapabilities, RenderContext, RenderedEmail, TypeRegistry,
-    core_types, list_deliveries,
+    DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EventPolicy, Fields, Link,
+    NotificationClass, NotificationFacts, NotificationType, Notifier, NotifierCapabilities,
+    RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
+    list_deliveries,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -23,7 +25,7 @@ use super::{
     queue_mail,
 };
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, WAIT, run_worker, with_database,
+    AT, CapturingNotifier, TestClock, TestDatabase, WAIT, run_worker, until, with_database,
     worker_settings,
 };
 use crate::pipeline::{Directory, fan_out, set_unavailable_kept_reader};
@@ -534,5 +536,235 @@ impl AddressRead for RecordAuthority {
                 ),
             })
         })
+    }
+}
+
+#[tokio::test]
+async fn extra_policies_deliver_individual_and_batched_summary_emails() -> Result<()> {
+    with_database(async |db| {
+        let start = AT.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(start));
+        let (notice, account, mut directory, events) = extra_policy_fixture(start)?;
+        queue_mail(db, vec![notice.clone()], &directory, &clock, &events).await?;
+        let queued = list_deliveries(db.database.connection(), account).await?;
+        assert_extra_policy_intents(&queued, &events[0]);
+
+        directory.slugs.insert(
+            events[0].tenant_id.context("missing tenant")?,
+            "acme".into(),
+        );
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        let jobs = run_worker(db, TypeRegistry::new(vec![notice])?, settings).await?;
+        let settled = until(async || {
+            let rows = list_deliveries(db.database.connection(), account).await?;
+            Ok(
+                (rows.len() == 7 && rows.iter().all(|row| row.state != DeliveryState::Pending))
+                    .then_some(rows),
+            )
+        })
+        .await;
+        jobs.stop().await;
+
+        let settled = settled?;
+        assert!(
+            settled.iter().all(|row| row.state == DeliveryState::Sent),
+            "every extra-policy email including the batched summary must deliver, got {settled:?}"
+        );
+        assert_extra_policy_emails(&notifier.emails())
+    })
+    .await
+}
+
+fn extra_policy_notice() -> NotificationType {
+    let transactional = EventPolicy::builder()
+        .class(NotificationClass::Transactional)
+        .update_kind(Some(UpdateKind::Result))
+        .email(EmailRule::Always {
+            phrase: "urgent notices".into(),
+            pace: EmailPace::AtOnce,
+        })
+        .build();
+    let batched = EventPolicy::builder()
+        .class(NotificationClass::Activity {
+            category: Some(Category::WaitingOnYou),
+        })
+        .update_kind(Some(UpdateKind::Answer))
+        .email(EmailRule::ByCategory {
+            pace: EmailPace::Batched,
+        })
+        .build();
+    NotificationType::builder()
+        .key("test.extra_policy")
+        .class(NotificationClass::Activity { category: None })
+        .update_kind(Some(UpdateKind::Task))
+        .email(EmailRule::Never)
+        .extra_policies(vec![transactional.clone(), batched.clone()])
+        .moments(BTreeMap::from([("test.extra_policy".into(), vec![1])]))
+        .handler(Arc::new(ExtraPolicyNotice {
+            transactional,
+            batched,
+        }))
+        .build()
+}
+
+fn extra_policy_fixture(
+    start: DateTime<Utc>,
+) -> Result<(NotificationType, Uuid, Directory, Vec<Event>)> {
+    let (template, mut directory) = fan_out(1)?;
+    let account = Uuid::from_u128(1);
+    let person = *template.recipients.first().context("missing person")?;
+    let tenant = template.tenant_id.context("missing tenant")?;
+    let agent = Uuid::now_v7();
+    let notice = extra_policy_notice();
+    directory
+        .addresses
+        .insert(account, "member@example.test".into());
+    directory
+        .zones
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(account, "UTC".into());
+    directory.summaries.insert(
+        (account, agent),
+        CurrentNotification::Ready(
+            NotificationFacts::builder()
+                .names(BTreeMap::from([
+                    (agent, "Harbor".into()),
+                    (tenant, "Acme".into()),
+                ]))
+                .build(),
+        ),
+    );
+    let modes = [
+        "never",
+        "transactional",
+        "batched",
+        "batched",
+        "batched",
+        "batched",
+        "batched",
+        "batched",
+    ];
+    let events = modes
+        .into_iter()
+        .map(|mode| {
+            let mut event = template.clone();
+            event.id = Uuid::now_v7();
+            event.kind = "test.extra_policy".into();
+            event.occurred_at = start;
+            event.metadata.insert("mode".into(), json!(mode));
+            event.actor = Some(
+                Actor::builder()
+                    .kind(ActorKind::Agent)
+                    .person_id(person)
+                    .agent_id(agent)
+                    .channel(ActorChannel::Mcp)
+                    .build(),
+            );
+            directory.current.insert(
+                (account, event.id),
+                CurrentNotification::Ready(NotificationFacts::default()),
+            );
+            event
+        })
+        .collect();
+    Ok((notice, account, directory, events))
+}
+
+fn assert_extra_policy_intents(queued: &[DeliveryIntent], never_event: &Event) {
+    assert_eq!(queued.len(), 7);
+    assert!(
+        !queued
+            .iter()
+            .any(|row| row.source_key == format!("event:{}", never_event.id)),
+        "baseline EmailRule::Never queues no delivery row"
+    );
+    assert_eq!(
+        queued
+            .iter()
+            .filter(|row| row.purpose == "notice" && row.class == EmailClass::Transactional)
+            .count(),
+        1
+    );
+    assert_eq!(
+        queued
+            .iter()
+            .filter(|row| row.purpose == "request" && row.class == EmailClass::Activity)
+            .count(),
+        5
+    );
+    assert_eq!(
+        queued
+            .iter()
+            .filter(|row| row.purpose == "batched" && row.class == EmailClass::Activity)
+            .count(),
+        1
+    );
+}
+
+fn assert_extra_policy_emails(emails: &[RenderedEmail]) -> Result<()> {
+    assert_eq!(emails.len(), 7);
+    let transactional: Vec<_> = emails
+        .iter()
+        .filter(|mail| mail.class == EmailClass::Transactional)
+        .collect();
+    assert_eq!(transactional.len(), 1);
+    assert_eq!(transactional[0].subject, "Notice transactional");
+    assert!(transactional[0].unsubscribe.is_none());
+
+    let batched_individual: Vec<_> = emails
+        .iter()
+        .filter(|mail| mail.class == EmailClass::Activity && mail.subject == "Notice batched")
+        .collect();
+    assert_eq!(batched_individual.len(), 5);
+    assert!(
+        batched_individual
+            .iter()
+            .all(|mail| mail.unsubscribe.is_some())
+    );
+
+    let summary = emails
+        .iter()
+        .find(|mail| mail.subject == "More from Harbor are waiting · open your Inbox")
+        .context("missing batched summary email")?;
+    assert_eq!(summary.class, EmailClass::Activity);
+    assert!(summary.unsubscribe.is_some());
+    assert!(
+        summary
+            .text
+            .contains("Open Waiting on you: https://lorebay.example.com/team/inbox?namespace=acme")
+    );
+    Ok(())
+}
+
+struct ExtraPolicyNotice {
+    transactional: EventPolicy,
+    batched: EventPolicy,
+}
+
+impl TypeHandler for ExtraPolicyNotice {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        let mode = event.metadata.get("mode")?.as_str()?;
+        Some(Fields(BTreeMap::from([("mode".into(), json!(mode))])))
+    }
+
+    fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
+        match fields.0.get("mode").and_then(Value::as_str) {
+            Some("transactional") => Some(self.transactional.clone()),
+            Some("batched") => Some(self.batched.clone()),
+            _ => None,
+        }
+    }
+
+    fn render(&self, fields: &Fields, _context: &RenderContext) -> Option<RenderedText> {
+        let mode = fields.0.get("mode")?.as_str()?;
+        let words = format!("Notice {mode}");
+        Some(
+            RenderedText::builder()
+                .subject(words.clone())
+                .lines(vec![words])
+                .build(),
+        )
     }
 }

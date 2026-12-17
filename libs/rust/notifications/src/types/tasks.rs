@@ -82,12 +82,10 @@ impl TypeHandler for TaskNotice {
 
     fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
         match self {
-            Self::Finished => match fields.text(STATE) {
-                Some(moments::DONE) => Some(finished_policy(UpdateKind::Result)),
-                Some(moments::FAILED) => Some(finished_policy(UpdateKind::Task)),
-                _ => None,
-            },
-            Self::Canceled => None,
+            Self::Finished if fields.text(STATE) == Some(moments::DONE) => {
+                Some(finished_policy(UpdateKind::Result))
+            }
+            Self::Finished | Self::Canceled => None,
         }
     }
 

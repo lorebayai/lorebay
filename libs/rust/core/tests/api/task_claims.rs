@@ -995,21 +995,7 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
         })
         .await
         .unwrap();
-    let self_cancel_events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
-        e.kind == "task.canceled"
-            && e.refs.record.as_ref().and_then(|r| r.key.as_deref())
-                == Some(self_abandoned.key.as_str())
-    })
-    .await
-    .unwrap();
-    let self_cancel_event = self_cancel_events
-        .iter()
-        .find(|e| {
-            e.kind == "task.canceled"
-                && e.refs.record.as_ref().and_then(|r| r.key.as_deref())
-                    == Some(self_abandoned.key.as_str())
-        })
-        .unwrap();
+    let self_cancel_event = wait_task_event(fixture, "task.canceled", &self_abandoned.key).await;
     assert!(self_cancel_event.recipients.is_empty());
     lorebay_core::change_space_member_role(&state, &fixture.person, SPACE, "bob", SpaceRole::Admin)
         .await
@@ -1184,21 +1170,7 @@ async fn assert_duplicate_cancel_success(
         .run_write(async |w| cancel_task(w, &fixture.agent, target(dup_cancel), valid).await)
         .await
         .unwrap();
-    let cancel_events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
-        e.kind == "task.canceled"
-            && e.refs.record.as_ref().and_then(|r| r.key.as_deref())
-                == Some(dup_cancel.key.as_str())
-    })
-    .await
-    .unwrap();
-    let cancel_event = cancel_events
-        .iter()
-        .find(|e| {
-            e.kind == "task.canceled"
-                && e.refs.record.as_ref().and_then(|r| r.key.as_deref())
-                    == Some(dup_cancel.key.as_str())
-        })
-        .unwrap();
+    let cancel_event = wait_task_event(fixture, "task.canceled", &dup_cancel.key).await;
     assert!(cancel_event.recipients.is_empty());
     let read = read_at(state, &fixture.person, dup_cancel).await;
     assert_eq!(read.state, TaskState::Canceled);

@@ -181,7 +181,7 @@ impl DeliveryWorker {
             (NOTICE_PURPOSE | REQUEST_PURPOSE | REMINDER_PURPOSE | BATCHED_PURPOSE, key) => {
                 let notice = self.registry.get(key).ok_or_else(unrenderable)?;
                 let event_policy = if row.purpose == BATCHED_PURPOSE {
-                    notice.default_policy()
+                    batched_policy(notice, &row.class)?
                 } else {
                     let fields = serde_json::from_value::<Fields>(row.fields.clone())
                         .map_err(|_| unrenderable())?;
@@ -568,4 +568,28 @@ fn unconfigured(key: &'static str) -> Resolution {
 
 const fn unrenderable() -> Resolution {
     Resolution::failed(Reason::Unrenderable)
+}
+
+fn batched_policy(notice: &NotificationType, row_class: &str) -> Result<EventPolicy, Resolution> {
+    if let Some(policy) = notice.all_policies().find(|policy| {
+        matches!(
+            policy.email,
+            EmailRule::Always {
+                pace: EmailPace::Batched,
+                ..
+            } | EmailRule::ByCategory {
+                pace: EmailPace::Batched
+            }
+        ) && EmailClass::from(policy.class).to_value() == row_class
+    }) {
+        return Ok(policy);
+    }
+    if notice
+        .all_policies()
+        .all(|policy| policy.email == EmailRule::Never)
+    {
+        Err(Resolution::Skipped(Reason::NoAccess))
+    } else {
+        Err(unrenderable())
+    }
 }
