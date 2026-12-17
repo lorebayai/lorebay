@@ -1,7 +1,7 @@
 # Lorebay skill
 
 Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record
-work in a Lorebay space. It targets Claude Code 2.1.347 or Codex 0.178.0 (or
+work in a Lorebay space. It targets Claude Code 2.1.347 or Codex 0.177.4 (or
 newer), with Python 3.11+ on `PATH` for the plugin's session-start and
 saved-choice hooks.
 
@@ -20,10 +20,11 @@ with `claude mcp remove --scope user lorebay`):
 claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#v0.1.4 --config mcp_url=<mcp>
 ```
 
-For Codex, run the install and connect command, then update
-`~/.codex/config.toml` so `sandbox_mode` sits above the first `[table]`
-(allowing network uploads) and `default_tools_approval_mode` sits inside
-`[mcp_servers.lorebay]` (for non-interactive runs such as `codex exec`):
+For Codex, run the install and connect command (interactive Codex prompts once
+to trust the plugin's hooks), then update `~/.codex/config.toml` so
+`sandbox_mode` sits above the first `[table]` (allowing network uploads) and
+`default_tools_approval_mode` sits inside `[mcp_servers.lorebay]` (for
+non-interactive runs such as `codex exec`):
 
 ```bash
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url <mcp>

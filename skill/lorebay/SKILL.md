@@ -291,8 +291,10 @@ with `ask_approval` and `task_id`. Ask the person you act for: pass
 `caller_person_id` from `list_spaces` as `to`. The task reads Waiting until
 every holding Question and Approval is answered, approved, declined or
 withdrawn, then resumes Working under the same holder. Never set `waiting` or
-resume it with `working` yourself; you may checkpoint, change or end it while it
-waits.
+resume it with `working` yourself. Update the result before asking a holding
+Question or Approval, not after: writing a `result` while a task waits marks
+its open Questions and Approvals stale and clears `waiting` (you may still
+checkpoint, change the title, or end the task while it waits).
 
 ### 13. Record further work after an ended task
 

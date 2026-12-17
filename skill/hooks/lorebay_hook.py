@@ -177,20 +177,39 @@ def _read_codex_mcp_url() -> str | None:
     return _normalize_url(lorebay.get("url")) if isinstance(lorebay, dict) else None
 
 
-def detect_harness() -> str | None:
-    if os.environ.get("CLAUDE_PLUGIN_OPTION_MCP_URL") or os.environ.get("CLAUDE_PLUGIN_DATA"):
-        return "claude"
-    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or str(Path(__file__).resolve())
-    parts = Path(plugin_root).parts
-    if ".codex" in parts:
+def _classify_plugin_path(path: Path, codex_dir: Path, claude_dir: Path) -> str | None:
+    resolved = path.expanduser().resolve()
+    if resolved.is_relative_to(codex_dir) or ".codex" in resolved.parts:
         return "codex"
-    if ".claude" in parts:
+    if resolved.is_relative_to(claude_dir) or ".claude" in resolved.parts:
         return "claude"
+    return None
+
+
+def detect_harness() -> str | None:
+    if os.environ.get("CLAUDE_PLUGIN_OPTION_MCP_URL", "").strip():
+        return "claude"
+    codex_dir = codex_home().expanduser().resolve()
+    claude_dir = claude_config_dir().expanduser().resolve()
+    candidates = [
+        Path(raw)
+        for key in ("PLUGIN_ROOT", "PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA")
+        if (raw := os.environ.get(key, "").strip())
+    ]
+    candidates.append(Path(__file__))
+    for candidate in candidates:
+        harness = _classify_plugin_path(candidate, codex_dir, claude_dir)
+        if harness is not None:
+            return harness
+    if os.environ.get("PLUGIN_ROOT", "").strip() or os.environ.get("PLUGIN_DATA", "").strip():
+        return "codex"
     has_codex = bool(os.environ.get("CODEX_HOME", "").strip())
     has_claude = bool(os.environ.get("CLAUDE_CONFIG_DIR", "").strip())
     if has_codex and not has_claude:
         return "codex"
     if has_claude and not has_codex:
+        return "claude"
+    if os.environ.get("CLAUDE_PLUGIN_DATA", "").strip():
         return "claude"
     if _read_claude_mcp_url():
         return "claude"

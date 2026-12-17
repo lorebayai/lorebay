@@ -130,6 +130,7 @@ class Harness:
         self.digest = None
         self.lock_fd = lock_fd
         self.hook_sessions = []
+        self._seen_codex_hook_items = set()
 
     def environment(self):
         environment = {key: value for key, value in os.environ.items()
@@ -202,7 +203,60 @@ class Harness:
                 "-c", 'mcp_servers.lorebay.default_tools_approval_mode="approve"',
                 "--skip-git-repo-check", "--json", "-",
             ]
-        self._run_claude_stream(command, text)
+        try:
+            self._run_claude_stream(command, text)
+        finally:
+            if self.home["harness"] == "codex" and self.session:
+                self._collect_codex_hook_context()
+
+    def _collect_codex_hook_context(self):
+        env = self.home["environment"]
+        raw = env.get("CODEX_HOME") or ""
+        codex_dir = Path(raw) if raw else Path(env.get("HOME") or Path.home()) / ".codex"
+        sessions_dir = codex_dir / "sessions"
+        if not sessions_dir.is_dir():
+            return
+        for rollout_path in sorted(sessions_dir.rglob(f"rollout-*-{self.session}.jsonl")):
+            try:
+                lines = rollout_path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for line_no, line in enumerate(lines, 1):
+                if not line.strip():
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict) or entry.get("type") != "response_item":
+                    continue
+                payload = entry.get("payload")
+                if not isinstance(payload, dict) or payload.get("type") != "message":
+                    continue
+                if payload.get("role") != "developer":
+                    continue
+                meta = payload.get("internal_chat_message_metadata_passthrough")
+                kinds = meta.get("content_item_kinds") if isinstance(meta, dict) else None
+                if not isinstance(kinds, list) or "hooks.additional_context" not in kinds:
+                    continue
+                item_id = payload.get("id") or f"{rollout_path}:{line_no}"
+                if item_id in self._seen_codex_hook_items:
+                    continue
+                self._seen_codex_hook_items.add(item_id)
+                content = payload.get("content")
+                if not isinstance(content, list):
+                    continue
+                text = "\n".join(
+                    part["text"]
+                    for part in content
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                )
+                if not text:
+                    continue
+                self.hook_sessions.append(self.session)
+                self.events.append(
+                    scrub({"type": "codex_hook_context", "session_id": self.session, "text": text}, self.clean)
+                )
 
     def compact(self):
         require(self.session, "Cannot compact before starting a session")

@@ -21,7 +21,7 @@ if str(TESTS_SKILL_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_SKILL_DIR))
 
 from configuration import ConfigurationError
-from harness import _CodexAppSession
+from harness import Harness, _CodexAppSession, sanitize
 from leases import HomeInUse, HomeLock
 
 
@@ -454,6 +454,113 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
             with self.subTest(label=label):
                 with self.assertRaisesRegex(RuntimeError, "Harness agent did not join the scenario space: claude"):
                     run_admit(members)
+
+    def test_codex_turn_collects_scrubbed_deduplicated_hook_context_from_rollout(self):
+        session_id = "01a2837f-134c-7960-81a8-15a23f8fa519"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            codex_dir = root / "codex-home"
+            rollout = (
+                codex_dir / "sessions" / "2026" / "12" / "17"
+                / f"rollout-2026-12-17T10-00-00-{session_id}.jsonl"
+            )
+            fake_codex = root / "fake-codex.py"
+            fake_codex.write_text(
+                f"""#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+sys.stdin.read()
+rollout = Path({str(rollout)!r})
+rollout.parent.mkdir(parents=True, exist_ok=True)
+if not rollout.exists():
+    lines = [
+        {{
+            "type": "response_item",
+            "payload": {{
+                "type": "message",
+                "id": "msg-user-1",
+                "role": "developer",
+                "content": [{{"type": "input_text", "text": "ignored"}}],
+                "internal_chat_message_metadata_passthrough": {{
+                    "content_item_kinds": ["user.text"],
+                }},
+            }},
+        }},
+        {{
+            "type": "response_item",
+            "payload": {{
+                "type": "message",
+                "id": "msg-hook-1",
+                "role": "developer",
+                "content": [{{
+                    "type": "input_text",
+                    "text": "Briefing 1 token=secret-tok-123 url=https://lorebay.example.com/mcp/acme",
+                }}],
+                "internal_chat_message_metadata_passthrough": {{
+                    "content_item_kinds": ["hooks.additional_context"],
+                }},
+            }},
+        }},
+    ]
+    rollout.write_text("\\n".join(json.dumps(item) for item in lines) + "\\n", encoding="utf-8")
+else:
+    item2 = {{
+        "type": "response_item",
+        "payload": {{
+            "type": "message",
+            "id": "msg-hook-2",
+            "role": "developer",
+            "content": [{{
+                "type": "input_text",
+                "text": "Briefing 2 Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+            }}],
+            "internal_chat_message_metadata_passthrough": {{
+                "content_item_kinds": ["hooks.additional_context"],
+            }},
+        }},
+    }}
+    with rollout.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(item2) + "\\n")
+print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
+""",
+                encoding="utf-8",
+            )
+            fake_codex.chmod(0o700)
+            home = {
+                "harness": "codex",
+                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "command": [str(fake_codex)],
+                "environment": {
+                    "HOME": str(root),
+                    "CODEX_HOME": str(codex_dir),
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+            }
+            harness = Harness(
+                home,
+                project,
+                timeout=10,
+                clean=lambda text: sanitize(text, ["secret-tok-123"]),
+            )
+            harness.turn("first")
+            harness.turn("second")
+
+            self.assertEqual(harness.hook_sessions, [session_id, session_id])
+            hook_events = [
+                ev for ev in harness.events if ev.get("type") == "codex_hook_context"
+            ]
+            self.assertEqual(len(hook_events), 2)
+            self.assertEqual(hook_events[0]["session_id"], session_id)
+            self.assertEqual(hook_events[0]["text"], "Briefing 1 token=<redacted> url=<url>")
+            self.assertEqual(hook_events[1]["text"], "Briefing 2 Bearer <token>")
+            serialized = json.dumps(harness.events)
+            self.assertNotIn("secret-tok-123", serialized)
+            self.assertNotIn("eyJhbGciOiJIUzI1NiJ9", serialized)
+            self.assertNotIn("lorebay.example.com", serialized)
 
 
 if __name__ == "__main__":

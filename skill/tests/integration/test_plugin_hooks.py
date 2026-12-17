@@ -128,11 +128,16 @@ def _setup_codex_env(root: Path, mcp_url: str, token: str | None = "tok-codex-se
             }),
             encoding="utf-8",
         )
+    plugin_root = REPO_ROOT / "skill"
+    plugin_data = codex_dir / "plugins" / "data" / "lorebay-lorebay"
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(root),
         "CODEX_HOME": str(codex_dir),
-        "CLAUDE_PLUGIN_ROOT": str(REPO_ROOT / "skill"),
+        "PLUGIN_ROOT": str(plugin_root),
+        "PLUGIN_DATA": str(plugin_data),
+        "CLAUDE_PLUGIN_ROOT": str(plugin_root),
+        "CLAUDE_PLUGIN_DATA": str(plugin_data),
     }
     return env, codex_dir
 
@@ -272,6 +277,93 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 ctx_unset = json.loads(res_unset.stdout)["hookSpecificOutput"]["additionalContext"]
                 self.assertIn("Fresh briefing #7", ctx_unset)
                 self.assertEqual(server.state["requests"][-1]["auth"], "Bearer tok-codex-path")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_codex_hooks_with_claude_plugin_data_ignore_claude_settings_and_write_codex_choices(self):
+        def responder(query, _auth, count):
+            return 200, {
+                "agent": {"id": query.get("agent_id", "agent-codex"), "name": "Harbor"},
+                "space": {"id": query.get("space", "space-codex"), "slug": "team", "name": "Team"},
+                "text": f"Codex briefing #{count}",
+            }
+
+        server = _start_fake_server(responder)
+        try:
+            port = server.server_address[1]
+            mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                repo = root / "repo"
+                repo.mkdir()
+                subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                both_root = root / "both-harnesses"
+                (both_root / ".claude").mkdir(parents=True)
+                (both_root / ".claude" / "settings.json").write_text(
+                    json.dumps({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": "http://127.0.0.1:1/mcp/wrong"}}}}),
+                    encoding="utf-8",
+                )
+                codex_dir = both_root / ".codex"
+                codex_dir.mkdir(parents=True)
+                (codex_dir / "config.toml").write_text(
+                    f'mcp_oauth_credentials_store = "file"\n[mcp_servers.lorebay]\nurl = "{mcp_url}"\n',
+                    encoding="utf-8",
+                )
+                (codex_dir / ".credentials.json").write_text(
+                    json.dumps({
+                        "lorebay|abc": {
+                            "server_name": "lorebay",
+                            "server_url": mcp_url,
+                            "token_response": {"access_token": "tok-codex-dual"},
+                        }
+                    }),
+                    encoding="utf-8",
+                )
+                plugin_root = REPO_ROOT / "skill"
+                plugin_data = codex_dir / "plugins" / "data" / "lorebay-lorebay"
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(both_root),
+                    "CODEX_HOME": str(codex_dir),
+                    "PLUGIN_ROOT": str(plugin_root),
+                    "PLUGIN_DATA": str(plugin_data),
+                    "CLAUDE_PLUGIN_ROOT": str(plugin_root),
+                    "CLAUDE_PLUGIN_DATA": str(plugin_data),
+                }
+                start = _run_hook(
+                    "session-start",
+                    {"session_id": "sess-dual", "cwd": str(repo), "source": "startup"},
+                    env,
+                )
+                self.assertEqual(start.returncode, 0, start.stderr)
+                out = json.loads(start.stdout)
+                self.assertIn("Codex briefing #1", out["hookSpecificOutput"]["additionalContext"])
+                self.assertEqual(server.state["requests"][-1]["auth"], "Bearer tok-codex-dual")
+
+                post = _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-dual",
+                        "cwd": str(repo),
+                        "tool_name": "mcp__lorebay__create_task",
+                        "tool_input": {"space_id": "space-codex", "agent_id": "agent-codex", "title": "Dual check"},
+                        "tool_response": {
+                            "structuredContent": {
+                                "task_id": "t-1",
+                                "key": "T-1",
+                                "space_id": "space-codex",
+                            }
+                        },
+                    },
+                    env,
+                )
+                self.assertEqual(post.returncode, 0, post.stderr)
+                codex_choices = json.loads((codex_dir / "lorebay-choices.json").read_text(encoding="utf-8"))
+                self.assertEqual(codex_choices["repositories"][str(repo.resolve())]["agent_id"], "agent-codex")
+                self.assertEqual(codex_choices["repositories"][str(repo.resolve())]["space_id"], "space-codex")
+                self.assertFalse((both_root / ".claude" / "lorebay-choices.json").exists())
+                self.assertFalse((plugin_data / "choices.json").exists())
         finally:
             server.shutdown()
             server.server_close()
