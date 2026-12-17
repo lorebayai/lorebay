@@ -39,6 +39,8 @@ impl Arguments {
         let mut values = self.values.clone();
         values.remove("space_id");
         values.remove("idempotency_key");
+        values.remove("agent_id");
+        values.remove("session_id");
         if values.contains_key("task_id") {
             values.insert(
                 "task_id".into(),

@@ -2,27 +2,35 @@ use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
     ApprovePersonRequestOutcome, Caller, CreatedTask, DeclineReason, DisplayNameChange, Event,
-    KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget, KnowledgeWriteOutcome,
-    NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
-    PersonRequestAction, PersonRequestContent, PersonRequestError, PersonRequestRejection,
-    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
-    RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest,
-    TenantKind, VersionedKnowledgeTarget, WriteOperation, add_person, add_space_member,
-    approve_person_request, change_knowledge_entry, change_person, change_person_grants,
-    change_space_member_role, create_knowledge_entry, create_space_as_owner,
-    delete_knowledge_entry, list_knowledge_versions, move_knowledge_entry, person_by_id,
-    read_events, read_knowledge_entry, read_person_request, read_role, reject_person_request,
-    remove_person, remove_person_as, remove_space_member, revise_person_request,
+    KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    NewCheckpoint, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges,
+    PersonRequest, PersonRequestAction, PersonRequestContent, PersonRequestError,
+    PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, Position, RevisedPersonRequest, SpaceAccessError, SpaceMemberError,
+    SpaceRole, SubmittedPersonRequest, TaskChanges, TaskState, TaskTimers, TenantKind,
+    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
+    approve_person_request, ask_question, change_knowledge_entry, change_lapsed_claims,
+    change_person, change_person_grants, change_space_member_role, change_task, claim_task,
+    create_knowledge_entry, create_space_as_owner, create_task, delete_knowledge_entry,
+    list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
+    read_knowledge_entry, read_person_request, read_role, reject_person_request, remove_person,
+    remove_person_as, remove_space_member, request_arrivals, revise_person_request,
     roll_back_knowledge_entry, submit_person_request, submit_person_requests,
     withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
-use super::super::helpers::{Fixture, Records, SPACE, page, target, with_postgres, with_sqlite};
+use super::super::helpers::{
+    Fixture, Gates, Records, SPACE, complete, page, put, register, target, with_postgres,
+    with_sqlite,
+};
+use super::super::task_claims::StepClock;
 
 pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
     let protected = proposal(fixture, other, "Protected request").await?;
@@ -2908,4 +2916,334 @@ fn proposed_outcome<T>(
         anyhow::bail!("expected contributor write to open a proposal");
     };
     Ok(*submitted)
+}
+
+#[tokio::test]
+async fn task_arrivals_follow_holding_session_and_move_on_claim_or_write() {
+    with_postgres(async |fixture| task_session_arrivals(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| task_session_arrivals(fixture).await.unwrap()).await;
+}
+
+async fn task_session_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let charlie = person(fixture, "charlie").await?;
+    member(fixture, "charlie", SpaceRole::Admin).await?;
+    proposal(fixture, &fixture.person, "Seed").await?;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(TaskTimers {
+            claim_lease: Duration::from_secs(10),
+            lapse: Duration::from_secs(30),
+            quiet: Duration::from_secs(2),
+            quiet_early: Duration::from_secs(2),
+        }),
+        ..Gates::default()
+    });
+    let sign_in = Uuid::now_v7().to_string();
+    let sess_1 = session_caller(fixture, &sign_in, "sess-1");
+    let sess_2 = session_caller(fixture, &sign_in, "sess-2");
+    let task_1 = start_session_task(&state, &sess_1, "Session 1 work").await?;
+    let task_2 = start_session_task(&state, &sess_2, "Session 2 work").await?;
+    let req_1 = submit_task_proposal(&state, &sess_1, &task_1, "Task 1 entry").await?;
+    let req_2 = submit_task_proposal(&state, &sess_2, &task_2, "Task 2 entry").await?;
+    assert_eq!(req_1.1, bob.person_id);
+    assert_eq!(req_2.1, charlie.person_id);
+    let (req_1, req_2) = (req_1.0, req_2.0);
+    let dave = person(fixture, "dave").await?;
+    member(fixture, "dave", SpaceRole::Admin).await?;
+    let erin = person(fixture, "erin").await?;
+    member(fixture, "erin", SpaceRole::Admin).await?;
+    demote_to_viewer(fixture, &["bob", "charlie"]).await?;
+    assert_session_arrivals(&state, (&sess_1, &[&req_1]), (&sess_2, &[&req_2])).await?;
+
+    state
+        .run_write(async |write| claim_task(write, &sess_2, target(&task_1)).await)
+        .await?;
+    assert_session_arrivals(&state, (&sess_1, &[]), (&sess_2, &[&req_1, &req_2])).await?;
+
+    let planned = assert_holder_writes_move_session(
+        (fixture, &state),
+        (&sess_1, &sess_2),
+        &task_1,
+        (&req_1, &req_2),
+    )
+    .await?;
+    assert_other_holder_arrival(fixture, &state, (&sess_1, &sess_2), &dave).await?;
+    assert_lapsed_and_ended_task_arrivals(
+        (fixture, &state, &clock),
+        (&sess_1, &sess_2),
+        (&task_1, &task_2, &planned),
+        (&req_1, &req_2, &erin),
+    )
+    .await
+}
+
+async fn assert_holder_writes_move_session(
+    (fixture, state): (&Fixture, &LibraryState),
+    (sess_1, sess_2): (&Caller, &Caller),
+    task_1: &CreatedTask,
+    (req_1, req_2): (&str, &str),
+) -> anyhow::Result<CreatedTask> {
+    let checkpoint = NewCheckpoint {
+        headline: "Moved to sess-1".to_owned().try_into()?,
+        body: None,
+        steps: None,
+    };
+    state
+        .run_write(async |write| add_checkpoint(write, sess_1, target(task_1), checkpoint).await)
+        .await?;
+    assert_session_arrivals(state, (sess_1, &[req_1]), (sess_2, &[req_2])).await?;
+
+    let changes = TaskChanges::builder()
+        .title(Some("Moved to sess-2".to_owned().try_into()?))
+        .state(None)
+        .result(None)
+        .build();
+    state
+        .run_write(async |write| change_task(write, sess_2, target(task_1), changes).await)
+        .await?;
+    assert_session_arrivals(state, (sess_1, &[]), (sess_2, &[req_1, req_2])).await?;
+
+    let planned_title = "Planned child".to_owned().try_into()?;
+    let planned = state
+        .run_write(async |write| {
+            plan_task(write, sess_1, SPACE, task_1.task_id.expose(), planned_title).await
+        })
+        .await?;
+    assert_session_arrivals(state, (sess_1, &[req_1]), (sess_2, &[req_2])).await?;
+
+    let file = register(state, &fixture.streams, sess_2, task_1).await;
+    assert_session_arrivals(state, (sess_1, &[]), (sess_2, &[req_1, req_2])).await?;
+
+    put(fixture, &file, b"result").await;
+    complete(state, &fixture.streams, sess_1, target(task_1), &file.id).await?;
+    assert_session_arrivals(state, (sess_1, &[req_1]), (sess_2, &[req_2])).await?;
+
+    state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                sess_2,
+                PersonRequestSource::Task(target(task_1)),
+                create("Moved via proposal")?,
+            )
+            .await
+        })
+        .await?;
+    assert_session_arrivals(state, (sess_1, &[]), (sess_2, &[req_1, req_2])).await?;
+
+    ask_task_question(
+        state,
+        sess_1,
+        task_1,
+        &fixture.person.person_id,
+        "Moved via ask?",
+    )
+    .await?;
+    assert_session_arrivals(state, (sess_1, &[req_1]), (sess_2, &[req_2])).await?;
+    Ok(planned)
+}
+
+async fn assert_other_holder_arrival(
+    fixture: &Fixture,
+    state: &LibraryState,
+    (sess_1, sess_2): (&Caller, &Caller),
+    dave: &Caller,
+) -> anyhow::Result<()> {
+    let peer = fixture.agent_named(&fixture.agent, "Other holder").await;
+    let peer_task = start_session_task(state, &peer, "Peer work").await?;
+    let peer_req =
+        ask_task_question(state, sess_1, &peer_task, &dave.person_id, "Peer question?").await?;
+    demote_to_viewer(fixture, &["dave"]).await?;
+    for caller in [sess_1, sess_2] {
+        let ids = arrival_request_ids(state, caller).await?;
+        assert!(ids.contains(&peer_req), "{ids:?}");
+    }
+    Ok(())
+}
+
+async fn assert_lapsed_and_ended_task_arrivals(
+    (fixture, state, clock): (&Fixture, &LibraryState, &StepClock),
+    (sess_1, sess_2): (&Caller, &Caller),
+    (task_1, task_2, planned): (&CreatedTask, &CreatedTask, &CreatedTask),
+    (req_1, req_2, erin): (&str, &str, &Caller),
+) -> anyhow::Result<()> {
+    let done = TaskChanges::builder()
+        .title(None)
+        .state(Some(TaskState::Done))
+        .result(None)
+        .build();
+    let canceled = TaskChanges::builder()
+        .title(None)
+        .state(Some(TaskState::Canceled))
+        .state_reason(Some("Ended elsewhere".to_owned()))
+        .result(None)
+        .build();
+    state
+        .run_write(async |write| change_task(write, sess_1, target(task_1), done).await)
+        .await?;
+    state
+        .run_write(async |write| change_task(write, sess_2, target(task_2), canceled).await)
+        .await?;
+    for caller in [sess_1, sess_2] {
+        let ids = arrival_request_ids(state, caller).await?;
+        assert!(ids.contains(req_1), "{ids:?}");
+        assert!(ids.contains(req_2), "{ids:?}");
+    }
+
+    state
+        .run_write(async |write| claim_task(write, sess_1, target(planned)).await)
+        .await?;
+    let lapsed_req =
+        ask_task_question(state, sess_1, planned, &erin.person_id, "Lapsed question?").await?;
+    demote_to_viewer(fixture, &["erin"]).await?;
+    assert!(
+        arrival_request_ids(state, sess_1)
+            .await?
+            .contains(&lapsed_req)
+    );
+    assert!(
+        !arrival_request_ids(state, sess_2)
+            .await?
+            .contains(&lapsed_req)
+    );
+
+    clock.advance(41);
+    while state.run_write(change_lapsed_claims).await? {}
+    for caller in [sess_1, sess_2] {
+        let ids = arrival_request_ids(state, caller).await?;
+        assert!(!ids.contains(&lapsed_req), "{ids:?}");
+    }
+
+    state
+        .run_write(async |write| claim_task(write, sess_2, target(planned)).await)
+        .await?;
+    assert!(
+        !arrival_request_ids(state, sess_1)
+            .await?
+            .contains(&lapsed_req)
+    );
+    assert!(
+        arrival_request_ids(state, sess_2)
+            .await?
+            .contains(&lapsed_req)
+    );
+    Ok(())
+}
+
+fn session_caller(fixture: &Fixture, sign_in_id: &str, session_key: &str) -> Caller {
+    Caller {
+        agent_sign_in_id: Some(sign_in_id.to_owned()),
+        agent_session_key: Some(session_key.to_owned()),
+        ..fixture.agent.clone()
+    }
+}
+
+async fn start_session_task(
+    state: &LibraryState,
+    caller: &Caller,
+    title: &str,
+) -> anyhow::Result<CreatedTask> {
+    let title = title.to_owned().try_into()?;
+    Ok(state
+        .run_write(async |write| create_task(write, caller, SPACE, title).await)
+        .await?)
+}
+
+async fn submit_task_proposal(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    name: &str,
+) -> anyhow::Result<(String, String)> {
+    let submitted = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                caller,
+                PersonRequestSource::Task(target(task)),
+                create(name)?,
+            )
+            .await
+        })
+        .await?;
+    let waiter = submitted
+        .person_request
+        .details
+        .waits_on
+        .as_ref()
+        .map(|person| person.id.clone())
+        .unwrap_or_default();
+    Ok((submitted.person_request.details.id, waiter))
+}
+
+async fn ask_task_question(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    to: &str,
+    question: &str,
+) -> anyhow::Result<String> {
+    let asked = state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                caller,
+                SPACE,
+                serde_json::from_value(json!({
+                    "to": to,
+                    "task_id": task.task_id,
+                    "question": question,
+                    "wait": false
+                }))
+                .map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await?;
+    Ok(asked.request.details.id)
+}
+
+async fn demote_to_viewer(fixture: &Fixture, people: &[&str]) -> anyhow::Result<()> {
+    for name in people {
+        change_space_member_role(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            name,
+            SpaceRole::Viewer,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn arrival_request_ids(
+    state: &LibraryState,
+    caller: &Caller,
+) -> anyhow::Result<BTreeSet<String>> {
+    Ok(request_arrivals(state, caller)
+        .await?
+        .into_iter()
+        .map(|arrival| arrival.request_id)
+        .collect())
+}
+
+async fn assert_session_arrivals(
+    state: &LibraryState,
+    (sess_1, expected_1): (&Caller, &[&str]),
+    (sess_2, expected_2): (&Caller, &[&str]),
+) -> anyhow::Result<()> {
+    assert_eq!(
+        arrival_request_ids(state, sess_1).await?,
+        expected_1.iter().map(|id| (*id).to_owned()).collect()
+    );
+    assert_eq!(
+        arrival_request_ids(state, sess_2).await?,
+        expected_2.iter().map(|id| (*id).to_owned()).collect()
+    );
+    Ok(())
 }

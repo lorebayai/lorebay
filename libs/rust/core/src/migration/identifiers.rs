@@ -250,6 +250,8 @@ pub(super) enum SpaceTask {
     CreatedAt,
     EndedAt,
     Holder,
+    HoldingSessionKey,
+    HoldingSignInId,
     Id,
     LapsedHolder,
     LastActivityAt,

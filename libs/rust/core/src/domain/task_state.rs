@@ -108,11 +108,13 @@ pub(super) fn change_state(
         TaskState::Done | TaskState::Failed | TaskState::Canceled
     )
     .then_some(stored_time(time)?);
-    task.holder = if matches!(next, TaskState::Working | TaskState::Waiting) {
-        Some(require_stored_id(caller.agent()?)?)
+    if matches!(next, TaskState::Working | TaskState::Waiting) {
+        task.holder = Some(require_stored_id(caller.agent()?)?);
     } else {
-        None
-    };
+        task.holder = None;
+        task.holding_sign_in_id = None;
+        task.holding_session_key = None;
+    }
     Ok(())
 }
 

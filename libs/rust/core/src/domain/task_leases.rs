@@ -225,6 +225,7 @@ pub(super) async fn renew(
     let now = write.now_millis()?;
     reconcile_wait(write, row, now).await?;
     require_live_claim(write, caller, row, now)?;
+    super::task_holds::set_holding_session(row, caller);
     let before = flags(row, now);
     row.last_holder_write_at = stored_time(write.now_millis()?)?;
     row.claim_lapsed_at = None;
@@ -580,6 +581,8 @@ fn quiet(
 async fn lapse_outcome(write: &Write<'_>, row: &mut task::Model) -> anyhow::Result<EventKind> {
     Ok({
         row.holder = None;
+        row.holding_sign_in_id = None;
+        row.holding_session_key = None;
         row.quiet = false;
         row.claim_lapses_at = None;
         let ended = wire_time(row.claim_lapsed_at.context("Missing lapse instant")?)

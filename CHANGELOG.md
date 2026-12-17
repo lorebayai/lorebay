@@ -29,6 +29,18 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking (Library):** `lorebay_core` adds `agent_join_destination`,
   `read_pending_join_handoff` and `PendingJoinHandoff`; `NamedJoin` adds
   `waiting_on`, `destination` and `request_id`.
+- Tasks record the holding agent session (`agent_sign_in_id` and `session_id`,
+  defaulting to the sign-in when `session_id` is omitted), move that hold on
+  claims and holder writes by another session of the same agent, emit
+  `task.claimed` when the holding session changes, and scope task-linked
+  hand-off arrivals to the session holding the task (suppressing open unheld
+  tasks until claimed). MCP `ask_question` and `ask_approval` accept `agent_id`
+  and `session_id`.
+- **Breaking (schema):** The tasks create migration adds `holding_sign_in_id`
+  and `holding_session_key` to `space_task` with holding-session constraints.
+  Recreate development databases.
+- **Breaking (Library):** `lorebay_core::Caller` adds
+  `agent_session_key: Option<String>` and `Caller::holding_session`.
 - Agents holding a Working or Waiting task can record external links through
   MCP `link_file` and Web API
   `POST /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link`

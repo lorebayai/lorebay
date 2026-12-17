@@ -1445,6 +1445,7 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
         person_id: ids["alice"].clone(),
         agent: None,
         agent_sign_in_id: None,
+        agent_session_key: None,
         channel: None,
         org_role: Some(OrgRole::Admin),
         tenant_id: tenant["id"].as_str().unwrap().to_owned(),

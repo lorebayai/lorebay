@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
-    AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, HeldJoin, HostReason,
+    AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event, HeldJoin, HostReason,
     HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk, KindOperation, LibraryState,
     NewSpace, PageOptions, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
     RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskState,
@@ -21,9 +21,8 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gate, Gates, Pause, SPACE, next_pid, with_postgres, with_sqlite,
+    Fixture, Gate, Gates, Pause, SPACE, next_pid, wait_for_events, with_postgres, with_sqlite,
 };
-use super::questions::request_events;
 use super::writes::{member, person};
 
 const KIND_NAME: &str = "test.held_join";
@@ -237,17 +236,18 @@ async fn pending_until_approved(fixture: &Fixture) -> anyhow::Result<()> {
     );
     assert_eq!(read.details.waits_on.unwrap().id, host.person_id);
 
-    let created = request_events(fixture)
+    let is_created = |event: &Event| {
+        event.kind == "request.created"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|rec| rec.id.to_string() == r_id)
+    };
+    let created = wait_for_events(&fixture.database, 1, is_created)
         .await?
         .into_iter()
-        .filter(|event| {
-            event.kind == "request.created"
-                && event
-                    .refs
-                    .record
-                    .as_ref()
-                    .is_some_and(|rec| rec.id.to_string() == r_id)
-        })
+        .filter(is_created)
         .collect::<Vec<_>>();
     assert_eq!(created.len(), 1);
     assert!(created[0].refs.space_id.is_none());
@@ -317,16 +317,15 @@ async fn decline_disconnects(fixture: &Fixture) -> anyhow::Result<()> {
     );
 
     let (_, space_id) = ((), Uuid::parse_str(&pending.space_id)?);
-    let declined_events =
-        lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 500)
-            .await?
-            .into_iter()
-            .filter(|event| {
-                event.kind == "agent.declined"
-                    && event.refs.record.as_ref().map(|rec| rec.id.to_string())
-                        == Some(agent_id.clone())
-            })
-            .collect::<Vec<_>>();
+    let is_declined = |event: &Event| {
+        event.kind == "agent.declined"
+            && event.refs.record.as_ref().map(|rec| rec.id.to_string()) == Some(agent_id.clone())
+    };
+    let declined_events = wait_for_events(&fixture.database, 1, is_declined)
+        .await?
+        .into_iter()
+        .filter(is_declined)
+        .collect::<Vec<_>>();
     assert_eq!(declined_events.len(), 1);
     assert_eq!(declined_events[0].refs.space_id, Some(space_id));
 
@@ -694,16 +693,19 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
         second_a.request.as_deref(),
         Some(r_approve.to_string().as_str())
     );
+    let is_created = |event: &Event| {
+        event.kind == "request.created"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|rec| rec.id == r_approve)
+    };
     assert_eq!(
-        request_events(fixture)
+        wait_for_events(&fixture.database, 1, is_created)
             .await?
             .into_iter()
-            .filter(|event| event.kind == "request.created"
-                && event
-                    .refs
-                    .record
-                    .as_ref()
-                    .is_some_and(|rec| rec.id == r_approve))
+            .filter(is_created)
             .count(),
         1
     );
@@ -910,17 +912,16 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
-    let decline_spaces =
-        lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 500)
-            .await?
-            .into_iter()
-            .filter(|event| {
-                event.kind == "agent.declined"
-                    && event.refs.record.as_ref().map(|rec| rec.id.to_string())
-                        == Some(agent_b.clone())
-            })
-            .filter_map(|event| event.refs.space_id.map(|id| id.to_string()))
-            .collect::<Vec<_>>();
+    let is_declined = |event: &Event| {
+        event.kind == "agent.declined"
+            && event.refs.record.as_ref().map(|rec| rec.id.to_string()) == Some(agent_b.clone())
+    };
+    let decline_spaces = wait_for_events(&fixture.database, 2, is_declined)
+        .await?
+        .into_iter()
+        .filter(is_declined)
+        .filter_map(|event| event.refs.space_id.map(|id| id.to_string()))
+        .collect::<Vec<_>>();
     assert_eq!(decline_spaces.len(), 2);
     assert!(decline_spaces.contains(&ok_space.id));
     assert!(decline_spaces.contains(&space_two.id));
@@ -1029,12 +1030,13 @@ async fn departure_closes_shared_host_request(
     assert_eq!(removed_two.effects.requests, 0);
     let (r_after, _) = read_person_request_by_id(state, host, &r_b.to_string()).await?;
     assert_eq!(r_after.details.status, PersonRequestStatus::Withdrawn);
-    let withdrawn_events: Vec<_> = request_events(fixture)
+    let is_withdrawn = |event: &Event| {
+        event.kind == "request.withdrawn" && event.refs.record.as_ref().is_some_and(|r| r.id == r_b)
+    };
+    let withdrawn_events: Vec<_> = wait_for_events(&fixture.database, 1, is_withdrawn)
         .await?
         .into_iter()
-        .filter(|e| {
-            e.kind == "request.withdrawn" && e.refs.record.as_ref().is_some_and(|r| r.id == r_b)
-        })
+        .filter(is_withdrawn)
         .collect();
     assert_eq!(withdrawn_events.len(), 1);
     assert!(withdrawn_events[0].refs.space_id.is_none());

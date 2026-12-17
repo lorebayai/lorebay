@@ -20,6 +20,9 @@ pub struct Model {
     pub person_id: Uuid,
     pub agent_id: Option<Uuid>,
     pub holder: Option<Uuid>,
+    pub holding_sign_in_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub holding_session_key: Option<String>,
     pub claimed_at: Option<DateTimeWithTimeZone>,
     pub claim_lapses_at: Option<DateTimeWithTimeZone>,
     pub claim_lapsed_at: Option<DateTimeWithTimeZone>,

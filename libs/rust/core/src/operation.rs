@@ -28,6 +28,7 @@ use crate::FactName;
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::stored::require_stored_id;
+use crate::domain::validate_agent_session_key;
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
 use crate::repository::AgentDepartureNoticeRepository;
 use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
@@ -57,6 +58,8 @@ pub struct Caller {
     pub person_id: String,
     pub agent: Option<AgentIdentity>,
     pub agent_sign_in_id: Option<String>,
+    #[builder(default = None)]
+    pub agent_session_key: Option<String>,
     pub tenant_id: String,
     pub tenant_kind: TenantKind,
     pub org_role: Option<OrgRole>,
@@ -104,6 +107,13 @@ impl Caller {
 
     pub fn is_agent(&self) -> bool {
         self.agent.is_some() || self.agent_sign_in_id.is_some()
+    }
+
+    /// Returns the caller's sign-in ID and session key, defaulting the session key to the sign-in ID.
+    pub fn holding_session(&self) -> Option<(Uuid, &str)> {
+        let sign_in_id = self.agent_sign_in_id.as_deref()?;
+        let id = Uuid::parse_str(sign_in_id).ok()?;
+        Some((id, self.agent_session_key.as_deref().unwrap_or(sign_in_id)))
     }
 }
 
@@ -154,12 +164,14 @@ pub trait CallerResolver: Send + Sync {
         agent: Option<&'a str>,
         session: Option<&'a str>,
     ) -> BoxFuture<'a, InterfaceResult<Caller>> {
-        let _session = session;
         Box::pin(async move {
+            validate_agent_session_key(session)?;
             if agent.is_some_and(|id| caller.agent.as_ref().is_none_or(|agent| agent.id != id)) {
                 return Err(CallerError::AgentNotFound.into());
             }
-            Ok(caller.clone())
+            let mut selected = caller.clone();
+            selected.agent_session_key = session.map(str::to_owned);
+            Ok(selected)
         })
     }
     /// Reads the caller's active account link and org role without locks inside a transaction.
