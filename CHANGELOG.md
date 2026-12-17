@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Agent sign-ins answer `receives_personal_context` to their sponsor, on
+  `GET /v1/namespaces/{namespace}/sign-ins`, `.../sign-ins/{sign_in}` and
+  each agent's `sign_ins`: `true` for a live sign-in that posts only to its
+  person, else `false`. Other readers get no field.
 - Single-task reads
   (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}` and MCP
   `get_task`) derive an `agent_silent` flag (`"agent silent for <age>"`) at
@@ -849,6 +853,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking (Web API):** A tool that registers `posts: false` settles where it
+  posts only when its vendor mark is `verified`. For any other tool, consent
+  asks the person, and `POST /v1/namespaces/{namespace}/sign-ins` without
+  `posts` answers `validation.failed` (`posts`, `required`). A decision that
+  contradicts the tool's settled answer is refused (`posts`, `fixed`); before,
+  the person's value replaced it. Existing sign-ins keep their setting.
 - `get_space_join_prompt` (`claude-code` and `codex`) and `skill/README.md`
   deliver one-command Claude Code plugin installation (`--config mcp_url=...`)
   and chained Codex plugin + MCP installation.
@@ -1631,6 +1641,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking (Library):** `lorebay_core::Caller` adds `person_sign_in_id`, the
+  browser session or CLI sign-in a person calls through.
+  `CallerResolver::personal_context_access_in_transaction` answers
+  `PersonalContextAccess`: `Person`, `PersonalTool` or
+  `Ineligible(IneligibleReason)`. Its default is `Ineligible(Unverified)`;
+  `lorebay-auth`'s resolver reads live sign-in state in the transaction.
 - **Breaking (Library):** `lorebay-core`: `rule_knowledge` returns
   `KnowledgeWriteOutcome<KnowledgeRuleChange>`; `approve_person_request` returns
   `ApprovePersonRequestOutcome` (`Done` or `Waiting(StepUpWait)`);

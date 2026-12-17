@@ -1200,6 +1200,7 @@ async fn assert_leaving_person_record(state: &LibraryState, records: &super::hel
         sign_in_device: None,
         account_id: None,
         person_id: second_id.clone(),
+        person_sign_in_id: None,
         agent: None,
         agent_sign_in_id: None,
         agent_session_key: None,

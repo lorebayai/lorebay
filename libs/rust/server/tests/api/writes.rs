@@ -1440,6 +1440,7 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
         account_id: None,
         tenant_kind: TenantKind::Org,
         person_id: ids["alice"].clone(),
+        person_sign_in_id: None,
         agent: None,
         agent_sign_in_id: None,
         agent_session_key: None,

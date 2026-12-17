@@ -1,4 +1,4 @@
-use lorebay_core::{VendorMark, derive_vendor_mark};
+use lorebay_core::{VendorMark, VendorStrength, derive_vendor_mark};
 use lorebay_database::Database;
 use lorebay_types::{Clock, UnixMillisError, unix_millis};
 use sea_orm::{DbErr, Set};
@@ -51,6 +51,12 @@ impl RegisteredClientMetadata {
             self.software_id.as_deref(),
             &self.redirect_uris,
         )
+    }
+
+    /// The answer consent takes without asking; an unverified `posts: false` settles nothing.
+    pub(crate) fn settled_posts(&self, strength: VendorStrength) -> Option<bool> {
+        self.posts
+            .filter(|posts| *posts || strength == VendorStrength::Verified)
     }
 }
 

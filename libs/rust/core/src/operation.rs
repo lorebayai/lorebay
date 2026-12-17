@@ -49,6 +49,26 @@ pub enum RequestAudience {
     SharedChannel,
 }
 
+/// Why a caller's sign-in can't receive Personal context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IneligibleReason {
+    /// An agent sign-in that others read or that runs unattended.
+    AgentAudience,
+    PersonalToken,
+    /// Missing, ended or unmatched sign-in state.
+    Unverified,
+}
+
+/// Who Personal context would reach through a caller's sign-in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PersonalContextAccess {
+    Ineligible(IneligibleReason),
+    /// The person's own browser session or CLI sign-in.
+    Person,
+    /// A tool sign-in that posts only to its person.
+    PersonalTool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
@@ -57,6 +77,9 @@ pub struct Caller {
     #[builder(default = None)]
     pub account_id: Option<String>,
     pub person_id: String,
+    /// The browser session or CLI sign-in a person calls through; none for agents.
+    #[builder(default = None)]
+    pub person_sign_in_id: Option<String>,
     pub agent: Option<AgentIdentity>,
     pub agent_sign_in_id: Option<String>,
     #[builder(default = None)]
@@ -158,6 +181,19 @@ pub trait CallerResolver: Send + Sync {
         _caller: &'a Caller,
     ) -> BoxFuture<'a, InterfaceResult<RequestAudience>> {
         Box::pin(async { Ok(RequestAudience::Direct) })
+    }
+    /// Reads who Personal context would reach, from live sign-in state in the operation's transaction.
+    /// Defaults to `Unverified`; an override must never use the request audience, a vendor mark or call arguments.
+    fn personal_context_access_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<PersonalContextAccess>> {
+        Box::pin(async {
+            Ok(PersonalContextAccess::Ineligible(
+                IneligibleReason::Unverified,
+            ))
+        })
     }
     fn select_agent<'a>(
         &'a self,

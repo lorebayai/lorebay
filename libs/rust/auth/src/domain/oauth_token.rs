@@ -363,7 +363,7 @@ async fn create_agent(
         vendor_code: Set(vendor.code.map(str::to_owned)),
         vendor_name: Set(vendor.name),
         vendor_strength: Set(vendor.strength.as_str().to_owned()),
-        posts: Set(code.posts.unwrap_or(false)),
+        posts: Set(code.posts.ok_or(TokenError::InvalidGrant)?),
         posts_source: Set(code.posts_source.clone()),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         refresh_expires_at: Set(stored_time(state.agent_timers.deadline(now)?)?),
