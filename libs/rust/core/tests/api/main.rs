@@ -9,8 +9,9 @@ use lorebay_core::{
     TaskFinishInput, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult, TaskState,
     TaskTextError, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
     create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
-    list_task_groups, list_tasks, plan_task, read_agent_file_content, read_space, read_task,
-    read_task_by_id, read_task_results, resolve_space, start_agent_file_store,
+    list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
+    read_space, read_task, read_task_by_id, read_task_results, resolve_space,
+    start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -115,17 +116,25 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
         }))
         .await;
         assert_consecutive(tasks.into_iter().map(|task| task.key), "T");
-        let listed = list_tasks(
+        let listed = list_task_groups(
             &fixture.state,
             &fixture.person,
             SPACE,
             page(),
-            filters(None),
+            TaskGroupQuery {
+                filters: filters(None),
+                group: None,
+            },
         )
         .await
         .unwrap();
         assert_consecutive(listed.items.into_iter().map(|task| task.key), "T");
-        assert!(listed.next_cursor.is_none());
+        let groups = listed.groups.as_deref().unwrap();
+        assert!(groups.iter().all(|group| group.next_cursor.is_none()));
+        assert_eq!(
+            groups.iter().map(|group| group.count).sum::<u64>(),
+            POSTGRES_CONNECTIONS as u64
+        );
     })
     .await;
 }
@@ -431,12 +440,15 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
             ("\u{00E4}", vec!["T-2"]),
             ("headlinematch", vec![result.key.as_str()]),
         ] {
-            let listed = list_tasks(
+            let listed = list_task_groups(
                 &fixture.state,
                 &fixture.person,
                 SPACE,
                 page(),
-                filters(Some(keyword)),
+                TaskGroupQuery {
+                    filters: filters(Some(keyword)),
+                    group: None,
+                },
             )
             .await
             .unwrap();
@@ -582,10 +594,19 @@ async fn assert_task_list_policy(fixture: &helpers::Fixture, space: &str) {
                 ..Gates::default()
             });
             assert_eq!(
-                list_tasks(&state, caller, SPACE, page(), filters(None))
-                    .await
-                    .unwrap_err()
-                    .code(),
+                list_task_groups(
+                    &state,
+                    caller,
+                    SPACE,
+                    page(),
+                    TaskGroupQuery {
+                        filters: filters(None),
+                        group: None,
+                    },
+                )
+                .await
+                .unwrap_err()
+                .code(),
                 "test.read_refused"
             );
             let namespace = list_namespace_tasks(&state, caller, page()).await;
@@ -595,6 +616,43 @@ async fn assert_task_list_policy(fixture: &helpers::Fixture, space: &str) {
             } else {
                 assert_eq!(namespace.unwrap_err().code(), "test.read_refused");
             }
+        }
+    }
+    assert_session_start_policy(fixture, space).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts public session-start policy outcomes"
+)]
+async fn assert_session_start_policy(fixture: &helpers::Fixture, space: &str) {
+    for space_id in [Some(space.to_owned()), None] {
+        let list_refused = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "list_tasks",
+                space_id: space_id.clone(),
+            })),
+            ..Gates::default()
+        });
+        let session = read_agent_session_start_tasks(&list_refused, &fixture.agent)
+            .await
+            .unwrap();
+        assert_eq!(session.tasks.len(), 1);
+        assert_eq!(session.more.tasks, 0);
+
+        let start_refused = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_session_start",
+                space_id: space_id.clone(),
+            })),
+            ..Gates::default()
+        });
+        let session = read_agent_session_start_tasks(&start_refused, &fixture.agent).await;
+        if space_id.is_some() {
+            let session = session.unwrap();
+            assert!(session.tasks.is_empty() && session.more.tasks == 0);
+        } else {
+            assert_eq!(session.unwrap_err().code(), "test.read_refused");
         }
     }
 }

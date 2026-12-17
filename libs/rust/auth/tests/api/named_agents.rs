@@ -297,12 +297,10 @@ fn assert_sponsor_not_member(body: &Value) -> Result<()> {
     Ok(())
 }
 
-// Arc shares the mutable policy log and refusal across every call in this scenario.
+// Arc shares the policy holds and refusals across every call in this scenario.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct TaskReadPolicy {
-    calls: Arc<Mutex<Vec<String>>>,
-    refuse: Arc<Mutex<Option<String>>>,
     hold_list_spaces: Arc<AtomicBool>,
     entered_list_spaces: Arc<Notify>,
     resume_list_spaces: Arc<Notify>,
@@ -380,36 +378,11 @@ impl CallerPolicy for TaskReadPolicy {
             if let Some(refused) = self.role_refusal(call) {
                 return Ok(refused);
             }
-            if let CallTarget::Object(lorebay_core::TargetKind::Task, id) = call.target {
-                self.calls
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(id.into());
-                if self
-                    .refuse
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .as_deref()
-                    == Some(id)
-                {
-                    return Ok(Allowance::Refused(
-                        lorebay_core::Refusal::builder()
-                            .kind(lorebay_core::RefusalKind::Rule)
-                            .code("test.task_refused")
-                            .sentence("The Host refused this task read.")
-                            .build(),
-                    ));
-                }
-            }
             Ok(Allowance::Allowed)
         })
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one multi-space session page with a task-count-independent query bound"
-)]
 async fn session_work_pages(
     harness: &AuthHarness,
     auth: &lorebay_auth::AuthState,
@@ -438,130 +411,17 @@ async fn session_work_pages(
         .context("session work agent")?;
     let queries = Arc::new(AtomicUsize::new(0));
     let policy = Arc::new(TaskReadPolicy::default());
-    let observed = harness.state_with_read_queries(auth, queries.clone(), policy.clone())?;
+    let observed = harness.state_with_read_queries(auth, queries.clone(), policy)?;
     let mut counts = Vec::new();
     for round in 0..2 {
-        for space in &spaces {
-            for index in 0..=round {
-                session_task_with_checkpoints(
-                    auth,
-                    &caller,
-                    space,
-                    &format!("Work {round}-{index}"),
-                )
-                .await?;
-            }
-        }
-        policy
-            .calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        queries.store(0, Ordering::SeqCst);
-        let starting = start(&observed, token(&tool)?, "").await?;
-        counts.push(queries.load(Ordering::SeqCst));
-        let expected_calls = starting["work"]
-            .as_array()
-            .context("work")?
-            .iter()
-            .flat_map(|work| work["tasks"]["items"].as_array().into_iter().flatten())
-            .map(|read| {
-                read["task"]["task_id"]
-                    .as_str()
-                    .context("task ID")
-                    .map(str::to_owned)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        assert_eq!(
-            *policy.calls.lock().unwrap_or_else(PoisonError::into_inner),
-            expected_calls
-        );
-        assert_eq!(starting["spaces"].as_array().context("spaces")?.len(), 2);
-        assert!(starting.get("spaces_next_cursor").is_none());
-        for (space, work) in starting["spaces"]
-            .as_array()
-            .context("spaces")?
-            .iter()
-            .zip(starting["work"].as_array().context("work")?)
-        {
-            assert_eq!(work["space"], space["id"]);
-            let space_id = space["id"].as_str().context("space ID")?;
-            let own = lorebay_core::list_tasks(
-                &auth.library,
-                &caller,
-                space_id,
-                PageOptions::new(Some(100), None)?,
-                lorebay_core::TaskFilters::builder()
-                    .person(None)
-                    .agent(Some(caller.agent()?.into()))
-                    .state(None)
-                    .own(true)
-                    .keyword(None)
-                    .build(),
-            )
-            .await?;
-            assert_eq!(own.items.len(), if round == 0 { 1 } else { 3 });
-            assert_eq!(work["tasks"]["next_cursor"], json!(own.next_cursor));
-            let ids = own
-                .items
-                .iter()
-                .map(|task| task.task_id.expose().as_str())
-                .collect::<Vec<_>>();
-            let small =
-                lorebay_core::read_tasks_by_id(&auth.library, &caller, space_id, &ids, 1).await?;
-            for read in small {
-                let single = lorebay_core::read_task_by_id(
-                    &auth.library,
-                    &caller,
-                    read.task.task_id.expose(),
-                    Some(lorebay_core::TaskInclude::Outline(PageOptions::new(
-                        Some(1),
-                        None,
-                    )?)),
-                )
-                .await?;
-                let outline = read.outline.context("bulk outline")?;
-                let single = single.outline.context("single outline")?;
-                assert_eq!(
-                    json!({"items":outline.items,"next_cursor":outline.next_cursor}),
-                    json!({"items":single.items,"next_cursor":single.next_cursor})
-                );
-                assert!(outline.next_cursor.is_some());
-            }
-            if ids.len() > 1 {
-                *policy.refuse.lock().unwrap_or_else(PoisonError::into_inner) = Some(ids[1].into());
-                let single =
-                    lorebay_core::read_task_by_id(&observed.library, &caller, ids[1], None)
-                        .await
-                        .err()
-                        .context("single Host refusal")?;
-                let bulk =
-                    lorebay_core::read_tasks_by_id(&observed.library, &caller, space_id, &ids, 100)
-                        .await
-                        .err()
-                        .context("bulk Host refusal")?;
-                assert_eq!(single.code(), "test.task_refused");
-                assert_eq!(bulk.code(), single.code());
-                *policy.refuse.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            }
-            let mut expected = Vec::new();
-            for task in own.items {
-                let read = lorebay_core::read_task_by_id(
-                    &auth.library,
-                    &caller,
-                    task.task_id.expose(),
-                    Some(lorebay_core::TaskInclude::Outline(PageOptions::new(
-                        Some(100),
-                        None,
-                    )?)),
-                )
-                .await?;
-                expected.push(json!({"space":read.space,"task":read.task,
-                    "checkpoints":read.outline.map(|page|json!({"items":page.items,"next_cursor":page.next_cursor})),"files":read.files}));
-            }
-            assert_eq!(work["tasks"]["items"], json!(expected));
-            assert_eq!(work["claimable"], json!({"items":[],"next_cursor":null}));
-        }
+        assert_session_work_round(
+            (auth, &observed),
+            (&caller, token(&tool)?),
+            &spaces,
+            (&queries, &mut counts),
+            round,
+        )
+        .await?;
     }
     assert!(counts[0] > 0, "read metric callback must observe SQL");
     assert_eq!(
@@ -569,9 +429,10 @@ async fn session_work_pages(
         "session-start read queries must not grow with tasks: {counts:?}"
     );
     let starting = start(auth, token(&tool)?, "").await?;
-    let work = &starting["work"][0];
-    let space = work["space"].as_str().context("removal space")?;
-    let task = work["tasks"]["items"][0]["task"]["task_id"]
+    let space = starting["tasks"][0]["space"]["id"]
+        .as_str()
+        .context("removal space")?;
+    let task = starting["tasks"][0]["task_id"]
         .as_str()
         .context("removal task")?;
     lorebay_core::remove_agent(&auth.library, &owner, space, caller.agent()?, true).await?;
@@ -579,12 +440,41 @@ async fn session_work_pages(
         .await
         .err()
         .context("single membership refusal")?;
-    let bulk = lorebay_core::read_tasks_by_id(&auth.library, &caller, space, &[task], 100)
-        .await
-        .err()
-        .context("bulk membership refusal")?;
     assert_eq!(single.code(), "agent.disconnected");
-    assert_eq!(bulk.code(), single.code());
+    Ok(())
+}
+
+async fn assert_session_work_round(
+    (auth, observed): (&lorebay_auth::AuthState, &lorebay_auth::AuthState),
+    (caller, bearer): (&Caller, &str),
+    spaces: &[String],
+    (queries, counts): (&AtomicUsize, &mut Vec<usize>),
+    round: usize,
+) -> Result<()> {
+    for space in spaces {
+        for index in 0..=round {
+            session_task_with_checkpoints(auth, caller, space, &format!("Work {round}-{index}"))
+                .await?;
+        }
+    }
+    queries.store(0, Ordering::SeqCst);
+    let starting = start(observed, bearer, "").await?;
+    counts.push(queries.load(Ordering::SeqCst));
+    assert!(starting.get("work").is_none(), "{starting}");
+    assert!(starting.get("next_cursor").is_none(), "{starting}");
+    assert_eq!(starting["spaces"].as_array().context("spaces")?.len(), 2);
+    assert!(starting.get("spaces_next_cursor").is_none());
+    assert_eq!(starting["more"], json!({"tasks": 0}));
+    let tasks = starting["tasks"].as_array().context("tasks")?;
+    assert_eq!(tasks.len(), if round == 0 { 2 } else { 6 });
+    let text = starting["text"].as_str().context("text")?;
+    for row in tasks {
+        assert_eq!(row["latest_checkpoint"]["headline"], "Checkpoint 1");
+        assert!(
+            text.contains(row["key"].as_str().context("task key")?),
+            "missing task key in `{text}`"
+        );
+    }
     Ok(())
 }
 
@@ -1240,6 +1130,8 @@ async fn assert_multiple_agents(
         2
     );
     assert!(unbound.get("work").is_none());
+    assert!(unbound.get("tasks").is_none());
+    assert!(unbound.get("more").is_none());
     let unnamed = join_body(
         auth,
         token(first)?,
@@ -1264,7 +1156,9 @@ async fn assert_multiple_agents(
         let selected = start(auth, token(first)?, &format!("/agents/{id}")).await?;
         assert_eq!(selected["agent"]["id"], id);
         assert_eq!(selected["binding"]["agent"], id);
-        assert!(selected.get("work").is_some());
+        assert!(selected.get("work").is_none());
+        assert_eq!(selected["tasks"], json!([]));
+        assert_eq!(selected["more"], json!({"tasks": 0}));
         assert!(selected.get("space").is_some());
         assert_eq!(selected["rules"], json!([]));
         assert_eq!(selected["map"]["items"], json!([]));
@@ -3041,8 +2935,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             "Alpha waits for an owner or admin of Team and bob to OK it."
         );
         assert_eq!(pending["status"], starting["status"]);
-        assert!(starting.get("work").is_none());
-        for absent in ["rules", "map", "text"] {
+        for absent in ["rules", "map", "text", "work", "tasks", "more"] {
             assert!(starting.get(absent).is_none());
         }
         let saved_pending = start_query(
@@ -3053,7 +2946,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         )
         .await?;
         assert_eq!(saved_pending["status"], starting["status"]);
-        for absent in ["rules", "map", "text", "work", "waiting"] {
+        for absent in ["rules", "map", "text", "work", "tasks", "more", "waiting"] {
             assert!(saved_pending.get(absent).is_none());
         }
         let waiting_caller = Caller {
@@ -3261,7 +3154,9 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         let mixed = start(&auth, token(&tool)?, "").await?;
         assert_eq!(mixed["pending"], json!([pending["admission"]]));
         assert_eq!(mixed["spaces"][0]["id"], active.id);
-        assert_eq!(mixed["work"].as_array().context("active work")?.len(), 1);
+        assert!(mixed.get("work").is_none());
+        assert_eq!(mixed["tasks"], json!([]));
+        assert_eq!(mixed["more"], json!({"tasks": 0}));
         lorebay_core::remove_agent(&unrestricted.library, &owner, &active.id, alpha, true).await?;
         let alice_browser = create_browser_session(&auth, "alice").await?;
         let approved = response_json(
@@ -4778,6 +4673,8 @@ async fn shared_only_and_no_space(
             .contains("create a space")
     );
     assert!(starting.get("work").is_none());
+    assert!(starting.get("tasks").is_none());
+    assert!(starting.get("more").is_none());
     Ok(())
 }
 
@@ -8168,7 +8065,7 @@ async fn session_start_selects_space_and_returns_rules_and_map() -> Result<()> {
         )
         .await?;
         assert!(wait_resp["status"].as_str().context("status")?.contains("Waiting space"));
-        for absent in ["space", "rules", "map", "text", "work", "waiting"] {
+        for absent in ["space", "rules", "map", "text", "work", "tasks", "more", "waiting"] {
             assert!(wait_resp.get(absent).is_none());
         }
         for (space_id, status, code) in [
@@ -8462,5 +8359,388 @@ async fn age_waiting_task(auth: &lorebay_auth::AuthState, matching: SimpleExpr) 
     let tx = auth.database.begin_write().await?;
     lorebay_testkit::age_task(&tx, matching).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one Part 2 scenario covers working, lapsed, quiet+lapsed, waiting, excluded states, and Part 5 ordering"
+)]
+async fn session_start_lists_working_and_lapsed_tasks_without_cursor() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let space = create_space_as_owner(
+            &auth.library,
+            &owner,
+            NewSpace::new("Annual plans".into(), None)?,
+        )
+        .await?;
+        seed_rule(
+            &auth.library,
+            &owner,
+            &space.id,
+            ("a/rule-first", "First rule", "Keep the ledger balanced."),
+        )
+        .await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
+        let tool = connection(&auth, token(&alice)?, "Harbor tool").await?;
+        join(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Harbor",
+            StatusCode::OK,
+        )
+        .await?;
+        let other_tool = connection(&auth, token(&alice)?, "Tern tool").await?;
+        join(
+            &auth,
+            token(&other_tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Tern",
+            StatusCode::OK,
+        )
+        .await?;
+        let harbor = super::helpers::resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("harbor caller")?;
+        let tern = super::helpers::resolve_agent(&parts, token(&other_tool)?)
+            .await?
+            .context("tern caller")?;
+
+        harness.clock.set(t0 - Duration::from_secs(5 * 3600));
+        let quiet_lapsed =
+            create_named_task(&auth.library, &harbor, &space.id, "Quiet lapsed").await?;
+
+        harness.clock.set(t0 - Duration::from_secs(3600));
+        let lapsed = create_named_task(&auth.library, &harbor, &space.id, "Lapsed work").await?;
+
+        harness.clock.set(t0 - Duration::from_secs(120));
+        let finished =
+            create_named_task(&auth.library, &harbor, &space.id, "Finished work").await?;
+        let result = lorebay_core::TaskResult::try_new(Some("Completed".into()), None)?;
+        auth.library
+            .run_write(async |w| {
+                lorebay_core::finish_task(
+                    w,
+                    &harbor,
+                    lorebay_core::TaskTarget::builder()
+                        .path_space(None)
+                        .task_id(finished.task_id.expose().as_str())
+                        .build(),
+                    lorebay_core::TaskFinishInput::builder()
+                        .result(Some(result))
+                        .ending(lorebay_core::TaskEnding::Done)
+                        .build(),
+                )
+                .await
+            })
+            .await?;
+
+        harness.clock.set(t0 - Duration::from_secs(90));
+        create_named_task(&auth.library, &tern, &space.id, "Tern task").await?;
+
+        harness.clock.set(t0 - Duration::from_secs(60));
+        let active = create_named_task(&auth.library, &harbor, &space.id, "Active work").await?;
+        harness.clock.set(t0 - Duration::from_secs(50));
+        add_task_checkpoint(
+            &auth.library,
+            &harbor,
+            active.task_id.expose(),
+            "First step",
+        )
+        .await?;
+        harness.clock.set(t0 - Duration::from_secs(40));
+        add_task_checkpoint(
+            &auth.library,
+            &harbor,
+            active.task_id.expose(),
+            "Second headline",
+        )
+        .await?;
+        harness.clock.set(t0 - Duration::from_secs(35));
+        let child_title = lorebay_core::TaskTitle::try_from("Claimable child".to_owned())?;
+        auth.library
+            .run_write(async |w| {
+                lorebay_core::plan_task(w, &harbor, &space.id, active.task_id.expose(), child_title)
+                    .await
+            })
+            .await?;
+
+        harness.clock.set(t0 - Duration::from_secs(20));
+        let waiting = create_named_task(&auth.library, &harbor, &space.id, "Blocked work").await?;
+        harness.clock.set(t0 - Duration::from_secs(10));
+        auth.library
+            .run_write(async |w| {
+                ask_question(
+                    w,
+                    &harbor,
+                    &space.id,
+                    AskQuestion::builder()
+                        .to(owner.person_id.as_str())
+                        .question("Approve release?")
+                        .task_id(Some(waiting.task_id.clone()))
+                        .wait(true)
+                        .build(),
+                )
+                .await
+                .map_err(anyhow::Error::from)
+            })
+            .await?;
+
+        harness.clock.set(t0);
+        let mut after = None;
+        loop {
+            after = auth
+                .library
+                .run_write(async |w| lorebay_core::change_quiet_flags(w, after).await)
+                .await?;
+            if after.is_none() {
+                break;
+            }
+        }
+
+        let agent_path = format!("/agents/{}", harbor.agent()?);
+        for path in [String::new(), agent_path] {
+            let response = start(&auth, token(&tool)?, &path).await?;
+            assert!(response.get("work").is_none(), "{response}");
+            assert!(response.get("next_cursor").is_none(), "{response}");
+            assert!(response.get("claimable").is_none(), "{response}");
+            assert_eq!(response["more"], json!({"tasks": 0}));
+            let tasks = response["tasks"].as_array().context("tasks array")?;
+            let keys = tasks
+                .iter()
+                .map(|row| row["key"].as_str().context("task key"))
+                .collect::<Result<Vec<_>>>()?;
+            assert_eq!(
+                keys,
+                vec![
+                    waiting.key.as_str(),
+                    active.key.as_str(),
+                    lapsed.key.as_str(),
+                    quiet_lapsed.key.as_str(),
+                ]
+            );
+            for row in tasks {
+                assert!(row.get("checkpoints").is_none());
+                assert!(row.get("files").is_none());
+                assert!(row.get("next_cursor").is_none());
+                assert!(row.get("status").is_none());
+                assert!(row.get("latest_checkpoint_headline").is_none());
+                let last_at = row["last_activity_at"]
+                    .as_str()
+                    .context("RFC 3339 last_activity_at")?;
+                DateTime::parse_from_rfc3339(last_at)?;
+            }
+            assert_eq!(tasks[0]["state"], "waiting");
+            assert_eq!(tasks[0]["claim"], Value::Null);
+            assert_eq!(tasks[0]["flags"], json!([]));
+
+            assert_eq!(tasks[1]["state"], "working");
+            assert_eq!(tasks[1]["claim"]["lapsed"], false);
+            assert_eq!(tasks[1]["latest_checkpoint"]["headline"], "Second headline");
+            DateTime::parse_from_rfc3339(
+                tasks[1]["latest_checkpoint"]["at"]
+                    .as_str()
+                    .context("checkpoint at")?,
+            )?;
+            DateTime::parse_from_rfc3339(
+                tasks[1]["claim"]["lapses_at"]
+                    .as_str()
+                    .context("claim lapses_at")?,
+            )?;
+
+            assert_eq!(tasks[2]["state"], "working");
+            assert_eq!(tasks[2]["claim"]["lapsed"], true);
+            assert!(
+                tasks[2]["flags"]
+                    .as_array()
+                    .context("lapsed flags")?
+                    .iter()
+                    .any(|flag| flag["kind"] == "claim_lapsed")
+            );
+
+            assert_eq!(tasks[3]["state"], "working");
+            assert_eq!(tasks[3]["claim"]["lapsed"], true);
+            let quiet_flags = tasks[3]["flags"].as_array().context("quiet lapsed flags")?;
+            assert!(
+                quiet_flags
+                    .iter()
+                    .any(|flag| flag["kind"] == "claim_lapsed")
+            );
+            assert!(quiet_flags.iter().any(|flag| flag["kind"] == "quiet"));
+
+            let text = response["text"].as_str().context("response text")?;
+            let waiting_line = format!(
+                "{} · Blocked work · Annual plans · Waiting on a person",
+                waiting.key
+            );
+            let active_line = format!(
+                "{} · Active work · Annual plans · Working · Second headline",
+                active.key
+            );
+            let lapsed_line = format!(
+                "{} · Lapsed work · Annual plans · Working · claim lapsed",
+                lapsed.key
+            );
+            let quiet_line = format!(
+                "{} · Quiet lapsed · Annual plans · Working · claim lapsed",
+                quiet_lapsed.key
+            );
+            assert_eq!(
+                text.lines().take(4).collect::<Vec<_>>(),
+                vec![
+                    waiting_line.as_str(),
+                    active_line.as_str(),
+                    lapsed_line.as_str(),
+                    quiet_line.as_str(),
+                ]
+            );
+            let part2_end = text.find(&quiet_line).context("quiet line")?;
+            let part5_start = text
+                .find("Keep the ledger balanced.")
+                .context("rule body in text")?;
+            assert!(
+                part2_end < part5_start,
+                "Part 2 must precede Part 5: {text}"
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_counts_tasks_past_two_thousand_characters() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let space = create_space_as_owner(
+            &auth.library,
+            &owner,
+            NewSpace::new("Overflow space".into(), None)?,
+        )
+        .await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
+        let tool = connection(&auth, token(&alice)?, "Harbor tool").await?;
+        join(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Harbor",
+            StatusCode::OK,
+        )
+        .await?;
+        let harbor = super::helpers::resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("harbor caller")?;
+
+        let total_tasks = 15_u64;
+        let mut created_keys = Vec::new();
+        for index in 0..total_tasks {
+            harness
+                .clock
+                .set(t0 - Duration::from_secs(total_tasks + 5 - index));
+            let title = format!("Task {index:02} {}", "a".repeat(140));
+            let headline = format!("Checkpoint {index:02} {}", "b".repeat(140));
+            let task = create_named_task(&auth.library, &harbor, &space.id, &title).await?;
+            add_task_checkpoint(&auth.library, &harbor, task.task_id.expose(), &headline).await?;
+            created_keys.push(task.key);
+        }
+        harness.clock.set(t0);
+
+        let response = start(&auth, token(&tool)?, "").await?;
+        assert_session_task_overflow(&response, &created_keys, total_tasks)
+    })
+    .await
+}
+
+fn assert_session_task_overflow(
+    response: &Value,
+    created_keys: &[String],
+    total_tasks: u64,
+) -> Result<()> {
+    assert!(response.get("work").is_none());
+    let tasks = response["tasks"].as_array().context("tasks array")?;
+    let more = response["more"]["tasks"].as_u64().context("more.tasks")?;
+    assert!(more >= 4, "expected at least 4 overflow tasks, got {more}");
+    assert_eq!(tasks.len() as u64 + more, total_tasks);
+    assert_eq!(response["more"], json!({"tasks": more}));
+    let text = response["text"].as_str().context("text")?;
+    assert!(
+        text.chars().count() < 2000,
+        "Part 2 text exceeded 2000 chars: {}",
+        text.chars().count()
+    );
+    assert!(
+        text.ends_with(&format!("{more} more tasks · ask for your tasks")),
+        "unexpected ending in `{text}`"
+    );
+    let expected_keys = created_keys
+        .iter()
+        .rev()
+        .take(tasks.len())
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let actual_keys = tasks
+        .iter()
+        .map(|row| row["key"].as_str().context("task key"))
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(actual_keys, expected_keys);
+    assert!(response.get("next_cursor").is_none());
+    Ok(())
+}
+
+async fn create_named_task(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    space: &str,
+    title: &str,
+) -> Result<lorebay_core::CreatedTask> {
+    let title = lorebay_core::TaskTitle::try_from(title.to_owned())?;
+    Ok(library
+        .run_write(async |w| lorebay_core::create_task(w, caller, space, title).await)
+        .await?)
+}
+
+async fn add_task_checkpoint(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    headline: &str,
+) -> Result<()> {
+    let headline = lorebay_core::CheckpointHeadline::try_from(headline.to_owned())?;
+    library
+        .run_write(async |w| {
+            lorebay_core::add_checkpoint(
+                w,
+                caller,
+                lorebay_core::TaskTarget::builder()
+                    .path_space(None)
+                    .task_id(task_id)
+                    .build(),
+                lorebay_core::NewCheckpoint {
+                    headline,
+                    body: None,
+                    steps: None,
+                },
+            )
+            .await
+        })
+        .await?;
     Ok(())
 }

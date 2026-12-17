@@ -317,18 +317,6 @@ async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
             approval.request.details.id.as_str()
         ]
     );
-    let pages = lorebay_core::read_tasks_by_id(
-        &fixture.state,
-        &fixture.agent,
-        SPACE,
-        &[task.task_id.expose()],
-        20,
-    )
-    .await?;
-    assert_eq!(
-        serde_json::to_value(&pages[0].waiting_requests)?,
-        serde_json::to_value(&waiting.waiting_requests)?
-    );
     nonholding_asks(fixture, &bob).await?;
     // These asks leave the Knowledge proposal's one-open-task slot available.
     let knowledge = fixture

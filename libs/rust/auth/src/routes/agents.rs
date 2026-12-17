@@ -13,10 +13,11 @@ use lorebay_core::{
     AgentMembershipError, KnowledgeError, KnowledgeMap, KnowledgeMapItem, PageOptions, SessionRule,
     SpaceError, resolve_caller_namespace as read_namespace,
 };
-use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_http::{
-    IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed, server_internal,
+    ApiTime, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed,
+    server_internal,
 };
+use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use sea_orm::TransactionTrait;
@@ -278,8 +279,10 @@ pub(crate) struct NamedStartResponse {
     spaces: Option<Vec<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending: Vec<AdmissionResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    work: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tasks: Option<Vec<SessionStartTaskResponse>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    more: Option<SessionStartMoreResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -288,6 +291,71 @@ pub(crate) struct NamedStartResponse {
     rules: Option<Vec<SessionRuleResponse>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStartMoreResponse {
+    tasks: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStartTaskClaimResponse {
+    lapses_at: ApiTime,
+    lapsed: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStartTaskFlagResponse {
+    kind: String,
+    words: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStartLatestCheckpointResponse {
+    headline: String,
+    at: ApiTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStartParentTaskResponse {
+    task_id: String,
+    key: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStartTaskResponse {
+    space: SessionSpaceResponse,
+    claim: Option<SessionStartTaskClaimResponse>,
+    flags: Vec<SessionStartTaskFlagResponse>,
+    #[schema(required = true)]
+    parent: Option<SessionStartParentTaskResponse>,
+    key: String,
+    task_id: String,
+    title: String,
+    state: String,
+    person: String,
+    #[schema(required = true)]
+    agent_id: Option<String>,
+    agent_name: Option<String>,
+    #[schema(required = true)]
+    holder_id: Option<String>,
+    holder: Option<String>,
+    #[schema(required = true)]
+    state_reason: Option<String>,
+    #[schema(required = true)]
+    planner: Option<String>,
+    #[schema(required = true)]
+    planner_agent_id: Option<String>,
+    planner_agent_name: Option<String>,
+    last_activity_at: ApiTime,
+    #[schema(required = true)]
+    latest_checkpoint: Option<SessionStartLatestCheckpointResponse>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -387,21 +455,44 @@ pub(crate) struct SessionBindingResponse {
     agent: String,
 }
 
-fn session_response(value: serde_json::Value) -> Result<SessionStartResponse, AuthProblem> {
-    let mut response: SessionStartResponse = serde_json::from_value(value)
-        .map_err(|error| internal_problem(&error, "session start response"))?;
-    if let SessionStartResponse::Named(named) = &mut response
-        && let Some(spaces) = &mut named.spaces
+fn session_response(mut value: serde_json::Value) -> Result<SessionStartResponse, AuthProblem> {
+    if let Some(spaces) = value
+        .get_mut("spaces")
+        .and_then(serde_json::Value::as_array_mut)
     {
         for space in spaces {
-            if let Some(millis) = space.get("created_at").and_then(serde_json::Value::as_i64) {
-                let time = super::people::required_time(millis).map_err(|_| server_internal())?;
-                space["created_at"] = serde_json::to_value(time)
-                    .map_err(|error| internal_problem(&error, "session start space time"))?;
+            convert_epoch_millis(space, "created_at", "session start space time")?;
+        }
+    }
+    if let Some(tasks) = value
+        .get_mut("tasks")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for task in tasks {
+            convert_epoch_millis(task, "last_activity_at", "session start task time")?;
+            if let Some(claim) = task.get_mut("claim") {
+                convert_epoch_millis(claim, "lapses_at", "session start claim time")?;
+            }
+            if let Some(checkpoint) = task.get_mut("latest_checkpoint") {
+                convert_epoch_millis(checkpoint, "at", "session start checkpoint time")?;
             }
         }
     }
-    Ok(response)
+    Ok(serde_json::from_value(value)
+        .map_err(|error| internal_problem(&error, "session start response"))?)
+}
+
+fn convert_epoch_millis(
+    value: &mut serde_json::Value,
+    field: &str,
+    label: &'static str,
+) -> Result<(), AuthProblem> {
+    if let Some(millis) = value.get(field).and_then(serde_json::Value::as_i64) {
+        let time = super::people::required_time(millis).map_err(|_| server_internal())?;
+        value[field] =
+            serde_json::to_value(time).map_err(|error| internal_problem(&error, label))?;
+    }
+    Ok(())
 }
 
 impl From<NamedJoin> for JoinResponse {

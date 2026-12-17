@@ -1203,14 +1203,9 @@ async fn assert_create_past_page_one(
             .any(|s| s["id"] == sc["space"]["id"]),
         "{sc}"
     );
-    assert!(
-        sc["session_start"]["work"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|w| w["space"] == sc["space"]["id"]),
-        "{sc}"
-    );
+    assert!(sc["session_start"].get("work").is_none(), "{sc}");
+    assert_eq!(sc["session_start"]["tasks"], json!([]), "{sc}");
+    assert_eq!(sc["session_start"]["more"], json!({"tasks": 0}), "{sc}");
 }
 
 async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
@@ -1258,13 +1253,9 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
             .iter()
             .any(|space| space["id"] == result["space"]["id"])
     );
-    assert!(
-        result["session_start"]["work"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|w| w["space"] == result["space"]["id"])
-    );
+    assert!(result["session_start"].get("work").is_none());
+    assert_eq!(result["session_start"]["tasks"], json!([]));
+    assert_eq!(result["session_start"]["more"], json!({"tasks": 0}));
     let unchanged = mcp(public, token, "get_session_start", json!({})).await;
     assert_eq!(unchanged["structuredContent"]["agent"]["id"], default);
 }

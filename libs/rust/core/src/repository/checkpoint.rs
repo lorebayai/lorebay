@@ -5,8 +5,8 @@ use sea_orm::sea_query::{
     Alias, Asterisk, Expr, ExprTrait, Func, Order, Query, SelectStatement, WindowStatement,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -65,41 +65,6 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
         query
             .order_by_asc(Column::CreatedAt)
             .limit(limit)
-            .all(self.connection)
-            .await
-    }
-
-    pub async fn first_pages(&self, tasks: &[Uuid], limit: u64) -> Result<Vec<Model>, DbErr> {
-        let ranked = Query::select()
-            .column(Asterisk)
-            .expr_window_as(
-                Func::cust(Alias::new("row_number")),
-                WindowStatement::partition_by(Column::TaskId)
-                    .order_by(Column::CreatedAt, Order::Asc)
-                    .take(),
-                Alias::new("position"),
-            )
-            .from(Entity)
-            .and_where(Expr::col(Column::TaskId).is_in(tasks.iter().copied()))
-            .to_owned();
-        let query = Query::select()
-            .columns([
-                Column::Id,
-                Column::TaskId,
-                Column::AgentId,
-                Column::Headline,
-                Column::Body,
-                Column::StepsDone,
-                Column::StepsOf,
-                Column::Chapter,
-                Column::CreatedAt,
-            ])
-            .from_subquery(ranked, Alias::new("ranked"))
-            .and_where(Expr::col(Alias::new("position")).lte(limit))
-            .order_by(Column::TaskId, Order::Asc)
-            .order_by(Column::CreatedAt, Order::Asc)
-            .to_owned();
-        Model::find_by_statement(self.connection.get_database_backend().build(&query))
             .all(self.connection)
             .await
     }

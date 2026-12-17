@@ -28,9 +28,9 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
     CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, Person,
     PersonRequestContent, PersonRequestSource, Refusal, RefusalKind, SpaceJoinPrompt, SpaceRole,
-    TaskFilters, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation, add_space_member,
-    create_space_as_owner, create_task, get_space_join_prompt, list_tasks, person_by_id,
-    submit_person_request, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
+    add_space_member, create_space_as_owner, create_task, get_space_join_prompt, list_task_groups,
+    person_by_id, submit_person_request, tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
 use lorebay_database::Backend;
 use lorebay_http::{
@@ -921,18 +921,21 @@ async fn assert_earlier_task(
     task: &str,
 ) -> Result<()> {
     for (caller, owns) in [(owner, true), (holder, false)] {
-        let tasks = list_tasks(
+        let tasks = list_task_groups(
             library,
             caller,
             "earlier",
             PageOptions::new(None, None)?,
-            TaskFilters::builder()
-                .person(None)
-                .agent(None)
-                .state(None)
-                .own(true)
-                .keyword(None)
-                .build(),
+            TaskGroupQuery {
+                filters: TaskFilters::builder()
+                    .person(None)
+                    .agent(None)
+                    .state(None)
+                    .own(true)
+                    .keyword(None)
+                    .build(),
+                group: None,
+            },
         )
         .await?;
         assert_eq!(

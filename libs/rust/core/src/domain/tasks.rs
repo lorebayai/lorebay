@@ -28,7 +28,6 @@ use super::space_access::{
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_endings::{apply_result, apply_title, clean_task_text};
-use super::task_list::summaries;
 use super::task_results::result_page;
 use super::task_state::change_state;
 use super::{
@@ -45,11 +44,11 @@ use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, NamespaceTaskAfter, NamespaceTaskQuery,
-    PersonRequestRepository, SpaceRepository, TaskAfter, TaskListFilter, TaskRepository,
+    PersonRequestRepository, SpaceRepository, TaskListFilter, TaskRepository,
 };
 use crate::{
-    AgentIdentity, CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle,
-    TargetKind, TextSanitizer, Write, WriteOperation,
+    AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
+    TextSanitizer, Write, WriteOperation,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -781,12 +780,12 @@ pub async fn list_namespace_tasks(
             } else {
                 None
             };
-            let query = NamespaceTaskQuery {
-                tenant_id: &caller.tenant_id,
-                person_id: caller.person_id(),
-                agent_id,
-            };
-            let spaces = namespace_task_spaces(state, handle, caller, &query).await?;
+            let query = NamespaceTaskQuery::builder()
+                .tenant_id(caller.tenant_id.as_str())
+                .person_id(caller.person_id())
+                .agent_id(agent_id)
+                .build();
+            let spaces = namespace_task_spaces(state, handle, caller, LIST_TASKS, &query).await?;
             let now = state.now_millis()?;
             let mut records = TaskRepository::builder()
                 .connection(handle.transaction())
@@ -807,54 +806,6 @@ pub async fn list_namespace_tasks(
                 )
             });
             let items = namespace_task_items(handle, caller, records, now).await?;
-            Ok(Page { items, next_cursor })
-        })
-        .await
-}
-
-pub async fn list_tasks(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    options: PageOptions,
-    filters: TaskFilters,
-) -> Result<Page<TaskSummary>, TaskError> {
-    filters.validate()?;
-    options.validate()?;
-    let target = CallTarget::Space(space);
-    state
-        .run_read(caller, LIST_TASKS, target, async |handle| {
-            let space_id = listing_space(handle, caller, space, &filters).await?;
-            let list = filters.cursor_version(space).map_err(anyhow::Error::from)?;
-            let binding = cursor_binding(list, 2, caller);
-            let after = task_position(&options, &binding)?;
-            let person_id = match filter_person_id(handle, caller, &filters).await? {
-                Some(id) => id,
-                None => return Ok(Page::builder().items(Vec::new()).next_cursor(None).build()),
-            };
-            let filter = listing_filter(&filters, person_id.as_deref(), caller)?;
-            let now = state.now_millis()?;
-            let mut records = TaskRepository::builder()
-                .connection(handle.transaction())
-                .snapshot(Some((
-                    stored_time(now)?,
-                    state.settings().task_timers.claim_lease,
-                )))
-                .build()
-                .list(
-                    &space_id.to_string(),
-                    &filter,
-                    after.as_ref(),
-                    options.page_size + 1,
-                )
-                .await?;
-            let has_more = records.len() as u64 > options.page_size;
-            records.truncate(options.page_size as usize);
-            let next_cursor = records.last().filter(|_| has_more).map(|task| {
-                let key = format!("{}:{}", wire_time(task.last_activity_at), task.number);
-                encode_keyset(&binding, SortKey::Text(key), task.id)
-            });
-            let items = summaries(handle, caller, records, now).await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -919,125 +870,6 @@ pub async fn read_task_by_id(
             },
         )
         .await
-}
-
-/// Reads up to one page of task IDs in one space, with each task's first outline page.
-/// Preserves input order and asks the Host's `get_task` policy for every task.
-/// Membership and data share one read snapshot; no query runs once per task.
-pub async fn read_tasks_by_id(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    task_ids: &[&str],
-    outline_page_size: u64,
-) -> Result<Vec<TaskRead>, TaskError> {
-    PageOptions::new(Some(outline_page_size), None)?;
-    if task_ids.len() > super::pagination::MAX_PAGE_SIZE as usize {
-        return Err(PageSizeError.into());
-    }
-    let Some(first) = task_ids.first() else {
-        return Ok(Vec::new());
-    };
-    state
-        .run_read(
-            caller,
-            "get_task",
-            CallTarget::Object(TargetKind::Task, first),
-            async |handle| {
-                // All tasks belong to this space page, so check live tenant and both
-                // memberships once in the same snapshot used for the bulk data reads.
-                let authorized =
-                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES)
-                        .await
-                        .map_err(unknown_task)?;
-                let space = authorized.space.id.to_string();
-                let mut ids = task_ids
-                    .iter()
-                    .filter_map(|id| decode_task_id(id))
-                    .collect::<Vec<_>>();
-                ids.sort_unstable();
-                ids.dedup();
-                let now = state.now_millis()?;
-                let records = TaskRepository::builder()
-                    .connection(handle.transaction())
-                    .snapshot(Some((
-                        stored_time(now)?,
-                        state.settings().task_timers.claim_lease,
-                    )))
-                    .build()
-                    .by_random_ids(&space, &ids)
-                    .await?;
-                let by_id = records
-                    .into_iter()
-                    .map(|row| (encode_task_id(row.random_id), row))
-                    .collect::<HashMap<_, _>>();
-                let ordered =
-                    authorized_task_order(state, handle, caller, task_ids, &by_id).await?;
-                task_read_pages(handle, caller, (&space, ordered), outline_page_size, now).await
-            },
-        )
-        .await
-}
-
-async fn task_read_pages(
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    (space, records): (&str, Vec<task::Model>),
-    page_size: u64,
-    now: i64,
-) -> Result<Vec<TaskRead>, TaskError> {
-    let transaction = handle.transaction();
-    let parents = parents_for(handle, &records).await?;
-    let mut ids = records.iter().map(|row| row.id).collect::<Vec<_>>();
-    ids.sort_unstable();
-    ids.dedup();
-    let holding = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .effective_holding(&ids, stored_time(now)?.with_timezone(&chrono::Utc))
-        .await?;
-    let names = names_for(
-        &caller.tenant_id,
-        handle,
-        &records,
-        records
-            .iter()
-            .filter_map(|row| row.state_changed_by.map(|id| id.to_string()))
-            .chain(
-                holding
-                    .iter()
-                    .filter_map(|row| row.waits_on.map(|id| id.to_string())),
-            ),
-    )
-    .await?;
-    let mut waiting = HashMap::<_, Vec<_>>::new();
-    for row in holding {
-        if let Some(task) = row.from_task_id {
-            waiting.entry(task).or_default().push(row);
-        }
-    }
-    let agents = agent_names(transaction, &[require_stored_id(space)?]).await?;
-    let identity = space_identity(transaction, space).await?;
-    let checkpoints = first_checkpoint_pages(transaction, &ids, page_size).await?;
-    let files = task_page_files(transaction, &caller.tenant_id, &ids, &agents).await?;
-    records
-        .into_iter()
-        .map(|task| {
-            let binding = checkpoint_binding(space, task.number, caller);
-            let outline = checkpoint_records(
-                checkpoints.get(&task.id).cloned().unwrap_or_default(),
-                page_size,
-                &binding,
-                &agents,
-            )?;
-            let files = files.get(&task.id).cloned().unwrap_or_default();
-            let requests = waiting.remove(&task.id).unwrap_or_default();
-            let task = named_task(task, &names, now, true, &parents)?;
-            let mut read = task_record(task, &names, identity.clone(), Some(outline), files)?;
-            read.waiting_requests = waiting_request_records(requests, &names)?;
-            Ok(read)
-        })
-        .collect()
 }
 
 /// Returns the checkpoint as a repeat of `add_checkpoint` would.
@@ -1628,23 +1460,6 @@ fn checkpoint_binding(space: &str, number: i64, caller: &Caller) -> CursorBindin
     cursor_binding(format!("checkpoints:{space}:{number}"), 1, caller)
 }
 
-async fn first_checkpoint_pages(
-    transaction: &DatabaseTransaction,
-    ids: &[Uuid],
-    page_size: u64,
-) -> Result<HashMap<Uuid, Vec<checkpoint::Model>>, DbErr> {
-    let mut checkpoints: HashMap<_, Vec<_>> = HashMap::new();
-    for row in CheckpointRepository::builder()
-        .connection(transaction)
-        .build()
-        .first_pages(ids, page_size + 1)
-        .await?
-    {
-        checkpoints.entry(row.task_id).or_default().push(row);
-    }
-    Ok(checkpoints)
-}
-
 fn checkpoint_records(
     mut records: Vec<checkpoint::Model>,
     page_size: u64,
@@ -1672,34 +1487,6 @@ fn checkpoint_records(
         )
         .next_cursor(next_cursor)
         .build())
-}
-
-fn task_position(
-    options: &PageOptions,
-    binding: &CursorBinding,
-) -> Result<Option<TaskAfter>, TaskError> {
-    let Some(position) =
-        decode_keyset(binding, options.cursor.as_deref(), TaskError::InvalidCursor)?
-    else {
-        return Ok(None);
-    };
-    let SortKey::Text(value) = position.sort_key else {
-        return Err(TaskError::InvalidCursor);
-    };
-    let (time, number) = value.split_once(':').ok_or(TaskError::InvalidCursor)?;
-    let time = time.parse::<i64>().map_err(|_| TaskError::InvalidCursor)?;
-    let number = number
-        .parse::<i64>()
-        .map_err(|_| TaskError::InvalidCursor)?;
-    if !valid_wire_time(time) || number <= 0 {
-        return Err(TaskError::InvalidCursor);
-    }
-    Ok(Some(
-        TaskAfter::builder()
-            .last_activity_at(time)
-            .number(number)
-            .build(),
-    ))
 }
 
 pub(super) fn listing_filter<'a>(
@@ -1779,10 +1566,11 @@ fn namespace_task_position(
         .transpose()
 }
 
-async fn namespace_task_spaces(
+pub(super) async fn namespace_task_spaces(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
+    operation: &'static str,
     query: &NamespaceTaskQuery<'_>,
 ) -> Result<Vec<Uuid>, TaskError> {
     let candidates = TaskRepository::builder()
@@ -1798,7 +1586,7 @@ async fn namespace_task_spaces(
                 handle.transaction(),
                 &CallContext {
                     caller,
-                    operation: LIST_TASKS.into(),
+                    operation: operation.into(),
                     target: CallTarget::Space(&id.to_string()),
                     person_add: None,
                     new_agent: false,
@@ -1813,7 +1601,7 @@ async fn namespace_task_spaces(
     Ok(allowed)
 }
 
-async fn namespace_task_items(
+pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
     caller: &Caller,
     records: Vec<task::Model>,
@@ -1951,56 +1739,4 @@ pub(super) async fn settle_task_requests(
         .by_id(&task.id.to_string())
         .await?
         .ok_or(TaskError::NotFound)
-}
-
-async fn task_page_files(
-    transaction: &DatabaseTransaction,
-    tenant: &str,
-    ids: &[Uuid],
-    agents: &HashMap<Uuid, String>,
-) -> Result<HashMap<Uuid, Vec<AgentFile>>, DbErr> {
-    let rows = AgentFileRepository::builder()
-        .connection(transaction)
-        .build()
-        .completed_for_tasks(ids)
-        .await?;
-    let people = link_person_names(transaction, tenant, &rows).await?;
-    let mut files: HashMap<_, Vec<_>> = HashMap::new();
-    for row in rows {
-        let task = row.task_id;
-        let name = agent_name(agents, row.agent_id)?;
-        files
-            .entry(task)
-            .or_default()
-            .push(AgentFile::from_row(row, name, &people)?);
-    }
-    Ok(files)
-}
-
-async fn authorized_task_order(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-    task_ids: &[&str],
-    by_id: &HashMap<String, task::Model>,
-) -> Result<Vec<task::Model>, TaskError> {
-    let mut ordered = Vec::new();
-    for (index, id) in task_ids.iter().enumerate() {
-        if index != 0 {
-            state
-                .allow_caller_policy(
-                    handle.transaction(),
-                    &CallContext {
-                        caller,
-                        operation: CallOperation::Read("get_task"),
-                        target: CallTarget::Object(TargetKind::Task, id),
-                        person_add: None,
-                        new_agent: false,
-                    },
-                )
-                .await??;
-        }
-        ordered.push(by_id.get(*id).cloned().ok_or(TaskError::NotFound)?);
-    }
-    Ok(ordered)
 }

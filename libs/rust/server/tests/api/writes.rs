@@ -118,7 +118,6 @@ struct TestCallerPolicy {
     pause_create_space: AtomicBool,
     create_space_paused: Notify,
     resume_create_space: Notify,
-    deny_session_work: AtomicBool,
     deny_agent_reads: AtomicBool,
     fail_session_spaces: AtomicBool,
     fail_create_space: AtomicBool,
@@ -218,8 +217,6 @@ impl TestCallerPolicy {
     fn should_refuse_operation(&self, operation: &CallOperation) -> bool {
         (self.deny_get_knowledge.load(Ordering::SeqCst)
             && *operation == CallOperation::Read("get_knowledge"))
-            || (self.deny_session_work.load(Ordering::SeqCst)
-                && *operation == CallOperation::Read("list_tasks"))
             || (self.deny_agent_reads.load(Ordering::SeqCst)
                 && matches!(
                     *operation,

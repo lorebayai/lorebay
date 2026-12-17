@@ -1,8 +1,8 @@
 use lorebay_core::{
     CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, TaskEnding, TaskFinishInput,
-    TaskResult, WriteOperation, WriteOutcome, WriteScope, add_checkpoint, claim_task, create_task,
-    delete_agent_file, delete_task, finish_task, list_tasks, plan_task, read_space,
-    start_agent_file_store,
+    TaskGroupQuery, TaskResult, WriteOperation, WriteOutcome, WriteScope, add_checkpoint,
+    claim_task, create_task, delete_agent_file, delete_task, finish_task, list_task_groups,
+    plan_task, read_space, start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -48,12 +48,15 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
         );
         fixture.space().await;
         assert!(
-            list_tasks(
+            list_task_groups(
                 &fixture.state,
                 &fixture.person,
                 SPACE,
                 page(),
-                filters(None)
+                TaskGroupQuery {
+                    filters: filters(None),
+                    group: None,
+                },
             )
             .await
             .unwrap()
@@ -256,12 +259,15 @@ async fn run_write_in_transaction_leaves_no_writes_when_second_operation_fails()
             .await;
         assert_eq!(outcome.unwrap_err().code(), "space.not_found");
         transaction.rollback().await.unwrap();
-        let tasks = list_tasks(
+        let tasks = list_task_groups(
             &fixture.state,
             &fixture.person,
             SPACE,
             page(),
-            filters(None),
+            TaskGroupQuery {
+                filters: filters(None),
+                group: None,
+            },
         )
         .await
         .unwrap();
@@ -529,12 +535,15 @@ async fn run_write_in_transaction_refuses_existing_space_after_create() {
             "space.not_found"
         );
         assert!(
-            list_tasks(
+            list_task_groups(
                 &fixture.state,
                 &fixture.person,
                 SPACE,
                 page(),
-                filters(None)
+                TaskGroupQuery {
+                    filters: filters(None),
+                    group: None,
+                },
             )
             .await
             .unwrap()
@@ -663,12 +672,15 @@ async fn assert_ordered_records(fixture: &Fixture, records: &Records, space: &st
 )]
 async fn assert_committed_tasks(fixture: &Fixture, planned: &CreatedTask, started: &CreatedTask) {
     assert_eq!(
-        list_tasks(
+        list_task_groups(
             &fixture.state,
             &fixture.person,
             SPACE,
             page(),
-            filters(None)
+            TaskGroupQuery {
+                filters: filters(None),
+                group: None,
+            },
         )
         .await
         .unwrap()
@@ -676,7 +688,7 @@ async fn assert_committed_tasks(fixture: &Fixture, planned: &CreatedTask, starte
         .into_iter()
         .map(|task| task.key)
         .collect::<Vec<_>>(),
-        [planned.key.clone(), started.key.clone()]
+        [started.key.clone(), planned.key.clone()]
     );
 }
 

@@ -703,52 +703,37 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
         )
         .await,
     );
-    let claimable = call(
-        server,
-        agent,
-        "list_tasks",
-        json!({"space_id":server.space_id(),"claimable":true}),
-    )
-    .await;
     let start = call(server, agent, "get_session_start", json!({})).await;
     assert!(start.get("spaces_next_cursor").is_none());
+    assert!(start.get("work").is_none());
+    assert!(start.get("next_cursor").is_none());
+    assert!(start.get("claimable").is_none());
     assert_eq!(start["agent"]["id"], held["holder_id"]);
     assert_eq!(start["binding"]["agent"], held["holder_id"]);
-    let work = start["work"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["space"] == server.space_id())
-        .unwrap();
-    let row = work["tasks"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["task"]["task_id"] == task["task_id"])
-        .unwrap();
-    let mut expected = web.clone();
-    let object = expected.as_object_mut().unwrap();
-    object.remove("space");
-    object.remove("outline");
-    object.remove("files");
-    object.remove("results");
-    object.remove("waiting_requests");
-    assert_eq!(row["task"], expected);
+    assert_eq!(start["more"], json!({"tasks": 0}));
+    let tasks = start["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert!(tasks.iter().all(|row| row["task_id"] != planned["task_id"]));
+    let row = &tasks[0];
+    assert_eq!(row["task_id"], task["task_id"]);
+    assert_eq!(row["key"], task["key"]);
+    assert_eq!(row["title"], task["title"]);
+    assert_eq!(row["state"], "working");
     assert_eq!(row["space"], web["space"]);
-    assert_eq!(row["checkpoints"], web["outline"]);
-    assert_eq!(row["files"], web["files"]);
-    assert_eq!(
-        row["checkpoints"]["items"][0]["headline"],
-        "Session progress"
+    assert_eq!(row["latest_checkpoint"]["headline"], "Session progress");
+    assert_eq!(row["claim"], held["claim"]);
+    assert_eq!(row["flags"], held["flags"]);
+    assert!(row.get("checkpoints").is_none());
+    assert!(row.get("files").is_none());
+    let expected_line = format!(
+        "{} · {} · {} · Working · Session progress",
+        task["key"].as_str().unwrap(),
+        task["title"].as_str().unwrap(),
+        web["space"]["name"].as_str().unwrap()
     );
-    assert_eq!(row["files"][0]["file_name"], "session.txt");
-    assert_eq!(work["claimable"]["items"], claimable["items"]);
     assert!(
-        work["claimable"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["task_id"] == planned["task_id"])
+        start["text"].as_str().unwrap().contains(&expected_line),
+        "{start}"
     );
     assert!(
         start["waiting"]["items"]
@@ -757,8 +742,6 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
             .iter()
             .any(|row| row["request_id"] == pending["id"])
     );
-    assert!(work["tasks"]["next_cursor"].is_null());
-    assert!(work["claimable"]["next_cursor"].is_null());
     assert!(start.get("space").is_some());
     assert_eq!(start["rules"], json!([]));
     assert_eq!(start["map"]["items"], json!([]));

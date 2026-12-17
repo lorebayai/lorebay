@@ -9,7 +9,8 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
+    FromQueryResult, JoinType, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -36,13 +37,8 @@ pub(crate) struct NamespaceTaskQuery<'a> {
     pub tenant_id: &'a str,
     pub person_id: &'a str,
     pub agent_id: Option<Uuid>,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct TaskAfter {
-    pub last_activity_at: i64,
-    pub number: i64,
+    #[builder(default = None)]
+    pub holder: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -348,34 +344,24 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(rows)
     }
 
-    pub async fn list(
+    pub async fn count_namespace(
         &self,
-        space_id: &str,
-        filter: &TaskListFilter<'_>,
-        after: Option<&TaskAfter>,
-        limit: u64,
-    ) -> Result<Vec<Model>, DbErr> {
-        let mut query = self
-            .query()
-            .filter(Column::SpaceId.eq(stored_id(space_id)))
-            .filter(filter.condition(self.connection.get_database_backend()));
-        if let Some(after) = after {
-            query = query.filter(
-                Condition::any()
-                    .add(Column::LastActivityAt.lt(stored_time(after.last_activity_at)?))
-                    .add(
-                        Condition::all()
-                            .add(Column::LastActivityAt.eq(stored_time(after.last_activity_at)?))
-                            .add(Column::Number.lt(after.number)),
-                    ),
-            );
+        query: &NamespaceTaskQuery<'_>,
+        spaces: &[Uuid],
+    ) -> Result<u64, DbErr> {
+        if spaces.is_empty() {
+            return Ok(0);
         }
-        query
-            .order_by_desc(Column::LastActivityAt)
-            .order_by_desc(Column::Number)
-            .limit(limit)
-            .all(self.connection)
-            .await
+        let base = namespace_query(self.query(), query);
+        let mut total = 0_u64;
+        for chunk in spaces.chunks(NAMESPACE_SPACE_BATCH) {
+            total += base
+                .clone()
+                .filter(Column::SpaceId.is_in(chunk.iter().copied()))
+                .count(self.connection)
+                .await?;
+        }
+        Ok(total)
     }
 
     pub async fn group_counts(
@@ -700,14 +686,18 @@ fn newest_first(
 const NAMESPACE_SPACE_BATCH: usize = 500;
 
 fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Select<Entity> {
-    select
+    let mut select = select
         .join(JoinType::InnerJoin, Relation::Space.def())
         .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
         .filter(
             Column::SpaceId.in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
         )
         .filter(Column::PersonId.eq(stored_id(query.person_id)))
-        .filter(Column::State.is_in(["working", "waiting"]))
+        .filter(Column::State.is_in(["working", "waiting"]));
+    if let Some(holder) = query.holder {
+        select = select.filter(Column::Holder.eq(holder));
+    }
+    select
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {

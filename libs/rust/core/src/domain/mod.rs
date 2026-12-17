@@ -8,6 +8,7 @@ pub use agent_files::*;
 pub use agent_list::*;
 pub use agent_members::*;
 pub use agent_prompts::*;
+pub use agent_session_tasks::*;
 pub use agent_space_access::*;
 pub use agent_waiting::*;
 pub use agent_waiting_list::*;
@@ -235,6 +236,7 @@ mod join_prompt_connect;
 
 mod agent_departure;
 pub(crate) mod agent_departure_notice;
+mod agent_session_tasks;
 pub(crate) mod agent_space_access;
 mod agent_waiting;
 mod agent_waiting_list;
