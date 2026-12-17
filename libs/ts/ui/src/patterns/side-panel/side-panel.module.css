@@ -303,6 +303,10 @@
   --button-touch-height: var(--space-2xl);
 }
 
+.overlay.overlay[data-variant="overlay"] .actions:empty {
+  display: none;
+}
+
 .recordTitle {
   flex: 1;
   margin: 0;

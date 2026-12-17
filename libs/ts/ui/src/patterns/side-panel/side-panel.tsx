@@ -2,7 +2,10 @@
 
 import { ChevronLeft, Maximize2, X } from "lucide-react";
 import {
+  createContext,
+  Fragment,
   isValidElement,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,6 +15,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import {
@@ -54,6 +58,8 @@ type PushProps = PanelProps & {
 
 type OverlayProps = PanelProps & {
   trigger?: ReactElement<Record<string, unknown>>;
+  /** Runs once the panel finishes opening or closing. */
+  onOpenChangeComplete?: (open: boolean) => void;
 } & (
     | { variant: "overlay" }
     | {
@@ -65,6 +71,29 @@ type OverlayProps = PanelProps & {
   );
 
 export type SidePanelProps = PushProps | OverlayProps;
+
+const PanelActionsContext = createContext<{
+  element: HTMLElement | null;
+  phone: boolean;
+}>({ element: null, phone: false });
+
+export type SidePanelActionsProps = {
+  /** Submits or continues. Last on desktop, first in a phone's stack. */
+  main?: ReactNode;
+  /** Leaves or refuses. */
+  other?: ReactNode;
+};
+
+/** Pins a step's actions below an overlay panel's body. */
+export function SidePanelActions({ main, other }: SidePanelActionsProps) {
+  const { element, phone } = useContext(PanelActionsContext);
+  if (!element) return null;
+  const actions = [
+    <Fragment key="other">{other}</Fragment>,
+    <Fragment key="main">{main}</Fragment>,
+  ];
+  return createPortal(phone ? actions.reverse() : actions, element);
+}
 
 function PanelToolbar({
   title,
@@ -439,7 +468,8 @@ function OverlayPanel(props: OverlayProps) {
   const [shown, setShown] = useState<OverlayProps>();
   if (props.open && shown !== props) setShown(props);
   const displayed = props.open ? props : (shown ?? props);
-  const { open, onOpenChange, returnFocus, trigger } = props;
+  const { open, onOpenChange, onOpenChangeComplete, returnFocus, trigger } =
+    props;
   const {
     label,
     children,
@@ -452,6 +482,7 @@ function OverlayPanel(props: OverlayProps) {
     className,
   } = displayed;
   const phone = usePhoneLayout();
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const expand = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -484,6 +515,7 @@ function OverlayPanel(props: OverlayProps) {
       onOpenChange={onOpenChange}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen && !open) setShown(undefined);
+        onOpenChangeComplete?.(nextOpen);
       }}
     >
       {trigger != null && <DrawerTrigger render={trigger} />}
@@ -518,9 +550,15 @@ function OverlayPanel(props: OverlayProps) {
         <PanelBody open={open} contentKey={contentKey} retainDuringExit>
           {!phone && (!record || !displayed.recordHeader) && heading}
           {!phone && description}
-          {children}
+          <PanelActionsContext.Provider value={{ element: actions, phone }}>
+            {children}
+          </PanelActionsContext.Provider>
         </PanelBody>
-        {footer != null && <div className={styles.footer}>{footer}</div>}
+        {footer != null ? (
+          <div className={styles.footer}>{footer}</div>
+        ) : (
+          <div ref={setActions} className={cx(styles.footer, styles.actions)} />
+        )}
       </DrawerContent>
     </Drawer>
   );

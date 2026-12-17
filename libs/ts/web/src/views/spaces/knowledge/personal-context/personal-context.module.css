@@ -1,0 +1,97 @@
+.step,
+.version,
+.loading {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.step :is(h3, p) {
+  margin: 0;
+}
+
+.step h3 {
+  font: var(--type-label-sm);
+}
+
+.title {
+  scroll-margin-block-start: var(--space-3xl);
+}
+
+.title:focus {
+  outline: none;
+}
+
+.version {
+  gap: var(--space-xs);
+}
+
+.writer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.text {
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-sm);
+  background: var(--color-surface-sunken);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.empty {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.disclosure {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-wrap: pretty;
+}
+
+.removal {
+  display: block;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.outcome {
+  scroll-margin-block: var(--space-3xl) var(--space-md);
+}
+
+.outcome:empty {
+  display: none;
+}
+
+@media (width < 640px),
+  (height <= 430px) and (orientation: landscape) and (pointer: coarse) {
+  .panel {
+    --full-page-action-typography: var(--type-label-button-touch);
+  }
+
+  .actions {
+    display: grid;
+  }
+
+  .text,
+  .empty {
+    font: var(--type-body-lg);
+  }
+}
