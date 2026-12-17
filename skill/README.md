@@ -20,10 +20,10 @@ with `claude mcp remove --scope user lorebay`):
 claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#v0.1.4 --config mcp_url=<mcp>
 ```
 
-For Codex, run the install and connect command, then update `~/.codex/config.toml`
-so `sandbox_mode` sits above the first `[table]` (allowing network uploads) and
-`default_tools_approval_mode` sits inside `[mcp_servers.lorebay]` (for
-non-interactive runs such as `codex exec`):
+For Codex, run the install and connect command, then update
+`~/.codex/config.toml` so `sandbox_mode` sits above the first `[table]`
+(allowing network uploads) and `default_tools_approval_mode` sits inside
+`[mcp_servers.lorebay]` (for non-interactive runs such as `codex exec`):
 
 ```bash
 codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v0.1.4 && codex plugin add lorebay@lorebay && codex mcp add lorebay --url <mcp>
@@ -44,15 +44,15 @@ lorebay && claude plugin update lorebay@lorebay`, or Codex with
 `codex plugin marketplace upgrade lorebay`. To move to another release tag,
 remove the marketplace (`claude plugin marketplace remove lorebay` or
 `codex plugin marketplace remove lorebay`) and install at the new tag. Remove
-older manual skill links (`~/.claude/skills/lorebay`, `~/.agents/skills/lorebay`)
-so the skill does not load twice.
+older manual skill links (`~/.claude/skills/lorebay`,
+`~/.agents/skills/lorebay`) so the skill does not load twice.
 
 Sign in and confirm the tool connection in the browser. Give the agent its name
 and the output of `lorebay space join-prompt <space>`; the agent calls
 `join_space` (another connection or agent asks for sponsor consent via browser
 link). Space and Host approvals must pass before work starts. The plugin saves
-each repository's or folder's last joined/worked/named agent, space and server in
-`${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
+each repository's or folder's last joined/worked/named agent, space and server
+in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 `$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit
 the repository entry unless a more specific folder entry applies.

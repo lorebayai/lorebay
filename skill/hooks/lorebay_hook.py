@@ -5,16 +5,21 @@ if sys.version_info < (3, 11):
     raise SystemExit(0)
 
 from collections.abc import Callable
+import ctypes
 import fcntl
 import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
+import signal
 import ssl
 import subprocess
 import tempfile
 import time
+
+_PROCESS_START = time.monotonic()
+
 import tomllib
 from typing import Any
 import urllib.error
@@ -22,13 +27,18 @@ import urllib.parse
 import urllib.request
 
 # Keep below the 3s hook timeout so timeouts always exit 0 and trip backoff cleanly.
-REQUEST_DEADLINE_SECONDS = 2.6
+REQUEST_DEADLINE_SECONDS = 2.5
 BACKOFF_SECONDS = 60.0
 DISCOVERY_TTL_SECONDS = 3600.0
 MAX_SESSIONS = 128
 GIT_TIMEOUT_SECONDS = 0.5
-KEYCHAIN_TIMEOUT_SECONDS = 0.5
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+class _DeadlineExceeded(Exception):
+    pass
+
+
 WORK_TOOLS = frozenset({
     "create_task",
     "claim_task",
@@ -168,13 +178,12 @@ def _read_codex_mcp_url() -> str | None:
 def detect_harness() -> str | None:
     if os.environ.get("CLAUDE_PLUGIN_OPTION_MCP_URL") or os.environ.get("CLAUDE_PLUGIN_DATA"):
         return "claude"
-    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT", "")
-    if plugin_root:
-        parts = Path(plugin_root).parts
-        if ".codex" in parts:
-            return "codex"
-        if ".claude" in parts:
-            return "claude"
+    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or str(Path(__file__).resolve())
+    parts = Path(plugin_root).parts
+    if ".codex" in parts:
+        return "codex"
+    if ".claude" in parts:
+        return "claude"
     has_codex = bool(os.environ.get("CODEX_HOME", "").strip())
     has_claude = bool(os.environ.get("CLAUDE_CONFIG_DIR", "").strip())
     if has_codex and not has_claude:
@@ -248,31 +257,52 @@ def _read_mac_keychain_json(service: str) -> dict[str, Any] | None:
     if sys.platform != "darwin":
         return None
     try:
-        info = subprocess.run(
-            ["security", "show-keychain-info"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=KEYCHAIN_TIMEOUT_SECONDS,
-            check=False,
-        )
-        if info.returncode != 0:
-            return None
-        secret = subprocess.run(
-            ["security", "find-generic-password", "-s", service, "-w"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=KEYCHAIN_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
+        security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+        security.SecKeychainSetUserInteractionAllowed.argtypes = [ctypes.c_bool]
+        security.SecKeychainSetUserInteractionAllowed.restype = ctypes.c_int32
+        security.SecKeychainFindGenericPassword.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.c_void_p,
+        ]
+        security.SecKeychainFindGenericPassword.restype = ctypes.c_int32
+        security.SecKeychainItemFreeContent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        security.SecKeychainItemFreeContent.restype = ctypes.c_int32
+    except (OSError, AttributeError):
         return None
-    if secret.returncode != 0 or not secret.stdout.strip():
+
+    # Disallow SecurityAgent prompts by OS guarantee before touching Keychain items.
+    if security.SecKeychainSetUserInteractionAllowed(False) != 0:
         return None
+    service_bytes = service.encode("utf-8")
+    password_len = ctypes.c_uint32(0)
+    password_data = ctypes.c_void_p(None)
     try:
-        data = json.loads(secret.stdout)
+        status = security.SecKeychainFindGenericPassword(
+            None,
+            len(service_bytes),
+            service_bytes,
+            0,
+            None,
+            ctypes.byref(password_len),
+            ctypes.byref(password_data),
+            None,
+        )
+        if status != 0 or not password_data.value or password_len.value == 0:
+            return None
+        raw = ctypes.string_at(password_data.value, password_len.value).decode("utf-8")
+    except (OSError, UnicodeDecodeError, ValueError, ctypes.ArgumentError):
+        return None
+    finally:
+        if password_data.value:
+            security.SecKeychainItemFreeContent(None, password_data)
+    try:
+        data = json.loads(raw)
         return data if isinstance(data, dict) else None
     except ValueError:
         return None
@@ -398,38 +428,47 @@ def discover_api_base(
     return None, network_failed
 
 
-def git_repo_root(cwd: str) -> str | None:
+def git_locations(cwd: str, timeout: float = GIT_TIMEOUT_SECONDS) -> tuple[str, str] | None:
     try:
         proc = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--git-common-dir"],
+            ["git", "-C", cwd, "rev-parse", "--git-common-dir", "--show-toplevel"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
-            timeout=GIT_TIMEOUT_SECONDS,
+            timeout=timeout,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
         return None
-    raw = proc.stdout.strip()
-    if not raw:
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
         return None
-    common = Path(raw)
+    common = Path(lines[0])
     if not common.is_absolute():
         common = Path(cwd) / common
     resolved = Path(os.path.realpath(common))
-    return str(resolved.parent if resolved.name == ".git" else resolved)
+    repo_root = str(resolved.parent if resolved.name == ".git" else resolved)
+    worktree_root = os.path.realpath(lines[1])
+    return repo_root, worktree_root
 
 
-def longest_folder_match(folders: dict[str, Any], real_cwd: str) -> tuple[str, dict[str, Any]] | None:
+def longest_folder_match(
+    folders: dict[str, Any],
+    real_cwd: str,
+    min_root: str | None = None,
+) -> tuple[str, dict[str, Any]] | None:
     target = Path(real_cwd)
+    boundary = Path(min_root) if min_root else None
     best: tuple[int, str, dict[str, Any]] | None = None
     for raw_key, entry in folders.items():
         if not isinstance(raw_key, str) or not isinstance(entry, dict):
             continue
         folder = Path(os.path.realpath(raw_key))
+        if boundary is not None and folder != boundary and boundary not in folder.parents:
+            continue
         if target == folder or folder in target.parents:
             depth = len(folder.parts)
             if best is None or depth > best[0]:
@@ -437,14 +476,27 @@ def longest_folder_match(folders: dict[str, Any], real_cwd: str) -> tuple[str, d
     return (best[1], best[2]) if best else None
 
 
-def resolve_saved_choice(choices: dict[str, Any], real_cwd: str, mcp_url: str) -> dict[str, Any] | None:
+def resolve_saved_choice(
+    choices: dict[str, Any],
+    real_cwd: str,
+    mcp_url: str,
+    deadline: float | None = None,
+) -> dict[str, Any] | None:
+    git_loc = None
+    if deadline is None:
+        git_loc = git_locations(real_cwd)
+    else:
+        remaining = deadline - time.monotonic()
+        if remaining > 0.05:
+            git_loc = git_locations(real_cwd, timeout=min(GIT_TIMEOUT_SECONDS, remaining))
+    repo_root, worktree_root = git_loc if git_loc else (None, None)
+
     folders = choices.get("folders")
     if isinstance(folders, dict):
-        matched = longest_folder_match(folders, real_cwd)
+        matched = longest_folder_match(folders, real_cwd, min_root=worktree_root)
         if matched is not None:
             entry = matched[1]
             return entry if _normalize_url(entry.get("server")) == mcp_url else None
-    repo_root = git_repo_root(real_cwd)
     repos = choices.get("repositories")
     if repo_root and isinstance(repos, dict):
         entry = repos.get(repo_root)
@@ -530,6 +582,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     source = payload.get("source") if isinstance(payload.get("source"), str) else "startup"
     paths = state_paths(harness)
 
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
     # Resolve session binding before network checks so PostToolUse always has start_cwd.
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
@@ -541,7 +594,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         space = existing.get("space_id") or existing.get("space_slug")
     else:
         start_cwd = real_cwd
-        choice = resolve_saved_choice(read_json(paths["choices"]), start_cwd, mcp_url) or {}
+        choice = resolve_saved_choice(read_json(paths["choices"]), start_cwd, mcp_url, deadline=deadline) or {}
         agent_id = choice.get("agent_id")
         space = choice.get("space_id") or choice.get("space_slug")
 
@@ -571,36 +624,53 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             f"Lorebay session_id: {session_id}\nCall get_session_start over MCP to sign in or start your Lorebay session."
         )
 
-    deadline = time.monotonic() + REQUEST_DEADLINE_SECONDS
-    ssl_ctx = build_ssl_context()
-    api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
-    if not api_base:
-        if discovery_failed:
-            _trip_circuit(paths["circuit"], mcp_url)
-        return 0
-
-    params: dict[str, str] = {"session_id": session_id}
-    if isinstance(agent_id, str) and agent_id:
-        params["agent_id"] = agent_id
-    if isinstance(space, str) and space:
-        params["space"] = space
-    url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/session-start?{urllib.parse.urlencode(params)}"
-
     remaining = deadline - time.monotonic()
     if remaining <= 0.05:
         _trip_circuit(paths["circuit"], mcp_url)
         return 0
 
+    ssl_ctx = build_ssl_context()
+
+    def _raise_deadline(_signum: int, _frame: Any) -> None:
+        raise _DeadlineExceeded()
+
+    prev_handler = signal.signal(signal.SIGALRM, _raise_deadline)
+    signal.setitimer(signal.ITIMER_REAL, max(0.05, remaining))
     try:
-        status, body = http_get_json(
-            url,
-            remaining,
-            {"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            ssl_ctx,
-        )
-    except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+        api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
+        if not api_base:
+            if discovery_failed:
+                _trip_circuit(paths["circuit"], mcp_url)
+            return 0
+
+        params: dict[str, str] = {"session_id": session_id}
+        if isinstance(agent_id, str) and agent_id:
+            params["agent_id"] = agent_id
+        if isinstance(space, str) and space:
+            params["space"] = space
+        url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/session-start?{urllib.parse.urlencode(params)}"
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            _trip_circuit(paths["circuit"], mcp_url)
+            return 0
+
+        try:
+            status, body = http_get_json(
+                url,
+                remaining,
+                {"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                ssl_ctx,
+            )
+        except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+            _trip_circuit(paths["circuit"], mcp_url)
+            return 0
+    except _DeadlineExceeded:
         _trip_circuit(paths["circuit"], mcp_url)
         return 0
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, prev_handler)
 
     if status >= 500:
         _trip_circuit(paths["circuit"], mcp_url)
@@ -641,6 +711,13 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     return _emit_session_context(_format_session_start(session_id, body))
 
 
+def _is_error_payload(doc: dict[str, Any]) -> bool:
+    if "error" in doc and "outcome" not in doc:
+        return True
+    status = doc.get("status")
+    return isinstance(status, int) and not isinstance(status, bool) and status >= 400 and "code" in doc
+
+
 def extract_tool_result(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, str):
         try:
@@ -648,15 +725,15 @@ def extract_tool_result(raw: Any) -> dict[str, Any] | None:
         except ValueError:
             return None
     if isinstance(raw, dict):
-        if raw.get("isError") is True:
+        if raw.get("isError") is True or raw.get("is_error") is True:
             return None
         structured = raw.get("structuredContent") or raw.get("structured_content")
         if isinstance(structured, dict):
-            return None if ("error" in structured and "outcome" not in structured) else structured
+            return None if _is_error_payload(structured) else structured
         content = raw.get("content")
         if isinstance(content, list):
             return extract_tool_result(content)
-        return None if ("error" in raw and "outcome" not in raw) else raw
+        return None if _is_error_payload(raw) else raw
     if isinstance(raw, list):
         for item in raw:
             if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
@@ -793,12 +870,13 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
 
         update_json_file(paths["sessions"], update_session)
 
-    repo_root = git_repo_root(save_cwd)
+    git_loc = git_locations(save_cwd)
+    repo_root, worktree_root = git_loc if git_loc else (None, None)
 
     def update_choices(doc: dict[str, Any]) -> dict[str, Any]:
         repos = doc.get("repositories") if isinstance(doc.get("repositories"), dict) else {}
         folders = doc.get("folders") if isinstance(doc.get("folders"), dict) else {}
-        matched = longest_folder_match(folders, save_cwd)
+        matched = longest_folder_match(folders, save_cwd, min_root=worktree_root)
         if matched is not None and _normalize_url(matched[1].get("server")) == mcp_url:
             folders[matched[0]] = _merge_entry(matched[1], fields, namespace, mcp_url)
         elif repo_root is None:

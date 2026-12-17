@@ -58,13 +58,57 @@ def _prepare_workdirs(directory, project, scenario, variables):
         variables[folder] = str(folder_path)
 
 
-def _circuit_file(home):
+def _harness_dir(home):
     env = home["environment"]
     if home["harness"] == "claude":
+        return Path(env.get("CLAUDE_CONFIG_DIR") or Path(env["HOME"]) / ".claude")
+    return Path(env.get("CODEX_HOME") or Path(env["HOME"]) / ".codex")
+
+
+def _state_files(home, kind):
+    env = home["environment"]
+    base = _harness_dir(home)
+    if home["harness"] == "claude":
+        candidates = []
         if env.get("CLAUDE_PLUGIN_DATA"):
-            return Path(env["CLAUDE_PLUGIN_DATA"]) / "circuit.json"
-        return Path(env["CLAUDE_CONFIG_DIR"]) / "lorebay-circuit.json"
-    return Path(env["CODEX_HOME"]) / "lorebay-circuit.json"
+            candidates.append(Path(env["CLAUDE_PLUGIN_DATA"]) / f"{kind}.json")
+        candidates.extend(sorted((base / "plugins" / "data").glob(f"*/{kind}.json")))
+        candidates.append(base / f"lorebay-{kind}.json")
+        return [path for path in candidates if path.is_file()]
+    path = base / f"lorebay-{kind}.json"
+    return [path] if path.is_file() else []
+
+
+def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
+    folder = Path(expand(setup["folder"], variables)).resolve()
+    space = expand(setup["space"], variables)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (folder / "AGENTS.md").write_text(f"- Lorebay space: `{space}`\n", encoding="utf-8")
+    claude_md = folder / "CLAUDE.md"
+    if claude_md.is_symlink() or claude_md.exists():
+        claude_md.unlink()
+    claude_md.symlink_to("AGENTS.md")
+    choice_files = _state_files(home, "choices")
+    require(choice_files, "Expected choices file before subfolder override setup")
+    repo_key = str(project.resolve())
+    for choices_path in choice_files:
+        doc = json.loads(choices_path.read_text(encoding="utf-8"))
+        repos = doc.setdefault("repositories", {})
+        repo_entry = repos.get(repo_key)
+        if not isinstance(repo_entry, dict):
+            repo_entry = next(
+                (v for k, v in repos.items() if isinstance(v, dict) and os.path.realpath(k) == repo_key),
+                {},
+            )
+        folders = doc.setdefault("folders", {})
+        entry = {
+            "agent_id": repo_entry.get("agent_id"),
+            "agent_name": repo_entry.get("agent_name"),
+            "tenant": repo_entry.get("tenant") or namespace,
+            "server": repo_entry.get("server") or mcp_url,
+        }
+        folders[str(folder)] = {k: v for k, v in entry.items() if v}
+        choices_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
 
 
 @contextmanager
@@ -90,9 +134,9 @@ def _unreachable_home(home, namespace):
     thread = threading.Thread(target=accept_loop, daemon=True)
     thread.start()
     blackhole = f"http://127.0.0.1:{port}/mcp/{namespace}"
-    env = home["environment"]
+    base = _harness_dir(home)
     if home["harness"] == "claude":
-        cfg_path = Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+        cfg_path = base / "settings.json"
         original = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else None
         data = json.loads(original) if original else {}
         data.setdefault("pluginConfigs", {}).setdefault("lorebay@lorebay", {}).setdefault("options", {})["mcp_url"] = (
@@ -100,7 +144,7 @@ def _unreachable_home(home, namespace):
         )
         cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     else:
-        cfg_path = Path(env["CODEX_HOME"]) / "config.toml"
+        cfg_path = base / "config.toml"
         original = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else None
         text = original or ""
         updated = re.sub(
@@ -109,9 +153,10 @@ def _unreachable_home(home, namespace):
             text,
             flags=re.DOTALL,
         )
+        require(updated != text, "Could not override Codex lorebay MCP URL")
         cfg_path.write_text(updated, encoding="utf-8")
     try:
-        yield
+        yield blackhole
     finally:
         if original is None:
             cfg_path.unlink(missing_ok=True)
@@ -198,6 +243,18 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         for step in scenario["steps"]:
             if "action" in step:
                 checks.action(step["action"])
+            if "folder_setup" in step:
+                role = step.get("role", "primary")
+                home_name = selected if role == "primary" else (
+                    ("codex" if selected == "claude" else "claude") if role == "same_person" else "other")
+                _setup_folder_override(
+                    step["folder_setup"],
+                    config["homes"][home_name],
+                    project,
+                    config["namespace"],
+                    config["mcp"],
+                    variables,
+                )
             if "turn" in step or step.get("compact"):
                 role = step.get("role", "primary")
                 home_name = selected if role == "primary" else (
@@ -216,13 +273,15 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                     sessions[role].compact()
                 if "turn" in step:
                     if step.get("unreachable"):
-                        with _unreachable_home(config["homes"][home_name], config["namespace"]):
+                        turn_start = time.time()
+                        with _unreachable_home(config["homes"][home_name], config["namespace"]) as blackhole:
                             sessions[role].turn(expand(step["turn"], variables))
-                        circuit_path = _circuit_file(config["homes"][home_name])
-                        circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
-                        servers = circuit.get("servers", {})
+                        servers = {}
+                        for circuit_path in _state_files(config["homes"][home_name], "circuit"):
+                            circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
+                            servers.update(circuit.get("servers", {}))
                         require(
-                            any(row.get("skip_until", 0) > time.time() for row in servers.values()),
+                            servers.get(blackhole, {}).get("skip_until", 0) >= turn_start + 50,
                             "Unreachable turn did not record 60s circuit skip window",
                         )
                     else:

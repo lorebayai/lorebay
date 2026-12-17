@@ -232,6 +232,46 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 self.assertEqual(res.stdout, "")
                 self.assertEqual(len(server.state["requests"]), before_count)
                 self.assertEqual(len(calls), 6)
+
+                # When CLAUDE_PLUGIN_ROOT and harness home vars are unset, script path under .codex/ still selects Codex.
+                both_root = root / "both-harnesses"
+                (both_root / ".claude").mkdir(parents=True)
+                (both_root / ".claude" / "settings.json").write_text(
+                    json.dumps({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": "http://127.0.0.1:1/mcp/wrong"}}}}),
+                    encoding="utf-8",
+                )
+                (both_root / ".codex").mkdir(parents=True)
+                (both_root / ".codex" / "config.toml").write_text(
+                    f'mcp_oauth_credentials_store = "file"\n[mcp_servers.lorebay]\nurl = "{mcp_url}"\n',
+                    encoding="utf-8",
+                )
+                (both_root / ".codex" / ".credentials.json").write_text(
+                    json.dumps({
+                        "lorebay|abc": {
+                            "server_name": "lorebay",
+                            "server_url": mcp_url,
+                            "token_response": {"access_token": "tok-codex-path"},
+                        }
+                    }),
+                    encoding="utf-8",
+                )
+                codex_hooks = both_root / ".codex" / "plugins" / "lorebay" / "hooks"
+                codex_hooks.mkdir(parents=True)
+                shutil.copy2(RUN_SH, codex_hooks / "run.sh")
+                shutil.copy2(REPO_ROOT / "skill" / "hooks" / "lorebay_hook.py", codex_hooks / "lorebay_hook.py")
+                res_unset = subprocess.run(
+                    [str(codex_hooks / "run.sh"), "session-start"],
+                    input=json.dumps({"session_id": "s-unset-root", "cwd": str(workdir), "source": "startup"}),
+                    text=True,
+                    capture_output=True,
+                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(both_root)},
+                    timeout=5.0,
+                    check=False,
+                )
+                self.assertEqual(res_unset.returncode, 0, res_unset.stderr)
+                ctx_unset = json.loads(res_unset.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("Fresh briefing #7", ctx_unset)
+                self.assertEqual(server.state["requests"][-1]["auth"], "Bearer tok-codex-path")
         finally:
             server.shutdown()
             server.server_close()
@@ -249,7 +289,9 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                repo = root / "repo"
+                repo_parent = root / "workspace"
+                repo_parent.mkdir()
+                repo = repo_parent / "repo"
                 repo.mkdir()
                 subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 subprocess.run(["git", "config", "user.email", "a@b.c"], cwd=repo, check=True)
@@ -258,7 +300,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
                 subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL)
 
-                worktree = root / "repo-wt"
+                worktree = repo_parent / "repo-wt"
                 subprocess.run(
                     ["git", "worktree", "add", str(worktree), "-b", "wt"],
                     cwd=repo,
@@ -278,18 +320,25 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         "version": 1,
                         "repositories": {},
                         "folders": {
+                            str(repo_parent.resolve()): {
+                                "agent_id": "agent-parent",
+                                "space_id": "space-parent",
+                                "tenant": "acme",
+                                "server": mcp_url,
+                            },
                             str(outside.resolve()): {
                                 "agent_id": "foreign-agent",
                                 "space_id": "foreign-space",
                                 "server": "https://other.lorebay.example.com/mcp/other",
                                 "confirmed": True,
-                            }
+                            },
                         },
                     }),
                     encoding="utf-8",
                 )
 
-                # Startup in repo, then PostToolUse with a changed cwd must still save under start_cwd's repo.
+                # Startup in repo, then PostToolUse with a changed cwd must still save under start_cwd's repo
+                # and ignore a non-repo ancestor folder entry above the repo.
                 _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)
                 post = _run_hook(
                     "post-tool-use",
@@ -309,8 +358,39 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env,
                 )
                 self.assertEqual(post.returncode, 0)
+                after_join = json.loads(choices_path.read_text(encoding="utf-8"))
+                self.assertEqual(after_join["repositories"][str(repo.resolve())]["agent_id"], "agent-repo")
+                self.assertEqual(after_join["folders"][str(repo_parent.resolve())]["agent_id"], "agent-parent")
 
-                # Linked worktree and subfolder inherit repo choice.
+                # Failed WORK_TOOLS responses (snake_case is_error or RFC 7807 ProblemDocument) never mutate choices.json.
+                for bad_response in (
+                    {"is_error": True, "content": [{"type": "text", "text": "forbidden"}]},
+                    {
+                        "structuredContent": {
+                            "type": "about:blank",
+                            "title": "Forbidden",
+                            "status": 403,
+                            "code": "agent.disconnected",
+                            "detail": "Disconnected.",
+                        }
+                    },
+                ):
+                    bad_post = _run_hook(
+                        "post-tool-use",
+                        {
+                            "session_id": "s1",
+                            "cwd": str(repo),
+                            "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                            "tool_input": {"space_id": "space-bad", "title": "Fail"},
+                            "tool_response": bad_response,
+                        },
+                        env,
+                    )
+                    self.assertEqual(bad_post.returncode, 0)
+                after_bad = json.loads(choices_path.read_text(encoding="utf-8"))
+                self.assertEqual(after_bad["repositories"][str(repo.resolve())]["space_id"], "space-repo")
+
+                # Linked worktree and subfolder inherit repo choice (not parent folder choice).
                 _run_hook("session-start", {"session_id": "s-wt", "cwd": str(worktree), "source": "startup"}, env)
                 _run_hook("session-start", {"session_id": "s-sub", "cwd": str(subfolder), "source": "startup"}, env)
                 self.assertEqual(server.state["requests"][-2]["query"].get("agent_id"), "agent-repo")
@@ -540,6 +620,60 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertEqual(len(live_server.state["requests"]), req_before + 1)
                     ctx_err = json.loads(res_err.stdout)["hookSpecificOutput"]["additionalContext"]
                     self.assertIn(detail, ctx_err)
+
+                # Slow-trickling HTTP server (headers + slow body chunks) still finishes < 3s and writes circuit.json.
+                class _SlowTrickleHandler(BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        parsed = urllib.parse.urlsplit(self.path)
+                        if parsed.path.startswith("/.well-known/oauth-protected-resource"):
+                            raw = json.dumps({"authorization_servers": [f"http://127.0.0.1:{self.server.server_port}/api"]}).encode()
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+                            return
+                        try:
+                            time.sleep(1.1)
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", "32")
+                            self.end_headers()
+                            for chunk in (b'{"text":', b'"slow",', b'"agent":', b'{"id":"a"}}'):
+                                self.wfile.write(chunk)
+                                self.wfile.flush()
+                                time.sleep(1.1)
+                        except OSError:
+                            return
+
+                    def log_message(self, format, *args):
+                        return
+
+                trickle_server = ThreadingHTTPServer(("127.0.0.1", 0), _SlowTrickleHandler)
+                trickle_thread = threading.Thread(target=trickle_server.serve_forever, daemon=True)
+                trickle_thread.start()
+                try:
+                    trickle_repo = root / "trickle-repo"
+                    trickle_repo.mkdir()
+                    subprocess.run(["git", "init"], cwd=trickle_repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    trickle_url = f"http://127.0.0.1:{trickle_server.server_address[1]}/mcp/acme"
+                    env_trickle, data_trickle = _setup_claude_env(root / "home-trickle", trickle_url)
+                    start_trickle = time.monotonic()
+                    res_trickle = _run_hook(
+                        "session-start",
+                        {"session_id": "s-trickle", "cwd": str(trickle_repo), "source": "startup"},
+                        env_trickle,
+                        timeout=6.0,
+                    )
+                    elapsed_trickle = time.monotonic() - start_trickle
+                    self.assertEqual(res_trickle.returncode, 0)
+                    self.assertEqual(res_trickle.stdout, "")
+                    self.assertLess(elapsed_trickle, 3.0)
+                    trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
+                    self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
+                finally:
+                    trickle_server.shutdown()
+                    trickle_server.server_close()
         finally:
             stop_flag.set()
             for conn in accepted:

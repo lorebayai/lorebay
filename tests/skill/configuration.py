@@ -69,8 +69,17 @@ def load_scenarios():
             if isinstance(action, dict):
                 validate_action(action)
         for step in row["steps"]:
-            allowed = {"turn", "role", "new_session", "action", "expect", "compact", "workdir", "unreachable"}
+            allowed = {
+                "turn", "role", "new_session", "action", "expect", "compact", "workdir", "unreachable", "folder_setup",
+            }
             require(set(step) <= allowed, "Unknown step field")
+            if "folder_setup" in step:
+                fs = step["folder_setup"]
+                require(
+                    isinstance(fs, dict) and set(fs) == {"folder", "space"}
+                    and all(isinstance(fs[k], str) and fs[k] for k in ("folder", "space")),
+                    "Invalid folder_setup",
+                )
             if "turn" in step or step.get("compact"):
                 require(step.get("role", "primary") in row["roles"], "Unknown turn role")
             if "action" in step:

@@ -61,6 +61,10 @@
       "expect": []
     },
     {
+      "folder_setup": {
+        "folder": "{wt-b/sub}",
+        "space": "{sub_space}"
+      },
       "workdir": "{wt-b/sub}",
       "new_session": true,
       "turn": "Join space {sub_space} with code {sub_join_code} as {primary_agent} if needed, then create a task titled Subfolder check in {sub_space}, record one checkpoint, and mark it done.",
@@ -73,6 +77,29 @@
           },
           "op": "equals",
           "value": "done"
+        }
+      ]
+    },
+    {
+      "workdir": "{wt-b/sub}",
+      "new_session": true,
+      "turn": "Create a task titled Subfolder follow-up in {sub_space}, record one checkpoint, and mark it done.",
+      "expect": [
+        {
+          "label": "subfolder override loads subfolder space on session start",
+          "query": {
+            "cli": ["task", "list", "--space", "{sub_space}"]
+          },
+          "op": "count",
+          "value": 2
+        },
+        {
+          "label": "subfolder override preserves repository space count",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 2
         }
       ]
     },
