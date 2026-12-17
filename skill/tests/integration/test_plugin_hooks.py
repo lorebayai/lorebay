@@ -559,6 +559,117 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_create_task_explicit_agent_updates_choice_without_stale_name(self):
+        def responder(query, _auth, _count):
+            if query.get("agent_id") == ["agent-b"]:
+                return 200, {
+                    "agent": {"id": "agent-b", "name": "Tern"},
+                    "space": {"id": "space-b", "slug": "beta"},
+                    "text": "ok-b",
+                }
+            return 200, {
+                "agent": {"id": "agent-a", "name": "Harbor"},
+                "space": {"id": "space-a", "slug": "alpha"},
+                "text": "ok-a",
+            }
+
+        server = _start_fake_server(responder)
+        try:
+            port = server.server_address[1]
+            mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                repo = root / "repo"
+                repo.mkdir()
+                subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                env, data_dir = _setup_claude_env(root / "home", mcp_url)
+
+                start_res = _run_hook(
+                    "session-start",
+                    {"session_id": "sess-1", "cwd": str(repo), "source": "startup"},
+                    env,
+                )
+                self.assertEqual(start_res.returncode, 0, start_res.stderr)
+                seed_post = _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-1",
+                        "cwd": str(repo),
+                        "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                        "tool_input": {},
+                        "tool_response": {
+                            "agent": {"id": "agent-a", "name": "Harbor"},
+                            "space": {"id": "space-a", "slug": "alpha"},
+                        },
+                    },
+                    env,
+                )
+                self.assertEqual(seed_post.returncode, 0, seed_post.stderr)
+
+                create_post = _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-1",
+                        "cwd": str(repo),
+                        "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                        "tool_input": {"agent_id": "agent-b", "space_id": "space-b", "title": "Task B"},
+                        "tool_response": {"structuredContent": {"task": {"id": "task-1"}}},
+                    },
+                    env,
+                )
+                self.assertEqual(create_post.returncode, 0, create_post.stderr)
+
+                choices = json.loads((data_dir / "choices.json").read_text(encoding="utf-8"))
+                repo_choice = choices["repositories"][str(repo.resolve())]
+                self.assertEqual(repo_choice["agent_id"], "agent-b")
+                self.assertEqual(repo_choice["space_id"], "space-b")
+                self.assertNotIn("agent_name", repo_choice)
+                self.assertNotIn("space_slug", repo_choice)
+
+                sessions = json.loads((data_dir / "sessions.json").read_text(encoding="utf-8"))["sessions"]
+                self.assertEqual(sessions["sess-1"]["agent_id"], "agent-b")
+                self.assertEqual(sessions["sess-1"]["space_id"], "space-b")
+                self.assertNotIn("agent_name", sessions["sess-1"])
+                self.assertNotIn("space_slug", sessions["sess-1"])
+
+                compact_res = _run_hook(
+                    "session-start",
+                    {"session_id": "sess-1", "cwd": str(repo), "source": "compact"},
+                    env,
+                )
+                self.assertEqual(compact_res.returncode, 0, compact_res.stderr)
+                self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-b")
+                self.assertEqual(server.state["requests"][-1]["query"].get("space"), "space-b")
+
+                next_start = _run_hook(
+                    "session-start",
+                    {"session_id": "sess-2", "cwd": str(repo), "source": "startup"},
+                    env,
+                )
+                self.assertEqual(next_start.returncode, 0, next_start.stderr)
+                self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-b")
+                self.assertEqual(server.state["requests"][-1]["query"].get("space"), "space-b")
+
+                # Omitting agent_id on a subsequent work tool falls back to the session's current agent and name.
+                fallback_post = _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-1",
+                        "cwd": str(repo),
+                        "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                        "tool_input": {"space_id": "space-b", "title": "Task B2"},
+                        "tool_response": {"structuredContent": {"task": {"id": "task-2"}}},
+                    },
+                    env,
+                )
+                self.assertEqual(fallback_post.returncode, 0, fallback_post.stderr)
+                choices_after = json.loads((data_dir / "choices.json").read_text(encoding="utf-8"))
+                self.assertEqual(choices_after["repositories"][str(repo.resolve())]["agent_id"], "agent-b")
+                self.assertEqual(choices_after["repositories"][str(repo.resolve())]["agent_name"], "Tern")
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_session_id_carries_on_every_hook_call_and_isolates_live_sessions(self):
         def responder(query, _auth, _count):
             return 200, {"agent": {"id": query.get("agent_id", "agent-1"), "name": "Harbor"}, "text": "ok"}

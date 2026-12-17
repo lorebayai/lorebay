@@ -774,7 +774,12 @@ def _extract_fields(
         agent_id, agent_name = agent.get("id"), agent.get("name")
         space_id, space_slug = space_obj.get("id"), space_obj.get("slug")
     elif bare_name in WORK_TOOLS:
-        if session_rec:
+        explicit_agent = tool_input.get("agent_id")
+        if isinstance(explicit_agent, str) and explicit_agent.strip():
+            agent_id = explicit_agent.strip()
+            if session_rec and agent_id == session_rec.get("agent_id"):
+                agent_name = session_rec.get("agent_name")
+        elif session_rec:
             agent_id = session_rec.get("agent_id")
             agent_name = session_rec.get("agent_name")
         if isinstance(tool_input.get("space_id"), str) and tool_input["space_id"]:
