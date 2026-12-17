@@ -101,7 +101,10 @@ pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
             .build(),
     );
     outcome.next = next;
-    if let (true, Some(count)) = (listing.counted, body["count"].as_u64()) {
+    if listing.counted {
+        let count = body["count"].as_u64().ok_or_else(|| {
+            Failure::local(CLI_CONNECTION, "The server returned an invalid list.")
+        })?;
         outcome.count = Some(count);
         outcome = outcome.with_human_footer(format!("Checkpoints: {count}"));
     }
