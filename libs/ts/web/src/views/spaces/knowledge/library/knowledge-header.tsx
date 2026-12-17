@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import {
   Menu,
@@ -14,13 +15,21 @@ import {
 } from "@lorebay/ui/menu";
 import { SearchField } from "@lorebay/ui/search-field";
 import { StatusLine } from "@lorebay/ui/status-line";
-import { Check, Ellipsis, Plus, Search, TriangleAlert } from "lucide-react";
+import {
+  Check,
+  Ellipsis,
+  NotebookText,
+  Plus,
+  Search,
+  TriangleAlert,
+} from "lucide-react";
 import {
   useId,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type { KnowledgeOrder } from "./model";
 import styles from "./knowledge-view.module.css";
@@ -46,6 +55,9 @@ export function KnowledgeHeader({
   spaceMenu,
   notice,
   searchable,
+  contextLauncherRef,
+  contextOpen,
+  onContext,
 }: {
   phone: boolean;
   blocked: boolean;
@@ -67,6 +79,9 @@ export function KnowledgeHeader({
   spaceMenu?: ReactNode;
   notice?: ReactNode;
   searchable: boolean;
+  contextLauncherRef: RefObject<HTMLButtonElement | null>;
+  contextOpen: boolean;
+  onContext?: () => void;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const searchId = useId();
@@ -162,11 +177,23 @@ export function KnowledgeHeader({
                 }}
               />
             )}
+            {onContext && !phone && (
+              <Button
+                ref={contextLauncherRef}
+                leadingIcon={NotebookText}
+                aria-haspopup="dialog"
+                aria-expanded={contextOpen}
+                onClick={onContext}
+              >
+                Personal context
+              </Button>
+            )}
             {phone && !spaceMenu && (
               <Menu presentation="sheet">
                 <MenuTrigger
                   render={
                     <IconButton
+                      ref={contextLauncherRef}
                       className={styles.iconTool}
                       icon={Ellipsis}
                       label="More for Knowledge"
@@ -174,6 +201,11 @@ export function KnowledgeHeader({
                   }
                 />
                 <MenuContent>
+                  {onContext && (
+                    <MenuItem aria-haspopup="dialog" onClick={onContext}>
+                      Personal context
+                    </MenuItem>
+                  )}
                   {!root && (
                     <>
                       <MenuGroup>

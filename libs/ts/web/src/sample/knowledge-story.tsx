@@ -46,6 +46,7 @@ import {
 import { useCommentsStory } from "./comments";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import { sharedFrame } from "./frame";
+import { samplePersonalContext } from "./personal-context";
 import { personalSettingsLinks } from "./settings";
 import {
   useRoutedSpaceFrame,
@@ -123,6 +124,8 @@ export interface KnowledgeStoryProps {
 
   linkedLibrary?: LinkedKnowledgeLibrary;
   limitLineEnd?: ReactNode;
+  /** Which Personal context the landing page opens. */
+  personalContext?: string;
 }
 
 export function KnowledgeStory(props: KnowledgeStoryProps) {
@@ -132,11 +135,19 @@ export function KnowledgeStory(props: KnowledgeStoryProps) {
 
     linkedLibrary,
     limitLineEnd,
+    personalContext = state === "viewer"
+      ? "viewer"
+      : state === "readonly"
+        ? "archived"
+        : state === "offline"
+          ? "offline"
+          : "saved",
   } = props;
   return (
     <KnowledgeScenario
-      key={`${state}:${String(phone)}`}
+      key={`${state}:${personalContext}:${String(phone)}`}
       state={state}
+      personalContext={personalContext}
       phone={phone}
 
       linkedLibrary={linkedLibrary}
@@ -148,6 +159,7 @@ export function KnowledgeStory(props: KnowledgeStoryProps) {
 function KnowledgeScenario({
   state,
   phone,
+  personalContext: personalContextState,
 
   linkedLibrary,
   limitLineEnd,
@@ -169,6 +181,9 @@ function KnowledgeScenario({
   );
   const [query, setQuery] = useState(fixture.initialQuery);
   const [edge, setEdge] = useState(state);
+  const [personalContext] = useState(() =>
+    samplePersonalContext(personalContextState),
+  );
   const [shortcuts, setShortcuts] = useState(true);
   const [cleared, setCleared] = useState<ReadonlySet<string>>(() => new Set());
   const [surface, setSurface] = useState<Surface>(
@@ -661,6 +676,7 @@ function KnowledgeScenario({
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}
             spaceName={space.name}
+            personalContext={personalContext}
             asOf={knowledgeDate}
             canReview={fixture.canReview}
             canEdit={fixture.canEdit}
