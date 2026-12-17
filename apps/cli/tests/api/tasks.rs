@@ -476,6 +476,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
             );
         }
     }
+    assert_history_pages(&server, &space, &expected).await;
     create_task(&server, &space, &agent, "Empty checkpoints").await;
     let empty = server
         .run(&["task", "outline", "T-2", "--space", &space, "--json"])
@@ -483,11 +484,37 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     assert_success(&empty);
     assert!(empty.stdout.is_empty());
     assert!(empty.stderr.is_empty());
+    assert_empty_history(&server, &space).await;
+}
+
+async fn assert_empty_history(server: &Server, space: &str) {
+    let empty = server
+        .run(&["task", "history", "T-2", "--space", space, "--json"])
+        .await;
+    assert_success(&empty);
+    assert_eq!(String::from_utf8_lossy(&empty.stdout), "{\"count\":0}\n");
+    assert!(empty.stderr.is_empty());
+}
+
+async fn assert_history_pages(server: &Server, space: &str, expected: &[Value]) {
+    for mode in ["human", "json"] {
+        let command = ["task", "history", "T-1", "--space", space];
+        let (first, last) = task_pages(server, &command, mode).await;
+        for (page, rows) in [(&first, 0..25), (&last, 25..26)] {
+            if mode == "json" {
+                assert_eq!(checkpoint_items(page), expected[rows]);
+                assert!(list_items(page).contains(&json!({"count":26})));
+            } else {
+                assert!(String::from_utf8_lossy(&page.stdout).ends_with("\nCheckpoints: 26\n"));
+            }
+        }
+    }
 }
 
 fn checkpoint_items(output: &Output) -> Vec<Value> {
     list_items(output)
         .into_iter()
+        .filter(|row| row.get("count").is_none())
         .map(|mut row| {
             assert!(
                 row.as_object_mut()
@@ -522,16 +549,6 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
                 "not_found.generic",
             ),
             (
-                vec![
-                    "task",
-                    "outline",
-                    "T-1/../T-1?query%fragment",
-                    "--space",
-                    &space,
-                ],
-                "not_found.generic",
-            ),
-            (
                 vec!["task", "list", "--space", "team?query%fragment"],
                 "not_found.generic",
             ),
@@ -539,17 +556,12 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
                 vec!["task", "list", "--space", &space, "--after", "invalid"],
                 "validation.failed",
             ),
-            (
-                vec![
-                    "task", "outline", &key, "--space", &space, "--after", "invalid",
-                ],
-                "validation.failed",
-            ),
         ] {
             let mut arguments = arguments;
             arguments.extend(output_args(mode, &[]));
             assert_task_error(&server.run(&arguments).await, mode, code);
         }
+        assert_checkpoint_errors(&server, &space, &key, mode).await;
         assert_hidden_tasks(&server, &space, &key, mode).await;
         assert_unknown_links(&server, &space, mode).await;
     }
@@ -654,12 +666,32 @@ async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
     }
 }
 
+async fn assert_checkpoint_errors(server: &Server, space: &str, key: &str, mode: &str) {
+    for view in ["outline", "history"] {
+        for (arguments, code) in [
+            (
+                vec!["task", view, "T-1/../T-1?query%fragment", "--space", space],
+                "not_found.generic",
+            ),
+            (
+                vec!["task", view, key, "--space", space, "--after", "invalid"],
+                "validation.failed",
+            ),
+        ] {
+            let mut arguments = arguments;
+            arguments.extend(output_args(mode, &[]));
+            assert_task_error(&server.run(&arguments).await, mode, code);
+        }
+    }
+}
+
 async fn assert_hidden_tasks(server: &Server, space: &str, key: &str, mode: &str) {
     let address = format!("{}/team/{space}/tasks/{key}", server.url);
     for mut arguments in [
         vec!["task", "list", "--space", space],
         vec!["task", "show", key, "--space", space],
         vec!["task", "outline", key, "--space", space],
+        vec!["task", "history", key, "--space", space],
         vec!["open", &address],
     ] {
         arguments.extend(output_args(mode, &[]));

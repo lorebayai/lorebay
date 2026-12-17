@@ -604,6 +604,15 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "Confirm cancellation without prompting")]
         yes: bool,
     },
+    /// Read one page of a task's checkpoints, oldest first, with the total.
+    History {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference")]
+        task: String,
+        #[command(flatten)]
+        page: Page,
+    },
     /// List a space's tasks in their groups, a page of each.
     List {
         #[arg(long, help = "Space to list tasks from")]

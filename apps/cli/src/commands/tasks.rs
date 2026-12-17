@@ -24,6 +24,10 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             let (space, task) = Space::task(store, space.as_deref(), &task_id)?;
             cancel(&space, &task, &reason, yes).await
         }
+        TaskCommand::History { space, task, page } => {
+            let (space, task) = Space::task(store, space.as_deref(), &task)?;
+            checkpoints(&space, &task, page, HISTORY).await
+        }
         TaskCommand::List {
             space,
             page,
@@ -34,7 +38,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
         }
         TaskCommand::Outline { space, task, page } => {
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
-            outline(&space, &task, page).await
+            checkpoints(&space, &task, page, OUTLINE).await
         }
         TaskCommand::Show { space, task } => {
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
@@ -133,6 +137,7 @@ pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
     Ok(task_output(body))
 }
 
+const HISTORY: &str = "history";
 const OWN: &str = "own";
 const OUTLINE: &str = "outline";
 const TASKS: &str = "tasks";
@@ -269,14 +274,14 @@ fn task_field(item: &Value, field: &str) -> String {
     }
 }
 
-async fn outline(space: &Space, task: &str, page: Page) -> Result<Outcome> {
+async fn checkpoints(space: &Space, task: &str, page: Page, view: &str) -> Result<Outcome> {
     list_page(
         &space.session,
         page,
         Listing::builder()
-            .path(space.path(&[TASKS, task, OUTLINE])?)
+            .path(space.path(&[TASKS, task, view])?)
             .command(format!(
-                "task outline {} --space {}",
+                "task {view} {} --space {}",
                 output::shell_word(task),
                 space.argument()
             ))
@@ -290,6 +295,7 @@ async fn outline(space: &Space, task: &str, page: Page) -> Result<Outcome> {
             ])
             .fields(vec!["chapter", "at", "agent", "headline", "steps", "body"])
             .multiline_columns(vec![5])
+            .counted(view == HISTORY)
             .display_field(outline_field as fn(&Value, &str) -> String)
             .build(),
     )

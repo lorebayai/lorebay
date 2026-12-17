@@ -31,6 +31,8 @@ pub(crate) struct Listing {
     pub paging: Paging,
     #[builder(default = Vec::new())]
     pub multiline_columns: Vec<usize>,
+    #[builder(default = false)]
+    pub counted: bool,
 }
 
 pub(crate) fn api_path(segments: &[&str]) -> Result<String> {
@@ -99,6 +101,10 @@ pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
             .build(),
     );
     outcome.next = next;
+    if let (true, Some(count)) = (listing.counted, body["count"].as_u64()) {
+        outcome.count = Some(count);
+        outcome = outcome.with_human_footer(format!("Checkpoints: {count}"));
+    }
     if matches!(listing.paging, Paging::Grouped) {
         let grouped_next = group_pages(body, &listing.command);
         match grouped_next.as_slice() {

@@ -150,6 +150,8 @@ that depends on a crate under `libs/rust/` can observe.
   task's checkpoints, oldest first, to anyone who may read the task: pages of
   `items` with `count`, the task's total checkpoints, and `next_cursor`. `limit`
   is 1 to 100 and defaults to 25.
+- `lorebay task history <task>` reads the same pages in the CLI; `--json` prints a
+  `{"count":n}` line after the items on every page.
 - **Breaking (Library):** `lorebay-core` adds `TaskInclude::Preview` (exhaustive
   matches on `TaskInclude` must add it), `TaskRead.preview`,
   `AgentCheckpointPreview`, `CheckpointSize` and

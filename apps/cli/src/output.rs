@@ -38,6 +38,8 @@ pub(crate) struct Outcome {
     pub human: Arc<dyn Render>,
     #[builder(default = None)]
     pub next: Option<String>,
+    #[builder(default = None)]
+    pub count: Option<u64>,
     #[builder(default = Vec::new())]
     pub grouped_next: Vec<(String, String)>,
 }
@@ -71,6 +73,7 @@ impl Outcome {
             shape: JsonShape::Record,
             human: Arc::new(human),
             next: None,
+            count: None,
             grouped_next: Vec::new(),
         }
     }
@@ -149,6 +152,7 @@ impl Outcome {
             shape: self.shape,
             human: shared(human),
             next: self.next,
+            count: self.count,
             grouped_next: self.grouped_next,
         }
     }
@@ -227,6 +231,9 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
                 }
             } else {
                 writeln!(stdout, "{}", outcome.body)?;
+            }
+            if let Some(count) = outcome.count {
+                writeln!(stdout, "{}", json!({"count": count}))?;
             }
             if let Some(next) = outcome.next {
                 writeln!(stdout, "{}", json!({"next": format!("{next} --json")}))?;
