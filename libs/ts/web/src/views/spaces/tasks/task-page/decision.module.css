@@ -207,6 +207,10 @@
   --fade-after: var(--space-2xl);
 }
 
+.foot:not([data-phone]) {
+  container: decision / inline-size;
+}
+
 .question {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -236,6 +240,17 @@
 .foot .stack {
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
+}
+
+@container decision (width >= 30rem) {
+  .foot .stack {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .foot .stack > button {
+    inline-size: auto;
+  }
 }
 
 .foot .line {

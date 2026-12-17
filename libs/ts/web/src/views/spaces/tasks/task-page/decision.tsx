@@ -332,6 +332,7 @@ export function Foot({ view }: { view: TaskView }) {
   return (
     <section
       className={css.foot}
+      data-phone={view.phone || undefined}
       aria-label={
         ask && (!view.answerRecord || view.undoable) ? "Waiting on you" : "Sent"
       }
