@@ -4,14 +4,16 @@ use std::sync::Arc;
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LatestCheckpoint,
-    LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, Space, SpaceChanges,
-    SpaceIdentity, TASK_FINISHED, TaskChanges, TaskEnding, TaskError, TaskFilterError,
-    TaskFinishInput, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult, TaskState,
-    TaskTextError, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
+    LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, PersonDetails, Position,
+    Space, SpaceChanges, SpaceIdentity, SpaceRole, States, TASK_FINISHED, TASK_ITEM_VERIFIED,
+    TaskChanges, TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroupQuery,
+    TaskInclude, TaskKeyword, TaskNote, TaskResult, TaskState, TaskTextError, TaskTitle,
+    TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput,
+    WriteOperation, add_checkpoint, add_person, add_space_member, change_space, change_task,
     create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
     list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
-    read_space, read_task, read_task_by_id, read_task_results, resolve_space,
-    start_agent_file_store,
+    read_events, read_space, read_task, read_task_by_id, read_task_results, resolve_space,
+    start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -1050,6 +1052,7 @@ async fn assert_draft_reports(
     let body_only = TaskFinishInput {
         title: None,
         result: Some(TaskResult::try_new(None, Some("Body only".to_owned())).unwrap()),
+        verified: None,
         ending: TaskEnding::Done,
     };
     let error = state
@@ -1085,6 +1088,7 @@ async fn assert_done_finish_and_post_end(
     let bare_done = TaskFinishInput {
         title: None,
         result: None,
+        verified: None,
         ending: TaskEnding::Done,
     };
     state
@@ -1099,7 +1103,10 @@ async fn assert_done_finish_and_post_end(
         .items;
     assert_eq!(versions.len(), 1);
     assert_eq!(versions[0].version, 1);
-    assert_eq!(&versions[0].result, draft);
+    assert_eq!(versions[0].result.headline(), draft.headline());
+    assert_eq!(versions[0].result.body(), draft.body());
+    assert_eq!(versions[0].result.verified(), Some(&[][..]));
+    assert_eq!(versions[0].result.verified_count(), None);
     state
         .run_write(async |write| finish_task(write, &fixture.agent, target(task), bare_done).await)
         .await
@@ -1167,6 +1174,7 @@ async fn assert_planned_finish_refused(
                 TaskFinishInput {
                     title: None,
                     result: None,
+                    verified: None,
                     ending: TaskEnding::Done,
                 },
             )
@@ -1254,6 +1262,185 @@ fn ended() -> TaskFinishInput {
     TaskFinishInput {
         title: None,
         result: Some(TaskResult::try_new(Some("Done".to_owned()), None).unwrap()),
+        verified: None,
         ending: TaskEnding::Done,
     }
+}
+
+#[tokio::test]
+async fn verify_task_records_item_verified_event_postgres() {
+    with_postgres(async |fixture| verify_task_event_and_delete(fixture).await).await;
+}
+
+#[tokio::test]
+async fn verify_task_records_item_verified_event_sqlite() {
+    helpers::with_sqlite(async |fixture, _| verify_task_event_and_delete(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies task.item_verified event fields, precedence and explicit delete"
+)]
+async fn verify_task_event_and_delete(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let scout = setup_scout_agent(fixture).await;
+    let task = fixture.task("Verified event task").await;
+    finish_with_verified_item(fixture, &task).await;
+    let failed = fixture
+        .state
+        .run_write(async |write| {
+            verify_task(
+                write,
+                &scout,
+                target(&task),
+                "V-1",
+                VerifyTaskInput::builder()
+                    .pass(false)
+                    .evidence(Some("https://ci.example.com/2".to_owned()))
+                    .note(Some(
+                        TaskNote::try_from("Secret note text".to_owned()).unwrap(),
+                    ))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(failed.item.state, VerifiedItemState::Failed);
+    let checked = fixture
+        .state
+        .run_write(async |write| {
+            verify_task(
+                write,
+                &fixture.person,
+                target(&task),
+                "V-1",
+                VerifyTaskInput::builder().pass(true).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(checked.item.state, VerifiedItemState::Checked);
+    assert_eq!(checked.verified_count, "1 of 1 checked");
+    assert_verified_events_and_delete(fixture, &task).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper provisions another party agent"
+)]
+async fn setup_scout_agent(fixture: &helpers::Fixture) -> Caller {
+    let bob_id = uuid::Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &bob_id,
+                PersonDetails::new("bob".to_owned(), "Bob".to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await
+    .unwrap();
+    let bob_person = Caller {
+        person_id: bob_id,
+        account_id: Some(uuid::Uuid::now_v7().to_string()),
+        agent: None,
+        ..fixture.person.clone()
+    };
+    fixture.agent_named(&bob_person, "Scout").await
+}
+
+#[expect(clippy::unwrap_used, reason = "scenario helper finishes task with V-1")]
+async fn finish_with_verified_item(fixture: &helpers::Fixture, task: &CreatedTask) {
+    let finish = TaskFinishInput::builder()
+        .result(TaskResult::try_new(Some("Done".to_owned()), None).unwrap())
+        .verified(Some(vec![
+            VerifiedItemInput::builder()
+                .what("Unit tests pass")
+                .outcome(VerifiedAgentOutcome::Pass)
+                .evidence(Some("https://ci.example.com/1".to_owned()))
+                .build(),
+        ]))
+        .ending(TaskEnding::Done)
+        .build();
+    let finished = fixture
+        .state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), finish).await)
+        .await
+        .unwrap();
+    let item = &finished
+        .read
+        .task
+        .result
+        .as_ref()
+        .unwrap()
+        .verified()
+        .unwrap()[0];
+    assert_eq!(item.state, VerifiedItemState::ClaimedPass);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies task.item_verified payload and explicit delete"
+)]
+async fn assert_verified_events_and_delete(fixture: &helpers::Fixture, task: &CreatedTask) {
+    let events: Vec<_> = read_events(&fixture.database, Position::START, 1_000)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == TASK_ITEM_VERIFIED.name)
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].refs.version, Some(1));
+    assert_eq!(events[0].refs.record.as_ref().unwrap().kind, "task");
+    assert_eq!(
+        events[0].refs.record.as_ref().unwrap().key.as_deref(),
+        Some(task.key.as_str())
+    );
+    assert!(events[0].recipients.is_empty());
+    assert_eq!(
+        events[0].states,
+        Some(States {
+            before: Some("claimed_pass".to_owned()),
+            after: Some("failed".to_owned()),
+        })
+    );
+    assert_eq!(events[0].metadata["item"], "V-1");
+    assert_eq!(events[0].metadata["pass"], false);
+    assert_eq!(events[0].metadata["independent"], true);
+    let serialized = serde_json::to_string(&events).unwrap();
+    assert!(!serialized.contains("Unit tests pass"));
+    assert!(!serialized.contains("Secret note text"));
+    assert!(!serialized.contains("ci.example.com"));
+    assert_eq!(
+        events[1].states,
+        Some(States {
+            before: Some("failed".to_owned()),
+            after: Some("checked".to_owned()),
+        })
+    );
+    assert!(events[1].recipients.is_empty());
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
+        .await
+        .unwrap();
+    let deleted = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap_err();
+    assert_eq!(deleted.code(), "task.not_found");
 }

@@ -348,6 +348,7 @@ fn qa_write(
                                 Some("Done".to_owned()),
                                 None,
                             )?),
+                            verified: None,
                             ending: lorebay_core::TaskEnding::Done,
                         },
                     )

@@ -13,7 +13,8 @@ use lorebay_core::{
     SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges,
     TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError,
     TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState,
-    TaskStateError, TaskTitle, WriteOperation,
+    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
+    WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -226,11 +227,36 @@ impl Arguments {
 
     fn done_update(&self) -> Result<TaskFinishInput, ToolError> {
         self.refuse_fields(&["reason", "tried", "needs", "next", "side_effects"])?;
+        let (result, verified) = self.optional_done_result()?;
         Ok(TaskFinishInput::builder()
             .title(self.optional_task_title()?)
-            .result(self.optional_task_result()?)
+            .result(result)
+            .verified(verified)
             .ending(TaskEnding::Done)
             .build())
+    }
+
+    pub fn verify_task(&self) -> Result<(String, String, VerifyTaskInput), ToolError> {
+        let task_id = self.string("task_id")?;
+        let item = self.string("item")?;
+        let pass = self
+            .values
+            .get("pass")
+            .and_then(Value::as_bool)
+            .ok_or_else(ToolError::internal)?;
+        let evidence = self.optional_string("evidence");
+        let note = self.optional_task_note("note")?;
+        let version = self.values.get("version").and_then(Value::as_i64);
+        Ok((
+            task_id,
+            item,
+            VerifyTaskInput::builder()
+                .pass(pass)
+                .evidence(evidence)
+                .note(note)
+                .version(version)
+                .build(),
+        ))
     }
 
     fn failed_update(&self) -> Result<TaskFinishInput, ToolError> {
@@ -306,21 +332,56 @@ impl Arguments {
     }
 
     fn optional_task_result(&self) -> Result<Option<TaskResult>, ToolError> {
-        self.values
-            .get("result")
-            .map(|value| {
-                let object = value.as_object().ok_or_else(ToolError::internal)?;
-                let headline = object
-                    .get("headline")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                let body = object
-                    .get("body")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                TaskResult::try_new(headline, body).map_err(ToolError::from)
-            })
-            .transpose()
+        let Some(value) = self.values.get("result") else {
+            return Ok(None);
+        };
+        let object = value.as_object().ok_or_else(ToolError::internal)?;
+        if object.contains_key("verified") {
+            return Err(ToolError::validation_field(
+                "result.verified",
+                "invalid",
+                "Send result.verified only when finishing a task as done.",
+            ));
+        }
+        let headline = object
+            .get("headline")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let body = object
+            .get("body")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok(Some(TaskResult::try_new(headline, body)?))
+    }
+
+    fn optional_done_result(
+        &self,
+    ) -> Result<(Option<TaskResult>, Option<Vec<VerifiedItemInput>>), ToolError> {
+        let Some(value) = self.values.get("result") else {
+            return Ok((None, None));
+        };
+        let object = value.as_object().ok_or_else(ToolError::internal)?;
+        let headline = object
+            .get("headline")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let body = object
+            .get("body")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let verified = object
+            .get("verified")
+            .map(parse_verified_items)
+            .transpose()?;
+        if headline.is_none() && body.is_none() && verified.is_none() {
+            TaskResult::try_new(None, None)?;
+        }
+        let result = if headline.is_some() || body.is_some() {
+            Some(TaskResult::try_new(headline, body)?)
+        } else {
+            None
+        };
+        Ok((result, verified))
     }
 
     pub fn people(&self) -> Result<PeopleListOptions, ToolError> {
@@ -837,4 +898,34 @@ fn canonical_uuid(value: &str) -> Option<Uuid> {
     Uuid::parse_str(value)
         .ok()
         .filter(|id| id.hyphenated().to_string() == value)
+}
+
+fn parse_verified_items(value: &Value) -> Result<Vec<VerifiedItemInput>, ToolError> {
+    let items = value.as_array().ok_or_else(ToolError::internal)?;
+    items
+        .iter()
+        .map(|entry| {
+            let object = entry.as_object().ok_or_else(ToolError::internal)?;
+            let what = object
+                .get("what")
+                .and_then(Value::as_str)
+                .ok_or_else(ToolError::internal)?
+                .to_owned();
+            let outcome = match object.get("outcome").and_then(Value::as_str) {
+                Some("pass") => VerifiedAgentOutcome::Pass,
+                Some("fail") => VerifiedAgentOutcome::Fail,
+                Some("not_run") => VerifiedAgentOutcome::NotRun,
+                _ => return Err(ToolError::internal()),
+            };
+            let evidence = object
+                .get("evidence")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            Ok(VerifiedItemInput::builder()
+                .what(what)
+                .outcome(outcome)
+                .evidence(evidence)
+                .build())
+        })
+        .collect()
 }

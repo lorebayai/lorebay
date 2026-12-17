@@ -30,6 +30,7 @@ use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, res
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_results::result_page;
 use super::task_state::change_state;
+use super::task_verified::load_verified_for_results;
 use super::{
     AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody, CheckpointHeadline,
     CheckpointSteps, NewCheckpoint, TaskCancelCode, TaskCancellation, TaskFailure,
@@ -44,7 +45,8 @@ use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, NamespaceTaskAfter, NamespaceTaskQuery,
-    PersonRequestRepository, SpaceRepository, TaskListFilter, TaskRepository,
+    PersonRequestRepository, SpaceRepository, TaskListFilter, TaskRepository, TaskResultRepository,
+    TaskVerifiedRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
@@ -86,6 +88,12 @@ pub enum TaskError {
     NotAbandoned(String),
     #[error("Task not found")]
     NotFound,
+    #[error("Nothing was recorded. {key}'s result is at v{latest}; the answer was for v{given}.")]
+    ResultChanged {
+        key: String,
+        latest: i64,
+        given: i64,
+    },
     #[error("{error}")]
     Text {
         field: &'static str,
@@ -96,6 +104,14 @@ pub enum TaskError {
         field: &'static str,
         code: &'static str,
         detail: String,
+    },
+    #[error("Verified item not found")]
+    VerifiedItemNotFound,
+    #[error("{key}'s Verified section is {} characters; the limit is {}. Store the rest as a file.", super::format_count(*actual), super::format_count(*limit))]
+    VerifiedSectionTooLong {
+        key: String,
+        actual: usize,
+        limit: usize,
     },
 }
 
@@ -448,11 +464,14 @@ impl TaskError {
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
             Self::CheckpointNotFound => "checkpoint.not_found",
+            Self::VerifiedItemNotFound => "verified_item.not_found",
+            Self::ResultChanged { .. } => "task.result_changed",
             Self::NotAbandoned(_) => "task.not_abandoned",
             Self::CancelPreview(_) => "validation.failed",
-            Self::CheckpointTooLong { .. } | Self::Text { .. } | Self::Validation { .. } => {
-                "validation.failed"
-            }
+            Self::CheckpointTooLong { .. }
+            | Self::Text { .. }
+            | Self::Validation { .. }
+            | Self::VerifiedSectionTooLong { .. } => "validation.failed",
         }
     }
 }
@@ -729,6 +748,11 @@ pub async fn delete_task(
         .connection(transaction)
         .build()
         .delete_task_agent_files(&task.id.to_string())
+        .await?;
+    TaskVerifiedRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_task(task.id)
         .await?;
     TaskRepository::builder()
         .connection(transaction)
@@ -1260,7 +1284,30 @@ pub(super) async fn full_task(
     .await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), tenant, &task.id.to_string()).await?;
-    let task = named_task(task, &names, now, true, &parents)?;
+    let task_id = task.id;
+    let task_space = task.space_id;
+    let mut task = named_task(task, &names, now, true, &parents)?;
+    if task.result_version > 0
+        && let Some(result_row) = TaskResultRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .by_task_version(task_id, task.result_version)
+            .await?
+    {
+        let mut verified = load_verified_for_results(
+            handle.transaction(),
+            tenant,
+            task_space,
+            from_ref(&result_row),
+            None,
+        )
+        .await?;
+        if let (Some(result), Some((items, count))) =
+            (task.result.as_mut(), verified.remove(&result_row.id))
+        {
+            result.set_verified(items, count);
+        }
+    }
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     read.waiting_requests = waiting_request_records(holding, &names)?;
     Ok(read)
@@ -1323,7 +1370,7 @@ fn task_record(
     })
 }
 
-async fn readable_task(
+pub(super) async fn readable_task(
     handle: OperationHandle<'_>,
     caller: &Caller,
     task_id: &str,

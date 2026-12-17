@@ -3,6 +3,7 @@ use sea_orm::{
     QuerySelect,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::stored_id;
 use crate::entity::space_task_result::{ActiveModel, Column, Entity, Model};
@@ -14,6 +15,22 @@ pub(crate) struct TaskResultRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
+    pub async fn by_task_version(
+        &self,
+        task_id: Uuid,
+        version: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TaskId.eq(task_id))
+            .filter(Column::Version.eq(version))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }

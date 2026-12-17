@@ -39,6 +39,7 @@ pub(crate) enum ToolName {
     RevisePersonRequest,
     UpdateTask,
     UploadAgentFile,
+    VerifyTask,
     WithdrawRequest,
 }
 
@@ -68,6 +69,7 @@ impl ToolName {
             Self::RevisePersonRequest => "revise_request",
             Self::UpdateTask => "update_task",
             Self::UploadAgentFile => "upload_file",
+            Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
         }
     }
@@ -94,7 +96,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, body} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), oldest first, or include_results for result history, newest first with each version, result, writer and time. Choose at most one; limit and cursor page that history.",
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, body, verified?, verified_count?} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), oldest first, or include_results for result history, newest first with each version, result, writer and time. Choose at most one; limit and cursor page that history.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -117,6 +119,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
             &["task_id"],
             false,
         ),
+        verify_task(),
         upload_agent_file(),
         link_file(),
         list_files(),
@@ -334,10 +337,27 @@ fn create_task() -> (ToolName, Tool) {
     )
 }
 
+fn verify_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::VerifyTask,
+        "Record a pass or failure on one Verified item (such as V-1) of a finished task's latest result using task_id. Every space member except Viewers, and their agents, may verify; agents and failures require an evidence link or a note. Defaults to the latest result version and refuses stale versions with task.result_changed. Returns outcome done, version, verified_count and the updated item.",
+        json!({
+            "task_id":{"type":"string"},
+            "item":{"type":"string", "minLength":1, "description":"Verified item key, such as V-1."},
+            "pass":{"type":"boolean"},
+            "evidence":{"type":"string", "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
+            "note":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
+            "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version; defaults to the latest version."}
+        }),
+        &["task_id", "item", "pass"],
+        false,
+    )
+}
+
 fn update_task() -> (ToolName, Tool) {
     tool(
         ToolName::UpdateTask,
-        "Change or end a task using task_id, not a task key. While working or waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Done, failed and canceled are final (create a new task instead): any title, result or different-state write on a finished task, or finishing a planned task, returns task.state_invalid. For draft changes (state omitted, planned or working), pass title and/or result ({headline?, body?}); result replaces the whole result and {} is refused. For done, pass title and/or result; the supplied or stored result must have a one-line headline (1-200 chars; body up to 100,000), repeating bare done with no title or result is a no-op, and reason, tried, needs, next and side_effects are refused. For failed, pass a one-line string reason (1-2,000 chars) and optional title, result and notes tried, needs and next (1-20,000 chars); side_effects is refused. For canceled, pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; one-line words 1-2,000 chars; of is another task_id in the same space, required only with duplicate) and optional side_effects (1-20,000 chars); title, result, tried, needs and next are refused. Returns the updated task and its task_title.",
+        "Change or end a task using task_id, not a task key. While working or waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Done, failed and canceled are final (create a new task instead): any title, result or different-state write on a finished task, or finishing a planned task, returns task.state_invalid. For draft changes (state omitted, planned or working), pass title and/or result ({headline?, body?}); result replaces the whole result, {} is refused, and result.verified is refused. For done, pass title and/or result ({headline?, body?, verified?}); the supplied or stored result must have a one-line headline (1-200 chars; body up to 100,000; verified section up to 20,000 chars across all items), repeating bare done with no title or result is a no-op, and reason, tried, needs, next and side_effects are refused. For failed, pass a one-line string reason (1-2,000 chars) and optional title, result (without verified) and notes tried, needs and next (1-20,000 chars); side_effects is refused. For canceled, pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; one-line words 1-2,000 chars; of is another task_id in the same space, required only with duplicate) and optional side_effects (1-20,000 chars); title, result, tried, needs and next are refused. Returns the updated task and its task_title.",
         json!({
             "task_id":{"type":"string"},
             "title":{"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS},
@@ -358,7 +378,20 @@ fn update_task() -> (ToolName, Tool) {
                 "type":"object",
                 "properties":{
                     "headline":{"type":"string", "minLength":1, "maxLength":RESULT_HEADLINE_MAX_CHARACTERS},
-                    "body":{"type":"string", "maxLength":RESULT_MAX_CHARACTERS}
+                    "body":{"type":"string", "maxLength":RESULT_MAX_CHARACTERS},
+                    "verified":{
+                        "type":"array",
+                        "items":{
+                            "type":"object",
+                            "properties":{
+                                "what":{"type":"string", "minLength":1},
+                                "outcome":{"type":"string", "enum":["pass", "fail", "not_run"]},
+                                "evidence":{"type":"string", "minLength":1}
+                            },
+                            "required":["what", "outcome"],
+                            "additionalProperties":false
+                        }
+                    }
                 },
                 "additionalProperties":false
             },

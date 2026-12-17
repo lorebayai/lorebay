@@ -171,7 +171,7 @@ async fn update_and_refuse_reopen(
     assert_eq!(updated["state"], "done");
     assert_eq!(
         updated["result"],
-        json!({"headline":"First result", "body":"# Findings\nFirst result"})
+        json!({"headline":"First result", "body":"# Findings\nFirst result", "verified": []})
     );
     assert_eq!(updated["result_version"], 1);
     assert_eq!(updated["agent_name"], "Research agent");

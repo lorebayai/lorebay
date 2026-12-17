@@ -1576,6 +1576,7 @@ pub enum WriteOperation {
     RuleKnowledge,
     StartTask,
     SubmitPersonRequest,
+    VerifyTask,
     WithdrawPersonRequest,
     WithdrawRequest,
 }

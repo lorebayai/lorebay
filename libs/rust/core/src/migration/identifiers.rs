@@ -303,6 +303,33 @@ pub(super) enum SpaceTaskResult {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceTaskVerifiedItem {
+    AgentOutcome,
+    CreatedAt,
+    Evidence,
+    Id,
+    Number,
+    Table,
+    TaskResultId,
+    What,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceTaskVerifiedOutcome {
+    AgentId,
+    CreatedAt,
+    Evidence,
+    Id,
+    Independent,
+    Note,
+    Pass,
+    PersonId,
+    Sequence,
+    Table,
+    VerifiedItemId,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum Member {
     AccountId,
     AdmittedAt,

@@ -268,7 +268,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::RevisePersonRequest
             | WriteOperation::RollBackKnowledgeEntry
             | WriteOperation::StartTask
-            | WriteOperation::SubmitPersonRequest => ready(Ok(Preview::default())).boxed(),
+            | WriteOperation::SubmitPersonRequest
+            | WriteOperation::VerifyTask => ready(Ok(Preview::default())).boxed(),
         }
     }
 

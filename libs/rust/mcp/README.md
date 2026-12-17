@@ -64,6 +64,8 @@ task) or one task's files (`requested` first, then `supporting`, then links).
 `get_file` returns a completed version's extracted text (hidden runs omitted
 and counted, cut past 1 MB) for scanned text and PDF files, metadata and
 `download` for other stored files, or metadata for link records.
+`update_task` accepts `result.verified` items only when finishing a task as
+`done`; `verify_task` records an outcome on one Verified item.
 
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`
 from the workspace root. `moon run root:request-card` checks the request

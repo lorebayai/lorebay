@@ -23,5 +23,7 @@ pub mod space_request_rotation;
 pub mod space_slug;
 pub mod space_task;
 pub mod space_task_result;
+pub mod space_task_verified_item;
+pub mod space_task_verified_outcome;
 pub mod space_tenant;
 pub mod space_tenant_slug;

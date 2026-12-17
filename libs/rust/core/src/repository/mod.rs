@@ -26,6 +26,7 @@ pub(crate) use space::SpaceRepository;
 pub(crate) use space_slug::SpaceSlugRepository;
 pub(crate) use task::{NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository};
 pub(crate) use task_result::TaskResultRepository;
+pub(crate) use task_verified::TaskVerifiedRepository;
 pub(crate) use tenant::TenantRepository;
 pub(crate) use tenant_slug::TenantSlugRepository;
 
@@ -47,6 +48,7 @@ mod space_slug;
 mod task;
 mod task_result;
 mod task_snapshot;
+mod task_verified;
 mod tenant;
 mod tenant_slug;
 

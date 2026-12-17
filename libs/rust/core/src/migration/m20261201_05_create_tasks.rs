@@ -15,6 +15,8 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(task()).await?;
         manager.create_table(task_result()).await?;
+        manager.create_table(task_verified_item()).await?;
+        manager.create_table(task_verified_outcome()).await?;
         manager.create_table(checkpoint()).await?;
         task_indexes(manager).await?;
         Ok(())
@@ -358,6 +360,105 @@ fn task_result() -> TableCreateStatement {
                 .from(SpaceTaskResult::Table, SpaceTaskResult::TaskId)
                 .to(SpaceTask::Table, SpaceTask::Id)
                 .on_delete(ForeignKeyAction::Cascade),
+        )
+        .to_owned()
+}
+
+fn task_verified_item() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceTaskVerifiedItem::Table)
+        .col(uuid(SpaceTaskVerifiedItem::Id).primary_key())
+        .col(uuid(SpaceTaskVerifiedItem::TaskResultId))
+        .col(big_integer(SpaceTaskVerifiedItem::Number))
+        .check((
+            "space_task_verified_item_number_check",
+            Expr::col(SpaceTaskVerifiedItem::Number).gte(1),
+        ))
+        .col(text(SpaceTaskVerifiedItem::What))
+        .check((
+            "space_task_verified_item_what_check",
+            length(SpaceTaskVerifiedItem::What).between(1, 20000),
+        ))
+        .col(text(SpaceTaskVerifiedItem::AgentOutcome))
+        .check((
+            "space_task_verified_item_agent_outcome_check",
+            Expr::col(SpaceTaskVerifiedItem::AgentOutcome).is_in(["pass", "fail", "not_run"]),
+        ))
+        .col(text_null(SpaceTaskVerifiedItem::Evidence))
+        .check((
+            "space_task_verified_item_evidence_check",
+            Expr::col(SpaceTaskVerifiedItem::Evidence)
+                .is_null()
+                .or(length(SpaceTaskVerifiedItem::Evidence).between(1, 20000)),
+        ))
+        .col(timestamp_with_time_zone(SpaceTaskVerifiedItem::CreatedAt))
+        .index(
+            Index::create()
+                .name("space_task_verified_item_task_result_id_number_key")
+                .unique()
+                .col(SpaceTaskVerifiedItem::TaskResultId)
+                .col(SpaceTaskVerifiedItem::Number),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_verified_item_task_result_id_fkey")
+                .from(
+                    SpaceTaskVerifiedItem::Table,
+                    SpaceTaskVerifiedItem::TaskResultId,
+                )
+                .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .to_owned()
+}
+
+fn task_verified_outcome() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceTaskVerifiedOutcome::Table)
+        .col(uuid(SpaceTaskVerifiedOutcome::Id).primary_key())
+        .col(uuid(SpaceTaskVerifiedOutcome::VerifiedItemId))
+        .col(big_integer(SpaceTaskVerifiedOutcome::Sequence))
+        .check((
+            "space_task_verified_outcome_sequence_check",
+            Expr::col(SpaceTaskVerifiedOutcome::Sequence).gte(1),
+        ))
+        .col(boolean(SpaceTaskVerifiedOutcome::Pass))
+        .col(boolean(SpaceTaskVerifiedOutcome::Independent))
+        .col(uuid(SpaceTaskVerifiedOutcome::PersonId))
+        .col(uuid_null(SpaceTaskVerifiedOutcome::AgentId))
+        .col(text_null(SpaceTaskVerifiedOutcome::Evidence))
+        .check((
+            "space_task_verified_outcome_evidence_check",
+            Expr::col(SpaceTaskVerifiedOutcome::Evidence)
+                .is_null()
+                .or(length(SpaceTaskVerifiedOutcome::Evidence).between(1, 2048)),
+        ))
+        .col(text_null(SpaceTaskVerifiedOutcome::Note))
+        .check((
+            "space_task_verified_outcome_note_check",
+            Expr::col(SpaceTaskVerifiedOutcome::Note)
+                .is_null()
+                .or(length(SpaceTaskVerifiedOutcome::Note).between(1, 20000)),
+        ))
+        .col(timestamp_with_time_zone(
+            SpaceTaskVerifiedOutcome::CreatedAt,
+        ))
+        .index(
+            Index::create()
+                .name("space_task_verified_outcome_verified_item_id_sequence_key")
+                .unique()
+                .col(SpaceTaskVerifiedOutcome::VerifiedItemId)
+                .col(SpaceTaskVerifiedOutcome::Sequence),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_verified_outcome_verified_item_id_fkey")
+                .from(
+                    SpaceTaskVerifiedOutcome::Table,
+                    SpaceTaskVerifiedOutcome::VerifiedItemId,
+                )
+                .to(SpaceTaskVerifiedItem::Table, SpaceTaskVerifiedItem::Id)
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
 }

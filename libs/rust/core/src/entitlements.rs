@@ -458,7 +458,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RevisePersonRequest
         | WriteOperation::RollBackKnowledgeEntry
         | WriteOperation::StartTask
-        | WriteOperation::SubmitPersonRequest => false,
+        | WriteOperation::SubmitPersonRequest
+        | WriteOperation::VerifyTask => false,
     }
 }
 

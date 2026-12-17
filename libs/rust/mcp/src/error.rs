@@ -377,6 +377,9 @@ impl From<TaskError> for ToolError {
             TaskError::CheckpointTooLong { .. } => {
                 Self::validation_field("body", "too_long", &error.to_string())
             }
+            TaskError::VerifiedSectionTooLong { .. } => {
+                Self::validation_field("result.verified", "too_long", &error.to_string())
+            }
             TaskError::Filter(error) => {
                 Self::validation_field(error.field(), "invalid", &error.to_string())
             }
@@ -429,6 +432,7 @@ fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
         "space.not_found" => "space",
         "task.not_found" => "task",
         "checkpoint.not_found" => "checkpoint",
+        "verified_item.not_found" => "verified item",
         "knowledge.not_found" => "knowledge entry",
         "knowledge.version_not_found" => "knowledge version",
         "person_request.not_found" => "request",

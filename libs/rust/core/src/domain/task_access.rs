@@ -81,6 +81,7 @@ pub(super) enum TaskAction {
     PlanChild,
     RegisterAgentFile,
     SubmitPersonRequest,
+    Verify,
 }
 
 #[derive(Clone, Copy, Debug, typed_builder::TypedBuilder)]
@@ -265,6 +266,13 @@ fn check_party(
     role: SpaceRole,
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
+    if action == TaskAction::Verify {
+        return if role == SpaceRole::Viewer {
+            Err(SpaceAccessError::PermissionRequired.into())
+        } else {
+            Ok(())
+        };
+    }
     if role != SpaceRole::Viewer
         && action != TaskAction::Claim
         && task.state == "planned"

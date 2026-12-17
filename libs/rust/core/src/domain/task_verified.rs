@@ -1,0 +1,842 @@
+use std::collections::{BTreeMap, HashMap};
+use std::slice::from_ref;
+
+use anyhow::Context;
+use lorebay_types::Secret;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::agent_file_links::LinkAddress;
+use super::agent_names::{agent_name, agent_names};
+use super::id::{encode_task_id, primary_key};
+use super::key::{KeyKind, format_key, parse_key};
+use super::people::people_names;
+use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
+use super::task_access::{TaskAction, check_task};
+use super::task_endings::clean_task_text;
+use super::tasks::{TaskError, TaskTarget, readable_task};
+use super::{
+    AgentFileTextError, TaskNote, TaskTextError, VERIFIED_SECTION_MAX_CHARACTERS, reject_nul,
+};
+use crate::entity::{
+    space_task as task, space_task_result as result, space_task_verified_item as item,
+    space_task_verified_outcome as outcome,
+};
+use crate::operation::object_refs;
+use crate::repository::{TaskResultRepository, TaskVerifiedRepository};
+use crate::{
+    CallTarget, Caller, EventKind, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
+};
+
+pub const TASK_ITEM_VERIFIED: EventKind = EventKind {
+    name: "task.item_verified",
+    version: 1,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifiedActorKind {
+    Agent,
+    Person,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifiedAgentOutcome {
+    Fail,
+    NotRun,
+    Pass,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifiedItemState {
+    Checked,
+    ClaimedPass,
+    Failed,
+    NotRun,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VerifiedActor {
+    pub kind: VerifiedActorKind,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VerifiedOutcome {
+    pub id: String,
+    pub pass: bool,
+    pub by: VerifiedActor,
+    pub evidence: Option<String>,
+    pub note: Option<String>,
+    pub at: i64,
+    pub independent: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VerifiedItem {
+    pub key: String,
+    pub what: String,
+    pub outcome: VerifiedAgentOutcome,
+    pub evidence: Option<String>,
+    pub state: VerifiedItemState,
+    pub state_line: String,
+    pub outcomes: Vec<VerifiedOutcome>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VerifiedItemInput {
+    pub what: String,
+    pub outcome: VerifiedAgentOutcome,
+    #[builder(default = None)]
+    pub evidence: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VerifyTaskInput {
+    pub pass: bool,
+    #[builder(default = None)]
+    pub evidence: Option<String>,
+    #[builder(default = None)]
+    pub note: Option<TaskNote>,
+    #[builder(default = None)]
+    pub version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct VerifyTaskResult {
+    pub task_id: Secret<String>,
+    pub key: String,
+    pub title: String,
+    pub version: i64,
+    pub verified_count: String,
+    pub item: VerifiedItem,
+    #[serde(skip)]
+    pub item_id: Uuid,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+}
+
+impl VerifiedAgentOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fail => "fail",
+            Self::NotRun => "not_run",
+            Self::Pass => "pass",
+        }
+    }
+}
+
+impl TryFrom<&str> for VerifiedAgentOutcome {
+    type Error = DbErr;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "fail" => Ok(Self::Fail),
+            "not_run" => Ok(Self::NotRun),
+            "pass" => Ok(Self::Pass),
+            _ => Err(DbErr::Type(format!(
+                "Invalid verified agent outcome: {value}"
+            ))),
+        }
+    }
+}
+
+impl VerifiedItemState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Checked => "checked",
+            Self::ClaimedPass => "claimed_pass",
+            Self::Failed => "failed",
+            Self::NotRun => "not_run",
+        }
+    }
+}
+
+pub(super) type VerifiedMap = HashMap<Uuid, (Vec<VerifiedItem>, Option<String>)>;
+
+/// Records an outcome on one Verified item of a finished task's latest result.
+pub async fn verify_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    item_key: &str,
+    input: VerifyTaskInput,
+) -> Result<VerifyTaskResult, TaskError> {
+    let validated = validate_verify_input(caller, input)?;
+    write
+        .begin_operation(caller, WriteOperation::VerifyTask, target.into())
+        .await??;
+    let task = check_task(write.access(), caller, target.check(TaskAction::Verify)).await?;
+    record_verified_outcome(write, caller, &task, item_key, validated).await
+}
+
+/// Reads back a single Verified item and its result's checked count for idempotent replay.
+pub async fn read_verified_item(
+    state: &LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    item_id: Uuid,
+) -> Result<VerifyTaskResult, TaskError> {
+    state
+        .run_read(
+            caller,
+            "get_task",
+            CallTarget::Object(TargetKind::Task, task_id),
+            async |handle| {
+                let task = readable_task(handle, caller, task_id).await?;
+                let tx = handle.transaction();
+                let item_row = TaskVerifiedRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .item_by_id(item_id)
+                    .await?
+                    .ok_or(TaskError::VerifiedItemNotFound)?;
+                let result_row = TaskResultRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .by_id(item_row.task_result_id)
+                    .await?
+                    .filter(|row| row.task_id == task.id)
+                    .ok_or(TaskError::VerifiedItemNotFound)?;
+                let loaded = load_verified_for_results(
+                    tx,
+                    &caller.tenant_id,
+                    task.space_id,
+                    from_ref(&result_row),
+                    None,
+                )
+                .await?;
+                let (items, count) = loaded
+                    .get(&result_row.id)
+                    .ok_or_else(|| anyhow::anyhow!("Missing verified items for result"))?;
+                let item_key = format_key(KeyKind::VerifiedItem, item_row.number);
+                let item = items
+                    .iter()
+                    .find(|entry| entry.key == item_key)
+                    .cloned()
+                    .ok_or(TaskError::VerifiedItemNotFound)?;
+                Ok(VerifyTaskResult::builder()
+                    .task_id(Secret::from(encode_task_id(task.random_id)))
+                    .key(format_key(KeyKind::Task, task.number))
+                    .title(task.title)
+                    .version(result_row.version)
+                    .verified_count(count.clone().unwrap_or_else(|| "0 of 0 checked".into()))
+                    .item(item)
+                    .item_id(item_row.id)
+                    .build())
+            },
+        )
+        .await
+}
+
+pub(super) fn prepare_verified_items(
+    key: &str,
+    items: Vec<VerifiedItemInput>,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Vec<VerifiedItemInput>, TaskError> {
+    let location = format!("{key}'s verified items");
+    let mut prepared = Vec::with_capacity(items.len());
+    let mut total_chars = 0_usize;
+    for item in items {
+        let mut what = item.what;
+        reject_nul(&what, || TaskTextError::NulByte).map_err(|error| TaskError::Text {
+            field: "result.verified",
+            error,
+        })?;
+        sanitizer.clean(&mut what, &location);
+        if what.trim().is_empty() {
+            return Err(TaskError::Text {
+                field: "result.verified",
+                error: TaskTextError::Empty,
+            });
+        }
+        let evidence = clean_item_evidence(item.evidence, &location, sanitizer)?;
+        total_chars +=
+            what.chars().count() + evidence.as_deref().map_or(0, |text| text.chars().count());
+        prepared.push(VerifiedItemInput {
+            what,
+            outcome: item.outcome,
+            evidence,
+        });
+    }
+    if total_chars > VERIFIED_SECTION_MAX_CHARACTERS {
+        return Err(TaskError::VerifiedSectionTooLong {
+            key: key.to_owned(),
+            actual: total_chars,
+            limit: VERIFIED_SECTION_MAX_CHARACTERS,
+        });
+    }
+    Ok(prepared)
+}
+
+pub(super) async fn insert_verified_items(
+    transaction: &DatabaseTransaction,
+    result_id: Uuid,
+    items: Vec<VerifiedItemInput>,
+    created_at: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
+    let models = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| item::ActiveModel {
+            id: Set(primary_key()),
+            task_result_id: Set(result_id),
+            number: Set((index + 1) as i64),
+            what: Set(item.what),
+            agent_outcome: Set(item.outcome.as_str().to_owned()),
+            evidence: Set(item.evidence),
+            created_at: Set(created_at),
+        })
+        .collect();
+    TaskVerifiedRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_items(models)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn load_verified_for_results<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    space_id: Uuid,
+    results: &[result::Model],
+    preloaded_agents: Option<&HashMap<Uuid, String>>,
+) -> Result<VerifiedMap, TaskError> {
+    if results.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let repo = TaskVerifiedRepository::builder()
+        .connection(connection)
+        .build();
+    let result_ids: Vec<Uuid> = results.iter().map(|row| row.id).collect();
+    let item_rows = repo.items_for_results(&result_ids).await?;
+    let item_ids: Vec<Uuid> = item_rows.iter().map(|row| row.id).collect();
+    let outcome_rows = repo.outcomes_for_items(&item_ids).await?;
+    let owned_agents;
+    let agents = match preloaded_agents {
+        Some(map) => map,
+        None => {
+            owned_agents = agent_names(connection, &[space_id]).await?;
+            &owned_agents
+        }
+    };
+    let people = load_outcome_people(connection, tenant_id, &outcome_rows).await?;
+    build_verified_map(results, item_rows, outcome_rows, agents, &people)
+}
+
+struct ValidatedVerifyInput {
+    pass: bool,
+    evidence: Option<LinkAddress>,
+    note: Option<TaskNote>,
+    version: Option<i64>,
+}
+
+fn validate_verify_input(
+    caller: &Caller,
+    input: VerifyTaskInput,
+) -> Result<ValidatedVerifyInput, TaskError> {
+    if input.version.is_some_and(|version| version < 1) {
+        return Err(TaskError::Validation {
+            field: "version",
+            code: "invalid",
+            detail: "Provide a positive version.".into(),
+        });
+    }
+    let evidence = input.evidence.map(parse_link_address).transpose()?;
+    if (caller.is_agent() || !input.pass) && evidence.is_none() && input.note.is_none() {
+        return Err(TaskError::Validation {
+            field: "evidence",
+            code: "required",
+            detail: "Provide an evidence link or a note.".into(),
+        });
+    }
+    Ok(ValidatedVerifyInput {
+        pass: input.pass,
+        evidence,
+        note: input.note,
+        version: input.version,
+    })
+}
+
+fn parse_link_address(value: String) -> Result<LinkAddress, TaskError> {
+    LinkAddress::try_from(value).map_err(|error| {
+        let code = match error {
+            AgentFileTextError::Empty => "required",
+            AgentFileTextError::TooManyBytes(_) | AgentFileTextError::TooManyCharacters(_) => {
+                "too_long"
+            }
+            _ => "invalid",
+        };
+        TaskError::Validation {
+            field: "evidence",
+            code,
+            detail: error.to_string(),
+        }
+    })
+}
+
+fn clean_item_evidence(
+    evidence: Option<String>,
+    location: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<String>, TaskError> {
+    let Some(mut text) = evidence else {
+        return Ok(None);
+    };
+    reject_nul(&text, || TaskTextError::NulByte).map_err(|error| TaskError::Text {
+        field: "result.verified",
+        error,
+    })?;
+    sanitizer.clean(&mut text, location);
+    if text.trim().is_empty() {
+        return Err(TaskError::Text {
+            field: "result.verified",
+            error: TaskTextError::Empty,
+        });
+    }
+    Ok(Some(text))
+}
+
+async fn record_verified_outcome(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &task::Model,
+    item_key: &str,
+    input: ValidatedVerifyInput,
+) -> Result<VerifyTaskResult, TaskError> {
+    let mut sanitizer = TextSanitizer::new();
+    let key = format_key(KeyKind::Task, task.number);
+    let (result_row, item_row, all_items, outcome_rows) =
+        load_target_item(write.transaction(), task, &key, item_key, input.version).await?;
+    let agents = agent_names(write.transaction(), &[task.space_id]).await?;
+    let people = load_verify_people(write.transaction(), caller, &outcome_rows).await?;
+    let existing_for_item: Vec<&outcome::Model> = outcome_rows
+        .iter()
+        .filter(|row| row.verified_item_id == item_row.id)
+        .collect();
+    let before_state =
+        item_state_from_models(&item_row, &result_row, &existing_for_item, &agents, &people)?;
+    let last_at = existing_for_item
+        .last()
+        .map_or(0, |row| wire_time(row.created_at));
+    let next_sequence = existing_for_item.last().map_or(1, |row| row.sequence + 1);
+    let created_at = stored_time(write.now_millis()?.max(last_at))?;
+    let independent =
+        !caller.is_agent() || stored_id(caller.person_id()) != Some(result_row.person_id);
+    let (pass, evidence, note) =
+        clean_outcome_inputs(caller, &key, input, &item_row, &mut sanitizer)?;
+    let inserted = insert_outcome(
+        write.transaction(),
+        caller,
+        &item_row,
+        next_sequence,
+        (pass, independent, evidence, note, created_at),
+    )
+    .await?;
+    let mut all_outcomes = outcome_rows;
+    all_outcomes.push(inserted);
+    let (built_item, count) = find_built_item(
+        &result_row,
+        all_items,
+        all_outcomes,
+        (&agents, &people, item_key),
+    )?;
+    record_verified_event(
+        write,
+        caller,
+        (task, &result_row, &key),
+        (before_state, &built_item, pass, independent),
+    );
+    Ok(VerifyTaskResult::builder()
+        .task_id(Secret::from(encode_task_id(task.random_id)))
+        .key(key)
+        .title(task.title.clone())
+        .version(result_row.version)
+        .verified_count(count)
+        .item(built_item)
+        .item_id(item_row.id)
+        .removed(sanitizer.into_removals())
+        .build())
+}
+
+fn clean_outcome_inputs(
+    caller: &Caller,
+    key: &str,
+    input: ValidatedVerifyInput,
+    item_row: &item::Model,
+    sanitizer: &mut TextSanitizer,
+) -> Result<(bool, Option<String>, Option<String>), TaskError> {
+    let note = input
+        .note
+        .map(|value| {
+            clean_task_text::<TaskNote>(
+                value.into(),
+                &format!("{key}'s verification note"),
+                "note",
+                sanitizer,
+            )
+        })
+        .transpose()?
+        .map(String::from);
+    let evidence = resolve_outcome_evidence(caller, input.pass, input.evidence, &note, item_row);
+    Ok((input.pass, evidence, note))
+}
+
+fn find_built_item(
+    result_row: &result::Model,
+    all_items: Vec<item::Model>,
+    all_outcomes: Vec<outcome::Model>,
+    (agents, people, item_key): (&HashMap<Uuid, String>, &HashMap<String, String>, &str),
+) -> Result<(VerifiedItem, String), TaskError> {
+    let built = build_verified_map(
+        from_ref(result_row),
+        all_items,
+        all_outcomes,
+        agents,
+        people,
+    )?;
+    let (items, count) = built
+        .get(&result_row.id)
+        .context("Missing verified result map entry")?;
+    let item = items
+        .iter()
+        .find(|entry| entry.key == item_key)
+        .cloned()
+        .context("Missing updated verified item")?;
+    Ok((
+        item,
+        count.clone().unwrap_or_else(|| "0 of 0 checked".into()),
+    ))
+}
+
+async fn load_target_item(
+    transaction: &DatabaseTransaction,
+    task: &task::Model,
+    key: &str,
+    item_key: &str,
+    version: Option<i64>,
+) -> Result<
+    (
+        result::Model,
+        item::Model,
+        Vec<item::Model>,
+        Vec<outcome::Model>,
+    ),
+    TaskError,
+> {
+    if task.result_version == 0 {
+        return Err(TaskError::VerifiedItemNotFound);
+    }
+    if let Some(given) = version
+        && given != task.result_version
+    {
+        return Err(TaskError::ResultChanged {
+            key: key.to_owned(),
+            latest: task.result_version,
+            given,
+        });
+    }
+    let number =
+        parse_key(KeyKind::VerifiedItem, item_key).ok_or(TaskError::VerifiedItemNotFound)?;
+    let result_row = TaskResultRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_task_version(task.id, task.result_version)
+        .await?
+        .ok_or(TaskError::VerifiedItemNotFound)?;
+    let repo = TaskVerifiedRepository::builder()
+        .connection(transaction)
+        .build();
+    let all_items = repo.items_for_results(from_ref(&result_row.id)).await?;
+    let item_row = all_items
+        .iter()
+        .find(|row| row.number == number)
+        .cloned()
+        .ok_or(TaskError::VerifiedItemNotFound)?;
+    let item_ids: Vec<Uuid> = all_items.iter().map(|row| row.id).collect();
+    let outcomes = repo.outcomes_for_items(&item_ids).await?;
+    Ok((result_row, item_row, all_items, outcomes))
+}
+
+fn resolve_outcome_evidence(
+    caller: &Caller,
+    pass: bool,
+    evidence: Option<LinkAddress>,
+    note: &Option<String>,
+    item_row: &item::Model,
+) -> Option<String> {
+    if let Some(link) = evidence {
+        return Some(String::from(link));
+    }
+    if !caller.is_agent() && pass && note.is_none() {
+        return item_row
+            .evidence
+            .as_ref()
+            .and_then(|raw| LinkAddress::try_from(raw.clone()).ok())
+            .map(String::from);
+    }
+    None
+}
+
+async fn insert_outcome(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    item_row: &item::Model,
+    sequence: i64,
+    (pass, independent, evidence, note, created_at): (
+        bool,
+        bool,
+        Option<String>,
+        Option<String>,
+        DateTimeWithTimeZone,
+    ),
+) -> Result<outcome::Model, TaskError> {
+    let agent_id = caller.agent_id().filter(|_| caller.is_agent());
+    Ok(TaskVerifiedRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_outcome(outcome::ActiveModel {
+            id: Set(primary_key()),
+            verified_item_id: Set(item_row.id),
+            sequence: Set(sequence),
+            pass: Set(pass),
+            independent: Set(independent),
+            person_id: Set(require_stored_id(&caller.person_id)?),
+            agent_id: Set(agent_id),
+            evidence: Set(evidence),
+            note: Set(note),
+            created_at: Set(created_at),
+        })
+        .await?)
+}
+
+fn record_verified_event(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (task, result_row, key): (&task::Model, &result::Model, &str),
+    (before_state, item, pass, independent): (VerifiedItemState, &VerifiedItem, bool, bool),
+) {
+    let mut reference = object_refs("task", task.id, Some(task.space_id));
+    reference.version = Some(result_row.version);
+    if let Some(record) = reference.record.as_mut() {
+        record.key = Some(key.to_owned());
+    }
+    let metadata = BTreeMap::from([
+        ("before".into(), json!(before_state.as_str())),
+        ("after".into(), json!(item.state.as_str())),
+        ("item".into(), json!(item.key)),
+        ("pass".into(), json!(pass)),
+        ("independent".into(), json!(independent)),
+    ]);
+    write.record_kind_metadata(
+        WriteOperation::VerifyTask,
+        TASK_ITEM_VERIFIED,
+        &caller.tenant_id,
+        (vec![reference], metadata),
+    );
+}
+
+async fn load_outcome_people<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    outcomes: &[outcome::Model],
+) -> Result<HashMap<String, String>, DbErr> {
+    let mut ids: Vec<String> = outcomes
+        .iter()
+        .filter(|row| row.agent_id.is_none())
+        .map(|row| row.person_id.to_string())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    people_names(connection, tenant_id, &ids).await
+}
+
+async fn load_verify_people(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    outcomes: &[outcome::Model],
+) -> Result<HashMap<String, String>, DbErr> {
+    let mut ids: Vec<String> = outcomes
+        .iter()
+        .filter(|row| row.agent_id.is_none())
+        .map(|row| row.person_id.to_string())
+        .collect();
+    if !caller.is_agent() {
+        ids.push(caller.person_id.clone());
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    people_names(transaction, &caller.tenant_id, &ids).await
+}
+
+fn item_state_from_models(
+    item_row: &item::Model,
+    result_row: &result::Model,
+    outcome_rows: &[&outcome::Model],
+    agents: &HashMap<Uuid, String>,
+    people: &HashMap<String, String>,
+) -> Result<VerifiedItemState, TaskError> {
+    let agent_outcome = VerifiedAgentOutcome::try_from(item_row.agent_outcome.as_str())?;
+    let result_agent_name = agent_name(agents, result_row.agent_id)?;
+    let outcomes = outcome_rows
+        .iter()
+        .map(|row| to_verified_outcome(row, agents, people))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(derive_state(agent_outcome, &result_agent_name, &outcomes).0)
+}
+
+fn build_verified_map(
+    results: &[result::Model],
+    item_rows: Vec<item::Model>,
+    outcome_rows: Vec<outcome::Model>,
+    agents: &HashMap<Uuid, String>,
+    people: &HashMap<String, String>,
+) -> Result<VerifiedMap, TaskError> {
+    let mut outcomes_by_item: HashMap<Uuid, Vec<VerifiedOutcome>> = HashMap::new();
+    for row in outcome_rows {
+        let converted = to_verified_outcome(&row, agents, people)?;
+        outcomes_by_item
+            .entry(row.verified_item_id)
+            .or_default()
+            .push(converted);
+    }
+    let mut items_by_result: HashMap<Uuid, Vec<item::Model>> = HashMap::new();
+    for row in item_rows {
+        items_by_result
+            .entry(row.task_result_id)
+            .or_default()
+            .push(row);
+    }
+    let mut map = HashMap::with_capacity(results.len());
+    for result_row in results {
+        let result_agent_name = agent_name(agents, result_row.agent_id)?;
+        let rows = items_by_result.remove(&result_row.id).unwrap_or_default();
+        let mut built = Vec::with_capacity(rows.len());
+        for row in rows {
+            let outcomes = outcomes_by_item.remove(&row.id).unwrap_or_default();
+            let agent_outcome = VerifiedAgentOutcome::try_from(row.agent_outcome.as_str())?;
+            let (state, state_line) = derive_state(agent_outcome, &result_agent_name, &outcomes);
+            built.push(
+                VerifiedItem::builder()
+                    .key(format_key(KeyKind::VerifiedItem, row.number))
+                    .what(row.what)
+                    .outcome(agent_outcome)
+                    .evidence(row.evidence)
+                    .state(state)
+                    .state_line(state_line)
+                    .outcomes(outcomes)
+                    .build(),
+            );
+        }
+        let checked = built
+            .iter()
+            .filter(|entry| entry.state == VerifiedItemState::Checked)
+            .count();
+        let count = (!built.is_empty()).then(|| format!("{checked} of {} checked", built.len()));
+        map.insert(result_row.id, (built, count));
+    }
+    Ok(map)
+}
+
+fn to_verified_outcome(
+    row: &outcome::Model,
+    agents: &HashMap<Uuid, String>,
+    people: &HashMap<String, String>,
+) -> Result<VerifiedOutcome, DbErr> {
+    let by = match row.agent_id {
+        Some(agent_id) => VerifiedActor::builder()
+            .kind(VerifiedActorKind::Agent)
+            .id(agent_id.to_string())
+            .name(agent_name(agents, agent_id)?)
+            .build(),
+        None => {
+            let person_id = row.person_id.to_string();
+            let name = people
+                .get(&person_id)
+                .cloned()
+                .ok_or_else(|| DbErr::Type("Missing verification person name".into()))?;
+            VerifiedActor::builder()
+                .kind(VerifiedActorKind::Person)
+                .id(person_id)
+                .name(name)
+                .build()
+        }
+    };
+    Ok(VerifiedOutcome::builder()
+        .id(row.id.to_string())
+        .pass(row.pass)
+        .by(by)
+        .evidence(row.evidence.clone())
+        .note(row.note.clone())
+        .at(wire_time(row.created_at))
+        .independent(row.independent)
+        .build())
+}
+
+fn derive_state(
+    agent_outcome: VerifiedAgentOutcome,
+    result_agent_name: &str,
+    outcomes: &[VerifiedOutcome],
+) -> (VerifiedItemState, String) {
+    let latest_indep_pass = outcomes
+        .iter()
+        .rposition(|entry| entry.independent && entry.pass);
+    let latest_fail = outcomes.iter().rposition(|entry| !entry.pass);
+    if let Some(fail_idx) = latest_fail
+        && latest_indep_pass.is_none_or(|pass_idx| fail_idx > pass_idx)
+    {
+        return (
+            VerifiedItemState::Failed,
+            format!("failure reported by {}", outcomes[fail_idx].by.name),
+        );
+    }
+    if agent_outcome == VerifiedAgentOutcome::Fail && latest_indep_pass.is_none() {
+        return (
+            VerifiedItemState::Failed,
+            format!("failure reported by {result_agent_name}"),
+        );
+    }
+    if let Some(pass_idx) = latest_indep_pass {
+        return (
+            VerifiedItemState::Checked,
+            format!("{} checked this", outcomes[pass_idx].by.name),
+        );
+    }
+    if let Some(claimed_idx) = outcomes
+        .iter()
+        .rposition(|entry| !entry.independent && entry.pass)
+    {
+        return (
+            VerifiedItemState::ClaimedPass,
+            format!("{} says it passes", outcomes[claimed_idx].by.name),
+        );
+    }
+    if agent_outcome == VerifiedAgentOutcome::Pass {
+        return (
+            VerifiedItemState::ClaimedPass,
+            format!("{result_agent_name} says it passes"),
+        );
+    }
+    (VerifiedItemState::NotRun, "not run".to_owned())
+}
