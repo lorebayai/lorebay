@@ -600,6 +600,10 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("parent", &task.parent)?;
         row.serialize_entry("title", &task.title)?;
         row.serialize_entry("state", &task.state)?;
+        row.serialize_entry("review", &task.review)?;
+        row.serialize_entry("review_words", &task.review_words)?;
+        row.serialize_entry("review_reason", &task.review_reason)?;
+        row.serialize_entry("review_request", &task.review_request)?;
         row.serialize_entry("person", &task.person)?;
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
