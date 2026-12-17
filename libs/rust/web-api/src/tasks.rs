@@ -621,7 +621,7 @@ pub(crate) enum TaskOutlineResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentCheckpointPreviewResponse {
     items: Vec<CheckpointResponse>,
-    /// The number of older checkpoints left out.
+    /// The number left out: all of them, with `items` empty, when the newest alone is larger.
     omitted: u64,
 }
 

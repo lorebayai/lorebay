@@ -46,7 +46,8 @@ pub struct TaskHistory {
     pub next_cursor: Option<String>,
 }
 
-/// A task's newest checkpoints, newest first, and how many older ones didn't fit.
+/// A task's newest checkpoints, newest first, and how many it left out.
+/// `items` is empty when the newest alone is larger than the limit.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentCheckpointPreview {
