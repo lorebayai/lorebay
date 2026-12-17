@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockBehavior, LockType, Order,
-    Query, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior,
+    LockType, Order, Query, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -23,6 +23,11 @@ use crate::domain::{GroupPosition, GroupQuery, TaskGroup};
 use crate::entity::space;
 use crate::entity::space_person_request as request;
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::{
+    space_task_result as task_result, space_task_result_decision as task_result_decision,
+    space_task_result_open_note as task_result_open_note,
+    space_task_verified_item as task_verified_item,
+};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -814,40 +819,133 @@ fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Se
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
-    let keyword = if backend == DbBackend::Postgres {
-        keyword.to_ascii_lowercase()
-    } else {
-        keyword.to_owned()
-    };
-    let escaped = keyword
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    let pattern = LikeExpr::new(format!("%{escaped}%")).escape('\\');
-    let title = keyword_column(backend, Column::Title);
-    let result_headline = keyword_column(backend, Column::ResultHeadline);
-    let result = keyword_column(backend, Column::Result);
-    Condition::any()
-        .add(title.like(pattern.clone()))
-        .add(result_headline.like(pattern.clone()))
-        .add(result.like(pattern))
+    super::knowledge::keyword_condition(
+        backend,
+        keyword,
+        [
+            (Entity, Column::Title).into_column_ref(),
+            (Entity, Column::ResultHeadline).into_column_ref(),
+        ],
+    )
+    .add(result_keyword_exists(backend, keyword))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "sea-query has no expression-level collation builder"
-)]
-fn keyword_column(backend: DbBackend, column: Column) -> Expr {
-    let column = Expr::col((Entity, column));
-    if backend != DbBackend::Postgres {
-        return column;
-    }
-    let folded = Func::cust(Alias::new("translate")).args([
-        column,
-        Expr::value("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-        Expr::value("abcdefghijklmnopqrstuvwxyz"),
-    ]);
-    Expr::cust_with_expr("$1 COLLATE \"C\"", folded)
+fn result_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
+    let result_matches = Condition::any()
+        .add(super::knowledge::keyword_condition(
+            backend,
+            keyword,
+            [
+                (task_result::Entity, task_result::Column::Headline).into_column_ref(),
+                (task_result::Entity, task_result::Column::Next).into_column_ref(),
+                (task_result::Entity, task_result::Column::ConfidenceReason).into_column_ref(),
+            ],
+        ))
+        .add(decision_keyword_exists(backend, keyword))
+        .add(verified_keyword_exists(backend, keyword))
+        .add(open_note_keyword_exists(backend, keyword));
+    Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(task_result::Entity)
+            .and_where(
+                Expr::col((task_result::Entity, task_result::Column::TaskId))
+                    .equals((Entity, Column::Id)),
+            )
+            .cond_where(result_matches)
+            .to_owned(),
+    )
+}
+
+fn decision_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
+    result_child_exists::<task_result_decision::Entity>(
+        backend,
+        keyword,
+        task_result_decision::Column::TaskResultId,
+        [
+            (
+                task_result_decision::Entity,
+                task_result_decision::Column::Choice,
+            )
+                .into_column_ref(),
+            (
+                task_result_decision::Entity,
+                task_result_decision::Column::Reason,
+            )
+                .into_column_ref(),
+            (
+                task_result_decision::Entity,
+                task_result_decision::Column::AlternativesRuledOut,
+            )
+                .into_column_ref(),
+            (
+                task_result_decision::Entity,
+                task_result_decision::Column::DeadEnds,
+            )
+                .into_column_ref(),
+        ],
+    )
+}
+
+fn verified_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
+    result_child_exists::<task_verified_item::Entity>(
+        backend,
+        keyword,
+        task_verified_item::Column::TaskResultId,
+        [
+            (task_verified_item::Entity, task_verified_item::Column::What).into_column_ref(),
+            (
+                task_verified_item::Entity,
+                task_verified_item::Column::Evidence,
+            )
+                .into_column_ref(),
+        ],
+    )
+}
+
+fn open_note_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
+    result_child_exists::<task_result_open_note::Entity>(
+        backend,
+        keyword,
+        task_result_open_note::Column::TaskResultId,
+        [
+            (
+                task_result_open_note::Entity,
+                task_result_open_note::Column::Text,
+            )
+                .into_column_ref(),
+            (
+                task_result_open_note::Entity,
+                task_result_open_note::Column::IfHappens,
+            )
+                .into_column_ref(),
+        ],
+    )
+}
+
+fn result_child_exists<E>(
+    backend: DbBackend,
+    keyword: &str,
+    result_col: E::Column,
+    columns: impl IntoIterator<Item = ColumnRef>,
+) -> SimpleExpr
+where
+    E: EntityTrait,
+    E::Column: IntoColumnRef,
+{
+    Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(E::default())
+            .and_where(
+                Expr::col((E::default(), result_col))
+                    .equals((task_result::Entity, task_result::Column::Id)),
+            )
+            .cond_where(super::knowledge::keyword_condition(
+                backend, keyword, columns,
+            ))
+            .to_owned(),
+    )
 }
 
 fn open_result_request() -> SimpleExpr {
@@ -876,4 +974,37 @@ fn group_expression() -> SimpleExpr {
     )
     .finally(Expr::col(Column::State))
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{DbBackend, EntityTrait, QueryFilter, QueryTrait};
+
+    use super::{Entity, TaskListFilter};
+
+    #[test]
+    fn keyword_filter_uses_fixed_bind_parameters_with_exists_subqueries() {
+        let filter = TaskListFilter {
+            person_id: None,
+            agent: None,
+            state: None,
+            own_person_id: None,
+            own_agent_id: None,
+            keyword: Some("needle"),
+        };
+        for (backend, expected_binds) in [(DbBackend::Sqlite, 17), (DbBackend::Postgres, 43)] {
+            let statement = Entity::find()
+                .filter(filter.condition(backend))
+                .build(backend);
+            let bind_count = statement.values.as_ref().map_or(0, |values| values.0.len());
+            assert_eq!(bind_count, expected_binds, "{backend:?}: {}", statement.sql);
+            let sql = statement.sql.to_ascii_lowercase();
+            assert!(sql.contains("exists("), "{sql}");
+            assert!(sql.contains("space_task_result"), "{sql}");
+            assert!(sql.contains("space_task_result_decision"), "{sql}");
+            assert!(sql.contains("space_task_verified_item"), "{sql}");
+            assert!(sql.contains("space_task_result_open_note"), "{sql}");
+            assert!(!sql.contains(" in ("), "{sql}");
+        }
+    }
 }

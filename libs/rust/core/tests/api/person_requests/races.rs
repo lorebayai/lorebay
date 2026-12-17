@@ -344,11 +344,11 @@ fn qa_write(
                         },
                         lorebay_core::TaskFinishInput {
                             title: None,
-                            result: Some(lorebay_core::TaskResult::try_new(
-                                Some("Done".to_owned()),
-                                None,
+                            result: Some(lorebay_core::TaskResultInput::try_new(
+                                lorebay_core::TaskResultDraft::builder()
+                                    .headline(Some("Done".to_owned()))
+                                    .build(),
                             )?),
-                            verified: None,
                             review: None,
                             reviewer: None,
                             ending: lorebay_core::TaskEnding::Done,

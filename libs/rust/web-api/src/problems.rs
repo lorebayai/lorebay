@@ -395,8 +395,8 @@ impl From<TaskError> for ApiProblem {
             TaskError::CheckpointTooLong { .. } => {
                 Self::invalid("body", "too_long", error.to_string())
             }
-            TaskError::VerifiedSectionTooLong { .. } => {
-                Self::invalid("result.verified", "too_long", error.to_string())
+            TaskError::ResultSectionTooLong { section, .. } => {
+                Self::invalid(section.field_name(), "too_long", error.to_string())
             }
             TaskError::Filter(error) => error.into(),
             TaskError::InvalidCursor => invalid_cursor().into(),

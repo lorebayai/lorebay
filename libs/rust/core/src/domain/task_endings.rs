@@ -12,17 +12,17 @@ use super::people::people_names;
 use super::stored::{require_stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::task_leases::{TASK_FINISHED, TaskFinishDelivery, renew, task_event_with_delivery};
-use super::task_results::record_result;
+use super::task_result_sections::prepare_result_sections;
+use super::task_results::{promote_draft_to_done, upsert_draft_result};
 use super::task_review::{
     ReviewAskOutcome, ReviewerRef, ask_task_review, direct_delivery_say, prelock_review_space,
     validate_reviewer_ref,
 };
 use super::task_state::change_state;
-use super::task_verified::{VerifiedItemInput, prepare_verified_items};
 use super::tasks::{settle_task_requests, task_write_response};
 use super::{
     CancelTaskInput, ParentTask, TASK_REASON_MAX_CHARACTERS, TaskError, TaskNote, TaskReason,
-    TaskResult, TaskState, TaskTarget, TaskTextError, TaskTitle, TaskWrite,
+    TaskResultInput, TaskState, TaskTarget, TaskTextError, TaskTitle, TaskWrite,
 };
 use crate::entity::space_task as task;
 use crate::repository::TaskRepository;
@@ -66,9 +66,7 @@ pub struct TaskFinishInput {
     #[builder(default = None)]
     pub title: Option<TaskTitle>,
     #[builder(default = None)]
-    pub result: Option<TaskResult>,
-    #[builder(default = None)]
-    pub verified: Option<Vec<VerifiedItemInput>>,
+    pub result: Option<TaskResultInput>,
     #[builder(default = None)]
     pub review: Option<bool>,
     #[builder(default = None)]
@@ -155,7 +153,6 @@ pub async fn finish_task(
         && matches!(input.ending, TaskEnding::Done)
         && input.title.is_none()
         && input.result.is_none()
-        && input.verified.is_none()
         && input.review.is_none()
         && input.reviewer.is_none()
     {
@@ -169,13 +166,6 @@ pub async fn finish_task(
 }
 
 fn validate_finish_input(input: &TaskFinishInput) -> Result<(), TaskError> {
-    if input.verified.is_some() && !matches!(input.ending, TaskEnding::Done) {
-        return Err(TaskError::Validation {
-            field: "result.verified",
-            code: "invalid",
-            detail: "Send result.verified only when finishing a task as done.".into(),
-        });
-    }
     if (input.review.is_some() || input.reviewer.is_some())
         && !matches!(input.ending, TaskEnding::Done)
     {
@@ -215,24 +205,24 @@ async fn finish_active_task(
     if let Some(title) = input.title {
         apply_title(&mut task, title, &key, &mut sanitizer)?;
     }
-    let has_result = input.result.is_some() || input.verified.is_some();
+    let has_result = input.result.is_some();
     if let Some(result) = input.result {
-        apply_result(&mut task, result, &key, now, &mut sanitizer)?;
-    } else if input.verified.is_some() && task.result_headline.is_some() {
-        bump_result_revision(&mut task, now)?;
+        apply_result(
+            write.transaction(),
+            caller,
+            &mut task,
+            result,
+            (&key, now, &mut sanitizer),
+        )
+        .await?;
     }
-    let verified = input
-        .verified
-        .map(|items| prepare_verified_items(&key, items, &mut sanitizer))
-        .transpose()?
-        .unwrap_or_default();
     let review_asked = input.review == Some(true) || input.reviewer.is_some();
     let is_done = matches!(input.ending, TaskEnding::Done);
     apply_ending(
         write,
         caller,
         &mut task,
-        (input.ending, verified),
+        input.ending,
         (&key, now, &mut sanitizer),
     )
     .await?;
@@ -303,7 +293,7 @@ async fn apply_ending(
     write: &Write<'_>,
     caller: &Caller,
     task: &mut task::Model,
-    (ending, verified): (TaskEnding, Vec<VerifiedItemInput>),
+    ending: TaskEnding,
     (key, now, sanitizer): (&str, i64, &mut TextSanitizer),
 ) -> Result<(), TaskError> {
     match ending {
@@ -320,7 +310,7 @@ async fn apply_ending(
                 .result_version
                 .checked_add(1)
                 .ok_or_else(|| anyhow::anyhow!("Result version overflow"))?;
-            record_result(write.transaction(), caller, task, verified).await?;
+            promote_draft_to_done(write.transaction(), caller, task).await?;
         }
         TaskEnding::Failed(failure) => {
             let reason = apply_failure(task, failure, key, sanitizer)?;
@@ -342,20 +332,16 @@ pub(super) fn apply_title(
     Ok(())
 }
 
-pub(super) fn apply_result(
+pub(super) async fn apply_result(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
     task: &mut task::Model,
-    result: TaskResult,
-    key: &str,
-    now: i64,
-    sanitizer: &mut TextSanitizer,
+    result: TaskResultInput,
+    (key, now, sanitizer): (&str, i64, &mut TextSanitizer),
 ) -> Result<(), TaskError> {
-    let (mut headline, mut body) = result.into_parts();
-    let location = format!("{key}'s result");
-    sanitizer.clean_optional(&mut headline, &location);
-    sanitizer.clean(&mut body, &location);
-    let clean = TaskResult::try_new(headline, Some(body))?;
-    task.result_headline = clean.headline().map(str::to_owned);
-    task.result = clean.body().to_owned();
+    let prepared = prepare_result_sections(key, result, sanitizer)?;
+    task.result_headline = prepared.headline.clone();
+    upsert_draft_result(transaction, caller, task, prepared, now).await?;
     bump_result_revision(task, now)?;
     Ok(())
 }

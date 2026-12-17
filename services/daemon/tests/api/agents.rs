@@ -3940,7 +3940,7 @@ async fn assert_retry_and_failed_follow_up(
         server,
         agent_tok,
         "update_task",
-        json!({"task_id": failed_id, "result": {"body": "**Next:** Stale result step\n**Open:** Needs staging key"}}),
+        json!({"task_id": failed_id, "result": {"next": "Stale result step", "open": [{"kind": "note", "text": "Needs staging key"}]}}),
         "2025-11-25",
     )
     .await;
@@ -3976,15 +3976,15 @@ async fn assert_reverse_retry_order(
     let rev = tasks::create(server, agent_tok, "space-a", "Reverse failing").await;
     let rev_id = rev["task_id"].as_str().unwrap();
     let result = if body.is_some() {
-        "**Next:** Stale result step\n**Open:** Needs staging token"
+        json!({"next": "Stale result step", "open": [{"kind": "note", "text": "Needs staging token"}]})
     } else {
-        "**Open:** Needs staging token"
+        json!({"open": [{"kind": "note", "text": "Needs staging token"}]})
     };
     call_version(
         server,
         agent_tok,
         "update_task",
-        json!({"task_id": rev_id, "result": {"body": result}}),
+        json!({"task_id": rev_id, "result": result}),
         "2025-11-25",
     )
     .await;

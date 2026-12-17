@@ -1,3 +1,5 @@
+use std::slice::from_ref;
+
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -12,6 +14,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::stored::{require_stored_id, stored_time};
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
+    TaskResultOpenNoteRepository, TaskResultRepository,
 };
 use crate::{CallTarget, Caller, CallerError, LibraryState, TenantError};
 
@@ -296,9 +299,15 @@ async fn build_retry_prompt(
         .build()
         .latest_text_for_task(task.id)
         .await?;
+    let (result_next, result_open) =
+        load_retry_result_sections(tx, task.id, task.result_version).await?;
     let (next_step, what_it_needs) = extract_retry_context(
         (task.failure_next.as_deref(), task.failure_needs.as_deref()),
-        (&task.result, task.result_changed_at),
+        (
+            result_next.as_deref(),
+            result_open.as_deref(),
+            task.result_changed_at,
+        ),
         checkpoint
             .as_ref()
             .map(|(content, created_at)| (content.as_str(), *created_at)),
@@ -350,16 +359,46 @@ async fn build_rename_prompt(
     ))
 }
 
+async fn load_retry_result_sections(
+    tx: &DatabaseTransaction,
+    task_id: Uuid,
+    result_version: i64,
+) -> Result<(Option<String>, Option<String>), DbErr> {
+    let result_repo = TaskResultRepository::builder().connection(tx).build();
+    let row = match result_repo.by_task_version(task_id, 0).await? {
+        Some(row) => Some(row),
+        None if result_version > 0 => result_repo.by_task_version(task_id, result_version).await?,
+        None => None,
+    };
+    let Some(row) = row else {
+        return Ok((None, None));
+    };
+    let notes = TaskResultOpenNoteRepository::builder()
+        .connection(tx)
+        .build()
+        .for_results(from_ref(&row.id))
+        .await?;
+    let open = (!notes.is_empty()).then(|| {
+        notes
+            .into_iter()
+            .map(|note| note.text)
+            .collect::<Vec<_>>()
+            .join("; ")
+    });
+    Ok((row.next, open))
+}
+
 fn extract_retry_context(
     failure: (Option<&str>, Option<&str>),
-    result: (&str, Option<DateTimeWithTimeZone>),
+    result: (Option<&str>, Option<&str>, Option<DateTimeWithTimeZone>),
     checkpoint: Option<(&str, DateTimeWithTimeZone)>,
     state_reason: Option<&str>,
 ) -> (String, String) {
     let next_step = trimmed_nonempty(failure.0)
         .or_else(|| {
-            latest_labeled_section(
-                result,
+            latest_section_choice(
+                trimmed_nonempty(result.0),
+                result.2,
                 checkpoint,
                 &["last next step", "next step", "next"],
                 Prefer::Checkpoint,
@@ -369,8 +408,9 @@ fn extract_retry_context(
         .unwrap_or_else(|| "none recorded".to_owned());
     let what_it_needs = trimmed_nonempty(failure.1)
         .or_else(|| {
-            latest_labeled_section(
-                result,
+            latest_section_choice(
+                trimmed_nonempty(result.1),
+                result.2,
                 checkpoint,
                 &["what it needs", "needs", "open"],
                 Prefer::Result,
@@ -393,17 +433,17 @@ enum Prefer {
     Result,
 }
 
-fn latest_labeled_section(
-    result: (&str, Option<DateTimeWithTimeZone>),
+fn latest_section_choice(
+    result_step: Option<String>,
+    result_at: Option<DateTimeWithTimeZone>,
     checkpoint: Option<(&str, DateTimeWithTimeZone)>,
     labels: &[&str],
     prefer: Prefer,
 ) -> Option<String> {
-    let result_step = extract_labeled_section(result.0, labels);
     let checkpoint_step = checkpoint.and_then(|(text, _)| extract_labeled_section(text, labels));
     match (result_step, checkpoint_step) {
         (Some(res_step), Some(cp_step)) => {
-            let prefer_result = match (result.1, checkpoint.map(|(_, at)| at)) {
+            let prefer_result = match (result_at, checkpoint.map(|(_, at)| at)) {
                 (Some(res_at), Some(cp_at)) => res_at >= cp_at,
                 _ => matches!(prefer, Prefer::Result),
             };

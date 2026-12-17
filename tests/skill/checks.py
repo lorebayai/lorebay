@@ -94,7 +94,11 @@ class Checks:
             elif operation == "absent":
                 passed = expected not in json.dumps(actual)
             elif operation == "matches":
-                passed = isinstance(actual, str) and bool(re.search(expected, actual, re.IGNORECASE))
+                if actual is None:
+                    passed = False
+                else:
+                    haystack = actual if isinstance(actual, str) else json.dumps(actual)
+                    passed = bool(re.search(expected, haystack, re.IGNORECASE))
             else:
                 passed = bool(actual)
             require(passed, "Expectation differs from the state read back")

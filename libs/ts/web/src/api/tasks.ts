@@ -90,9 +90,110 @@ const taskCheckpoint = z.object({
   chapter: z.number().int(),
 });
 
+const resultLink = z.object({
+  address: z.string(),
+  source: z.string().optional(),
+  source_kind: z.string().optional(),
+  title: z.string().optional(),
+  role: z.enum(["evidence", "produced", "used"]).optional(),
+  version: z.string().optional(),
+  status: z.string().optional(),
+  status_at: z.string().optional(),
+  audience: z.unknown().optional(),
+  recorded_for_person_id: z.string(),
+  recorded_for_name: z.string(),
+});
+
+const resultDeliverableFile = z.object({
+  id: z.string(),
+  key: z.string(),
+  name: z.string(),
+  title: z.string(),
+  kind: z.string(),
+  summary: z.string().optional(),
+  role: z.enum(["requested", "supporting"]).optional(),
+  text: z.string().optional(),
+  agent_id: z.string(),
+  agent_name: z.string(),
+  size: z.number().int().optional(),
+  scanned: z.boolean().optional(),
+  link: resultLink.optional(),
+  created_at: z.string(),
+  completed_at: z.string(),
+});
+
+const resultDeliverableTombstone = z.object({
+  key: z.string(),
+  tombstone: z.string(),
+});
+
+const resultDecision = z.object({
+  choice: z.string(),
+  reason: z.string().nullable(),
+  alternatives_ruled_out: z.string().nullable(),
+  dead_ends: z.string().nullable(),
+  checkpoint: z.string().nullable(),
+});
+
+const verifiedOutcome = z.object({
+  id: z.string(),
+  pass: z.boolean(),
+  by: z.object({
+    kind: z.enum(["agent", "person"]),
+    id: z.string(),
+    name: z.string(),
+  }),
+  evidence: z.string().nullable(),
+  note: z.string().nullable(),
+  at: z.string(),
+  independent: z.boolean(),
+});
+
+const resultVerifiedItem = z.object({
+  key: z.string(),
+  what: z.string(),
+  outcome: z.enum(["pass", "fail", "not_run"]),
+  evidence: z.string().nullable(),
+  checkpoint: z.string().nullable(),
+  state: z.enum(["checked", "claimed_pass", "failed", "not_run"]),
+  state_line: z.string(),
+  outcomes: z.array(verifiedOutcome),
+});
+
+const resultOpenNote = z.object({
+  kind: z.enum(["note", "watch_for"]),
+  text: z.string(),
+  if_happens: z.string().nullable(),
+  checkpoint: z.string().nullable(),
+});
+
+const resultConfidence = z.object({
+  level: z.enum(["high", "medium", "low"]),
+  reason: z.string(),
+});
+
+const resultSection = z.enum([
+  "headline",
+  "deliverables",
+  "decisions",
+  "verified",
+  "open",
+  "next",
+  "confidence",
+]);
+
 const taskResult = z.object({
   headline: z.string().nullable(),
-  body: z.string(),
+  deliverables: z.array(
+    z.union([resultDeliverableFile, resultDeliverableTombstone]),
+  ),
+  decisions: z.array(resultDecision),
+  verified: z.array(resultVerifiedItem),
+  verified_count: z.string().optional(),
+  open: z.array(resultOpenNote),
+  next: z.string().nullable(),
+  confidence: resultConfidence.nullable(),
+  empty_sections: z.array(resultSection),
 });
 
 const taskFailure = z.object({

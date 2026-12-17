@@ -377,8 +377,8 @@ impl From<TaskError> for ToolError {
             TaskError::CheckpointTooLong { .. } => {
                 Self::validation_field("body", "too_long", &error.to_string())
             }
-            TaskError::VerifiedSectionTooLong { .. } => {
-                Self::validation_field("result.verified", "too_long", &error.to_string())
+            TaskError::ResultSectionTooLong { section, .. } => {
+                Self::validation_field(section.field_name(), "too_long", &error.to_string())
             }
             TaskError::Filter(error) => {
                 Self::validation_field(error.field(), "invalid", &error.to_string())

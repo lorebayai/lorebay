@@ -14,7 +14,7 @@ pub use slots::UploadSlots;
 pub(crate) use start::__path_start;
 pub(crate) use upload::__path_upload;
 
-pub(crate) use records::{__path_list, __path_read};
+pub(crate) use records::{__path_list, __path_read, SpaceFileResponse};
 mod content;
 mod headers;
 mod link;

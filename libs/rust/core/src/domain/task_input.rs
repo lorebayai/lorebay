@@ -2,17 +2,19 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use super::{TaskError, VerifiedItem};
+use super::{
+    DecisionInput, DecisionItem, OpenNote, OpenNoteInput, OpenNoteKind, ResultConfidence,
+    ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
+    empty_sections_for, validate_nonempty_no_nul,
+};
 
 pub const KEYWORD_MAX_CHARACTERS: usize = 200;
 pub const CHECKPOINT_HEADLINE_MAX_CHARACTERS: usize = 200;
 pub const CHECKPOINT_MAX_CHARACTERS: usize = 20_000;
 pub const RESULT_HEADLINE_MAX_CHARACTERS: usize = 200;
-pub const RESULT_MAX_CHARACTERS: usize = 100_000;
 pub const TASK_NOTE_MAX_CHARACTERS: usize = 20_000;
 pub const TASK_REASON_MAX_CHARACTERS: usize = 2_000;
 pub const TITLE_MAX_CHARACTERS: usize = 200;
-pub const VERIFIED_SECTION_MAX_CHARACTERS: usize = 20_000;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -32,14 +34,46 @@ pub struct TaskTitle {
     value: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct TaskResult {
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskResultDraft {
+    #[builder(default = None)]
+    pub headline: Option<String>,
+    #[builder(default = Vec::new())]
+    pub decisions: Vec<DecisionInput>,
+    #[builder(default = Vec::new())]
+    pub verified: Vec<VerifiedItemInput>,
+    #[builder(default = Vec::new())]
+    pub open: Vec<OpenNoteInput>,
+    #[builder(default = None)]
+    pub next: Option<String>,
+    #[builder(default = None)]
+    pub confidence: Option<ResultConfidence>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskResultInput {
     headline: Option<String>,
-    body: String,
+    decisions: Vec<DecisionInput>,
+    verified: Vec<VerifiedItemInput>,
+    open: Vec<OpenNoteInput>,
+    next: Option<String>,
+    confidence: Option<ResultConfidence>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskResult {
+    pub headline: Option<String>,
+    pub deliverables: Vec<ResultDeliverable>,
+    pub decisions: Vec<DecisionItem>,
+    pub verified: Vec<VerifiedItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    verified: Option<Vec<VerifiedItem>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    verified_count: Option<String>,
+    pub verified_count: Option<String>,
+    pub open: Vec<OpenNote>,
+    pub next: Option<String>,
+    pub confidence: Option<ResultConfidence>,
+    pub empty_sections: Vec<ResultSection>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,17 +134,23 @@ impl From<TaskTitle> for String {
     }
 }
 
-impl TaskResult {
-    /// Builds a task result from an optional headline and optional body; `(None, None)` fails at `result`.
-    pub fn try_new(headline: Option<String>, body: Option<String>) -> Result<Self, TaskError> {
-        if headline.is_none() && body.is_none() {
+impl TaskResultInput {
+    /// Builds a validated task result input; an empty input across all writable sections fails at `result`.
+    pub fn try_new(draft: TaskResultDraft) -> Result<Self, TaskError> {
+        if draft.headline.is_none()
+            && draft.decisions.is_empty()
+            && draft.verified.is_empty()
+            && draft.open.is_empty()
+            && draft.next.is_none()
+            && draft.confidence.is_none()
+        {
             return Err(TaskError::Validation {
                 field: "result",
                 code: "required",
-                detail: "Provide a result headline or body.".into(),
+                detail: "Provide at least one result section.".into(),
             });
         }
-        if let Some(headline) = &headline {
+        if let Some(headline) = &draft.headline {
             validate_one_line(headline, RESULT_HEADLINE_MAX_CHARACTERS).map_err(|error| {
                 TaskError::Text {
                     field: "result.headline",
@@ -118,22 +158,20 @@ impl TaskResult {
                 }
             })?;
         }
-        let body = body.unwrap_or_default();
-        super::reject_nul(&body, || TaskTextError::NulByte).map_err(|error| TaskError::Text {
-            field: "result.body",
-            error,
-        })?;
-        if body.chars().count() > RESULT_MAX_CHARACTERS {
-            return Err(TaskError::Text {
-                field: "result.body",
-                error: TaskTextError::TooLong(RESULT_MAX_CHARACTERS),
-            });
+        validate_draft_items(&draft)?;
+        if let Some(next) = &draft.next {
+            validate_nonempty_no_nul(next, "result.next")?;
+        }
+        if let Some(confidence) = &draft.confidence {
+            validate_nonempty_no_nul(&confidence.reason, "result.confidence")?;
         }
         Ok(Self {
-            headline,
-            body,
-            verified: None,
-            verified_count: None,
+            headline: draft.headline,
+            decisions: draft.decisions,
+            verified: draft.verified,
+            open: draft.open,
+            next: draft.next,
+            confidence: draft.confidence,
         })
     }
 
@@ -141,39 +179,59 @@ impl TaskResult {
         self.headline.as_deref()
     }
 
-    pub fn body(&self) -> &str {
-        &self.body
-    }
-
-    pub fn verified(&self) -> Option<&[VerifiedItem]> {
-        self.verified.as_deref()
-    }
-
-    pub fn verified_count(&self) -> Option<&str> {
-        self.verified_count.as_deref()
-    }
-
-    pub(super) fn from_stored(headline: Option<String>, body: String) -> Self {
-        Self {
-            headline,
-            body,
-            verified: None,
-            verified_count: None,
+    pub(super) fn into_draft(self) -> TaskResultDraft {
+        TaskResultDraft {
+            headline: self.headline,
+            decisions: self.decisions,
+            verified: self.verified,
+            open: self.open,
+            next: self.next,
+            confidence: self.confidence,
         }
     }
+}
 
-    pub(super) fn set_verified(
-        &mut self,
-        verified: Vec<VerifiedItem>,
-        verified_count: Option<String>,
-    ) {
-        self.verified = Some(verified);
-        self.verified_count = verified_count;
+impl TaskResult {
+    pub(super) fn with_empty_sections(mut self) -> Self {
+        self.empty_sections = empty_sections_for(&self);
+        self
     }
+}
 
-    pub(super) fn into_parts(self) -> (Option<String>, String) {
-        (self.headline, self.body)
+fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
+    for decision in &draft.decisions {
+        validate_nonempty_no_nul(&decision.choice, "result.decisions")?;
+        for optional in [
+            decision.reason.as_deref(),
+            decision.alternatives_ruled_out.as_deref(),
+            decision.dead_ends.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            validate_nonempty_no_nul(optional, "result.decisions")?;
+        }
     }
+    for item in &draft.verified {
+        validate_nonempty_no_nul(&item.what, "result.verified")?;
+        if let Some(evidence) = &item.evidence {
+            validate_nonempty_no_nul(evidence, "result.verified")?;
+        }
+    }
+    for note in &draft.open {
+        validate_nonempty_no_nul(&note.text, "result.open")?;
+        if let Some(if_happens) = &note.if_happens {
+            if note.kind != OpenNoteKind::WatchFor {
+                return Err(TaskError::Validation {
+                    field: "result.open",
+                    code: "invalid",
+                    detail: "Send if_happens only on watch_for notes.".into(),
+                });
+            }
+            validate_nonempty_no_nul(if_happens, "result.open")?;
+        }
+    }
+    Ok(())
 }
 
 impl TaskReason {
@@ -286,7 +344,7 @@ impl TryFrom<String> for TaskKeyword {
     }
 }
 
-fn validate_one_line(value: &str, maximum: usize) -> Result<(), TaskTextError> {
+pub(super) fn validate_one_line(value: &str, maximum: usize) -> Result<(), TaskTextError> {
     validate_text(value, maximum)?;
     if value.contains(['\r', '\n']) {
         return Err(TaskTextError::Newline);

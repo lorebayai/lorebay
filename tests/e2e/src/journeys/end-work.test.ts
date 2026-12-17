@@ -12,6 +12,7 @@ import {
   toolRefusal,
   toolWrite,
   type TaskRecord,
+  type TaskResultRecord,
 } from "../flows";
 import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
@@ -53,19 +54,35 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       toolRefusal(
         await toolWrite(agent, "update_task", {
           task_id: done.task_id,
-          result: { body: "Fixed the typo on the sign-in page." },
+          result: { next: "Fixed the typo on the sign-in page." },
           state: "done",
         }),
       );
-      const doneResult = {
+      const doneResultInput = {
         headline: "Fixed the typo on the sign-in page.",
-        body: "Updated the label on the sign-in form.",
+        next: "Updated the label on the sign-in form.",
+      };
+      const doneResult: TaskResultRecord = {
+        headline: doneResultInput.headline,
+        deliverables: [],
+        decisions: [],
+        verified: [],
+        open: [],
+        next: doneResultInput.next,
+        confidence: null,
+        empty_sections: [
+          "deliverables",
+          "decisions",
+          "verified",
+          "open",
+          "confidence",
+        ],
       };
       expect(
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
             task_id: done.task_id,
-            result: doneResult,
+            result: doneResultInput,
             state: "done",
           }),
         ).state,

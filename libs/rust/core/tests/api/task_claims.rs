@@ -6,9 +6,9 @@ use lorebay_core::{
     Caller, CancelTaskInput, CreatedTask, NewSpace, PersonDetails, SpaceRole, TaskAccessError,
     TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure,
     TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason,
-    TaskResult, TaskState, TenantKind, Write, add_person, add_space_member, cancel_task,
-    change_task, claim_task, create_space_as_owner, delete_task, finish_task, plan_task,
-    read_task_results, renew_task_claim,
+    TaskResultDraft, TaskResultInput, TaskState, TenantKind, Write, add_person, add_space_member,
+    cancel_task, change_task, claim_task, create_space_as_owner, delete_task, finish_task,
+    plan_task, read_task_results, renew_task_claim,
 };
 use tokio::sync::mpsc;
 
@@ -37,6 +37,7 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
 }
 
 #[expect(
+    clippy::too_many_lines,
     clippy::unwrap_used,
     reason = "the lock barrier verifies a claim against the task's committed state"
 )]
@@ -61,8 +62,14 @@ async fn claim_while_task_changes(
                 target(&task),
                 TaskFinishInput {
                     title: None,
-                    result: Some(TaskResult::try_new(Some("Done".to_owned()), None).unwrap()),
-                    verified: None,
+                    result: Some(
+                        TaskResultInput::try_new(
+                            TaskResultDraft::builder()
+                                .headline(Some("Done".to_owned()))
+                                .build(),
+                        )
+                        .unwrap(),
+                    ),
                     review: None,
                     reviewer: None,
                     ending: TaskEnding::Done,
@@ -407,7 +414,12 @@ async fn assert_renew_non_held_tasks(
     let finish = TaskFinishInput::builder()
         .ending(TaskEnding::Done)
         .result(Some(
-            TaskResult::try_new(Some("Done".to_owned()), None).unwrap(),
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Done".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
         ))
         .build();
     state
@@ -490,11 +502,16 @@ async fn lease_lifecycle(
             .unwrap()
             .lapsed
     );
-    let draft_result = TaskResult::try_new(None, Some("Partial work".to_owned())).unwrap();
+    let draft_result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .next(Some("Partial work".to_owned()))
+            .build(),
+    )
+    .unwrap();
     let draft = TaskChanges::builder()
         .title(None)
         .state(None)
-        .result(Some(draft_result.clone()))
+        .result(Some(draft_result))
         .build();
     state
         .run_write(async |w| change_task(w, &fixture.agent, target(task), draft).await)
@@ -579,7 +596,20 @@ async fn lease_lifecycle(
         event.recipients,
         vec![uuid::Uuid::parse_str(fixture.person.person_id()).unwrap()]
     );
-    assert_eq!(failed.result, Some(draft_result));
+    let failed_result = failed.result.as_ref().unwrap();
+    assert_eq!(failed_result.headline, None);
+    assert_eq!(failed_result.next.as_deref(), Some("Partial work"));
+    assert_eq!(
+        failed_result.empty_sections,
+        vec![
+            lorebay_core::ResultSection::Headline,
+            lorebay_core::ResultSection::Deliverables,
+            lorebay_core::ResultSection::Decisions,
+            lorebay_core::ResultSection::Verified,
+            lorebay_core::ResultSection::Open,
+            lorebay_core::ResultSection::Confidence,
+        ]
+    );
     assert_eq!(failed.result_version, 0);
     assert_eq!(
         failed.failure,
@@ -641,7 +671,12 @@ async fn assert_planned_finish_recipients(
     let done_input = TaskFinishInput::builder()
         .ending(TaskEnding::Done)
         .result(Some(
-            TaskResult::try_new(Some("Planned done".to_owned()), None).unwrap(),
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Planned done".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
         ))
         .build();
     state

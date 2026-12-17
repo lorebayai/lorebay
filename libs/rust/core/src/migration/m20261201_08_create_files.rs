@@ -21,6 +21,14 @@ impl MigrationTrait for Migration {
                 [SpaceAgentFile::TaskId],
             ))
             .await?;
+        manager.create_table(task_result_deliverable()).await?;
+        manager
+            .create_index(index(
+                "space_task_result_deliverable_file_id_idx",
+                SpaceTaskResultDeliverable::Table,
+                [SpaceTaskResultDeliverable::FileId],
+            ))
+            .await?;
         Ok(())
     }
 }
@@ -312,5 +320,80 @@ fn text_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceAgentFile::HiddenRuns)
                 .is_null()
                 .or(Expr::col(SpaceAgentFile::HiddenRuns).gte(0)),
+        ));
+}
+
+fn task_result_deliverable() -> TableCreateStatement {
+    let mut table = Table::create()
+        .table(SpaceTaskResultDeliverable::Table)
+        .col(uuid(SpaceTaskResultDeliverable::Id).primary_key())
+        .col(uuid(SpaceTaskResultDeliverable::TaskResultId))
+        .col(big_integer(SpaceTaskResultDeliverable::Position))
+        .col(uuid_null(SpaceTaskResultDeliverable::FileId))
+        .col(big_integer(SpaceTaskResultDeliverable::FileNumber))
+        .col(text_null(SpaceTaskResultDeliverable::TombstoneLine))
+        .col(timestamp_with_time_zone(
+            SpaceTaskResultDeliverable::CreatedAt,
+        ))
+        .index(
+            Index::create()
+                .name("space_task_result_deliverable_task_result_id_position_key")
+                .unique()
+                .col(SpaceTaskResultDeliverable::TaskResultId)
+                .col(SpaceTaskResultDeliverable::Position),
+        )
+        .index(
+            Index::create()
+                .name("space_task_result_deliverable_task_result_id_file_number_key")
+                .unique()
+                .col(SpaceTaskResultDeliverable::TaskResultId)
+                .col(SpaceTaskResultDeliverable::FileNumber),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_result_deliverable_task_result_id_fkey")
+                .from(
+                    SpaceTaskResultDeliverable::Table,
+                    SpaceTaskResultDeliverable::TaskResultId,
+                )
+                .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_result_deliverable_file_id_fkey")
+                .from(
+                    SpaceTaskResultDeliverable::Table,
+                    SpaceTaskResultDeliverable::FileId,
+                )
+                .to(SpaceAgentFile::Table, SpaceAgentFile::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .to_owned();
+    deliverable_checks(&mut table);
+    table
+}
+
+fn deliverable_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_task_result_deliverable_position_check",
+            Expr::col(SpaceTaskResultDeliverable::Position).gte(1),
+        ))
+        .check((
+            "space_task_result_deliverable_file_number_check",
+            Expr::col(SpaceTaskResultDeliverable::FileNumber).gte(1),
+        ))
+        .check((
+            "space_task_result_deliverable_tombstone_line_check",
+            Expr::col(SpaceTaskResultDeliverable::TombstoneLine)
+                .is_null()
+                .or(length(SpaceTaskResultDeliverable::TombstoneLine).between(1, 500)),
+        ))
+        .check((
+            "space_task_result_deliverable_tombstone_pair_check",
+            Expr::col(SpaceTaskResultDeliverable::FileId)
+                .is_null()
+                .eq(Expr::col(SpaceTaskResultDeliverable::TombstoneLine).is_not_null()),
         ));
 }

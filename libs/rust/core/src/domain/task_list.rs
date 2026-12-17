@@ -74,8 +74,7 @@ pub async fn list_task_groups(
     options: PageOptions,
     query: TaskGroupQuery,
 ) -> Result<TaskGroups, TaskError> {
-    let filters = query.filters;
-    filters.validate()?;
+    query.filters.validate()?;
     options.validate()?;
     state
         .run_read(
@@ -83,54 +82,65 @@ pub async fn list_task_groups(
             LIST_TASKS,
             CallTarget::Space(space),
             async |handle| {
-                let space_id = listing_space(handle, caller, space, &filters).await?;
-                let list = filters
-                    .cursor_version(&space_id.to_string())
-                    .map_err(anyhow::Error::from)?;
-                let binding = cursor_binding(format!("task_groups:{list}"), 1, caller);
-                let after = group_position(&options, &binding)?;
-                let group = selected_group(query.group, after.as_ref())?;
-                let Some(person_id) = filter_person_id(handle, caller, &filters).await? else {
-                    return Ok(TaskGroups {
-                        items: Vec::new(),
-                        groups: group.is_none().then(empty_groups),
-                        next_cursor: None,
-                    });
-                };
-                let now = state.now_millis()?;
-                let read = GroupRead {
-                    repository: TaskRepository::builder()
-                        .connection(handle.transaction())
-                        .snapshot(Some((
-                            stored_time(now)?,
-                            state.settings().task_timers.claim_lease,
-                        )))
-                        .build(),
-                    filter: listing_filter(&filters, person_id.as_deref(), caller)?,
-                    space_id,
-                    binding,
-                    reader: require_stored_id(&caller.person_id)?,
-                    done_after: now - DONE_WINDOW_MS,
-                    page_size: options.page_size,
-                };
-                let (records, groups, next_cursor) = match group {
-                    Some(group) => {
-                        let page = read.page(group, after.as_ref()).await?;
-                        (page.items, None, page.next_cursor)
-                    }
-                    None => {
-                        let (records, groups) = read.first_pages().await?;
-                        (records, Some(groups), None)
-                    }
-                };
-                Ok(TaskGroups {
-                    items: summaries(handle, caller, records, now).await?,
-                    groups,
-                    next_cursor,
-                })
+                run_list_task_groups(state, handle, caller, space, (&options, &query)).await
             },
         )
         .await
+}
+
+async fn run_list_task_groups(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    (options, query): (&PageOptions, &TaskGroupQuery),
+) -> Result<TaskGroups, TaskError> {
+    let filters = &query.filters;
+    let space_id = listing_space(handle, caller, space, filters).await?;
+    let list = filters
+        .cursor_version(&space_id.to_string())
+        .map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(format!("task_groups:{list}"), 1, caller);
+    let after = group_position(options, &binding)?;
+    let group = selected_group(query.group, after.as_ref())?;
+    let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
+        return Ok(TaskGroups {
+            items: Vec::new(),
+            groups: group.is_none().then(empty_groups),
+            next_cursor: None,
+        });
+    };
+    let now = state.now_millis()?;
+    let read = GroupRead {
+        repository: TaskRepository::builder()
+            .connection(handle.transaction())
+            .snapshot(Some((
+                stored_time(now)?,
+                state.settings().task_timers.claim_lease,
+            )))
+            .build(),
+        filter: listing_filter(filters, person_id.as_deref(), caller)?,
+        space_id,
+        binding,
+        reader: require_stored_id(&caller.person_id)?,
+        done_after: now - DONE_WINDOW_MS,
+        page_size: options.page_size,
+    };
+    let (records, groups, next_cursor) = match group {
+        Some(group) => {
+            let page = read.page(group, after.as_ref()).await?;
+            (page.items, None, page.next_cursor)
+        }
+        None => {
+            let (records, groups) = read.first_pages().await?;
+            (records, Some(groups), None)
+        }
+    };
+    Ok(TaskGroups {
+        items: summaries(handle, caller, records, now).await?,
+        groups,
+        next_cursor,
+    })
 }
 
 pub(super) async fn summaries(

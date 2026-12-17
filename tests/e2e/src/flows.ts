@@ -224,10 +224,19 @@ export async function joinSpace(
   toolRecord(await toolWrite(agent, "join_space", { name, code: join_code }));
 }
 
-/** A task result's headline and body. */
+/** A task result's structured sections. */
 export interface TaskResultRecord {
   readonly headline: string | null;
-  readonly body: string;
+  readonly deliverables: readonly Record<string, unknown>[];
+  readonly decisions: readonly Record<string, unknown>[];
+  readonly verified: readonly Record<string, unknown>[];
+  readonly open: readonly Record<string, unknown>[];
+  readonly next: string | null;
+  readonly confidence: {
+    readonly level: string;
+    readonly reason: string;
+  } | null;
+  readonly empty_sections: readonly string[];
 }
 
 /** The task fields journeys read, as MCP and the CLI print them. */

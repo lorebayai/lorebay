@@ -6,13 +6,14 @@ use lorebay_core::{
     AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CancelTaskInput, CreatedTask,
     NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent, PersonRequestSource,
     PersonRequestStatus, PersonRequestTarget, SpaceChanges, SpaceRole, TargetKind, TaskCancelCode,
-    TaskCancelReason, TaskEnding, TaskFinishInput, TaskResult, TaskState, TenantKind,
-    WriteOperation, add_person, add_space_member, ask_question, authorize_repeat, cancel_task,
-    change_person, change_space, change_space_member_role, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_task, decide_agent_join, finish_task, list_space_members,
-    plan_task, read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_id, read_person_request_in_namespace, remove_agent, remove_space_member,
-    submit_person_request, withdraw_person_request,
+    TaskCancelReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
+    TenantKind, WriteOperation, add_person, add_space_member, ask_question, authorize_repeat,
+    cancel_task, change_person, change_space, change_space_member_role, claim_task,
+    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, finish_task,
+    list_space_members, plan_task, read_agent_admissions, read_person_request,
+    read_person_request_after_withdrawal, read_person_request_by_id,
+    read_person_request_in_namespace, remove_agent, remove_space_member, submit_person_request,
+    withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -1533,8 +1534,11 @@ async fn returned_assignment(fixture: &Fixture) -> Result<CreatedTask> {
                 target(&parent),
                 TaskFinishInput {
                     title: None,
-                    result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
-                    verified: None,
+                    result: Some(TaskResultInput::try_new(
+                        TaskResultDraft::builder()
+                            .headline(Some("Done".to_owned()))
+                            .build(),
+                    )?),
                     review: None,
                     reviewer: None,
                     ending: TaskEnding::Done,

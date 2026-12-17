@@ -1,8 +1,8 @@
 use lorebay_core::{
     CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, TaskEnding, TaskFinishInput,
-    TaskGroupQuery, TaskResult, WriteOperation, WriteOutcome, WriteScope, add_checkpoint,
-    claim_task, create_task, delete_agent_file, delete_task, finish_task, list_task_groups,
-    plan_task, read_space, start_agent_file_store,
+    TaskGroupQuery, TaskResultDraft, TaskResultInput, WriteOperation, WriteOutcome, WriteScope,
+    add_checkpoint, claim_task, create_task, delete_agent_file, delete_task, finish_task,
+    list_task_groups, plan_task, read_space, start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -86,8 +86,11 @@ async fn check_rolled_back_counter(fixture: &Fixture) -> anyhow::Result<()> {
                 target(&counter_check),
                 TaskFinishInput {
                     title: None,
-                    result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
-                    verified: None,
+                    result: Some(TaskResultInput::try_new(
+                        TaskResultDraft::builder()
+                            .headline(Some("Done".to_owned()))
+                            .build(),
+                    )?),
                     review: None,
                     reviewer: None,
                     ending: TaskEnding::Done,

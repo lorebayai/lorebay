@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
@@ -295,10 +296,22 @@ pub async fn delete_agent_file(
         target.check(TaskAction::DeleteAgentFile),
     )
     .await?;
-    let file = AgentFileRepository::builder()
+    let item = ItemRef::parse(KeyKind::File, key);
+    let file_repo = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let existing = file_repo
+        .completed_for_task_item(task.id, item)
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    let tombstone = deleted_deliverable_tombstone(write, caller).await?;
+    crate::repository::TaskResultDeliverableRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_completed(&task.id.to_string(), ItemRef::parse(KeyKind::File, key))
+        .tombstone_for_files(from_ref(&existing.id), &tombstone)
+        .await?;
+    let file = file_repo
+        .delete_completed(&task.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let refs = agent_file_refs(&file);
@@ -317,6 +330,25 @@ pub async fn delete_agent_file(
         fact_names,
     );
     Ok(())
+}
+
+async fn deleted_deliverable_tombstone(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<String, AgentFileError> {
+    let names = super::people::people_names(
+        write.transaction(),
+        &caller.tenant_id,
+        from_ref(&caller.person_id),
+    )
+    .await?;
+    let person = names
+        .get(&caller.person_id)
+        .map(String::as_str)
+        .ok_or_else(|| anyhow::anyhow!("Missing caller person name"))?;
+    let at = chrono::DateTime::from_timestamp_millis(write.now_millis()?)
+        .ok_or_else(|| anyhow::anyhow!("Invalid timestamp"))?;
+    Ok(format!("deleted by {person} · {}", at.format("%b %-d, %Y")))
 }
 
 pub(super) async fn record_file_work(

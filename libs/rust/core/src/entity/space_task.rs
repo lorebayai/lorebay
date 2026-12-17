@@ -42,8 +42,6 @@ pub struct Model {
     pub title: String,
     #[sea_orm(column_type = "Text")]
     pub state: String,
-    #[sea_orm(column_type = "Text")]
-    pub result: String,
     pub result_version: i64,
     pub started_at: Option<DateTimeWithTimeZone>,
     pub ended_at: Option<DateTimeWithTimeZone>,

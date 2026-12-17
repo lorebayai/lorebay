@@ -18,10 +18,9 @@ use super::people::people_names;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::task_endings::clean_task_text;
+use super::task_result_sections::{RESULT_SECTION_MAX_CHARACTERS, ResultSection};
 use super::tasks::{TaskError, TaskTarget, readable_task};
-use super::{
-    AgentFileTextError, TaskNote, TaskTextError, VERIFIED_SECTION_MAX_CHARACTERS, reject_nul,
-};
+use super::{AgentFileTextError, TaskNote, TaskTextError, reject_nul};
 use crate::entity::{
     space_task as task, space_task_result as result, space_task_verified_item as item,
     space_task_verified_outcome as outcome,
@@ -92,6 +91,7 @@ pub struct VerifiedItem {
     pub evidence: Option<String>,
     pub state: VerifiedItemState,
     pub state_line: String,
+    pub checkpoint: Option<String>,
     pub outcomes: Vec<VerifiedOutcome>,
 }
 
@@ -275,11 +275,12 @@ pub(super) fn prepare_verified_items(
             evidence,
         });
     }
-    if total_chars > VERIFIED_SECTION_MAX_CHARACTERS {
-        return Err(TaskError::VerifiedSectionTooLong {
+    if total_chars > RESULT_SECTION_MAX_CHARACTERS {
+        return Err(TaskError::ResultSectionTooLong {
             key: key.to_owned(),
+            section: ResultSection::Verified,
             actual: total_chars,
-            limit: VERIFIED_SECTION_MAX_CHARACTERS,
+            limit: RESULT_SECTION_MAX_CHARACTERS,
         });
     }
     Ok(prepared)
@@ -288,19 +289,20 @@ pub(super) fn prepare_verified_items(
 pub(super) async fn insert_verified_items(
     transaction: &DatabaseTransaction,
     result_id: Uuid,
-    items: Vec<VerifiedItemInput>,
+    items: Vec<(VerifiedItemInput, Option<Uuid>)>,
     created_at: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
     let models = items
         .into_iter()
         .enumerate()
-        .map(|(index, item)| item::ActiveModel {
+        .map(|(index, (item, checkpoint_id))| item::ActiveModel {
             id: Set(primary_key()),
             task_result_id: Set(result_id),
             number: Set((index + 1) as i64),
             what: Set(item.what),
             agent_outcome: Set(item.outcome.as_str().to_owned()),
             evidence: Set(item.evidence),
+            checkpoint_id: Set(checkpoint_id),
             created_at: Set(created_at),
         })
         .collect();
@@ -309,31 +311,6 @@ pub(super) async fn insert_verified_items(
         .build()
         .insert_many(models)
         .await?;
-    Ok(())
-}
-
-pub(super) async fn delete_for_task(
-    transaction: &DatabaseTransaction,
-    task_id: Uuid,
-) -> Result<(), TaskError> {
-    let result_ids = TaskResultRepository::builder()
-        .connection(transaction)
-        .build()
-        .ids_for_task(task_id)
-        .await?;
-    if result_ids.is_empty() {
-        return Ok(());
-    }
-    let item_repo = TaskVerifiedItemRepository::builder()
-        .connection(transaction)
-        .build();
-    let item_ids = item_repo.ids_for_results(&result_ids).await?;
-    TaskVerifiedOutcomeRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_for_items(&item_ids)
-        .await?;
-    item_repo.delete_for_results(&result_ids).await?;
     Ok(())
 }
 
@@ -782,6 +759,7 @@ fn build_verified_map(
                     .evidence(row.evidence)
                     .state(state)
                     .state_line(state_line)
+                    .checkpoint(row.checkpoint_id.map(|id| id.to_string()))
                     .outcomes(outcomes)
                     .build(),
             );

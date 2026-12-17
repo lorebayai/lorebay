@@ -1,0 +1,765 @@
+use std::collections::{BTreeMap, HashMap};
+
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::agent_files::link_person_names;
+use super::agent_names::agent_names;
+use super::id::primary_key;
+use super::key::{KeyKind, format_key};
+use super::space_files::{SpaceFileSummary, file_summary};
+use super::task_input::validate_one_line;
+use super::task_verified::{VerifiedItemInput, prepare_verified_items};
+use super::{RESULT_HEADLINE_MAX_CHARACTERS, TaskError, TaskTextError, reject_nul};
+use crate::entity::{
+    space_agent_file, space_task, space_task_result, space_task_result_decision,
+    space_task_result_deliverable, space_task_result_open_note, space_task_verified_item,
+};
+use crate::repository::{
+    AgentFileRepository, TaskResultDecisionRepository, TaskResultDeliverableRepository,
+    TaskResultOpenNoteRepository,
+};
+use crate::{AgentFileError, TextSanitizer};
+
+pub const RESULT_SECTION_MAX_CHARACTERS: usize = 20_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfidenceLevel {
+    High,
+    Low,
+    Medium,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenNoteKind {
+    #[default]
+    Note,
+    WatchFor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "Result sections follow the contract order."
+)]
+pub enum ResultSection {
+    Headline,
+    Deliverables,
+    Decisions,
+    Verified,
+    Open,
+    Next,
+    Confidence,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DecisionInput {
+    pub choice: String,
+    #[builder(default = None)]
+    pub reason: Option<String>,
+    #[builder(default = None)]
+    pub alternatives_ruled_out: Option<String>,
+    #[builder(default = None)]
+    pub dead_ends: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DecisionItem {
+    pub choice: String,
+    pub reason: Option<String>,
+    pub alternatives_ruled_out: Option<String>,
+    pub dead_ends: Option<String>,
+    pub checkpoint: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OpenNoteInput {
+    #[builder(default = OpenNoteKind::Note)]
+    pub kind: OpenNoteKind,
+    pub text: String,
+    #[builder(default = None)]
+    pub if_happens: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OpenNote {
+    pub kind: OpenNoteKind,
+    pub text: String,
+    pub if_happens: Option<String>,
+    pub checkpoint: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ResultConfidence {
+    pub level: ConfidenceLevel,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ResultDeliverableTombstone {
+    pub key: String,
+    pub tombstone: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum ResultDeliverable {
+    File(Box<SpaceFileSummary>),
+    Tombstone(ResultDeliverableTombstone),
+}
+
+impl ConfidenceLevel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Low => "low",
+            Self::Medium => "medium",
+        }
+    }
+}
+
+impl TryFrom<&str> for ConfidenceLevel {
+    type Error = DbErr;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "high" => Ok(Self::High),
+            "low" => Ok(Self::Low),
+            "medium" => Ok(Self::Medium),
+            _ => Err(DbErr::Type(format!("Invalid confidence level: {value}"))),
+        }
+    }
+}
+
+impl OpenNoteKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Note => "note",
+            Self::WatchFor => "watch_for",
+        }
+    }
+}
+
+impl TryFrom<&str> for OpenNoteKind {
+    type Error = DbErr;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "note" => Ok(Self::Note),
+            "watch_for" => Ok(Self::WatchFor),
+            _ => Err(DbErr::Type(format!("Invalid open note kind: {value}"))),
+        }
+    }
+}
+
+impl ResultSection {
+    pub const fn field_name(self) -> &'static str {
+        match self {
+            Self::Headline => "result.headline",
+            Self::Deliverables => "result.deliverables",
+            Self::Decisions => "result.decisions",
+            Self::Verified => "result.verified",
+            Self::Open => "result.open",
+            Self::Next => "result.next",
+            Self::Confidence => "result.confidence",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Headline => "Headline",
+            Self::Deliverables => "Deliverables",
+            Self::Decisions => "Decisions",
+            Self::Verified => "Verified",
+            Self::Open => "Open",
+            Self::Next => "Next",
+            Self::Confidence => "Confidence",
+        }
+    }
+}
+
+pub(super) struct PreparedResultSections {
+    pub headline: Option<String>,
+    pub decisions: Vec<DecisionInput>,
+    pub verified: Vec<VerifiedItemInput>,
+    pub open: Vec<OpenNoteInput>,
+    pub next: Option<String>,
+    pub confidence: Option<ResultConfidence>,
+}
+
+pub(super) fn validate_nonempty_no_nul(value: &str, field: &'static str) -> Result<(), TaskError> {
+    reject_nul(value, || TaskTextError::NulByte)
+        .map_err(|error| TaskError::Text { field, error })?;
+    if value.trim().is_empty() {
+        return Err(TaskError::Text {
+            field,
+            error: TaskTextError::Empty,
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn prepare_result_sections(
+    key: &str,
+    input: super::TaskResultInput,
+    sanitizer: &mut TextSanitizer,
+) -> Result<PreparedResultSections, TaskError> {
+    let location = format!("{key}'s result");
+    let draft = input.into_draft();
+    let mut headline = draft.headline;
+    sanitizer.clean_optional(&mut headline, &location);
+    if let Some(headline) = &headline {
+        validate_one_line(headline, RESULT_HEADLINE_MAX_CHARACTERS).map_err(|error| {
+            TaskError::Text {
+                field: "result.headline",
+                error,
+            }
+        })?;
+    }
+    let decisions = prepare_decisions(key, draft.decisions, &location, sanitizer)?;
+    let verified = prepare_verified_items(key, draft.verified, sanitizer)?;
+    let open = prepare_open_notes(key, draft.open, &location, sanitizer)?;
+    let next = clean_section_text(draft.next, (key, ResultSection::Next, &location), sanitizer)?;
+    let confidence = prepare_confidence(key, draft.confidence, &location, sanitizer)?;
+    Ok(PreparedResultSections {
+        headline,
+        decisions,
+        verified,
+        open,
+        next,
+        confidence,
+    })
+}
+
+pub(super) fn resolve_decision_checkpoints(
+    incoming: &[DecisionInput],
+    prior: &[space_task_result_decision::Model],
+    latest_checkpoint: Option<Uuid>,
+) -> Vec<Option<Uuid>> {
+    resolve_checkpoints(
+        incoming,
+        prior,
+        latest_checkpoint,
+        |item, row| {
+            item.choice == row.choice
+                && item.reason == row.reason
+                && item.alternatives_ruled_out == row.alternatives_ruled_out
+                && item.dead_ends == row.dead_ends
+        },
+        |row| row.checkpoint_id,
+    )
+}
+
+pub(super) fn resolve_verified_checkpoints(
+    incoming: &[VerifiedItemInput],
+    prior: &[space_task_verified_item::Model],
+    latest_checkpoint: Option<Uuid>,
+) -> Vec<Option<Uuid>> {
+    resolve_checkpoints(
+        incoming,
+        prior,
+        latest_checkpoint,
+        |item, row| {
+            item.what == row.what
+                && item.outcome.as_str() == row.agent_outcome
+                && item.evidence == row.evidence
+        },
+        |row| row.checkpoint_id,
+    )
+}
+
+pub(super) fn resolve_open_note_checkpoints(
+    incoming: &[OpenNoteInput],
+    prior: &[space_task_result_open_note::Model],
+    latest_checkpoint: Option<Uuid>,
+) -> Vec<Option<Uuid>> {
+    resolve_checkpoints(
+        incoming,
+        prior,
+        latest_checkpoint,
+        |item, row| {
+            item.kind.as_str() == row.kind
+                && item.text == row.text
+                && item.if_happens == row.if_happens
+        },
+        |row| row.checkpoint_id,
+    )
+}
+
+pub(super) async fn insert_decisions(
+    transaction: &DatabaseTransaction,
+    result_id: Uuid,
+    items: Vec<(DecisionInput, Option<Uuid>)>,
+    created_at: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
+    let models = items
+        .into_iter()
+        .enumerate()
+        .map(
+            |(index, (item, checkpoint_id))| space_task_result_decision::ActiveModel {
+                id: Set(primary_key()),
+                task_result_id: Set(result_id),
+                number: Set((index + 1) as i64),
+                choice: Set(item.choice),
+                reason: Set(item.reason),
+                alternatives_ruled_out: Set(item.alternatives_ruled_out),
+                dead_ends: Set(item.dead_ends),
+                checkpoint_id: Set(checkpoint_id),
+                created_at: Set(created_at),
+            },
+        )
+        .collect();
+    TaskResultDecisionRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(models)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn insert_open_notes(
+    transaction: &DatabaseTransaction,
+    result_id: Uuid,
+    items: Vec<(OpenNoteInput, Option<Uuid>)>,
+    created_at: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
+    let models = items
+        .into_iter()
+        .enumerate()
+        .map(
+            |(index, (item, checkpoint_id))| space_task_result_open_note::ActiveModel {
+                id: Set(primary_key()),
+                task_result_id: Set(result_id),
+                number: Set((index + 1) as i64),
+                kind: Set(item.kind.as_str().to_owned()),
+                text: Set(item.text),
+                if_happens: Set(item.if_happens),
+                checkpoint_id: Set(checkpoint_id),
+                created_at: Set(created_at),
+            },
+        )
+        .collect();
+    TaskResultOpenNoteRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(models)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn snapshot_deliverables(
+    transaction: &DatabaseTransaction,
+    space_id: Uuid,
+    task_id: Uuid,
+    result_id: Uuid,
+    created_at: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
+    let files = AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .completed_for_task_shared(space_id, task_id)
+        .await?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let models = files
+        .into_iter()
+        .enumerate()
+        .map(|(index, file)| space_task_result_deliverable::ActiveModel {
+            id: Set(primary_key()),
+            task_result_id: Set(result_id),
+            position: Set((index + 1) as i64),
+            file_id: Set(Some(file.id)),
+            file_number: Set(file.number),
+            tombstone_line: Set(None),
+            created_at: Set(created_at),
+        })
+        .collect();
+    TaskResultDeliverableRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(models)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn load_decisions_for_results<C: ConnectionTrait>(
+    connection: &C,
+    result_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<DecisionItem>>, TaskError> {
+    if result_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = TaskResultDecisionRepository::builder()
+        .connection(connection)
+        .build()
+        .for_results(result_ids)
+        .await?;
+    let mut map: HashMap<Uuid, Vec<DecisionItem>> = HashMap::new();
+    for row in rows {
+        map.entry(row.task_result_id)
+            .or_default()
+            .push(DecisionItem {
+                choice: row.choice,
+                reason: row.reason,
+                alternatives_ruled_out: row.alternatives_ruled_out,
+                dead_ends: row.dead_ends,
+                checkpoint: row.checkpoint_id.map(|id| id.to_string()),
+            });
+    }
+    Ok(map)
+}
+
+pub(super) async fn load_open_notes_for_results<C: ConnectionTrait>(
+    connection: &C,
+    result_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<OpenNote>>, TaskError> {
+    if result_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = TaskResultOpenNoteRepository::builder()
+        .connection(connection)
+        .build()
+        .for_results(result_ids)
+        .await?;
+    let mut map: HashMap<Uuid, Vec<OpenNote>> = HashMap::new();
+    for row in rows {
+        let kind = OpenNoteKind::try_from(row.kind.as_str())?;
+        map.entry(row.task_result_id).or_default().push(OpenNote {
+            kind,
+            text: row.text,
+            if_happens: row.if_happens,
+            checkpoint: row.checkpoint_id.map(|id| id.to_string()),
+        });
+    }
+    Ok(map)
+}
+
+pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    task: &space_task::Model,
+    results: &[space_task_result::Model],
+    agents: &HashMap<Uuid, String>,
+) -> Result<HashMap<Uuid, Vec<ResultDeliverable>>, TaskError> {
+    let mut map = HashMap::with_capacity(results.len());
+    let done_ids: Vec<Uuid> = results
+        .iter()
+        .filter(|row| row.version > 0)
+        .map(|row| row.id)
+        .collect();
+    let draft_ids: Vec<Uuid> = results
+        .iter()
+        .filter(|row| row.version == 0)
+        .map(|row| row.id)
+        .collect();
+    if !draft_ids.is_empty() {
+        let files = AgentFileRepository::builder()
+            .connection(connection)
+            .build()
+            .completed_for_task(task.space_id, task.id)
+            .await?;
+        let deliverables =
+            build_file_deliverables(connection, tenant_id, task.number, files, agents).await?;
+        for id in draft_ids {
+            map.insert(id, deliverables.clone());
+        }
+    }
+    if !done_ids.is_empty() {
+        load_done_deliverables(
+            connection,
+            (tenant_id, task.number, agents),
+            &done_ids,
+            &mut map,
+        )
+        .await?;
+    }
+    Ok(map)
+}
+
+pub(super) fn empty_sections_for(result: &super::TaskResult) -> Vec<ResultSection> {
+    let mut empty = Vec::new();
+    if result.headline.is_none() {
+        empty.push(ResultSection::Headline);
+    }
+    if result.deliverables.is_empty() {
+        empty.push(ResultSection::Deliverables);
+    }
+    if result.decisions.is_empty() {
+        empty.push(ResultSection::Decisions);
+    }
+    if result.verified.is_empty() {
+        empty.push(ResultSection::Verified);
+    }
+    if result.open.is_empty() {
+        empty.push(ResultSection::Open);
+    }
+    if result.next.is_none() {
+        empty.push(ResultSection::Next);
+    }
+    if result.confidence.is_none() {
+        empty.push(ResultSection::Confidence);
+    }
+    empty
+}
+
+fn prepare_decisions(
+    key: &str,
+    items: Vec<DecisionInput>,
+    location: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Vec<DecisionInput>, TaskError> {
+    let mut prepared = Vec::with_capacity(items.len());
+    let mut total_chars = 0_usize;
+    for item in items {
+        let choice = clean_required_text(item.choice, "result.decisions", location, sanitizer)?;
+        let reason = clean_optional_text(item.reason, "result.decisions", location, sanitizer)?;
+        let alternatives_ruled_out = clean_optional_text(
+            item.alternatives_ruled_out,
+            "result.decisions",
+            location,
+            sanitizer,
+        )?;
+        let dead_ends =
+            clean_optional_text(item.dead_ends, "result.decisions", location, sanitizer)?;
+        total_chars += choice.chars().count()
+            + char_count(reason.as_deref())
+            + char_count(alternatives_ruled_out.as_deref())
+            + char_count(dead_ends.as_deref());
+        prepared.push(DecisionInput {
+            choice,
+            reason,
+            alternatives_ruled_out,
+            dead_ends,
+        });
+    }
+    check_section_limit(key, ResultSection::Decisions, total_chars)?;
+    Ok(prepared)
+}
+
+fn prepare_open_notes(
+    key: &str,
+    items: Vec<OpenNoteInput>,
+    location: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Vec<OpenNoteInput>, TaskError> {
+    let mut prepared = Vec::with_capacity(items.len());
+    let mut total_chars = 0_usize;
+    for item in items {
+        let text = clean_required_text(item.text, "result.open", location, sanitizer)?;
+        let if_happens = clean_optional_text(item.if_happens, "result.open", location, sanitizer)?;
+        if if_happens.is_some() && item.kind != OpenNoteKind::WatchFor {
+            return Err(TaskError::Validation {
+                field: "result.open",
+                code: "invalid",
+                detail: "Send if_happens only on watch_for notes.".into(),
+            });
+        }
+        total_chars += text.chars().count() + char_count(if_happens.as_deref());
+        prepared.push(OpenNoteInput {
+            kind: item.kind,
+            text,
+            if_happens,
+        });
+    }
+    check_section_limit(key, ResultSection::Open, total_chars)?;
+    Ok(prepared)
+}
+
+fn prepare_confidence(
+    key: &str,
+    confidence: Option<ResultConfidence>,
+    location: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<ResultConfidence>, TaskError> {
+    let Some(confidence) = confidence else {
+        return Ok(None);
+    };
+    let reason = clean_required_text(confidence.reason, "result.confidence", location, sanitizer)?;
+    check_section_limit(key, ResultSection::Confidence, reason.chars().count())?;
+    Ok(Some(ResultConfidence {
+        level: confidence.level,
+        reason,
+    }))
+}
+
+fn clean_section_text(
+    text: Option<String>,
+    (key, section, location): (&str, ResultSection, &str),
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<String>, TaskError> {
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    let clean = clean_required_text(text, section.field_name(), location, sanitizer)?;
+    check_section_limit(key, section, clean.chars().count())?;
+    Ok(Some(clean))
+}
+
+fn clean_required_text(
+    mut value: String,
+    field: &'static str,
+    location: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, TaskError> {
+    reject_nul(&value, || TaskTextError::NulByte)
+        .map_err(|error| TaskError::Text { field, error })?;
+    sanitizer.clean(&mut value, location);
+    if value.trim().is_empty() {
+        return Err(TaskError::Text {
+            field,
+            error: TaskTextError::Empty,
+        });
+    }
+    Ok(value)
+}
+
+fn clean_optional_text(
+    value: Option<String>,
+    field: &'static str,
+    location: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<String>, TaskError> {
+    value
+        .map(|text| clean_required_text(text, field, location, sanitizer))
+        .transpose()
+}
+
+fn check_section_limit(key: &str, section: ResultSection, actual: usize) -> Result<(), TaskError> {
+    if actual > RESULT_SECTION_MAX_CHARACTERS {
+        return Err(TaskError::ResultSectionTooLong {
+            key: key.to_owned(),
+            section,
+            actual,
+            limit: RESULT_SECTION_MAX_CHARACTERS,
+        });
+    }
+    Ok(())
+}
+
+fn char_count(text: Option<&str>) -> usize {
+    text.map_or(0, |value| value.chars().count())
+}
+
+fn resolve_checkpoints<I, P>(
+    incoming: &[I],
+    prior: &[P],
+    latest_checkpoint: Option<Uuid>,
+    matches: impl Fn(&I, &P) -> bool,
+    prior_cp: impl Fn(&P) -> Option<Uuid>,
+) -> Vec<Option<Uuid>> {
+    let mut used = vec![false; prior.len()];
+    incoming
+        .iter()
+        .map(|item| {
+            if let Some((idx, prior_row)) = prior
+                .iter()
+                .enumerate()
+                .find(|(idx, row)| !used[*idx] && matches(item, row))
+            {
+                used[idx] = true;
+                prior_cp(prior_row)
+            } else {
+                latest_checkpoint
+            }
+        })
+        .collect()
+}
+
+async fn build_file_deliverables<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    task_number: i64,
+    files: Vec<space_agent_file::Model>,
+    agents: &HashMap<Uuid, String>,
+) -> Result<Vec<ResultDeliverable>, TaskError> {
+    let people = link_person_names(connection, tenant_id, &files).await?;
+    let owned_agents;
+    let agents = if files.iter().any(|row| !agents.contains_key(&row.agent_id)) {
+        let mut spaces: Vec<Uuid> = files.iter().map(|row| row.space_id).collect();
+        spaces.sort_unstable();
+        spaces.dedup();
+        owned_agents = agent_names(connection, &spaces).await?;
+        &owned_agents
+    } else {
+        agents
+    };
+    files
+        .into_iter()
+        .map(|file| {
+            file_summary(file, task_number, agents, &people)
+                .map(Box::new)
+                .map(ResultDeliverable::File)
+                .map_err(deliverable_file_error)
+        })
+        .collect()
+}
+
+async fn load_done_deliverables<C: ConnectionTrait>(
+    connection: &C,
+    (tenant_id, task_number, agents): (&str, i64, &HashMap<Uuid, String>),
+    done_ids: &[Uuid],
+    map: &mut HashMap<Uuid, Vec<ResultDeliverable>>,
+) -> Result<(), TaskError> {
+    let rows = TaskResultDeliverableRepository::builder()
+        .connection(connection)
+        .build()
+        .for_results(done_ids)
+        .await?;
+    let mut file_ids: Vec<Uuid> = rows.iter().filter_map(|row| row.file_id).collect();
+    file_ids.sort_unstable();
+    file_ids.dedup();
+    let files = AgentFileRepository::builder()
+        .connection(connection)
+        .build()
+        .by_ids(&file_ids)
+        .await?;
+    let people = link_person_names(connection, tenant_id, &files).await?;
+    let file_map: HashMap<Uuid, space_agent_file::Model> =
+        files.into_iter().map(|file| (file.id, file)).collect();
+    let mut by_result: BTreeMap<Uuid, Vec<ResultDeliverable>> = BTreeMap::new();
+    for row in rows {
+        let entry = match row.file_id {
+            Some(file_id) => {
+                let file = file_map
+                    .get(&file_id)
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("Missing deliverable file {file_id}"))?;
+                ResultDeliverable::File(Box::new(
+                    file_summary(file, task_number, agents, &people)
+                        .map_err(deliverable_file_error)?,
+                ))
+            }
+            None => ResultDeliverable::Tombstone(ResultDeliverableTombstone {
+                key: format_key(KeyKind::File, row.file_number),
+                tombstone: row
+                    .tombstone_line
+                    .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone line"))?,
+            }),
+        };
+        by_result.entry(row.task_result_id).or_default().push(entry);
+    }
+    for (result_id, items) in by_result {
+        map.insert(result_id, items);
+    }
+    Ok(())
+}
+
+fn deliverable_file_error(error: AgentFileError) -> TaskError {
+    match error {
+        AgentFileError::Database(db) => TaskError::Database(db),
+        other => TaskError::Internal(anyhow::anyhow!(other)),
+    }
+}

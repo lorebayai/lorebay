@@ -1056,7 +1056,7 @@ async fn assert_keyed_task_writes(
         agent,
         (Method::POST, &format!("{path}/finish")),
         (
-            json!({"state":"done", "result":{"headline":"password=secret12","body":"Done body"}}),
+            json!({"state":"done", "result":{"headline":"password=secret12","next":"Done step"}}),
             Some(json!({"state":"done", "result":{"headline":"Different"}})),
         ),
         StatusCode::OK,
@@ -1071,7 +1071,16 @@ async fn assert_keyed_task_writes(
     );
     assert_eq!(
         finished["result"],
-        json!({"headline":"password=[secret removed by Lorebay]","body":"Done body","verified":[]})
+        json!({
+            "headline":"password=[secret removed by Lorebay]",
+            "deliverables":[],
+            "decisions":[],
+            "verified":[],
+            "open":[],
+            "next":"Done step",
+            "confidence":null,
+            "empty_sections":["deliverables","decisions","verified","open","confidence"]
+        })
     );
     let with_results = list_page(server, agent, &path, &[("include_results", "true")]).await;
     assert_eq!(

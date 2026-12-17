@@ -6,7 +6,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityName,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -206,12 +206,11 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         after: Option<TaskFileAfter>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
+        let Some(space_id) = stored_id(space) else {
+            return Ok(Vec::new());
+        };
         let rank_expr = task_file_rank_expr();
-        let mut query = Entity::find()
-            .filter(Column::SpaceId.eq(stored_id(space)))
-            .filter(Column::TaskId.eq(task_id))
-            .filter(Column::CompletedAt.is_not_null())
-            .filter(Column::RefusedAt.is_null());
+        let mut query = completed_for_task_query(space_id, task_id);
         if let Some(after) = after {
             query = query.filter(
                 Condition::any().add(rank_expr.clone().gt(after.rank)).add(
@@ -226,6 +225,87 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .limit(limit)
             .all(self.connection)
             .await
+    }
+
+    pub async fn completed_for_task(
+        &self,
+        space_id: Uuid,
+        task_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.completed_for_task_with_lock(space_id, task_id, None)
+            .await
+    }
+
+    pub async fn completed_for_task_shared(
+        &self,
+        space_id: Uuid,
+        task_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.completed_for_task_with_lock(space_id, task_id, Some(LockType::Share))
+            .await
+    }
+
+    async fn completed_for_task_with_lock(
+        &self,
+        space_id: Uuid,
+        task_id: Uuid,
+        lock: Option<LockType>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = QueryOrder::order_by(
+            completed_for_task_query(space_id, task_id),
+            task_file_rank_expr(),
+            Order::Asc,
+        )
+        .order_by_asc(Column::Number);
+        if let Some(lock) = lock
+            && self.connection.get_database_backend() == DbBackend::Postgres
+        {
+            query = query.lock(lock);
+        }
+        query.all(self.connection).await
+    }
+
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn completed_for_task_item(
+        &self,
+        task_id: Uuid,
+        item: ItemRef<'_>,
+    ) -> Result<Option<Model>, DbErr> {
+        let Some(condition) = item.condition(Column::Number, Column::Id) else {
+            return Ok(None);
+        };
+        let mut query = Entity::find()
+            .filter(Column::TaskId.eq(task_id))
+            .filter(condition)
+            .filter(Column::CompletedAt.is_not_null());
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn lock_for_task(&self, task_id: Uuid) -> Result<(), DbErr> {
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            Entity::find()
+                .filter(Column::TaskId.eq(task_id))
+                .order_by_asc(Column::Id)
+                .lock(LockType::Update)
+                .all(self.connection)
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn by_task_and_link_address(
@@ -363,6 +443,14 @@ pub(crate) struct SpaceFileListRequest<'a> {
 pub(crate) struct TaskFileAfter {
     pub rank: i32,
     pub number: i64,
+}
+
+fn completed_for_task_query(space_id: Uuid, task_id: Uuid) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::SpaceId.eq(space_id))
+        .filter(Column::TaskId.eq(task_id))
+        .filter(Column::CompletedAt.is_not_null())
+        .filter(Column::RefusedAt.is_null())
 }
 
 fn task_file_rank_expr() -> SimpleExpr {

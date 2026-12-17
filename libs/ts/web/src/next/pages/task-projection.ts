@@ -325,11 +325,68 @@ function latestCheckpoint(
   };
 }
 
-/** The result's body, or its headline when it has no body. */
+function formatDeliverable(item: TaskResult["deliverables"][number]): string {
+  if ("tombstone" in item) return `- ${item.key} — ${item.tombstone}`;
+  if (item.link) return `- ${item.key} ${item.title} (${item.link.address})`;
+  return `- ${item.key} ${item.title}`;
+}
+
+function formatDecision(item: TaskResult["decisions"][number]): string {
+  const details = [
+    item.reason,
+    item.alternatives_ruled_out &&
+      `alternatives ruled out: ${item.alternatives_ruled_out}`,
+    item.dead_ends && `dead ends: ${item.dead_ends}`,
+  ].filter(Boolean);
+  return details.length > 0
+    ? `- ${item.choice} — ${details.join("; ")}`
+    : `- ${item.choice}`;
+}
+
+function formatVerified(item: TaskResult["verified"][number]): string {
+  const base = `- ${item.key} ${item.what} (${item.state_line})`;
+  return item.evidence ? `${base} — ${item.evidence}` : base;
+}
+
+function formatOpenNote(item: TaskResult["open"][number]): string {
+  const prefix = item.kind === "watch_for" ? "Watch for: " : "";
+  const suffix = item.if_happens ? `; if happens: ${item.if_happens}` : "";
+  return `- ${prefix}${item.text}${suffix}`;
+}
+
+/** The structured result rendered as Markdown, or its headline when only that is present. */
 function resultText(result: TaskResult | null) {
-  return (
-    [result?.body, result?.headline].find((text) => text?.trim()) ?? undefined
-  );
+  if (!result) return undefined;
+  const sections: string[] = [];
+  if (result.deliverables.length > 0) {
+    sections.push(
+      `## Deliverables\n\n${result.deliverables.map(formatDeliverable).join("\n")}`,
+    );
+  }
+  if (result.decisions.length > 0) {
+    sections.push(
+      `## Decisions\n\n${result.decisions.map(formatDecision).join("\n")}`,
+    );
+  }
+  if (result.verified.length > 0) {
+    const count = result.verified_count ? `${result.verified_count}\n\n` : "";
+    sections.push(
+      `## Verified\n\n${count}${result.verified.map(formatVerified).join("\n")}`,
+    );
+  }
+  if (result.open.length > 0) {
+    sections.push(`## Open\n\n${result.open.map(formatOpenNote).join("\n")}`);
+  }
+  if (result.next?.trim()) {
+    sections.push(`## Next\n\n${result.next.trim()}`);
+  }
+  if (result.confidence) {
+    sections.push(
+      `## Confidence\n\n${result.confidence.level} — ${result.confidence.reason}`,
+    );
+  }
+  if (sections.length > 0) return sections.join("\n\n");
+  return result.headline?.trim() || undefined;
 }
 
 function taskContent(

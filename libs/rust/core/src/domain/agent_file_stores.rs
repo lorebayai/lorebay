@@ -824,9 +824,14 @@ impl PurgeFunction for FilePurge {
                     .await
                     .map_err(|error| StorageError::Other(error.into()))?;
             }
-            repo.delete_ids(rows.iter().map(|row| row.id).collect())
+            let file_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+            crate::repository::TaskResultDeliverableRepository::builder()
+                .connection(tx)
+                .build()
+                .delete_for_files(&file_ids)
                 .await
                 .map_err(storage_db)?;
+            repo.delete_ids(file_ids).await.map_err(storage_db)?;
             Ok(PurgeStep {
                 done: rows.len() < PURGE_FILES_LIMIT as usize,
                 last_key: rows.last().map(|row| row.id.to_string()),

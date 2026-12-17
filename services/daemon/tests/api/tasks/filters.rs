@@ -74,14 +74,14 @@ async fn list_tasks_matches_keyword_in_result() {
         &server,
         &agent,
         &result_task,
-        json!({"result":{"headline":"Searchable result","body":"a_b 50% c\\d \u{4e2d}\u{6587} \u{00c9}"}}),
+        json!({"result":{"headline":"Searchable result","decisions":[{"choice":"a_b 50% c\\d \u{4e2d}\u{6587} \u{00c9}"}]}}),
     )
     .await;
     change(
         &server,
         &agent,
         &decoy,
-        json!({"result":{"body":"axb 500 cd"}}),
+        json!({"result":{"next":"axb 500 cd"}}),
     )
     .await;
     for tokens in [&person, &agent] {
@@ -332,7 +332,13 @@ async fn replace_search_result(server: &Server, person: &Value, agent: &Value, t
     .await;
     assert_keys(server, person, &[("keyword", "a_b")], &[]).await;
     assert_keys(server, person, &[("keyword", "replacement")], &[2]).await;
-    change(server, agent, task, json!({"result":{"body":""}})).await;
+    change(
+        server,
+        agent,
+        task,
+        json!({"result":{"next":"Cleared headline"}}),
+    )
+    .await;
     assert_keys(server, person, &[("keyword", "replacement")], &[]).await;
     assert_keys(server, person, &[("keyword", "searchable")], &[1]).await;
 }

@@ -88,6 +88,10 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         Ok(flags)
     }
 
+    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+        model.update(self.connection).await
+    }
+
     pub async fn ids_for_task(&self, task_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
         Entity::find()
             .select_only()
@@ -98,13 +102,23 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
             .await
     }
 
+    pub async fn delete_for_task(&self, task_id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::TaskId.eq(task_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn list(
         &self,
         task_id: &str,
         before: Option<i64>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find().filter(Column::TaskId.eq(stored_id(task_id)));
+        let mut query = Entity::find()
+            .filter(Column::TaskId.eq(stored_id(task_id)))
+            .filter(Column::Version.gt(0));
         if let Some(before) = before {
             query = query.filter(Column::Version.lt(before));
         }
