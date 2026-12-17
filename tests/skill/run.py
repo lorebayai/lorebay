@@ -1,5 +1,6 @@
 import argparse
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 import signal
@@ -171,6 +172,62 @@ def _blocked_targets(home, mcp_url):
                 if target:
                     targets.add(target)
     return targets
+
+
+def _backdate_renewal(home, session_id):
+    require(session_id, "Cannot backdate renewal before the session has started")
+    backdated_at = time.time() - 600.0
+    found = False
+    for sessions_path in _state_files(home, "sessions"):
+        lock_path = sessions_path.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            entries = doc.get("sessions")
+            if isinstance(entries, dict) and isinstance(entries.get(session_id), dict):
+                entries[session_id]["last_renewed_at"] = backdated_at
+                entries[session_id].pop("renewal_in_flight_until", None)
+                sessions_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+                found = True
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+    require(found, "Expected session entry in plugin sessions file before renewal_due")
+    return backdated_at
+
+
+def _wait_renewal_settle(home, session_id, backdated_at):
+    deadline = time.monotonic() + 3.5
+    while time.monotonic() < deadline:
+        for sessions_path in _state_files(home, "sessions"):
+            try:
+                doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            entry = (doc.get("sessions") or {}).get(session_id)
+            if isinstance(entry, dict) and float(entry.get("last_renewed_at", 0)) > backdated_at:
+                return
+        time.sleep(0.1)
+    raise RuntimeError("Detached renewal worker did not complete within 3.5s")
+
+
+def _wait_circuit_trip(home, target_url, turn_start):
+    deadline = time.monotonic() + 3.5
+    while time.monotonic() < deadline:
+        servers = {}
+        for circuit_path in _state_files(home, "circuit"):
+            try:
+                circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            servers.update(circuit.get("servers", {}))
+        if servers.get(target_url, {}).get("skip_until", 0) >= turn_start + 50:
+            return
+        time.sleep(0.1)
+    raise RuntimeError("Unreachable turn did not record 60s circuit skip window")
 
 
 def _relay_stream(src, dst):
@@ -460,7 +517,17 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 home_name = selected if role == "primary" else (
                     ("codex" if selected == "claude" else "claude") if role == "same_person" else "other")
                 workdir = Path(expand(step["workdir"], variables)) if "workdir" in step else project
-                if role not in sessions or step.get("new_session"):
+                if "session" in step:
+                    key = f"{role}-{step['session']}"
+                    if key not in sessions:
+                        sessions[key] = Harness(
+                            config["homes"][home_name], workdir, config.get("timeout", 600), clean,
+                            callers.locks.get(config["homes"][home_name]["lock"]),
+                        )
+                        if step.get("unreachable"):
+                            skip_tools_sessions.add(key)
+                    sessions[role] = sessions[key]
+                elif role not in sessions or step.get("new_session"):
                     key = role + "-" + str(len(sessions))
                     sessions[key] = Harness(
                         config["homes"][home_name], workdir, config.get("timeout", 600), clean,
@@ -472,20 +539,18 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 if step.get("compact"):
                     sessions[role].compact()
                 if "turn" in step:
+                    backdated_at = None
+                    if step.get("renewal_due"):
+                        backdated_at = _backdate_renewal(config["homes"][home_name], sessions[role].session)
                     if step.get("unreachable"):
                         turn_start = time.time()
                         with _unreachable_home(config["homes"][home_name], config["mcp"]) as target_url:
                             sessions[role].turn(expand(step["turn"], variables))
-                        servers = {}
-                        for circuit_path in _state_files(config["homes"][home_name], "circuit"):
-                            circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
-                            servers.update(circuit.get("servers", {}))
-                        require(
-                            servers.get(target_url, {}).get("skip_until", 0) >= turn_start + 50,
-                            "Unreachable turn did not record 60s circuit skip window",
-                        )
+                            _wait_circuit_trip(config["homes"][home_name], target_url, turn_start)
                     else:
                         sessions[role].turn(expand(step["turn"], variables))
+                        if backdated_at is not None:
+                            _wait_renewal_settle(config["homes"][home_name], sessions[role].session, backdated_at)
             for expectation in step.get("expect", []):
                 checks.check(expectation)
     except RunInterrupted:

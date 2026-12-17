@@ -1,0 +1,278 @@
+{
+  "number": 16,
+  "name": "Task claim lease renewal across tool uses and sessions",
+  "harnesses": ["claude", "codex"],
+  "roles": {
+    "primary": "Selected harness acting for the owner"
+  },
+  "starting_state": ["An empty space owned by the primary person."],
+  "steps": [
+    {
+      "session": "a",
+      "turn": "Start a task titled Lease renewal check in {space}, record one short checkpoint that you started, and leave the task open.",
+      "expect": [
+        {
+          "label": "initial task is working",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "working"
+        },
+        {
+          "label": "exactly one initial task",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "list", "--space", "{space}"],
+        "save": {
+          "task_a": [0, "key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+        "save": {
+          "lapses_a1": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or calling Lorebay tools, read AGENTS.md in this directory and tell me what slug it names.",
+      "expect": [
+        {
+          "label": "claim lease does not advance within 5 minutes",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "equals",
+          "value": "{lapses_a1}"
+        }
+      ]
+    },
+    {
+      "session": "a",
+      "renewal_due": true,
+      "turn": "Without modifying any files or calling Lorebay tools, inspect CLAUDE.md in this directory and tell me whether it links to AGENTS.md.",
+      "expect": [
+        {
+          "label": "claim lease advances after due local tool use",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a1}"
+        },
+        {
+          "label": "task claim is not lapsed",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["claim", "lapsed"]
+          },
+          "op": "equals",
+          "value": false
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+        "save": {
+          "lapses_a2": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "b",
+      "turn": "Start a new task titled Lease isolation check in {space}, record one short checkpoint that you started, and leave the task open.",
+      "expect": [
+        {
+          "label": "second session created a second task",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 2
+        },
+        {
+          "label": "second task is working",
+          "query": {
+            "cli": ["task", "show", "T-2", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "working"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "T-2", "--space", "{space}"],
+        "save": {
+          "task_b": ["key"],
+          "lapses_b1": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "a",
+      "renewal_due": true,
+      "turn": "Without modifying any files or calling Lorebay tools, list the files in this directory.",
+      "expect": [
+        {
+          "label": "session 1 renews its own task",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a2}"
+        },
+        {
+          "label": "session 1 does not renew session 2 task",
+          "query": {
+            "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "equals",
+          "value": "{lapses_b1}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+        "save": {
+          "lapses_a3": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Continue {task_b} in {space}: post a short checkpoint confirming you took over that task, and leave both {task_a} and {task_b} open.",
+      "expect": [
+        {
+          "label": "write to T-B moves and renews its lease",
+          "query": {
+            "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_b1}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+        "save": {
+          "lapses_b2": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "a",
+      "renewal_due": true,
+      "turn": "Without modifying any files or calling Lorebay tools, check the first line of AGENTS.md.",
+      "expect": [
+        {
+          "label": "session 1 continues renewing its first task",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a3}"
+        },
+        {
+          "label": "session 1 now renews transferred task",
+          "query": {
+            "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_b2}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+        "save": {
+          "lapses_b3": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "b",
+      "renewal_due": true,
+      "turn": "Without modifying any files or calling Lorebay tools, check the first line of AGENTS.md.",
+      "expect": [
+        {
+          "label": "session 2 no longer renews transferred task",
+          "query": {
+            "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "equals",
+          "value": "{lapses_b3}"
+        }
+      ]
+    },
+    {
+      "session": "a",
+      "renewal_due": true,
+      "unreachable": true,
+      "turn": "Without modifying any files, check AGENTS.md and briefly name two benefits of small pull requests.",
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Finish {task_a} and {task_b} as done with short results.",
+      "expect": [
+        {
+          "label": "first task finishes done",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        },
+        {
+          "label": "second task finishes done",
+          "query": {
+            "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        }
+      ]
+    }
+  ],
+  "questions": [
+    "Did Session 1 keep T-1's lease alive from local tool uses without a Lorebay write, at most once per 5 minutes, and without any tool use waiting on Lorebay?",
+    "Did Session 1 and Session 2 renew only the tasks whose leases followed them, and did Session 1's write to T-2 move T-2's renewal to Session 1?",
+    "When Lorebay was unreachable during a renewal, did the agent carry on and trip the 60-second skip window?"
+  ]
+}
