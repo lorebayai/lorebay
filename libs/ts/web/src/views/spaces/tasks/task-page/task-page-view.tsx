@@ -353,8 +353,7 @@ function TaskPage({
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
-  const phoneFactsFirst =
-    delivered || scene.kind === "now" || Boolean(scene.noReviewerReason);
+  const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
   const phoneFacts = phone && (
     <div className={css.phoneFacts}>
       <NoReviewerCard view={view} />
