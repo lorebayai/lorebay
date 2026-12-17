@@ -8,10 +8,12 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        unique_key = "space_task_id_space"
+        unique_key = "space_task_tenant_id_space_id_id_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_task_id_space")]
+    #[sea_orm(unique_key = "space_task_tenant_id_space_id_id_key")]
+    pub tenant_id: Uuid,
+    #[sea_orm(unique_key = "space_task_tenant_id_space_id_id_key")]
     pub space_id: Uuid,
     #[sea_orm(unique_key = "space_task_space_number")]
     pub number: i64,
@@ -73,8 +75,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space::Entity",
-        from = "Column::SpaceId",
-        to = "super::space::Column::Id",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
@@ -83,20 +85,44 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_checkpoint::Entity")]
     SpaceCheckpoint,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::PersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson3,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::PlannerPersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson2,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::StateChangedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson1,
     #[sea_orm(has_many = "super::space_person_request::Entity")]
     SpacePersonRequest,
     #[sea_orm(
         belongs_to = "Entity",
-        from = "(Column::CancelOf, Column::SpaceId)",
-        to = "(Column::Id, Column::SpaceId)",
+        from = "(Column::TenantId, Column::SpaceId, Column::CancelOf)",
+        to = "(Column::TenantId, Column::SpaceId, Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     SelfRef2,
     #[sea_orm(
         belongs_to = "Entity",
-        from = "(Column::ParentId, Column::SpaceId)",
-        to = "(Column::Id, Column::SpaceId)",
+        from = "(Column::TenantId, Column::SpaceId, Column::ParentId)",
+        to = "(Column::TenantId, Column::SpaceId, Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

@@ -48,6 +48,7 @@ pub(super) enum SpaceAgentFile {
     Summary,
     Table,
     TaskId,
+    TenantId,
     Text,
     TextSize,
     TextStorageKey,
@@ -96,6 +97,7 @@ pub(super) enum SpaceCheckpoint {
     StepsOf,
     Table,
     TaskId,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
@@ -286,6 +288,7 @@ pub(super) enum SpaceTask {
     StateChangedBy,
     StateReason,
     Table,
+    TenantId,
     Title,
 }
 
@@ -302,6 +305,7 @@ pub(super) enum SpaceTaskResult {
     PersonId,
     Table,
     TaskId,
+    TenantId,
     UpdatedAt,
     Version,
 }
@@ -318,6 +322,7 @@ pub(super) enum SpaceTaskResultDecision {
     Reason,
     Table,
     TaskResultId,
+    TenantId,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
@@ -329,6 +334,7 @@ pub(super) enum SpaceTaskResultDeliverable {
     Position,
     Table,
     TaskResultId,
+    TenantId,
     TombstoneLine,
 }
 
@@ -342,6 +348,7 @@ pub(super) enum SpaceTaskResultOpenNote {
     Number,
     Table,
     TaskResultId,
+    TenantId,
     Text,
 }
 
@@ -355,6 +362,7 @@ pub(super) enum SpaceTaskVerifiedItem {
     Number,
     Table,
     TaskResultId,
+    TenantId,
     What,
 }
 
@@ -370,6 +378,7 @@ pub(super) enum SpaceTaskVerifiedOutcome {
     PersonId,
     Sequence,
     Table,
+    TenantId,
     VerifiedItemId,
 }
 

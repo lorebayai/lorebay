@@ -300,7 +300,7 @@ pub(super) fn resolve_open_note_checkpoints(
 
 pub(super) async fn insert_decisions(
     transaction: &DatabaseTransaction,
-    result_id: Uuid,
+    (tenant_id, result_id): (Uuid, Uuid),
     items: Vec<(DecisionInput, Option<Uuid>)>,
     created_at: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
@@ -310,6 +310,7 @@ pub(super) async fn insert_decisions(
         .map(
             |(index, (item, checkpoint_id))| space_task_result_decision::ActiveModel {
                 id: Set(primary_key()),
+                tenant_id: Set(tenant_id),
                 task_result_id: Set(result_id),
                 number: Set((index + 1) as i64),
                 choice: Set(item.choice),
@@ -331,7 +332,7 @@ pub(super) async fn insert_decisions(
 
 pub(super) async fn insert_open_notes(
     transaction: &DatabaseTransaction,
-    result_id: Uuid,
+    (tenant_id, result_id): (Uuid, Uuid),
     items: Vec<(OpenNoteInput, Option<Uuid>)>,
     created_at: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
@@ -341,6 +342,7 @@ pub(super) async fn insert_open_notes(
         .map(
             |(index, (item, checkpoint_id))| space_task_result_open_note::ActiveModel {
                 id: Set(primary_key()),
+                tenant_id: Set(tenant_id),
                 task_result_id: Set(result_id),
                 number: Set((index + 1) as i64),
                 kind: Set(item.kind.as_str().to_owned()),
@@ -361,15 +363,14 @@ pub(super) async fn insert_open_notes(
 
 pub(super) async fn snapshot_deliverables(
     transaction: &DatabaseTransaction,
-    space_id: Uuid,
-    task_id: Uuid,
+    task: &space_task::Model,
     result_id: Uuid,
     created_at: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
     let files = AgentFileRepository::builder()
         .connection(transaction)
         .build()
-        .completed_for_task_shared(space_id, task_id)
+        .completed_for_task_shared(task.space_id, task.id)
         .await?;
     if files.is_empty() {
         return Ok(());
@@ -379,6 +380,7 @@ pub(super) async fn snapshot_deliverables(
         .enumerate()
         .map(|(index, file)| space_task_result_deliverable::ActiveModel {
             id: Set(primary_key()),
+            tenant_id: Set(task.tenant_id),
             task_result_id: Set(result_id),
             position: Set((index + 1) as i64),
             file_id: Set(Some(file.id)),

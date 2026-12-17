@@ -1264,6 +1264,7 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         after_result
     );
+    let child = attach_uploaded_file_and_child(fixture, &task).await;
     assert_done_finish_and_post_end(&state, fixture, &task, &draft_headline, &records).await;
     assert_partial_results_on_failed_and_canceled(&state, fixture).await;
     fixture
@@ -1275,6 +1276,45 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         .await
         .unwrap_err();
     assert!(matches!(deleted, TaskError::NotFound));
+    let surviving_child = read_task(&fixture.state, &fixture.person, SPACE, &child.key, None)
+        .await
+        .unwrap();
+    assert!(surviving_child.task.parent.is_none());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario attaches completed upload and planned child before delete_task"
+)]
+async fn attach_uploaded_file_and_child(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+) -> CreatedTask {
+    let uploaded = register(&fixture.state, &fixture.streams, &fixture.agent, task).await;
+    put(fixture, &uploaded, b"result").await;
+    complete_agent_file(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        target(task),
+        &uploaded.id,
+    )
+    .await
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            plan_task(
+                write,
+                &fixture.agent,
+                SPACE,
+                task.task_id.expose(),
+                helpers::title("Planned child"),
+            )
+            .await
+        })
+        .await
+        .unwrap()
 }
 
 #[expect(
@@ -1569,7 +1609,7 @@ async fn assert_done_finish_and_post_end(
     assert_eq!(versions.len(), 1);
     assert_eq!(versions[0].version, 1);
     assert_eq!(versions[0].result.headline.as_deref(), Some(draft_headline));
-    assert_eq!(versions[0].result.deliverables.len(), 1);
+    assert_eq!(versions[0].result.deliverables.len(), 2);
     assert_eq!(versions[0].result.decisions.len(), 1);
     assert_eq!(versions[0].result.verified.len(), 2);
     assert_eq!(versions[0].result.open.len(), 1);

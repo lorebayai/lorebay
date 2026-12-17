@@ -5,8 +5,14 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_task_result")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "space_task_result_tenant_id_id_key"
+    )]
     pub id: Uuid,
+    #[sea_orm(unique_key = "space_task_result_tenant_id_id_key")]
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_task_result_task_version")]
     pub task_id: Uuid,
     #[sea_orm(unique_key = "space_task_result_task_version")]
@@ -29,9 +35,17 @@ pub struct Model {
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::PersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson,
+    #[sea_orm(
         belongs_to = "super::space_task::Entity",
-        from = "Column::TaskId",
-        to = "super::space_task::Column::Id",
+        from = "(Column::TenantId, Column::TaskId)",
+        to = "(super::space_task::Column::TenantId, super::space_task::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
@@ -44,6 +58,12 @@ pub enum Relation {
     SpaceTaskResultOpenNote,
     #[sea_orm(has_many = "super::space_task_verified_item::Entity")]
     SpaceTaskVerifiedItem,
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpacePerson.def()
+    }
 }
 
 impl Related<super::space_task::Entity> for Entity {
