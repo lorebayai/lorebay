@@ -454,7 +454,12 @@ async function previewCancel(
 ) {
   const page = await submitCancel(context);
   const sentence = await page.findByText(
-    /^Cancel T-62\? Closes the task\. Atlas can keep working\. You are told why\.$/u,
+    (_content, element) =>
+      element?.tagName === "SPAN" &&
+      element.hasAttribute("tabindex") &&
+      /^Cancel T-62\? Closes the task\. Atlas can keep working\. You are told why\.$/u.test(
+        element.textContent.replace(/\s+/gu, " ").trim(),
+      ),
     undefined,
     { timeout: 3_000 },
   );
