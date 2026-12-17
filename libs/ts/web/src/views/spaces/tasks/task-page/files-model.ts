@@ -167,7 +167,9 @@ const extensionKinds: Readonly<Record<string, FileKind>> = {
 
 /** The cover kind a file's name gives. */
 export function fileNameKind(name: string): FileKind {
-  const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "document";
+  const extension = name.slice(dot + 1).toLowerCase();
   return Object.hasOwn(extensionKinds, extension)
     ? (extensionKinds[extension] ?? "document")
     : "document";
