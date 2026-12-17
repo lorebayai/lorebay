@@ -251,6 +251,12 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     return;
   }
 
+  await test.step("the person reads why the agent canceled its task on its page", async () => {
+    await taskPage.open(org.slug, space.slug, canceled.key);
+    await taskPage.expectState("Canceled");
+    await taskPage.expectText(canceled.reason);
+  });
+
   await test.step("both quiet tasks' claims lapsed during the same wait", async () => {
     for (const { key } of [lapsed, resumed]) {
       const { claim } = cliRecord<{ claim: { lapsed: boolean } }>(
