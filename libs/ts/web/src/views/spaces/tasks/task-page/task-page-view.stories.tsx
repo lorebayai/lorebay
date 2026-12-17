@@ -126,6 +126,12 @@ export const DoneWithMarkdownResult: Story = {
   args: { state: "served-done" },
 };
 
+export const DoneWithMarkdownResultPhone: Story = {
+  name: "A done task with a Markdown result on a phone",
+  args: { state: "served-done", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const DoneWithLinks: Story = {
   name: "A task with links",
   args: { state: "served-links" },
@@ -153,6 +159,12 @@ export const FailedWithReasonOnly: Story = {
   args: { state: "served-failed" },
 };
 
+export const FailedWithReasonOnlyPhone: Story = {
+  name: "A failed task with only its reason on a phone",
+  args: { state: "served-failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const FailedWithDetails: Story = {
   name: "A failed task with tried, needs and next",
   args: { state: "served-failed-details" },
@@ -167,9 +179,22 @@ export const FailedWithDetails: Story = {
   },
 };
 
+export const FailedWithDetailsPhone: Story = {
+  ...FailedWithDetails,
+  name: "A failed task with tried, needs and next on a phone",
+  args: { state: "served-failed-details", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const CanceledWithPartialResult: Story = {
   name: "A canceled task with a partial result",
   args: { state: "served-canceled" },
+};
+
+export const CanceledWithPartialResultPhone: Story = {
+  name: "A canceled task with a partial result on a phone",
+  args: { state: "served-canceled", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const CanceledWithSideEffects: Story = {
@@ -182,6 +207,13 @@ export const CanceledWithSideEffects: Story = {
       canvas.getByText(/Removed the draft blog post/u),
     ).toBeVisible();
   },
+};
+
+export const CanceledWithSideEffectsPhone: Story = {
+  ...CanceledWithSideEffects,
+  name: "A canceled task with side effects on a phone",
+  args: { state: "served-canceled-side-effects", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const Returned: Story = {
@@ -439,6 +471,11 @@ export const CancelPending: Story = {
     await expect(
       page.getByRole("button", { name: "Cancel task" }),
     ).toHaveAttribute("aria-busy", "true");
+    const keep = page.getByRole("button", { name: "Keep the task" });
+    await expect(keep).toHaveAttribute("aria-disabled", "true");
+    await expect(keep).toHaveAttribute("data-disabled", "");
+    await context.userEvent.click(keep);
+    await expect(page.getByRole("alertdialog")).toBeInTheDocument();
   },
 };
 
@@ -481,6 +518,29 @@ export const CancelConfirmationPhone: Story = {
   ...CancelConfirmation,
   name: "Cancel confirmation on a phone",
   args: { ...CancelConfirmation.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CancelConfirmPending: Story = {
+  name: "Cancel confirm pending",
+  args: { state: "served-cancel-confirm" },
+  async play(context) {
+    const { page, confirm } = await previewCancel(context);
+    await context.userEvent.click(confirm);
+    await expect(confirm).toHaveAttribute("aria-busy", "true");
+    await expect(confirm).toHaveAttribute("data-loading", "");
+    const keep = page.getByRole("button", { name: "Keep the task" });
+    await expect(keep).toHaveAttribute("aria-disabled", "true");
+    await expect(keep).toHaveAttribute("data-disabled", "");
+    await context.userEvent.click(keep);
+    await expect(page.getByRole("alertdialog")).toBeInTheDocument();
+  },
+};
+
+export const CancelConfirmPendingPhone: Story = {
+  ...CancelConfirmPending,
+  name: "Cancel confirm pending on a phone",
+  args: { ...CancelConfirmPending.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

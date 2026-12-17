@@ -61,7 +61,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { world } from "@lorebay/ui/story-data";
 import { Tile } from "@lorebay/ui/tile";
 import { ChevronRight } from "lucide-react";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { sharedFrame } from "./frame";
 import {
   addressedTask,
@@ -283,11 +283,25 @@ function TaskList({
   );
 }
 
-export function TaskStory({
-  state,
-  phone = false,
-  draftAddress,
-}: TaskStoryProps) {
+const phoneMedia = "(width <= 760px)";
+
+function subscribePhone(notify: () => void) {
+  const media = matchMedia(phoneMedia);
+  media.addEventListener("change", notify);
+  return () => {
+    media.removeEventListener("change", notify);
+  };
+}
+
+function useViewportPhone() {
+  return useSyncExternalStore(
+    subscribePhone,
+    () => matchMedia(phoneMedia).matches,
+    () => false,
+  );
+}
+
+export function TaskStory({ state, phone, draftAddress }: TaskStoryProps) {
   return (
     <TaskScenario
       key={`${state}-${String(phone)}`}
@@ -296,7 +310,13 @@ export function TaskStory({
   );
 }
 
-function TaskScenario({ state, phone = false, draftAddress }: TaskStoryProps) {
+function TaskScenario({
+  state,
+  phone: forcedPhone,
+  draftAddress,
+}: TaskStoryProps) {
+  const viewportPhone = useViewportPhone();
+  const phone = forcedPhone ?? viewportPhone;
   const [active, setActive] = useState(state);
   const [started, setStarted] = useState<readonly string[]>([state]);
   const [shortcuts, setShortcuts] = useState(true);

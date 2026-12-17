@@ -312,7 +312,7 @@ export const scenes = {
     sponsor: "Miles Carter",
     tone: "off",
     word: "Failed",
-    why: "Failed 1 day ago",
+    why: "Ended 1 day ago",
     facts: [
       {
         id: "started",

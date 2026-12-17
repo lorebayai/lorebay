@@ -343,7 +343,7 @@ Object.assign(variants, {
     why: "Blocked by T-38 · canceled",
     facts: scenes.planned.facts.filter(({ id }) => id !== "starts"),
   },
-  "not-in-plan": { ...scenes.working, why: "left out of Quill's plan" },
+  "not-in-plan": { ...scenes.working, why: "left out of Quill’s plan" },
   "not-in-force": {
     id: "T-97",
     spaceId: "crew",
