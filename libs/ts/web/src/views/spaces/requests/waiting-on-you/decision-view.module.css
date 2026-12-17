@@ -194,8 +194,14 @@
 }
 
 .editor[data-focused] {
+  --editor-actions-gap: var(--space-lg);
+
   inline-size: 100%;
   gap: var(--space-sm);
+}
+
+.editor[data-focused] > .actions {
+  margin-block-start: calc(var(--editor-actions-gap) - var(--space-sm));
 }
 
 .focusedField {
@@ -234,6 +240,7 @@
 
 @media (width <= 640px) {
   .editor[data-focused] {
+    --editor-actions-gap: var(--space-md);
     --input-height: var(--space-2xl);
     --input-typography: var(--type-body-lg);
   }
