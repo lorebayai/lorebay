@@ -101,8 +101,8 @@
   gap: var(--space-xs);
 }
 
-.decisionActions {
-  justify-content: end;
+.decisionActions[data-phone] {
+  display: grid;
 }
 
 .unbroken {

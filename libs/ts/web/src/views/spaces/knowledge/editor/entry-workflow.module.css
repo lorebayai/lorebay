@@ -28,7 +28,6 @@
   box-sizing: border-box;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: end;
   gap: var(--space-xs);
   padding-block: var(--space-sm);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);

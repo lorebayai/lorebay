@@ -437,16 +437,7 @@ export function EntryEditor({
               },
             ]}
           />
-          <div className={css.decisionActions}>
-            <Button
-              size={size}
-              variant="ghost"
-              onClick={() => {
-                setAcknowledged({ ...conflict });
-              }}
-            >
-              Keep my draft
-            </Button>
+          <div className={css.decisionActions} data-phone={phone || undefined}>
             <Button
               size={size}
               variant="primary"
@@ -456,6 +447,15 @@ export function EntryEditor({
               }}
             >
               Use latest version
+            </Button>
+            <Button
+              size={size}
+              variant="ghost"
+              onClick={() => {
+                setAcknowledged({ ...conflict });
+              }}
+            >
+              Keep my draft
             </Button>
           </div>
         </section>
