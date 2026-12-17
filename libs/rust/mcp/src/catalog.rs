@@ -3,14 +3,15 @@ use serde_json::{Value, json};
 
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
-    CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, DEFAULT_PAGE_SIZE,
+    CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallTarget, DEFAULT_PAGE_SIZE,
     KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE,
     MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS,
-    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TaskGroup,
+    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind, TaskGroup,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
 use crate::idempotency::KEY_ARGUMENT;
+use crate::registry::{RegisteredTool, ToolHandler};
 
 mod knowledge;
 
@@ -76,6 +77,71 @@ impl ToolName {
             Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum OwnedCallTarget {
+    Object(TargetKind, String),
+    Space(String),
+}
+
+impl OwnedCallTarget {
+    pub(crate) fn as_ref(&self) -> CallTarget<'_> {
+        match self {
+            Self::Object(kind, id) => CallTarget::Object(*kind, id),
+            Self::Space(id) => CallTarget::Space(id),
+        }
+    }
+}
+
+pub(crate) fn tool_target(
+    tool: &RegisteredTool,
+    arguments: Option<&JsonObject>,
+) -> Option<OwnedCallTarget> {
+    let ToolHandler::Core(name) = tool.handler else {
+        return None;
+    };
+    let arg = |key: &str| {
+        arguments
+            .and_then(|map| map.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    match name {
+        ToolName::AskApproval
+        | ToolName::AskQuestion
+        | ToolName::CreateTask
+        | ToolName::GetSpace
+        | ToolName::ListFiles
+        | ToolName::ListKnowledge
+        | ToolName::ListMembers
+        | ToolName::ListPersonRequests
+        | ToolName::ListTasks => arg("space_id").map(OwnedCallTarget::Space),
+        ToolName::GetKnowledge => arg("entry_id")
+            .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
+            .or_else(|| arg("space_id").map(OwnedCallTarget::Space)),
+        ToolName::AddCheckpoint
+        | ToolName::ClaimTask
+        | ToolName::GetTask
+        | ToolName::GetTaskHistory
+        | ToolName::LinkFile
+        | ToolName::ProposeKnowledge
+        | ToolName::ReviewTask
+        | ToolName::UpdateTask
+        | ToolName::VerifyTask => {
+            arg("task_id").map(|id| OwnedCallTarget::Object(TargetKind::Task, id))
+        }
+        ToolName::GetAgentFileUrl | ToolName::GetFile => {
+            arg("file_id").map(|id| OwnedCallTarget::Object(TargetKind::File, id))
+        }
+        ToolName::UploadAgentFile => arg("store_id")
+            .map(|id| OwnedCallTarget::Object(TargetKind::File, id))
+            .or_else(|| arg("task_id").map(|id| OwnedCallTarget::Object(TargetKind::Task, id))),
+        ToolName::GetPersonRequest | ToolName::RevisePersonRequest | ToolName::WithdrawRequest => {
+            arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
+        }
+        ToolName::ListPeople | ToolName::ListSpaces => None,
     }
 }
 

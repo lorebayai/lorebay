@@ -7,7 +7,7 @@ use crate::helpers::named_agent_id;
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_invalid_cursor_times, assert_problem,
     authorize_for, call, call_error, call_version, create_password_session_ok, create_space,
-    create_space_with_slug, initialize, invoke_at, list_page, list_response, login, millis,
+    create_space_with_slug, initialize, invoke, invoke_at, list_page, list_response, login, millis,
     namespace_path, namespace_space_path, request, task_key, two_people, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -1287,7 +1287,7 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
         server,
         agent,
         "create_space",
-        json!({"name":"Agent planning"}),
+        json!({"name":"Agent planning", "session_id":"s-create"}),
     )
     .await;
     assert_eq!(created["outcome"], "done");
@@ -1320,6 +1320,14 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     );
     assert!(created["space"]["short_link"].is_null());
     assert_created_session_start(server, person, &created).await;
+    let after_create = call(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id": created["space"]["id"], "session_id": "s-create"}),
+    )
+    .await;
+    assert_no_part5(&after_create);
     assert_duplicate_space_slug(server, person, agent).await;
     assert_create_validation_and_unicode(server, person, agent).await;
     assert_create_idempotency_and_org_visibility(server, person, agent).await;
@@ -1863,7 +1871,156 @@ async fn call_session_start_selects_space_and_returns_rules_and_map() {
     );
 
     assert_mcp_multi_and_refusals(&server, &agent, &waiting, &declined, &removed).await;
+    assert_session_space_delivery(&server, &agent, &annual).await;
     server.stop().await;
+}
+
+async fn assert_session_space_delivery(server: &Server, agent: &Value, annual: &Value) {
+    let spaces = call(server, agent, "list_spaces", json!({"session_id": "s4"})).await;
+    assert_no_part5(&spaces);
+    let ops = spaces["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["slug"] == "ops")
+        .unwrap()
+        .clone();
+    let ops_task = call(
+        server,
+        agent,
+        "create_task",
+        json!({"space_id": ops["id"], "title": "Ops task", "session_id": "s-setup"}),
+    )
+    .await;
+    let selected = call(
+        server,
+        agent,
+        "get_session_start",
+        json!({"space_id": annual["id"], "session_id": "s1"}),
+    )
+    .await;
+    assert_eq!(selected["space"]["id"], annual["id"]);
+    assert_no_part5(
+        &call(
+            server,
+            agent,
+            "list_tasks",
+            json!({"space_id": annual["id"], "session_id": "s1"}),
+        )
+        .await,
+    );
+    assert_second_space_and_renew_part5(server, agent, &ops, &ops_task).await;
+    assert_http_hook_session_part5(server, agent, annual).await;
+}
+
+async fn assert_second_space_and_renew_part5(
+    server: &Server,
+    agent: &Value,
+    ops: &Value,
+    ops_task: &Value,
+) {
+    let first_ops = invoke(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id": ops["id"], "session_id": "s1"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(&first_ops, "ops/rule", "Ops body.");
+    assert_no_part5(
+        &call(
+            server,
+            agent,
+            "list_tasks",
+            json!({"space_id": ops["id"], "session_id": "s1"}),
+        )
+        .await,
+    );
+    let first_task = invoke(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id": ops_task["task_id"], "session_id": "s2"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(&first_task, "ops/rule", "Ops body.");
+    assert_no_part5(
+        &call(
+            server,
+            agent,
+            "get_task",
+            json!({"task_id": ops_task["task_id"], "session_id": "s2"}),
+        )
+        .await,
+    );
+    let renewed = call(
+        server,
+        agent,
+        "claim_task",
+        json!({"task_id": ops_task["task_id"], "renew": true, "session_id": "s3"}),
+    )
+    .await;
+    assert_no_part5(&renewed);
+    let after_renew = invoke(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id": ops_task["task_id"], "session_id": "s3"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(&after_renew, "ops/rule", "Ops body.");
+}
+
+async fn assert_http_hook_session_part5(server: &Server, agent: &Value, annual: &Value) {
+    assert_no_part5(&call(server, agent, "list_people", json!({"session_id": "s4"})).await);
+    let hook_res = request(
+        server,
+        agent,
+        Method::GET,
+        &namespace_path(&format!(
+            "/session-start?session_id=s-hook&space={}",
+            annual["id"].as_str().unwrap()
+        )),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(hook_res.status(), StatusCode::OK);
+    let hook_body: Value = hook_res.json().await.unwrap();
+    assert_eq!(hook_body["rules"].as_array().unwrap().len(), 2);
+    assert_no_part5(
+        &call(
+            server,
+            agent,
+            "list_tasks",
+            json!({"space_id": annual["id"], "session_id": "s-hook"}),
+        )
+        .await,
+    );
+}
+
+fn assert_no_part5(structured: &Value) {
+    assert!(structured.get("rules").is_none(), "{structured}");
+    assert!(structured.get("map").is_none(), "{structured}");
+}
+
+fn assert_attached_part5(result: &Value, expected_path: &str, expected_body: &str) {
+    assert_eq!(result["isError"], false, "{result}");
+    let structured = &result["structuredContent"];
+    let rules = structured["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 1, "{result}");
+    assert_eq!(rules[0]["path"], expected_path, "{result}");
+    assert_eq!(rules[0]["ending"], RULE_AGENT_ENDING, "{result}");
+    assert!(!structured["map"]["items"].as_array().unwrap().is_empty());
+    let content = result["content"].as_array().unwrap();
+    assert!(
+        content.iter().any(|block| block["text"]
+            .as_str()
+            .is_some_and(|text| text.contains(expected_body))),
+        "{result}"
+    );
 }
 
 async fn assert_mcp_multi_and_refusals(
@@ -2111,7 +2268,160 @@ async fn call_join_space_returns_rules_and_map_only_when_admitted() {
         assert!(pending_start.get(absent).is_none());
     }
     assert_admitted_join_replay(&server, &person, &agent, &open_space).await;
+    assert_post_ok_and_readmit_part5(&server, &person, &agent, &pending_space).await;
     server.stop().await;
+}
+
+async fn assert_post_ok_and_readmit_part5(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    pending_space: &Value,
+) {
+    seed_space_rule(
+        server,
+        person,
+        "gated",
+        ("gated/rule", "Gated rule", "Gated rule body."),
+    )
+    .await;
+    let harbor_id = named_agent_id(server, agent).await;
+    let web = create_password_session_ok(server, DEVICE_A).await;
+    let ok = server
+        .internal(
+            Method::POST,
+            &namespace_path(&format!("/agents/{harbor_id}/ok")),
+            "127.0.0.1",
+        )
+        .bearer_auth(web["access_token"].as_str().unwrap())
+        .json(&json!({"space": pending_space["id"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    let first_after_ok = invoke(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id": pending_space["id"], "session_id": "s-post-ok"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(&first_after_ok, "gated/rule", "Gated rule body.");
+    assert_no_part5(
+        &call(
+            server,
+            agent,
+            "list_tasks",
+            json!({"space_id": pending_space["id"], "session_id": "s-post-ok"}),
+        )
+        .await,
+    );
+    let other_session = invoke(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id": pending_space["id"], "session_id": "s2"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(&other_session, "gated/rule", "Gated rule body.");
+    assert_join_session_part5(server, person, agent).await;
+    assert_readmit_across_sessions_part5(server, (person, &web), agent, pending_space, &harbor_id)
+        .await;
+}
+
+async fn assert_join_session_part5(server: &Server, person: &Value, agent: &Value) {
+    let open_join = create_space_with_slug(server, person, "Open join", "open-join").await;
+    seed_space_rule(
+        server,
+        person,
+        "open-join",
+        ("join/rule", "Join rule", "Join rule body."),
+    )
+    .await;
+    let open_join_prompt = list_page(
+        server,
+        person,
+        &format!(
+            "{}/join-prompt?tool=other",
+            namespace_space_path("open-join")
+        ),
+        &[],
+    )
+    .await;
+    let joined = call(
+        server,
+        agent,
+        "join_space",
+        json!({"code": open_join_prompt["join_code"], "session_id": "s-join"}),
+    )
+    .await;
+    assert_eq!(joined["join"], "joined");
+    assert_eq!(joined["rules"].as_array().unwrap().len(), 1);
+    assert_no_part5(
+        &call(
+            server,
+            agent,
+            "list_tasks",
+            json!({"space_id": open_join["id"], "session_id": "s-join"}),
+        )
+        .await,
+    );
+}
+
+async fn assert_readmit_across_sessions_part5(
+    server: &Server,
+    (person, web): (&Value, &Value),
+    agent: &Value,
+    pending_space: &Value,
+    harbor_id: &str,
+) {
+    let removed = request(
+        server,
+        person,
+        Method::DELETE,
+        &format!("{}/agents/{harbor_id}", namespace_space_path("gated")),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let gated_prompt = list_page(
+        server,
+        person,
+        &format!("{}/join-prompt?tool=other", namespace_space_path("gated")),
+        &[],
+    )
+    .await;
+    let rejoined = call(
+        server,
+        agent,
+        "join_space",
+        json!({"name": "Harbor", "code": gated_prompt["join_code"], "session_id": "s-post-ok"}),
+    )
+    .await;
+    assert_eq!(rejoined["join"], "pending");
+    let re_ok = server
+        .internal(
+            Method::POST,
+            &namespace_path(&format!("/agents/{harbor_id}/ok")),
+            "127.0.0.1",
+        )
+        .bearer_auth(web["access_token"].as_str().unwrap())
+        .json(&json!({"space": pending_space["id"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(re_ok.status(), StatusCode::OK);
+    let readmitted_s2 = invoke(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id": pending_space["id"], "session_id": "s2"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(&readmitted_s2, "gated/rule", "Gated rule body.");
 }
 
 async fn assert_admitted_join_replay(

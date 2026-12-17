@@ -50,6 +50,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::agent_session::Entity")]
     AgentSession,
+    #[sea_orm(has_many = "super::agent_session_space::Entity")]
+    AgentSessionSpace,
     #[sea_orm(has_many = "super::agent_sign_in_agent::Entity")]
     AgentSignInAgent,
     #[sea_orm(has_many = "super::consent_hand_off::Entity")]
@@ -71,6 +73,12 @@ pub enum Relation {
 impl Related<super::agent_session::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AgentSession.def()
+    }
+}
+
+impl Related<super::agent_session_space::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentSessionSpace.def()
     }
 }
 

@@ -34,6 +34,7 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
         target_space: None,
         rename_of: args.rename_of,
         new_agent: args.new_agent,
+        session: args.session_id,
     };
     let keyed = args
         .idempotency_key
@@ -81,6 +82,7 @@ struct JoinArguments {
     #[serde(default)]
     new_agent: bool,
     idempotency_key: Option<String>,
+    session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]

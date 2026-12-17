@@ -157,6 +157,16 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
             &harness,
         )
         .await?;
+        let purge_caller = agent_caller(&auth, token(&second)?).await?;
+        let receipt_start = lorebay_auth::get_session_start(
+            &auth,
+            &VerifiedCaller::Agent(purge_caller).library_caller(),
+            Some(alpha),
+            Some("s-purge"),
+            Some(&prompt.space.id),
+        )
+        .await?;
+        assert!(receipt_start.get("rules").is_some());
         assert_multiple_agents(
             &auth,
             (&person, &browser),
@@ -229,6 +239,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
                 target_space: Some(prompt.space.id),
                 rename_of: None,
                 new_agent: false,
+                session: None,
             },
             None,
         )
@@ -1205,7 +1216,14 @@ async fn assert_multiple_agents(
             id
         );
     }
-    assert_binding_limits(auth, &caller, alpha, beta).await?;
+    assert_binding_limits(
+        auth,
+        &harness.clock,
+        &caller,
+        (alpha, beta),
+        &space_times[0].0,
+    )
+    .await?;
     let foreign = uuid::Uuid::now_v7().to_string();
     assert_eq!(
         problem_code(
@@ -1223,18 +1241,16 @@ async fn assert_multiple_agents(
 
 async fn assert_binding_limits(
     auth: &lorebay_auth::AuthState,
+    clock: &super::helpers::SettableClock,
     caller: &lorebay_core::Caller,
-    alpha: &str,
-    beta: &str,
+    (alpha, beta): (&str, &str),
+    space_id: &str,
 ) -> Result<()> {
-    let mut auth = auth.clone();
-    let clock = Arc::new(super::helpers::SettableClock::default());
-    auth.clock = clock.clone();
-    let at = SystemTime::now();
+    let at = SystemTime::now() + Duration::from_millis(10);
     for number in 0..128 {
-        clock.set(at + Duration::from_secs(number));
+        clock.set(at + Duration::from_millis(number));
         lorebay_auth::get_session_start(
-            &auth,
+            auth,
             caller,
             Some(alpha),
             Some(&format!("slot-{number}")),
@@ -1242,26 +1258,24 @@ async fn assert_binding_limits(
         )
         .await?;
     }
-    clock.set(at + Duration::from_secs(128));
-    lorebay_auth::get_session_start(&auth, caller, Some(beta), Some("slot-0"), None).await?;
-    clock.set(at + Duration::from_secs(129));
-    lorebay_auth::get_session_start(&auth, caller, Some(alpha), Some("slot-128"), None).await?;
-    let evicted =
-        lorebay_auth::get_session_start(&auth, caller, None, Some("slot-1"), None).await?;
+    clock.set(at + Duration::from_millis(128));
+    lorebay_auth::get_session_start(auth, caller, Some(beta), Some("slot-0"), None).await?;
+    clock.set(at + Duration::from_millis(129));
+    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("slot-128"), None).await?;
+    let evicted = lorebay_auth::get_session_start(auth, caller, None, Some("slot-1"), None).await?;
     let retained =
-        lorebay_auth::get_session_start(&auth, caller, None, Some("slot-0"), None).await?;
+        lorebay_auth::get_session_start(auth, caller, None, Some("slot-0"), None).await?;
     let newest =
-        lorebay_auth::get_session_start(&auth, caller, None, Some("slot-128"), None).await?;
+        lorebay_auth::get_session_start(auth, caller, None, Some("slot-128"), None).await?;
     let boundary = "é".repeat(128);
     let selected =
-        lorebay_auth::get_session_start(&auth, caller, Some(alpha), Some(&boundary), None).await?;
+        lorebay_auth::get_session_start(auth, caller, Some(alpha), Some(&boundary), None).await?;
     assert_eq!(selected["binding"]["session"], boundary);
     let too_long = "é".repeat(129);
-    let refusal =
-        lorebay_auth::get_session_start(&auth, caller, Some(alpha), Some(&too_long), None)
-            .await
-            .err()
-            .map(problem_code);
+    let refusal = lorebay_auth::get_session_start(auth, caller, Some(alpha), Some(&too_long), None)
+        .await
+        .err()
+        .map(problem_code);
     assert_eq!(
         (
             evicted.get("agent").is_none(),
@@ -1272,7 +1286,123 @@ async fn assert_binding_limits(
         (true, &json!(beta), &json!(alpha), Some("validation.failed")),
         "oldest binding evicted, recently updated and new choices retained, oversized key refused"
     );
-    lorebay_auth::get_session_start(&auth, caller, Some(beta), None, None).await?;
+    lorebay_auth::get_session_start(auth, caller, Some(beta), None, None).await?;
+    assert_session_space_limits(auth, clock, caller, (alpha, space_id), at).await?;
+    clock.reset();
+    Ok(())
+}
+
+async fn assert_session_space_limits(
+    auth: &lorebay_auth::AuthState,
+    clock: &super::helpers::SettableClock,
+    caller: &lorebay_core::Caller,
+    (alpha, space_id): (&str, &str),
+    at: SystemTime,
+) -> Result<()> {
+    let mut alpha_caller = caller.clone();
+    alpha_caller.agent = Some(lorebay_core::AgentIdentity {
+        id: alpha.to_owned(),
+        name: "Alpha".to_owned(),
+    });
+    let admitted_at =
+        lorebay_core::read_space_knowledge_part5(&auth.library, &alpha_caller, space_id)
+            .await?
+            .admitted_at
+            .context("alpha admitted_at")?;
+    let tie = at + Duration::from_millis(200);
+    clock.set(tie);
+    for number in 1..=128 {
+        lorebay_auth::get_session_start(
+            auth,
+            caller,
+            Some(alpha),
+            Some(&format!("s-{number:03}")),
+            Some(space_id),
+        )
+        .await?;
+    }
+    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("a-000"), Some(space_id))
+        .await?;
+    assert!(
+        auth.library
+            .has_session_space_received(&alpha_caller, Some("a-000"), space_id, admitted_at)
+            .await?,
+        "just-inserted session must survive a same-millisecond tie"
+    );
+    assert_eq!(
+        (
+            auth.library
+                .has_session_space_received(&alpha_caller, Some("s-001"), space_id, admitted_at)
+                .await?,
+            auth.library
+                .has_session_space_received(&alpha_caller, Some("s-002"), space_id, admitted_at)
+                .await?,
+            auth.library
+                .has_session_space_received(&alpha_caller, Some("s-128"), space_id, admitted_at)
+                .await?,
+        ),
+        (false, true, true)
+    );
+    assert_session_space_oldest_and_skew(
+        auth,
+        clock,
+        caller,
+        (&alpha_caller, alpha, space_id),
+        (tie, admitted_at),
+    )
+    .await
+}
+
+async fn assert_session_space_oldest_and_skew(
+    auth: &lorebay_auth::AuthState,
+    clock: &super::helpers::SettableClock,
+    caller: &lorebay_core::Caller,
+    (alpha_caller, alpha, space_id): (&lorebay_core::Caller, &str, &str),
+    (tie, admitted_at): (SystemTime, chrono::DateTime<chrono::FixedOffset>),
+) -> Result<()> {
+    clock.set(tie + Duration::from_millis(10));
+    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("z-001"), Some(space_id))
+        .await?;
+    clock.set(tie + Duration::from_millis(20));
+    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("z-002"), Some(space_id))
+        .await?;
+    assert_eq!(
+        (
+            auth.library
+                .has_session_space_received(alpha_caller, Some("a-000"), space_id, admitted_at)
+                .await?,
+            auth.library
+                .has_session_space_received(alpha_caller, Some("s-002"), space_id, admitted_at)
+                .await?,
+            auth.library
+                .has_session_space_received(alpha_caller, Some("s-003"), space_id, admitted_at)
+                .await?,
+            auth.library
+                .has_session_space_received(alpha_caller, Some("z-001"), space_id, admitted_at)
+                .await?,
+            auth.library
+                .has_session_space_received(alpha_caller, Some("z-002"), space_id, admitted_at)
+                .await?,
+        ),
+        (false, false, true, true, true)
+    );
+    clock.set(tie - Duration::from_secs(5));
+    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("a-001"), Some(space_id))
+        .await?;
+    assert_eq!(
+        (
+            auth.library
+                .has_session_space_received(alpha_caller, Some("a-001"), space_id, admitted_at)
+                .await?,
+            auth.library
+                .has_session_space_received(alpha_caller, Some("s-003"), space_id, admitted_at)
+                .await?,
+            auth.library
+                .has_session_space_received(alpha_caller, Some("z-002"), space_id, admitted_at)
+                .await?,
+        ),
+        (true, false, true)
+    );
     Ok(())
 }
 
@@ -2091,11 +2221,13 @@ async fn assert_agent_space_creation_and_locks(
     assert_eq!(created.space.name, "Refreshed role space");
     lorebay_core::record_agent_call(&auth.library, &fresh_caller).await?;
     lorebay_core::consume_departure_notice(&auth.library, &fresh_caller).await?;
-    let before_response = harness
+    let before_records = harness
         .records
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .len();
+        .iter()
+        .flatten()
+        .count();
     let response =
         lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None)
             .await?;
@@ -2108,8 +2240,24 @@ async fn assert_agent_space_creation_and_locks(
             .records
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .flatten()
+            .count(),
+        before_records
+    );
+    let after_first_commits = harness
+        .records
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .len();
+    lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None).await?;
+    assert_eq!(
+        harness
+            .records
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .len(),
-        before_response
+        after_first_commits
     );
 
     assert_eq!(fresh_caller.org_role, Some(lorebay_core::OrgRole::Member));
@@ -2150,6 +2298,7 @@ async fn assert_agent_space_creation_and_locks(
                 target_space: Some(prompt.space.id.clone()),
                 rename_of: Some(bob_agent_id.clone()),
                 new_agent: false,
+                session: None,
             },
             None,
         )
@@ -4170,6 +4319,7 @@ async fn rename_avoids_person_locks(
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
         new_agent: false,
+        session: None,
     };
     let worker =
         tokio::spawn(
@@ -4221,6 +4371,7 @@ async fn rename_avoids_person_locks(
             target_space: Some(prompt.space.id.clone()),
             rename_of: Some(agent.into()),
             new_agent: false,
+            session: None,
         },
         None,
     )
@@ -4246,6 +4397,7 @@ async fn removed_membership_refuses_rename(
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
         new_agent: false,
+        session: None,
     };
     let result = if let Some(observer) = &db.observer {
         let held = super::helpers::hold_row(
@@ -4377,6 +4529,7 @@ async fn host_departure_serializes_join(
                 target_space: None,
                 rename_of: None,
                 new_agent: false,
+                session: None,
             },
             None,
         )
@@ -4720,6 +4873,7 @@ async fn raced_joins(
         target_space: None,
         rename_of: None,
         new_agent: false,
+        session: None,
     };
     let other = input.clone();
     super::tokens::race_with_parent_lock(
@@ -8321,7 +8475,8 @@ async fn waiting_activity(
                 join_code: "invalid".into(),
                 target_space: Some("team".into()),
                 rename_of: None,
-                new_agent: false
+                new_agent: false,
+                session: None,
             },
             None
         )

@@ -1,17 +1,19 @@
 use std::collections::BTreeMap;
 
+use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use crate::operation::OperationAccess;
-use crate::repository::KnowledgeRepository;
-use crate::{CallTarget, Caller, LibraryState};
+use crate::repository::{KnowledgeRepository, MemberRepository};
+use crate::{CallTarget, Caller, LibraryState, space_of_target};
 
 use super::agent_waiting::SESSION_START_OPERATION;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
 use super::knowledge_input::derive_knowledge_display_name;
 use super::space_access::{READ_ROLES, check_space};
+use super::stored::stored_id;
 use super::{KnowledgeError, SpaceIdentity};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TypedBuilder)]
@@ -55,6 +57,9 @@ pub struct KnowledgeMap {
 #[builder(field_defaults(setter(into)))]
 pub struct SpacePart5 {
     pub space: SpaceIdentity,
+    #[serde(skip_serializing)]
+    #[builder(default = None)]
+    pub admitted_at: Option<DateTimeWithTimeZone>,
     pub rules: Vec<SessionRule>,
     pub map: KnowledgeMap,
     pub text: String,
@@ -75,6 +80,7 @@ pub async fn read_space_knowledge_part5(
                 let authorized =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 let space_id = authorized.space.id.to_string();
+                let admitted_at = authorized.admitted_at;
                 let repository = KnowledgeRepository::builder()
                     .connection(handle.transaction())
                     .build();
@@ -105,12 +111,58 @@ pub async fn read_space_knowledge_part5(
                 let text = render_part5_text(&rules, &map);
                 Ok(SpacePart5 {
                     space: SpaceIdentity::from(authorized),
+                    admitted_at,
                     rules,
                     map,
                     text,
                 })
             },
         )
+        .await
+}
+
+/// Checks in one lock-free read transaction whether a target belongs to an active space whose current admission Part 5 the session has not yet received.
+pub async fn check_unreceived_agent_target_space(
+    state: &LibraryState,
+    caller: &Caller,
+    session: Option<&str>,
+    target: CallTarget<'_>,
+) -> anyhow::Result<Option<(String, DateTimeWithTimeZone)>> {
+    let Some(agent_id) = caller.agent_id() else {
+        return Ok(None);
+    };
+    state
+        .run_server_read(async |handle| {
+            let Some(space) = space_of_target(handle.transaction(), caller, target).await? else {
+                return Ok(None);
+            };
+            let Some(space_id) = stored_id(&space.id) else {
+                return Ok(None);
+            };
+            let Some(member) = MemberRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_agent(space_id, agent_id)
+                .await?
+            else {
+                return Ok(None);
+            };
+            if member.state != "active" || member.account_id.to_string() != caller.person_id {
+                return Ok(None);
+            }
+            let Some(admitted_at) = member.admitted_at else {
+                return Ok(None);
+            };
+            let received = state
+                .has_session_space_received_in_transaction(
+                    handle.transaction(),
+                    caller,
+                    session,
+                    (&space.id, admitted_at),
+                )
+                .await?;
+            Ok((!received).then_some((space.id, admitted_at)))
+        })
         .await
 }
 

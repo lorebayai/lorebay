@@ -133,6 +133,22 @@ async fn call_get_knowledge_returns_latest_version_by_name_or_id() {
             with_millis(latest.clone())
         );
     }
+    let first = call(
+        &server,
+        &agent,
+        "get_knowledge",
+        json!({"entry_id":latest["id"], "session_id":"s-entry"}),
+    )
+    .await;
+    assert!(first["rules"].is_array() && first["map"].is_object());
+    let second = call(
+        &server,
+        &agent,
+        "get_knowledge",
+        json!({"entry_id":latest["id"], "session_id":"s-entry"}),
+    )
+    .await;
+    assert_eq!(second, with_millis(latest.clone()));
     for arguments in [
         json!({"space_id":server.space_id(), "path":"Team/Guide", "entry_id":latest["id"]}),
         json!({"space_id":server.space_id()}),

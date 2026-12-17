@@ -845,6 +845,7 @@ pub(crate) async fn join(
         target_space: Some(target.id.clone()),
         rename_of: request.rename_of,
         new_agent: request.new_agent,
+        session: None,
     };
     let keyed = key
         .map(|key| {
