@@ -32,10 +32,11 @@ pub async fn claim_task(
         )?;
     }
     let task_id = task.id;
-    let session_moved = original
-        .holding_sign_in_id
-        .zip(original.holding_session_key.as_deref())
-        != caller.holding_session();
+    let session_moved = original.holder != Some(agent)
+        || original
+            .holding_sign_in_id
+            .zip(original.holding_session_key.as_deref())
+            != caller.holding_session();
     if unchanged {
         let result = full_task(
             &caller.tenant_id,
@@ -50,7 +51,7 @@ pub async fn claim_task(
     }
     let result = save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await?;
     if session_moved {
-        write.queue_arrival_restamp(require_stored_id(&caller.tenant_id)?, task_id);
+        write.queue_arrival_restamp(require_stored_id(&caller.tenant_id)?, agent, task_id);
     }
     Ok(result)
 }

@@ -351,8 +351,8 @@ async fn renew_with(
         .reset_all()
         .update(write.transaction())
         .await?;
-    if session_moved {
-        write.queue_arrival_restamp(require_stored_id(&caller.tenant_id)?, row.id);
+    if session_moved && let Some(agent_id) = caller.agent_id() {
+        write.queue_arrival_restamp(require_stored_id(&caller.tenant_id)?, agent_id, row.id);
     }
     Ok(())
 }

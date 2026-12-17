@@ -1551,6 +1551,7 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
             remove_person(write, &fixture.person.tenant_id, &fixture.person.person_id).await
         })
         .await?;
+    assert_removed_sponsor_arrivals_refused(&fixture.state, &fixture.agent).await?;
     let current = read_person_request(
         &fixture.state,
         &bob,
@@ -1570,6 +1571,17 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
             .is_some_and(|words| words.contains("no Owner remains"))
     );
     assert_unassigned_arrivals(fixture, (&agent, &decider), &task, &request).await
+}
+
+async fn assert_removed_sponsor_arrivals_refused(
+    state: &LibraryState,
+    agent: &Caller,
+) -> anyhow::Result<()> {
+    let list_err = list_arrivals(state, agent, None).await.unwrap_err();
+    assert_eq!(list_err.code(), "not_found.generic");
+    let deliver_err = deliver_ordinary_arrivals(state, agent).await.unwrap_err();
+    assert_eq!(deliver_err.code(), "not_found.generic");
+    Ok(())
 }
 
 async fn assert_unassigned_arrivals(
@@ -3025,7 +3037,105 @@ async fn task_session_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
         (&req_1, &req_2, &erin),
     )
     .await?;
-    assert_restamp_preserves_sibling_seen_cursor(fixture, &state, &bob).await
+    assert_restamp_preserves_sibling_seen_cursor(fixture, &state, &bob).await?;
+    assert_cross_agent_restamp_does_not_replay_previous_agent_ack(fixture, &state, &clock, &bob)
+        .await
+}
+
+async fn assert_cross_agent_restamp_does_not_replay_previous_agent_ack(
+    fixture: &Fixture,
+    state: &LibraryState,
+    clock: &StepClock,
+    bob: &Caller,
+) -> anyhow::Result<()> {
+    let (agent1_s1, agent2_s1, agent2_s2) = cross_agent_callers(fixture, state).await?;
+    let root = start_session_task(state, &agent1_s1, "Cross agent root").await?;
+    let planned_title = "Cross agent planned".to_owned().try_into()?;
+    let planned = state
+        .run_write(async |write| {
+            plan_task(
+                write,
+                &agent1_s1,
+                SPACE,
+                root.task_id.expose(),
+                planned_title,
+            )
+            .await
+        })
+        .await?;
+    state
+        .run_write(async |write| claim_task(write, &agent1_s1, target(&planned)).await)
+        .await?;
+    let q_id = ask_task_question(
+        state,
+        &agent1_s1,
+        &planned,
+        &bob.person_id,
+        "Answered after takeover?",
+    )
+    .await?;
+    clock.advance(41);
+    while state.run_write(change_lapsed_claims).await? {}
+    state
+        .run_write(async |write| claim_task(write, &agent2_s1, target(&planned)).await)
+        .await?;
+    let _ = answer(state, bob, &q_id, "Yes while agent 2 holds").await?;
+    verify_cross_agent_restamp(state, (&agent1_s1, &agent2_s1, &agent2_s2), &planned, &q_id).await
+}
+
+async fn cross_agent_callers(
+    fixture: &Fixture,
+    state: &LibraryState,
+) -> anyhow::Result<(Caller, Caller, Caller)> {
+    let mut agent1_s1 = fixture.agent_named(&fixture.person, "Cross agent 1").await;
+    agent1_s1.agent_sign_in_id = Some(Uuid::now_v7().to_string());
+    agent1_s1.agent_session_key = Some("cross-a1-s1".to_owned());
+    let mut agent2_s1 = fixture.agent_named(&fixture.person, "Cross agent 2").await;
+    agent2_s1.agent_sign_in_id = Some(Uuid::now_v7().to_string());
+    agent2_s1.agent_session_key = Some("cross-a2-s1".to_owned());
+    let agent2_s2 = Caller {
+        agent_session_key: Some("cross-a2-s2".to_owned()),
+        ..agent2_s1.clone()
+    };
+    for caller in [&agent1_s1, &agent2_s1, &agent2_s2] {
+        assert!(list_arrivals(state, caller, None).await?.items.is_empty());
+    }
+    Ok((agent1_s1, agent2_s1, agent2_s2))
+}
+
+async fn verify_cross_agent_restamp(
+    state: &LibraryState,
+    (agent1_s1, agent2_s1, agent2_s2): (&Caller, &Caller, &Caller),
+    planned: &CreatedTask,
+    q_id: &str,
+) -> anyhow::Result<()> {
+    let delivered = deliver_ordinary_arrivals(state, agent1_s1).await?;
+    assert_eq!(delivered.items.len(), 1, "{delivered:?}");
+    assert_eq!(delivered.items[0].request_id.as_deref(), Some(q_id));
+    assert!(
+        list_arrivals(state, agent1_s1, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    state
+        .run_write(async |write| claim_task(write, agent2_s2, target(planned)).await)
+        .await?;
+    let after_claim = list_arrivals(state, agent1_s1, None).await?;
+    assert!(after_claim.items.is_empty(), "{after_claim:?}");
+    let checkpoint = NewCheckpoint {
+        headline: "Agent 2 renew".to_owned().try_into()?,
+        body: None,
+        steps: None,
+    };
+    state
+        .run_write(async |write| {
+            add_checkpoint(write, agent2_s1, target(planned), checkpoint).await
+        })
+        .await?;
+    let after_renew = list_arrivals(state, agent1_s1, None).await?;
+    assert!(after_renew.items.is_empty(), "{after_renew:?}");
+    Ok(())
 }
 
 async fn assert_restamp_preserves_sibling_seen_cursor(
@@ -4089,8 +4199,13 @@ async fn assert_committed_result_arrival_delete_task(
     carol: &Caller,
 ) -> anyhow::Result<()> {
     let carol_agent = fixture.agent_named(carol, "Carol review requester").await;
-    let initial = list_arrivals(&fixture.state, &fixture.agent, None).await?;
-    assert!(initial.items.is_empty(), "{initial:?}");
+    let bob_agent = fixture.agent_named(bob, "Bob reviewer agent").await;
+    for agent in [&fixture.agent, &bob_agent, &carol_agent] {
+        let initial = list_arrivals(&fixture.state, agent, None).await?;
+        assert!(initial.items.is_empty(), "{initial:?}");
+    }
+    assert_finish_task_opens_result_arrival(fixture, &carol_agent, &bob_agent, &bob.person_id)
+        .await?;
 
     let delivered = finish_task_and_ask_review(
         &fixture.state,
@@ -4100,6 +4215,7 @@ async fn assert_committed_result_arrival_delete_task(
         "Result request task",
     )
     .await?;
+    assert_result_request_arrival(&fixture.state, &bob_agent, &carol_agent).await?;
     demote_to_viewer(fixture, &["bob"]).await?;
 
     let arrived = list_arrivals(&fixture.state, &fixture.agent, None).await?;
@@ -4121,6 +4237,72 @@ async fn assert_committed_result_arrival_delete_task(
         .unwrap_err();
     assert_eq!(err.code(), "task.not_found");
     Ok(())
+}
+
+async fn assert_finish_task_opens_result_arrival(
+    fixture: &Fixture,
+    carol_agent: &Caller,
+    bob_agent: &Caller,
+    reviewer_id: &str,
+) -> anyhow::Result<()> {
+    let finished =
+        finish_task_opening_review(&fixture.state, carol_agent, SPACE, reviewer_id).await?;
+    assert_result_request_arrival(&fixture.state, bob_agent, carol_agent).await?;
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&finished)).await)
+        .await?;
+    assert!(
+        list_arrivals(&fixture.state, bob_agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn assert_result_request_arrival(
+    state: &LibraryState,
+    reviewer_agent: &Caller,
+    requester_agent: &Caller,
+) -> anyhow::Result<()> {
+    let arrivals = list_arrivals(state, reviewer_agent, None).await?;
+    assert_eq!(arrivals.items.len(), 1, "{arrivals:?}");
+    assert_eq!(arrivals.items[0].kind, "request");
+    assert_eq!(arrivals.items[0].request_kind.as_deref(), Some("result"));
+    assert!(
+        list_arrivals(state, requester_agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn finish_task_opening_review(
+    state: &LibraryState,
+    agent: &Caller,
+    space: &str,
+    reviewer_id: &str,
+) -> anyhow::Result<CreatedTask> {
+    let task_title: lorebay_core::TaskTitle = "Finish with review task".to_owned().try_into()?;
+    let created = state
+        .run_write(async |write| create_task(write, agent, space, task_title).await)
+        .await?;
+    let done = TaskFinishInput::builder()
+        .result(Some(TaskResult::try_new(
+            Some("Direct review headline".to_owned()),
+            None,
+        )?))
+        .review(Some(true))
+        .reviewer(Some(ReviewerRef::IdOrUsername(reviewer_id.to_owned())))
+        .ending(TaskEnding::Done)
+        .build();
+    let written = state
+        .run_write(async |write| finish_task(write, agent, target(&created), done).await)
+        .await?;
+    assert!(written.read.task.review_request.is_some());
+    Ok(created)
 }
 
 async fn assert_pending_result_arrival_delete_task(

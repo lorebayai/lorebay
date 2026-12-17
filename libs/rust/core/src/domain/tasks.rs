@@ -864,9 +864,13 @@ async fn delete_task_records(
         .build()
         .result_ids_for_task(task_id)
         .await?;
-    AgentArrivalRepository::builder()
+    let arrival_repo = AgentArrivalRepository::builder()
         .connection(transaction)
-        .build()
+        .build();
+    arrival_repo
+        .lock_for_task_and_requests(tenant_id, task_id, &result_requests)
+        .await?;
+    arrival_repo
         .delete_for_requests(tenant_id, &result_requests)
         .await?;
     RequestAssignmentRepository::builder()
@@ -879,9 +883,7 @@ async fn delete_task_records(
         .build()
         .delete_ids(&result_requests)
         .await?;
-    AgentArrivalRepository::builder()
-        .connection(transaction)
-        .build()
+    arrival_repo
         .clear_or_delete_for_task(tenant_id, task_id)
         .await?;
     TaskRepository::builder()

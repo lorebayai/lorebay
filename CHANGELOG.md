@@ -211,7 +211,8 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking (Library):** `lorebay_core` replaces `request_arrivals` and
   `RequestArrival` with `list_arrivals`, `deliver_ordinary_arrivals`,
   `record_session_start_floor`, `ArrivalItem`, and `ArrivalsList`, and adds
-  `AgentWaiting::arrival_floor_seq`. `lorebay_auth` adds `list_agent_arrivals`.
+  `AgentWaiting::arrival_floor_seq`. `lorebay_auth` adds `list_agent_arrivals`
+  and `NamedAgentError::Validation`.
 - `lorebay agent ok <agent> [--space <space>] [--no-wait]` and
   `lorebay request approve <request> [--no-wait]` open the namespace's Inbox in
   the browser for pending lead agent-join OKs and poll until decided, or print

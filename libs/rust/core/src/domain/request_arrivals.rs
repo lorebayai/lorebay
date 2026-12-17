@@ -291,11 +291,7 @@ async fn read_arrivals_session(
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
-            write
-                .handle()
-                .check_live_tenant(&caller.tenant_id)
-                .await
-                .map_err(SpaceAccessError::from)?;
+            super::space_access::check_active_person(write.handle(), caller).await?;
             allow_arrivals_call(state, write.transaction(), caller).await?;
             let now_tz = stored_time(state.now_millis()?)?;
             let repo = AgentArrivalRepository::builder()

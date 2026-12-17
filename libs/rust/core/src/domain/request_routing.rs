@@ -149,7 +149,7 @@ pub(crate) async fn pass_ineligible_requests(
             .get(&space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
         let Some((from, to, waiter)) = next_waiter(
-            write.transaction(),
+            write,
             &row,
             roster,
             (person, removing_lead),
@@ -203,7 +203,7 @@ pub(super) async fn pass_rule_requests(
             continue;
         };
         let Some((from, to, waiter)) =
-            next_waiter(write.transaction(), row, &roster, (person, None), true).await?
+            next_waiter(write, row, &roster, (person, None), true).await?
         else {
             continue;
         };
@@ -293,21 +293,18 @@ fn handoff_record(
 }
 
 async fn next_waiter(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     row: &space_person_request::Model,
     roster: &[member::Model],
     (person, removing_lead): (Uuid, Option<Uuid>),
     rule_change: bool,
 ) -> anyhow::Result<Option<(Option<Uuid>, Option<Uuid>, Option<Uuid>)>> {
     if row.kind == "agent_join" {
-        return Ok(super::agent_approval_departure::pass_join_lead(
-            transaction,
-            row,
-            person,
-            roster,
-        )
-        .await?
-        .map(|(owner, waiter)| (Some(person), owner, waiter)));
+        return Ok(
+            super::agent_approval_departure::pass_join_lead(write, row, person, roster)
+                .await?
+                .map(|(owner, waiter)| (Some(person), owner, waiter)),
+        );
     }
     let Some(successor) = planned_pass(row, roster, (person, removing_lead), &[], rule_change)
     else {

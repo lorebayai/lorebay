@@ -881,7 +881,7 @@ pub struct Write<'a> {
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
-    pending_arrival_restamps: BTreeSet<(Uuid, Uuid)>,
+    pending_arrival_restamps: BTreeSet<(Uuid, Uuid, Uuid)>,
     pending_arrivals: Vec<(Uuid, NewArrival)>,
 }
 
@@ -906,7 +906,8 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
         .build()
         .share_ids(&task_ids)
         .await?;
-    let restamps: Vec<(Uuid, Uuid)> = write.pending_arrival_restamps.iter().copied().collect();
+    let restamps: Vec<(Uuid, Uuid, Uuid)> =
+        write.pending_arrival_restamps.iter().copied().collect();
     let repo = AgentArrivalRepository::builder()
         .connection(write.transaction)
         .build();
@@ -1612,8 +1613,9 @@ impl Write<'_> {
             .extend(items.into_iter().map(|item| (tenant_id, item)));
     }
 
-    pub(crate) fn queue_arrival_restamp(&mut self, tenant_id: Uuid, task_id: Uuid) {
-        self.pending_arrival_restamps.insert((tenant_id, task_id));
+    pub(crate) fn queue_arrival_restamp(&mut self, tenant_id: Uuid, agent_id: Uuid, task_id: Uuid) {
+        self.pending_arrival_restamps
+            .insert((tenant_id, agent_id, task_id));
     }
 
     pub(crate) fn clear_pending_arrivals_for_task(
@@ -1622,7 +1624,10 @@ impl Write<'_> {
         task_id: Uuid,
         deleted_requests: &[Uuid],
     ) {
-        self.pending_arrival_restamps.remove(&(tenant_id, task_id));
+        self.pending_arrival_restamps
+            .retain(|&(pending_tenant, _, pending_task)| {
+                (pending_tenant, pending_task) != (tenant_id, task_id)
+            });
         self.pending_arrivals.retain_mut(|(pending_tenant, item)| {
             if *pending_tenant != tenant_id {
                 return true;
@@ -1646,7 +1651,7 @@ impl Write<'_> {
 
     pub(crate) fn clear_pending_arrivals_for_tenant(&mut self, tenant_id: Uuid) {
         self.pending_arrival_restamps
-            .retain(|(pending_tenant, _)| *pending_tenant != tenant_id);
+            .retain(|&(pending_tenant, _, _)| pending_tenant != tenant_id);
         self.pending_arrivals
             .retain(|(pending_tenant, _)| *pending_tenant != tenant_id);
     }

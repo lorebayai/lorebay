@@ -77,22 +77,22 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
 
     pub async fn lock_and_ack_unacked_for_tasks(
         &self,
-        targets: &[(Uuid, Uuid)],
+        targets: &[(Uuid, Uuid, Uuid)],
     ) -> Result<Vec<Model>, DbErr> {
         if targets.is_empty() {
             return Ok(Vec::new());
         }
         let mut scope = Condition::any();
-        for &(tenant_id, task_id) in targets {
+        for &(tenant_id, agent_id, task_id) in targets {
             scope = scope.add(
                 Condition::all()
                     .add(Column::TenantId.eq(tenant_id))
+                    .add(Column::AgentId.eq(agent_id))
                     .add(Column::TaskId.eq(task_id)),
             );
         }
         let mut query = Entity::find()
             .filter(scope)
-            .filter(Column::AgentId.is_not_null())
             .filter(Column::Acknowledged.eq(false))
             .order_by_asc(Column::Seq);
         if self.connection.get_database_backend() == DbBackend::Postgres {
@@ -304,11 +304,30 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         active.update(self.connection).await
     }
 
+    pub async fn lock_for_task_and_requests(
+        &self,
+        tenant_id: Uuid,
+        task_id: Uuid,
+        request_ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        let ids = unique_ids(request_ids);
+        let scope = if ids.is_empty() {
+            Condition::all().add(Column::TaskId.eq(task_id))
+        } else {
+            Condition::any()
+                .add(Column::TaskId.eq(task_id))
+                .add(Column::RequestId.is_in(ids))
+        };
+        self.lock_matching(tenant_id, scope).await
+    }
+
     pub async fn clear_or_delete_for_task(
         &self,
         tenant_id: Uuid,
         task_id: Uuid,
     ) -> Result<(), DbErr> {
+        self.lock_matching(tenant_id, Condition::all().add(Column::TaskId.eq(task_id)))
+            .await?;
         Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::TaskId.eq(task_id))
@@ -330,12 +349,15 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         tenant_id: Uuid,
         request_ids: &[Uuid],
     ) -> Result<(), DbErr> {
-        let ids: Vec<_> = request_ids
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let ids = unique_ids(request_ids);
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.lock_matching(
+            tenant_id,
+            Condition::all().add(Column::RequestId.is_in(ids.clone())),
+        )
+        .await?;
         for chunk in ids.chunks(500) {
             Entity::delete_many()
                 .filter(Column::TenantId.eq(tenant_id))
@@ -343,6 +365,23 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                 .exec(self.connection)
                 .await?;
         }
+        Ok(())
+    }
+
+    async fn lock_matching(&self, tenant_id: Uuid, scope: Condition) -> Result<(), DbErr> {
+        if self.connection.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(scope)
+            .order_by_asc(Column::Seq)
+            .lock(LockType::Update)
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await?;
         Ok(())
     }
 
@@ -408,6 +447,14 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         .await?;
         Ok(())
     }
+}
+
+fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
+    ids.iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn session_arrival_scope(

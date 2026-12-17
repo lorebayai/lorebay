@@ -10,10 +10,11 @@ use lorebay_core::{
     NewSpace, PageOptions, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
     RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceChanges, SpaceRole,
     TaskState, WaitingRequestFilters, Write, admit_named_agent, agent_join_code,
-    approve_request_in_namespace, ask_approval, ask_request, change_space, create_space_as_owner,
-    decide_agent_join_in, decline_request_in_namespace, list_arrivals, list_waiting_requests,
-    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
-    remove_agent, withdraw_host_request, withdraw_person_request,
+    approve_request_in_namespace, ask_approval, ask_request, change_space,
+    change_space_member_role, create_space_as_owner, decide_agent_join_in,
+    decline_request_in_namespace, list_arrivals, list_waiting_requests, read_agent_admissions,
+    read_agent_session_start_spaces, read_person_request_by_id, read_space, remove_agent,
+    withdraw_host_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
@@ -747,7 +748,70 @@ async fn rotate_and_decline_join_arrivals(fixture: &Fixture) -> anyhow::Result<(
         (first_caller, second_caller, second_watcher, &applicant),
         &j_id.to_string(),
     )
-    .await
+    .await?;
+    assert_join_departure_admits_and_delivers_answer_arrival(fixture, &space.id, &bob).await
+}
+
+async fn assert_join_departure_admits_and_delivers_answer_arrival(
+    fixture: &Fixture,
+    space_id_str: &str,
+    bob: &Caller,
+) -> anyhow::Result<()> {
+    let space_id = Uuid::parse_str(space_id_str)?;
+    let applicant_id_str = Uuid::now_v7().to_string();
+    let applicant_id = Uuid::parse_str(&applicant_id_str)?;
+    let (applicant, pending) = join_held_agent(
+        &fixture.state,
+        &fixture.person,
+        space_id_str,
+        (&applicant_id_str, "Departure admitted applicant", true),
+    )
+    .await?;
+    assert!(
+        list_arrivals(&fixture.state, &applicant, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    let j_id = Uuid::parse_str(pending.request.as_deref().unwrap())?;
+    let (approver, departing, departing_name) = if pending.waiting_on[0] == fixture.person.person_id
+    {
+        (&fixture.person, bob, "bob")
+    } else {
+        (bob, &fixture.person, "alice")
+    };
+    let departing_id = Uuid::parse_str(&departing.person_id)?;
+    // Seed a second pending lead approval row because no public API writes two rows on one agent_join.
+    seed_second_lead_approval(fixture, (space_id, applicant_id, j_id, departing_id)).await?;
+    let after_first = fixture
+        .state
+        .run_write(async |write| {
+            decide_agent_join_in(write, approver, &j_id.to_string(), true).await
+        })
+        .await?;
+    assert_eq!(after_first.state, "pending");
+
+    change_space_member_role(
+        &fixture.state,
+        approver,
+        SPACE,
+        departing_name,
+        SpaceRole::Viewer,
+    )
+    .await?;
+
+    let (resolved, _) =
+        read_person_request_by_id(&fixture.state, approver, &j_id.to_string()).await?;
+    assert_eq!(resolved.details.status, PersonRequestStatus::Resolved);
+    assert_eq!(
+        resolved
+            .details
+            .resolution
+            .as_ref()
+            .map(|r| r.decision.as_str()),
+        Some("ok_agent")
+    );
+    assert_join_answer_arrival(&fixture.state, &applicant, &j_id.to_string(), "approved by").await
 }
 
 async fn assert_join_rotation_and_decline(
