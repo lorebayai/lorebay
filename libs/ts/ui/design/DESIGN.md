@@ -765,7 +765,8 @@ here.
   verification, show the original confirmation before changing the setting.
   Use one decision view with the facts before the approve and decline actions.
   It stands alone in the FocusedPage frame for step-up and opens over its
-  target in the app shell.
+  target in the app shell. It has a Close control and ends its actions like
+  a dialog in both.
 - **Icon buttons.** A ghost icon button has a transparent background and a
   muted icon. Hover uses `button-hover` and `on-surface`. A pressed toggle is
   `primary`. A disabled ghost icon button stays transparent and uses
@@ -1905,7 +1906,8 @@ here.
   editor. A decision block under 480px wide, as in a page's side column,
   may stack its actions at full width. Headers, toolbars, rows and banners
   keep their actions at the trailing end. Every stack in a decision block
-  or on a phone puts the main action first.
+  or on a phone puts the main action first. A decision shown inside a dialog
+  follows the dialog.
 - **Dialogs.** A `headline-sm` title with its description 4px below it,
   20px padding, buttons 20px below the content, an `outline-subtle`
   border and `shadow-float`. Alert dialogs use `surface-raised`, with the

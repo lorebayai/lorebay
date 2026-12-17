@@ -132,15 +132,11 @@
   margin-block-start: var(--space-sm);
 }
 
-.confirmActions,
-.decisionActions {
+.confirmActions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs);
-}
-
-.confirmActions {
   justify-content: flex-end;
+  gap: var(--space-xs);
   margin-block-start: 20px;
 }
 

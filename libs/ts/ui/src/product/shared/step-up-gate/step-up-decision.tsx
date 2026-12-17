@@ -6,6 +6,7 @@ import { Seal } from "../../../brand/seal";
 import { FocusedPage } from "../../../patterns/focused-page";
 import { FullScreenView } from "../../../patterns/full-screen-view";
 import { Button } from "../../../primitives/button";
+import { DialogFooter } from "../../../primitives/dialog";
 import { IconButton } from "../../../primitives/icon-button";
 import { useStepUpPhone } from "./use-step-up-phone";
 import styles from "./step-up-gate.module.css";
@@ -129,7 +130,9 @@ export function StepUpDecision({
         <div className={styles.decisionBody}>
           <p className={styles.source}>{source}</p>
           {body}
-          <div className={styles.decisionActions}>{actions}</div>
+          <DialogFooter className={styles.decisionActions}>
+            {actions}
+          </DialogFooter>
         </div>
       )}
     </FocusedPage>
