@@ -63,10 +63,10 @@ export function StepUpDecision({
   const close = <IconButton icon={X} label={labels.close} onClick={onClose} />;
   const actions = !approved && (
     <>
-      <Button onClick={onDecline}>{labels.decline}</Button>
       <Button variant="primary" onClick={onApprove}>
         {phone ? approval.phoneLabel : approval.label}
       </Button>
+      <Button onClick={onDecline}>{labels.decline}</Button>
     </>
   );
   const body = approved ? (
@@ -97,6 +97,7 @@ export function StepUpDecision({
         title={phoneTitle}
         closeAction={close}
         actions={actions}
+        actionLayout="stack"
       >
         {body}
       </FullScreenView>

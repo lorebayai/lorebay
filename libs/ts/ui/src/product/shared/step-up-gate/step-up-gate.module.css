@@ -136,8 +136,11 @@
 .decisionActions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: var(--space-xs);
+}
+
+.confirmActions {
+  justify-content: flex-end;
   margin-block-start: 20px;
 }
 
@@ -219,11 +222,7 @@
 }
 
 .decisionActions {
-  margin: var(--space-2xs) 0 0;
-}
-
-.decisionActions > :last-child {
-  flex: 1 1 auto;
+  margin-block-start: var(--space-2xs);
 }
 
 .facts {
