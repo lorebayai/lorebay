@@ -219,6 +219,7 @@ export function ChangeActions({
   className,
   progressClassName,
   dialog,
+  dialogShell,
   dialogCancel,
 }: DialogPlacement & {
   changes: Changes;
@@ -265,6 +266,7 @@ export function ChangeActions({
     <ActionRow
       className={className}
       dialog={dialog}
+      dialogShell={dialogShell}
       dialogCancel={dialogCancel}
       data-stacked={actionSize === "touch" || undefined}
     >

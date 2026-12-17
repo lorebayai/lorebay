@@ -1,4 +1,8 @@
-import { DialogFooter } from "@lorebay/ui/dialog";
+import {
+  DialogFooter,
+  arrangeDialogActions,
+  useDialogFooterStacked,
+} from "@lorebay/ui/dialog";
 import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 import css from "./decision-view.module.css";
 
@@ -35,6 +39,7 @@ export function ActionRow({
 }: ActionRowProps) {
   const box = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLSpanElement>(null);
+  const footerStacked = useDialogFooterStacked();
   useImperativeHandle<HTMLElement | null, HTMLElement | null>(
     ref,
     () =>
@@ -46,11 +51,15 @@ export function ActionRow({
 
   if (dialog)
     return dialogShell ? (
-      <>
-        {ref && <span ref={marker} hidden aria-hidden="true" />}
-        {children}
-        {dialogCancel}
-      </>
+      // Host dialogs without DialogFooter (phone sheets) stack primary first.
+      arrangeDialogActions(
+        <>
+          {ref && <span ref={marker} hidden aria-hidden="true" />}
+          {children}
+          {dialogCancel}
+        </>,
+        footerStacked ?? true,
+      )
     ) : (
       <DialogFooter ref={box}>
         {children}

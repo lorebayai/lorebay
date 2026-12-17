@@ -20,5 +20,7 @@ export {
   DialogShortcut,
   type DialogShortcutProps,
   DialogFooter,
+  arrangeDialogActions,
+  useDialogFooterStacked,
   type DialogFooterProps,
 } from "./dialog";
