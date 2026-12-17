@@ -1345,26 +1345,7 @@ pub(super) async fn full_task(
     } else {
         None
     };
-    let names = names_for(
-        tenant,
-        handle,
-        from_ref(&task),
-        task.state_changed_by
-            .map(|id| id.to_string())
-            .into_iter()
-            .chain(
-                holding
-                    .iter()
-                    .filter_map(|row| row.waits_on.map(|id| id.to_string())),
-            )
-            .chain(
-                open_result
-                    .as_ref()
-                    .and_then(|row| row.waits_on)
-                    .map(|id| id.to_string()),
-            ),
-    )
-    .await?;
+    let names = full_task_names(tenant, handle, &task, &holding, open_result.as_ref()).await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), tenant, &task.id.to_string()).await?;
     let silent_flag =
@@ -1386,6 +1367,30 @@ pub(super) async fn full_task(
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     read.waiting_requests = waiting_request_records(holding, &names)?;
     Ok(read)
+}
+
+async fn full_task_names(
+    tenant: &str,
+    handle: OperationHandle<'_>,
+    task: &task::Model,
+    holding: &[space_person_request::Model],
+    open_result: Option<&space_person_request::Model>,
+) -> Result<HashMap<String, String>, TaskError> {
+    let extra = task
+        .state_changed_by
+        .map(|id| id.to_string())
+        .into_iter()
+        .chain(
+            holding
+                .iter()
+                .filter_map(|row| row.waits_on.map(|id| id.to_string())),
+        )
+        .chain(
+            open_result
+                .and_then(|row| row.waits_on)
+                .map(|id| id.to_string()),
+        );
+    Ok(names_for(tenant, handle, from_ref(task), extra).await?)
 }
 
 async fn populate_full_task_result(
