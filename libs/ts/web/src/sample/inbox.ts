@@ -1396,6 +1396,22 @@ export const ownAgentViewer = {
   email: world.me.email,
 };
 
+const ownAgentItems: Record<OwnAgentCase, number> = {
+  one: 1,
+  three: 3,
+  twelve: 12,
+  create: 1,
+};
+
+export function ownAgentApprove(
+  scenario: OwnAgentCase,
+  title: string,
+): { label: string; accessibleName: string } {
+  const count = ownAgentItems[scenario];
+  const label = count > 1 ? `Approve ${String(count)} items` : "Approve";
+  return { label, accessibleName: `${label}: ${title}` };
+}
+
 export function ownAgentApproval(
   scenario: OwnAgentCase,
   state: OwnAgentState = "waiting",
@@ -1405,7 +1421,7 @@ export function ownAgentApproval(
   channel = "in Lorebay",
 ): OwnAgentApproval {
   const creates = scenario === "create";
-  const count = scenario === "one" ? 1 : scenario === "three" ? 3 : 12;
+  const count = ownAgentItems[scenario];
   const items = launchMaterials.slice(0, count);
   const harbor = required(agent("Harbor"), "Harbor");
   const requestKey = creates ? "R-61" : "R-60";

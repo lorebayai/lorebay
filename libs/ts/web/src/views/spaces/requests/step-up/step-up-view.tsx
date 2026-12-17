@@ -98,6 +98,10 @@ export type StepUpViewProps = Omit<SceneNavigation, "spaceId" | "spaceSlug"> & {
   inboxPaneDetails?: ReactNode;
   /** Approve's accessible name on a product's own request; without one, its visible label names it. */
   approveAccessibleName?: string;
+  /** The label the product registers for Approve; without one, it reads the kind's verb. */
+  approveLabel?: string;
+  /** The product's sentence for a refused decision. Each refusal needs an `attempt` this request hasn't used; it frees both actions. */
+  refusal?: { message: string; attempt: number };
   onBack?: () => void;
   onBackToTask?: () => void;
   onRecovery?: () => void;
@@ -207,9 +211,11 @@ function Loading() {
 function Receipt({
   receipt,
   focusWhenOpened,
+  live,
 }: {
   receipt: StepUpReceipt;
   focusWhenOpened?: RefObject<boolean>;
+  live?: boolean;
 }) {
   const notice = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -218,6 +224,7 @@ function Receipt({
   return (
     <div
       className={css.receipt}
+      role={live ? "status" : undefined}
       tabIndex={focusWhenOpened ? -1 : undefined}
       ref={notice}
     >
@@ -665,7 +672,9 @@ function OwnAgentScreen({
   phone = false,
   inboxHref,
   inboxPaneDetails,
+  approveLabel,
   approveAccessibleName,
+  refusal,
   navigation,
   canDecide,
   online,
@@ -679,7 +688,9 @@ function OwnAgentScreen({
   | "phone"
   | "inboxHref"
   | "inboxPaneDetails"
+  | "approveLabel"
   | "approveAccessibleName"
+  | "refusal"
   | "navigation"
   | "canDecide"
   | "online"
@@ -695,7 +706,7 @@ function OwnAgentScreen({
   const page = useRef<HTMLElement>(null);
   const channel = stepUpChannel(request.openedFrom);
   const open = !receipt && !ownAgentApprovalSettled(approval);
-  const disabled = !canDecide || !online || !open || decisionAccepted;
+  const disabled = !canDecide || !online || !open;
 
   useLayoutEffect(() => {
     if (receipt && focusReceipt)
@@ -720,16 +731,20 @@ function OwnAgentScreen({
           contextLabel={request.target.title}
           presentation="step-up"
           phone={phone}
+          approveLabel={approveLabel}
           approveAccessibleName={approveAccessibleName}
           details={inboxPaneDetails}
           resolution={
             receipt ? (
-              <Receipt receipt={receipt} />
+              <Receipt receipt={receipt} live />
             ) : !canDecide ? (
               <p className={css.next}>This request is read-only.</p>
             ) : undefined
           }
           disabled={disabled}
+          deciding={decisionAccepted}
+          error={open && canDecide ? refusal?.message : undefined}
+          errorKey={refusal?.attempt}
           onApprove={() => {
             if (!disabled && claimDecision())
               onDecide({ requestId: request.id, channel, action: "confirm" });
@@ -1238,6 +1253,22 @@ export function CapturedStepUpView({
   if (relayKey && operation?.key !== relayKey)
     setOperation({ key: relayKey, accepted: false });
 
+  const ownRequestKey =
+    "request" in view && view.request.subject.kind === "own-agent"
+      ? viewStateKey(input.namespace, view.request.id)
+      : undefined;
+  const attempt = input.refusal?.attempt;
+  const [attempts, setAttempts] = useState<Readonly<Record<string, number>>>(
+    {},
+  );
+  // A cleared refusal must not bring back a used claim key, which would lock both actions.
+  if (
+    ownRequestKey &&
+    attempt !== undefined &&
+    attempts[ownRequestKey] !== attempt
+  )
+    setAttempts({ ...attempts, [ownRequestKey]: attempt });
+
   function acceptRelay(run: () => void) {
     if (
       !canDecide ||
@@ -1339,6 +1370,7 @@ export function CapturedStepUpView({
           input.namespace,
           request.id,
           subject.kind,
+          ownRequestKey && attempts[ownRequestKey],
         );
         return (
           <OwnAgentScreen

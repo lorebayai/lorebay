@@ -1,8 +1,7 @@
 import { Button } from "@lorebay/ui/button";
-import { Notice } from "@lorebay/ui/notice";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { useContext, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { isReleased } from "../../../../capabilities";
@@ -13,7 +12,11 @@ import {
   sharedFrame,
 } from "../../../../sample/frame";
 import { mountedStoryFrame } from "../../../../sample/frame-search";
-import type { OwnAgentCase, OwnAgentState } from "../../../../sample/inbox";
+import {
+  ownAgentApprove,
+  type OwnAgentCase,
+  type OwnAgentState,
+} from "../../../../sample/inbox";
 import {
   OwnAgentInbox,
   useOwnAgentDecisionStory,
@@ -41,7 +44,6 @@ function OwnAgentStepUpStory({
   webBase: suppliedBase,
   staleCreation,
   inboxPaneDetails,
-  approveAccessibleName,
 }: {
   kind: OwnAgentCase;
   state: OwnAgentState;
@@ -50,7 +52,6 @@ function OwnAgentStepUpStory({
   webBase?: string;
   staleCreation?: boolean;
   inboxPaneDetails?: ReactNode;
-  approveAccessibleName?: string;
 }) {
   const parentBase = useContext(FrameWebBase);
   const webBase = suppliedBase ?? parentBase;
@@ -88,6 +89,7 @@ function OwnAgentStepUpStory({
     landed !== "read-only" &&
     (boundKind !== "create" || isReleased("personal_spaces", scope.released));
   const result = approval.receipt;
+  const approve = ownAgentApprove(boundKind, approval.title);
 
   return (
     <FrameWebBase.Provider value={webBase}>
@@ -101,7 +103,7 @@ function OwnAgentStepUpStory({
         </SampleRouteScope.Provider>
       ) : (
         <>
-          {staleCreation && (
+          {staleCreation && !personal.personalSettings && (
             <Button
               onClick={() =>
                 personal.setPersonalSettings(() => ({
@@ -113,13 +115,7 @@ function OwnAgentStepUpStory({
               Refresh the personal namespace
             </Button>
           )}
-          {owner.error && (
-            <Notice tone="danger" role="alert">
-              {owner.error.words}
-            </Notice>
-          )}
           <StepUpView
-            key={owner.error?.attempt}
             view={
               result && approval.state !== "withdrawn"
                 ? {
@@ -150,7 +146,14 @@ function OwnAgentStepUpStory({
             }}
             inboxHref={inboxHref}
             inboxPaneDetails={inboxPaneDetails}
-            approveAccessibleName={approveAccessibleName}
+            approveLabel={approve.label}
+            approveAccessibleName={approve.accessibleName}
+            refusal={
+              owner.error && {
+                message: owner.error.words,
+                attempt: owner.error.attempt,
+              }
+            }
             onDecide={(decision) => {
               if (
                 !canDecide ||
@@ -221,6 +224,48 @@ async function checkCodingToolReceipt({ canvas }: PlayContext) {
   await expect(canvas.getByText(/Approval ·.*R-60/)).toBeVisible();
 }
 
+const staleCreationMessage = "This space changed. The request is still open.";
+
+async function checkApprove(
+  canvas: PlayContext["canvas"],
+  label: string,
+  title: string,
+) {
+  const button = canvas.getByRole("button", { name: `${label}: ${title}` });
+  await expect(within(button).getByText(label, { exact: true })).toBeVisible();
+  return button;
+}
+
+async function checkRefusal(
+  canvas: PlayContext["canvas"],
+  approve: HTMLElement,
+) {
+  const alert = await canvas.findByRole("alert");
+  await expect(alert).toHaveTextContent(staleCreationMessage);
+  const region = canvas.getByRole("region", { name: "Selected record" });
+  await expect(region).toContainElement(alert);
+  await expect(
+    Boolean(
+      alert.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ),
+  ).toBe(true);
+  await expect(canvas.getAllByText(staleCreationMessage)).toHaveLength(1);
+  await expect(approve).toBeInTheDocument();
+  await expect(approve).toBeEnabled();
+  await expect(approve).not.toHaveAttribute("aria-disabled");
+  await expect(approve).toHaveFocus();
+  const decline = canvas.getByRole("button", { name: "Decline…" });
+  await expect(decline).toBeEnabled();
+  await expect(decline).not.toHaveAttribute("aria-disabled");
+  return alert;
+}
+
+function approvePlay(label: string, title: string): NonNullable<Story["play"]> {
+  return async ({ canvas }) => {
+    await checkApprove(canvas, label, title);
+  };
+}
+
 function story(
   name: string,
   phone = false,
@@ -240,16 +285,12 @@ function story(
 export const Open: Story = {
   ...story("Share launch material"),
   name: "Share launch material",
-  args: {
-    kind: "one",
-    state: "waiting",
-    approveAccessibleName: "Share the Crew FAQ",
-  },
+  play: approvePlay("Approve", "Share the Crew FAQ"),
 };
 export const OpenPhone: Story = {
   ...story("Share launch material on a phone", true),
   name: "Share launch material on a phone",
-  args: { ...Open.args, phone: true },
+  play: approvePlay("Approve", "Share the Crew FAQ"),
 };
 export const Prepare: Story = {
   ...story("Create Launch notes", false, "waiting", "create"),
@@ -262,10 +303,12 @@ export const PreparePhone: Story = {
 export const Three: Story = {
   ...story("Three launch items", false, "waiting", "three"),
   name: "Three launch items",
+  play: approvePlay("Approve 3 items", "Share 3 launch items"),
 };
 export const ThreePhone: Story = {
   ...story("Three launch items on a phone", true, "waiting", "three"),
   name: "Three launch items on a phone",
+  play: approvePlay("Approve 3 items", "Share 3 launch items"),
 };
 export const Twelve: Story = {
   ...story("Twelve launch items", false, "waiting", "twelve"),
@@ -277,11 +320,13 @@ export const Twelve: Story = {
       <SlotPlaceholder name="inboxPaneDetails" layout="block" />
     ),
   },
+  play: approvePlay("Approve 12 items", "Share 12 launch items"),
 };
 export const TwelvePhone: Story = {
   ...story("Twelve launch items on a phone", true, "waiting", "twelve"),
   name: "Twelve launch items on a phone",
   args: { ...Twelve.args, phone: true },
+  play: approvePlay("Approve 12 items", "Share 12 launch items"),
 };
 export const Declined: Story = {
   ...story("Product requests", false, "declined", "three"),
@@ -361,7 +406,9 @@ export const RecordsDecision: Story = {
     const { canvas, userEvent } = context;
     await expect(canvas.getByText("Rowanfield", { exact: true })).toBeVisible();
     await expect(canvas.getByText(/R-60/)).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Share" }));
+    await userEvent.click(
+      await checkApprove(canvas, "Approve", "Share the Crew FAQ"),
+    );
     await checkCodingToolReceipt(context);
     await expect(canvas.getByText("Rowanfield", { exact: true })).toBeVisible();
     await followInbox(context, `${stepUpLinks.inbox}?namespace=rowanfield`);
@@ -503,7 +550,9 @@ export const CreatesSpace: Story = {
       canvas.getByText("Personal namespace", { exact: true }),
     ).toBeVisible();
     await expect(canvas.getByText(/R-61/)).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Create" }));
+    await userEvent.click(
+      await checkApprove(canvas, "Approve", "Create Launch notes"),
+    );
     await checkReceipt(canvas, channel, "Launch notes created");
     await expect(
       canvas.getByText("Personal namespace", { exact: true }),
@@ -543,21 +592,41 @@ export const RefusesStaleCreation: Story = {
   name: "Refuse an outdated Launch notes approval",
   args: { kind: "create", state: "waiting", staleCreation: true },
   play: async (context) => {
-    const { canvas, userEvent } = context;
+    const { canvas, canvasElement, userEvent } = context;
     await userEvent.click(
       canvas.getByRole("button", { name: "Refresh the personal namespace" }),
     );
-    await userEvent.click(canvas.getByRole("button", { name: "Create" }));
-    await expect(await canvas.findByRole("alert")).toHaveTextContent(
-      "This space changed. The request is still open.",
+    const approve = await checkApprove(
+      canvas,
+      "Approve",
+      "Create Launch notes",
     );
-    await expect(canvas.getByRole("button", { name: "Create" })).toBeEnabled();
+    await userEvent.click(approve);
+    const firstAlert = await checkRefusal(canvas, approve);
+    await userEvent.click(approve);
+    await waitFor(async () => {
+      await expect(firstAlert).not.toBeInTheDocument();
+    });
+    await checkRefusal(canvas, approve);
+    const decline = canvas.getByRole("button", { name: "Decline…" });
+    await userEvent.click(decline);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Keep request open" }),
+    );
+    await waitFor(async () => {
+      await expect(decline).toHaveFocus();
+    });
     await followInbox(context, "/inbox?namespace=elena");
+    const pane = within(
+      await canvas.findByRole("region", { name: "Selected record" }),
+    );
     await expect(
-      await canvas.findByRole("button", {
-        name: /Approve: Create Launch notes/,
-      }),
+      await checkApprove(pane, "Approve", "Create Launch notes"),
     ).toBeEnabled();
+    await expect(pane.getByRole("alert")).toHaveTextContent(
+      staleCreationMessage,
+    );
     await expect(canvas.getByText(/R-61/)).toBeVisible();
     await expect(
       canvas.queryByText(/Launch notes created/),
@@ -566,6 +635,72 @@ export const RefusesStaleCreation: Story = {
     await expect(
       await canvas.findByRole("heading", { name: /no spaces yet/i }),
     ).toBeVisible();
+  },
+};
+
+export const RefusesStaleCreationPhone: Story = {
+  ...story(
+    "Refuse an outdated Launch notes approval on a phone",
+    true,
+    "waiting",
+    "create",
+  ),
+  name: "Refuse an outdated Launch notes approval on a phone",
+  args: { kind: "create", state: "waiting", phone: true, staleCreation: true },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Refresh the personal namespace" }),
+    );
+    const approve = await checkApprove(
+      canvas,
+      "Approve",
+      "Create Launch notes",
+    );
+    await userEvent.click(approve);
+    const alert = await checkRefusal(canvas, approve);
+    const decline = canvas.getByRole("button", { name: "Decline…" });
+    const backToInbox = canvas.getByRole("link", { name: "Back to Inbox" });
+    for (const element of [alert, approve, decline, backToInbox]) {
+      const rect = element.getBoundingClientRect();
+      await expect(Math.round(rect.top)).toBeGreaterThanOrEqual(0);
+      await expect(Math.round(rect.bottom)).toBeLessThanOrEqual(
+        window.innerHeight,
+      );
+    }
+  },
+};
+
+export const DeclinesAfterRefusal: Story = {
+  ...story(
+    "Decline after a refused Launch notes approval",
+    false,
+    "waiting",
+    "create",
+  ),
+  name: "Decline after a refused Launch notes approval",
+  args: RefusesStaleCreation.args,
+  play: async (context) => {
+    const { canvas, canvasElement, userEvent } = context;
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Refresh the personal namespace" }),
+    );
+    const approve = await checkApprove(
+      canvas,
+      "Approve",
+      "Create Launch notes",
+    );
+    await userEvent.click(approve);
+    await checkRefusal(canvas, approve);
+    await userEvent.click(canvas.getByRole("button", { name: "Decline…" }));
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline request" }),
+    );
+    const outcome = "Declined by Elena Ortiz · Nothing created · Harbor told";
+    await expect(await canvas.findByText(outcome)).toBeVisible();
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
+    await followInbox(context, "/inbox?namespace=elena");
+    await expect(await canvas.findByText(outcome)).toBeVisible();
   },
 };
 
@@ -705,7 +840,9 @@ export const RefusesMismatchedDecision: Story = {
         name: "Switch to a space creation request",
       }),
     );
-    await userEvent.click(canvas.getByRole("button", { name: "Share" }));
+    await userEvent.click(
+      await checkApprove(canvas, "Approve", "Share the Crew FAQ"),
+    );
     await expect(await canvas.findByRole("alert")).toHaveTextContent(
       "This request changed. It is still open.",
     );
@@ -725,10 +862,13 @@ export const RefusesMismatchedDecision: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Return to the sharing request" }),
     );
-    await userEvent.click(canvas.getByRole("button", { name: "Share" }));
+    await userEvent.click(
+      await checkApprove(canvas, "Approve", "Share the Crew FAQ"),
+    );
     await expect(
       await canvas.findByText(/Launch material shared/),
     ).toBeVisible();
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
     await followInbox(context, "/inbox?namespace=rowanfield");
     await expect(canvas.getByText(/R-60/)).toBeVisible();
     await expect(
