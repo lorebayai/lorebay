@@ -153,9 +153,35 @@ export const FailedWithReasonOnly: Story = {
   args: { state: "served-failed" },
 };
 
+export const FailedWithDetails: Story = {
+  name: "A failed task with tried, needs and next",
+  args: { state: "served-failed-details" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("Tried")).toBeVisible();
+    await expect(
+      canvas.getByText(/default deck password twice/u),
+    ).toBeVisible();
+    await expect(canvas.getByText("Needs")).toBeVisible();
+    await expect(canvas.getByText("Next")).toBeVisible();
+  },
+};
+
 export const CanceledWithPartialResult: Story = {
   name: "A canceled task with a partial result",
   args: { state: "served-canceled" },
+};
+
+export const CanceledWithSideEffects: Story = {
+  name: "A canceled task with side effects",
+  args: { state: "served-canceled-side-effects" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("Side effects")).toBeVisible();
+    await expect(
+      canvas.getByText(/Removed the draft blog post/u),
+    ).toBeVisible();
+  },
 };
 
 export const Returned: Story = {

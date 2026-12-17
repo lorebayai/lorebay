@@ -63,6 +63,12 @@ const canceledScene: Scene = {
   facts: [agentFact("Quill")],
 };
 
+const agentCanceledScene: Scene = {
+  ...canceledScene,
+  why: "Canceled on Nov 24",
+  statusBy: undefined,
+};
+
 const rolloutDoneScene: Scene = {
   ...scenes.delivered,
   id: "T-62",
@@ -80,7 +86,9 @@ export const servedScenes: Record<string, Scene> = {
   "served-links": doneScene,
   "served-working": workingScene,
   "served-failed": failedScene,
+  "served-failed-details": failedScene,
   "served-canceled": canceledScene,
+  "served-canceled-side-effects": agentCanceledScene,
   "served-checkpoints": doneScene,
   "served-more": workingScene,
   "served-more-loading": workingScene,
@@ -519,8 +527,25 @@ export const servedContent: Partial<
         "The shared launch deck needs a password, and none was given with the task.",
     },
   },
+  "served-failed-details": {
+    failed: {
+      failure:
+        "The shared launch deck needs a password, and none was given with the task.",
+      tried: "Tried the workspace default deck password twice without access.",
+      needs: "The shared deck password from the launch lead.",
+      next: "Run the preview export once the password is shared.",
+    },
+  },
   "served-canceled": {
     canceled: { actor: "Priya Nair", result: canceledMarkdown },
+  },
+  "served-canceled-side-effects": {
+    canceled: {
+      actor: "Quill",
+      why: "The launch webinar moved to next month.",
+      sideEffect: "Removed the draft blog post from the staging branch.",
+      result: canceledMarkdown,
+    },
   },
   "served-checkpoints": { delivered: { markdown: doneMarkdown } },
   "served-more": rolloutSoFar,
@@ -537,7 +562,9 @@ const servedFiles: Record<string, FileRecord[]> = {
   "served-links": [doneFile, ...doneLinks],
   "served-working": [],
   "served-failed": [failedFile],
+  "served-failed-details": [failedFile],
   "served-canceled": [],
+  "served-canceled-side-effects": [],
 };
 
 export function servedSample<T extends object>(state: string, sample: T) {

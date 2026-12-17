@@ -251,10 +251,20 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     return;
   }
 
+  await test.step("the person reads why the agent failed its task on its page", async () => {
+    await taskPage.open(org.slug, space.slug, failed.key);
+    await taskPage.expectState("Failed");
+    await taskPage.expectText(failed.reason);
+    await taskPage.expectText(failed.tried);
+    await taskPage.expectText(failed.needs);
+    await taskPage.expectText(failed.next);
+  });
+
   await test.step("the person reads why the agent canceled its task on its page", async () => {
     await taskPage.open(org.slug, space.slug, canceled.key);
     await taskPage.expectState("Canceled");
     await taskPage.expectText(canceled.reason);
+    await taskPage.expectText(canceled.sideEffects);
   });
 
   await test.step("both quiet tasks' claims lapsed during the same wait", async () => {

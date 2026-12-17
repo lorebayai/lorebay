@@ -94,6 +94,14 @@ const taskResult = z.object({
   body: z.string(),
 });
 
+const taskFailure = z.object({
+  reason: z.string(),
+  source: z.enum(["agent", "rule"]),
+  tried: z.string().nullable(),
+  needs: z.string().nullable(),
+  next: z.string().nullable(),
+});
+
 const taskResultVersion = z.object({
   version: z.number().int(),
   result: taskResult,
@@ -170,7 +178,9 @@ const taskDetail = z.object({
   state_changed_agent_name: z.string().nullable(),
   result: taskResult.nullable(),
   result_version: z.number().int(),
+  failure: taskFailure.nullable().optional(),
   cancel_reason: z.object({ words: z.string() }).nullable(),
+  side_effects: z.string().nullable().optional(),
   created_at: z.string(),
   started_at: z.string().nullable(),
   ended_at: z.string().nullable(),

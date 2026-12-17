@@ -355,8 +355,11 @@ function taskContent(
     case "failed":
       return {
         failed: {
-          failure: task.state_reason ?? undefined,
-          failureBy: stateActor(task),
+          failure: task.failure?.reason ?? task.state_reason ?? undefined,
+          failureBy: task.failure?.source === "rule" ? null : stateActor(task),
+          tried: task.failure?.tried ?? undefined,
+          needs: task.failure?.needs ?? undefined,
+          next: task.failure?.next ?? undefined,
           result,
         },
       };
@@ -366,6 +369,7 @@ function taskContent(
           actor: stateActor(task),
           // An agent's cancel keeps its words apart; its state reason is the server's phrase.
           why: task.cancel_reason?.words ?? task.state_reason ?? undefined,
+          sideEffect: task.side_effects ?? undefined,
           result,
         },
       };
