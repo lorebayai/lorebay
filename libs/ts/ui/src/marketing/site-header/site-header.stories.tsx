@@ -4,7 +4,6 @@ import { Button } from "../../primitives/button";
 import { Section, SectionHeading } from "../section";
 import { SiteHeader, SiteHeaderLink } from "./site-header";
 
-let rootDirectionOverrides = 0;
 const rootDirectionListeners = new Set<() => void>();
 
 function notifyRootDirection() {
@@ -35,40 +34,27 @@ function RightToLeftStory({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     const hadDir = root.hasAttribute("dir");
     const previousDir = root.getAttribute("dir");
-    rootDirectionOverrides += 1;
     root.setAttribute("dir", "rtl");
     notifyRootDirection();
 
     return () => {
-      rootDirectionOverrides -= 1;
-      if (rootDirectionOverrides === 0) {
-        if (hadDir && previousDir !== null) {
-          root.setAttribute("dir", previousDir);
-        } else {
-          root.removeAttribute("dir");
-        }
-        notifyRootDirection();
+      if (hadDir && previousDir !== null) {
+        root.setAttribute("dir", previousDir);
+      } else {
+        root.removeAttribute("dir");
       }
+      notifyRootDirection();
     };
   }, []);
 
   return ready ? <>{children}</> : null;
 }
 
-const rightToLeft: Decorator = (Story, context) => {
-  if (context.viewMode !== "story") {
-    return (
-      <div dir="rtl">
-        <Story />
-      </div>
-    );
-  }
-  return (
-    <RightToLeftStory>
-      <Story />
-    </RightToLeftStory>
-  );
-};
+const rightToLeft: Decorator = (Story) => (
+  <RightToLeftStory>
+    <Story />
+  </RightToLeftStory>
+);
 
 const meta = {
   title: "Marketing/SiteHeader",
