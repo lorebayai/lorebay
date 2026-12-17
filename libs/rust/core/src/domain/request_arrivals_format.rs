@@ -136,20 +136,25 @@ pub(super) fn format_cancellation(
     let task = lookups.tasks.get(&row.task_id?)?;
     let key = format_key(KeyKind::Task, task.number);
     let address = task_web_address(lookups, task.space_id, &key);
-    let decider = person_name(lookups.names, row.actor_person_id.or(task.state_changed_by));
-    let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
-    let reason = task
-        .state_reason
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .unwrap_or("canceled");
-    let words = format!("{key} canceled by {decider} at {hhmm}: {reason}");
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A task was canceled · open in Lorebay: {address}")
+    } else {
+        let decider = person_name(lookups.names, row.actor_person_id.or(task.state_changed_by));
+        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        let reason = task
+            .state_reason
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("canceled");
+        format!("{key} canceled by {decider} at {hhmm}: {reason}")
+    };
     Some(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("cancellation")
             .task_id(Some(encode_task_id(task.random_id)))
-            .key(Some(key))
+            .key((!shared).then_some(key))
             .address(Some(address))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))

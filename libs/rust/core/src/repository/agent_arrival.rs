@@ -245,19 +245,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             return Ok(existing);
         }
         let max_seq = self.max_seq(key.tenant_id).await?;
-        let min_held = self
-            .min_unacked_seq_for_tasks(
-                key.tenant_id,
-                key.agent_id,
-                (key.sign_in_id, key.session_key),
-            )
-            .await?;
-        let initial_seen = min_held.map_or(max_seq, |seq| seq.saturating_sub(1));
-        self.insert_ack_if_absent(key, (initial_seen, max_seq), now)
-            .await?;
-        self.lock_ack(key)
-            .await?
-            .ok_or_else(|| DbErr::RecordNotFound("Arrival ack row is missing".into()))
+        self.insert_initial_ack(key, max_seq, now).await
     }
 
     pub async fn upsert_request_floor(
@@ -266,12 +254,10 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         floor_seq: i64,
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        self.insert_ack_if_absent(key, (floor_seq, floor_seq), now)
-            .await?;
-        let existing = self
-            .lock_ack(key)
-            .await?
-            .ok_or_else(|| DbErr::RecordNotFound("Arrival ack row is missing".into()))?;
+        let existing = match self.lock_ack(key).await? {
+            Some(existing) => existing,
+            None => self.insert_initial_ack(key, floor_seq, now).await?,
+        };
         if floor_seq > existing.request_floor_seq {
             let mut active = existing.into_active_model();
             active.request_floor_seq = Set(floor_seq);
@@ -279,6 +265,28 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             active.update(self.connection).await?;
         }
         Ok(())
+    }
+
+    async fn insert_initial_ack(
+        &self,
+        key: AckSessionKey<'_>,
+        floor_seq: i64,
+        now: DateTimeWithTimeZone,
+    ) -> Result<agent_arrival_ack::Model, DbErr> {
+        let min_held = self
+            .min_unacked_seq_for_tasks(
+                key.tenant_id,
+                key.agent_id,
+                (key.sign_in_id, key.session_key),
+            )
+            .await?;
+        let initial_seen =
+            min_held.map_or(floor_seq, |seq| Ord::min(seq.saturating_sub(1), floor_seq));
+        self.insert_ack_if_absent(key, (initial_seen, floor_seq), now)
+            .await?;
+        self.lock_ack(key)
+            .await?
+            .ok_or_else(|| DbErr::RecordNotFound("Arrival ack row is missing".into()))
     }
 
     pub async fn advance_ack(

@@ -766,7 +766,102 @@ async fn shared_channel_agent_receives_generic_links_only() {
 
     let arrivals = get_arrivals(&server, &shared_agent, &shared_id, Some("shared-1"), None).await;
     assert_shared_arrivals(&arrivals, (&waiting_req, &handoff_req, &answered_req));
+    assert_shared_cancellation(&server, &alice, &shared_agent, &arrivals).await;
     server.stop().await;
+}
+
+async fn assert_shared_cancellation(
+    server: &Server,
+    alice: &Value,
+    shared_agent: &Value,
+    previous_arrivals: &Value,
+) {
+    let last_id = previous_arrivals["items"].as_array().unwrap()[2]["id"]
+        .as_str()
+        .unwrap();
+    call(
+        server,
+        shared_agent,
+        "list_arrivals",
+        json!({"session_id":"shared-1","seen":last_id}),
+    )
+    .await;
+    let held_task = call(
+        server,
+        shared_agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Shared cancel task","session_id":"shared-1"}),
+    )
+    .await;
+    let task_key = held_task["key"].as_str().unwrap();
+    abandon(server, &held_task).await;
+    post_json(
+        server,
+        alice,
+        &format!(
+            "{}/{}/cancel",
+            tasks_path(),
+            held_task["task_id"].as_str().unwrap()
+        ),
+        json!({"reason":"Secret cancel reason","confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+
+    let listed = call(
+        server,
+        shared_agent,
+        "list_arrivals",
+        json!({"session_id":"shared-1"}),
+    )
+    .await;
+    let listed_items = listed["items"].as_array().unwrap();
+    assert_eq!(listed_items.len(), 1, "{listed}");
+    assert_shared_cancellation_item(&listed_items[0], &held_task["task_id"], task_key);
+    let listed_raw = listed.to_string();
+    assert!(
+        !listed_raw.contains("alice") && !listed_raw.contains("Secret cancel reason"),
+        "{listed}"
+    );
+
+    let ordinary = invoke(
+        server,
+        shared_agent,
+        "list_knowledge",
+        json!({"space_id":server.space_id(),"session_id":"shared-1"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_shared_cancellation_arrived(&ordinary, &held_task["task_id"], task_key);
+}
+
+fn assert_shared_cancellation_arrived(ordinary: &Value, expected_task_id: &Value, task_key: &str) {
+    let arrived = ordinary["structuredContent"]["arrived"]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(arrived.len(), 1, "{ordinary}");
+    assert_shared_cancellation_item(&arrived[0], expected_task_id, task_key);
+    assert!(ordinary["content"].as_array().unwrap().iter().any(|block| {
+        block["text"].as_str().is_some_and(|text| {
+            text.starts_with("Arrived\n")
+                && text.contains("A task was canceled · open in Lorebay: ")
+                && !text.contains("alice")
+                && !text.contains(&format!("{task_key} canceled"))
+                && !text.contains("Secret cancel reason")
+        })
+    }));
+}
+
+fn assert_shared_cancellation_item(item: &Value, expected_task_id: &Value, task_key: &str) {
+    assert_eq!(item["kind"], "cancellation");
+    assert_eq!(item["task_id"], *expected_task_id);
+    assert!(item.get("key").is_none(), "{item}");
+    let words = item["words"].as_str().unwrap();
+    assert!(
+        words.starts_with("A task was canceled · open in Lorebay: "),
+        "{item}"
+    );
+    assert!(!words.contains(&format!("{task_key} canceled")), "{item}");
 }
 
 fn assert_shared_arrivals(
@@ -873,7 +968,73 @@ async fn ordinary_mcp_delivery_acknowledges_and_list_arrivals_seen_advances_curs
     }));
 
     assert_cleared_and_seen(&server, &agent, &alice, (&alice_id, &a0)).await;
+    assert_session_start_preserves_unacked_held_task_arrival(&server, &agent, &alice, &alice_id)
+        .await;
     server.stop().await;
+}
+
+async fn assert_session_start_preserves_unacked_held_task_arrival(
+    server: &Server,
+    agent: &Value,
+    alice: &Value,
+    alice_id: &str,
+) {
+    let held_task = call(
+        server,
+        agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Claimed before session start","session_id":"ord"}),
+    )
+    .await;
+    let q_held = call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"task_id":held_task["task_id"],"to":alice_id,"question":"Held Q?","wait":false,"session_id":"ord"}),
+    )
+    .await;
+    reply_answer(server, alice, &q_held, "Held answer").await;
+
+    post_json(
+        server,
+        agent,
+        &format!(
+            "{}/{}/claim",
+            tasks_path(),
+            held_task["task_id"].as_str().unwrap()
+        ),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
+
+    let other_agent = authorize_for(server, alice, "Waiting generator").await;
+    let q_waiting = ask_in_space(
+        server,
+        &other_agent,
+        &namespace_space_path("team"),
+        alice_id,
+        "Waiting snapshot Q?",
+    )
+    .await;
+
+    let start = call(server, agent, "get_session_start", json!({})).await;
+    assert_eq!(
+        start["waiting"]["items"][0]["request_id"], q_waiting["id"],
+        "{start}"
+    );
+
+    let arrivals = call(server, agent, "list_arrivals", json!({})).await;
+    let items = arrivals["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{arrivals}");
+    assert_eq!(items[0]["kind"], "answer");
+    assert_eq!(items[0]["request_id"], q_held["id"]);
+    assert!(
+        items[0]["words"]
+            .as_str()
+            .is_some_and(|words| words.contains("Held answer")),
+        "{arrivals}"
+    );
 }
 
 async fn ask_two_ord(server: &Server, agent: &Value, to: &str) -> (Value, Value) {
