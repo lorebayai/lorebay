@@ -59,12 +59,14 @@ export function LoadingTask({
           <Skeleton className={css.loadingLine} />
         </div>
       </div>
-      <div className={pageCss.main} aria-hidden="true">
+      <div
+        className={[pageCss.main, css.loadingMain].join(" ")}
+        aria-hidden="true"
+      >
         <div className={css.loadingTabs}>
-          <Skeleton />
-          <Skeleton />
-          <Skeleton />
-          <Skeleton />
+          {(decision ? [1, 2, 3, 4] : [1, 2]).map((tab) => (
+            <Skeleton key={tab} />
+          ))}
         </div>
         <div className={css.loadingReader}>
           <div className={css.loadingToolbar}>
@@ -95,16 +97,14 @@ export function LoadingTask({
             <Skeleton className={css.loadingAction} />
           </div>
         )}
-        {!phone && (
-          <div className={css.loadingFacts}>
-            {(decision ? [1, 2, 3, 4] : [1]).map((row) => (
-              <div key={row}>
-                <Skeleton className={css.loadingPill} />
-                <Skeleton className={css.loadingLine} />
-              </div>
-            ))}
-          </div>
-        )}
+        <div className={css.loadingFacts}>
+          {(decision ? [1, 2, 3, 4] : [1, 2]).map((row) => (
+            <div key={row}>
+              <Skeleton className={css.loadingPill} />
+              <Skeleton className={css.loadingLine} />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

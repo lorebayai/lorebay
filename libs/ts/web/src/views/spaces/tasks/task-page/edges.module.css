@@ -34,9 +34,11 @@
 
 .loadingTabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 3.5rem));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 3.5rem);
   gap: var(--space-md);
   align-items: center;
+  justify-content: start;
   min-block-size: var(--space-control-lg);
   margin-block-end: var(--space-sm);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
@@ -48,10 +50,6 @@
   background: var(--color-surface-raised);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sheet);
-}
-
-.loadingReader {
-  min-block-size: min(34rem, 65dvh);
 }
 
 .loadingToolbar {
@@ -111,30 +109,43 @@
 }
 
 .loading[data-phone] .loadingRail {
-  inset-block-start: auto;
-  inset-block-end: 0;
-  margin-block-start: auto;
+  display: contents;
+}
+
+.loading[data-phone] .loadingFacts {
+  order: 1;
+}
+
+.loading[data-phone] .loadingMain {
+  order: 2;
 }
 
 .loading[data-phone] .loadingDecision {
+  display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   align-items: center;
+  order: 3;
+  margin-block-start: auto;
   padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
   padding-inline-start: max(var(--space-md), env(safe-area-inset-left));
   padding-inline-end: max(var(--space-md), env(safe-area-inset-right));
 }
 
-.loading[data-phone] .loadingReader {
-  min-block-size: 0;
-}
-
 /* A phone keeps the server's wide markup until the task arrives. */
 @media (width < 640px) {
-  .loading[data-server-markup]:not([data-decision]) .loadingReader {
-    min-block-size: 0;
+  .loading[data-server-markup] .loadingRail {
+    display: contents;
   }
-}
 
-.loading[data-phone][data-decision] .loadingReader {
-  min-block-size: 90dvh;
+  .loading[data-server-markup] .loadingFacts {
+    order: 1;
+  }
+
+  .loading[data-server-markup] .loadingMain {
+    order: 2;
+  }
+
+  .loading[data-server-markup] .loadingDecision {
+    order: 3;
+  }
 }
