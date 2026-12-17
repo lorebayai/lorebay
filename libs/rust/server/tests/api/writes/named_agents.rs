@@ -132,17 +132,6 @@ async fn tool_timeouts(
         "Internal Server Error",
     )
     .await;
-    policy.deny_session_work.store(true, Ordering::SeqCst);
-    let refused = json_call(
-        addresses.0,
-        ("GET", "/api/v1/namespaces/team/session-start"),
-        &token,
-        Value::Null,
-        403,
-    )
-    .await;
-    assert_eq!(refused["code"], "test.policy_refused");
-    policy.deny_session_work.store(false, Ordering::SeqCst);
     assert_noticed_timeout((addresses.0, person, &token), (prompt, &joined), policy).await;
 }
 

@@ -9,8 +9,8 @@ use lorebay_core::{
     TaskFinishInput, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult, TaskState,
     TaskTextError, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
     create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
-    list_task_groups, list_tasks, plan_task, read_agent_file_content, read_space, read_task,
-    read_task_by_id, read_task_results, resolve_space, start_agent_file_store,
+    list_task_groups, plan_task, read_agent_file_content, read_space, read_task, read_task_by_id,
+    read_task_results, resolve_space, start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -115,12 +115,15 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
         }))
         .await;
         assert_consecutive(tasks.into_iter().map(|task| task.key), "T");
-        let listed = list_tasks(
+        let listed = list_task_groups(
             &fixture.state,
             &fixture.person,
             SPACE,
             page(),
-            filters(None),
+            TaskGroupQuery {
+                filters: filters(None),
+                group: None,
+            },
         )
         .await
         .unwrap();
@@ -431,12 +434,15 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
             ("\u{00E4}", vec!["T-2"]),
             ("headlinematch", vec![result.key.as_str()]),
         ] {
-            let listed = list_tasks(
+            let listed = list_task_groups(
                 &fixture.state,
                 &fixture.person,
                 SPACE,
                 page(),
-                filters(Some(keyword)),
+                TaskGroupQuery {
+                    filters: filters(Some(keyword)),
+                    group: None,
+                },
             )
             .await
             .unwrap();
@@ -582,10 +588,19 @@ async fn assert_task_list_policy(fixture: &helpers::Fixture, space: &str) {
                 ..Gates::default()
             });
             assert_eq!(
-                list_tasks(&state, caller, SPACE, page(), filters(None))
-                    .await
-                    .unwrap_err()
-                    .code(),
+                list_task_groups(
+                    &state,
+                    caller,
+                    SPACE,
+                    page(),
+                    TaskGroupQuery {
+                        filters: filters(None),
+                        group: None,
+                    },
+                )
+                .await
+                .unwrap_err()
+                .code(),
                 "test.read_refused"
             );
             let namespace = list_namespace_tasks(&state, caller, page()).await;

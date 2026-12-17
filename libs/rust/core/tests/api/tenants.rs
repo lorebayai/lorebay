@@ -1645,7 +1645,7 @@ async fn assert_person_tasks(
     caller: &Caller,
     expected: &[(&str, &str)],
 ) -> anyhow::Result<()> {
-    let page = lorebay_core::list_tasks(
+    let page = lorebay_core::list_task_groups(
         &fixture.state,
         caller,
         super::helpers::SPACE,
@@ -1653,7 +1653,10 @@ async fn assert_person_tasks(
             page_size: 1,
             cursor: None,
         },
-        alice_filter(),
+        lorebay_core::TaskGroupQuery {
+            filters: alice_filter(),
+            group: None,
+        },
     )
     .await?;
     let actual: Vec<_> = page

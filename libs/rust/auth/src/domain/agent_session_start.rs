@@ -1,10 +1,9 @@
 use std::slice::from_ref;
 
 use lorebay_core::{
-    AgentIdentity, Caller, CallerError, PageOptions, SpacePart5, TaskFilters, TaskGroup,
-    TaskGroupQuery, and_list, list_task_groups, list_tasks, person_by_id,
-    read_agent_session_start_spaces, read_agent_waiting, read_space, read_space_knowledge_part5,
-    read_tasks_by_id, resolve_space,
+    AgentIdentity, Caller, CallerError, PageOptions, SpacePart5, and_list, person_by_id,
+    read_agent_session_start_spaces, read_agent_session_start_tasks, read_agent_waiting,
+    read_space, read_space_knowledge_part5, resolve_space,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -61,21 +60,23 @@ pub async fn read_space_session_start(
         .ok_or(NamedAgentError::NotFound)?;
     transaction.commit().await?;
     let space = read_space(&state.library, &caller, space_id).await?;
+    let part2 = read_agent_session_start_tasks(&state.library, &caller).await?;
     let waiting = read_agent_waiting(&state.library, &caller, row.posts).await?;
-    let work = vec![supported_work(state, &caller, &space.id).await?];
     let part5 = read_space_knowledge_part5(&state.library, &caller, &space.id).await?;
+    let text = compose_session_text(&part2.text, Some(&part5.text));
     Ok(json!({
         "agent": agent,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": binding,
         "spaces": [space],
         "pending": [],
-        "work": work,
+        "tasks": part2.tasks,
+        "more": part2.more,
         "waiting": waiting,
         "space": part5.space,
         "rules": part5.rules,
         "map": part5.map,
-        "text": part5.text,
+        "text": text,
     }))
 }
 
@@ -234,18 +235,15 @@ async fn named_start(
             json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting.elsewhere,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, &caller).await?)}),
         );
     }
-    let mut work = Vec::new();
-    for space in &spaces.items {
-        // Each public space read applies its own caller policy and current membership.
-        work.push(supported_work(state, &caller, &space.id).await?);
-    }
+    let part2 = read_agent_session_start_tasks(&state.library, &caller).await?;
     let mut response = json!({
         "agent": agent,
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": binding,
         "spaces": spaces.items,
         "pending": pending,
-        "work": work,
+        "tasks": part2.tasks,
+        "more": part2.more,
         "waiting": waiting,
     });
     let part5 = match selected_part5 {
@@ -258,9 +256,9 @@ async fn named_start(
     attach_part5_or_prompt(
         &mut response,
         part5,
+        &part2.text,
         &spaces.items,
-        &agent.name,
-        &sponsor.name,
+        (&agent.name, &sponsor.name),
     );
     Ok(response)
 }
@@ -317,15 +315,16 @@ fn pending_start_response(pending: &[lorebay_core::AgentAdmission]) -> Value {
 fn attach_part5_or_prompt(
     response: &mut Value,
     part5: Option<SpacePart5>,
+    part2_text: &str,
     spaces: &[lorebay_core::Space],
-    agent_name: &str,
-    sponsor_name: &str,
+    (agent_name, sponsor_name): (&str, &str),
 ) {
     if let Some(part5) = part5 {
+        let text = compose_session_text(part2_text, Some(&part5.text));
         response["space"] = json!(part5.space);
         response["rules"] = json!(part5.rules);
         response["map"] = json!(part5.map);
-        response["text"] = json!(part5.text);
+        response["text"] = json!(text);
         return;
     }
     if spaces.len() > 1 {
@@ -333,70 +332,23 @@ fn attach_part5_or_prompt(
             .iter()
             .map(|space| space.name.clone())
             .collect::<Vec<_>>();
-        response["text"] = json!(format!(
+        let prompt = format!(
             "{agent_name} works in {}; ask {sponsor_name} which one this session is for.",
             and_list(&names)
-        ));
+        );
+        response["text"] = json!(compose_session_text(part2_text, Some(&prompt)));
+    } else if !part2_text.is_empty() {
+        response["text"] = json!(part2_text);
     }
 }
 
-async fn supported_work(
-    state: &AuthState,
-    caller: &Caller,
-    space: &str,
-) -> Result<Value, NamedAgentError> {
-    let own = list_tasks(
-        &state.library,
-        caller,
-        space,
-        page(),
-        TaskFilters::builder()
-            .person(None)
-            .agent(Some(caller.agent()?.into()))
-            .state(None)
-            .own(true)
-            .keyword(None)
-            .build(),
-    )
-    .await?;
-    let next_cursor = own.next_cursor;
-    let ids = own
-        .items
-        .iter()
-        .map(|task| task.task_id.expose().as_str())
-        .collect::<Vec<_>>();
-    let tasks = read_tasks_by_id(&state.library, caller, space, &ids, page().page_size)
-        .await?
-        .into_iter().map(|read| json!({"space":read.space,"task":read.task,"checkpoints":read.outline.map(|page|json!({"items":page.items,"next_cursor":page.next_cursor})),"files":read.files})).collect::<Vec<_>>();
-    let available = list_task_groups(
-        &state.library,
-        caller,
-        space,
-        page(),
-        TaskGroupQuery {
-            filters: TaskFilters::builder()
-                .person(None)
-                .agent(None)
-                .state(None)
-                .own(false)
-                .claimable(true)
-                .keyword(None)
-                .build(),
-            group: Some(TaskGroup::Planned),
-        },
-    )
-    .await;
-    let mut supported = json!({"space":space,"tasks":{"items":tasks,"next_cursor":next_cursor}});
-    match available {
-        Ok(page) => {
-            supported["claimable"] = json!({"items":page.items,"next_cursor":page.next_cursor})
-        }
-        Err(lorebay_core::TaskError::Access(lorebay_core::TaskAccessError::Space(
-            lorebay_core::SpaceAccessError::PermissionRequired,
-        ))) => {}
-        Err(error) => return Err(error.into()),
+fn compose_session_text(part2: &str, tail: Option<&str>) -> String {
+    match (part2.is_empty(), tail.filter(|text| !text.is_empty())) {
+        (true, None) => String::new(),
+        (false, None) => part2.to_owned(),
+        (true, Some(tail)) => tail.to_owned(),
+        (false, Some(tail)) => format!("{part2}\n\n{tail}"),
     }
-    Ok(supported)
 }
 
 fn page() -> PageOptions {

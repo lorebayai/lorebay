@@ -1,0 +1,146 @@
+use std::iter::once;
+
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+
+use super::agent_waiting::SESSION_START_OPERATION;
+use super::space_access::check_active_person;
+use super::stored::{require_stored_id, stored_time};
+use super::tasks::{namespace_task_items, namespace_task_spaces};
+use super::{NamespaceTaskSummary, TaskError, TaskState, TaskSummary};
+use crate::repository::{NamespaceTaskQuery, TaskRepository};
+use crate::{CallTarget, Caller, LibraryState};
+
+const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
+// Shortest task line exceeds 20 chars, so 200 candidates always fills < 2,000 characters.
+const SESSION_START_TASKS_CANDIDATE_LIMIT: u64 = 200;
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SessionStartMore {
+    pub tasks: u64,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentSessionTasks {
+    pub text: String,
+    pub tasks: Vec<NamespaceTaskSummary>,
+    pub more: SessionStartMore,
+}
+
+/// Reads the agent's held working and waiting tasks across allowed spaces under 2,000 characters.
+pub async fn read_agent_session_start_tasks(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<AgentSessionTasks, TaskError> {
+    state
+        .run_read(
+            caller,
+            SESSION_START_OPERATION,
+            CallTarget::None,
+            async |handle| {
+                check_active_person(handle, caller).await?;
+                let agent_id = require_stored_id(caller.agent()?)?;
+                let query = NamespaceTaskQuery::builder()
+                    .tenant_id(caller.tenant_id.as_str())
+                    .person_id(caller.person_id())
+                    .agent_id(Some(agent_id))
+                    .holder(Some(agent_id))
+                    .build();
+                let spaces =
+                    namespace_task_spaces(state, handle, caller, SESSION_START_OPERATION, &query)
+                        .await?;
+                let now = state.now_millis()?;
+                let repository = TaskRepository::builder()
+                    .connection(handle.transaction())
+                    .snapshot(Some((
+                        stored_time(now)?,
+                        state.settings().task_timers.claim_lease,
+                    )))
+                    .build();
+                let total = repository.count_namespace(&query, &spaces).await?;
+                if total == 0 {
+                    return Ok(AgentSessionTasks {
+                        text: String::new(),
+                        tasks: Vec::new(),
+                        more: SessionStartMore { tasks: 0 },
+                    });
+                }
+                let records = repository
+                    .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
+                    .await?;
+                let items = namespace_task_items(handle, caller, records, now).await?;
+                Ok(pack_session_start_tasks(items, total))
+            },
+        )
+        .await
+}
+
+fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> AgentSessionTasks {
+    let mut lines = Vec::new();
+    let mut tasks = Vec::new();
+    let mut more = total;
+    for item in items {
+        let Some(remaining) = more.checked_sub(1) else {
+            break;
+        };
+        let line = task_line(&item);
+        let closing = more_tasks_line(remaining);
+        let candidate = lines
+            .iter()
+            .chain(once(&line))
+            .chain(closing.as_ref())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        if candidate.chars().count() >= SESSION_START_TASKS_TEXT_LIMIT {
+            break;
+        }
+        lines.push(line);
+        tasks.push(item);
+        more = remaining;
+    }
+    if let Some(closing) = more_tasks_line(more) {
+        lines.push(closing);
+    }
+    AgentSessionTasks {
+        text: lines.join("\n"),
+        tasks,
+        more: SessionStartMore { tasks: more },
+    }
+}
+
+fn task_line(item: &NamespaceTaskSummary) -> String {
+    let summary = &item.summary;
+    let status = task_status_words(summary);
+    match &summary.latest_checkpoint {
+        Some(checkpoint) => format!(
+            "{} · {} · {} · {status} · {}",
+            summary.key, summary.title, item.space.name, checkpoint.headline
+        ),
+        None => format!(
+            "{} · {} · {} · {status}",
+            summary.key, summary.title, item.space.name
+        ),
+    }
+}
+
+fn task_status_words(summary: &TaskSummary) -> &'static str {
+    match summary.state {
+        TaskState::Working if summary.claim.as_ref().is_some_and(|claim| claim.lapsed) => {
+            "Working · claim lapsed"
+        }
+        TaskState::Working => "Working",
+        TaskState::Waiting => "Waiting on a person",
+        _ => "",
+    }
+}
+
+fn more_tasks_line(more: u64) -> Option<String> {
+    match more {
+        0 => None,
+        1 => Some("1 more task · ask for your tasks".to_owned()),
+        n => Some(format!("{n} more tasks · ask for your tasks")),
+    }
+}

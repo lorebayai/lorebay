@@ -8,6 +8,23 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (Web API, MCP, OpenAPI):** `get_session_start`
+  (`GET /v1/namespaces/{namespace}/session-start`,
+  `GET /v1/namespaces/{namespace}/agents/{agent}/session-start`, MCP
+  `get_session_start`, OpenAPI, and `create_space`'s `session_start`) drops
+  `work` (including `work[].tasks.next_cursor`, checkpoint pages, files, and
+  `claimable`) and returns Part 2 top-level `tasks` (in `NamespaceTaskSummary`
+  shape, with RFC 3339 timestamps on HTTP and epoch millis on MCP) and `more`
+  (`{ "tasks": n }`) under 2,000 characters, with Part 2 lines in `text` ahead
+  of Part 5.
+- **Breaking (Host policy):** `get_session_start` no longer consults the
+  Host's `list_tasks` space policy or per-task `get_task` policy; Part 2 asks
+  `get_session_start` per space and filters refused spaces.
+- **Breaking (Library):** `lorebay-core` adds
+  `read_agent_session_start_tasks`, `AgentSessionTasks`, and
+  `SessionStartMore`, and removes `lorebay_core::list_tasks` and
+  `lorebay_core::read_tasks_by_id` (callers use `list_task_groups` and
+  `read_task_by_id`).
 - `lorebay agent ok <agent> [--space <space>] [--no-wait]` and
   `lorebay request approve <request> [--no-wait]` open the namespace's Inbox in
   the browser for pending lead agent-join OKs and poll until decided, or print

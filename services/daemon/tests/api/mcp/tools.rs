@@ -1748,7 +1748,7 @@ async fn assert_mcp_multi_and_refusals(
     assert_eq!(
         multi["text"],
         format!(
-            "Harbor works in Annual plans and Ops; ask {TEST_USERNAME} which one this session is for."
+            "T-1 · Draft knowledge · Annual plans · Working\n\nHarbor works in Annual plans and Ops; ask {TEST_USERNAME} which one this session is for."
         )
     );
     for absent in ["space", "rules", "map"] {
@@ -1767,7 +1767,9 @@ async fn assert_mcp_multi_and_refusals(
             .unwrap()
             .contains("Waiting space")
     );
-    for absent in ["space", "rules", "map", "text", "work", "waiting"] {
+    for absent in [
+        "space", "rules", "map", "text", "work", "tasks", "more", "waiting",
+    ] {
         assert!(pending_start.get(absent).is_none());
     }
     for (bad_id, expected_code) in [
