@@ -47,7 +47,7 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
         (json!({"state":"closed"}), malformed),
         (json!({"state":null}), malformed),
         (json!({"state":false}), malformed),
-        (json!({"result":{"body":"x".repeat(100_001)}}), failed),
+        (json!({"result":{"next":"x".repeat(20_001)}}), failed),
         (json!({"result":{}}), failed),
         (json!({"result":null}), malformed),
         (json!({"result":false}), malformed),
@@ -149,6 +149,10 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
     server.stop().await;
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "scenario updates title/result to done and checks post-finish guards"
+)]
 async fn update_and_refuse_reopen(
     server: &Server,
     person: &Value,
@@ -162,7 +166,7 @@ async fn update_and_refuse_reopen(
         "update_task",
         json!({
             "task_id":task["task_id"], "title":"Revised title", "state":"done",
-            "result":{"headline":"First result", "body":"# Findings\nFirst result"}
+            "result":{"headline":"First result", "next":"First result"}
         }),
         version,
     )
@@ -171,7 +175,16 @@ async fn update_and_refuse_reopen(
     assert_eq!(updated["state"], "done");
     assert_eq!(
         updated["result"],
-        json!({"headline":"First result", "body":"# Findings\nFirst result", "verified": []})
+        json!({
+            "headline":"First result",
+            "deliverables":[],
+            "decisions":[],
+            "verified":[],
+            "open":[],
+            "next":"First result",
+            "confidence":null,
+            "empty_sections":["deliverables","decisions","verified","open","confidence"]
+        })
     );
     assert_eq!(updated["result_version"], 1);
     assert_eq!(updated["agent_name"], "Research agent");

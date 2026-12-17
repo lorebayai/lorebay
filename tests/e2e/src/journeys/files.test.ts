@@ -88,7 +88,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
             task_id: task.task_id,
             result: {
               headline: "Closed 21 bugs in two weeks.",
-              body: "See bugs.txt for the weekly counts.",
+              next: "See bugs.txt for the weekly counts.",
             },
             state: "done",
           }),

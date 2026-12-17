@@ -5,8 +5,8 @@ use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, DEFAULT_PAGE_SIZE,
     KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE,
-    MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, RESULT_MAX_CHARACTERS,
-    TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TaskGroup,
+    MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS,
+    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TaskGroup,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
@@ -100,7 +100,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, body, verified?, verified_count?} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, and items empty when the newest alone is larger; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, and items empty when the newest alone is larger; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -386,7 +386,7 @@ fn review_task() -> (ToolName, Tool) {
 fn update_task() -> (ToolName, Tool) {
     tool(
         ToolName::UpdateTask,
-        "Change or end a task using task_id, not a task key. While working or waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Done, failed and canceled are final (create a new task instead): any title, result or different-state write on a finished task, or finishing a planned task, returns task.state_invalid. For draft changes (state omitted, planned or working), pass title and/or result ({headline?, body?}); result replaces the whole result, {} is refused, and result.verified, review and reviewer are refused. For done, pass title and/or result ({headline?, body?, verified?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID); the supplied or stored result must have a one-line headline (1-200 chars; body up to 100,000; verified section up to 20,000 chars across all items), repeating bare done with no title, result or review ask is a no-op, and reason, tried, needs, next and side_effects are refused. For failed, pass a one-line string reason (1-2,000 chars) and optional title, result (without verified) and notes tried, needs and next (1-20,000 chars); side_effects, review and reviewer are refused. For canceled, pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; one-line words 1-2,000 chars; of is another task_id in the same space, required only with duplicate) and optional side_effects (1-20,000 chars); title, result, tried, needs, next, review and reviewer are refused. Returns the updated task and its task_title.",
+        "Change or end a task using task_id, not a task key. While working or waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Done, failed and canceled are final (create a new task instead): any title, result or different-state write on a finished task, or finishing a planned task, returns task.state_invalid. For draft changes (state omitted, planned or working), pass title and/or result ({headline?, decisions?, verified?, open?, next?, confidence?}); result replaces the whole result, {} is refused, each section other than headline is capped at 20,000 characters, and review and reviewer are refused. For done, pass title and/or result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no title, result or review ask is a no-op, and reason, tried, needs, next and side_effects are refused. For failed, pass a one-line string reason (1-2,000 chars) and optional title, result and notes tried, needs and next (1-20,000 chars); side_effects, review and reviewer are refused. For canceled, pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; one-line words 1-2,000 chars; of is another task_id in the same space, required only with duplicate) and optional side_effects (1-20,000 chars); title, result, tried, needs, next, review and reviewer are refused. Returns the updated task and its task_title.",
         json!({
             "task_id":{"type":"string"},
             "title":{"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS},
@@ -403,27 +403,7 @@ fn update_task() -> (ToolName, Tool) {
                 "required":["code", "words"],
                 "additionalProperties":false
             },
-            "result":{
-                "type":"object",
-                "properties":{
-                    "headline":{"type":"string", "minLength":1, "maxLength":RESULT_HEADLINE_MAX_CHARACTERS},
-                    "body":{"type":"string", "maxLength":RESULT_MAX_CHARACTERS},
-                    "verified":{
-                        "type":"array",
-                        "items":{
-                            "type":"object",
-                            "properties":{
-                                "what":{"type":"string", "minLength":1},
-                                "outcome":{"type":"string", "enum":["pass", "fail", "not_run"]},
-                                "evidence":{"type":"string", "minLength":1}
-                            },
-                            "required":["what", "outcome"],
-                            "additionalProperties":false
-                        }
-                    }
-                },
-                "additionalProperties":false
-            },
+            "result": update_task_result_schema(),
             "tried":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
             "needs":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
             "next":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
@@ -434,6 +414,66 @@ fn update_task() -> (ToolName, Tool) {
         &["task_id"],
         false,
     )
+}
+
+fn update_task_result_schema() -> Value {
+    json!({
+        "type":"object",
+        "properties":{
+            "headline":{"type":"string", "minLength":1, "maxLength":RESULT_HEADLINE_MAX_CHARACTERS},
+            "decisions":{
+                "type":"array",
+                "items":{
+                    "type":"object",
+                    "properties":{
+                        "choice":{"type":"string", "minLength":1},
+                        "reason":{"type":"string", "minLength":1},
+                        "alternatives_ruled_out":{"type":"string", "minLength":1},
+                        "dead_ends":{"type":"string", "minLength":1}
+                    },
+                    "required":["choice"],
+                    "additionalProperties":false
+                }
+            },
+            "verified":{
+                "type":"array",
+                "items":{
+                    "type":"object",
+                    "properties":{
+                        "what":{"type":"string", "minLength":1},
+                        "outcome":{"type":"string", "enum":["pass", "fail", "not_run"]},
+                        "evidence":{"type":"string", "minLength":1}
+                    },
+                    "required":["what", "outcome"],
+                    "additionalProperties":false
+                }
+            },
+            "open":{
+                "type":"array",
+                "items":{
+                    "type":"object",
+                    "properties":{
+                        "kind":{"type":"string", "enum":["note", "watch_for"], "default":"note"},
+                        "text":{"type":"string", "minLength":1},
+                        "if_happens":{"type":"string", "minLength":1}
+                    },
+                    "required":["text"],
+                    "additionalProperties":false
+                }
+            },
+            "next":{"type":"string", "minLength":1},
+            "confidence":{
+                "type":"object",
+                "properties":{
+                    "level":{"type":"string", "enum":["high", "medium", "low"]},
+                    "reason":{"type":"string", "minLength":1}
+                },
+                "required":["level", "reason"],
+                "additionalProperties":false
+            }
+        },
+        "additionalProperties":false
+    })
 }
 
 fn list_tasks() -> (ToolName, Tool) {

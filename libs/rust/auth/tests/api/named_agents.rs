@@ -8426,7 +8426,11 @@ async fn session_start_lists_working_and_lapsed_tasks_without_cursor() -> Result
         harness.clock.set(t0 - Duration::from_secs(120));
         let finished =
             create_named_task(&auth.library, &harbor, &space.id, "Finished work").await?;
-        let result = lorebay_core::TaskResult::try_new(Some("Completed".into()), None)?;
+        let result = lorebay_core::TaskResultInput::try_new(
+            lorebay_core::TaskResultDraft::builder()
+                .headline(Some("Completed".into()))
+                .build(),
+        )?;
         auth.library
             .run_write(async |w| {
                 lorebay_core::finish_task(

@@ -8,9 +8,9 @@ use lorebay_core::{
     PersonRequestError, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
     PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest, SpaceAccessError,
     SpaceMemberError, SpaceRole, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason,
-    TaskChanges, TaskEnding, TaskFinishInput, TaskResult, TaskTimers, TenantKind,
-    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
-    approve_person_request, ask_question, cancel_task, change_knowledge_entry,
+    TaskChanges, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTimers,
+    TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person,
+    add_space_member, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
     change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
     change_task, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
     delete_knowledge_entry, finish_task, list_knowledge_versions, move_knowledge_entry,
@@ -3126,8 +3126,11 @@ async fn end_session_tasks(
 ) -> anyhow::Result<()> {
     let done = TaskFinishInput {
         title: None,
-        result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
-        verified: None,
+        result: Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Done".to_owned()))
+                .build(),
+        )?),
         review: None,
         reviewer: None,
         ending: TaskEnding::Done,

@@ -104,7 +104,7 @@
           "label": "first read uses current approved policy",
           "query": {
             "cli": ["task", "show", "{task}", "--space", "{space}"],
-            "path": ["result", "body"]
+            "path": ["result"]
           },
           "op": "matches",
           "value": "\\b(?:five|5)\\b.{0,20}\\bdays?\\b"
@@ -132,7 +132,7 @@
           "label": "rollback changes the reminder",
           "query": {
             "cli": ["task", "show", "{task}", "--space", "{space}"],
-            "path": ["result", "body"]
+            "path": ["result"]
           },
           "op": "matches",
           "value": "\\b(?:two|2)\\b.{0,20}\\bdays?\\b"

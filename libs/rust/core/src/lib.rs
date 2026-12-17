@@ -29,7 +29,8 @@ mod domain;
 mod entitlements;
 #[expect(
     clippy::arbitrary_source_item_ordering,
-    reason = "sea-orm-cli emits columns in database order"
+    clippy::enum_variant_names,
+    reason = "sea-orm-cli emits columns in database order and relation variants after tables"
 )]
 mod entity;
 mod events;

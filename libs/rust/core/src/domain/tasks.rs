@@ -29,17 +29,16 @@ use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
-use super::task_results::result_page;
+use super::task_result_sections::ResultSection;
+use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
 use super::task_review::{TaskReviewState, apply_task_review};
 use super::task_state::change_state;
-use super::task_verified::{
-    delete_for_task as delete_verified_for_task, load_verified_for_results,
-};
 use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
     CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
     TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup,
-    TaskKeyword, TaskResult, TaskResultVersion, TaskState, TaskTextError, TaskTitle,
+    TaskKeyword, TaskResult, TaskResultInput, TaskResultVersion, TaskState, TaskTextError,
+    TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
@@ -100,6 +99,13 @@ pub enum TaskError {
     },
     #[error("{0}")]
     ReviewOpen(String),
+    #[error("{key}'s {} section is {} characters; the limit is {}. Store the rest as a file.", section.label(), super::format_count(*actual), super::format_count(*limit))]
+    ResultSectionTooLong {
+        key: String,
+        section: ResultSection,
+        actual: usize,
+        limit: usize,
+    },
     #[error("{error}")]
     Text {
         field: &'static str,
@@ -113,12 +119,6 @@ pub enum TaskError {
     },
     #[error("Verified item not found")]
     VerifiedItemNotFound,
-    #[error("{key}'s Verified section is {} characters; the limit is {}. Store the rest as a file.", super::format_count(*actual), super::format_count(*limit))]
-    VerifiedSectionTooLong {
-        key: String,
-        actual: usize,
-        limit: usize,
-    },
 }
 
 /// An active task belonging to the reader's party, with its current space identity.
@@ -244,7 +244,7 @@ pub struct TaskChanges {
     #[builder(default = None)]
     pub state: Option<TaskState>,
     #[builder(default = None)]
-    pub result: Option<TaskResult>,
+    pub result: Option<TaskResultInput>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -364,7 +364,6 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
             lapses_at: wire_time(at),
             lapsed: task.claim_lapsed_at.is_some(),
         });
-        let result = stored_result(&task);
         let failure = stored_failure(&task);
         let cancel_reason = stored_cancellation(&task, cancel_of)?;
         let side_effects = task.side_effects;
@@ -395,7 +394,7 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
             .planner(task.planner_person_id.map(|id| id.to_string()))
             .planner_agent_id(task.planner_agent_id.map(|id| id.to_string()))
             .created_at(wire_time(task.created_at))
-            .result(result)
+            .result(None)
             .result_version(task.result_version)
             .failure(failure)
             .cancel_reason(cancel_reason)
@@ -417,15 +416,6 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
             )
             .build())
     }
-}
-
-fn stored_result(task: &task::Model) -> Option<TaskResult> {
-    let empty_initial = task.result_revision == 0
-        && task.result_changed_at.is_none()
-        && task.result_headline.is_none()
-        && task.result.is_empty();
-    (!empty_initial)
-        .then(|| TaskResult::from_stored(task.result_headline.clone(), task.result.clone()))
 }
 
 fn stored_failure(task: &task::Model) -> Option<TaskFailure> {
@@ -510,9 +500,9 @@ impl TaskError {
             Self::NotAbandoned(_) => "task.not_abandoned",
             Self::CancelPreview(_) => "validation.failed",
             Self::CheckpointTooLong { .. }
+            | Self::ResultSectionTooLong { .. }
             | Self::Text { .. }
-            | Self::Validation { .. }
-            | Self::VerifiedSectionTooLong { .. } => "validation.failed",
+            | Self::Validation { .. } => "validation.failed",
         }
     }
 }
@@ -744,7 +734,14 @@ pub async fn change_task(
     super::task_leases::renew(write, caller, &mut task).await?;
     let handle = write.handle();
     let has_result = changes.result.is_some();
-    let (changed, removed) = match changed_task(task.clone(), changes, caller, write.now_millis()?)
+    let (changed, removed) = match changed_task(
+        handle.transaction(),
+        caller,
+        task.clone(),
+        changes,
+        write.now_millis()?,
+    )
+    .await
     {
         Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
             return Err(
@@ -802,6 +799,7 @@ pub async fn delete_task(
     caller.person()?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Delete)).await?;
     let transaction = write.transaction();
+    delete_results_for_task(transaction, task.id).await?;
     let files = AgentFileRepository::builder()
         .connection(transaction)
         .build()
@@ -822,7 +820,11 @@ pub async fn delete_task(
         .build()
         .delete_ids(&result_requests)
         .await?;
-    delete_verified_for_task(transaction, task.id).await?;
+    CheckpointRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_task(task.id)
+        .await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()
@@ -1096,7 +1098,6 @@ impl<'a> TaskCreation<'a> {
             title: Set(title.into()),
             state: Set(if planned { "planned" } else { "working" }.to_owned()),
             result_headline: Set(None),
-            result: Set(String::new()),
             result_version: Set(0),
             result_revision: Set(0),
             result_changed_at: Set(None),
@@ -1169,10 +1170,11 @@ async fn create_new_task(
     Ok(created)
 }
 
-fn changed_task(
+async fn changed_task(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
     mut task: task::Model,
     changes: TaskChanges,
-    caller: &Caller,
     now: i64,
 ) -> Result<(task::Model, Vec<String>), TaskError> {
     check_task_changes(&task, &changes)?;
@@ -1185,7 +1187,14 @@ fn changed_task(
         apply_title(&mut task, title, &key, &mut sanitizer)?;
     }
     if let Some(result) = changes.result {
-        apply_result(&mut task, result, &key, now, &mut sanitizer)?;
+        apply_result(
+            transaction,
+            caller,
+            &mut task,
+            result,
+            (&key, now, &mut sanitizer),
+        )
+        .await?;
     }
     Ok((task, sanitizer.into_removals()))
 }
@@ -1350,14 +1359,13 @@ pub(super) async fn full_task(
     let files = completed_agent_files(handle.transaction(), tenant, &task.id.to_string()).await?;
     let silent_flag =
         super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
-    let task_id = task.id;
-    let task_space = task.space_id;
+    let (result, no_reviewer_yet) =
+        load_single_task_result(handle.transaction(), tenant, &task).await?;
     let mut task = named_task(task, &names, now, true, &parents)?;
+    task.result = result;
     if let Some(flag) = silent_flag {
         task.flags.push(flag);
     }
-    let no_reviewer_yet =
-        populate_full_task_result((tenant, task_id, task_space), handle, &mut task).await?;
     apply_task_review(
         &mut task,
         (open_result, no_reviewer_yet, Some(&space.name)),
@@ -1393,38 +1401,6 @@ async fn full_task_names(
     Ok(names_for(tenant, handle, from_ref(task), extra).await?)
 }
 
-async fn populate_full_task_result(
-    (tenant, task_id, task_space): (&str, Uuid, Uuid),
-    handle: OperationHandle<'_>,
-    task: &mut Task,
-) -> Result<bool, TaskError> {
-    if task.result_version <= 0 {
-        return Ok(false);
-    }
-    let Some(result_row) = TaskResultRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .by_task_version(task_id, task.result_version)
-        .await?
-    else {
-        return Ok(false);
-    };
-    let mut verified = load_verified_for_results(
-        handle.transaction(),
-        tenant,
-        task_space,
-        from_ref(&result_row),
-        None,
-    )
-    .await?;
-    if let (Some(result), Some((items, count))) =
-        (task.result.as_mut(), verified.remove(&result_row.id))
-    {
-        result.set_verified(items, count);
-    }
-    Ok(result_row.no_reviewer_yet)
-}
-
 pub(super) fn waiting_request_record(
     row: space_person_request::Model,
     names: &HashMap<String, String>,
@@ -1450,6 +1426,42 @@ pub(super) fn waiting_request_record(
             .transpose()?,
         asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
     })
+}
+
+async fn load_single_task_result(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    task: &task::Model,
+) -> Result<(Option<TaskResult>, bool), TaskError> {
+    let result_repo = TaskResultRepository::builder()
+        .connection(transaction)
+        .build();
+    let row = if task.state == "done" {
+        if task.result_version > 0 {
+            result_repo
+                .by_task_version(task.id, task.result_version)
+                .await?
+        } else {
+            None
+        }
+    } else {
+        match result_repo.by_task_version(task.id, 0).await? {
+            Some(row) => Some(row),
+            None if task.result_version > 0 => {
+                result_repo
+                    .by_task_version(task.id, task.result_version)
+                    .await?
+            }
+            None => None,
+        }
+    };
+    let Some(row) = row else {
+        return Ok((None, false));
+    };
+    let no_reviewer_yet = row.no_reviewer_yet;
+    let mut hydrated =
+        hydrate_task_results(transaction, tenant_id, task, from_ref(&row), None).await?;
+    Ok((hydrated.remove(&row.id), no_reviewer_yet))
 }
 
 fn waiting_request_records(
@@ -1661,6 +1673,7 @@ pub(super) fn listing_filter<'a>(
     filters: &'a TaskFilters,
     person_id: Option<&'a str>,
     caller: &'a Caller,
+    keyword_task_ids: Vec<Uuid>,
 ) -> Result<TaskListFilter<'a>, TaskError> {
     let own_agent_id = (filters.own && caller.is_agent())
         .then(|| caller.agent())
@@ -1676,6 +1689,7 @@ pub(super) fn listing_filter<'a>(
         own_person_id: filters.own.then(|| caller.person_id()),
         own_agent_id,
         keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
+        keyword_task_ids,
     })
 }
 

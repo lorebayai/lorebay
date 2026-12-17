@@ -211,7 +211,7 @@ pub(super) async fn file_detail(
     Ok(AgentFileDetail {
         file: file_summary(
             file,
-            &task,
+            task.number,
             &agent_names(tx, &[task.space_id]).await?,
             &people,
         )?,
@@ -223,13 +223,13 @@ pub(super) async fn file_detail(
 
 const CURRENT_FILE_VERSION: u64 = 1;
 
-fn file_summary(
+pub(super) fn file_summary(
     file: space_agent_file::Model,
-    task: &space_task::Model,
+    task_number: i64,
     names: &HashMap<Uuid, String>,
     people: &HashMap<String, String>,
 ) -> Result<SpaceFileSummary, AgentFileError> {
-    let task_key = format_key(KeyKind::Task, task.number);
+    let task_key = format_key(KeyKind::Task, task_number);
     let (title, kind, version) = if let Some(address) = file.link_address.as_deref() {
         let title = file.link_title.as_deref().unwrap_or(address).to_owned();
         (title, "link".to_owned(), None)
@@ -333,7 +333,7 @@ async fn list_task_file_page(
     let people = link_person_names(handle.transaction(), &caller.tenant_id, &files).await?;
     let items = files
         .into_iter()
-        .map(|file| file_summary(file, &task, &names, &people))
+        .map(|file| file_summary(file, task.number, &names, &people))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Page { items, next_cursor })
 }
@@ -412,7 +412,7 @@ async fn list_file_page(
             files: files
                 .iter()
                 .filter(|file| file.task_id == id)
-                .map(|file| file_summary(file.clone(), task, &names, &people))
+                .map(|file| file_summary(file.clone(), task.number, &names, &people))
                 .collect::<Result<_, _>>()?,
         });
     }

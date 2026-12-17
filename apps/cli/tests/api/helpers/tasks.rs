@@ -179,14 +179,19 @@ pub async fn task_with_agent_files(
     title: &str,
     result: &str,
 ) -> Value {
-    let (headline, body) = result.split_once('\n').unwrap_or((result, ""));
+    let (headline, next) = result.split_once('\n').unwrap_or((result, ""));
+    let result_payload = if next.is_empty() {
+        json!({"result": {"headline": headline}})
+    } else {
+        json!({"result": {"headline": headline, "next": next}})
+    };
     let task = create_task(server, space, agent, title).await;
     let id = task["task_id"].as_str().unwrap();
     server
         .json(
             Method::PATCH,
             &format!("{}/tasks/{id}", space_path(space)),
-            json!({"result": {"headline": headline, "body": body}}),
+            result_payload,
             agent["access_token"].as_str(),
         )
         .await;
@@ -195,13 +200,27 @@ pub async fn task_with_agent_files(
     register_task_agent_file(server, space, &task, agent, "pending.txt").await;
     let read = read_task(server, space, task["key"].as_str().unwrap()).await;
     assert_eq!(read["files"], json!([first, second]));
-    assert_eq!(
-        read["result"],
-        json!({
-            "headline": headline.replace('\u{202e}', ""),
-            "body": body.replace('\u{202e}', ""),
-        })
-    );
+    assert_eq!(read["result"]["headline"], headline.replace('\u{202e}', ""));
+    let deliverables = read["result"]["deliverables"].as_array().unwrap();
+    assert_eq!(deliverables.len(), 2);
+    assert_eq!(deliverables[0]["key"], first["key"]);
+    assert_eq!(deliverables[1]["key"], second["key"]);
+    assert_eq!(read["result"]["decisions"], json!([]));
+    assert_eq!(read["result"]["verified"], json!([]));
+    assert_eq!(read["result"]["open"], json!([]));
+    let expected_next = if next.is_empty() {
+        Value::Null
+    } else {
+        json!(next.replace('\u{202e}', ""))
+    };
+    assert_eq!(read["result"]["next"], expected_next);
+    assert_eq!(read["result"]["confidence"], Value::Null);
+    let expected_empty = if next.is_empty() {
+        json!(["decisions", "verified", "open", "next", "confidence"])
+    } else {
+        json!(["decisions", "verified", "open", "confidence"])
+    };
+    assert_eq!(read["result"]["empty_sections"], expected_empty);
     read
 }
 

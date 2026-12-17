@@ -14,11 +14,14 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(task()).await?;
+        manager.create_table(checkpoint()).await?;
         manager.create_table(task_result()).await?;
         manager.create_table(task_verified_item()).await?;
         manager.create_table(task_verified_outcome()).await?;
-        manager.create_table(checkpoint()).await?;
+        manager.create_table(task_result_decision()).await?;
+        manager.create_table(task_result_open_note()).await?;
         task_indexes(manager).await?;
+        result_section_indexes(manager).await?;
         Ok(())
     }
 }
@@ -68,6 +71,29 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     Ok(())
 }
 
+async fn result_section_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
+        index(
+            "space_task_verified_item_checkpoint_id_idx",
+            SpaceTaskVerifiedItem::Table,
+            [SpaceTaskVerifiedItem::CheckpointId],
+        ),
+        index(
+            "space_task_result_decision_checkpoint_id_idx",
+            SpaceTaskResultDecision::Table,
+            [SpaceTaskResultDecision::CheckpointId],
+        ),
+        index(
+            "space_task_result_open_note_checkpoint_id_idx",
+            SpaceTaskResultOpenNote::Table,
+            [SpaceTaskResultOpenNote::CheckpointId],
+        ),
+    ] {
+        manager.create_index(definition).await?;
+    }
+    Ok(())
+}
+
 fn task() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceTask::Table)
@@ -96,7 +122,6 @@ fn task() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpaceTask::CreatedAt))
         .col(text(SpaceTask::Title))
         .col(text(SpaceTask::State))
-        .col(text(SpaceTask::Result).default(""))
         .col(big_integer(SpaceTask::ResultVersion).default(0))
         .col(timestamp_with_time_zone_null(SpaceTask::StartedAt))
         .col(timestamp_with_time_zone_null(SpaceTask::EndedAt))
@@ -189,10 +214,6 @@ fn task_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceTask::StateReason)
                 .is_null()
                 .or(length(SpaceTask::StateReason).between(1, 2000)),
-        ))
-        .check((
-            "space_task_result_check",
-            length(SpaceTask::Result).lte(100000),
         ))
         .check(Expr::col(SpaceTask::State).is_in([
             "planned", "working", "waiting", "done", "failed", "canceled",
@@ -330,20 +351,61 @@ fn task_ending_state_checks(table: &mut TableCreateStatement) {
 }
 
 fn task_result() -> TableCreateStatement {
-    Table::create()
+    let mut statement = Table::create();
+    statement
         .table(SpaceTaskResult::Table)
         .col(uuid(SpaceTaskResult::Id).primary_key())
         .col(uuid(SpaceTaskResult::TaskId))
         .col(big_integer(SpaceTaskResult::Version))
-        .col(text(SpaceTaskResult::Headline))
+        .check((
+            "space_task_result_version_check",
+            Expr::col(SpaceTaskResult::Version).gte(0),
+        ))
+        .col(text_null(SpaceTaskResult::Headline))
         .check((
             "space_task_result_headline_check",
-            length(SpaceTaskResult::Headline).between(1, 200),
+            Expr::col(SpaceTaskResult::Headline)
+                .is_null()
+                .or(length(SpaceTaskResult::Headline).between(1, 200)),
         ))
-        .col(text(SpaceTaskResult::Result))
         .check((
-            "space_task_result_result_check",
-            length(SpaceTaskResult::Result).lte(100000),
+            "space_task_result_done_headline_check",
+            Expr::col(SpaceTaskResult::Version)
+                .eq(0)
+                .or(Expr::col(SpaceTaskResult::Headline).is_not_null()),
+        ))
+        .col(text_null(SpaceTaskResult::Next))
+        .check((
+            "space_task_result_next_check",
+            Expr::col(SpaceTaskResult::Next)
+                .is_null()
+                .or(length(SpaceTaskResult::Next).between(1, 20000)),
+        ));
+    add_task_result_confidence_and_meta(&mut statement);
+    statement
+}
+
+fn add_task_result_confidence_and_meta(statement: &mut TableCreateStatement) {
+    statement
+        .col(text_null(SpaceTaskResult::ConfidenceLevel))
+        .check((
+            "space_task_result_confidence_level_check",
+            Expr::col(SpaceTaskResult::ConfidenceLevel)
+                .is_null()
+                .or(Expr::col(SpaceTaskResult::ConfidenceLevel).is_in(["high", "medium", "low"])),
+        ))
+        .col(text_null(SpaceTaskResult::ConfidenceReason))
+        .check((
+            "space_task_result_confidence_reason_check",
+            Expr::col(SpaceTaskResult::ConfidenceReason)
+                .is_null()
+                .or(length(SpaceTaskResult::ConfidenceReason).between(1, 20000)),
+        ))
+        .check((
+            "space_task_result_confidence_pair_check",
+            Expr::col(SpaceTaskResult::ConfidenceLevel)
+                .is_null()
+                .eq(Expr::col(SpaceTaskResult::ConfidenceReason).is_null()),
         ))
         .col(uuid(SpaceTaskResult::PersonId))
         .col(uuid(SpaceTaskResult::AgentId))
@@ -359,11 +421,11 @@ fn task_result() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
+                .name("space_task_result_task_id_fkey")
                 .from(SpaceTaskResult::Table, SpaceTaskResult::TaskId)
                 .to(SpaceTask::Table, SpaceTask::Id)
-                .on_delete(ForeignKeyAction::Cascade),
-        )
-        .to_owned()
+                .on_delete(ForeignKeyAction::NoAction),
+        );
 }
 
 fn task_verified_item() -> TableCreateStatement {
@@ -393,6 +455,7 @@ fn task_verified_item() -> TableCreateStatement {
                 .is_null()
                 .or(length(SpaceTaskVerifiedItem::Evidence).between(1, 20000)),
         ))
+        .col(uuid_null(SpaceTaskVerifiedItem::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskVerifiedItem::CreatedAt))
         .index(
             Index::create()
@@ -411,7 +474,165 @@ fn task_verified_item() -> TableCreateStatement {
                 .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
                 .on_delete(ForeignKeyAction::NoAction),
         )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_verified_item_checkpoint_id_fkey")
+                .from(
+                    SpaceTaskVerifiedItem::Table,
+                    SpaceTaskVerifiedItem::CheckpointId,
+                )
+                .to(SpaceCheckpoint::Table, SpaceCheckpoint::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
         .to_owned()
+}
+
+fn task_result_decision() -> TableCreateStatement {
+    let mut table = Table::create()
+        .table(SpaceTaskResultDecision::Table)
+        .col(uuid(SpaceTaskResultDecision::Id).primary_key())
+        .col(uuid(SpaceTaskResultDecision::TaskResultId))
+        .col(big_integer(SpaceTaskResultDecision::Number))
+        .col(text(SpaceTaskResultDecision::Choice))
+        .col(text_null(SpaceTaskResultDecision::Reason))
+        .col(text_null(SpaceTaskResultDecision::AlternativesRuledOut))
+        .col(text_null(SpaceTaskResultDecision::DeadEnds))
+        .col(uuid_null(SpaceTaskResultDecision::CheckpointId))
+        .col(timestamp_with_time_zone(SpaceTaskResultDecision::CreatedAt))
+        .index(
+            Index::create()
+                .name("space_task_result_decision_task_result_id_number_key")
+                .unique()
+                .col(SpaceTaskResultDecision::TaskResultId)
+                .col(SpaceTaskResultDecision::Number),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_result_decision_task_result_id_fkey")
+                .from(
+                    SpaceTaskResultDecision::Table,
+                    SpaceTaskResultDecision::TaskResultId,
+                )
+                .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_result_decision_checkpoint_id_fkey")
+                .from(
+                    SpaceTaskResultDecision::Table,
+                    SpaceTaskResultDecision::CheckpointId,
+                )
+                .to(SpaceCheckpoint::Table, SpaceCheckpoint::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .to_owned();
+    decision_checks(&mut table);
+    table
+}
+
+fn decision_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_task_result_decision_number_check",
+            Expr::col(SpaceTaskResultDecision::Number).gte(1),
+        ))
+        .check((
+            "space_task_result_decision_choice_check",
+            length(SpaceTaskResultDecision::Choice).between(1, 20000),
+        ));
+    for (name, column) in [
+        (
+            "space_task_result_decision_reason_check",
+            SpaceTaskResultDecision::Reason,
+        ),
+        (
+            "space_task_result_decision_alternatives_ruled_out_check",
+            SpaceTaskResultDecision::AlternativesRuledOut,
+        ),
+        (
+            "space_task_result_decision_dead_ends_check",
+            SpaceTaskResultDecision::DeadEnds,
+        ),
+    ] {
+        table.check((
+            name,
+            Expr::col(column)
+                .is_null()
+                .or(length(column).between(1, 20000)),
+        ));
+    }
+}
+
+fn task_result_open_note() -> TableCreateStatement {
+    let mut table = Table::create()
+        .table(SpaceTaskResultOpenNote::Table)
+        .col(uuid(SpaceTaskResultOpenNote::Id).primary_key())
+        .col(uuid(SpaceTaskResultOpenNote::TaskResultId))
+        .col(big_integer(SpaceTaskResultOpenNote::Number))
+        .col(text(SpaceTaskResultOpenNote::Kind))
+        .col(text(SpaceTaskResultOpenNote::Text))
+        .col(text_null(SpaceTaskResultOpenNote::IfHappens))
+        .col(uuid_null(SpaceTaskResultOpenNote::CheckpointId))
+        .col(timestamp_with_time_zone(SpaceTaskResultOpenNote::CreatedAt))
+        .index(
+            Index::create()
+                .name("space_task_result_open_note_task_result_id_number_key")
+                .unique()
+                .col(SpaceTaskResultOpenNote::TaskResultId)
+                .col(SpaceTaskResultOpenNote::Number),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_result_open_note_task_result_id_fkey")
+                .from(
+                    SpaceTaskResultOpenNote::Table,
+                    SpaceTaskResultOpenNote::TaskResultId,
+                )
+                .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_result_open_note_checkpoint_id_fkey")
+                .from(
+                    SpaceTaskResultOpenNote::Table,
+                    SpaceTaskResultOpenNote::CheckpointId,
+                )
+                .to(SpaceCheckpoint::Table, SpaceCheckpoint::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .to_owned();
+    open_note_checks(&mut table);
+    table
+}
+
+fn open_note_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_task_result_open_note_number_check",
+            Expr::col(SpaceTaskResultOpenNote::Number).gte(1),
+        ))
+        .check((
+            "space_task_result_open_note_kind_check",
+            Expr::col(SpaceTaskResultOpenNote::Kind).is_in(["note", "watch_for"]),
+        ))
+        .check((
+            "space_task_result_open_note_text_check",
+            length(SpaceTaskResultOpenNote::Text).between(1, 20000),
+        ))
+        .check((
+            "space_task_result_open_note_if_happens_check",
+            Expr::col(SpaceTaskResultOpenNote::IfHappens)
+                .is_null()
+                .or(length(SpaceTaskResultOpenNote::IfHappens).between(1, 20000)),
+        ))
+        .check((
+            "space_task_result_open_note_if_happens_kind_check",
+            Expr::col(SpaceTaskResultOpenNote::IfHappens)
+                .is_null()
+                .or(Expr::col(SpaceTaskResultOpenNote::Kind).eq("watch_for")),
+        ));
 }
 
 fn task_verified_outcome() -> TableCreateStatement {

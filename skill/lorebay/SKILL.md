@@ -207,16 +207,22 @@ send the same call again. Never use a key for another write.
 
 ### 10. Write the result
 
-Write the result with `update_task`: a `headline` — one sentence with the
-conclusion first — and a `body` in four sections, leaving out any section that
+Write the structured `result` with `update_task`, leaving out any section that
 would be empty:
 
-- **Deliverables:** what was delivered, with links where possible, such as
-  pull requests, commits or files. Link a file by its reference, such
-  as `#F-1`.
-- **Decisions:** what was decided.
-- **Open:** what is unresolved.
-- **Next:** the suggested next step.
+- **`headline`:** one sentence with the conclusion first (required before
+  finishing as `done`).
+- **`decisions`:** choices made (`choice`, optional `reason`,
+  `alternatives_ruled_out`, `dead_ends`).
+- **`verified`:** checks run or skipped (`what`, `outcome`, optional
+  `evidence`).
+- **`open`:** unresolved items (`kind`: `note` or `watch_for`, `text`,
+  optional `if_happens`).
+- **`next`:** the suggested next step.
+- **`confidence`:** `{ level, reason }` (`low`, `medium`, or `high`).
+
+Completed files uploaded or linked on the task appear automatically in
+`deliverables`.
 
 Update the result each time you finish a stretch and stop to wait for the
 person, not only when the session ends. Describe the whole piece of work so

@@ -150,7 +150,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult headline: # Findings\\u{{200f}}\nResult body: Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nFiles: {agent_files}\n",
+            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nHeadline: # Findings\\u{{200f}}\nDeliverables: F-1 report.txt (requested; 14 bytes)\n  F-2 chart.csv (requested; 14 bytes)\n  F-4 continued.txt (requested; 14 bytes)\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nConfidence: None stated.\nFiles: {agent_files}\n",
             server.username, server.username, server.username
         )
     );
@@ -187,7 +187,7 @@ async fn assert_failed_task_show(server: &Server, space: &str, agent: &Value) {
     assert_eq!(
         String::from_utf8_lossy(&human.stdout),
         format!(
-            "Key: T-2\nTask ID: {id}\nParent: \nTitle: Failed work\nState: failed\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: Build broke (agent)\nTried: Ran checks\n  Checked logs\nNeeds: Schema key\nNext: Retry upload\nState changed by: {}\nState changed agent: Task agent\nState changed at: {finished_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {finished_at}\nLast activity at: {last_activity}\nResult headline: \nResult body: \nFiles: \n",
+            "Key: T-2\nTask ID: {id}\nParent: \nTitle: Failed work\nState: failed\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: Build broke (agent)\nTried: Ran checks\n  Checked logs\nNeeds: Schema key\nNext: Retry upload\nState changed by: {}\nState changed agent: Task agent\nState changed at: {finished_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {finished_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
             server.username, server.username
         )
     );
@@ -223,7 +223,7 @@ async fn assert_canceled_task_show(server: &Server, space: &str, agent: &Value) 
     assert_eq!(
         String::from_utf8_lossy(&human.stdout),
         format!(
-            "Key: T-3\nTask ID: {id}\nParent: \nTitle: Canceled work\nState: canceled\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: duplicate of T-1\nCancel words: Covered earlier\nDuplicate of: T-1\nSide effects: Line 1\n  Line 2\nState changed by: {}\nState changed agent: Task agent\nState changed at: {canceled_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {canceled_at}\nLast activity at: {last_activity}\nResult headline: \nResult body: \nFiles: \n",
+            "Key: T-3\nTask ID: {id}\nParent: \nTitle: Canceled work\nState: canceled\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: duplicate of T-1\nCancel words: Covered earlier\nDuplicate of: T-1\nSide effects: Line 1\n  Line 2\nState changed by: {}\nState changed agent: Task agent\nState changed at: {canceled_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {canceled_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
             server.username, server.username
         )
     );
@@ -770,17 +770,74 @@ async fn task_verify_records_pass_fail_and_refuses_stale_version() {
     let space = super::helpers::create(&server, "Team").await;
     let agent = server.agent("Task agent").await;
     let task = create_task(&server, &space, &agent, "Verify CLI work").await;
-    finish_task_with_verified(&server, &space, &task, &agent).await;
+    let cp_id = finish_task_with_verified(&server, &space, &task, &agent).await;
     assert_cli_verify_pass_and_fail(&server, &space).await;
     assert_cli_verify_refusals(&server, &space).await;
+    assert_cli_structured_show(&server, &space, &cp_id).await;
+}
+
+async fn assert_cli_structured_show(server: &Server, space: &str, cp_id: &str) {
+    let initial = server.run(&["task", "show", "T-1", "--space", space]).await;
+    assert_success(&initial);
+    let initial_text = String::from_utf8_lossy(&initial.stdout);
+    assert!(initial_text.contains("Deliverables: F-1"), "{initial_text}");
+    assert!(
+        initial_text.contains("(link: https://example.com/artifact)"),
+        "{initial_text}"
+    );
+    assert!(
+        initial_text.contains(&format!(
+            "Decisions: Keep schema strict [checkpoint: {cp_id}]"
+        )),
+        "{initial_text}"
+    );
+    assert!(initial_text.contains("1 of 2 checked"), "{initial_text}");
+    assert!(initial_text.contains("V-1 Unit tests ("), "{initial_text}");
+    assert!(
+        initial_text.contains(&format!(
+            "Open: Watch for: Pool lag; if happens: Increase connections [checkpoint: {cp_id}]"
+        )),
+        "{initial_text}"
+    );
+    assert!(
+        initial_text.contains("Next: Ship migration"),
+        "{initial_text}"
+    );
+    assert!(
+        initial_text.contains("Confidence: Task agent: high — All checks ran"),
+        "{initial_text}"
+    );
+    assert!(initial_text.contains("Result version: 1"), "{initial_text}");
 }
 
 #[expect(
     clippy::unwrap_used,
     reason = "scenario helper finishes task with verified items"
 )]
-async fn finish_task_with_verified(server: &Server, space: &str, task: &Value, agent: &Value) {
+async fn finish_task_with_verified(
+    server: &Server,
+    space: &str,
+    task: &Value,
+    agent: &Value,
+) -> String {
     let id = task["task_id"].as_str().unwrap();
+    let cp = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/checkpoints", space_path(space)),
+            json!({"headline": "Prepared verified run"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let cp_id = cp["checkpoint"]["id"].as_str().unwrap().to_owned();
+    server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/link", space_path(space)),
+            json!({"address": "https://example.com/artifact", "summary": "Build artifact"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
     let finished = server
         .json(
             Method::POST,
@@ -789,16 +846,21 @@ async fn finish_task_with_verified(server: &Server, space: &str, task: &Value, a
                 "state": "done",
                 "result": {
                     "headline": "Checks run",
+                    "decisions": [{"choice": "Keep schema strict"}],
                     "verified": [
                         {"what": "Unit tests", "outcome": "pass", "evidence": "https://ci.example.com/1"},
                         {"what": "Lint pass", "outcome": "not_run", "evidence": "https://ci.example.com/2"}
-                    ]
+                    ],
+                    "open": [{"kind": "watch_for", "text": "Pool lag", "if_happens": "Increase connections"}],
+                    "next": "Ship migration",
+                    "confidence": {"level": "high", "reason": "All checks ran"}
                 }
             }),
             agent["access_token"].as_str(),
         )
         .await;
     assert_eq!(finished["outcome"], "done");
+    cp_id
 }
 
 #[expect(

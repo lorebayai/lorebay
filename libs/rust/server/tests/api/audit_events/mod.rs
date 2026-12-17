@@ -571,7 +571,7 @@ async fn request_audit_keeps_decision_facts_and_omits_private_words() {
         world.public,
         ("PATCH", &task_path),
         &agent,
-        json!({"result":{"body":"First result"}}),
+        json!({"result":{"next":"First result"}}),
         200,
     )
     .await;
@@ -587,7 +587,7 @@ async fn request_audit_keeps_decision_facts_and_omits_private_words() {
         world.public,
         ("PATCH", &task_path),
         &agent,
-        json!({"result":{"body":"Newer result"}}),
+        json!({"result":{"next":"Newer result"}}),
         200,
     )
     .await;

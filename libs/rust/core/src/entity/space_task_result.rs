@@ -11,10 +11,14 @@ pub struct Model {
     pub task_id: Uuid,
     #[sea_orm(unique_key = "space_task_result_task_version")]
     pub version: i64,
-    #[sea_orm(column_type = "Text")]
-    pub headline: String,
-    #[sea_orm(column_type = "Text")]
-    pub result: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub headline: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub next: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub confidence_level: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub confidence_reason: Option<String>,
     pub person_id: Uuid,
     pub agent_id: Uuid,
     pub no_reviewer_yet: bool,
@@ -29,9 +33,15 @@ pub enum Relation {
         from = "Column::TaskId",
         to = "super::space_task::Column::Id",
         on_update = "NoAction",
-        on_delete = "Cascade"
+        on_delete = "NoAction"
     )]
     SpaceTask,
+    #[sea_orm(has_many = "super::space_task_result_decision::Entity")]
+    SpaceTaskResultDecision,
+    #[sea_orm(has_many = "super::space_task_result_deliverable::Entity")]
+    SpaceTaskResultDeliverable,
+    #[sea_orm(has_many = "super::space_task_result_open_note::Entity")]
+    SpaceTaskResultOpenNote,
     #[sea_orm(has_many = "super::space_task_verified_item::Entity")]
     SpaceTaskVerifiedItem,
 }
@@ -39,6 +49,24 @@ pub enum Relation {
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
+    }
+}
+
+impl Related<super::space_task_result_decision::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskResultDecision.def()
+    }
+}
+
+impl Related<super::space_task_result_deliverable::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskResultDeliverable.def()
+    }
+}
+
+impl Related<super::space_task_result_open_note::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskResultOpenNote.def()
     }
 }
 

@@ -6,10 +6,10 @@ use anyhow::{Context, Result};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, AgentAdmissionInput, AgentIdentity, Caller, CreatedTask, Event,
     HandlerFailure, LogHandler, NewSpace, OrgRole, Position, RecordRef, Refs, ReviewerRef,
-    SpaceRole, States, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResult,
-    TaskState, TaskTarget, TenantKind, add_space_member, admit_named_agent, agent_join_code,
-    claim_task, create_space, create_task, finish_task, people_in_tenant, plan_task, read_events,
-    read_task, resolve_space,
+    SpaceRole, States, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskState, TaskTarget, TenantKind, add_space_member, admit_named_agent,
+    agent_join_code, claim_task, create_space, create_task, finish_task, people_in_tenant,
+    plan_task, read_events, read_task, resolve_space,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -1406,9 +1406,11 @@ fn done_finish_review_input(
 ) -> Result<TaskFinishInput> {
     Ok(TaskFinishInput::builder()
         .ending(TaskEnding::Done)
-        .result(Some(TaskResult::try_new(
-            Some(headline.to_owned()),
-            Some("Complete output".to_owned()),
+        .result(Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some(headline.to_owned()))
+                .next(Some("Complete output".to_owned()))
+                .build(),
         )?))
         .review(review)
         .reviewer(reviewer.map(ReviewerRef::Id))

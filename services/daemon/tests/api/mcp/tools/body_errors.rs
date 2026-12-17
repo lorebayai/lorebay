@@ -188,7 +188,7 @@ async fn update_task_names_invalid_body_fields() {
     let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
     let body = json!({"task_id":task["task_id"]});
     let update = ("update_task", Method::PATCH, path.clone());
-    assert_nul_task_body(&server, &agent, update, body.clone(), "result.body").await;
+    assert_nul_task_body(&server, &agent, update, body.clone(), "result.next").await;
     let checkpoint = (
         "add_checkpoint",
         Method::POST,

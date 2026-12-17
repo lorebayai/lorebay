@@ -9,13 +9,14 @@ use uuid::Uuid;
 
 use lorebay_core::{
     CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody, CheckpointHeadline,
-    CheckpointSteps, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageArgument,
-    PageOptions, PeopleListOptions, PeopleSort, ReviewTaskInput, ReviewerRef, SpaceMemberFilters,
-    SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
-    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState,
-    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
-    WriteOperation,
+    CheckpointSteps, ConfidenceLevel, DecisionInput, HistoryPageInput, MAX_PEOPLE_FILTER_IDS,
+    NewCheckpoint, OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions,
+    PeopleListOptions, PeopleSort, ResultConfidence, ReviewTaskInput, ReviewerRef,
+    SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError,
+    TaskGroupQuery, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
+    VerifiedItemInput, VerifyTaskInput, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -247,11 +248,9 @@ impl Arguments {
 
     fn done_update(&self) -> Result<TaskFinishInput, ToolError> {
         self.refuse_fields(&["reason", "tried", "needs", "next", "side_effects"])?;
-        let (result, verified) = self.optional_done_result()?;
         Ok(TaskFinishInput::builder()
             .title(self.optional_task_title()?)
-            .result(result)
-            .verified(verified)
+            .result(self.optional_task_result()?)
             .review(self.optional_bool("review")?)
             .reviewer(self.optional_string("reviewer").map(ReviewerRef::Id))
             .ending(TaskEnding::Done)
@@ -364,57 +363,44 @@ impl Arguments {
             .map_err(|error| ToolError::task_text(name, error))
     }
 
-    fn optional_task_result(&self) -> Result<Option<TaskResult>, ToolError> {
+    fn optional_task_result(&self) -> Result<Option<TaskResultInput>, ToolError> {
         let Some(value) = self.values.get("result") else {
             return Ok(None);
         };
         let object = value.as_object().ok_or_else(ToolError::internal)?;
-        if object.contains_key("verified") {
-            return Err(ToolError::validation_field(
-                "result.verified",
-                "invalid",
-                "Send result.verified only when finishing a task as done.",
-            ));
-        }
         let headline = object
             .get("headline")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let body = object
-            .get("body")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        Ok(Some(TaskResult::try_new(headline, body)?))
-    }
-
-    fn optional_done_result(
-        &self,
-    ) -> Result<(Option<TaskResult>, Option<Vec<VerifiedItemInput>>), ToolError> {
-        let Some(value) = self.values.get("result") else {
-            return Ok((None, None));
-        };
-        let object = value.as_object().ok_or_else(ToolError::internal)?;
-        let headline = object
-            .get("headline")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let body = object
-            .get("body")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let decisions = object
+            .get("decisions")
+            .map(parse_decisions)
+            .transpose()?
+            .unwrap_or_default();
         let verified = object
             .get("verified")
             .map(parse_verified_items)
-            .transpose()?;
-        if headline.is_none() && body.is_none() && verified.is_none() {
-            TaskResult::try_new(None, None)?;
-        }
-        let result = if headline.is_some() || body.is_some() {
-            Some(TaskResult::try_new(headline, body)?)
-        } else {
-            None
-        };
-        Ok((result, verified))
+            .transpose()?
+            .unwrap_or_default();
+        let open = object
+            .get("open")
+            .map(parse_open_notes)
+            .transpose()?
+            .unwrap_or_default();
+        let next = object
+            .get("next")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let confidence = object.get("confidence").map(parse_confidence).transpose()?;
+        let draft = TaskResultDraft::builder()
+            .headline(headline)
+            .decisions(decisions)
+            .verified(verified)
+            .open(open)
+            .next(next)
+            .confidence(confidence)
+            .build();
+        Ok(Some(TaskResultInput::try_new(draft)?))
     }
 
     pub fn people(&self) -> Result<PeopleListOptions, ToolError> {
@@ -993,4 +979,73 @@ fn parse_verified_items(value: &Value) -> Result<Vec<VerifiedItemInput>, ToolErr
                 .build())
         })
         .collect()
+}
+
+fn parse_decisions(value: &Value) -> Result<Vec<DecisionInput>, ToolError> {
+    let items = value.as_array().ok_or_else(ToolError::internal)?;
+    items
+        .iter()
+        .map(|entry| {
+            let object = entry.as_object().ok_or_else(ToolError::internal)?;
+            let choice = object
+                .get("choice")
+                .and_then(Value::as_str)
+                .ok_or_else(ToolError::internal)?
+                .to_owned();
+            Ok(DecisionInput::builder()
+                .choice(choice)
+                .reason(optional_field(object, "reason"))
+                .alternatives_ruled_out(optional_field(object, "alternatives_ruled_out"))
+                .dead_ends(optional_field(object, "dead_ends"))
+                .build())
+        })
+        .collect()
+}
+
+fn parse_open_notes(value: &Value) -> Result<Vec<OpenNoteInput>, ToolError> {
+    let items = value.as_array().ok_or_else(ToolError::internal)?;
+    items
+        .iter()
+        .map(|entry| {
+            let object = entry.as_object().ok_or_else(ToolError::internal)?;
+            let kind = match object.get("kind").and_then(Value::as_str) {
+                None | Some("note") => OpenNoteKind::Note,
+                Some("watch_for") => OpenNoteKind::WatchFor,
+                Some(_) => return Err(ToolError::internal()),
+            };
+            let text = object
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(ToolError::internal)?
+                .to_owned();
+            Ok(OpenNoteInput::builder()
+                .kind(kind)
+                .text(text)
+                .if_happens(optional_field(object, "if_happens"))
+                .build())
+        })
+        .collect()
+}
+
+fn parse_confidence(value: &Value) -> Result<ResultConfidence, ToolError> {
+    let object = value.as_object().ok_or_else(ToolError::internal)?;
+    let level = match object.get("level").and_then(Value::as_str) {
+        Some("high") => ConfidenceLevel::High,
+        Some("medium") => ConfidenceLevel::Medium,
+        Some("low") => ConfidenceLevel::Low,
+        _ => return Err(ToolError::internal()),
+    };
+    let reason = object
+        .get("reason")
+        .and_then(Value::as_str)
+        .ok_or_else(ToolError::internal)?
+        .to_owned();
+    Ok(ResultConfidence::builder()
+        .level(level)
+        .reason(reason)
+        .build())
+}
+
+fn optional_field(object: &JsonObject, key: &str) -> Option<String> {
+    object.get(key).and_then(Value::as_str).map(str::to_owned)
 }

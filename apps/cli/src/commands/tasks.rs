@@ -486,20 +486,36 @@ fn push_reason_fields(body: &Value, fields: &mut Vec<Field>) {
     }
 }
 
+const NONE_STATED: &str = "None stated.";
+
 fn push_result_fields(body: &Value, fields: &mut Vec<Field>) {
+    let result = &body["result"];
     fields.push(Field::SingleLine(
-        "Result headline",
-        body["result"]["headline"]
+        "Headline",
+        result["headline"]
             .as_str()
-            .unwrap_or_default()
+            .unwrap_or(NONE_STATED)
             .to_owned(),
     ));
     fields.push(Field::Multiline(
-        "Result body",
-        body["result"]["body"]
+        "Deliverables",
+        format_deliverables(&result["deliverables"]),
+    ));
+    fields.push(Field::Multiline(
+        "Decisions",
+        format_decisions(&result["decisions"]),
+    ));
+    fields.push(Field::Multiline("Verified", format_verified(result)));
+    fields.push(Field::Multiline("Open", format_open(&result["open"])));
+    fields.push(Field::Multiline(
+        "Next",
+        result["next"]
             .as_str()
-            .unwrap_or_default()
-            .replace('\n', "\n  "),
+            .map_or_else(|| NONE_STATED.to_owned(), multiline_indent),
+    ));
+    fields.push(Field::Multiline(
+        "Confidence",
+        format_confidence(&result["confidence"], body["agent_name"].as_str()),
     ));
     if body["result_version"]
         .as_i64()
@@ -521,6 +537,135 @@ fn push_result_fields(body: &Value, fields: &mut Vec<Field>) {
             "Review request",
             format_waiting_request(&body["review_request"]),
         ));
+    }
+}
+
+fn multiline_indent(text: &str) -> String {
+    text.replace('\n', "\n  ")
+}
+
+fn join_section_lines(lines: Vec<String>) -> String {
+    if lines.is_empty() {
+        NONE_STATED.to_owned()
+    } else {
+        lines
+            .into_iter()
+            .map(|line| multiline_indent(&line))
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    }
+}
+
+fn format_deliverables(value: &Value) -> String {
+    let lines = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let key = display_value(&item["key"]);
+            if let Some(tombstone) = item["tombstone"].as_str() {
+                return format!("{key} — {tombstone}");
+            }
+            let title = display_value(&item["title"]);
+            if let Some(address) = item["link"]["address"].as_str() {
+                format!("{key} {title} (link: {address})")
+            } else {
+                let role = display_value(&item["role"]);
+                let size = display_value(&item["size"]);
+                format!("{key} {title} ({role}; {size} bytes)")
+            }
+        })
+        .collect();
+    join_section_lines(lines)
+}
+
+fn format_decisions(value: &Value) -> String {
+    let lines = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let mut line = display_value(&item["choice"]);
+            if let Some(reason) = item["reason"].as_str() {
+                line.push_str(&format!(" — {reason}"));
+            }
+            if let Some(alt) = item["alternatives_ruled_out"].as_str() {
+                line.push_str(&format!("; alternatives ruled out: {alt}"));
+            }
+            if let Some(dead) = item["dead_ends"].as_str() {
+                line.push_str(&format!("; dead ends: {dead}"));
+            }
+            append_checkpoint(&mut line, item);
+            line
+        })
+        .collect();
+    join_section_lines(lines)
+}
+
+fn format_verified(result: &Value) -> String {
+    let mut lines: Vec<String> = result["verified"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let mut line = format!(
+                "{} {} ({})",
+                display_value(&item["key"]),
+                display_value(&item["what"]),
+                display_value(&item["state_line"])
+            );
+            if let Some(evidence) = item["evidence"].as_str() {
+                line.push_str(&format!(" — {evidence}"));
+            }
+            append_checkpoint(&mut line, item);
+            line
+        })
+        .collect();
+    if !lines.is_empty()
+        && let Some(count) = result["verified_count"].as_str()
+    {
+        lines.insert(0, count.to_owned());
+    }
+    join_section_lines(lines)
+}
+
+fn format_open(value: &Value) -> String {
+    let lines = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let mut line = if item["kind"] == "watch_for" {
+                let mut text = format!("Watch for: {}", display_value(&item["text"]));
+                if let Some(if_happens) = item["if_happens"].as_str() {
+                    text.push_str(&format!("; if happens: {if_happens}"));
+                }
+                text
+            } else {
+                display_value(&item["text"])
+            };
+            append_checkpoint(&mut line, item);
+            line
+        })
+        .collect();
+    join_section_lines(lines)
+}
+
+fn format_confidence(value: &Value, agent_name: Option<&str>) -> String {
+    if !value.is_object() {
+        return NONE_STATED.to_owned();
+    }
+    let level = display_value(&value["level"]);
+    let reason = multiline_indent(&display_value(&value["reason"]));
+    match agent_name {
+        Some(agent) => format!("{agent}: {level} — {reason}"),
+        None => format!("{level} — {reason}"),
+    }
+}
+
+fn append_checkpoint(line: &mut String, item: &Value) {
+    if let Some(checkpoint) = item["checkpoint"].as_str() {
+        line.push_str(&format!(" [checkpoint: {checkpoint}]"));
     }
 }
 

@@ -8,13 +8,14 @@ use lorebay_core::{
     AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AgentFileText,
     AgentFileTextError, ByteRange, CallTarget, Caller, CreatedTask, FILE_LINKED, FileAt,
     FileStreams, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFileLink,
-    NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT, Space,
-    SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TenantDetails,
-    TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space,
-    create_space_as_owner, create_task, delete_agent_file, delete_task, delete_tenant,
-    link_agent_file, list_space_files, list_task_files, parse_link_status_at, put_agent_file_part,
-    read_agent_file, read_agent_file_content, read_linked_agent_file, read_space_file,
-    read_started_agent_file, read_task, report_agent_file, tenants_by_id,
+    NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, ResultDeliverable, STORE_SIZE_LIMIT,
+    Space, SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TenantDetails, TenantKind, WriteOperation,
+    authorize_repeat, change_tenant, create_space, create_space_as_owner, create_task,
+    delete_agent_file, delete_task, delete_tenant, finish_task, link_agent_file, list_space_files,
+    list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
+    read_agent_file_content, read_linked_agent_file, read_space_file, read_started_agent_file,
+    read_task, report_agent_file, tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -1071,6 +1072,24 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
         let task = fixture.task("Deleted tenant bytes").await;
         let file = uploaded(store, &task, b"Tenant file").await;
         let _txt = uploaded_named(store, &task, "tenant.txt", b"Tenant text").await;
+        let finish_done = TaskFinishInput::builder()
+            .result(
+                TaskResultInput::try_new(
+                    TaskResultDraft::builder()
+                        .headline(Some("Tenant files done".to_owned()))
+                        .build(),
+                )
+                .unwrap(),
+            )
+            .ending(TaskEnding::Done)
+            .build();
+        fixture
+            .state
+            .run_write(async |write| {
+                finish_task(write, &fixture.agent, target(&task), finish_done).await
+            })
+            .await
+            .unwrap();
         let prefix = format!("lorebay/tenants/{TENANT_ID}/");
         assert_eq!(listing(store, &format!("{prefix}texts/")).await.len(), 1);
         assert_eq!(listing(store, &prefix).await.len(), 3);
@@ -1101,6 +1120,10 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "scenario verifies file and task purge counts across both blob stores"
+)]
 async fn delete_file_and_task_purge_bytes_by_row() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -1118,6 +1141,24 @@ async fn delete_file_and_task_purge_bytes_by_row() {
         };
         records.lock().unwrap().clear();
         let a = uploaded_named(store, &first, "a.txt", b"File A").await;
+        let finish_first = TaskFinishInput::builder()
+            .result(
+                TaskResultInput::try_new(
+                    TaskResultDraft::builder()
+                        .headline(Some("First deliverable done".to_owned()))
+                        .build(),
+                )
+                .unwrap(),
+            )
+            .ending(TaskEnding::Done)
+            .build();
+        state
+            .run_write(async |write| {
+                finish_task(write, &fixture.agent, target(&first), finish_first).await
+            })
+            .await
+            .unwrap();
+        records.lock().unwrap().clear();
         let (b, unfinished) = upload_with_unpublished_object(store, &second, b"File B").await;
         let pdf = include_bytes!("../fixtures/empty.pdf");
         let c = uploaded_named(store, &second, "c.pdf", pdf).await;
@@ -1130,6 +1171,16 @@ async fn delete_file_and_task_purge_bytes_by_row() {
             })
             .await
             .unwrap();
+        let shown_first = read_task(&state, &fixture.person, SPACE, &first.key, None)
+            .await
+            .unwrap();
+        let deliverables = &shown_first.task.result.as_ref().unwrap().deliverables;
+        assert_eq!(deliverables.len(), 1);
+        assert!(matches!(
+            &deliverables[0],
+            ResultDeliverable::Tombstone(tombstone)
+                if tombstone.key == a.key && tombstone.tombstone.starts_with("deleted by ")
+        ));
         state
             .run_write(async |write| delete_task(write, &fixture.person, target(&second)).await)
             .await

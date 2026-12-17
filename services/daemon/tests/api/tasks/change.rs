@@ -28,7 +28,7 @@ async fn change_task_sets_end_time_and_persists_done() {
         &server,
         &agent,
         &created,
-        json!({"state":"done","result":{"headline":"Finished","body":"Findings"}}),
+        json!({"state":"done","result":{"headline":"Finished","next":"Findings"}}),
     )
     .await;
     done.as_object_mut().unwrap().remove("say");
@@ -37,7 +37,16 @@ async fn change_task_sets_end_time_and_persists_done() {
     assert_eq!(done["title"], "Revised #K-999");
     assert_eq!(
         done["result"],
-        json!({"headline":"Finished","body":"Findings","verified":[]})
+        json!({
+            "headline":"Finished",
+            "deliverables":[],
+            "decisions":[],
+            "verified":[],
+            "open":[],
+            "next":"Findings",
+            "confidence":null,
+            "empty_sections":["deliverables","decisions","verified","open","confidence"]
+        })
     );
     assert_eq!(done["result_version"], 1);
     assert!(done["holder"].is_null());
@@ -671,7 +680,7 @@ async fn change_task_fails_when_person_became_viewer() {
         for changes in [
             json!({"title":"Forbidden"}),
             json!({"state":"done"}),
-            json!({"result":{"body":""}}),
+            json!({"result":{"next":"Forbidden"}}),
         ] {
             assert_change_denied(&server, tokens, &task, changes).await;
         }
@@ -695,13 +704,13 @@ async fn change_task_fails_when_no_field_is_given() {
         (json!({"title":"\u{4e2d}".repeat(201)}), "title", "too_long"),
         (json!({"result":{}}), "result", "required"),
         (
-            json!({"result":{"body":"x".repeat(100_001)}}),
-            "result.body",
+            json!({"result":{"next":"x".repeat(20_001)}}),
+            "result.next",
             "too_long",
         ),
         (
-            json!({"title":"Uncommitted","result":{"body":"\u{4e2d}".repeat(100_001)}}),
-            "result.body",
+            json!({"title":"Uncommitted","result":{"next":"\u{4e2d}".repeat(20_001)}}),
+            "result.next",
             "too_long",
         ),
     ] {
@@ -1028,25 +1037,34 @@ async fn assert_task_hidden(server: &Server, tokens: &Value, task: &Value) {
 async fn assert_task_text_limits(server: &Server, agent: &Value, task: &Value) {
     let title = "\u{4e2d}".repeat(200);
     let headline = "\u{4e2d}".repeat(200);
-    let result = "\u{4e2d}".repeat(100_000);
+    let next = "\u{4e2d}".repeat(20_000);
     change(
         server,
         agent,
         task,
-        json!({"title":title,"result":{"headline":headline,"body":result}}),
+        json!({"title":title,"result":{"headline":headline,"next":next}}),
     )
     .await;
     let changed = change(server, agent, task, json!({"state":"done"})).await;
     assert_eq!(changed["title"], title);
     assert_eq!(
         changed["result"],
-        json!({"headline":headline,"body":result,"verified":[]})
+        json!({
+            "headline":headline,
+            "deliverables":[],
+            "decisions":[],
+            "verified":[],
+            "open":[],
+            "next":next,
+            "confidence":null,
+            "empty_sections":["deliverables","decisions","verified","open","confidence"]
+        })
     );
     assert_eq!(changed["state"], "done");
     assert!(millis(&changed["ended_at"]).as_i64().unwrap() > 0);
     for body in [
-        json!({"result":{"body":"  "}}),
-        json!({"result":{"body":""}}),
+        json!({"result":{"headline":"After done"}}),
+        json!({"result":{"next":"After done"}}),
     ] {
         assert_problem(
             change_request(

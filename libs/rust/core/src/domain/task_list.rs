@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use lorebay_types::{CursorBinding, SortKey};
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -16,7 +16,8 @@ use super::tasks::{
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::space_task as task;
 use crate::repository::{
-    PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultRepository,
+    PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultDecisionRepository,
+    TaskResultOpenNoteRepository, TaskResultRepository, TaskVerifiedItemRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
@@ -74,8 +75,7 @@ pub async fn list_task_groups(
     options: PageOptions,
     query: TaskGroupQuery,
 ) -> Result<TaskGroups, TaskError> {
-    let filters = query.filters;
-    filters.validate()?;
+    query.filters.validate()?;
     options.validate()?;
     state
         .run_read(
@@ -83,54 +83,131 @@ pub async fn list_task_groups(
             LIST_TASKS,
             CallTarget::Space(space),
             async |handle| {
-                let space_id = listing_space(handle, caller, space, &filters).await?;
-                let list = filters
-                    .cursor_version(&space_id.to_string())
-                    .map_err(anyhow::Error::from)?;
-                let binding = cursor_binding(format!("task_groups:{list}"), 1, caller);
-                let after = group_position(&options, &binding)?;
-                let group = selected_group(query.group, after.as_ref())?;
-                let Some(person_id) = filter_person_id(handle, caller, &filters).await? else {
-                    return Ok(TaskGroups {
-                        items: Vec::new(),
-                        groups: group.is_none().then(empty_groups),
-                        next_cursor: None,
-                    });
-                };
-                let now = state.now_millis()?;
-                let read = GroupRead {
-                    repository: TaskRepository::builder()
-                        .connection(handle.transaction())
-                        .snapshot(Some((
-                            stored_time(now)?,
-                            state.settings().task_timers.claim_lease,
-                        )))
-                        .build(),
-                    filter: listing_filter(&filters, person_id.as_deref(), caller)?,
-                    space_id,
-                    binding,
-                    reader: require_stored_id(&caller.person_id)?,
-                    done_after: now - DONE_WINDOW_MS,
-                    page_size: options.page_size,
-                };
-                let (records, groups, next_cursor) = match group {
-                    Some(group) => {
-                        let page = read.page(group, after.as_ref()).await?;
-                        (page.items, None, page.next_cursor)
-                    }
-                    None => {
-                        let (records, groups) = read.first_pages().await?;
-                        (records, Some(groups), None)
-                    }
-                };
-                Ok(TaskGroups {
-                    items: summaries(handle, caller, records, now).await?,
-                    groups,
-                    next_cursor,
-                })
+                run_list_task_groups(state, handle, caller, space, (&options, &query)).await
             },
         )
         .await
+}
+
+async fn run_list_task_groups(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    (options, query): (&PageOptions, &TaskGroupQuery),
+) -> Result<TaskGroups, TaskError> {
+    let filters = &query.filters;
+    let space_id = listing_space(handle, caller, space, filters).await?;
+    let list = filters
+        .cursor_version(&space_id.to_string())
+        .map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(format!("task_groups:{list}"), 1, caller);
+    let after = group_position(options, &binding)?;
+    let group = selected_group(query.group, after.as_ref())?;
+    let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
+        return Ok(TaskGroups {
+            items: Vec::new(),
+            groups: group.is_none().then(empty_groups),
+            next_cursor: None,
+        });
+    };
+    let now = state.now_millis()?;
+    let keyword_task_ids =
+        resolve_keyword_task_ids(handle.transaction(), space_id, filters).await?;
+    let read = GroupRead {
+        repository: TaskRepository::builder()
+            .connection(handle.transaction())
+            .snapshot(Some((
+                stored_time(now)?,
+                state.settings().task_timers.claim_lease,
+            )))
+            .build(),
+        filter: listing_filter(filters, person_id.as_deref(), caller, keyword_task_ids)?,
+        space_id,
+        binding,
+        reader: require_stored_id(&caller.person_id)?,
+        done_after: now - DONE_WINDOW_MS,
+        page_size: options.page_size,
+    };
+    let (records, groups, next_cursor) = match group {
+        Some(group) => {
+            let page = read.page(group, after.as_ref()).await?;
+            (page.items, None, page.next_cursor)
+        }
+        None => {
+            let (records, groups) = read.first_pages().await?;
+            (records, Some(groups), None)
+        }
+    };
+    Ok(TaskGroups {
+        items: summaries(handle, caller, records, now).await?,
+        groups,
+        next_cursor,
+    })
+}
+
+async fn resolve_keyword_task_ids(
+    transaction: &DatabaseTransaction,
+    space_id: Uuid,
+    filters: &TaskFilters,
+) -> Result<Vec<Uuid>, TaskError> {
+    match filters.keyword.as_ref() {
+        Some(keyword) => keyword_matching_task_ids(transaction, space_id, keyword.as_str()).await,
+        None => Ok(Vec::new()),
+    }
+}
+
+async fn keyword_matching_task_ids(
+    transaction: &DatabaseTransaction,
+    space_id: Uuid,
+    keyword: &str,
+) -> Result<Vec<Uuid>, TaskError> {
+    let task_ids = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .ids_in_space(space_id)
+        .await?;
+    if task_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let result_repo = TaskResultRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut matched: BTreeSet<Uuid> = result_repo
+        .task_ids_matching_keyword(&task_ids, keyword)
+        .await?
+        .into_iter()
+        .collect();
+    let result_task_pairs = result_repo.result_task_map(&task_ids).await?;
+    if result_task_pairs.is_empty() {
+        return Ok(matched.into_iter().collect());
+    }
+    let task_by_result: HashMap<Uuid, Uuid> = result_task_pairs.iter().copied().collect();
+    let result_ids: Vec<Uuid> = result_task_pairs.iter().map(|(id, _)| *id).collect();
+    for matching_results in [
+        TaskResultDecisionRepository::builder()
+            .connection(transaction)
+            .build()
+            .result_ids_matching_keyword(&result_ids, keyword)
+            .await?,
+        TaskVerifiedItemRepository::builder()
+            .connection(transaction)
+            .build()
+            .result_ids_matching_keyword(&result_ids, keyword)
+            .await?,
+        TaskResultOpenNoteRepository::builder()
+            .connection(transaction)
+            .build()
+            .result_ids_matching_keyword(&result_ids, keyword)
+            .await?,
+    ] {
+        for result_id in matching_results {
+            if let Some(task_id) = task_by_result.get(&result_id) {
+                matched.insert(*task_id);
+            }
+        }
+    }
+    Ok(matched.into_iter().collect())
 }
 
 pub(super) async fn summaries(

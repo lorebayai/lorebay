@@ -51,9 +51,25 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
   const survey = "https://survey.example.com/results/october";
   const agent = await connect(org, person, "Writer");
   await joinSpace(session, agent, space, "Writer");
+  const resultInput = {
+    headline: "Most people want dark mode and search.",
+    next: "Top requests across 40 survey responses.",
+  };
   const result: TaskResultRecord = {
     headline: "Most people want dark mode and search.",
-    body: "Top requests across 40 survey responses.",
+    deliverables: [],
+    decisions: [],
+    verified: [],
+    open: [],
+    next: "Top requests across 40 survey responses.",
+    confidence: null,
+    empty_sections: [
+      "deliverables",
+      "decisions",
+      "verified",
+      "open",
+      "confidence",
+    ],
   };
   const { task_id, key } =
     await test.step("the agent drafts a result, then ends its task with a headline", async () => {
@@ -67,7 +83,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
             task_id: task.task_id,
-            result: { body: "First draft notes." },
+            result: { next: "First draft notes." },
           }),
         ),
       ).toMatchObject({ state: "working", result_version: 0 });
@@ -99,7 +115,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
             task_id: task.task_id,
-            result,
+            result: resultInput,
             state: "done",
           }),
         ),

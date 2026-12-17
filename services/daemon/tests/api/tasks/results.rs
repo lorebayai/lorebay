@@ -10,9 +10,15 @@ use crate::helpers::{
 };
 use crate::space_members;
 
-use super::helpers::{SPACE, assert_task_space, create, read, setup, space_member, tasks_path};
+use super::helpers::{
+    SPACE, append, assert_task_space, create, read, setup, space_member, tasks_path,
+};
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "scenario covers draft replacement, promotion to done, provenance, and partial results"
+)]
 async fn change_task_keeps_draft_results_until_finish() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Versioned work").await;
@@ -22,7 +28,7 @@ async fn change_task_keeps_draft_results_until_finish() {
         &server,
         &agent,
         &task,
-        json!({"result":{"headline":"First headline","body":"First body"}}),
+        json!({"result":{"headline":"First headline","next":"First next"}}),
     )
     .await;
     assert_eq!(first["result_version"], 0);
@@ -30,19 +36,28 @@ async fn change_task_keeps_draft_results_until_finish() {
         &server,
         &agent,
         &task,
-        json!({"result":{"body":"Body only"}}),
+        json!({"result":{"next":"Next only"}}),
     )
     .await;
     assert_eq!(
         second["result"],
-        json!({"headline":null,"body":"Body only"})
+        json!({
+            "headline":null,
+            "deliverables":[],
+            "decisions":[],
+            "verified":[],
+            "open":[],
+            "next":"Next only",
+            "confidence":null,
+            "empty_sections":["headline","deliverables","decisions","verified","open","confidence"]
+        })
     );
     assert_eq!(second["result_version"], 0);
     let third = replace(
         &server,
         &agent,
         &task,
-        json!({"result":{"headline":"Third headline","body":"Third body"}}),
+        json!({"result":{"headline":"Third headline","next":"Third next"}}),
     )
     .await;
     assert_eq!(third["result_version"], 0);
@@ -55,12 +70,23 @@ async fn change_task_keeps_draft_results_until_finish() {
     assert_eq!(finished["result_version"], 1);
     assert_eq!(
         finished["result"],
-        json!({"headline":"Third headline","body":"Third body","verified":[]})
+        json!({
+            "headline":"Third headline",
+            "deliverables":[],
+            "decisions":[],
+            "verified":[],
+            "open":[],
+            "next":"Third next",
+            "confidence":null,
+            "empty_sections":["deliverables","decisions","verified","open","confidence"]
+        })
     );
     let history = list_page(&server, &person, &path, &[("include_results", "true")]).await;
     assert_task_space(&server, &person, &history).await;
     assert_eq!(history["task_id"], task["task_id"]);
     assert_result_history(&history, &finished);
+    assert_structured_provenance_and_deliverables(&server, &person, &agent).await;
+    assert_failed_partial_result(&server, &person, &agent).await;
     server.stop().await;
 }
 
@@ -116,6 +142,10 @@ async fn finish_task_serializes_concurrent_finishes() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "scenario verifies membership filtering and result history pagination"
+)]
 async fn read_task_results_checks_membership_and_history_queries() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Shared results").await;
@@ -123,7 +153,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
         &server,
         &agent,
         &task,
-        json!({"state":"done","result":{"headline":"Shared","body":"Shared body"}}),
+        json!({"state":"done","result":{"headline":"Shared","next":"Shared next"}}),
     )
     .await;
     let bob = login(&server, "bob").await;
@@ -142,7 +172,16 @@ async fn read_task_results_checks_membership_and_history_queries() {
         let history = list_page(&server, caller, &path, &[("include_results", "true")]).await;
         assert_eq!(
             history["results"]["items"][0]["result"],
-            json!({"headline":"Shared","body":"Shared body","verified":[]})
+            json!({
+                "headline":"Shared",
+                "deliverables":[],
+                "decisions":[],
+                "verified":[],
+                "open":[],
+                "next":"Shared next",
+                "confidence":null,
+                "empty_sections":["deliverables","decisions","verified","open","confidence"]
+            })
         );
     }
     let task = call(
@@ -355,26 +394,18 @@ async fn assert_verified_input_refusals(server: &Server, agent: &Value, task_pat
     )
     .await;
     assert_problem(before_done, StatusCode::NOT_FOUND, "not_found.generic").await;
-    for (method, path, body) in [
-        (
-            Method::PATCH,
-            task_path,
-            json!({"result": {"headline": "Draft", "verified": [{"what": "Tests", "outcome": "pass"}]}}),
-        ),
-        (
-            Method::POST,
-            finish_path.as_str(),
-            json!({"state": "failed", "reason": "Blocked", "result": {"verified": [{"what": "Tests", "outcome": "fail"}]}}),
-        ),
-    ] {
-        let refused = assert_problem(
-            request(server, agent, method, path, body).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(refused["errors"][0]["field"], "result.verified");
-    }
+    let draft_verified = request(
+        server,
+        agent,
+        Method::PATCH,
+        task_path,
+        json!({"result": {"headline": "Draft", "verified": [{"what": "Tests", "outcome": "pass"}]}}),
+    )
+    .await;
+    assert_eq!(draft_verified.status(), StatusCode::OK);
+    let draft_body: Value = draft_verified.json().await.unwrap();
+    assert_eq!(draft_body["result_version"], 0);
+    assert_eq!(draft_body["result"]["verified"][0]["state"], "claimed_pass");
     let long_body = json!({
         "state": "done",
         "result": {
@@ -404,6 +435,7 @@ async fn finish_with_four_verified_items(server: &Server, agent: &Value, task: &
         json!({
             "state": "done",
             "result": {
+                "headline": "All checks",
                 "verified": [
                     {"what": "CI build passes", "outcome": "pass", "evidence": "https://ci.example.com/runs/41"},
                     {"what": "Local command", "outcome": "not_run", "evidence": "cargo test --locked"},
@@ -1123,4 +1155,170 @@ async fn post_verify(
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json::<Value>().await.unwrap()
+}
+
+async fn link_deliverable(server: &Server, agent: &Value, task: &Value, address: &str) {
+    let space_path = namespace_space_path(SPACE);
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &format!(
+            "{space_path}/tasks/{}/link",
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({"address": address, "summary": "Deliverable link"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+async fn upload_deliverable(server: &Server, agent: &Value, task: &Value, role: &str, name: &str) {
+    let space_path = namespace_space_path(SPACE);
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &format!(
+            "{space_path}/tasks/{}/upload",
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({
+            "name": name,
+            "size": 7,
+            "role": role,
+            "description": format!("{role} artifact"),
+            "content": "content",
+            "encoding": "utf-8"
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+async fn assert_structured_provenance_and_deliverables(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+) {
+    let task = create(server, agent, SPACE, "Structured provenance").await;
+    let cp1 = append(server, agent, &task, "First checkpoint").await;
+    let cp1_id = cp1["checkpoint"]["id"].as_str().unwrap().to_owned();
+    link_deliverable(server, agent, &task, "https://example.com/one").await;
+    upload_deliverable(server, agent, &task, "supporting", "support.txt").await;
+    upload_deliverable(server, agent, &task, "requested", "report.txt").await;
+    let first = replace(
+        server,
+        agent,
+        &task,
+        json!({"result": {
+            "headline": "Initial structured",
+            "decisions": [
+                {"choice": "Use Postgres", "reason": "JSON + locks", "alternatives_ruled_out": "SQLite only", "dead_ends": "Tried XML"},
+                {"choice": "Use Postgres", "reason": "JSON + locks"}
+            ],
+            "open": [{"kind": "watch_for", "text": "Cold start latency", "if_happens": "Warm pool"}]
+        }}),
+    )
+    .await;
+    assert_eq!(first["result"]["decisions"][0]["checkpoint"], cp1_id);
+    assert_eq!(first["result"]["decisions"][1]["checkpoint"], cp1_id);
+    assert_eq!(first["result"]["open"][0]["checkpoint"], cp1_id);
+
+    let cp2 = append(server, agent, &task, "Second checkpoint").await;
+    let cp2_id = cp2["checkpoint"]["id"].as_str().unwrap().to_owned();
+    link_deliverable(server, agent, &task, "https://example.com/two").await;
+    let second = replace(
+        server,
+        agent,
+        &task,
+        json!({"result": {
+            "headline": "Refined structured",
+            "decisions": [
+                {"choice": "Use Postgres", "reason": "JSON + locks", "alternatives_ruled_out": "SQLite only", "dead_ends": "Tried XML"},
+                {"choice": "Use Postgres", "reason": "JSON + locks"},
+                {"choice": "Use Postgres", "reason": "JSON + locks"}
+            ],
+            "open": [
+                {"kind": "note", "text": "Track pool size"},
+                {"kind": "watch_for", "text": "Cold start latency", "if_happens": "Warm pool"}
+            ],
+            "next": "Run backfill",
+            "confidence": {"level": "high", "reason": "Verified locally"}
+        }}),
+    )
+    .await;
+    assert_eq!(second["result"]["decisions"][0]["checkpoint"], cp1_id);
+    assert_eq!(second["result"]["decisions"][1]["checkpoint"], cp1_id);
+    assert_eq!(second["result"]["decisions"][2]["checkpoint"], cp2_id);
+    assert_eq!(second["result"]["open"][0]["checkpoint"], cp2_id);
+    assert_eq!(second["result"]["open"][1]["checkpoint"], cp1_id);
+    assert_structured_finish_and_deliverables(server, person, agent, &task).await;
+}
+
+async fn assert_structured_finish_and_deliverables(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    task: &Value,
+) {
+    let finished = finish_done(server, agent, task, json!({"state": "done"})).await;
+    assert_eq!(finished["result_version"], 1);
+    let keys: Vec<&str> = finished["result"]["deliverables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["F-3", "F-2", "F-1", "F-4"]);
+    assert!(finished["result"]["deliverables"][0]["tombstone"].is_null());
+    assert_eq!(
+        finished["result"]["confidence"],
+        json!({"level": "high", "reason": "Verified locally"})
+    );
+    assert_eq!(finished["result"]["empty_sections"], json!(["verified"]));
+    let after_read = read(server, person, finished["key"].as_str().unwrap()).await;
+    assert_eq!(after_read["result"], finished["result"]);
+}
+
+async fn assert_failed_partial_result(server: &Server, person: &Value, agent: &Value) {
+    let task = create(server, agent, SPACE, "Failed partial work").await;
+    let finish_path = format!(
+        "{}/{}/finish",
+        tasks_path(),
+        task["task_id"].as_str().unwrap()
+    );
+    let resp = request(
+        server,
+        agent,
+        Method::POST,
+        &finish_path,
+        json!({
+            "state": "failed",
+            "reason": "Blocked",
+            "result": {
+                "verified": [{"what": "Partial check", "outcome": "fail"}],
+                "open": [{"kind": "note", "text": "Need API key"}],
+                "confidence": {"level": "low", "reason": "Only smoke checks ran"}
+            }
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let failed: Value = resp.json().await.unwrap();
+    assert_eq!(failed["result_version"], 0);
+    assert_eq!(failed["result"]["headline"], Value::Null);
+    assert_eq!(failed["result"]["verified"][0]["state"], "failed");
+    assert_eq!(
+        failed["result"]["confidence"],
+        json!({"level": "low", "reason": "Only smoke checks ran"})
+    );
+    assert_eq!(
+        failed["result"]["empty_sections"],
+        json!(["headline", "deliverables", "decisions", "next"])
+    );
+    assert_eq!(
+        read(server, person, failed["key"].as_str().unwrap()).await["result"],
+        failed["result"]
+    );
 }

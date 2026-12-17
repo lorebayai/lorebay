@@ -273,7 +273,6 @@ pub(super) enum SpaceTask {
     PlannerPersonId,
     Quiet,
     RandomId,
-    Result,
     ResultChangedAt,
     ResultHeadline,
     ResultRevision,
@@ -290,24 +289,66 @@ pub(super) enum SpaceTask {
     Title,
 }
 
-#[derive(DeriveIden)]
+#[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTaskResult {
     AgentId,
+    ConfidenceLevel,
+    ConfidenceReason,
     CreatedAt,
     Headline,
     Id,
+    Next,
     NoReviewerYet,
     PersonId,
-    Result,
     Table,
     TaskId,
     UpdatedAt,
     Version,
 }
 
-#[derive(DeriveIden)]
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceTaskResultDecision {
+    AlternativesRuledOut,
+    CheckpointId,
+    Choice,
+    CreatedAt,
+    DeadEnds,
+    Id,
+    Number,
+    Reason,
+    Table,
+    TaskResultId,
+}
+
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceTaskResultDeliverable {
+    CreatedAt,
+    FileId,
+    FileNumber,
+    Id,
+    Position,
+    Table,
+    TaskResultId,
+    TombstoneLine,
+}
+
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceTaskResultOpenNote {
+    CheckpointId,
+    CreatedAt,
+    Id,
+    IfHappens,
+    Kind,
+    Number,
+    Table,
+    TaskResultId,
+    Text,
+}
+
+#[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTaskVerifiedItem {
     AgentOutcome,
+    CheckpointId,
     CreatedAt,
     Evidence,
     Id,

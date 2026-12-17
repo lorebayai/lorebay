@@ -74,6 +74,24 @@ that depends on a crate under `libs/rust/` can observe.
   `TypeHandler::policy`; renames the `task.finished` v1 type key from
   `"tasks.failed"` to `"tasks.finished"`; and raises
   `NOTIFICATIONS_HANDLER_VERSION` from `9` to `10`.
+- Task results replace free-form `body` with seven ordered structured
+  sections (`headline`, `deliverables`, `decisions`, `verified`, `open`, `next`,
+  and `confidence`), `empty_sections`, server-derived `checkpoint` provenance
+  carried forward across whole-result replaces, completed deliverable snapshots
+  with `"deleted by <person> · <date>"` tombstones, draft `verified` items, and
+  read-only partial results retained on `failed` and `canceled` tasks.
+  `lorebay task show` renders all seven sections (`"None stated."` when empty)
+  plus `Result version`.
+- **Breaking (Web API, OpenAPI, MCP, CLI, Agent Skill):** Removed `result.body`
+  across `PATCH .../tasks/{task}`, `POST .../tasks/{task}/finish`,
+  `update_task`, `TaskResponse`, `TaskResultVersion`, `lorebay task show`, and
+  `skill/lorebay/SKILL.md`, and replaced `RESULT_BODY_MAX_CHARACTERS` with
+  structured per-section bounds (`RESULT_SECTION_MAX_CHARACTERS`).
+- **Breaking (Library):** `lorebay_core::TaskResult` and
+  `lorebay_core::TaskResultInput` replace `body` with structured section
+  fields (`deliverables`, `decisions`, `verified`, `verified_count`, `open`,
+  `next`, `confidence`, `empty_sections`), `VerifiedItem` adds `checkpoint`,
+  and `space_task.result` / `space_task_result.result` columns are dropped.
 - Agents list and agent detail (`GET /v1/namespaces/{namespace}/agents` and
   `GET /v1/namespaces/{namespace}/agents/{agent}`) derive `quiet` from
   Working tasks (with `last_write_at` when visible), set `waiting_on_you` from

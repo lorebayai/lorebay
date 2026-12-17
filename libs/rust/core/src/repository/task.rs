@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockBehavior, LockType, Order,
-    Query, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
+    Order, Query, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -58,6 +58,8 @@ pub(crate) struct TaskListFilter<'a> {
     pub own_person_id: Option<&'a str>,
     pub own_agent_id: Option<&'a str>,
     pub keyword: Option<&'a str>,
+    #[builder(default = Vec::new())]
+    pub keyword_task_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -104,7 +106,7 @@ impl TaskListFilter<'_> {
                 .add(Column::State.is_in(["working", "waiting"]));
         }
         if let Some(keyword) = self.keyword {
-            condition = condition.add(keyword_match(backend, keyword));
+            condition = condition.add(keyword_match(backend, keyword, &self.keyword_task_ids));
         }
         condition
     }
@@ -278,6 +280,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         }
         self.query()
             .filter(Column::Id.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn ids_in_space(&self, space_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::SpaceId.eq(space_id))
+            .into_tuple()
             .all(self.connection)
             .await
     }
@@ -813,41 +825,19 @@ fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Se
     select
 }
 
-fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
-    let keyword = if backend == DbBackend::Postgres {
-        keyword.to_ascii_lowercase()
-    } else {
-        keyword.to_owned()
-    };
-    let escaped = keyword
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    let pattern = LikeExpr::new(format!("%{escaped}%")).escape('\\');
-    let title = keyword_column(backend, Column::Title);
-    let result_headline = keyword_column(backend, Column::ResultHeadline);
-    let result = keyword_column(backend, Column::Result);
-    Condition::any()
-        .add(title.like(pattern.clone()))
-        .add(result_headline.like(pattern.clone()))
-        .add(result.like(pattern))
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "sea-query has no expression-level collation builder"
-)]
-fn keyword_column(backend: DbBackend, column: Column) -> Expr {
-    let column = Expr::col((Entity, column));
-    if backend != DbBackend::Postgres {
-        return column;
+fn keyword_match(backend: DbBackend, keyword: &str, keyword_task_ids: &[Uuid]) -> Condition {
+    let mut condition = super::knowledge::keyword_condition(
+        backend,
+        keyword,
+        [
+            (Entity, Column::Title).into_column_ref(),
+            (Entity, Column::ResultHeadline).into_column_ref(),
+        ],
+    );
+    if !keyword_task_ids.is_empty() {
+        condition = condition.add(Column::Id.is_in(keyword_task_ids.iter().copied()));
     }
-    let folded = Func::cust(Alias::new("translate")).args([
-        column,
-        Expr::value("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-        Expr::value("abcdefghijklmnopqrstuvwxyz"),
-    ]);
-    Expr::cust_with_expr("$1 COLLATE \"C\"", folded)
+    condition
 }
 
 fn open_result_request() -> SimpleExpr {

@@ -58,6 +58,10 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "scenario covers validation, secret scrubbing, and listing across task lifecycle states"
+)]
 async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Wait for a person").await;
@@ -79,7 +83,7 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
     assert_eq!(response["code"], "validation.failed");
     assert!(!response.to_string().contains("secret12"));
     assert_eq!(response["errors"][0]["field"], "reason");
-    let changed = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","reason":"password=secret12","tried":"password=secret12","result":{"headline":"Failed","body":format!("Bearer {}", "abcdefghijklmnop")}})).await;
+    let changed = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","reason":"password=secret12","tried":"password=secret12","result":{"headline":"Failed","next":format!("Bearer {}", "abcdefghijklmnop")}})).await;
     assert_eq!(
         changed["state_reason"],
         "password=[secret removed by Lorebay]"
@@ -96,7 +100,16 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
     );
     assert_eq!(
         changed["result"],
-        json!({"headline":"Failed","body":"Bearer [secret removed by Lorebay]"})
+        json!({
+            "headline":"Failed",
+            "deliverables":[],
+            "decisions":[],
+            "verified":[],
+            "open":[],
+            "next":"Bearer [secret removed by Lorebay]",
+            "confidence":null,
+            "empty_sections":["deliverables","decisions","verified","open","confidence"]
+        })
     );
     assert_eq!(
         changed["removed"],
@@ -261,7 +274,7 @@ async fn transition(
     }
     let mut arguments = json!({"task_id":task["task_id"],"state":state});
     match state {
-        "done" => arguments["result"] = json!({"headline":"Work done","body":"Findings"}),
+        "done" => arguments["result"] = json!({"headline":"Work done","next":"Findings"}),
         "failed" => arguments["reason"] = json!(reason.unwrap_or("Stopped")),
         "canceled" => {
             arguments["reason"] = json!({"code":"wont_do","words":reason.unwrap_or("Stopped")});
@@ -305,9 +318,22 @@ async fn assert_final_readback(
     )
     .await;
     assert_eq!(error["code"], "validation.failed");
+    let mut web_expected = expected.clone();
+    if let Some(deliverables) = web_expected
+        .get_mut("result")
+        .and_then(|result| result.get_mut("deliverables"))
+        .and_then(Value::as_array_mut)
+    {
+        for item in deliverables {
+            if let Some(map) = item.as_object_mut() {
+                map.remove("file_name");
+                map.remove("version");
+            }
+        }
+    }
     assert_eq!(
         tasks::mcp_task(tasks::read(server, person, changed["key"].as_str().unwrap()).await),
-        expected
+        web_expected
     );
 }
 
@@ -379,9 +405,16 @@ async fn assert_non_duplicate_of_rejected(server: &Server, agent: &Value, task: 
 fn assert_ending_record(task: &Value, state: &str) {
     match state {
         "done" => {
+            assert_eq!(task["result"]["headline"], "Work done");
+            assert_eq!(task["result"]["next"], "Findings");
+            assert_eq!(task["result"]["deliverables"][0]["key"], "F-1");
+            assert_eq!(task["result"]["decisions"], json!([]));
+            assert_eq!(task["result"]["verified"], json!([]));
+            assert_eq!(task["result"]["open"], json!([]));
+            assert_eq!(task["result"]["confidence"], Value::Null);
             assert_eq!(
-                task["result"],
-                json!({"headline":"Work done","body":"Findings","verified":[]})
+                task["result"]["empty_sections"],
+                json!(["decisions", "verified", "open", "confidence"])
             );
             assert_eq!(task["result_version"], 1);
             assert!(task["failure"].is_null());
@@ -756,7 +789,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
 async fn verify_task_over_mcp_enforces_independence_and_refusals() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "MCP verify task").await;
-    finish_mcp_verified_task(&server, &agent, &task).await;
+    let cp_id = finish_mcp_verified_task(&server, &agent, &task).await;
 
     let same_party_peer = authorize_for(&server, &person, "Peer agent").await;
     join_agent_in_space(
@@ -767,6 +800,7 @@ async fn verify_task_over_mcp_enforces_independence_and_refusals() {
         "Peer agent",
     )
     .await;
+    assert_mcp_structured_readback(&server, &same_party_peer, &task, &cp_id).await;
     let claimed = call(
         &server,
         &same_party_peer,
@@ -792,20 +826,43 @@ async fn verify_task_over_mcp_enforces_independence_and_refusals() {
     server.stop().await;
 }
 
-async fn finish_mcp_verified_task(server: &Server, agent: &Value, task: &Value) {
-    let working_verified = call_error(
+async fn draft_mcp_verified_task(server: &Server, agent: &Value, task: &Value) {
+    let working_verified = call(
         server,
         agent,
         "update_task",
         json!({
             "task_id": task["task_id"],
             "state": "working",
-            "result": {"headline": "Draft", "verified": [{"what": "Tests", "outcome": "pass"}]}
+            "result": {
+                "headline": "Draft",
+                "verified": [{"what": "Tests", "outcome": "pass"}],
+                "confidence": {"level": "medium", "reason": "Draft checks passed"}
+            }
         }),
     )
     .await;
-    assert_eq!(working_verified["code"], "validation.failed");
-    assert_eq!(working_verified["errors"][0]["field"], "result.verified");
+    assert_eq!(working_verified["result_version"], 0);
+    assert_eq!(
+        working_verified["result"]["verified"][0]["state"],
+        "claimed_pass"
+    );
+    assert_eq!(
+        working_verified["result"]["confidence"],
+        json!({"level": "medium", "reason": "Draft checks passed"})
+    );
+}
+
+async fn finish_mcp_verified_task(server: &Server, agent: &Value, task: &Value) -> String {
+    let checkpoint = call(
+        server,
+        agent,
+        "add_checkpoint",
+        json!({"task_id": task["task_id"], "headline": "Prepared verified run"}),
+    )
+    .await;
+    let cp_id = checkpoint["checkpoint"]["id"].as_str().unwrap().to_owned();
+    draft_mcp_verified_task(server, agent, task).await;
 
     let finished = call(
         server,
@@ -816,7 +873,19 @@ async fn finish_mcp_verified_task(server: &Server, agent: &Value, task: &Value) 
             "state": "done",
             "result": {
                 "headline": "Done",
-                "verified": [{"what": "Unit tests", "outcome": "not_run", "evidence": "https://ci.example.com/1"}]
+                "decisions": [{
+                    "choice": "Ship MCP schema",
+                    "reason": "Structured handoffs",
+                    "alternatives_ruled_out": "Free text",
+                    "dead_ends": "Inline tags"
+                }],
+                "verified": [{"what": "Unit tests", "outcome": "not_run", "evidence": "https://ci.example.com/1"}],
+                "open": [
+                    {"kind": "note", "text": "Monitor logs"},
+                    {"kind": "watch_for", "text": "Queue depth", "if_happens": "Scale workers"}
+                ],
+                "next": "Run post-deploy check",
+                "confidence": {"level": "medium", "reason": "Pending independent check"}
             }
         }),
     )
@@ -824,15 +893,56 @@ async fn finish_mcp_verified_task(server: &Server, agent: &Value, task: &Value) 
     assert_eq!(finished["result"]["verified_count"], "0 of 1 checked");
     assert_eq!(finished["result"]["verified"][0]["key"], "V-1");
     assert_eq!(finished["result"]["verified"][0]["state"], "not_run");
+    cp_id
+}
 
+async fn assert_mcp_structured_readback(server: &Server, peer: &Value, task: &Value, cp_id: &str) {
+    let expected = json!({
+        "headline": "Done",
+        "deliverables": [],
+        "decisions": [{
+            "choice": "Ship MCP schema",
+            "reason": "Structured handoffs",
+            "alternatives_ruled_out": "Free text",
+            "dead_ends": "Inline tags",
+            "checkpoint": cp_id
+        }],
+        "verified": [{
+            "key": "V-1",
+            "what": "Unit tests",
+            "outcome": "not_run",
+            "evidence": "https://ci.example.com/1",
+            "checkpoint": cp_id,
+            "state": "not_run",
+            "state_line": "not run",
+            "outcomes": []
+        }],
+        "verified_count": "0 of 1 checked",
+        "open": [
+            {"kind": "note", "text": "Monitor logs", "if_happens": null, "checkpoint": cp_id},
+            {"kind": "watch_for", "text": "Queue depth", "if_happens": "Scale workers", "checkpoint": cp_id}
+        ],
+        "next": "Run post-deploy check",
+        "confidence": {"level": "medium", "reason": "Pending independent check"},
+        "empty_sections": ["deliverables"]
+    });
     let read = call(
         server,
-        agent,
+        peer,
         "get_task",
         json!({"task_id": task["task_id"]}),
     )
     .await;
-    assert_eq!(read["result"]["verified_count"], "0 of 1 checked");
+    assert_eq!(read["result"], expected);
+    let history = call(
+        server,
+        peer,
+        "get_task",
+        json!({"task_id": task["task_id"], "include_results": true}),
+    )
+    .await;
+    assert_eq!(history["results"]["items"][0]["version"], 1);
+    assert_eq!(history["results"]["items"][0]["result"], expected);
 }
 
 async fn assert_mcp_verify_viewer_and_refusals(

@@ -7,19 +7,22 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput, Checkpoint,
-    CheckpointAdded, CheckpointSteps, CreatedTask, HistoryPageInput, LatestCheckpoint,
-    NamespaceTaskSummary, NewCheckpoint, PageArgument, PageOptions, ParentTask, ReviewTaskInput,
+    CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput, DecisionItem,
+    HistoryPageInput, LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, OpenNote,
+    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, ResultConfidence,
+    ResultDeliverable, ResultDeliverableTombstone, ResultSection, ReviewTaskInput,
     ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason,
     TaskCancellation, TaskChanges, TaskClaim, TaskEnding, TaskFailure, TaskFailureInput,
     TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
     TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
-    TaskNote, TaskRead, TaskReason, TaskResult, TaskResultVersion, TaskReviewState, TaskState,
-    TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskWrite, VerifiedActorKind,
-    VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
-    VerifyTaskInput, VerifyTaskResult, add_checkpoint, cancel_task, change_task, claim_task,
-    create_task, decode_task_id, encode_task_id, finish_task, list_namespace_tasks,
-    list_task_groups, plan_task, read_checkpoint, read_outline, read_review_outcome, read_task,
-    read_task_by_id, read_task_history, read_verified_item, renew_task_claim, review_task,
+    TaskNote, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
+    TaskResultVersion, TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError,
+    TaskTitle, TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
+    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
+    add_checkpoint, cancel_task, change_task, claim_task, create_task, decode_task_id,
+    encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    read_checkpoint, read_outline, read_review_outcome, read_task, read_task_by_id,
+    read_task_history, read_verified_item, renew_task_claim, review_task,
     validate_agent_session_key, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
@@ -42,7 +45,7 @@ use crate::extract::{
     ApiJson, ApiPath, ApiQuery, NamespaceCaller, NamespaceScopeCaller, OptionalApiJson,
     check_departure_notice,
 };
-use crate::files::LinkRecordResponse;
+use crate::files::{LinkRecordResponse, SpaceFileResponse};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::{api_items, api_page, page_options};
 use crate::person_requests::PersonRequestResponse;
@@ -109,6 +112,75 @@ pub(crate) struct LatestCheckpointResponse {
     at: ApiTime,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiConfidenceLevel {
+    High,
+    Low,
+    Medium,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiOpenNoteKind {
+    #[default]
+    Note,
+    WatchFor,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "Result sections follow the contract order."
+)]
+pub(crate) enum ApiResultSection {
+    Headline,
+    Deliverables,
+    Decisions,
+    Verified,
+    Open,
+    Next,
+    Confidence,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DecisionRequest {
+    choice: String,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    reason: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    alternatives_ruled_out: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    dead_ends: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OpenNoteRequest {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    kind: Option<ApiOpenNoteKind>,
+    text: String,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    if_happens: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResultConfidenceRequest {
+    level: ApiConfidenceLevel,
+    reason: String,
+}
+
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
@@ -118,10 +190,19 @@ pub(crate) struct TaskResultRequest {
     headline: Option<String>,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
-    body: Option<String>,
+    decisions: Option<Vec<DecisionRequest>>,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     verified: Option<Vec<VerifiedItemRequest>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    open: Option<Vec<OpenNoteRequest>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    next: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    confidence: Option<ResultConfidenceRequest>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
@@ -386,16 +467,67 @@ pub(crate) enum ApiTaskState {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct DeliverableTombstoneResponse {
+    key: String,
+    tombstone: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum DeliverableResponse {
+    File(Box<SpaceFileResponse>),
+    Tombstone(DeliverableTombstoneResponse),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DecisionResponse {
+    choice: String,
+    #[schema(required = true)]
+    reason: Option<String>,
+    #[schema(required = true)]
+    alternatives_ruled_out: Option<String>,
+    #[schema(required = true)]
+    dead_ends: Option<String>,
+    #[schema(required = true)]
+    checkpoint: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OpenNoteResponse {
+    kind: ApiOpenNoteKind,
+    text: String,
+    #[schema(required = true)]
+    if_happens: Option<String>,
+    #[schema(required = true)]
+    checkpoint: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ResultConfidenceResponse {
+    level: ApiConfidenceLevel,
+    reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResultResponse {
     #[schema(required = true)]
     headline: Option<String>,
-    body: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    verified: Option<Vec<VerifiedItemResponse>>,
+    deliverables: Vec<DeliverableResponse>,
+    decisions: Vec<DecisionResponse>,
+    verified: Vec<VerifiedItemResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     verified_count: Option<String>,
+    open: Vec<OpenNoteResponse>,
+    #[schema(required = true)]
+    next: Option<String>,
+    #[schema(required = true)]
+    confidence: Option<ResultConfidenceResponse>,
+    empty_sections: Vec<ApiResultSection>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -428,6 +560,8 @@ pub(crate) struct VerifiedItemResponse {
     outcome: ApiVerifiedAgentOutcome,
     #[schema(required = true)]
     evidence: Option<String>,
+    #[schema(required = true)]
+    checkpoint: Option<String>,
     state: ApiVerifiedItemState,
     state_line: String,
     outcomes: Vec<VerifiedOutcomeResponse>,
@@ -916,6 +1050,7 @@ impl TryFrom<VerifiedItem> for VerifiedItemResponse {
             .what(item.what)
             .outcome(item.outcome)
             .evidence(item.evidence)
+            .checkpoint(item.checkpoint)
             .state(item.state)
             .state_line(item.state_line)
             .outcomes(
@@ -964,25 +1099,169 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
     }
 }
 
+impl From<ApiConfidenceLevel> for ConfidenceLevel {
+    fn from(level: ApiConfidenceLevel) -> Self {
+        match level {
+            ApiConfidenceLevel::High => Self::High,
+            ApiConfidenceLevel::Low => Self::Low,
+            ApiConfidenceLevel::Medium => Self::Medium,
+        }
+    }
+}
+
+impl From<ConfidenceLevel> for ApiConfidenceLevel {
+    fn from(level: ConfidenceLevel) -> Self {
+        match level {
+            ConfidenceLevel::High => Self::High,
+            ConfidenceLevel::Low => Self::Low,
+            ConfidenceLevel::Medium => Self::Medium,
+        }
+    }
+}
+
+impl From<ApiOpenNoteKind> for OpenNoteKind {
+    fn from(kind: ApiOpenNoteKind) -> Self {
+        match kind {
+            ApiOpenNoteKind::Note => Self::Note,
+            ApiOpenNoteKind::WatchFor => Self::WatchFor,
+        }
+    }
+}
+
+impl From<OpenNoteKind> for ApiOpenNoteKind {
+    fn from(kind: OpenNoteKind) -> Self {
+        match kind {
+            OpenNoteKind::Note => Self::Note,
+            OpenNoteKind::WatchFor => Self::WatchFor,
+        }
+    }
+}
+
+impl From<ResultSection> for ApiResultSection {
+    fn from(section: ResultSection) -> Self {
+        match section {
+            ResultSection::Headline => Self::Headline,
+            ResultSection::Deliverables => Self::Deliverables,
+            ResultSection::Decisions => Self::Decisions,
+            ResultSection::Verified => Self::Verified,
+            ResultSection::Open => Self::Open,
+            ResultSection::Next => Self::Next,
+            ResultSection::Confidence => Self::Confidence,
+        }
+    }
+}
+
+impl From<DecisionRequest> for DecisionInput {
+    fn from(decision: DecisionRequest) -> Self {
+        Self::builder()
+            .choice(decision.choice)
+            .reason(decision.reason)
+            .alternatives_ruled_out(decision.alternatives_ruled_out)
+            .dead_ends(decision.dead_ends)
+            .build()
+    }
+}
+
+impl From<DecisionItem> for DecisionResponse {
+    fn from(decision: DecisionItem) -> Self {
+        Self::builder()
+            .choice(decision.choice)
+            .reason(decision.reason)
+            .alternatives_ruled_out(decision.alternatives_ruled_out)
+            .dead_ends(decision.dead_ends)
+            .checkpoint(decision.checkpoint)
+            .build()
+    }
+}
+
+impl From<OpenNoteRequest> for OpenNoteInput {
+    fn from(note: OpenNoteRequest) -> Self {
+        Self::builder()
+            .kind(note.kind.map(OpenNoteKind::from).unwrap_or_default())
+            .text(note.text)
+            .if_happens(note.if_happens)
+            .build()
+    }
+}
+
+impl From<OpenNote> for OpenNoteResponse {
+    fn from(note: OpenNote) -> Self {
+        Self::builder()
+            .kind(note.kind)
+            .text(note.text)
+            .if_happens(note.if_happens)
+            .checkpoint(note.checkpoint)
+            .build()
+    }
+}
+
+impl From<ResultConfidenceRequest> for ResultConfidence {
+    fn from(confidence: ResultConfidenceRequest) -> Self {
+        Self::builder()
+            .level(confidence.level)
+            .reason(confidence.reason)
+            .build()
+    }
+}
+
+impl From<ResultConfidence> for ResultConfidenceResponse {
+    fn from(confidence: ResultConfidence) -> Self {
+        Self::builder()
+            .level(confidence.level)
+            .reason(confidence.reason)
+            .build()
+    }
+}
+
+impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
+    fn from(tombstone: ResultDeliverableTombstone) -> Self {
+        Self::builder()
+            .key(tombstone.key)
+            .tombstone(tombstone.tombstone)
+            .build()
+    }
+}
+
+impl TryFrom<ResultDeliverable> for DeliverableResponse {
+    type Error = ApiProblem;
+
+    fn try_from(deliverable: ResultDeliverable) -> Result<Self, Self::Error> {
+        match deliverable {
+            ResultDeliverable::File(file) => Ok(Self::File(Box::new((*file).try_into()?))),
+            ResultDeliverable::Tombstone(tombstone) => Ok(Self::Tombstone(tombstone.into())),
+        }
+    }
+}
+
 impl TryFrom<TaskResult> for TaskResultResponse {
     type Error = ApiProblem;
 
     fn try_from(result: TaskResult) -> Result<Self, Self::Error> {
+        let deliverables = result
+            .deliverables
+            .into_iter()
+            .map(DeliverableResponse::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        let decisions: Vec<DecisionResponse> =
+            result.decisions.into_iter().map(Into::into).collect();
         let verified = result
-            .verified()
-            .map(|items| {
-                items
-                    .iter()
-                    .cloned()
-                    .map(VerifiedItemResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
+            .verified
+            .into_iter()
+            .map(VerifiedItemResponse::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        let open: Vec<OpenNoteResponse> = result.open.into_iter().map(Into::into).collect();
+        let empty_sections: Vec<ApiResultSection> =
+            result.empty_sections.into_iter().map(Into::into).collect();
         Ok(Self::builder()
-            .headline(result.headline().map(str::to_owned))
-            .body(result.body().to_owned())
+            .headline(result.headline)
+            .deliverables(deliverables)
+            .decisions(decisions)
             .verified(verified)
-            .verified_count(result.verified_count().map(str::to_owned))
+            .verified_count(result.verified_count)
+            .open(open)
+            .next(result.next)
+            .confidence(result.confidence.map(Into::into))
+            .empty_sections(empty_sections)
             .build())
     }
 }
@@ -1009,18 +1288,40 @@ impl From<TaskCancellation> for TaskCancelReasonResponse {
     }
 }
 
-impl TryFrom<TaskResultRequest> for TaskResult {
+impl TryFrom<TaskResultRequest> for TaskResultInput {
     type Error = ApiProblem;
 
     fn try_from(request: TaskResultRequest) -> Result<Self, Self::Error> {
-        if request.verified.is_some() {
-            return Err(ApiProblem::invalid(
-                "result.verified",
-                "invalid",
-                "Send result.verified only when finishing a task as done.",
-            ));
-        }
-        Self::try_new(request.headline, request.body).map_err(ApiProblem::from)
+        let draft = TaskResultDraft::builder()
+            .headline(request.headline)
+            .decisions(
+                request
+                    .decisions
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<DecisionInput>>(),
+            )
+            .verified(
+                request
+                    .verified
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<VerifiedItemInput>>(),
+            )
+            .open(
+                request
+                    .open
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<OpenNoteInput>>(),
+            )
+            .next(request.next)
+            .confidence(request.confidence.map(Into::into))
+            .build();
+        Self::try_new(draft).map_err(ApiProblem::from)
     }
 }
 
@@ -1029,7 +1330,7 @@ impl TryFrom<ChangeTaskRequest> for TaskChanges {
 
     fn try_from(request: ChangeTaskRequest) -> Result<Self, Self::Error> {
         let title = parse_optional_title(request.title)?;
-        let result = request.result.map(TaskResult::try_from).transpose()?;
+        let result = request.result.map(TaskResultInput::try_from).transpose()?;
         let changes = Self::builder()
             .title(title)
             .state(None::<TaskState>)
@@ -2456,29 +2757,9 @@ fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiPr
     if !errors.is_empty() {
         return Err(validation_failed(errors).into());
     }
-    let (result, verified) = match request.result {
-        Some(result_req) => {
-            if result_req.headline.is_none()
-                && result_req.body.is_none()
-                && result_req.verified.is_none()
-            {
-                TaskResult::try_new(None, None)?;
-            }
-            let result = if result_req.headline.is_some() || result_req.body.is_some() {
-                Some(TaskResult::try_new(result_req.headline, result_req.body)?)
-            } else {
-                None
-            };
-            let verified = result_req
-                .verified
-                .map(|items| items.into_iter().map(Into::into).collect::<Vec<_>>());
-            (result, verified)
-        }
-        None => (None, None),
-    };
+    let result = request.result.map(TaskResultInput::try_from).transpose()?;
     Ok(TaskFinishInput::builder()
         .result(result)
-        .verified(verified)
         .review(request.review)
         .reviewer(request.reviewer.map(ReviewerRef::IdOrUsername))
         .ending(TaskEnding::Done)
@@ -2493,7 +2774,7 @@ fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, Ap
     let tried = parse_optional_note("tried", request.tried)?;
     let needs = parse_optional_note("needs", request.needs)?;
     let next = parse_optional_note("next", request.next)?;
-    let result = request.result.map(TaskResult::try_from).transpose()?;
+    let result = request.result.map(TaskResultInput::try_from).transpose()?;
     let failure = TaskFailureInput::builder()
         .reason(reason)
         .tried(tried)

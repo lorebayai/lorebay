@@ -8,9 +8,9 @@ use lorebay_core::{
     CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest, PersonRequestError,
     PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer,
     RequestApproval, RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResult,
-    WaitingRequestFilters, answer_request, approve_request, ask_approval, ask_question,
-    cancel_task, change_space_member_role, change_task, decline_request, finish_task,
+    TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, WaitingRequestFilters, answer_request, approve_request, ask_approval,
+    ask_question, cancel_task, change_space_member_role, change_task, decline_request, finish_task,
     list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
     read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
     record_request_pickup, remove_agent, withdraw_person_request,
@@ -119,8 +119,11 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
                         target(&task),
                         TaskFinishInput {
                             title: None,
-                            result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
-                            verified: None,
+                            result: Some(TaskResultInput::try_new(
+                                TaskResultDraft::builder()
+                                    .headline(Some("Done".to_owned()))
+                                    .build(),
+                            )?),
                             review: None,
                             reviewer: None,
                             ending: TaskEnding::Done,
@@ -136,7 +139,6 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
                         TaskFinishInput {
                             title: None,
                             result: None,
-                            verified: None,
                             review: None,
                             reviewer: None,
                             ending: TaskEnding::Failed(TaskFailureInput {
@@ -379,8 +381,11 @@ async fn nonholding_asks(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> 
                         target(&task),
                         TaskFinishInput {
                             title: None,
-                            result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
-                            verified: None,
+                            result: Some(TaskResultInput::try_new(
+                                TaskResultDraft::builder()
+                                    .headline(Some("Done".to_owned()))
+                                    .build(),
+                            )?),
                             review: None,
                             reviewer: None,
                             ending: TaskEnding::Done,
@@ -1516,7 +1521,11 @@ pub(super) async fn change_result(
     let changes = TaskChanges {
         title: None,
         state: None,
-        result: Some(TaskResult::try_new(None, Some(text.to_owned()))?),
+        result: Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .next(Some(text.to_owned()))
+                .build(),
+        )?),
     };
     let changed = fixture
         .state

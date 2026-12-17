@@ -433,7 +433,12 @@ async fn repeated_deletion(fixture: &Fixture) {
         &fixture.agent,
         &task,
         super::report_changes(Some(
-            lorebay_core::TaskResult::try_new(None, Some("First result".to_owned())).unwrap(),
+            lorebay_core::TaskResultInput::try_new(
+                lorebay_core::TaskResultDraft::builder()
+                    .next(Some("First result".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
         )),
     )
     .await;

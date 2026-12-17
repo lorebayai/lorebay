@@ -95,6 +95,26 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }
+
+    pub async fn latest_id_for_task(&self, task_id: Uuid) -> Result<Option<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TaskId.eq(task_id))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .into_tuple()
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn delete_for_task(&self, task_id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::TaskId.eq(task_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
     pub async fn median_gaps(
         &self,
         tenant: Uuid,
