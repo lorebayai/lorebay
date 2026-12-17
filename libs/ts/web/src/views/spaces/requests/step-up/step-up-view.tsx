@@ -174,7 +174,7 @@ function InboxLink({
 }) {
   if (!href) return null;
   return (
-    <div className={css.actions} data-phone={phone || undefined}>
+    <div className={css.inboxLink}>
       <Button
         render={<a href={href} />}
         variant="ghost"
@@ -399,7 +399,9 @@ function DecisionScreen({
       : 0;
   const [refusal, setRefusal] = useState<string>();
   const title = receipt
-    ? "Already decided"
+    ? submitted
+      ? subject.title
+      : "Already decided"
     : form === "decline" && "declineTitle" in subject
       ? subject.declineTitle
       : form === "changes" && subject.kind === "result"
@@ -410,7 +412,8 @@ function DecisionScreen({
       ? `${request.asker.name} gets your reason. The task is Returned.`
       : form === "decline" && subject.kind === "result"
         ? "The task stays Done and leaves To review."
-        : form
+        : form ||
+            (subject.kind === "goal" && subject.preview.effects.length > 0)
           ? undefined
           : subject.consequence;
 
@@ -651,7 +654,7 @@ function DecisionScreen({
         </>
       )}
       {onBackToTask && (
-        <div className={css.actions} data-phone={phone || undefined}>
+        <div className={css.inboxLink}>
           <Button
             variant="ghost"
             size={size}

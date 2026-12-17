@@ -219,7 +219,17 @@
   display: grid;
 }
 
-.actions > a svg {
+.inboxLink {
+  display: flex;
+  justify-content: start;
+  min-inline-size: 0;
+}
+
+.inboxLink > [data-variant="ghost"] {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
+:is(.actions > a, .inboxLink > :is(a, button)) svg {
   transform: scaleX(var(--inline-direction-sign));
 }
 
