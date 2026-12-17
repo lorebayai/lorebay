@@ -1,0 +1,1018 @@
+use std::collections::{BTreeMap, HashMap};
+
+use lorebay_types::Secret;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseTransaction, DbErr, IntoActiveModel};
+use serde::Serialize;
+use serde_json::json;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::id::{encode_task_id, primary_key};
+use super::key::{KeyKind, format_key};
+use super::people::people_names;
+use super::request_decide::{decided_channel_and_device, event_parts, format_channel};
+use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
+use super::spaces::space_identity;
+use super::stored::{require_stored_id, stored_time, wire_time};
+use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
+use super::task_endings::{clean_task_text, resolve_duplicate_task};
+use super::task_review::TaskReviewState;
+use super::tasks::{ParentTask, TaskError, TaskTarget, readable_task};
+use crate::entity::{space_person_request, space_task, space_task_result, space_task_verdict};
+use crate::events::REQUEST_RESOLVED;
+use crate::operation::object_refs;
+use crate::repository::{
+    MemberRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository,
+};
+use crate::{
+    Caller, EventKind, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
+    lock_tenant_for_write,
+};
+
+pub const TASK_ACCEPTED: EventKind = EventKind {
+    name: "task.accepted",
+    version: 1,
+};
+
+pub const TASK_DECLINED: EventKind = EventKind {
+    name: "task.declined",
+    version: 1,
+};
+
+pub const TASK_RETURNED: EventKind = EventKind {
+    name: "task.returned",
+    version: 1,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskReturnTag {
+    HasErrors,
+    Incomplete,
+    NeedsEvidence,
+}
+
+impl TaskReturnTag {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HasErrors => "has_errors",
+            Self::Incomplete => "incomplete",
+            Self::NeedsEvidence => "needs_evidence",
+        }
+    }
+}
+
+impl TryFrom<&str> for TaskReturnTag {
+    type Error = TaskError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "has_errors" => Ok(Self::HasErrors),
+            "incomplete" => Ok(Self::Incomplete),
+            "needs_evidence" => Ok(Self::NeedsEvidence),
+            _ => Err(TaskError::Validation {
+                field: "tag",
+                code: "invalid",
+                detail: "Choose incomplete, needs_evidence or has_errors.".into(),
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskDeclineReason {
+    Duplicate,
+    NotNeeded,
+    WrongApproach,
+}
+
+impl TaskDeclineReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Duplicate => "duplicate",
+            Self::NotNeeded => "not_needed",
+            Self::WrongApproach => "wrong_approach",
+        }
+    }
+}
+
+impl TryFrom<&str> for TaskDeclineReason {
+    type Error = TaskError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "duplicate" => Ok(Self::Duplicate),
+            "not_needed" => Ok(Self::NotNeeded),
+            "wrong_approach" => Ok(Self::WrongApproach),
+            _ => Err(TaskError::Validation {
+                field: "reason",
+                code: "invalid",
+                detail: "Choose duplicate, not_needed or wrong_approach.".into(),
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AcceptTaskInput {
+    pub version: i64,
+    #[builder(default = 0)]
+    pub review_revision: i64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ReturnTaskInput {
+    pub version: i64,
+    pub reason: super::TaskReason,
+    #[builder(default = None)]
+    pub tag: Option<TaskReturnTag>,
+    #[builder(default = 0)]
+    pub review_revision: i64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DeclineTaskInput {
+    pub version: i64,
+    pub reason: TaskDeclineReason,
+    #[builder(default = None)]
+    pub of: Option<String>,
+    #[builder(default = 0)]
+    pub review_revision: i64,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskVerdictPerson {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskVerdict {
+    pub id: String,
+    pub sequence: i64,
+    pub version: i64,
+    pub verdict: TaskReviewState,
+    pub by: TaskVerdictPerson,
+    pub at: i64,
+    pub channel: String,
+    pub own_party: bool,
+    pub words: String,
+    pub reason: Option<String>,
+    pub tag: Option<TaskReturnTag>,
+    pub decline_reason: Option<TaskDeclineReason>,
+    pub decline_of: Option<ParentTask>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskVerdictOutcome {
+    pub outcome: String,
+    pub task_id: Secret<String>,
+    pub key: String,
+    pub title: String,
+    pub version: i64,
+    pub review: TaskReviewState,
+    pub review_words: String,
+    pub review_revision: i64,
+    pub verdict: TaskVerdict,
+}
+
+enum VerdictRequest {
+    Accept(AcceptTaskInput),
+    Decline(DeclineTaskInput),
+    Return(ReturnTaskInput),
+}
+
+impl VerdictRequest {
+    const fn operation(&self) -> WriteOperation {
+        match self {
+            Self::Accept(_) => WriteOperation::AcceptTask,
+            Self::Decline(_) => WriteOperation::DeclineTask,
+            Self::Return(_) => WriteOperation::ReturnTask,
+        }
+    }
+
+    const fn action(&self) -> TaskAction {
+        match self {
+            Self::Accept(_) => TaskAction::Accept,
+            Self::Decline(_) => TaskAction::Decline,
+            Self::Return(_) => TaskAction::Return,
+        }
+    }
+
+    const fn event_kind(&self) -> EventKind {
+        match self {
+            Self::Accept(_) => TASK_ACCEPTED,
+            Self::Decline(_) => TASK_DECLINED,
+            Self::Return(_) => TASK_RETURNED,
+        }
+    }
+
+    const fn resolution_decision(&self) -> &'static str {
+        match self {
+            Self::Accept(_) => "accept_task",
+            Self::Decline(_) => "decline_task",
+            Self::Return(_) => "return_task",
+        }
+    }
+
+    const fn version(&self) -> i64 {
+        match self {
+            Self::Accept(input) => input.version,
+            Self::Decline(input) => input.version,
+            Self::Return(input) => input.version,
+        }
+    }
+
+    const fn review_revision(&self) -> i64 {
+        match self {
+            Self::Accept(input) => input.review_revision,
+            Self::Decline(input) => input.review_revision,
+            Self::Return(input) => input.review_revision,
+        }
+    }
+}
+
+struct PreparedVerdict {
+    verdict: TaskReviewState,
+    own_party: bool,
+    reason: Option<String>,
+    return_tag: Option<TaskReturnTag>,
+    decline_reason: Option<TaskDeclineReason>,
+    decline_of_task_id: Option<Uuid>,
+}
+
+/// Records an acceptance verdict on a Done task's latest result version.
+pub async fn accept_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: AcceptTaskInput,
+) -> Result<TaskVerdictOutcome, TaskError> {
+    decide_task_verdict(write, caller, target, VerdictRequest::Accept(input)).await
+}
+
+/// Records a return verdict on a Done task's latest result version.
+pub async fn return_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: ReturnTaskInput,
+) -> Result<TaskVerdictOutcome, TaskError> {
+    decide_task_verdict(write, caller, target, VerdictRequest::Return(input)).await
+}
+
+/// Records a decline verdict on a Done task's latest result version.
+pub async fn decline_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: DeclineTaskInput,
+) -> Result<TaskVerdictOutcome, TaskError> {
+    decide_task_verdict(write, caller, target, VerdictRequest::Decline(input)).await
+}
+
+/// Reconstructs a verdict outcome for idempotent HTTP replay.
+pub async fn read_task_verdict(
+    state: &LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    verdict_id: Uuid,
+) -> Result<TaskVerdictOutcome, TaskError> {
+    state
+        .run_read(
+            caller,
+            "get_task",
+            crate::CallTarget::Object(TargetKind::Task, task_id),
+            async |handle| {
+                let task = readable_task(handle, caller, task_id).await?;
+                let verdicts = TaskVerdictRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                let verdict_row = verdicts
+                    .by_id(verdict_id)
+                    .await?
+                    .ok_or(TaskError::NotFound)?;
+                let result_row = TaskResultRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(verdict_row.task_result_id)
+                    .await?
+                    .filter(|row| row.task_id == task.id)
+                    .ok_or(TaskError::NotFound)?;
+                let current_revision = verdicts
+                    .latest_for_result(result_row.id)
+                    .await?
+                    .map_or(0, |row| row.sequence);
+                build_verdict_outcome(
+                    handle.transaction(),
+                    &caller.tenant_id,
+                    (&task, &result_row),
+                    (verdict_row, current_revision),
+                )
+                .await
+            },
+        )
+        .await
+}
+
+async fn decide_task_verdict(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    request: VerdictRequest,
+) -> Result<TaskVerdictOutcome, TaskError> {
+    validate_verdict_request(&request)?;
+    write
+        .begin_operation(caller, request.operation(), target.into())
+        .await??;
+    let space_id = reachability_precheck(write, caller, target).await?;
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_space(&space_id.to_string())
+        .await?;
+    let task = check_task(write.access(), caller, target.check(request.action())).await?;
+    apply_verdict(write, caller, target, &task, request).await
+}
+
+fn validate_verdict_request(request: &VerdictRequest) -> Result<(), TaskError> {
+    if request.version() < 1 {
+        return Err(TaskError::Validation {
+            field: "version",
+            code: "invalid",
+            detail: "Provide a positive version.".into(),
+        });
+    }
+    if request.review_revision() < 0 {
+        return Err(TaskError::Validation {
+            field: "review_revision",
+            code: "invalid",
+            detail: "Provide a non-negative review revision.".into(),
+        });
+    }
+    if let VerdictRequest::Decline(input) = request {
+        if input.reason == TaskDeclineReason::Duplicate
+            && input.of.as_deref().is_none_or(|of| of.trim().is_empty())
+        {
+            return Err(TaskError::Validation {
+                field: "of",
+                code: "required",
+                detail: "Name another task in this space.".into(),
+            });
+        }
+        if input.reason != TaskDeclineReason::Duplicate && input.of.is_some() {
+            return Err(TaskError::Validation {
+                field: "of",
+                code: "invalid",
+                detail: "Send of only when reason is duplicate.".into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn reachability_precheck(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+) -> Result<Uuid, TaskError> {
+    write
+        .handle()
+        .check_live_tenant(&caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let path = match target.path_space {
+        Some(space) => Some(tenant_space(write.transaction(), caller, space).await?.0),
+        None => None,
+    };
+    let task = resolve_task(write.transaction(), caller, path.as_ref(), target.task_id)
+        .await?
+        .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id))
+        .ok_or(TaskAccessError::NotFound)?;
+    role_in_space(write.transaction(), caller, &task.space_id.to_string())
+        .await
+        .map_err(TaskAccessError::from)?
+        .ok_or(TaskAccessError::NotFound)?;
+    caller.person()?;
+    Ok(task.space_id)
+}
+
+async fn apply_verdict(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    task: &space_task::Model,
+    request: VerdictRequest,
+) -> Result<TaskVerdictOutcome, TaskError> {
+    let result_row = load_latest_result(write.transaction(), task, request.version()).await?;
+    let caller_person_id = require_stored_id(caller.person_id())?;
+    let same_party = result_row.person_id == caller_person_id;
+    check_accept_party(write.transaction(), caller, task, &request, same_party).await?;
+    let (open_request, latest_verdict) =
+        lock_request_and_verdict(write.transaction(), task.id, result_row.id).await?;
+    let payload = prepare_verdict_payload(
+        write.transaction(),
+        task,
+        target.path_space,
+        &request,
+        same_party,
+    )
+    .await?;
+    let current_revision = latest_verdict.as_ref().map_or(0, |row| row.sequence);
+    if let Some(standing) = latest_verdict.as_ref().filter(|row| {
+        is_same_person_repeat(
+            row,
+            caller_person_id,
+            &payload,
+            request.review_revision(),
+            current_revision,
+        )
+    }) {
+        write.finish_without_record();
+        return build_verdict_outcome(
+            write.transaction(),
+            &caller.tenant_id,
+            (task, &result_row),
+            (standing.clone(), current_revision),
+        )
+        .await;
+    }
+    ensure_transition_allowed(
+        write.transaction(),
+        &caller.tenant_id,
+        (
+            task,
+            &result_row,
+            open_request.as_ref(),
+            latest_verdict.as_ref(),
+        ),
+        (request.review_revision(), current_revision, payload.verdict),
+    )
+    .await?;
+    persist_verdict(
+        write,
+        caller,
+        (task, &result_row, open_request, latest_verdict.as_ref()),
+        (&request, &payload, current_revision + 1),
+    )
+    .await
+}
+
+async fn lock_request_and_verdict(
+    transaction: &DatabaseTransaction,
+    task_id: Uuid,
+    result_id: Uuid,
+) -> Result<
+    (
+        Option<space_person_request::Model>,
+        Option<space_task_verdict::Model>,
+    ),
+    TaskError,
+> {
+    let open_request = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_open_result_for_task(task_id)
+        .await?;
+    let latest_verdict = TaskVerdictRepository::builder()
+        .connection(transaction)
+        .build()
+        .latest_for_result(result_id)
+        .await?;
+    Ok((open_request, latest_verdict))
+}
+
+async fn load_latest_result(
+    transaction: &DatabaseTransaction,
+    task: &space_task::Model,
+    given_version: i64,
+) -> Result<space_task_result::Model, TaskError> {
+    let result_row = TaskResultRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_task_version(task.id, task.result_version)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Done task missing latest result"))?;
+    if given_version != task.result_version {
+        let key = format_key(KeyKind::Task, task.number);
+        return Err(TaskError::VersionChanged(format!(
+            "Nothing was recorded. {key}'s result is at v{}; the answer was for v{given_version}.",
+            task.result_version
+        )));
+    }
+    Ok(result_row)
+}
+
+async fn check_accept_party(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    task: &space_task::Model,
+    request: &VerdictRequest,
+    same_party: bool,
+) -> Result<(), TaskError> {
+    if !matches!(request, VerdictRequest::Accept(_)) || !same_party {
+        return Ok(());
+    }
+    let role = role_in_space(transaction, caller, &task.space_id.to_string())
+        .await
+        .map_err(TaskAccessError::from)?
+        .ok_or(TaskAccessError::NotFound)?;
+    if role != SpaceRole::Contributor {
+        return Ok(());
+    }
+    let key = format_key(KeyKind::Task, task.number);
+    let mut names = people_names(
+        transaction,
+        &caller.tenant_id,
+        &[caller.person_id().to_owned()],
+    )
+    .await?;
+    let person = names
+        .remove(caller.person_id())
+        .ok_or_else(|| anyhow::anyhow!("Missing caller person name"))?;
+    let space = space_identity(transaction, &task.space_id.to_string()).await?;
+    Err(TaskError::OwnPartyAccept(format!(
+        "{key}'s result isn't accepted yet. {person}'s own agent made it, so an owner or admin of {} accepts it.",
+        space.name
+    )))
+}
+
+async fn prepare_verdict_payload(
+    transaction: &DatabaseTransaction,
+    task: &space_task::Model,
+    path_space: Option<&str>,
+    request: &VerdictRequest,
+    same_party: bool,
+) -> Result<PreparedVerdict, TaskError> {
+    let key = format_key(KeyKind::Task, task.number);
+    match request {
+        VerdictRequest::Accept(_) => Ok(PreparedVerdict {
+            verdict: TaskReviewState::Accepted,
+            own_party: same_party,
+            reason: None,
+            return_tag: None,
+            decline_reason: None,
+            decline_of_task_id: None,
+        }),
+        VerdictRequest::Return(input) => {
+            let mut sanitizer = TextSanitizer::new();
+            let reason: super::TaskReason = clean_task_text(
+                input.reason.clone().into(),
+                &format!("{key}'s return reason"),
+                "reason",
+                &mut sanitizer,
+            )?;
+            Ok(PreparedVerdict {
+                verdict: TaskReviewState::ChangesRequested,
+                own_party: false,
+                reason: Some(reason.into()),
+                return_tag: input.tag,
+                decline_reason: None,
+                decline_of_task_id: None,
+            })
+        }
+        VerdictRequest::Decline(input) => {
+            let decline_of_task_id = match (input.reason, input.of.as_deref()) {
+                (TaskDeclineReason::Duplicate, Some(reference)) => Some(
+                    resolve_duplicate_task(transaction, task, path_space, reference, "of")
+                        .await?
+                        .id,
+                ),
+                _ => None,
+            };
+            Ok(PreparedVerdict {
+                verdict: TaskReviewState::Declined,
+                own_party: false,
+                reason: None,
+                return_tag: None,
+                decline_reason: Some(input.reason),
+                decline_of_task_id,
+            })
+        }
+    }
+}
+
+fn is_same_person_repeat(
+    standing: &space_task_verdict::Model,
+    caller_person_id: Uuid,
+    payload: &PreparedVerdict,
+    expected_revision: i64,
+    current_revision: i64,
+) -> bool {
+    standing.decided_by == caller_person_id
+        && (expected_revision == current_revision
+            || expected_revision == current_revision.saturating_sub(1))
+        && standing.verdict == payload.verdict.as_str()
+        && standing.reason == payload.reason
+        && standing.return_tag.as_deref() == payload.return_tag.map(TaskReturnTag::as_str)
+        && standing.decline_reason.as_deref()
+            == payload.decline_reason.map(TaskDeclineReason::as_str)
+        && standing.decline_of_task_id == payload.decline_of_task_id
+}
+
+async fn ensure_transition_allowed(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    (task, result_row, open_request, latest_verdict): (
+        &space_task::Model,
+        &space_task_result::Model,
+        Option<&space_person_request::Model>,
+        Option<&space_task_verdict::Model>,
+    ),
+    (expected_revision, current_revision, next_verdict): (i64, i64, TaskReviewState),
+) -> Result<(), TaskError> {
+    let allowed = expected_revision == current_revision
+        && matches!(
+            (result_row.review_state.as_str(), next_verdict),
+            ("unreviewed", _)
+                | (
+                    "accepted",
+                    TaskReviewState::ChangesRequested | TaskReviewState::Declined
+                )
+                | (
+                    "changes_requested",
+                    TaskReviewState::Accepted | TaskReviewState::Declined
+                )
+        );
+    if allowed {
+        return Ok(());
+    }
+    Err(already_decided_error(
+        transaction,
+        tenant,
+        (task, result_row),
+        (open_request, latest_verdict),
+    )
+    .await?)
+}
+
+async fn already_decided_error(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    (task, result_row): (&space_task::Model, &space_task_result::Model),
+    (open_request, latest_verdict): (
+        Option<&space_person_request::Model>,
+        Option<&space_task_verdict::Model>,
+    ),
+) -> Result<TaskError, DbErr> {
+    let Some(standing) = latest_verdict else {
+        let key = format_key(KeyKind::Task, task.number);
+        return Ok(TaskError::AlreadyDecided(format!(
+            "Nothing new was recorded. {key}'s result v{} changed before your verdict.",
+            result_row.version
+        )));
+    };
+    let mut names = people_names(transaction, tenant, &[standing.decided_by.to_string()]).await?;
+    let decider = names
+        .remove(&standing.decided_by.to_string())
+        .unwrap_or_else(|| "Someone".to_owned());
+    let verb = match standing.verdict.as_str() {
+        "accepted" => "accepted",
+        "changes_requested" => "returned",
+        _ => "declined",
+    };
+    let request_row = match open_request {
+        Some(row) => Some(row.clone()),
+        None => {
+            PersonRequestRepository::builder()
+                .connection(transaction)
+                .build()
+                .latest_result_for_task_version(task.id, result_row.version)
+                .await?
+        }
+    };
+    let subject = match request_row.and_then(|row| row.number) {
+        Some(number) => format_key(KeyKind::Request, number),
+        None => format!(
+            "{}'s result v{}",
+            format_key(KeyKind::Task, task.number),
+            result_row.version
+        ),
+    };
+    Ok(TaskError::AlreadyDecided(format!(
+        "Nothing new was recorded. {subject} was already {verb} by {decider}."
+    )))
+}
+
+async fn persist_verdict(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (task, result_row, open_request, previous_verdict): (
+        &space_task::Model,
+        &space_task_result::Model,
+        Option<space_person_request::Model>,
+        Option<&space_task_verdict::Model>,
+    ),
+    (request, payload, sequence): (&VerdictRequest, &PreparedVerdict, i64),
+) -> Result<TaskVerdictOutcome, TaskError> {
+    let now = write.now_millis()?;
+    let now_db = stored_time(now)?;
+    let (decided_channel, decided_device) = decided_channel_and_device(caller);
+    let inserted = TaskVerdictRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(space_task_verdict::ActiveModel {
+            id: Set(primary_key()),
+            tenant_id: Set(task.tenant_id),
+            space_id: Set(task.space_id),
+            task_result_id: Set(result_row.id),
+            sequence: Set(sequence),
+            verdict: Set(payload.verdict.as_str().to_owned()),
+            decided_by: Set(require_stored_id(caller.person_id())?),
+            decided_channel: Set(decided_channel.to_owned()),
+            decided_device: Set(decided_device),
+            own_party: Set(payload.own_party),
+            reason: Set(payload.reason.clone()),
+            return_tag: Set(payload.return_tag.map(|tag| tag.as_str().to_owned())),
+            decline_reason: Set(payload
+                .decline_reason
+                .map(|reason| reason.as_str().to_owned())),
+            decline_of_task_id: Set(payload.decline_of_task_id),
+            created_at: Set(now_db),
+            updated_at: Set(now_db),
+        })
+        .await?;
+    TaskResultRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .set_review(result_row.id, payload.verdict.as_str(), now_db, now_db)
+        .await?;
+    if let Some(req) = open_request {
+        resolve_open_result_request(write, caller, req, (request, inserted.id, now_db)).await?;
+    }
+    record_verdict_event(
+        write,
+        caller,
+        (task, result_row, &inserted, previous_verdict),
+        request,
+    );
+    let mut updated_result = result_row.clone();
+    updated_result.review_state = payload.verdict.as_str().to_owned();
+    updated_result.review_changed_at = Some(now_db);
+    build_verdict_outcome(
+        write.transaction(),
+        &caller.tenant_id,
+        (task, &updated_result),
+        (inserted, sequence),
+    )
+    .await
+}
+
+async fn resolve_open_result_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut req: space_person_request::Model,
+    (request, verdict_id, now_db): (&VerdictRequest, Uuid, DateTimeWithTimeZone),
+) -> Result<(), TaskError> {
+    let (decided_channel, decided_device) = decided_channel_and_device(caller);
+    req.status = "resolved".into();
+    req.decided_by = Some(require_stored_id(caller.person_id())?);
+    req.decided_at = Some(now_db);
+    req.decided_channel = Some(decided_channel.into());
+    req.decided_device = decided_device;
+    req.decision_id = Some(verdict_id);
+    req.resolution_decision = Some(request.resolution_decision().into());
+    req.resolution_option_id = None;
+    req.resolution_text = None;
+    req.open_task_id = None;
+    let saved = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(req.into_active_model().reset_all())
+        .await?;
+    let (refs, metadata) = event_parts(&saved, "pending");
+    write.record_kind_metadata(
+        request.operation(),
+        REQUEST_RESOLVED,
+        &caller.tenant_id,
+        (refs, metadata),
+    );
+    Ok(())
+}
+
+fn record_verdict_event(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (task, result_row, verdict, previous_verdict): (
+        &space_task::Model,
+        &space_task_result::Model,
+        &space_task_verdict::Model,
+        Option<&space_task_verdict::Model>,
+    ),
+    request: &VerdictRequest,
+) {
+    let mut reference = object_refs("task", task.id, Some(task.space_id));
+    reference.version = Some(result_row.version);
+    if let Some(record) = reference.record.as_mut() {
+        record.key = Some(format_key(KeyKind::Task, task.number));
+    }
+    let mut metadata = BTreeMap::from([
+        ("before".into(), json!(result_row.review_state)),
+        ("after".into(), json!(verdict.verdict)),
+        ("recipients".into(), json!([result_row.person_id])),
+        ("agent".into(), json!(result_row.agent_id)),
+        ("verdict_id".into(), json!(verdict.id)),
+        ("verdict".into(), json!(verdict.verdict)),
+        ("own_party".into(), json!(verdict.own_party)),
+    ]);
+    if let Some(prev) = previous_verdict {
+        metadata.insert("supersedes".into(), json!(prev.id));
+    }
+    if let Some(tag) = verdict.return_tag.as_deref() {
+        metadata.insert("tag".into(), json!(tag));
+    }
+    if let Some(reason) = verdict.decline_reason.as_deref() {
+        metadata.insert("reason".into(), json!(reason));
+    }
+    if let Some(of_id) = verdict.decline_of_task_id {
+        metadata.insert("of".into(), json!(of_id));
+    }
+    write.record_kind_metadata(
+        request.operation(),
+        request.event_kind(),
+        &caller.tenant_id,
+        (vec![reference], metadata),
+    );
+}
+
+async fn build_verdict_outcome(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    (task, result_row): (&space_task::Model, &space_task_result::Model),
+    (verdict_row, review_revision): (space_task_verdict::Model, i64),
+) -> Result<TaskVerdictOutcome, TaskError> {
+    let mut built =
+        build_task_verdicts(transaction, tenant, result_row.version, vec![verdict_row]).await?;
+    let verdict = built
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("Missing built verdict"))?;
+    let review = TaskReviewState::try_from(result_row.review_state.as_str())?;
+    Ok(TaskVerdictOutcome::builder()
+        .outcome("done")
+        .task_id(Secret::from(encode_task_id(task.random_id)))
+        .key(format_key(KeyKind::Task, task.number))
+        .title(task.title.clone())
+        .version(result_row.version)
+        .review(review)
+        .review_words(review.group_words())
+        .review_revision(review_revision)
+        .verdict(verdict)
+        .build())
+}
+
+pub(super) async fn build_task_verdicts(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    version: i64,
+    rows: Vec<space_task_verdict::Model>,
+) -> Result<Vec<TaskVerdict>, TaskError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut result_versions = HashMap::new();
+    for row in &rows {
+        result_versions.insert(row.task_result_id, version);
+    }
+    let mut grouped = build_verdicts_by_result(transaction, tenant, &result_versions, rows).await?;
+    let mut all = Vec::new();
+    for (_, list) in grouped.drain() {
+        all.extend(list);
+    }
+    all.sort_unstable_by_key(|item| item.sequence);
+    Ok(all)
+}
+
+pub(super) async fn build_verdicts_by_result(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    result_versions: &HashMap<Uuid, i64>,
+    rows: Vec<space_task_verdict::Model>,
+) -> Result<HashMap<Uuid, Vec<TaskVerdict>>, TaskError> {
+    if rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut person_ids: Vec<_> = rows.iter().map(|row| row.decided_by.to_string()).collect();
+    person_ids.sort_unstable();
+    person_ids.dedup();
+    let names = people_names(transaction, tenant, &person_ids).await?;
+    let mut task_ids: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row.decline_of_task_id)
+        .collect();
+    task_ids.sort_unstable();
+    task_ids.dedup();
+    let tasks: HashMap<Uuid, ParentTask> = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&task_ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, ParentTask::from(&task)))
+        .collect();
+    let mut by_result: HashMap<Uuid, Vec<TaskVerdict>> = HashMap::new();
+    for row in rows {
+        let version = *result_versions
+            .get(&row.task_result_id)
+            .ok_or_else(|| anyhow::anyhow!("Missing result version for verdict"))?;
+        let result_id = row.task_result_id;
+        let built = verdict_from_row(row, version, &names, &tasks)?;
+        by_result.entry(result_id).or_default().push(built);
+    }
+    Ok(by_result)
+}
+
+pub(super) fn verdict_from_row(
+    row: space_task_verdict::Model,
+    version: i64,
+    names: &HashMap<String, String>,
+    tasks: &HashMap<Uuid, ParentTask>,
+) -> Result<TaskVerdict, DbErr> {
+    let verdict = TaskReviewState::try_from(row.verdict.as_str())?;
+    let by_id = row.decided_by.to_string();
+    let by_name = names
+        .get(&by_id)
+        .cloned()
+        .ok_or_else(|| DbErr::Type("Missing verdict decider name".into()))?;
+    let tag = row
+        .return_tag
+        .as_deref()
+        .map(TaskReturnTag::try_from)
+        .transpose()
+        .map_err(|error| DbErr::Type(error.to_string()))?;
+    let decline_reason = row
+        .decline_reason
+        .as_deref()
+        .map(TaskDeclineReason::try_from)
+        .transpose()
+        .map_err(|error| DbErr::Type(error.to_string()))?;
+    let decline_of = row
+        .decline_of_task_id
+        .and_then(|id| tasks.get(&id).cloned());
+    let channel = format_channel(
+        Some(row.decided_channel.as_str()),
+        row.decided_device.as_deref(),
+    );
+    let words = format_verdict_words(
+        verdict,
+        version,
+        &by_name,
+        row.own_party,
+        (decline_reason, decline_of.as_ref()),
+    );
+    Ok(TaskVerdict {
+        id: row.id.to_string(),
+        sequence: row.sequence,
+        version,
+        verdict,
+        by: TaskVerdictPerson {
+            id: by_id,
+            name: by_name,
+        },
+        at: wire_time(row.created_at),
+        channel,
+        own_party: row.own_party,
+        words,
+        reason: row.reason,
+        tag,
+        decline_reason,
+        decline_of,
+    })
+}
+
+pub(super) fn format_verdict_words(
+    verdict: TaskReviewState,
+    version: i64,
+    by_name: &str,
+    own_party: bool,
+    decline: (Option<TaskDeclineReason>, Option<&ParentTask>),
+) -> String {
+    match verdict {
+        TaskReviewState::Accepted if own_party => {
+            format!("accepted v{version} by {by_name} · {by_name}'s own agent's work")
+        }
+        TaskReviewState::Accepted => format!("accepted v{version} by {by_name}"),
+        TaskReviewState::ChangesRequested => format!("{by_name} returned v{version}"),
+        TaskReviewState::Declined => match decline.0 {
+            Some(TaskDeclineReason::Duplicate) => match decline.1 {
+                Some(target) => format!("declined: duplicate of {}", target.key),
+                None => "declined: duplicate".to_owned(),
+            },
+            Some(TaskDeclineReason::NotNeeded) => "declined: not needed".to_owned(),
+            Some(TaskDeclineReason::WrongApproach) => "declined: wrong approach".to_owned(),
+            None => "declined".to_owned(),
+        },
+        TaskReviewState::Unreviewed => "unreviewed".to_owned(),
+    }
+}

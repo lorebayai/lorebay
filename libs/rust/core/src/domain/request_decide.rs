@@ -720,7 +720,9 @@ fn clean_decision(
                     "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal."
                 }
                 "agent_join" => "Use ok_agent or decline_agent to decide an agent join.",
-                "result" => "Result requests cannot be decided with this operation.",
+                "result" => {
+                    "Use accept_task, return_task or decline_task to decide a Result request."
+                }
                 _ => "Use approve_request or decline_request to decide an Approval.",
             },
         ));
@@ -801,12 +803,12 @@ async fn check_state(
         }
         return Err(PersonRequestError::AlreadyDecided(format!(
             "Nothing new was recorded. {key} was already {} by {} {} at {}: '{}'.",
-            if row.resolution_decision.as_deref() == Some("answer_request") {
-                "answered"
-            } else if row.resolution_decision.as_deref() == Some("approve_request") {
-                "approved"
-            } else {
-                "declined"
+            match row.resolution_decision.as_deref() {
+                Some("answer_request") => "answered",
+                Some("approve_request") => "approved",
+                Some("accept_task") => "accepted",
+                Some("return_task") => "returned",
+                _ => "declined",
             },
             decision_name(write, row).await?,
             decision_channel(row),
@@ -819,29 +821,30 @@ async fn check_state(
     Ok(false)
 }
 
-pub(super) fn decision_channel(row: &space_person_request::Model) -> String {
-    if row.decided_channel.as_deref() == Some("web") {
+pub(super) fn format_channel(channel: Option<&str>, device: Option<&str>) -> String {
+    if channel == Some("web") {
         "on the web".into()
     } else {
-        row.decided_device
-            .as_ref()
-            .map_or_else(|| "CLI".into(), |device| format!("CLI, {device}"))
+        device.map_or_else(|| "CLI".into(), |device| format!("CLI, {device}"))
     }
+}
+
+pub(super) fn decision_channel(row: &space_person_request::Model) -> String {
+    format_channel(
+        row.decided_channel.as_deref(),
+        row.decided_device.as_deref(),
+    )
 }
 
 pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
     row.resolution_option_id
         .and_then(|id| option_label(row, &id.to_string()))
         .or_else(|| row.resolution_text.clone())
-        .unwrap_or_else(|| {
-            if matches!(
-                row.resolution_decision.as_deref(),
-                Some("approve_request" | "ok_agent")
-            ) {
-                "Approved".into()
-            } else {
-                "Declined".into()
-            }
+        .unwrap_or_else(|| match row.resolution_decision.as_deref() {
+            Some("approve_request" | "ok_agent") => "Approved".into(),
+            Some("accept_task") => "Accepted".into(),
+            Some("return_task") => "Returned".into(),
+            _ => "Declined".into(),
         })
 }
 
@@ -1432,23 +1435,21 @@ fn validate_host_parts(
         .find(|decision| decision.operation == kind_operation(operation))
         .ok_or_else(|| invalid("request", "This kind doesn't declare that decision."))?;
     for group in decision.required_parts {
-        if !group.one_of.iter().any(|part| match part.as_str() {
+        let parts = group.parts();
+        if !parts.iter().any(|part| match part.as_str() {
             "option" => input.option.is_some(),
             "text" | "reason" => input.text.is_some(),
             "version" => input.version.is_some(),
             _ => false,
         }) {
-            let field = match group.one_of.first().map(String::as_str) {
+            let field = match parts.first().map(String::as_str) {
                 Some("option") => "option",
                 Some("text") => "text",
                 Some("reason") => "reason",
                 Some("version") => "version",
                 _ => "request",
             };
-            return Err(invalid(
-                field,
-                &format!("Provide {}.", group.one_of.join(" or ")),
-            ));
+            return Err(invalid(field, &format!("Provide {}.", parts.join(" or "))));
         }
     }
     Ok(())

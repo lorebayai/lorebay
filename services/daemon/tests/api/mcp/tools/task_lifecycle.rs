@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, grant_org_admin,
-    join_agent_in_space, list_page, login, namespace_path, request, task_key, upload_ok,
-    with_millis,
+    join_agent_in_space, list_page, login, namespace_path, namespace_space_path, request, task_key,
+    upload_ok, with_millis,
 };
 use crate::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -1232,4 +1232,151 @@ async fn assert_mcp_solo_no_reviewer(server: &Server, person: &Value) {
         result["review_reason"],
         "No reviewer besides alice · ask an owner or admin of MCP Solo"
     );
+}
+
+#[tokio::test]
+async fn verdicts_and_next_attempt_over_mcp() {
+    let (server, alice, alice_agent) = tasks::setup().await;
+    let bob = login(&server, "bob").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob MCP").await;
+    assert_eq!(
+        request(
+            &server,
+            &alice,
+            Method::POST,
+            &format!("{}/members", namespace_space_path(SPACE)),
+            json!({"person": "bob", "role": "admin"}),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob MCP").await;
+
+    let (task_id, key) = setup_mcp_verdict_task(&server, &alice_agent).await;
+    assert_mcp_person_only_and_returned(&server, (&bob, &alice_agent), (&task_id, &key)).await;
+    assert_mcp_claim_and_v2_isolation(&server, &alice_agent, &bob_agent, &task_id).await;
+    server.stop().await;
+}
+
+async fn setup_mcp_verdict_task(server: &Server, alice_agent: &Value) -> (String, String) {
+    let created = tasks::create(server, alice_agent, SPACE, "MCP verdict task").await;
+    let task_id = created["task_id"].as_str().unwrap().to_owned();
+    let key = created["key"].as_str().unwrap().to_owned();
+    call(
+        server,
+        alice_agent,
+        "add_checkpoint",
+        json!({"task_id": task_id, "headline": "Attempt 1 checkpoint"}),
+    )
+    .await;
+    let finished = call(
+        server,
+        alice_agent,
+        "update_task",
+        json!({
+            "task_id": task_id,
+            "state": "done",
+            "review": true,
+            "result": {
+                "headline": "Attempt 1 done",
+                "verified": [{"what": "MCP v1 item", "outcome": "pass", "evidence": "https://ci.example.com/mcp-v1"}]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(finished["result_version"], 1);
+    (task_id, key)
+}
+
+async fn assert_mcp_person_only_and_returned(
+    server: &Server,
+    (bob, alice_agent): (&Value, &Value),
+    (task_id, key): (&str, &str),
+) {
+    for (tool, args) in [
+        ("accept_task", json!({"task_id": task_id, "version": 1})),
+        (
+            "return_task",
+            json!({"task_id": task_id, "version": 1, "reason": "Agent blocked"}),
+        ),
+        (
+            "decline_task",
+            json!({"task_id": task_id, "version": 1, "reason": "not_needed"}),
+        ),
+    ] {
+        let err = call_error(server, alice_agent, tool, args).await;
+        assert_eq!(err["code"], "caller.person_only");
+    }
+    let returned = request(
+        server,
+        bob,
+        Method::POST,
+        &format!("{}/{key}/return", tasks_path()),
+        json!({"version": 1, "reason": "Fix over MCP", "tag": "has_errors"}),
+    )
+    .await;
+    assert_eq!(returned.status(), StatusCode::OK);
+    let listed = call(
+        server,
+        alice_agent,
+        "list_tasks",
+        json!({"space_id": server.space_id(), "group": "returned"}),
+    )
+    .await;
+    let rows = listed["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["review"], "changes_requested");
+    assert_eq!(rows[0]["review_words"], "returned");
+    assert_eq!(rows[0]["review_reason"], "Fix over MCP");
+}
+
+async fn assert_mcp_claim_and_v2_isolation(
+    server: &Server,
+    alice_agent: &Value,
+    bob_agent: &Value,
+    task_id: &str,
+) {
+    let other_sponsor =
+        call_error(server, bob_agent, "claim_task", json!({"task_id": task_id})).await;
+    assert_eq!(other_sponsor["code"], "task.other_sponsor");
+    let claimed = call(
+        server,
+        alice_agent,
+        "claim_task",
+        json!({"task_id": task_id}),
+    )
+    .await;
+    assert_eq!(claimed["state"], "working");
+    assert_eq!(claimed["attempt"], 2);
+    assert_eq!(claimed["return_reason"], "Fix over MCP");
+    assert_eq!(claimed["return_tag"], "has_errors");
+
+    let history = call(
+        server,
+        alice_agent,
+        "get_task_history",
+        json!({"task_id": task_id}),
+    )
+    .await;
+    assert_eq!(history["items"].as_array().unwrap().len(), 1);
+    let results = call(
+        server,
+        alice_agent,
+        "get_task",
+        json!({"task_id": task_id, "include_results": true}),
+    )
+    .await;
+    assert_eq!(results["results"]["items"].as_array().unwrap().len(), 1);
+    let v2 = call(
+        server,
+        alice_agent,
+        "update_task",
+        json!({"task_id": task_id, "state": "done", "result": {"headline": "Attempt 2 finished"}}),
+    )
+    .await;
+    assert_eq!(v2["result_version"], 2);
+    assert_eq!(v2["attempt"], 2);
+    assert_eq!(v2["result"]["verified"], json!([]));
+    assert!(v2["result"].get("verified_count").is_none());
 }

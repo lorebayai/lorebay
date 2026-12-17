@@ -79,6 +79,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_task_result_decision",
     "space_task_result_deliverable",
     "space_task_result_open_note",
+    "space_task_verdict",
     "space_task_verified_item",
     "space_task_verified_outcome",
     "space_tenant",

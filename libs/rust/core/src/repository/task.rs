@@ -88,6 +88,14 @@ struct ReviewGroupTask {
     asked_at: DateTimeWithTimeZone,
 }
 
+#[derive(Clone, Debug, FromQueryResult)]
+struct ReturnedGroupTask {
+    #[sea_orm(nested)]
+    task: Model,
+    flag: i32,
+    review_changed_at: DateTimeWithTimeZone,
+}
+
 impl TaskListFilter<'_> {
     fn condition(&self, backend: DbBackend) -> Condition {
         let mut condition = Condition::all();
@@ -398,6 +406,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     .add(Column::State.eq(TaskGroup::Done.state().as_str()))
                     .add(Column::StateChangedAt.lt(stored_time(done_after)?))
                     .add(Expr::expr(open_result_request()).not())
+                    .add(Expr::expr(returned_result()).not())
                     .not(),
             )
             .select_only()
@@ -422,7 +431,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .limit(group.limit);
         if matches!(
             group.group,
-            TaskGroup::WaitingOnPeople | TaskGroup::ToReview
+            TaskGroup::WaitingOnPeople | TaskGroup::ToReview | TaskGroup::Returned
         ) {
             return self.list_special_group(query, group).await;
         }
@@ -472,6 +481,19 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 time: None,
             })
             .collect());
+        }
+        if group.group == TaskGroup::Returned {
+            return Ok(returned_order(query, group.reader, group.after)?
+                .into_model::<ReturnedGroupTask>()
+                .all(self.connection)
+                .await?
+                .into_iter()
+                .map(|row| GroupTask {
+                    task: row.task,
+                    flag: row.flag,
+                    time: Some(wire_time(row.review_changed_at)),
+                })
+                .collect());
         }
         Ok(to_review_order(query, group.reader, group.after)?
             .into_model::<ReviewGroupTask>()
@@ -692,7 +714,7 @@ fn waiting_order(
 }
 
 fn to_review_order(
-    mut query: Select<Entity>,
+    query: Select<Entity>,
     reader: Uuid,
     after: Option<&GroupPosition>,
 ) -> Result<Select<Entity>, DbErr> {
@@ -727,6 +749,47 @@ fn to_review_order(
                 .into(),
         ),
     );
+    flagged_time_order(query, mine, asked_at, "asked_at", after)
+}
+
+fn returned_order(
+    query: Select<Entity>,
+    reader: Uuid,
+    after: Option<&GroupPosition>,
+) -> Result<Select<Entity>, DbErr> {
+    let mine: Expr = CaseStatement::new()
+        .case(Column::PersonId.eq(reader), 1)
+        .finally(0)
+        .into();
+    let returned_at: SimpleExpr = SimpleExpr::SubQuery(
+        None,
+        Box::new(
+            Query::select()
+                .column(task_result::Column::ReviewChangedAt)
+                .from(task_result::Entity)
+                .and_where(
+                    Expr::col((task_result::Entity, task_result::Column::TaskId))
+                        .equals((Entity, Column::Id)),
+                )
+                .and_where(
+                    Expr::col((task_result::Entity, task_result::Column::Version))
+                        .equals((Entity, Column::ResultVersion)),
+                )
+                .limit(1)
+                .take()
+                .into(),
+        ),
+    );
+    flagged_time_order(query, mine, returned_at, "review_changed_at", after)
+}
+
+fn flagged_time_order(
+    mut query: Select<Entity>,
+    mine: Expr,
+    time_expr: SimpleExpr,
+    alias: &'static str,
+    after: Option<&GroupPosition>,
+) -> Result<Select<Entity>, DbErr> {
     if let Some(after) = after
         && let Some(time) = after.time
     {
@@ -735,10 +798,10 @@ fn to_review_order(
             Condition::any().add(mine.clone().lt(after.flag)).add(
                 Condition::all().add(mine.clone().eq(after.flag)).add(
                     Condition::any()
-                        .add(Expr::expr(asked_at.clone()).gt(time))
+                        .add(Expr::expr(time_expr.clone()).gt(time))
                         .add(
                             Condition::all()
-                                .add(Expr::expr(asked_at.clone()).eq(time))
+                                .add(Expr::expr(time_expr.clone()).eq(time))
                                 .add(Column::Number.gt(after.number)),
                         ),
                 ),
@@ -747,9 +810,9 @@ fn to_review_order(
     }
     Ok(query
         .column_as(mine, "flag")
-        .column_as(asked_at, "asked_at")
+        .column_as(time_expr, alias)
         .order_by_desc(Expr::col(Alias::new("flag")))
-        .order_by_asc(Expr::col(Alias::new("asked_at")))
+        .order_by_asc(Expr::col(Alias::new(alias)))
         .order_by_asc(Column::Number))
 }
 
@@ -961,6 +1024,23 @@ fn open_result_request() -> SimpleExpr {
     Expr::exists(subquery)
 }
 
+fn returned_result() -> SimpleExpr {
+    let subquery = Query::select()
+        .expr(Expr::val(1))
+        .from(task_result::Entity)
+        .and_where(
+            Expr::col((task_result::Entity, task_result::Column::TaskId))
+                .equals((Entity, Column::Id)),
+        )
+        .and_where(
+            Expr::col((task_result::Entity, task_result::Column::Version))
+                .equals((Entity, Column::ResultVersion)),
+        )
+        .and_where(task_result::Column::ReviewState.eq("changes_requested"))
+        .take();
+    Expr::exists(subquery)
+}
+
 fn group_expression() -> SimpleExpr {
     Expr::case(
         Column::State.eq("working").and(Column::Quiet.eq(true)),
@@ -968,6 +1048,7 @@ fn group_expression() -> SimpleExpr {
     )
     .case(Column::State.eq("failed"), "failed_or_quiet")
     .case(Column::State.eq("waiting"), "waiting_on_people")
+    .case(Column::State.eq("done").and(returned_result()), "returned")
     .case(
         Column::State.eq("done").and(open_result_request()),
         "to_review",

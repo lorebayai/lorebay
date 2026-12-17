@@ -6,23 +6,25 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput, Checkpoint,
-    CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput, DecisionItem,
-    HistoryPageInput, LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, OpenNote,
-    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, ResultConfidence,
-    ResultDeliverable, ResultDeliverableTombstone, ResultSection, ReviewTaskInput,
-    ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason,
-    TaskCancellation, TaskChanges, TaskClaim, TaskEnding, TaskFailure, TaskFailureInput,
-    TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
-    TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
-    TaskNote, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
-    TaskResultVersion, TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError,
-    TaskTitle, TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput,
-    VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, add_checkpoint,
-    cancel_task, change_task, claim_task, create_task, decode_task_id, encode_task_id, finish_task,
-    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_outline,
-    read_review_outcome, read_task, read_task_by_id, read_task_history, read_verified_item,
-    renew_task_claim, review_task, validate_agent_session_key, verify_task,
+    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput,
+    Checkpoint, CheckpointAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
+    DecisionItem, DeclineTaskInput, HistoryPageInput, LatestCheckpoint, NamespaceTaskSummary,
+    NewCheckpoint, OpenNote, OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask,
+    ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
+    ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
+    TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
+    TaskEnding, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
+    TaskFlag, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
+    TaskIncludeRequest, TaskKeyword, TaskNote, TaskRead, TaskReason, TaskResult, TaskResultDraft,
+    TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary,
+    TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
+    TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput,
+    VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, accept_task,
+    add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    read_checkpoint, read_outline, read_review_outcome, read_task, read_task_by_id,
+    read_task_history, read_task_verdict, read_verified_item, renew_task_claim,
+    return_task as core_return_task, review_task, validate_agent_session_key, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -329,6 +331,50 @@ pub(crate) struct ReviewTaskRequest {
     reviewer: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AcceptTaskRequest {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
+    version: Option<i64>,
+    #[serde(default)]
+    review_revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReturnTaskRequest {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
+    version: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
+    reason: Option<String>,
+    #[serde(default)]
+    #[schema(value_type = Option<ApiTaskReturnTag>)]
+    tag: Option<String>,
+    #[serde(default)]
+    review_revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeclineTaskRequest {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
+    version: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false, value_type = ApiTaskDeclineReason)]
+    reason: Option<String>,
+    #[serde(default)]
+    of: Option<String>,
+    #[serde(default)]
+    review_revision: Option<i64>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ApiTaskCancelCode {
@@ -450,7 +496,70 @@ pub(crate) enum ApiTaskFailureSource {
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ApiTaskReviewState {
+    Accepted,
+    ChangesRequested,
+    Declined,
     Unreviewed,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiTaskReturnTag {
+    HasErrors,
+    Incomplete,
+    NeedsEvidence,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiTaskDeclineReason {
+    Duplicate,
+    NotNeeded,
+    WrongApproach,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskVerdictPersonResponse {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskVerdictResponse {
+    id: String,
+    sequence: i64,
+    version: i64,
+    verdict: ApiTaskReviewState,
+    by: TaskVerdictPersonResponse,
+    at: ApiTime,
+    channel: String,
+    own_party: bool,
+    words: String,
+    #[schema(required = true)]
+    reason: Option<String>,
+    #[schema(required = true)]
+    tag: Option<ApiTaskReturnTag>,
+    #[schema(required = true)]
+    decline_reason: Option<ApiTaskDeclineReason>,
+    #[schema(required = true)]
+    decline_of: Option<ParentTaskResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct VerdictTaskResponse {
+    outcome: WriteOutcome,
+    #[schema(value_type = String)]
+    task_id: Secret<String>,
+    key: String,
+    title: String,
+    version: i64,
+    review: ApiTaskReviewState,
+    review_words: String,
+    review_revision: i64,
+    verdict: TaskVerdictResponse,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -665,12 +774,15 @@ pub(crate) struct TaskSummaryResponse {
     task_id: Secret<String>,
     title: String,
     state: ApiTaskState,
+    attempt: i64,
     #[schema(required = true)]
     review: Option<ApiTaskReviewState>,
     #[schema(required = true)]
     review_words: Option<String>,
     #[schema(required = true)]
     review_reason: Option<String>,
+    #[schema(required = true)]
+    review_revision: Option<i64>,
     #[schema(required = true)]
     review_request: Option<TaskWaitingRequestResponse>,
     person: String,
@@ -756,6 +868,11 @@ pub(crate) struct TaskResponse {
     #[schema(required = true)]
     result: Option<TaskResultResponse>,
     result_version: i64,
+    verdicts: Vec<TaskVerdictResponse>,
+    #[schema(required = true)]
+    return_reason: Option<String>,
+    #[schema(required = true)]
+    return_tag: Option<ApiTaskReturnTag>,
     #[schema(required = true)]
     failure: Option<TaskFailureResponse>,
     #[schema(required = true)]
@@ -841,6 +958,10 @@ pub(crate) struct TaskResultVersionResponse {
     agent_id: String,
     agent_name: String,
     created_at: ApiTime,
+    review: ApiTaskReviewState,
+    review_words: String,
+    review_revision: i64,
+    verdicts: Vec<TaskVerdictResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -880,8 +1001,77 @@ impl From<AgentFileRole> for ApiAgentFileRole {
 impl From<TaskReviewState> for ApiTaskReviewState {
     fn from(state: TaskReviewState) -> Self {
         match state {
+            TaskReviewState::Accepted => Self::Accepted,
+            TaskReviewState::ChangesRequested => Self::ChangesRequested,
+            TaskReviewState::Declined => Self::Declined,
             TaskReviewState::Unreviewed => Self::Unreviewed,
         }
+    }
+}
+
+impl From<TaskReturnTag> for ApiTaskReturnTag {
+    fn from(tag: TaskReturnTag) -> Self {
+        match tag {
+            TaskReturnTag::HasErrors => Self::HasErrors,
+            TaskReturnTag::Incomplete => Self::Incomplete,
+            TaskReturnTag::NeedsEvidence => Self::NeedsEvidence,
+        }
+    }
+}
+
+impl From<TaskDeclineReason> for ApiTaskDeclineReason {
+    fn from(reason: TaskDeclineReason) -> Self {
+        match reason {
+            TaskDeclineReason::Duplicate => Self::Duplicate,
+            TaskDeclineReason::NotNeeded => Self::NotNeeded,
+            TaskDeclineReason::WrongApproach => Self::WrongApproach,
+        }
+    }
+}
+
+impl From<TaskVerdictPerson> for TaskVerdictPersonResponse {
+    fn from(person: TaskVerdictPerson) -> Self {
+        Self::builder().id(person.id).name(person.name).build()
+    }
+}
+
+impl TryFrom<TaskVerdict> for TaskVerdictResponse {
+    type Error = ApiProblem;
+
+    fn try_from(verdict: TaskVerdict) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .id(verdict.id)
+            .sequence(verdict.sequence)
+            .version(verdict.version)
+            .verdict(verdict.verdict)
+            .by(verdict.by)
+            .at(api_time(verdict.at)?)
+            .channel(verdict.channel)
+            .own_party(verdict.own_party)
+            .words(verdict.words)
+            .reason(verdict.reason)
+            .tag(verdict.tag.map(Into::into))
+            .decline_reason(verdict.decline_reason.map(Into::into))
+            .decline_of(verdict.decline_of.map(Into::into))
+            .build())
+    }
+}
+
+impl TryFrom<TaskVerdictOutcome> for VerdictTaskResponse {
+    type Error = ApiProblem;
+
+    fn try_from(outcome: TaskVerdictOutcome) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .outcome(WriteOutcome::Done)
+            .task_id(outcome.task_id)
+            .key(outcome.key)
+            .title(outcome.title)
+            .version(outcome.version)
+            .review(outcome.review)
+            .review_words(outcome.review_words)
+            .review_revision(outcome.review_revision)
+            .verdict(TaskVerdictResponse::try_from(outcome.verdict)?)
+            .build())
     }
 }
 
@@ -1477,9 +1667,11 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .task_id(task.task_id)
             .title(task.title)
             .state(task.state)
+            .attempt(task.attempt)
             .review(task.review.map(Into::into))
             .review_words(task.review_words)
             .review_reason(task.review_reason)
+            .review_revision(task.review_revision)
             .review_request(task.review_request.map(Into::into))
             .person(task.person)
             .agent_id(task.agent_id)
@@ -1624,6 +1816,9 @@ impl TryFrom<TaskRead> for TaskResponse {
                     .transpose()?,
             )
             .result_version(task.result_version)
+            .verdicts(api_items(task.verdicts)?)
+            .return_reason(task.return_reason)
+            .return_tag(task.return_tag.map(Into::into))
             .failure(task.failure.clone().map(TaskFailureResponse::from))
             .cancel_reason(
                 task.cancel_reason
@@ -1720,6 +1915,10 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
             .created_at(api_time(version.created_at)?)
+            .review(version.review)
+            .review_words(version.review_words)
+            .review_revision(version.review_revision)
+            .verdicts(api_items(version.verdicts)?)
             .build())
     }
 }
@@ -2510,9 +2709,334 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(review::<S>),
         )
         .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+            post(accept::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
+            post(return_task::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
+            post(decline::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
             post(verify::<S>),
         )
+}
+
+enum VerdictCommand {
+    Accept(AcceptTaskInput),
+    Decline(DeclineTaskInput),
+    Return(ReturnTaskInput),
+}
+
+impl VerdictCommand {
+    const fn route_and_operation(&self) -> (&'static str, WriteOperation) {
+        match self {
+            Self::Accept(_) => (
+                "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+                WriteOperation::AcceptTask,
+            ),
+            Self::Return(_) => (
+                "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
+                WriteOperation::ReturnTask,
+            ),
+            Self::Decline(_) => (
+                "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
+                WriteOperation::DeclineTask,
+            ),
+        }
+    }
+}
+
+async fn run_task_verdict<S: WebApiState, R: Serialize>(
+    (state, caller): (&S, &Caller),
+    (path, key): (&TaskPath, Option<IdempotencyKey>),
+    request: &R,
+    command: VerdictCommand,
+) -> Result<Json<VerdictTaskResponse>, ApiProblem> {
+    let (route, operation) = command.route_and_operation();
+    let (space, task_id, ids) = resolve_task_write(state, caller, path, key).await?;
+    let keyed = keyed_write(caller, key, ("POST", route, ids), Some(request))?;
+    let call = WriteCall {
+        caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Object(TargetKind::Task, &task_id),
+    };
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let outcome = match command {
+            VerdictCommand::Accept(input) => accept_task(write, caller, target, input).await?,
+            VerdictCommand::Return(input) => core_return_task(write, caller, target, input).await?,
+            VerdictCommand::Decline(input) => decline_task(write, caller, target, input).await?,
+        };
+        let verdict_id = Uuid::parse_str(&outcome.verdict.id)
+            .map_err(|_| anyhow::anyhow!("Invalid verdict identity"))?;
+        let recorded = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![verdict_id],
+        };
+        Ok::<_, ApiProblem>((outcome, recorded))
+    })
+    .await?;
+    let outcome = match written {
+        Written::First(outcome) => outcome,
+        Written::Repeated(recorded) => {
+            read_task_verdict(state.library(), caller, &task_id, recorded.result_ids[0]).await?
+        }
+    };
+    Ok(Json(outcome.try_into()?))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+    operation_id = "accept_task",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("task" = String, Path, description = "The task's key or ID"),
+    ),
+    request_body = AcceptTaskRequest,
+    responses(
+        (status = 200, body = VerdictTaskResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn accept<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<AcceptTaskRequest>,
+) -> Result<Json<VerdictTaskResponse>, ApiProblem> {
+    let input = AcceptTaskInput::try_from(request.clone())?;
+    run_task_verdict(
+        (&state, &caller),
+        (&path, key),
+        &request,
+        VerdictCommand::Accept(input),
+    )
+    .await
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
+    operation_id = "return_task",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("task" = String, Path, description = "The task's key or ID"),
+    ),
+    request_body = ReturnTaskRequest,
+    responses(
+        (status = 200, body = VerdictTaskResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn return_task<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<ReturnTaskRequest>,
+) -> Result<Json<VerdictTaskResponse>, ApiProblem> {
+    let input = ReturnTaskInput::try_from(request.clone())?;
+    run_task_verdict(
+        (&state, &caller),
+        (&path, key),
+        &request,
+        VerdictCommand::Return(input),
+    )
+    .await
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
+    operation_id = "decline_task",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("task" = String, Path, description = "The task's key or ID"),
+    ),
+    request_body = DeclineTaskRequest,
+    responses(
+        (status = 200, body = VerdictTaskResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.version_changed; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn decline<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<DeclineTaskRequest>,
+) -> Result<Json<VerdictTaskResponse>, ApiProblem> {
+    let input = DeclineTaskInput::try_from(request.clone())?;
+    run_task_verdict(
+        (&state, &caller),
+        (&path, key),
+        &request,
+        VerdictCommand::Decline(input),
+    )
+    .await
+}
+
+fn parse_verdict_version(version: Option<i64>) -> Result<i64, ApiProblem> {
+    match version {
+        None => Err(ApiProblem::invalid(
+            "version",
+            "required",
+            "Provide the result version you reviewed.",
+        )),
+        Some(version) if version < 1 => Err(ApiProblem::invalid(
+            "version",
+            "invalid",
+            "Provide a positive version.",
+        )),
+        Some(version) => Ok(version),
+    }
+}
+
+fn parse_review_revision(revision: Option<i64>) -> Result<i64, ApiProblem> {
+    match revision {
+        None => Ok(0),
+        Some(revision) if revision < 0 => Err(ApiProblem::invalid(
+            "review_revision",
+            "invalid",
+            "Provide a non-negative review revision.",
+        )),
+        Some(revision) => Ok(revision),
+    }
+}
+
+impl TryFrom<AcceptTaskRequest> for AcceptTaskInput {
+    type Error = ApiProblem;
+
+    fn try_from(request: AcceptTaskRequest) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .version(parse_verdict_version(request.version)?)
+            .review_revision(parse_review_revision(request.review_revision)?)
+            .build())
+    }
+}
+
+impl TryFrom<ReturnTaskRequest> for ReturnTaskInput {
+    type Error = ApiProblem;
+
+    fn try_from(request: ReturnTaskRequest) -> Result<Self, Self::Error> {
+        let version = parse_verdict_version(request.version)?;
+        let reason = request.reason.ok_or_else(|| {
+            ApiProblem::invalid(
+                "reason",
+                "required",
+                "Explain what needs work before returning the task.",
+            )
+        })?;
+        let reason = TaskReason::try_from(reason).map_err(|error| text_problem("reason", error))?;
+        let tag = request
+            .tag
+            .as_deref()
+            .map(TaskReturnTag::try_from)
+            .transpose()?;
+        let review_revision = parse_review_revision(request.review_revision)?;
+        Ok(Self::builder()
+            .version(version)
+            .reason(reason)
+            .tag(tag)
+            .review_revision(review_revision)
+            .build())
+    }
+}
+
+impl TryFrom<DeclineTaskRequest> for DeclineTaskInput {
+    type Error = ApiProblem;
+
+    fn try_from(request: DeclineTaskRequest) -> Result<Self, Self::Error> {
+        let version = parse_verdict_version(request.version)?;
+        let reason = request.reason.ok_or_else(|| {
+            ApiProblem::invalid(
+                "reason",
+                "required",
+                "Choose duplicate, not_needed, or wrong_approach.",
+            )
+        })?;
+        let reason = TaskDeclineReason::try_from(reason.as_str())?;
+        if reason == TaskDeclineReason::Duplicate {
+            if request
+                .of
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            {
+                return Err(ApiProblem::invalid(
+                    "of",
+                    "required",
+                    "Name another task in this space.",
+                ));
+            }
+        } else if request.of.is_some() {
+            return Err(ApiProblem::invalid(
+                "of",
+                "invalid",
+                "Send `of` only when reason is `duplicate`.",
+            ));
+        }
+        let review_revision = parse_review_revision(request.review_revision)?;
+        Ok(Self::builder()
+            .version(version)
+            .reason(reason)
+            .of(request.of)
+            .review_revision(review_revision)
+            .build())
+    }
 }
 
 #[utoipa::path(

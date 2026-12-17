@@ -17,11 +17,13 @@ mod knowledge;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ToolName {
+    AcceptTask,
     AddCheckpoint,
     AskApproval,
     AskQuestion,
     ClaimTask,
     CreateTask,
+    DeclineTask,
     GetAgentFileUrl,
     GetFile,
     GetKnowledge,
@@ -38,6 +40,7 @@ pub(crate) enum ToolName {
     ListSpaces,
     ListTasks,
     ProposeKnowledge,
+    ReturnTask,
     ReviewTask,
     RevisePersonRequest,
     UpdateTask,
@@ -49,11 +52,13 @@ pub(crate) enum ToolName {
 impl ToolName {
     fn as_str(self) -> &'static str {
         match self {
+            Self::AcceptTask => "accept_task",
             Self::AddCheckpoint => "add_checkpoint",
             Self::AskApproval => "ask_approval",
             Self::AskQuestion => "ask_question",
             Self::ClaimTask => "claim_task",
             Self::CreateTask => "create_task",
+            Self::DeclineTask => "decline_task",
             Self::GetAgentFileUrl => "get_file_url",
             Self::GetFile => "get_file",
             Self::GetKnowledge => "get_knowledge",
@@ -70,6 +75,7 @@ impl ToolName {
             Self::ListSpaces => "list_spaces",
             Self::ListTasks => "list_tasks",
             Self::ProposeKnowledge => "propose_knowledge",
+            Self::ReturnTask => "return_task",
             Self::ReviewTask => "review_task",
             Self::RevisePersonRequest => "revise_request",
             Self::UpdateTask => "update_task",
@@ -121,12 +127,15 @@ pub(crate) fn tool_target(
         ToolName::GetKnowledge => arg("entry_id")
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
             .or_else(|| arg("space_id").map(OwnedCallTarget::Space)),
-        ToolName::AddCheckpoint
+        ToolName::AcceptTask
+        | ToolName::AddCheckpoint
         | ToolName::ClaimTask
+        | ToolName::DeclineTask
         | ToolName::GetTask
         | ToolName::GetTaskHistory
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
+        | ToolName::ReturnTask
         | ToolName::ReviewTask
         | ToolName::UpdateTask
         | ToolName::VerifyTask => {
@@ -174,24 +183,13 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
             true,
         ),
         get_task_history(),
-        tool(
-            ToolName::AddCheckpoint,
-            "Append a checkpoint with a required one-line headline and optional body and steps using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. Returns outcome done, task_id, key, title and the saved checkpoint.",
-            json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
-                "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
-                "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false}}),
-            &["task_id", "headline"],
-            false,
-        ),
-        tool(
-            ToolName::ClaimTask,
-            "Claim a planned task, moving it to your party. Repeating your own claim changes nothing. Set renew to true for a tool-use renewal: it renews only a lease the calling session holds, moves no lease, records no task.claimed, returns no arrivals, and changes nothing for any other task. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. Returns state, holder and planner.",
-            json!({"task_id":{"type":"string"}, "renew":{"type":"boolean", "default":false}}),
-            &["task_id"],
-            false,
-        ),
+        add_checkpoint(),
+        claim_task(),
         verify_task(),
         review_task(),
+        accept_task(),
+        return_task(),
+        decline_task(),
         upload_agent_file(),
         link_file(),
         list_files(),
@@ -227,6 +225,28 @@ fn get_task_history() -> (ToolName, Tool) {
         paged(json!({"task_id":{"type":"string"}})),
         &["task_id"],
         true,
+    )
+}
+
+fn add_checkpoint() -> (ToolName, Tool) {
+    tool(
+        ToolName::AddCheckpoint,
+        "Append a checkpoint with a required one-line headline and optional body and steps using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. Returns outcome done, task_id, key, title and the saved checkpoint.",
+        json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
+            "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
+            "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false}}),
+        &["task_id", "headline"],
+        false,
+    )
+}
+
+fn claim_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::ClaimTask,
+        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Set renew to true for a tool-use renewal: it renews only a lease the calling session holds, moves no lease, records no task.claimed, returns no arrivals, and changes nothing for any other task. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. Returns state, holder, planner, attempt, and return_reason when returned.",
+        json!({"task_id":{"type":"string"}, "renew":{"type":"boolean", "default":false}}),
+        &["task_id"],
+        false,
     )
 }
 
@@ -449,6 +469,52 @@ fn review_task() -> (ToolName, Tool) {
     )
 }
 
+fn accept_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::AcceptTask,
+        "Record an acceptance verdict on a Done task's result version (people only; agents are refused with caller.person_only on reachable spaces).",
+        json!({
+            "task_id":{"type":"string"},
+            "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version reviewed."},
+            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."}
+        }),
+        &["task_id", "version"],
+        false,
+    )
+}
+
+fn return_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::ReturnTask,
+        "Return a Done task's result version for another attempt with a required reason and optional tag (people only; agents are refused with caller.person_only on reachable spaces).",
+        json!({
+            "task_id":{"type":"string"},
+            "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version reviewed."},
+            "reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
+            "tag":{"type":"string", "enum":["has_errors", "incomplete", "needs_evidence"]},
+            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."}
+        }),
+        &["task_id", "version", "reason"],
+        false,
+    )
+}
+
+fn decline_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::DeclineTask,
+        "Decline a Done task's result version with reason duplicate, not_needed, or wrong_approach (people only; agents are refused with caller.person_only on reachable spaces).",
+        json!({
+            "task_id":{"type":"string"},
+            "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version reviewed."},
+            "reason":{"type":"string", "enum":["duplicate", "not_needed", "wrong_approach"]},
+            "of":{"type":"string", "description":"Task ID of the duplicate task in the same space, required when reason is duplicate."},
+            "review_revision":{"type":"integer", "minimum":0, "maximum":i64::MAX, "default":0, "description":"Latest review revision read (0 for unreviewed)."}
+        }),
+        &["task_id", "version", "reason"],
+        false,
+    )
+}
+
 fn update_task() -> (ToolName, Tool) {
     tool(
         ToolName::UpdateTask,
@@ -545,7 +611,7 @@ fn update_task_result_schema() -> Value {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool and parent (task_id and key, or null). To read past a group's first page, pass that group's cursor with the same filters.",
+        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool and parent (task_id and key, or null). To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &["space_id"],
         true,

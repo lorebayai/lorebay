@@ -16,6 +16,7 @@ impl MigrationTrait for Migration {
         manager.create_table(task()).await?;
         manager.create_table(checkpoint()).await?;
         manager.create_table(task_result()).await?;
+        manager.create_table(task_verdict()).await?;
         manager.create_table(task_verified_item()).await?;
         manager.create_table(task_verified_outcome()).await?;
         manager.create_table(task_result_decision()).await?;
@@ -65,6 +66,11 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         )
         .unique()
         .to_owned(),
+        index(
+            "space_task_verdict_decline_of_task_id_space_id_idx",
+            SpaceTaskVerdict::Table,
+            [SpaceTaskVerdict::DeclineOfTaskId, SpaceTaskVerdict::SpaceId],
+        ),
     ] {
         manager.create_index(definition).await?;
     }
@@ -458,8 +464,32 @@ fn add_task_result_confidence_and_meta(statement: &mut TableCreateStatement) {
         .col(uuid(SpaceTaskResult::PersonId))
         .col(uuid(SpaceTaskResult::AgentId))
         .col(boolean(SpaceTaskResult::NoReviewerYet).default(false))
+        .col(text(SpaceTaskResult::ReviewState).default("unreviewed"))
+        .check((
+            "space_task_result_review_state_check",
+            Expr::col(SpaceTaskResult::ReviewState).is_in([
+                "unreviewed",
+                "accepted",
+                "changes_requested",
+                "declined",
+            ]),
+        ))
+        .col(timestamp_with_time_zone_null(
+            SpaceTaskResult::ReviewChangedAt,
+        ))
+        .check((
+            "space_task_result_review_changed_at_check",
+            Expr::col(SpaceTaskResult::ReviewState)
+                .eq("unreviewed")
+                .eq(Expr::col(SpaceTaskResult::ReviewChangedAt).is_null()),
+        ))
         .col(timestamp_with_time_zone(SpaceTaskResult::CreatedAt))
-        .col(timestamp_with_time_zone(SpaceTaskResult::UpdatedAt))
+        .col(timestamp_with_time_zone(SpaceTaskResult::UpdatedAt));
+    task_result_keys(statement);
+}
+
+fn task_result_keys(statement: &mut TableCreateStatement) {
+    statement
         .index(
             Index::create()
                 .name("space_task_result_task_version")
@@ -487,6 +517,157 @@ fn add_task_result_confidence_and_meta(statement: &mut TableCreateStatement) {
             (SpaceTaskResult::TenantId, SpaceTaskResult::PersonId),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
+        ));
+}
+
+fn task_verdict() -> TableCreateStatement {
+    let mut table = Table::create()
+        .table(SpaceTaskVerdict::Table)
+        .col(uuid(SpaceTaskVerdict::Id).primary_key())
+        .col(uuid(SpaceTaskVerdict::TenantId))
+        .col(uuid(SpaceTaskVerdict::SpaceId))
+        .col(uuid(SpaceTaskVerdict::TaskResultId))
+        .col(big_integer(SpaceTaskVerdict::Sequence))
+        .check((
+            "space_task_verdict_sequence_check",
+            Expr::col(SpaceTaskVerdict::Sequence).gte(1),
+        ))
+        .col(text(SpaceTaskVerdict::Verdict))
+        .check((
+            "space_task_verdict_verdict_check",
+            Expr::col(SpaceTaskVerdict::Verdict).is_in([
+                "accepted",
+                "changes_requested",
+                "declined",
+            ]),
+        ))
+        .col(uuid(SpaceTaskVerdict::DecidedBy))
+        .col(text(SpaceTaskVerdict::DecidedChannel))
+        .check((
+            "space_task_verdict_decided_channel_check",
+            Expr::col(SpaceTaskVerdict::DecidedChannel).is_in(["web", "cli"]),
+        ))
+        .col(text_null(SpaceTaskVerdict::DecidedDevice))
+        .check((
+            "space_task_verdict_decided_device_check",
+            Expr::col(SpaceTaskVerdict::DecidedDevice)
+                .is_null()
+                .or(length(SpaceTaskVerdict::DecidedDevice).between(1, 200)),
+        ))
+        .col(boolean(SpaceTaskVerdict::OwnParty).default(false))
+        .check((
+            "space_task_verdict_own_party_check",
+            Expr::col(SpaceTaskVerdict::OwnParty)
+                .eq(false)
+                .or(Expr::col(SpaceTaskVerdict::Verdict).eq("accepted")),
+        ))
+        .col(text_null(SpaceTaskVerdict::Reason))
+        .col(text_null(SpaceTaskVerdict::ReturnTag))
+        .col(text_null(SpaceTaskVerdict::DeclineReason))
+        .col(uuid_null(SpaceTaskVerdict::DeclineOfTaskId))
+        .col(timestamp_with_time_zone(SpaceTaskVerdict::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceTaskVerdict::UpdatedAt))
+        .index(
+            Index::create()
+                .name("space_task_verdict_task_result_id_sequence_key")
+                .unique()
+                .col(SpaceTaskVerdict::TaskResultId)
+                .col(SpaceTaskVerdict::Sequence),
+        )
+        .to_owned();
+    task_verdict_checks(&mut table);
+    task_verdict_foreign_keys(&mut table);
+    table
+}
+
+fn task_verdict_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_task_verdict_reason_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTaskVerdict::Verdict).eq("changes_requested"))
+                        .add(Expr::col(SpaceTaskVerdict::Reason).is_not_null())
+                        .add(length(SpaceTaskVerdict::Reason).between(1, 2000)),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTaskVerdict::Verdict).ne("changes_requested"))
+                        .add(Expr::col(SpaceTaskVerdict::Reason).is_null()),
+                ),
+        ))
+        .check((
+            "space_task_verdict_return_tag_check",
+            Expr::col(SpaceTaskVerdict::ReturnTag)
+                .is_null()
+                .or(Expr::col(SpaceTaskVerdict::Verdict)
+                    .eq("changes_requested")
+                    .and(Expr::col(SpaceTaskVerdict::ReturnTag).is_in([
+                        "incomplete",
+                        "needs_evidence",
+                        "has_errors",
+                    ]))),
+        ))
+        .check((
+            "space_task_verdict_decline_reason_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTaskVerdict::Verdict).eq("declined"))
+                        .add(Expr::col(SpaceTaskVerdict::DeclineReason).is_in([
+                            "duplicate",
+                            "not_needed",
+                            "wrong_approach",
+                        ])),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTaskVerdict::Verdict).ne("declined"))
+                        .add(Expr::col(SpaceTaskVerdict::DeclineReason).is_null()),
+                ),
+        ))
+        .check((
+            "space_task_verdict_decline_of_task_id_check",
+            Expr::col(SpaceTaskVerdict::DeclineOfTaskId)
+                .is_null()
+                .or(Expr::col(SpaceTaskVerdict::DeclineReason).eq("duplicate")),
+        ));
+}
+
+fn task_verdict_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(&mut composite_fk(
+            "space_task_verdict_tenant_id_space_id_fkey",
+            SpaceTaskVerdict::Table,
+            (SpaceTaskVerdict::TenantId, SpaceTaskVerdict::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_verdict_tenant_id_task_result_id_fkey",
+            SpaceTaskVerdict::Table,
+            (SpaceTaskVerdict::TenantId, SpaceTaskVerdict::TaskResultId),
+            SpaceTaskResult::Table,
+            (SpaceTaskResult::TenantId, SpaceTaskResult::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_verdict_tenant_id_decided_by_fkey",
+            SpaceTaskVerdict::Table,
+            (SpaceTaskVerdict::TenantId, SpaceTaskVerdict::DecidedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_verdict_tenant_id_space_id_decline_of_task_id_fkey",
+            SpaceTaskVerdict::Table,
+            (
+                SpaceTaskVerdict::TenantId,
+                SpaceTaskVerdict::SpaceId,
+                SpaceTaskVerdict::DeclineOfTaskId,
+            ),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
         ));
 }
 

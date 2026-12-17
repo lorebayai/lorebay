@@ -515,6 +515,16 @@ async fn resolve_cancel_of(
     path_space: Option<&str>,
     reference: &str,
 ) -> Result<task::Model, TaskError> {
+    resolve_duplicate_task(transaction, task, path_space, reference, "reason.of").await
+}
+
+pub(super) async fn resolve_duplicate_task(
+    transaction: &DatabaseTransaction,
+    task: &task::Model,
+    path_space: Option<&str>,
+    reference: &str,
+    field: &'static str,
+) -> Result<task::Model, TaskError> {
     let repo = TaskRepository::builder().connection(transaction).build();
     let space = task.space_id.to_string();
     let found = match ItemRef::parse(KeyKind::Task, reference) {
@@ -531,15 +541,19 @@ async fn resolve_cancel_of(
     };
     found
         .filter(|candidate| candidate.id != task.id)
-        .ok_or_else(invalid_duplicate_of)
+        .ok_or_else(|| invalid_duplicate_task(field))
 }
 
-fn invalid_duplicate_of() -> TaskError {
+fn invalid_duplicate_task(field: &'static str) -> TaskError {
     TaskError::Validation {
-        field: "reason.of",
+        field,
         code: "invalid",
         detail: "Name another task in this space.".into(),
     }
+}
+
+fn invalid_duplicate_of() -> TaskError {
+    invalid_duplicate_task("reason.of")
 }
 
 async fn cancel_phrase(

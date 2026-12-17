@@ -122,6 +122,12 @@ pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     title: "Wrong task state",
     exit_code: 1,
 };
+pub(crate) const TASK_OTHER_SPONSOR: ErrorCode = ErrorCode {
+    code: "task.other_sponsor",
+    status: 403,
+    title: "Other sponsor",
+    exit_code: 1,
+};
 pub(crate) const TASK_RESULT_CHANGED: ErrorCode = ErrorCode {
     code: "task.result_changed",
     status: 409,
@@ -390,8 +396,12 @@ impl From<TaskError> for ApiProblem {
             TaskError::CheckpointNotFound
             | TaskError::NotFound
             | TaskError::VerifiedItemNotFound => Self::not_found(),
+            TaskError::AlreadyDecided(_) => Self::new(REQUEST_ALREADY_DECIDED, error.to_string()),
+            TaskError::OtherSponsor(_) => Self::new(TASK_OTHER_SPONSOR, error.to_string()),
+            TaskError::OwnPartyAccept(_) => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.to_string()),
             TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.to_string()),
+            TaskError::VersionChanged(_) => Self::new(REQUEST_VERSION_CHANGED, error.to_string()),
             TaskError::CheckpointTooLong { .. } => {
                 Self::invalid("body", "too_long", error.to_string())
             }

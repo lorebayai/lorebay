@@ -593,6 +593,27 @@ pub(crate) enum PersonCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum TaskCommand {
+    /// Accept a finished task's result version.
+    Accept {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference")]
+        task: String,
+        #[arg(
+            long,
+            value_name = "VERSION",
+            value_parser = parse_result_version,
+            help = "Result version you read, such as v1 or 1"
+        )]
+        version: i64,
+        #[arg(
+            long,
+            default_value_t = 0,
+            allow_negative_numbers = true,
+            help = "Latest review revision you read (defaults to 0)"
+        )]
+        after: i64,
+    },
     /// Cancel a task named by its key, ID or text reference, with a one-line reason.
     Cancel {
         #[arg(long, help = "Space containing the task")]
@@ -603,6 +624,35 @@ pub(crate) enum TaskCommand {
         reason: String,
         #[arg(long, help = "Confirm cancellation without prompting")]
         yes: bool,
+    },
+    /// Decline a finished task's result version.
+    Decline {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference")]
+        task: String,
+        #[arg(
+            long,
+            value_name = "VERSION",
+            value_parser = parse_result_version,
+            help = "Result version you read, such as v1 or 1"
+        )]
+        version: i64,
+        #[arg(long, value_enum, help = "Reason for declining the task")]
+        reason: TaskDeclineReason,
+        #[arg(
+            long,
+            required_if_eq("reason", "duplicate"),
+            help = "Duplicate task key or ID in the same space"
+        )]
+        of: Option<String>,
+        #[arg(
+            long,
+            default_value_t = 0,
+            allow_negative_numbers = true,
+            help = "Latest review revision you read (defaults to 0)"
+        )]
+        after: i64,
     },
     /// Read one page of a task's checkpoints, oldest first, with the total.
     History {
@@ -630,6 +680,31 @@ pub(crate) enum TaskCommand {
         task: String,
         #[command(flatten)]
         page: Page,
+    },
+    /// Return a finished task's result version for another attempt.
+    Return {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference")]
+        task: String,
+        #[arg(
+            long,
+            value_name = "VERSION",
+            value_parser = parse_result_version,
+            help = "Result version you read, such as v1 or 1"
+        )]
+        version: i64,
+        #[arg(long, help = "What needs work before returning the task")]
+        reason: String,
+        #[arg(long, value_enum, help = "Optional return tag")]
+        tag: Option<TaskReturnTag>,
+        #[arg(
+            long,
+            default_value_t = 0,
+            allow_negative_numbers = true,
+            help = "Latest review revision you read (defaults to 0)"
+        )]
+        after: i64,
     },
     /// Ask for review on a finished task, naming a reviewer.
     Review {
@@ -671,6 +746,53 @@ pub(crate) enum TaskCommand {
         )]
         version: Option<i64>,
     },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub(crate) enum TaskDeclineReason {
+    Duplicate,
+    NotNeeded,
+    WrongApproach,
+}
+
+impl TaskDeclineReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Duplicate => "duplicate",
+            Self::NotNeeded => "not_needed",
+            Self::WrongApproach => "wrong_approach",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub(crate) enum TaskReturnTag {
+    HasErrors,
+    Incomplete,
+    NeedsEvidence,
+}
+
+impl TaskReturnTag {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HasErrors => "has_errors",
+            Self::Incomplete => "incomplete",
+            Self::NeedsEvidence => "needs_evidence",
+        }
+    }
+}
+
+fn parse_result_version(raw: &str) -> Result<i64, String> {
+    let digits = raw.strip_prefix(['v', 'V']).unwrap_or(raw);
+    let version = digits
+        .parse::<i64>()
+        .map_err(|_| "Result version must be a positive integer like 1 or v1.".to_owned())?;
+    if version < 1 {
+        return Err("Result version must be a positive integer like 1 or v1.".to_owned());
+    }
+    Ok(version)
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

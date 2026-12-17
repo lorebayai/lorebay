@@ -8,6 +8,36 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Task result verdicts (`accept`, `return`, and `decline`) across the Web API,
+  MCP (`accept_task`, `return_task`, and `decline_task` refusing agents on
+  reachable spaces with `caller.person_only`), and CLI
+  (`lorebay task accept|return|decline --version <n|vN> [--after <rev>]`), with
+  own-party Contributor accept refusal, owner/admin own-party acceptance notes,
+  optimistic `review_revision` concurrency and supersede transitions,
+  Result-request resolution (`resolution.outcome` and `decisions`), the
+  `returned` task group exempt from the 7-day Done window, same-sponsor
+  next-attempt `claim_task` (`attempt >= 2` and `return_reason`), isolated
+  attempt-2 drafts and Verified items, and `task.accepted`, `task.returned`, and
+  `task.declined` v1 events.
+- **Breaking (schema):** `space_task_result` adds `review_state` and
+  `review_changed_at`, new table `space_task_verdict` stores ordered verdicts
+  per result version, and `space_person_request` admits `"accept_task"`,
+  `"return_task"`, and `"decline_task"` resolution decisions. Recreate
+  development databases.
+- **Breaking (Web API, OpenAPI, MCP):** `TaskSummaryResponse`, `TaskResponse`,
+  `TaskResultVersionResponse`, and MCP task responses add `attempt`,
+  `review_revision`, `verdicts`, `return_reason`, and `return_tag`;
+  `TaskGroup::ORDER`, `list_tasks`, and `@lorebay/web`'s `taskGroupNames` insert
+  `returned` after `failed_or_quiet`; `requests.ts` widens `bound.task` to
+  `z.string()`.
+- **Breaking (Library):** `lorebay-core` adds `WriteOperation::{AcceptTask,
+  DeclineTask, ReturnTask}`, `TASK_ACCEPTED`, `TASK_DECLINED`, `TASK_RETURNED`,
+  `TaskAction::{Accept, Decline, Return}`, `TaskGroup::Returned`,
+  `TaskError::{AlreadyDecided, OtherSponsor, OwnPartyAccept, VersionChanged}`,
+  `TaskReturnTag`, `TaskDeclineReason`, `TaskVerdict`, `TaskVerdictOutcome`,
+  `AcceptTaskInput`, `ReturnTaskInput`, `DeclineTaskInput`, `accept_task`,
+  `return_task`, `decline_task`, and `read_task_verdict`; `lorebay-web-api` adds
+  `TASK_OTHER_SPONSOR` (`403 task.other_sponsor`).
 - Delivering a space's Rules and Knowledge map (Part 5) is now tracked per
   session, agent, space, and admission epoch across stateless MCP and HTTP
   requests: the first space-targeted Core MCP tool response after a pending
