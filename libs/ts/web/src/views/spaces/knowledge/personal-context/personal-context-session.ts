@@ -19,6 +19,7 @@ function isOver({ signal }: AbortController) {
 /** Holds one opening's private text. Unmounting or ending it ignores every late answer. */
 export function usePersonalContextSession(source: PersonalContextSource) {
   const opening = useRef<AbortController>(undefined);
+  const busy = useRef(false);
   const [document, setDocument] = useState<PersonalContextDocument>();
   const [readFailure, setReadFailure] = useState<WriteOutcome>();
   const [pending, setPending] = useState<Action>();
@@ -58,30 +59,36 @@ export function usePersonalContextSession(source: PersonalContextSource) {
     done: (value: T) => void,
   ) {
     const current = opening.current;
-    if (!current || isOver(current) || pending) return;
+    if (!current || isOver(current) || busy.current) return;
+    busy.current = true;
     setPending(action);
     setOutcome(undefined);
-    const result = await call().catch(() => undefined);
-    if (isOver(current)) return;
-    if (
-      result?.ok
-        ? action !== "preview-delete"
-        : result?.code === "knowledge.context_changed"
-    ) {
-      // One render takes the fresh text and the next step together.
-      const fresh = await fetchDocument(current);
+    try {
+      const result = await call().catch(() => undefined);
       if (isOver(current)) return;
-      show(fresh);
+      if (
+        result?.ok
+          ? action !== "preview-delete"
+          : result?.code === "knowledge.context_changed"
+      ) {
+        // One render takes the fresh text and the next step together.
+        const fresh = await fetchDocument(current);
+        if (isOver(current)) return;
+        show(fresh);
+      }
+      busy.current = false;
+      setPending(undefined);
+      if (result?.ok) done(result.value);
+      else if (result) setOutcome({ kind: "refused", message: result.detail });
+      else
+        setOutcome({
+          kind: "failed",
+          message: "No answer came back.",
+          retry: () => void run(action, call, done),
+        });
+    } finally {
+      busy.current = false;
     }
-    setPending(undefined);
-    if (result?.ok) done(result.value);
-    else if (result) setOutcome({ kind: "refused", message: result.detail });
-    else
-      setOutcome({
-        kind: "failed",
-        message: "No answer came back.",
-        retry: () => void run(action, call, done),
-      });
   }
 
   return {
@@ -92,7 +99,7 @@ export function usePersonalContextSession(source: PersonalContextSource) {
     run,
     readAgain: () => {
       const current = opening.current;
-      if (!current || isOver(current)) return;
+      if (!current || isOver(current) || busy.current) return;
       setReadFailure(undefined);
       void read();
     },

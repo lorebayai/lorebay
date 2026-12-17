@@ -72,6 +72,11 @@
   gap: var(--space-xs);
 }
 
+/* A lone quiet button lines its label up with the text above it. */
+.actions > [data-variant="ghost"]:only-child {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
 .outcome {
   scroll-margin-block: var(--space-3xl) var(--space-md);
 }
@@ -88,6 +93,10 @@
 
   .actions {
     display: grid;
+  }
+
+  .actions > [data-variant="ghost"]:only-child {
+    margin-inline-start: 0;
   }
 
   .text,

@@ -116,7 +116,13 @@ export function Removals({
 }
 
 /** Shows how the last call ended, and brings the line into view. */
-export function StepOutcome({ session }: { session: PersonalContextSession }) {
+export function StepOutcome({
+  session,
+  onRetry,
+}: {
+  session: PersonalContextSession;
+  onRetry?: () => void;
+}) {
   const line = useRef<HTMLDivElement>(null);
   const { outcome, readFailure, readAgain } = session;
   useEffect(() => {
@@ -124,7 +130,10 @@ export function StepOutcome({ session }: { session: PersonalContextSession }) {
   }, [outcome]);
   return (
     <div ref={line} className={css.outcome}>
-      <OutcomeLine outcome={outcome} onRetry={outcome?.retry} />
+      <OutcomeLine
+        outcome={outcome}
+        onRetry={outcome?.retry && (onRetry ?? outcome.retry)}
+      />
       <OutcomeLine outcome={readFailure} onRetry={readAgain} />
     </div>
   );

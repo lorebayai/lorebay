@@ -73,6 +73,7 @@ function ReadStep({
   now,
   headingRef,
   deleteButtonRef,
+  retryButtonRef,
   onEdit,
   onDelete,
 }: {
@@ -84,20 +85,30 @@ function ReadStep({
   now?: number;
   headingRef: RefObject<HTMLHeadingElement | null>;
   deleteButtonRef: RefObject<HTMLButtonElement | null>;
+  retryButtonRef: RefObject<HTMLButtonElement | null>;
   onEdit: () => void;
   onDelete: () => void;
 }) {
   const { document, readFailure, pending, readAgain } = session;
   const retryBox = useRef<HTMLDivElement>(null);
   const retried = useRef(false);
+  const hadDocument = useRef(Boolean(document));
+
+  useEffect(() => {
+    if (document) hadDocument.current = true;
+  }, [document]);
 
   useEffect(() => {
     if (!readFailure) return;
-    if (moved || retried.current) {
+    const replacedText = hadDocument.current;
+    hadDocument.current = false;
+    if (moved || retried.current || replacedText) {
       retried.current = false;
-      retryBox.current?.querySelector("button")?.focus({ preventScroll: true });
+      const button = retryBox.current?.querySelector("button") ?? null;
+      retryButtonRef.current = button;
+      button?.focus({ preventScroll: true });
     }
-  }, [moved, readFailure]);
+  }, [moved, readFailure, retryButtonRef]);
 
   useEffect(() => {
     if (!document || !retried.current) return;
@@ -114,7 +125,12 @@ function ReadStep({
       headingRef={headingRef}
     >
       {readFailure ? (
-        <div ref={retryBox}>
+        <div
+          ref={(element) => {
+            retryBox.current = element;
+            retryButtonRef.current = element?.querySelector("button") ?? null;
+          }}
+        >
           <OutcomeLine
             outcome={readFailure}
             onRetry={() => {
@@ -147,7 +163,11 @@ function ReadStep({
           {(writes || (access.kind === "clear" && document.text !== null)) && (
             <div className={css.actions}>
               {writes && (
-                <Button size="page-action" onClick={onEdit}>
+                <Button
+                  size="page-action"
+                  disabled={Boolean(pending)}
+                  onClick={onEdit}
+                >
                   Edit
                 </Button>
               )}
@@ -156,6 +176,7 @@ function ReadStep({
                   ref={deleteButtonRef}
                   size="page-action"
                   variant="ghost"
+                  disabled={Boolean(pending) && pending !== "preview-delete"}
                   loading={pending === "preview-delete"}
                   onClick={onDelete}
                 >
@@ -204,6 +225,26 @@ function EditStep({
     : excess > 0
       ? `Cut ${excess.toLocaleString("en-US")} character${excess === 1 ? "" : "s"}`
       : "Save";
+  const busy = Boolean(pending);
+  const saving = pending === "save";
+
+  function save() {
+    if (unavailable) {
+      field.current?.focus();
+      return;
+    }
+    void run(
+      "save",
+      () =>
+        source.save({
+          revision: current.revision,
+          text: normalizeText(draft),
+        }),
+      ({ removed }) => {
+        onDone(removed);
+      },
+    );
+  }
 
   useEffect(() => {
     field.current?.focus();
@@ -211,7 +252,7 @@ function EditStep({
 
   return (
     <PanelStep title="Edit Personal context" titleHidden moved={false}>
-      {changed && <StepOutcome session={session} />}
+      {changed && <StepOutcome session={session} onRetry={save} />}
       {changed && (
         <div className={css.version}>
           <h3>Latest saved text</h3>
@@ -235,6 +276,7 @@ function EditStep({
           dir="auto"
           rows={10}
           maxRows={18}
+          readOnly={saving}
           value={draft}
           onValueChange={setDraft}
         />
@@ -245,10 +287,10 @@ function EditStep({
         {problem && <FieldError match>{problem}</FieldError>}
       </Field>
       <SaveDisclosure text={current.disclosure} agents={agents} />
-      {!changed && <StepOutcome session={session} />}
+      {!changed && <StepOutcome session={session} onRetry={save} />}
       <SidePanelActions
         other={
-          <Button size="page-action" onClick={onCancel}>
+          <Button size="page-action" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
         }
@@ -256,26 +298,11 @@ function EditStep({
           <Button
             size="page-action"
             variant="primary"
+            disabled={busy && !saving}
             aria-disabled={unavailable || undefined}
             data-disabled={unavailable || undefined}
-            loading={pending === "save"}
-            onClick={() => {
-              if (unavailable) {
-                field.current?.focus();
-                return;
-              }
-              void run(
-                "save",
-                () =>
-                  source.save({
-                    revision: current.revision,
-                    text: normalizeText(draft),
-                  }),
-                ({ removed }) => {
-                  onDone(removed);
-                },
-              );
-            }}
+            loading={saving}
+            onClick={save}
           >
             {saveLabel}
           </Button>
@@ -318,8 +345,11 @@ export function PersonalContextPanel({
   }>();
   const readHeading = useRef<HTMLHeadingElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
   const confirming =
-    deletion?.revision === document?.revision ? deletion : undefined;
+    step.kind === "read" && deletion?.revision === document?.revision
+      ? deletion
+      : undefined;
   const agents = { href: myAgentsHref, onNavigate };
 
   function go(next: Step) {
@@ -367,8 +397,9 @@ export function PersonalContextPanel({
           now={now}
           headingRef={readHeading}
           deleteButtonRef={deleteButton}
+          retryButtonRef={retryButton}
           onEdit={() => {
-            if (!document) return;
+            if (!document || pending) return;
             clearOutcome();
             go({ kind: "edit", start: document });
           }}
@@ -397,15 +428,19 @@ export function PersonalContextPanel({
             description={effect}
             cancelLabel="Cancel"
             confirmLabel="Delete"
+            dismissible={pending !== "delete"}
             confirmLoading={pending === "delete"}
             finalFocus={() =>
               deleteButton.current?.isConnected
                 ? deleteButton.current
-                : readHeading.current
+                : retryButton.current?.isConnected
+                  ? retryButton.current
+                  : readHeading.current
             }
             onOpenChange={(open, details) => {
               if (open) return;
-              if (details.reason === "action") details.cancel();
+              if (pending === "delete" || details.reason === "action")
+                details.cancel();
               else {
                 clearOutcome();
                 setDeletion(undefined);
@@ -416,12 +451,15 @@ export function PersonalContextPanel({
                 "delete",
                 () => source.delete({ revision }),
                 () => {
+                  setDeletion(undefined);
                   showSaved();
                 },
               );
             }}
           >
-            <OutcomeLine outcome={outcome} onRetry={outcome?.retry} />
+            {presence.open && (
+              <OutcomeLine outcome={outcome} onRetry={outcome?.retry} />
+            )}
           </ConfirmDialog>
         )}
       </OverlayPresence>
