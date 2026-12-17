@@ -468,6 +468,97 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_changing_server_clears_server_scoped_fields(self):
+        def responder(query, _auth, _count):
+            return 200, {"agent": {"id": query.get("agent_id", "agent-new"), "name": "Harbor"}, "text": "ok"}
+
+        server = _start_fake_server(responder)
+        try:
+            port = server.server_address[1]
+            mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                repo = root / "repo"
+                repo.mkdir()
+                subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                outside = root / "outside"
+                outside.mkdir()
+                env, data_dir = _setup_claude_env(root / "home", mcp_url)
+                choices_path = data_dir / "choices.json"
+                choices_path.write_text(
+                    json.dumps({
+                        "version": 1,
+                        "repositories": {
+                            str(repo.resolve()): {
+                                "agent_id": "old-repo-agent",
+                                "agent_name": "OldRepoAgent",
+                                "space_id": "old-repo-space-id",
+                                "space_slug": "old-repo-space-slug",
+                                "tenant": "old-tenant",
+                                "namespace": "old-tenant",
+                                "server": "https://old.lorebay.example.com/mcp/old-tenant",
+                                "confirmed": True,
+                            }
+                        },
+                        "folders": {
+                            str(outside.resolve()): {
+                                "agent_id": "old-folder-agent",
+                                "agent_name": "OldFolderAgent",
+                                "space_id": "old-folder-space-id",
+                                "space_slug": "old-folder-space-slug",
+                                "tenant": "old-tenant",
+                                "namespace": "old-tenant",
+                                "server": "https://old.lorebay.example.com/mcp/old-tenant",
+                                "confirmed": True,
+                            }
+                        },
+                    }),
+                    encoding="utf-8",
+                )
+
+                for label, workdir in (("repo", repo), ("folder", outside)):
+                    _run_hook(
+                        "session-start",
+                        {"session_id": f"sess-{label}-1", "cwd": str(workdir), "source": "startup"},
+                        env,
+                    )
+                    post = _run_hook(
+                        "post-tool-use",
+                        {
+                            "session_id": f"sess-{label}-1",
+                            "cwd": str(workdir),
+                            "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                            "tool_input": {},
+                            "tool_response": {"agent": {"id": f"new-{label}-agent"}},
+                        },
+                        env,
+                    )
+                    self.assertEqual(post.returncode, 0)
+
+                saved = json.loads(choices_path.read_text(encoding="utf-8"))
+                repo_entry = saved["repositories"][str(repo.resolve())]
+                folder_entry = saved["folders"][str(outside.resolve())]
+                for label, entry in (("repo", repo_entry), ("folder", folder_entry)):
+                    self.assertEqual(entry["server"], mcp_url)
+                    self.assertEqual(entry["tenant"], "acme")
+                    self.assertEqual(entry["agent_id"], f"new-{label}-agent")
+                    self.assertTrue(entry["confirmed"])
+                    for stale_key in ("agent_name", "space_id", "space_slug", "namespace"):
+                        self.assertNotIn(stale_key, entry)
+
+                for label, workdir in (("repo", repo), ("folder", outside)):
+                    _run_hook(
+                        "session-start",
+                        {"session_id": f"sess-{label}-2", "cwd": str(workdir), "source": "startup"},
+                        env,
+                    )
+                    query = server.state["requests"][-1]["query"]
+                    self.assertEqual(query.get("agent_id"), f"new-{label}-agent")
+                    self.assertNotIn("space", query)
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_session_id_carries_on_every_hook_call_and_isolates_live_sessions(self):
         def responder(query, _auth, _count):
             return 200, {"agent": {"id": query.get("agent_id", "agent-1"), "name": "Harbor"}, "text": "ok"}

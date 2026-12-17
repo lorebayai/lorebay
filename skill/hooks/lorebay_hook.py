@@ -48,6 +48,7 @@ WORK_TOOLS = frozenset({
     "ask_question",
     "ask_approval",
 })
+SERVER_SCOPED_FIELDS = ("agent_id", "agent_name", "space_id", "space_slug", "tenant", "namespace")
 
 
 class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -692,6 +693,9 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     def update_session(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
+        if _normalize_url(entry.get("server")) != mcp_url:
+            for key in SERVER_SCOPED_FIELDS:
+                entry.pop(key, None)
         entry["start_cwd"] = entry.get("start_cwd") or start_cwd
         entry["server"] = mcp_url
         entry["tenant"] = namespace
@@ -800,6 +804,9 @@ def _extract_fields(
 
 def _merge_entry(entry: dict[str, Any], fields: dict[str, str], namespace: str, mcp_url: str) -> dict[str, Any]:
     merged = dict(entry)
+    if _normalize_url(merged.get("server")) != mcp_url:
+        for key in SERVER_SCOPED_FIELDS:
+            merged.pop(key, None)
     old_agent_id = merged.get("agent_id")
     old_space_id = merged.get("space_id")
     merged["agent_id"] = fields["agent_id"]

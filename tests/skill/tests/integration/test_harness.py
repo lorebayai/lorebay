@@ -1,0 +1,274 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+
+TESTS_SKILL_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = TESTS_SKILL_DIR.parent.parent
+RUN_SH = REPO_ROOT / "skill" / "hooks" / "run.sh"
+
+if str(TESTS_SKILL_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_SKILL_DIR))
+
+from configuration import ConfigurationError
+from harness import _CodexAppSession
+from leases import HomeInUse, HomeLock
+
+
+def _import_unreachable_home():
+    if importlib.util.find_spec("playwright") is not None:
+        from run import _unreachable_home
+        return _unreachable_home
+    pw = types.ModuleType("playwright")
+    pw_sync = types.ModuleType("playwright.sync_api")
+    pw_sync.expect = None
+    pw_sync.sync_playwright = None
+    pw.sync_api = pw_sync
+    saved = {name: sys.modules.get(name) for name in ("playwright", "playwright.sync_api")}
+    sys.modules["playwright"] = pw
+    sys.modules["playwright.sync_api"] = pw_sync
+    try:
+        from run import _unreachable_home
+        return _unreachable_home
+    finally:
+        for name, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+
+_unreachable_home = _import_unreachable_home()
+
+
+class _DummyHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        state = self.server.state
+        state["requests"].append(self.path)
+        body = json.dumps({"ok": True}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        return
+
+
+def _write_fake_app_server(path: Path, mode: str) -> None:
+    script = f"""#!/usr/bin/env python3
+import json
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+mode = {mode!r}
+pid_file = Path(os.environ["FAKE_PID_FILE"])
+pid_file.write_text(str(os.getpid()), encoding="utf-8")
+line = sys.stdin.readline()
+req = json.loads(line)
+if mode == "error":
+    print(json.dumps({{"id": req["id"], "error": {{"code": -32000, "message": "init failed"}}}}), flush=True)
+    time.sleep(60)
+elif mode == "interrupt":
+    os.kill(os.getppid(), signal.SIGUSR1)
+    time.sleep(60)
+"""
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o700)
+
+
+class SkillHarnessIntegrationTest(unittest.TestCase):
+    def test_codex_app_session_cleans_up_child_and_lock_on_enter_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for mode in ("error", "interrupt"):
+                lock_path = root / f"{mode}.lock"
+                pid_file = root / f"{mode}.pid"
+                fake_cmd = root / f"fake-codex-{mode}.py"
+                _write_fake_app_server(fake_cmd, mode)
+                env = dict(os.environ)
+                env["FAKE_PID_FILE"] = str(pid_file)
+                prev_handler = signal.getsignal(signal.SIGUSR1)
+
+                def raise_kb(_signum, _frame):
+                    raise KeyboardInterrupt()
+
+                if mode == "interrupt":
+                    signal.signal(signal.SIGUSR1, raise_kb)
+                child_pid = None
+                try:
+                    with HomeLock(lock_path) as fd:
+                        session = _CodexAppSession([str(fake_cmd)], env, root, pass_fds=(fd,))
+                        child_pid = session.child.pid
+                        expected = ConfigurationError if mode == "error" else KeyboardInterrupt
+                        with self.assertRaises(expected):
+                            session.__enter__()
+                        self.assertFalse(session.reader.is_alive())
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child_pid, 0)
+                    try:
+                        with HomeLock(lock_path):
+                            pass
+                    except HomeInUse:
+                        self.fail(f"HomeLock remained held after _CodexAppSession {mode} failure")
+                finally:
+                    if mode == "interrupt":
+                        signal.signal(signal.SIGUSR1, prev_handler)
+                    if child_pid is not None:
+                        try:
+                            os.killpg(child_pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+
+    def test_unreachable_home_preserves_server_identity_and_records_circuit(self):
+        live = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
+        live.state = {"requests": []}
+        other = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
+        other.state = {"requests": []}
+        live_thread = threading.Thread(target=live.serve_forever, daemon=True)
+        other_thread = threading.Thread(target=other.serve_forever, daemon=True)
+        live_thread.start()
+        other_thread.start()
+        try:
+            live_url = f"http://127.0.0.1:{live.server_address[1]}/mcp/acme"
+            other_url = f"http://127.0.0.1:{other.server_address[1]}/ok"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                codex_dir = root / "codex"
+                codex_dir.mkdir()
+                (codex_dir / "config.toml").write_text(
+                    'mcp_oauth_credentials_store = "file"\n'
+                    '[mcp_servers.lorebay]\n'
+                    f'url = "{live_url}"\n',
+                    encoding="utf-8",
+                )
+                (codex_dir / ".credentials.json").write_text(
+                    json.dumps({
+                        "lorebay|abc": {
+                            "server_name": "lorebay",
+                            "server_url": live_url,
+                            "token_response": {"access_token": "tok-codex"},
+                        }
+                    }),
+                    encoding="utf-8",
+                )
+                home = {
+                    "harness": "codex",
+                    "environment": {
+                        "HOME": str(root),
+                        "CODEX_HOME": str(codex_dir),
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    },
+                }
+                workdir = root / "work"
+                workdir.mkdir()
+                turn_start = time.time()
+                with _unreachable_home(home, "acme") as target_url:
+                    self.assertEqual(target_url, live_url)
+                    hook_env = {
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        "NO_PROXY": "127.0.0.1,localhost",
+                        **home["environment"],
+                        "CLAUDE_PLUGIN_ROOT": str(REPO_ROOT / "skill"),
+                    }
+                    res = subprocess.run(
+                        [str(RUN_SH), "session-start"],
+                        input=json.dumps({"session_id": "s-outage", "cwd": str(workdir), "source": "startup"}),
+                        text=True,
+                        capture_output=True,
+                        env=hook_env,
+                        timeout=6.0,
+                        check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(res.stdout, "")
+
+                    # Non-Lorebay traffic still passes through the selective proxy.
+                    proxy = hook_env.get("HTTP_PROXY")
+                    if proxy:
+                        import urllib.request
+
+                        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy}))
+                        with opener.open(other_url, timeout=3.0) as resp:
+                            self.assertEqual(resp.status, 200)
+
+                self.assertEqual(live.state["requests"], [])
+                circuit = json.loads((codex_dir / "lorebay-circuit.json").read_text(encoding="utf-8"))
+                self.assertGreaterEqual(circuit["servers"].get(live_url, {}).get("skip_until", 0), turn_start + 50)
+
+                # Claude HTTPS home with CONNECT also preserves authorized server identity.
+                claude_cfg = root / "claude-cfg"
+                claude_data = root / "claude-data"
+                claude_cfg.mkdir()
+                claude_data.mkdir()
+                https_url = "https://lorebay.example.com/mcp/acme"
+                (claude_cfg / "settings.json").write_text(
+                    json.dumps({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": https_url}}}}),
+                    encoding="utf-8",
+                )
+                (claude_cfg / ".credentials.json").write_text(
+                    json.dumps({
+                        "mcpOAuth": {
+                            "plugin:lorebay:lorebay|abc": {
+                                "serverName": "plugin:lorebay:lorebay",
+                                "serverUrl": https_url,
+                                "accessToken": "tok-claude",
+                            }
+                        }
+                    }),
+                    encoding="utf-8",
+                )
+                claude_home = {
+                    "harness": "claude",
+                    "environment": {
+                        "HOME": str(root),
+                        "CLAUDE_CONFIG_DIR": str(claude_cfg),
+                        "CLAUDE_PLUGIN_DATA": str(claude_data),
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    },
+                }
+                claude_start = time.time()
+                with _unreachable_home(claude_home, https_url) as target_https:
+                    self.assertEqual(target_https, https_url)
+                    claude_env = {
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        **claude_home["environment"],
+                        "CLAUDE_PLUGIN_ROOT": str(REPO_ROOT / "skill"),
+                    }
+                    res_claude = subprocess.run(
+                        [str(RUN_SH), "session-start"],
+                        input=json.dumps({"session_id": "s-claude-outage", "cwd": str(workdir), "source": "startup"}),
+                        text=True,
+                        capture_output=True,
+                        env=claude_env,
+                        timeout=6.0,
+                        check=False,
+                    )
+                    self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
+                    self.assertEqual(res_claude.stdout, "")
+                claude_circuit = json.loads((claude_data / "circuit.json").read_text(encoding="utf-8"))
+                self.assertGreaterEqual(
+                    claude_circuit["servers"].get(https_url, {}).get("skip_until", 0), claude_start + 50
+                )
+        finally:
+            live.shutdown()
+            live.server_close()
+            other.shutdown()
+            other.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

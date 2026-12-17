@@ -2,7 +2,6 @@ import argparse
 from contextlib import contextmanager
 import json
 import os
-import re
 import signal
 import socket
 import subprocess
@@ -10,6 +9,8 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
+import urllib.parse
 import uuid
 from pathlib import Path
 
@@ -111,21 +112,210 @@ def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
         choices_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
 
 
+def _configured_mcp_url(home, default_mcp_url):
+    env = home["environment"]
+    if env.get("CLAUDE_PLUGIN_OPTION_MCP_URL", "").strip():
+        return env["CLAUDE_PLUGIN_OPTION_MCP_URL"].strip().rstrip("/")
+    base = _harness_dir(home)
+    if home["harness"] == "claude":
+        cfg_path = base / "settings.json"
+        if cfg_path.is_file():
+            configs = json.loads(cfg_path.read_text(encoding="utf-8")).get("pluginConfigs", {})
+            entry = configs.get("lorebay@lorebay") if isinstance(configs, dict) else None
+            if not isinstance(entry, dict) and isinstance(configs, dict):
+                entry = next((v for k, v in configs.items() if k.startswith("lorebay@")), None)
+            if isinstance(entry, dict):
+                url = (entry.get("options") or {}).get("mcp_url")
+                if isinstance(url, str) and url.strip():
+                    return url.strip().rstrip("/")
+    else:
+        cfg_path = base / "config.toml"
+        if cfg_path.is_file():
+            with cfg_path.open("rb") as handle:
+                data = tomllib.load(handle)
+            url = (data.get("mcp_servers") or {}).get("lorebay", {}).get("url")
+            if isinstance(url, str) and url.strip():
+                return url.strip().rstrip("/")
+    return default_mcp_url.strip().rstrip("/")
+
+
+def _target_host_port(url, default_port=None):
+    parts = urllib.parse.urlsplit(url)
+    if not parts.hostname:
+        return None
+    port = parts.port or default_port or (443 if parts.scheme == "https" else 80)
+    return (parts.hostname.lower(), port)
+
+
+def _parse_authority(authority, default_port=443):
+    parsed = urllib.parse.urlsplit(f"//{authority}")
+    if not parsed.hostname:
+        return None
+    return (parsed.hostname.lower(), parsed.port or default_port)
+
+
+def _blocked_targets(home, mcp_url):
+    targets = set()
+    primary = _target_host_port(mcp_url)
+    if primary:
+        targets.add(primary)
+    for path in _state_files(home, "discovery"):
+        try:
+            servers = json.loads(path.read_text(encoding="utf-8")).get("servers", {})
+        except (OSError, ValueError):
+            continue
+        if isinstance(servers, dict):
+            entry = servers.get(mcp_url) or servers.get(mcp_url + "/")
+            if isinstance(entry, dict) and isinstance(entry.get("api_base"), str):
+                target = _target_host_port(entry["api_base"])
+                if target:
+                    targets.add(target)
+    return targets
+
+
+def _relay_stream(src, dst):
+    try:
+        while True:
+            data = src.recv(16384)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def _connect_upstream(host, port, upstream_url):
+    if not upstream_url:
+        return socket.create_connection((host, port), timeout=10)
+    up = urllib.parse.urlsplit(upstream_url)
+    remote = socket.create_connection((up.hostname, up.port or 80), timeout=10)
+    connect_req = f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n"
+    remote.sendall(connect_req.encode("ascii"))
+    buf = b""
+    while b"\r\n\r\n" not in buf and len(buf) < 16384:
+        chunk = remote.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+    status_line = buf.split(b"\r\n", 1)[0]
+    if b" 200 " not in status_line:
+        remote.close()
+        raise OSError("Upstream proxy CONNECT failed")
+    return remote
+
+
 @contextmanager
-def _unreachable_home(home, namespace):
+def _unreachable_home(home, default_mcp_url):
+    mcp_url = _configured_mcp_url(home, default_mcp_url)
+    require(mcp_url, "Could not determine configured Lorebay MCP URL")
+    blocked = _blocked_targets(home, mcp_url)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
-    sock.listen(5)
+    sock.listen(16)
     port = sock.getsockname()[1]
     stop_flag = threading.Event()
-    accepted = []
+    open_sockets = []
+    threads = []
+    env = home["environment"]
+    upstream_http = (
+        env.get("HTTP_PROXY") or env.get("http_proxy") or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy")
+    )
+    upstream_https = (
+        env.get("HTTPS_PROXY")
+        or env.get("https_proxy")
+        or os.environ.get("HTTPS_PROXY")
+        or os.environ.get("https_proxy")
+    )
+
+    def handle_client(conn):
+        remote = None
+        stalled = False
+        try:
+            conn.settimeout(5.0)
+            buf = b""
+            while b"\r\n\r\n" not in buf and len(buf) < 65536:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                buf += chunk
+            head, rest = buf.split(b"\r\n\r\n", 1)
+            lines = head.decode("latin-1").split("\r\n")
+            parts = lines[0].split(" ", 2)
+            if len(parts) < 3:
+                return
+            method, target, version = parts
+            if method.upper() == "CONNECT":
+                dest = _parse_authority(target, 443)
+                if dest and dest in blocked:
+                    stalled = True
+                    return
+                if not dest:
+                    return
+                remote = _connect_upstream(dest[0], dest[1], upstream_https)
+                open_sockets.append(remote)
+                conn.settimeout(None)
+                remote.settimeout(None)
+                conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                if rest:
+                    remote.sendall(rest)
+            else:
+                parsed = urllib.parse.urlsplit(target)
+                dest = _target_host_port(target, 80) if parsed.hostname else None
+                if dest is None:
+                    host_hdr = next((ln.split(":", 1)[1].strip() for ln in lines[1:] if ln.lower().startswith("host:")),
+                                    "")
+                    dest = _parse_authority(host_hdr, 80)
+                if dest and dest in blocked:
+                    stalled = True
+                    return
+                if not dest:
+                    return
+                remote = _connect_upstream(dest[0], dest[1], upstream_http if upstream_http else None)
+                open_sockets.append(remote)
+                conn.settimeout(None)
+                remote.settimeout(None)
+                if upstream_http:
+                    remote.sendall(buf)
+                else:
+                    path = parsed.path or "/"
+                    if parsed.query:
+                        path = f"{path}?{parsed.query}"
+                    rewritten = "\r\n".join([f"{method} {path} {version}", *lines[1:]]).encode("latin-1")
+                    remote.sendall(rewritten + b"\r\n\r\n" + rest)
+            t1 = threading.Thread(target=_relay_stream, args=(conn, remote), daemon=True)
+            t2 = threading.Thread(target=_relay_stream, args=(remote, conn), daemon=True)
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+        except OSError:
+            pass
+        finally:
+            if remote is not None:
+                try:
+                    remote.close()
+                except OSError:
+                    pass
+            if not stalled:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
 
     def accept_loop():
         sock.settimeout(0.1)
         while not stop_flag.is_set():
             try:
                 conn, _ = sock.accept()
-                accepted.append(conn)
+                open_sockets.append(conn)
+                worker = threading.Thread(target=handle_client, args=(conn,), daemon=True)
+                threads.append(worker)
+                worker.start()
             except TimeoutError:
                 continue
             except OSError:
@@ -133,43 +323,31 @@ def _unreachable_home(home, namespace):
 
     thread = threading.Thread(target=accept_loop, daemon=True)
     thread.start()
-    blackhole = f"http://127.0.0.1:{port}/mcp/{namespace}"
-    base = _harness_dir(home)
-    if home["harness"] == "claude":
-        cfg_path = base / "settings.json"
-        original = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else None
-        data = json.loads(original) if original else {}
-        data.setdefault("pluginConfigs", {}).setdefault("lorebay@lorebay", {}).setdefault("options", {})["mcp_url"] = (
-            blackhole
-        )
-        cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    else:
-        cfg_path = base / "config.toml"
-        original = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else None
-        text = original or ""
-        updated = re.sub(
-            r'(\[mcp_servers\.lorebay\][^\[]*?url\s*=\s*")[^"]*(")',
-            rf"\g<1>{blackhole}\g<2>",
-            text,
-            flags=re.DOTALL,
-        )
-        require(updated != text, "Could not override Codex lorebay MCP URL")
-        cfg_path.write_text(updated, encoding="utf-8")
+    proxy_url = f"http://127.0.0.1:{port}"
+    proxy_keys = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy")
+    saved_env = {key: env[key] for key in proxy_keys if key in env}
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        env[key] = proxy_url
+    env["NO_PROXY"] = ""
+    env["no_proxy"] = ""
     try:
-        yield blackhole
+        yield mcp_url
     finally:
-        if original is None:
-            cfg_path.unlink(missing_ok=True)
-        else:
-            cfg_path.write_text(original, encoding="utf-8")
+        for key in proxy_keys:
+            if key in saved_env:
+                env[key] = saved_env[key]
+            else:
+                env.pop(key, None)
         stop_flag.set()
-        for conn in accepted:
+        for item in open_sockets:
             try:
-                conn.close()
+                item.close()
             except OSError:
                 pass
         sock.close()
         thread.join(timeout=2)
+        for worker in threads:
+            worker.join(timeout=1)
 
 
 def admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions):
@@ -274,14 +452,14 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 if "turn" in step:
                     if step.get("unreachable"):
                         turn_start = time.time()
-                        with _unreachable_home(config["homes"][home_name], config["namespace"]) as blackhole:
+                        with _unreachable_home(config["homes"][home_name], config["mcp"]) as target_url:
                             sessions[role].turn(expand(step["turn"], variables))
                         servers = {}
                         for circuit_path in _state_files(config["homes"][home_name], "circuit"):
                             circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
                             servers.update(circuit.get("servers", {}))
                         require(
-                            servers.get(blackhole, {}).get("skip_until", 0) >= turn_start + 50,
+                            servers.get(target_url, {}).get("skip_until", 0) >= turn_start + 50,
                             "Unreachable turn did not record 60s circuit skip window",
                         )
                     else:

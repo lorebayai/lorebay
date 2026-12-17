@@ -5,6 +5,7 @@ import queue
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -66,16 +67,27 @@ class _CodexAppSession:
         self.incoming.put(None)
 
     def __enter__(self):
-        self.request("initialize", {"clientInfo": {"name": "skill-acceptance", "version": "1"}})
-        self.stdin.write('{"method":"initialized"}\n')
-        self.stdin.flush()
-        return self
+        try:
+            self.request("initialize", {"clientInfo": {"name": "skill-acceptance", "version": "1"}})
+            self.stdin.write('{"method":"initialized"}\n')
+            self.stdin.flush()
+            return self
+        except BaseException:
+            self.__exit__(*sys.exc_info())
+            raise
 
     def __exit__(self, *_exc):
-        stop(self.child)
-        self.reader.join(timeout=5)
-        self.stdin.close()
-        self.stdout.close()
+        try:
+            stop(self.child)
+        finally:
+            try:
+                self.reader.join(timeout=5)
+            finally:
+                for stream in (self.stdin, self.stdout):
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
 
     def request(self, method, params, timeout=60):
         self._number += 1
