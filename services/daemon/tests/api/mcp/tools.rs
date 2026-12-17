@@ -1211,8 +1211,7 @@ async fn assert_preview_boundary(server: &Server, agent: &Value) {
 
 async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoints: &[Value]) {
     let key = task["key"].as_str().unwrap();
-    let [path, other, missing] =
-        [key, &task_key(2), &task_key(999)].map(|key| format!("{}/{key}/history", tasks_path()));
+    let path = format!("{}/{key}/history", tasks_path());
     let history = async |query: &[(&str, &str)], arguments: Value| {
         let web = with_millis(list_page(server, agent, &path, query).await);
         assert_eq!(
@@ -1232,17 +1231,20 @@ async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoint
     let outline_path = format!("{}/{key}/outline", tasks_path());
     let outline_first = list_page(server, agent, &outline_path, &[("limit", "20")]).await;
     let outline_cursor = outline_first["next_cursor"].as_str().unwrap();
+    let from_outline = json!({"task_id":task_id,"cursor":outline_cursor});
     assert_eq!(
-        call(
-            server,
-            agent,
-            "get_task_history",
-            json!({"task_id":task_id,"cursor":outline_cursor}),
-        )
-        .await["items"],
+        call(server, agent, "get_task_history", from_outline).await["items"],
         json!(&checkpoints[20..])
     );
     assert_invalid_cursor_times(server, agent, &path, cursor, |time| time.to_string()).await;
+    assert_history_refusals(server, agent, task, cursor).await;
+}
+
+async fn assert_history_refusals(server: &Server, agent: &Value, task: &Value, cursor: &str) {
+    let key = task["key"].as_str().unwrap();
+    let task_id = &task["task_id"];
+    let [path, other, missing] =
+        [key, &task_key(2), &task_key(999)].map(|key| format!("{}/{key}/history", tasks_path()));
     let refuse = async |path: &str, query: &[(&str, &str)], status, code| {
         let response = list_response(path, server, agent, query).await;
         assert_problem(response, status, code).await["errors"][0]["field"].clone()
