@@ -170,6 +170,7 @@ const taskDetail = z.object({
   state_changed_agent_name: z.string().nullable(),
   result: taskResult.nullable(),
   result_version: z.number().int(),
+  cancel_reason: z.object({ words: z.string() }).nullable(),
   created_at: z.string(),
   started_at: z.string().nullable(),
   ended_at: z.string().nullable(),

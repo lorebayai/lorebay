@@ -329,7 +329,8 @@ function taskContent(
       return {
         canceled: {
           actor: stateActor(task),
-          why: task.state_reason ?? undefined,
+          // An agent's cancel keeps its words apart; its state reason is the server's phrase.
+          why: task.cancel_reason?.words ?? task.state_reason ?? undefined,
           result,
         },
       };
