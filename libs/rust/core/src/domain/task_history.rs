@@ -110,7 +110,7 @@ async fn history_page(
     let checkpoints = CheckpointRepository::builder()
         .connection(transaction)
         .build();
-    let count = checkpoints.count(task.id).await?;
+    let count = u64::try_from(task.checkpoint_count).map_err(anyhow::Error::from)?;
     let rows = checkpoints.oldest(task.id, after.as_ref(), limit).await?;
     let names = agent_names(transaction, &[task.space_id]).await?;
     let items = rows
@@ -146,7 +146,7 @@ pub(super) async fn checkpoint_preview(
     let names = agent_names(transaction, &[task.space_id]).await?;
     let mut preview = AgentCheckpointPreview {
         items: Vec::new(),
-        omitted: checkpoints.count(task.id).await?,
+        omitted: u64::try_from(task.checkpoint_count).map_err(anyhow::Error::from)?,
     };
     let mut used = PREVIEW_FRAME.len();
     let mut before = None;
@@ -157,7 +157,7 @@ pub(super) async fn checkpoint_preview(
         for row in rows {
             let checkpoint = named_checkpoint(&names, row)?;
             let comma = usize::from(!preview.items.is_empty());
-            let omitted = preview.omitted - 1;
+            let omitted = preview.omitted.saturating_sub(1);
             used += comma + size(&checkpoint)?;
             if used + omitted.to_string().len() > CHECKPOINT_PREVIEW_MAX_CHARACTERS {
                 return Ok(preview);

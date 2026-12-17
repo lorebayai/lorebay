@@ -8,7 +8,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -68,13 +68,6 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .order_by_asc(Column::CreatedAt)
             .limit(limit)
             .all(self.connection)
-            .await
-    }
-
-    pub async fn count(&self, task_id: Uuid) -> Result<u64, DbErr> {
-        Entity::find()
-            .filter(Column::TaskId.eq(task_id))
-            .count(self.connection)
             .await
     }
 

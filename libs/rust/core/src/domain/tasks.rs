@@ -274,6 +274,13 @@ pub enum TaskInclude {
     Results(PageOptions),
 }
 
+impl TaskInclude {
+    /// Whether the read is an agent's checkpoint preview, which ignores paging.
+    pub fn previews(caller: &Caller, (outline, results): (bool, bool)) -> bool {
+        caller.is_agent() && outline && !results
+    }
+}
+
 #[derive(Debug, Error)]
 #[error("Provide a title, state or result.")]
 pub struct TaskChangeError;

@@ -1052,12 +1052,12 @@ impl TryFrom<ListTasksQuery> for TaskGroupQuery {
 }
 
 impl ReadTaskQuery {
-    fn previews(&self, caller: &Caller) -> bool {
-        caller.is_agent() && self.include_outline && !self.include_results
+    fn included(&self) -> (bool, bool) {
+        (self.include_outline, self.include_results)
     }
 
     fn include(&self, page: &PageQuery) -> Result<Option<TaskInclude>, ApiProblem> {
-        match (self.include_outline, self.include_results) {
+        match self.included() {
             (true, true) => Err(ApiProblem::invalid(
                 "include_results",
                 "invalid",
@@ -1574,7 +1574,7 @@ pub(crate) async fn read<S: WebApiState>(
     query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let include = match query {
-        Ok(ApiQuery(query)) if query.previews(&caller) => {
+        Ok(ApiQuery(query)) if TaskInclude::previews(&caller, query.included()) => {
             Some(TaskInclude::Preview(checkpoint_size))
         }
         query => {

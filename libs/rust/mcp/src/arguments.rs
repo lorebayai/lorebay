@@ -636,7 +636,8 @@ fn skips_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> 
 
 fn previews(caller: &Caller, values: &JsonObject) -> bool {
     let enabled = |name| values.get(name) == Some(&Value::Bool(true));
-    caller.is_agent() && enabled("include_outline") && !enabled("include_results")
+    let asked = (enabled("include_outline"), enabled("include_results"));
+    TaskInclude::previews(caller, asked)
 }
 
 fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
