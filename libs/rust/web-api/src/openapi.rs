@@ -33,6 +33,7 @@ use crate::{files, knowledge, namespaces, person_requests, space_members, spaces
     tasks::change,
     tasks::claim,
     tasks::append_checkpoint,
+    tasks::history,
     tasks::outline,
     tasks::finish,
     tasks::cancel,

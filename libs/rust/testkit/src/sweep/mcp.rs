@@ -22,6 +22,7 @@ pub const TOOLS: &[&str] = &[
     "get_session_start",
     "get_space",
     "get_task",
+    "get_task_history",
     "join_space",
     "link_file",
     "list_files",

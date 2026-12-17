@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
-    call_version, create_password_session_ok, create_space, create_space_with_slug, initialize,
-    invoke_at, list_page, list_response, login, millis, namespace_path, namespace_space_path,
-    request, task_key, two_people, with_millis,
+    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_invalid_cursor_times, assert_problem,
+    authorize_for, call, call_error, call_version, create_password_session_ok, create_space,
+    create_space_with_slug, initialize, invoke_at, list_page, list_response, login, millis,
+    namespace_path, namespace_space_path, request, task_key, two_people, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -1147,6 +1147,8 @@ async fn call_get_task_returns_outline_page_when_requested() {
         assert_eq!(read, tasks::mcp_task(web));
     }
     assert_preview_boundary(&server, &agent).await;
+    expected.reverse();
+    assert_history(&server, &agent, &task, &expected).await;
     for field in ["limit", "cursor"] {
         let mut arguments = json!({"task_id":task["task_id"]});
         arguments[field] = if field == "limit" {
@@ -1204,6 +1206,60 @@ async fn assert_preview_boundary(server: &Server, agent: &Value) {
         if excess == 0 {
             assert_eq!(web["outline"].to_string().chars().count(), 20_000);
         }
+    }
+}
+
+async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoints: &[Value]) {
+    let key = task["key"].as_str().unwrap();
+    let [path, missing] =
+        [key, &task_key(999)].map(|key| format!("{}/{key}/history", tasks_path()));
+    let history = async |query: &[(&str, &str)], arguments: Value| {
+        let web = with_millis(list_page(server, agent, &path, query).await);
+        assert_eq!(
+            call(server, agent, "get_task_history", arguments).await,
+            web
+        );
+        web
+    };
+    let task_id = &task["task_id"];
+    let first = history(&[], json!({"task_id":task_id})).await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let page = json!({"items":checkpoints[..25],"count":30,"next_cursor":cursor});
+    assert_eq!(first, page);
+    let next = json!({"task_id":task_id,"cursor":cursor});
+    let page = json!({"items":checkpoints[25..],"count":30,"next_cursor":null});
+    assert_eq!(history(&[("cursor", cursor)], next).await, page);
+    let nanos = |time| (i128::from(time) * 1_000_000).to_string();
+    assert_invalid_cursor_times(server, agent, &path, cursor, nanos).await;
+    let refuse = async |path: &str, query: &[(&str, &str)], status, code| {
+        let response = list_response(path, server, agent, query).await;
+        assert_problem(response, status, code).await["errors"][0]["field"].clone()
+    };
+    for (field, value) in [
+        ("limit", json!(0)),
+        ("limit", json!(101)),
+        ("limit", json!(-1)),
+        ("limit", json!("5")),
+        ("cursor", json!("invalid")),
+        ("cursor", json!([cursor, cursor])),
+    ] {
+        let sent = value.to_string();
+        let mut query = vec![(field, sent.as_str())];
+        if value.is_array() {
+            query = vec![(field, cursor); 2];
+        }
+        let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+        let refused = refuse(&path, &query, invalid, "validation.failed").await;
+        assert_eq!(refused, field);
+        refuse(&missing, &query, StatusCode::NOT_FOUND, "not_found.generic").await;
+        let mut arguments = json!({"task_id":task_id});
+        arguments[field] = value;
+        let error = call_error(server, agent, "get_task_history", arguments.clone()).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], field);
+        arguments["task_id"] = json!(key);
+        let error = call_error(server, agent, "get_task_history", arguments).await;
+        assert_eq!(error["code"], "not_found.generic");
     }
 }
 

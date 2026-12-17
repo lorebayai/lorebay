@@ -9,12 +9,12 @@ use uuid::Uuid;
 
 use lorebay_core::{
     CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody, CheckpointHeadline,
-    CheckpointSteps, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageOptions, PeopleListOptions,
-    PeopleSort, SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason,
-    TaskChanges, TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup,
-    TaskGroupError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskReason, TaskResult,
-    TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
-    WriteOperation,
+    CheckpointSteps, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageArgument,
+    PageOptions, PeopleListOptions, PeopleSort, SpaceMemberFilters, SpaceMemberKind, SpaceRole,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFilters,
+    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote,
+    TaskReason, TaskResult, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
+    VerifiedItemInput, VerifyTaskInput, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -136,6 +136,14 @@ impl Arguments {
             .and_then(Value::as_u64)
             .unwrap_or(default_limit);
         PageOptions::new(Some(limit), self.cursor()).map_err(|_| ToolError::invalid_limit())
+    }
+
+    pub fn history_page(&self) -> HistoryPageInput {
+        let sent = |name| self.values.get(name).cloned().map(PageArgument::Json);
+        HistoryPageInput::builder()
+            .limit(sent("limit"))
+            .cursor(sent("cursor"))
+            .build()
     }
 
     pub fn include(&self, caller: &Caller) -> Result<Option<TaskInclude>, ToolError> {
@@ -608,7 +616,7 @@ pub(crate) fn validate_schema(
         return Err(ToolError::internal());
     }
     let mut errors = schema_errors("", values, &Value::Object((**schema).clone()));
-    if ignores_paging(tool, caller, values) {
+    if skips_paging(tool, caller, values) {
         errors.retain(|error| !PAGING_FIELDS.contains(&error.field.as_ref()));
     }
     if !errors.is_empty() {
@@ -617,8 +625,13 @@ pub(crate) fn validate_schema(
     Ok(())
 }
 
-fn ignores_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> bool {
-    matches!(tool.handler, ToolHandler::Core(ToolName::GetTask)) && previews(caller, values)
+/// A preview ignores paging, and Core checks a history's once the caller may read the task.
+fn skips_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> bool {
+    match tool.handler {
+        ToolHandler::Core(ToolName::GetTask) => previews(caller, values),
+        ToolHandler::Core(ToolName::GetTaskHistory) => true,
+        _ => false,
+    }
 }
 
 /// Whether the read answers an agent's checkpoint preview, which takes no paging.

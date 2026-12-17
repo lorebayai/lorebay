@@ -717,7 +717,12 @@ async fn read_task_fails_when_task_is_in_another_space() {
         format!("{}/{}", tasks_path(), task_key(999)),
         format!("{}/T-01", tasks_path()),
     ] {
-        for suffix in ["", "/outline"] {
+        for suffix in [
+            "",
+            "/outline",
+            "/history",
+            "/history?limit=0&limit=1&cursor=invalid",
+        ] {
             let error = assert_problem(
                 request(
                     &server,

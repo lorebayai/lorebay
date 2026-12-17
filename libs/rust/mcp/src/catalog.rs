@@ -27,6 +27,7 @@ pub(crate) enum ToolName {
     GetPersonRequest,
     GetSpace,
     GetTask,
+    GetTaskHistory,
     LinkFile,
     ListFiles,
     ListKnowledge,
@@ -57,6 +58,7 @@ impl ToolName {
             Self::GetPersonRequest => "get_request",
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
+            Self::GetTaskHistory => "get_task_history",
             Self::LinkFile => "link_file",
             Self::ListFiles => "list_files",
             Self::ListKnowledge => "list_knowledge",
@@ -96,13 +98,14 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, body, verified?, verified_count?} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting the older ones left out. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, body, verified?, verified_count?} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting the older ones left out; read those with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
             &["task_id"],
             true,
         ),
+        get_task_history(),
         tool(
             ToolName::AddCheckpoint,
             "Append a checkpoint with a required one-line headline and optional body and steps using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. Returns outcome done, task_id, key, title and the saved checkpoint.",
@@ -144,6 +147,16 @@ fn get_space() -> (ToolName, Tool) {
         "Read a space by space_id with your role, caller_person, caller_person_id and counts.",
         json!({"space_id":space_id()}),
         &["space_id"],
+        true,
+    )
+}
+
+fn get_task_history() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetTaskHistory,
+        "Read every checkpoint of a task by task_id, oldest first, each with headline, body, steps, chapter, agent and at. count is the task's total checkpoints, not its steps. Follow next_cursor with cursor to read the next page.",
+        paged(json!({"task_id":{"type":"string"}})),
+        &["task_id"],
         true,
     )
 }

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use lorebay_database::{Keyset, KeysetPage, fetch_page};
+use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, Expr, ExprTrait, Func, Order, Query, SelectStatement, WindowStatement,
@@ -74,6 +76,16 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .filter(Column::TaskId.eq(task_id))
             .count(self.connection)
             .await
+    }
+
+    pub async fn oldest(
+        &self,
+        task_id: Uuid,
+        after: Option<&KeysetPosition>,
+        limit: u64,
+    ) -> Result<KeysetPage<Model>, DbErr> {
+        let query = Entity::find().filter(Column::TaskId.eq(task_id));
+        fetch_page(self.connection, query, &OLDEST_FIRST, after, limit).await
     }
 
     pub async fn newest(
@@ -151,6 +163,15 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .collect()
     }
 }
+
+const OLDEST_FIRST: Keyset<Entity> = Keyset {
+    sort: Column::CreatedAt,
+    id: Column::Id,
+    position: |row| KeysetPosition {
+        sort_key: SortKey::Time(row.created_at.into()),
+        id: row.id,
+    },
+};
 
 fn checkpoint_gaps(backend: DbBackend, tenant: Uuid, agents: Vec<Uuid>) -> SelectStatement {
     let previous = Alias::new("previous");

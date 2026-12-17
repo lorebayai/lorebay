@@ -7,17 +7,19 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput, Checkpoint,
-    CheckpointAdded, CheckpointSteps, CreatedTask, LatestCheckpoint, NamespaceTaskSummary,
-    NewCheckpoint, PageOptions, ParentTask, SpaceIdentity, TargetKind, TaskCancelCode,
-    TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskEnding, TaskFailure,
-    TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup,
-    TaskGroupPage, TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword, TaskNote, TaskRead,
-    TaskReason, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError,
-    TaskTitle, TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput,
-    VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, add_checkpoint,
-    cancel_task, change_task, claim_task, create_task, decode_task_id, encode_task_id, finish_task,
-    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_outline, read_task,
-    read_task_by_id, read_verified_item, renew_task_claim, validate_agent_session_key, verify_task,
+    CheckpointAdded, CheckpointSteps, CreatedTask, HistoryPageInput, LatestCheckpoint,
+    NamespaceTaskSummary, NewCheckpoint, PageArgument, PageOptions, ParentTask, SpaceIdentity,
+    TargetKind, TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim,
+    TaskEnding, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
+    TaskFlag, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
+    TaskKeyword, TaskNote, TaskRead, TaskReason, TaskResult, TaskResultVersion, TaskState,
+    TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskWrite, VerifiedActorKind,
+    VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
+    VerifyTaskInput, VerifyTaskResult, add_checkpoint, cancel_task, change_task, claim_task,
+    create_task, decode_task_id, encode_task_id, finish_task, list_namespace_tasks,
+    list_task_groups, plan_task, read_checkpoint, read_outline, read_task, read_task_by_id,
+    read_task_history, read_verified_item, renew_task_claim, validate_agent_session_key,
+    verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -29,7 +31,7 @@ use lorebay_types::Secret;
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 use serde::de::{Error as DeError, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Number, Value};
+use serde_json::{Number, Value, json};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -621,6 +623,18 @@ pub(crate) struct AgentCheckpointPreviewResponse {
     items: Vec<CheckpointResponse>,
     /// The number of older checkpoints left out.
     omitted: u64,
+}
+
+/// A page of a task's checkpoints, oldest first.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskHistoryResponse {
+    items: Vec<CheckpointResponse>,
+    /// The task's total checkpoints, on every page.
+    count: u64,
+    /// The cursor to send for the next page, or null on the last page.
+    #[schema(required = true)]
+    next_cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1272,6 +1286,24 @@ impl TryFrom<AgentCheckpointPreview> for AgentCheckpointPreviewResponse {
     }
 }
 
+impl TryFrom<TaskHistory> for TaskHistoryResponse {
+    type Error = ApiProblem;
+
+    fn try_from(history: TaskHistory) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .items(
+                history
+                    .items
+                    .into_iter()
+                    .map(CheckpointResponse::try_from)
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+            .count(history.count)
+            .next_cursor(history.next_cursor)
+            .build())
+    }
+}
+
 impl TryFrom<Checkpoint> for CheckpointResponse {
     type Error = ApiProblem;
 
@@ -1825,6 +1857,49 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
 
 #[utoipa::path(
     get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/history",
+    operation_id = "get_task_history",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("task" = String, Path, description = "The task's key or ID"),
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = TaskHistoryResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn history<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    ApiQuery(query): ApiQuery<Vec<(String, String)>>,
+) -> Result<Json<TaskHistoryResponse>, ApiProblem> {
+    let target = TaskTarget {
+        path_space: Some(&path.space),
+        task_id: path.task.expose(),
+    };
+    let page = HistoryPageInput::builder()
+        .limit(page_argument(&query, "limit"))
+        .cursor(page_argument(&query, "cursor"))
+        .build();
+    let history = read_task_history(state.library(), &caller, target, page).await?;
+    Ok(Json(history.try_into()?))
+}
+
+#[utoipa::path(
+    get,
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline",
     operation_id = "get_task_outline",
     params(
@@ -2043,6 +2118,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(append_checkpoint::<S>),
         )
         .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/history",
+            get(history::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline",
             get(outline::<S>),
         )
@@ -2159,6 +2238,20 @@ impl TryFrom<VerifyTaskRequest> for VerifyTaskInput {
             .note(note)
             .version(request.version)
             .build())
+    }
+}
+
+fn page_argument(query: &[(String, String)], name: &str) -> Option<PageArgument> {
+    let sent: Vec<_> = query
+        .iter()
+        .filter(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+        .collect();
+    match sent.as_slice() {
+        [] => None,
+        [value] => Some(PageArgument::Text((*value).to_owned())),
+        // Core refuses a list as this argument, once the caller may read the task.
+        values => Some(PageArgument::Json(json!(values))),
     }
 }
 

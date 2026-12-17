@@ -4,7 +4,7 @@ use lorebay_core::{
     Write, WriteOperation, add_checkpoint, cancel_task, change_task, claim_task, create_task,
     decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_directory_people,
     list_space_members, list_spaces, list_task_groups, plan_task, read_checkpoint, read_space,
-    read_task_by_id, read_verified_item, renew_task_claim, verify_task,
+    read_task_by_id, read_task_history, read_verified_item, renew_task_claim, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -56,6 +56,7 @@ pub(super) async fn call(
             )
             .await?,
         ),
+        ToolName::GetTaskHistory => history(state, caller, &arguments).await,
         ToolName::AddCheckpoint => append(state, caller, &arguments).await,
         ToolName::UploadAgentFile => files::upload(state, streams, caller, &arguments).await,
         ToolName::LinkFile => files::link(state, caller, &arguments).await,
@@ -255,6 +256,16 @@ async fn update(
     }
     response["task_title"] = json!(task_title);
     value(WriteResult::done(response))
+}
+
+async fn history(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let task_id = arguments.string("task_id")?;
+    let page = arguments.history_page();
+    value(read_task_history(state, caller, target(&task_id), page).await?)
 }
 
 async fn append(
