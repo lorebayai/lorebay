@@ -114,7 +114,9 @@ export function DecisionShell({
           ) : (
             <DialogFooter className={css.actions}>{actions}</DialogFooter>
           )}
-          <WaitingHint>{actionHint}</WaitingHint>
+          <div className={css.hint}>
+            <WaitingHint>{actionHint}</WaitingHint>
+          </div>
         </footer>
       </DialogContent>
     </Dialog>

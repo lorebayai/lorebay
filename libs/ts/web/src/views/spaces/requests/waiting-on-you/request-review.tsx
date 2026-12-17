@@ -18,6 +18,13 @@ export type RequestReviewDecisions = {
   approveRemaining?: () => void;
 };
 
+export type RequestReviewRegions = {
+  title: string;
+  evidence: ReactNode;
+  actions: ReactNode;
+  editing: boolean;
+};
+
 export interface RequestReviewProps {
   request: Request;
   phone: boolean;
@@ -28,11 +35,7 @@ export interface RequestReviewProps {
   settled?: Settled;
   /** The Cancel of the dialog that shows this review; the actions then end that dialog. */
   dialogCancel?: ReactNode;
-  render: (regions: {
-    title: string;
-    evidence: ReactNode;
-    actions: ReactNode;
-  }) => ReactNode;
+  render: (regions: RequestReviewRegions) => ReactNode;
 }
 
 export function RequestReview({
@@ -84,6 +87,7 @@ export function RequestReview({
         {({ fields, actions }) =>
           render({
             title: request.question,
+            editing: Boolean(fields),
             evidence: (
               <>
                 <DecisionEvidence request={request} navigation={navigation} />
@@ -107,6 +111,7 @@ export function RequestReview({
     );
   return render({
     title: request.target.title,
+    editing: Boolean(declining),
     evidence: (
       <div ref={content} data-request-phone-pane={phone || undefined}>
         <KnowledgeReview

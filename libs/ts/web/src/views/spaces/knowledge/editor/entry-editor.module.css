@@ -53,6 +53,10 @@
   min-inline-size: 0;
 }
 
+.titleField {
+  margin-block-start: var(--space-xs);
+}
+
 .ruleCaption,
 .placement {
   margin: 0;

@@ -507,7 +507,7 @@ export function GoalDecisionStory({
           void onRequest(...args);
         }}
         dialogCancel={cancel}
-        render={({ title, evidence, actions }) => (
+        render={({ title, evidence, actions, editing }) => (
           <DecisionShell
             title={title}
             context={
@@ -519,7 +519,7 @@ export function GoalDecisionStory({
             }
             phone={phone}
             onClose={onClose}
-            actionHint={actions ? chatHint : undefined}
+            actionHint={actions && !editing ? chatHint : undefined}
             actions={actions || cancel}
           >
             {evidence}
