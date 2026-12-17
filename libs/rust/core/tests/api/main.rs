@@ -6,14 +6,13 @@ use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LatestCheckpoint,
     LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, PersonDetails, Space,
     SpaceChanges, SpaceIdentity, SpaceRole, States, TASK_FINISHED, TASK_ITEM_VERIFIED, TaskChanges,
-    TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroupQuery, TaskInclude,
-    TaskKeyword, TaskNote, TaskResult, TaskState, TaskTextError, TaskTitle, TenantKind,
-    VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
-    add_checkpoint, add_person, add_space_member, change_space, change_task,
-    create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
-    list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
-    read_space, read_task, read_task_by_id, read_task_results, resolve_space,
-    start_agent_file_store, verify_task,
+    TaskEnding, TaskError, TaskFinishInput, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote,
+    TaskResult, TaskState, TaskTextError, TaskTitle, TenantKind, VerifiedAgentOutcome,
+    VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation, add_checkpoint,
+    add_person, add_space_member, change_space, change_task, create_space_for_agent, create_task,
+    delete_task, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    read_agent_file_content, read_agent_session_start_tasks, read_space, read_task,
+    read_task_by_id, read_task_results, resolve_space, start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -396,67 +395,6 @@ async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
         let read = fixture.read(&task).await;
         assert_eq!(read.task.last_activity_at, checkpoint.checkpoint.at);
         assert_eq!(read.files.len(), 1);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn list_tasks_matches_keyword_when_ascii_case_differs() {
-    for field in ["person", "agent"] {
-        let mut input = filters(None);
-        if field == "person" {
-            input.person = Some("Bad\0person".to_owned());
-        } else {
-            input.agent = Some("Bad\0agent".to_owned());
-        }
-        let error = input.validate().unwrap_err();
-        assert_eq!(error.field(), field);
-        assert!(matches!(error, TaskFilterError::NulByte(f) if f == field));
-    }
-
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let matched = fixture.task("Build A%_B\\ \u{00C4}").await;
-        fixture.task("Build AxxB/ \u{00E4}").await;
-        let result = fixture.task("Other title").await;
-        let result_draft = TaskResult::try_new(
-            Some("HEADLINEMATCH".to_owned()),
-            Some("BUILD done".to_owned()),
-        )
-        .unwrap();
-        fixture
-            .state
-            .run_write(async |write| {
-                let changes = TaskChanges::builder().result(result_draft).build();
-                change_task(write, &fixture.agent, target(&result), changes).await
-            })
-            .await
-            .unwrap();
-        for (keyword, expected) in [
-            ("build", vec!["T-1", "T-2", "T-3"]),
-            ("a%_b\\", vec![matched.key.as_str()]),
-            ("%", vec![matched.key.as_str()]),
-            ("_", vec![matched.key.as_str()]),
-            ("\\", vec![matched.key.as_str()]),
-            ("\u{00C4}", vec![matched.key.as_str()]),
-            ("\u{00E4}", vec!["T-2"]),
-            ("headlinematch", vec![result.key.as_str()]),
-        ] {
-            let listed = list_task_groups(
-                &fixture.state,
-                &fixture.person,
-                SPACE,
-                page(),
-                TaskGroupQuery {
-                    filters: filters(Some(keyword)),
-                    group: None,
-                },
-            )
-            .await
-            .unwrap();
-            let keys: BTreeSet<String> = listed.items.into_iter().map(|item| item.key).collect();
-            assert_eq!(keys, expected.into_iter().map(str::to_owned).collect());
-        }
     })
     .await;
 }

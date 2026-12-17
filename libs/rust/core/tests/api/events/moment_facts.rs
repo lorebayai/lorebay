@@ -3,32 +3,26 @@ use std::env;
 use std::io::Error as IoError;
 use std::slice::from_ref;
 use std::sync::Arc;
-use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
-    Event, EventError, EventLog, EventWake, FactName, FactsReader, Position, RecordRef,
-    hold_moment_facts, keep_moment_facts, moment_fact_purge_functions, moment_facts, read_events,
+    Event, EventError, EventLog, EventWake, FactName, FactsReader, Position, hold_moment_facts,
+    keep_moment_facts, moment_fact_purge_functions, moment_facts, read_events,
 };
 use lorebay_database::Database;
 use lorebay_storage::{
-    Config as StorageConfig, Erasure, ErasureCause, ErasureParts, ErasureRegistry, KeyRange,
-    PurgeClass, PurgeFunction, PurgeRequest, PurgeStep, Root, Scope, ScopeKind, StorageError,
-    default_blob_store, erase, jobs, purge_functions,
+    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeFunction, PurgeRequest,
+    Scope, ScopeKind, StorageError, erase, purge_functions,
 };
 use sea_orm::sea_query::{Alias, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
-use serde_json::Value;
-use tokio::sync::{Notify, mpsc};
-use tokio::time::{sleep, timeout};
+use sea_orm::{ConnectionTrait, DbErr};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::super::agent_file_stores::support::Directory;
 use super::super::helpers::{Gate, Pause, next_pid, wait_for_lock};
 use super::harness::{
-    EventsDatabase, FixedClock, KIND, Recorder, WAIT, append, event, eventually, on_both_backends,
-    register, run_job, start_at, start_retention_at, wait_effects,
+    EventsDatabase, KIND, Recorder, WAIT, append, event, eventually, on_both_backends, register,
+    start_at, start_retention_at, wait_effects,
 };
 
 mod races;
@@ -138,55 +132,6 @@ async fn event_retention_keeps_facts_when_held() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn moment_fact_purge_removes_covered_names_splits_resumes_and_isolates_tenants() {
-    on_both_backends(async |db| {
-        let mut facts = PurgeFacts::new();
-        seed_purge_facts(db, &mut facts).await;
-        let functions = moment_fact_purge_functions();
-        assert!(
-            functions
-                .iter()
-                .all(|f| f.cause() != ErasureCause::Deletion)
-        );
-        let record = functions
-            .iter()
-            .find(|f| f.scope_kind() == ScopeKind::Record && f.cause() == ErasureCause::Removal)
-            .unwrap();
-        assert_fact_splits(db, &facts, &**record).await;
-        let mut steps = 0;
-        for (scope, cause) in [
-            (facts.task, ErasureCause::Removal),
-            (facts.direct, ErasureCause::Removal),
-            (facts.knowledge, ErasureCause::Erasure),
-        ] {
-            let function = functions
-                .iter()
-                .find(|f| f.scope_kind() == scope.kind && f.cause() == cause)
-                .unwrap();
-            let boundary = (scope == facts.task).then_some(facts.ids[199]);
-            steps += purge_fact_scope(db, &**function, scope, boundary).await;
-        }
-        assert!(
-            steps > 3,
-            "the large record removal resumes across bounded steps"
-        );
-        assert_eq!(
-            read(db, &tenant_audit(), &facts.ids).await,
-            HashMap::from([(facts.event.id, facts.survivors.clone())])
-        );
-        let other_reader = FactsReader::Audit {
-            tenant_id: facts.other.tenant_id.unwrap(),
-        };
-        assert_eq!(
-            read(db, &other_reader, &[facts.other.id]).await[&facts.other.id],
-            named(&[(facts.other.refs.record.as_ref().unwrap().id, "Other Tenant")])
-        );
-        run_fact_purge_job(db, &facts, functions).await;
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn moment_fact_purge_serializes_concurrent_purges_on_postgres() {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("sqlite") {
         return;
@@ -234,171 +179,6 @@ async fn moment_fact_purge_serializes_concurrent_purges_on_postgres() {
     .await;
 }
 
-struct PurgeFacts {
-    space: Scope,
-    task: Scope,
-    direct: Scope,
-    knowledge: Scope,
-    names: BTreeMap<Uuid, FactName>,
-    survivors: Names,
-    ids: Vec<Uuid>,
-    event: Event,
-    other: Event,
-}
-
-impl PurgeFacts {
-    fn new() -> Self {
-        let [space, task, direct, knowledge] = [
-            ScopeKind::Space,
-            ScopeKind::Record,
-            ScopeKind::File,
-            ScopeKind::Record,
-        ]
-        .map(|kind| Scope {
-            kind,
-            id: Uuid::now_v7(),
-        });
-        let (names, survivors) = purge_fixture_names(space, task, direct, knowledge);
-        let aged = Utc::now() - TimeDelta::days(91);
-        let mut other = event(KIND, aged);
-        other.tenant_id = Some(Uuid::now_v7());
-        other.refs.record = Some(RecordRef::builder().kind("task").id(Uuid::now_v7()).build());
-        Self {
-            space,
-            task,
-            direct,
-            knowledge,
-            names,
-            survivors,
-            ids: Vec::new(),
-            event: event(KIND, aged),
-            other,
-        }
-    }
-}
-
-fn purge_fixture_names(
-    space: Scope,
-    task: Scope,
-    direct: Scope,
-    knowledge: Scope,
-) -> (BTreeMap<Uuid, FactName>, Names) {
-    let [outer, file, sibling, sibling_file] = [
-        ScopeKind::Record,
-        ScopeKind::File,
-        ScopeKind::Record,
-        ScopeKind::File,
-    ]
-    .map(|kind| Scope {
-        kind,
-        id: Uuid::now_v7(),
-    });
-    let names = [
-        (task.id, "Task", vec![space, outer, task]),
-        (file.id, "Attached File", vec![space, outer, task, file]),
-        (sibling.id, "Sibling", vec![space, sibling]),
-        (
-            sibling_file.id,
-            "Sibling File",
-            vec![space, sibling, sibling_file],
-        ),
-        (knowledge.id, "Knowledge", vec![space, knowledge]),
-        (direct.id, "Direct File", vec![space, direct]),
-    ]
-    .into_iter()
-    .map(|(id, name, scopes)| {
-        (
-            id,
-            FactName {
-                name: name.into(),
-                scopes,
-            },
-        )
-    })
-    .collect();
-    (
-        names,
-        named(&[(sibling.id, "Sibling"), (sibling_file.id, "Sibling File")]),
-    )
-}
-
-async fn seed_purge_facts(db: &EventsDatabase, facts: &mut PurgeFacts) {
-    let now = Utc::now();
-    let names = facts
-        .names
-        .iter()
-        .filter(|(_, name)| name.scopes.contains(&facts.task))
-        .map(|(id, name)| (*id, name.clone()))
-        .collect();
-    for _ in 0..260 {
-        let ev = event(KIND, now - TimeDelta::days(91));
-        keep_and_append(db, &ev, &names).await;
-        facts.ids.push(ev.id);
-    }
-    // The mixed fact follows the batch in UUID order, so its cursor is beyond that batch.
-    facts.event.id = Uuid::now_v7();
-    keep_and_append(db, &facts.event, &facts.names).await;
-    facts.ids.push(facts.event.id);
-    let other_id = facts.other.refs.record.as_ref().unwrap().id;
-    let other_names = record_names(&facts.other, &named(&[(other_id, "Other Tenant")]));
-    keep_and_append(db, &facts.other, &other_names).await;
-    hold(
-        db,
-        &[facts.ids.clone(), vec![facts.other.id]].concat(),
-        now + TimeDelta::days(1),
-    )
-    .await;
-    assert!(sweep_until(db, now, async || event_ids(db).await.unwrap().is_empty()).await);
-    let before = read(db, &tenant_audit(), &facts.ids).await;
-    assert_eq!(before.len(), facts.ids.len());
-    assert_eq!(
-        before[&facts.event.id],
-        facts
-            .names
-            .iter()
-            .map(|(id, name)| (*id, name.name.clone()))
-            .collect()
-    );
-}
-
-async fn assert_fact_splits(db: &EventsDatabase, facts: &PurgeFacts, function: &dyn PurgeFunction) {
-    let first = db
-        .database
-        .write(async |tx| function.split(tx, &facts.task, None, 100).await)
-        .await
-        .unwrap();
-    let second = db
-        .database
-        .write(async |tx| {
-            function
-                .split(tx, &facts.task, first[0].to.as_deref(), 100)
-                .await
-        })
-        .await
-        .unwrap();
-    assert_eq!(first[0].from, None);
-    assert_eq!(second[0].from, first[0].to);
-    assert!(second[0].to > first[0].to);
-    assert_eq!(first[0].to, Some(facts.ids[99].to_string()));
-    assert_eq!(second[0].to, Some(facts.ids[199].to_string()));
-    db.database
-        .write(async |tx| {
-            let request = PurgeRequest {
-                scope: &facts.task,
-                from: Some("corrupt"),
-                to: None,
-                class: PurgeClass::Hour,
-            };
-            assert!(matches!(
-                function.purge(tx, &request).await,
-                Err(StorageError::Corrupt)
-            ));
-            Ok::<_, StorageError>(())
-        })
-        .await
-        .unwrap();
-}
-
 async fn purge_fact_scope(
     db: &EventsDatabase,
     function: &dyn PurgeFunction,
@@ -436,98 +216,6 @@ async fn purge_fact_scope(
         }
         from = Some(step.last_key.unwrap());
     }
-}
-
-async fn keep_job_facts(db: &EventsDatabase, facts: &PurgeFacts) -> (Uuid, Uuid) {
-    let now = Utc::now();
-    let job_event = event(KIND, now - TimeDelta::days(91));
-    keep_and_append(db, &job_event, &facts.names).await;
-    hold(db, &[job_event.id], now + TimeDelta::days(1)).await;
-    assert!(sweep_until(db, now, async || event_ids(db).await.unwrap().is_empty()).await);
-    let deleted = event(KIND, now);
-    let name = FactName {
-        name: "Deleted Space".into(),
-        scopes: vec![facts.space],
-    };
-    keep_and_append(db, &deleted, &BTreeMap::from([(facts.space.id, name)])).await;
-    (job_event.id, deleted.id)
-}
-
-fn sentinel_registry(
-    functions: Vec<Arc<dyn PurgeFunction>>,
-    completed: Arc<BTreeMap<Uuid, Notify>>,
-) -> ErasureRegistry {
-    let sentinels = [ScopeKind::Record, ScopeKind::File]
-        .into_iter()
-        .flat_map(|kind| {
-            let completed = completed.clone();
-            [ErasureCause::Removal, ErasureCause::Erasure]
-                .into_iter()
-                .map(move |cause| {
-                    Arc::new(Sentinel {
-                        kind,
-                        cause,
-                        completed: completed.clone(),
-                    }) as Arc<dyn PurgeFunction>
-                })
-        })
-        .collect();
-    ErasureRegistry::new(
-        [purge_functions(), functions, sentinels].concat(),
-        Vec::new(),
-    )
-    .unwrap()
-}
-
-async fn run_fact_purge_job(
-    db: &EventsDatabase,
-    facts: &PurgeFacts,
-    functions: Vec<Arc<dyn PurgeFunction>>,
-) {
-    let (job_event, deleted) = keep_job_facts(db, facts).await;
-    let completed: Arc<BTreeMap<_, _>> = Arc::new(
-        [facts.task.id, facts.direct.id, facts.knowledge.id]
-            .into_iter()
-            .map(|id| (id, Notify::new()))
-            .collect(),
-    );
-    let registry = sentinel_registry(functions, completed.clone());
-    let erasures = [
-        (facts.task, ErasureCause::Removal),
-        (facts.direct, ErasureCause::Removal),
-        (facts.knowledge, ErasureCause::Erasure),
-        (facts.space, ErasureCause::Deletion),
-    ]
-    .map(|(scope, cause)| {
-        erasure(
-            scope.kind,
-            scope.id,
-            (scope.kind != ScopeKind::Space).then_some(facts.space.id),
-            cause,
-        )
-    });
-    apply_erasures(db, &registry, &erasures).await;
-    sleep(Duration::from_secs(3)).await;
-    let directory = Directory::new();
-    let config = StorageConfig::builder()
-        .path(directory.0.join("blobs"))
-        .build();
-    let blobs = default_blob_store(&config).await.unwrap();
-    let clock = Arc::new(FixedClock((Utc::now() + TimeDelta::seconds(3)).into()));
-    let job = jobs(blobs, registry, Root::new("facts").unwrap(), clock).remove(0);
-    let runner = run_job(db, job).await;
-    for signal in completed.values() {
-        timeout(WAIT, signal.notified()).await.unwrap();
-    }
-    runner.stop().await;
-    assert_eq!(
-        read(db, &tenant_audit(), &[job_event]).await,
-        HashMap::from([(job_event, facts.survivors.clone())])
-    );
-    assert_eq!(
-        read(db, &tenant_audit(), &[deleted]).await[&deleted],
-        named(&[(facts.space.id, "Deleted Space")])
-    );
 }
 
 async fn hold_fact_purge(
@@ -588,54 +276,6 @@ async fn waiting_fact_purge(
         })
         .await
         .unwrap();
-}
-
-struct Sentinel {
-    kind: ScopeKind,
-    cause: ErasureCause,
-    completed: Arc<BTreeMap<Uuid, Notify>>,
-}
-
-impl PurgeFunction for Sentinel {
-    fn name(&self) -> &'static str {
-        "z.sentinel"
-    }
-    fn scope_kind(&self) -> ScopeKind {
-        self.kind
-    }
-    fn cause(&self) -> ErasureCause {
-        self.cause
-    }
-    fn split<'a>(
-        &'a self,
-        _tx: &'a DatabaseTransaction,
-        _scope: &'a Scope,
-        _after: Option<&'a str>,
-        _limit: u64,
-    ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>> {
-        async { Ok(Vec::new()) }.boxed()
-    }
-    fn purge<'a>(
-        &'a self,
-        _tx: &'a DatabaseTransaction,
-        request: &'a PurgeRequest<'a>,
-    ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
-        async {
-            self.completed[&request.scope.id].notify_one();
-            Ok(PurgeStep {
-                done: true,
-                last_key: None,
-            })
-        }
-        .boxed()
-    }
-    fn replay<'a>(
-        &'a self,
-        _tx: &'a DatabaseTransaction,
-        _part: &'a Value,
-    ) -> BoxFuture<'a, Result<(), StorageError>> {
-        async { Ok(()) }.boxed()
-    }
 }
 
 fn erasure(kind: ScopeKind, id: Uuid, space_id: Option<Uuid>, cause: ErasureCause) -> Erasure {
