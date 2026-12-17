@@ -80,11 +80,14 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, body: dict):
         raw = json.dumps(body).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except OSError:
+            return
 
     def log_message(self, format, *args):
         return
@@ -1355,6 +1358,21 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {"task_id": "t-1", "renew": True, "session_id": "sess-1", "agent_id": "agent-1"},
                         )
 
+                        # SessionStart with resume/compact preserves tracked tasks and last_renewed_at.
+                        renewed_before_ss = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][
+                            "sess-1"
+                        ]["last_renewed_at"]
+                        for src in ("resume", "compact"):
+                            res_ss = _run_hook(
+                                "session-start",
+                                {"session_id": "sess-1", "cwd": str(workdir), "source": src},
+                                env,
+                            )
+                            self.assertEqual(res_ss.returncode, 0)
+                        sess_after_ss = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]
+                        self.assertEqual(set(sess_after_ss.get("tasks", {})), {"t-1"})
+                        self.assertEqual(sess_after_ss.get("last_renewed_at"), renewed_before_ss)
+
                         # (c) Immediate second tool use is throttled (0 additional renewals).
                         res_second = _run_hook(
                             "post-tool-use",
@@ -1433,15 +1451,26 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             )
                         )
 
-                        # (f) Ended tasks and stale/held/planned tasks are pruned cleanly; parent-planned child tracks parent.
+                        # (f) Ended tasks, draft planned updates, and stale/held/planned tasks are handled cleanly; parent-planned child tracks parent.
                         _run_hook(
                             "post-tool-use",
                             {
                                 "session_id": "sess-1",
                                 "cwd": str(workdir),
                                 "tool_name": "mcp__lorebay__create_task",
-                                "tool_input": {"space_id": "s1", "title": "Child", "parent": "t-1"},
+                                "tool_input": {"space_id": "s1", "title": "Child", "parent": "t-parent"},
                                 "tool_response": {"structuredContent": {"task_id": "t-child", "state": "planned"}},
+                            },
+                            env,
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_input": {"task_id": "t-draft", "title": "Draft"},
+                                "tool_response": {"structuredContent": {"task_id": "t-draft", "state": "planned"}},
                             },
                             env,
                         )
@@ -1469,7 +1498,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         tracked = set(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]["tasks"])
-                        self.assertEqual(tracked, {"t-1", "t-invalid", "t-held", "t-planned"})
+                        self.assertEqual(tracked, {"t-1", "t-parent", "t-invalid", "t-held", "t-planned"})
 
                         delay_state["outcomes"] = {
                             "t-invalid": (
@@ -1515,7 +1544,18 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         remaining_tasks = set(
                             json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get("tasks", {})
                         )
-                        self.assertEqual(remaining_tasks, {"t-1"})
+                        self.assertEqual(remaining_tasks, {"t-1", "t-parent"})
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_input": {"task_id": "t-parent", "state": "done"},
+                                "tool_response": {"structuredContent": {"task_id": "t-parent", "state": "done"}},
+                            },
+                            env,
+                        )
 
                         # (g) HTTP 401/403 and agent.disconnected advance last_renewed_at without tripping circuit.
                         circuit_path = _state_file(harness_name, state_dir, "circuit")
@@ -1592,6 +1632,48 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         time.sleep(0.25)
+                        self.assertEqual(len(server.state["mcp_requests"]), sent_before)
+
+                        # Missing bearer token backs off last_renewed_at for 5 minutes without tripping circuit.
+                        env_notok, notok_dir = setup_fn(root / "home-notok", mcp_url, token=None)
+                        notok_sessions = _state_file(harness_name, notok_dir, "sessions")
+                        notok_circuit = _state_file(harness_name, notok_dir, "circuit")
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-notok",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s1", "title": "Tokenless", "agent_id": "agent-1"},
+                                "tool_response": {"structuredContent": {"task_id": "t-notok", "state": "working"}},
+                            },
+                            env_notok,
+                        )
+                        backdated_notok = time.time() - 301.0
+                        doc_notok = json.loads(notok_sessions.read_text(encoding="utf-8"))
+                        doc_notok["sessions"]["sess-notok"]["last_renewed_at"] = backdated_notok
+                        notok_sessions.write_text(json.dumps(doc_notok), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-notok", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_notok,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    json.loads(notok_sessions.read_text(encoding="utf-8"))["sessions"][
+                                        "sess-notok"
+                                    ].get("last_renewed_at", 0)
+                                    > backdated_notok
+                                    and "renewal_in_flight_until"
+                                    not in json.loads(notok_sessions.read_text(encoding="utf-8"))["sessions"][
+                                        "sess-notok"
+                                    ]
+                                )
+                            ),
+                            "Missing-token renewal did not advance last_renewed_at for 5m backoff",
+                        )
+                        self.assertFalse(notok_circuit.exists())
                         self.assertEqual(len(server.state["mcp_requests"]), sent_before)
                 finally:
                     server.shutdown()
@@ -1752,6 +1834,9 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             self.assertTrue(args["renew"])
 
                         # Switching servers clears tasks, last_renewed_at, and renewal_in_flight_until.
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["renewal_in_flight_until"] = time.time() + 10.0
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         env2, _ = setup_fn(root / "home", mcp_url2)
                         _run_hook(
                             "post-tool-use",
@@ -1768,6 +1853,23 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         self.assertEqual(switched["server"], mcp_url2)
                         for cleared in ("tasks", "last_renewed_at", "renewal_in_flight_until"):
                             self.assertNotIn(cleared, switched)
+
+                        # A stale renew-session worker for the old server must leave the new server's lock untouched.
+                        stale_guard = time.time() + 10.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["renewal_in_flight_until"] = stale_guard
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        res_stale = subprocess.run(
+                            [str(RUN_SH), "renew-session", harness_name, "sess-a", mcp_url],
+                            capture_output=True,
+                            text=True,
+                            env=env2,
+                            timeout=5.0,
+                            check=False,
+                        )
+                        self.assertEqual(res_stale.returncode, 0)
+                        after_stale = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(after_stale.get("renewal_in_flight_until"), stale_guard)
                 finally:
                     server.shutdown()
                     server.server_close()
@@ -1800,7 +1902,21 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
                 accept_thread = threading.Thread(target=accept_loop, daemon=True)
                 accept_thread.start()
-                live_server = _start_fake_server(lambda _q, _a, _n: (200, {"text": "ok"}))
+                mcp_delay = {"seconds": 0.0}
+
+                def slow_mcp_responder(body, _headers, _auth, _count):
+                    if mcp_delay["seconds"] > 0:
+                        time.sleep(mcp_delay["seconds"])
+                    return 200, {
+                        "jsonrpc": "2.0",
+                        "id": body.get("id", 1),
+                        "result": {"structuredContent": {"state": "working"}},
+                    }
+
+                live_server = _start_fake_server(
+                    lambda _q, _a, _n: (200, {"text": "ok"}),
+                    mcp_responder=slow_mcp_responder,
+                )
                 try:
                     with tempfile.TemporaryDirectory() as tmp:
                         root = Path(tmp)
@@ -1913,6 +2029,89 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 )
                             )
                         )
+
+                        # (e) Three held tasks with slow 1.4s MCP responses must reach all tasks across successive workers.
+                        for tid in ("t-0", "t-1", "t-2"):
+                            _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "s-progress",
+                                    "cwd": str(workdir),
+                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_input": {"space_id": "s1", "title": tid, "agent_id": "a1"},
+                                    "tool_response": {"structuredContent": {"task_id": tid, "state": "working"}},
+                                },
+                                env_live,
+                            )
+                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated
+                        live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
+                        mcp_delay["seconds"] = 1.4
+                        req_start = len(live_server.state["mcp_requests"])
+
+                        for _worker_idx in range(2):
+                            live_circuit.write_text(
+                                json.dumps({"version": 1, "servers": {live_url: {"skip_until": time.time() - 1}}}),
+                                encoding="utf-8",
+                            )
+                            _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "s-progress",
+                                    "cwd": str(workdir),
+                                    "tool_name": local_tool,
+                                    "tool_input": {},
+                                },
+                                env_live,
+                            )
+                            self.assertTrue(
+                                _wait_until(
+                                    lambda: (
+                                        json.loads(live_circuit.read_text(encoding="utf-8"))
+                                        .get("servers", {})
+                                        .get(live_url, {})
+                                        .get("skip_until", 0)
+                                        > time.time() + 40
+                                        and "renewal_in_flight_until"
+                                        not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
+                                            "s-progress"
+                                        ]
+                                    ),
+                                    timeout=4.5,
+                                )
+                            )
+
+                        requested_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in live_server.state["mcp_requests"][req_start:]
+                        ]
+                        self.assertIn("t-2", requested_tids)
+
+                        # A fast pass after circuit expiry finishes all remaining tasks and clears renewal_cursor.
+                        mcp_delay["seconds"] = 0.0
+                        live_circuit.write_text(
+                            json.dumps({"version": 1, "servers": {live_url: {"skip_until": time.time() - 1}}}),
+                            encoding="utf-8",
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-progress", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_live,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
+                                        "s-progress"
+                                    ].get("last_renewed_at", 0)
+                                    > backdated
+                                    and "renewal_cursor"
+                                    not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
+                                        "s-progress"
+                                    ]
+                                )
+                            )
+                        )
                 finally:
                     stop_flag.set()
                     for conn in accepted:
@@ -2020,6 +2219,31 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     )
                     self.assertEqual(res4.returncode, 0)
                     self.assertEqual(res4.stdout, "")
+
+                    # Unbound session, missing sessions.json, and corrupt sessions.json -> inject session_id only.
+                    for case_label, session_id_val, setup_sessions in (
+                        ("unbound", "sess-unbound", lambda: None),
+                        ("missing", "sess-missing", lambda: sessions_path.unlink()),
+                        ("corrupt", "sess-corrupt", lambda: sessions_path.write_text("{not-json", encoding="utf-8")),
+                    ):
+                        with self.subTest(case=case_label):
+                            setup_sessions()
+                            res_edge = _run_hook(
+                                "pre-tool-use",
+                                {
+                                    "session_id": session_id_val,
+                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_input": {"space_id": "s1", "title": "Edge"},
+                                },
+                                env,
+                            )
+                            self.assertEqual(res_edge.returncode, 0)
+                            out_edge = json.loads(res_edge.stdout)["hookSpecificOutput"]
+                            self.assertEqual(
+                                out_edge["updatedInput"],
+                                {"space_id": "s1", "title": "Edge", "session_id": session_id_val},
+                            )
+                            self.assertNotIn("agent_id", out_edge["updatedInput"])
 
         hooks_doc = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         pre_hooks = hooks_doc.get("hooks", {}).get("PreToolUse", [])

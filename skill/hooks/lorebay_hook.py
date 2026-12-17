@@ -70,6 +70,7 @@ SERVER_SCOPED_FIELDS = (
     "tasks",
     "last_renewed_at",
     "renewal_in_flight_until",
+    "renewal_cursor",
 )
 AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug")
 
@@ -957,8 +958,12 @@ def _task_lease_change(
     tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
     if not tid:
         return None
-    if bare_name == "update_task" and result.get("state") in ENDED_TASK_STATES:
-        return ("remove", tid)
+    if bare_name == "update_task":
+        state = result.get("state")
+        if state in ENDED_TASK_STATES:
+            return ("remove", tid)
+        if isinstance(state, str) and state not in HELD_TASK_STATES:
+            return None
     return ("track", tid)
 
 
@@ -1103,30 +1108,42 @@ def _finish_renewal(
     advance_last_renewed: bool = False,
     pruned: set[str] | None = None,
     worker_started_at: float = 0.0,
+    renewal_cursor: str | None = None,
+    update_cursor: bool = False,
 ) -> None:
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id)
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
             return doc
         updated = dict(entry)
         updated.pop("renewal_in_flight_until", None)
-        if _normalize_url(updated.get("server")) == mcp_url:
-            if pruned:
-                tasks = updated.get("tasks")
-                if isinstance(tasks, dict):
-                    next_tasks = {
-                        tid: rec
-                        for tid, rec in tasks.items()
-                        if tid not in pruned
-                        or (isinstance(rec, dict) and float(rec.get("touched_at", 0)) > worker_started_at)
-                    }
-                    if next_tasks:
-                        updated["tasks"] = next_tasks
-                    else:
-                        updated.pop("tasks", None)
-            if advance_last_renewed:
-                updated["last_renewed_at"] = time.time()
+        if pruned:
+            tasks = updated.get("tasks")
+            if isinstance(tasks, dict):
+                next_tasks = {}
+                for tid, rec in tasks.items():
+                    if tid not in pruned:
+                        next_tasks[tid] = rec
+                        continue
+                    touched_at = rec.get("touched_at") if isinstance(rec, dict) else None
+                    if (
+                        isinstance(touched_at, (int, float))
+                        and not isinstance(touched_at, bool)
+                        and float(touched_at) > worker_started_at
+                    ):
+                        next_tasks[tid] = rec
+                if next_tasks:
+                    updated["tasks"] = next_tasks
+                else:
+                    updated.pop("tasks", None)
+        if update_cursor:
+            if renewal_cursor:
+                updated["renewal_cursor"] = renewal_cursor
+            else:
+                updated.pop("renewal_cursor", None)
+        if advance_last_renewed:
+            updated["last_renewed_at"] = time.time()
         current[session_id] = updated
         return {"version": 1, "sessions": prune_sessions(current)}
 
@@ -1209,9 +1226,16 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
 
+    cursor = _nonempty_str(entry.get("renewal_cursor"))
+    if cursor:
+        for idx, (tid, _agent) in enumerate(task_items):
+            if tid == cursor:
+                task_items = task_items[idx:] + task_items[:idx]
+                break
+
     token = read_access_token(harness, mcp_url)
     if not token:
-        _finish_renewal(paths["sessions"], session_id, mcp_url)
+        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
         return 0
 
     deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
@@ -1233,10 +1257,12 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     pruned: set[str] = set()
     network_failed = False
     auth_refused = False
+    current_idx = 0
+    failed_idx: int | None = None
 
     try:
         with _alarm_budget(remaining):
-            for task_id, task_agent_id in task_items:
+            for current_idx, (task_id, task_agent_id) in enumerate(task_items):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0.05:
                     raise _DeadlineExceeded()
@@ -1264,6 +1290,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                 status, body = http_post_json(mcp_url, rpc_body, remaining, headers, ssl_ctx)
                 if status >= 500:
                     network_failed = True
+                    failed_idx = current_idx
                     break
                 if status in (401, 403):
                     auth_refused = True
@@ -1288,13 +1315,34 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                         pruned.add(task_id)
     except (_DeadlineExceeded, OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
         network_failed = True
+        failed_idx = current_idx
 
     if network_failed:
+        next_cursor = None
+        if failed_idx is not None:
+            # Advance past a first-item timeout so one slow task cannot starve later tasks.
+            next_cursor = task_items[1][0] if failed_idx == 0 and len(task_items) > 1 else task_items[failed_idx][0]
         _trip_circuit(paths["circuit"], mcp_url)
-        _finish_renewal(paths["sessions"], session_id, mcp_url)
+        _finish_renewal(
+            paths["sessions"],
+            session_id,
+            mcp_url,
+            pruned=pruned,
+            worker_started_at=worker_started_at,
+            renewal_cursor=next_cursor,
+            update_cursor=next_cursor is not None,
+        )
         return 0
     if auth_refused:
-        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
+        _finish_renewal(
+            paths["sessions"],
+            session_id,
+            mcp_url,
+            advance_last_renewed=True,
+            pruned=pruned,
+            worker_started_at=worker_started_at,
+            update_cursor=True,
+        )
         return 0
 
     _finish_renewal(
@@ -1304,6 +1352,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         advance_last_renewed=True,
         pruned=pruned,
         worker_started_at=worker_started_at,
+        update_cursor=True,
     )
     return 0
 
@@ -1366,11 +1415,11 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
         return 0
 
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
-    raw_cwd = payload.get("cwd")
-    fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
     paths = state_paths(harness)
 
     if LOREBAY_TOOL_RE.match(tool_name):
+        raw_cwd = payload.get("cwd")
+        fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
         _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, namespace, mcp_url, paths)
     if session_id:
         _maybe_spawn_renewal(harness, paths, session_id, mcp_url)

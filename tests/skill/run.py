@@ -214,8 +214,47 @@ def _wait_renewal_settle(home, session_id, backdated_at):
     raise RuntimeError("Detached renewal worker did not complete within 3.5s")
 
 
-def _wait_circuit_trip(home, target_url, turn_start):
+def _clear_circuit_entry(home, target_url):
+    normalized = target_url.rstrip("/")
+    for circuit_path in _state_files(home, "circuit"):
+        lock_path = circuit_path.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            doc = json.loads(circuit_path.read_text(encoding="utf-8"))
+            servers = doc.get("servers")
+            if isinstance(servers, dict):
+                removed = servers.pop(normalized, None) is not None
+                removed = (servers.pop(target_url, None) is not None) or removed
+                if removed:
+                    circuit_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
+def _session_updated_since(home, session_id, since):
+    for sessions_path in _state_files(home, "sessions"):
+        try:
+            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        entry = (doc.get("sessions") or {}).get(session_id)
+        if isinstance(entry, dict):
+            updated_at = entry.get("updated_at")
+            if isinstance(updated_at, (int, float)) and not isinstance(updated_at, bool):
+                if float(updated_at) >= since:
+                    return True
+    return False
+
+
+def _wait_circuit_trip(home, target_url, turn_start, session_id=None, backdated_at=None):
     deadline = time.monotonic() + 3.5
+    tripped = False
     while time.monotonic() < deadline:
         servers = {}
         for circuit_path in _state_files(home, "circuit"):
@@ -225,8 +264,24 @@ def _wait_circuit_trip(home, target_url, turn_start):
                 continue
             servers.update(circuit.get("servers", {}))
         if servers.get(target_url, {}).get("skip_until", 0) >= turn_start + 50:
-            return
+            tripped = True
+            if backdated_at is None or not session_id:
+                return
+            for sessions_path in _state_files(home, "sessions"):
+                try:
+                    doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                entry = (doc.get("sessions") or {}).get(session_id)
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("last_renewed_at") == backdated_at
+                    and "renewal_in_flight_until" not in entry
+                ):
+                    return
         time.sleep(0.1)
+    if tripped:
+        raise RuntimeError("Unreachable renewal did not preserve last_renewed_at and clear in-flight lock")
     raise RuntimeError("Unreachable turn did not record 60s circuit skip window")
 
 
@@ -267,7 +322,7 @@ def _connect_upstream(host, port, upstream_url):
 
 
 @contextmanager
-def _unreachable_home(home, default_mcp_url):
+def _unreachable_home(home, default_mcp_url, stall_when=None):
     mcp_url = _configured_mcp_url(home, default_mcp_url)
     require(mcp_url, "Could not determine configured Lorebay MCP URL")
     blocked = _blocked_targets(home, mcp_url)
@@ -308,7 +363,7 @@ def _unreachable_home(home, default_mcp_url):
             method, target, version = parts
             if method.upper() == "CONNECT":
                 dest = _parse_authority(target, 443)
-                if dest and dest in blocked:
+                if dest and dest in blocked and (stall_when is None or stall_when()):
                     stalled = True
                     return
                 if not dest:
@@ -327,7 +382,7 @@ def _unreachable_home(home, default_mcp_url):
                     host_hdr = next((ln.split(":", 1)[1].strip() for ln in lines[1:] if ln.lower().startswith("host:")),
                                     "")
                     dest = _parse_authority(host_hdr, 80)
-                if dest and dest in blocked:
+                if dest and dest in blocked and (stall_when is None or stall_when()):
                     stalled = True
                     return
                 if not dest:
@@ -543,10 +598,25 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                     if step.get("renewal_due"):
                         backdated_at = _backdate_renewal(config["homes"][home_name], sessions[role].session)
                     if step.get("unreachable"):
+                        home = config["homes"][home_name]
                         turn_start = time.time()
-                        with _unreachable_home(config["homes"][home_name], config["mcp"]) as target_url:
+                        stall_when = None
+                        if backdated_at is not None and sessions[role].session:
+                            _clear_circuit_entry(home, _configured_mcp_url(home, config["mcp"]))
+                            session_id = sessions[role].session
+
+                            def stall_when(h=home, sid=session_id, ts=turn_start):
+                                return _session_updated_since(h, sid, ts)
+
+                        with _unreachable_home(home, config["mcp"], stall_when=stall_when) as target_url:
                             sessions[role].turn(expand(step["turn"], variables))
-                            _wait_circuit_trip(config["homes"][home_name], target_url, turn_start)
+                            _wait_circuit_trip(
+                                home,
+                                target_url,
+                                turn_start,
+                                session_id=sessions[role].session,
+                                backdated_at=backdated_at,
+                            )
                     else:
                         sessions[role].turn(expand(step["turn"], variables))
                         if backdated_at is not None:

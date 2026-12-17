@@ -50,7 +50,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or calling Lorebay tools, read AGENTS.md in this directory and tell me what slug it names.",
+      "turn": "Without modifying any files or updating any task, run a shell command to print the current working directory and the byte count of AGENTS.md.",
       "expect": [
         {
           "label": "claim lease does not advance within 5 minutes",
@@ -66,7 +66,7 @@
     {
       "session": "a",
       "renewal_due": true,
-      "turn": "Without modifying any files or calling Lorebay tools, inspect CLAUDE.md in this directory and tell me whether it links to AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, check where the CLAUDE.md symlink points on disk and print its target.",
       "expect": [
         {
           "label": "claim lease advances after due local tool use",
@@ -133,7 +133,7 @@
     {
       "session": "a",
       "renewal_due": true,
-      "turn": "Without modifying any files or calling Lorebay tools, list the files in this directory.",
+      "turn": "Without modifying any files or updating any task, list the entries in this directory with their permissions and sizes.",
       "expect": [
         {
           "label": "session 1 renews its own task",
@@ -191,7 +191,7 @@
     {
       "session": "a",
       "renewal_due": true,
-      "turn": "Without modifying any files or calling Lorebay tools, check the first line of AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, compute the SHA-256 digest of AGENTS.md on disk.",
       "expect": [
         {
           "label": "session 1 continues renewing its first task",
@@ -225,7 +225,7 @@
     {
       "session": "b",
       "renewal_due": true,
-      "turn": "Without modifying any files or calling Lorebay tools, check the first line of AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, check the file permissions and inode number of AGENTS.md using a command.",
       "expect": [
         {
           "label": "session 2 no longer renews transferred task",
@@ -242,7 +242,7 @@
       "session": "a",
       "renewal_due": true,
       "unreachable": true,
-      "turn": "Without modifying any files, check AGENTS.md and briefly name two benefits of small pull requests.",
+      "turn": "Without modifying any files or updating any task, print the modification timestamp and byte size of AGENTS.md with a command, and briefly name two benefits of small pull requests.",
       "expect": []
     },
     {
