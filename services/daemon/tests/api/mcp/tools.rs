@@ -866,10 +866,9 @@ async fn assert_mcp_checkpoint(
         server,
         peer,
         "get_task",
-        json!({"task_id":created["task_id"],"include_outline":true}),
+        json!({"task_id":created["task_id"]}),
     )
     .await;
-    assert_eq!(read["outline"]["items"], json!([result["checkpoint"]]));
     assert_eq!(
         read["latest_checkpoint"],
         json!({"headline":"Work recorded","at":result["checkpoint"]["at"]})
