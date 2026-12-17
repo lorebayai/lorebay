@@ -1147,7 +1147,9 @@ export function AppFrame({
       onClick={followShellLink}
     >
       <AppShell
-        className={taskRecordReader ? css.taskShell : undefined}
+        className={[css.appShell, taskRecordReader && css.taskShell]
+          .filter(Boolean)
+          .join(" ")}
         areas={[...navigation, ...routeItems("rail"), ...hostItems]}
         scrollPhoneWorkspace={taskRecordReader || scrollPhoneWorkspace}
         scrollDesktopNavigation={

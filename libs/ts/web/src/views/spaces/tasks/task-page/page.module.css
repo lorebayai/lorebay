@@ -322,9 +322,27 @@
   font: var(--type-body-sm);
 }
 
+.goalRow {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-xs);
+  align-items: baseline;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.goalRow .goalStatus,
 .page[data-phone] .goalStatus {
   justify-self: start;
   margin-inline-start: 0;
+}
+
+.phoneFacts dl:has(> :nth-child(2):last-child):has(> :first-child .goalRow) {
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+}
+
+.phoneFacts dl:has(> :nth-child(2):last-child):has(> :last-child .goalRow) {
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
 }
 
 .goalStatus i {

@@ -424,6 +424,33 @@
   padding: var(--space-md);
 }
 
+.markdownWrap {
+  display: contents;
+}
+
+.markdownWrap [data-table-scroll] {
+  --table-edge-start: 0px;
+  --table-edge-end: 0px;
+}
+
+.markdownWrap [data-table-scroll]:is([data-fade-start], [data-fade-end]) {
+  mask-image: linear-gradient(
+    calc(90deg * var(--inline-direction-sign)),
+    transparent,
+    var(--color-on-surface) var(--table-edge-start),
+    var(--color-on-surface) calc(100% - var(--table-edge-end)),
+    transparent
+  );
+}
+
+.markdownWrap [data-table-scroll][data-fade-start] {
+  --table-edge-start: var(--space-xl);
+}
+
+.markdownWrap [data-table-scroll][data-fade-end] {
+  --table-edge-end: var(--space-xl);
+}
+
 @container page (width >= 44rem) {
   .markdownSheet {
     padding: var(--space-lg);

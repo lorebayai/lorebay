@@ -73,6 +73,10 @@ export function Facts({
       variant={compact ? "detail" : undefined}
       facts={facts.map((fact) => {
         const version = fact.id === "version";
+        const inlineGoal =
+          view.phone &&
+          !compact &&
+          (fact.figure === "on" || fact.figure === "off");
         const detail = !version
           ? fact.sub
           : view.version === 1 || view.stale
@@ -82,28 +86,38 @@ export function Facts({
                 view.earlierVerdicts.some(({ version }) => version === 1)
               ? "Both returned"
               : fact.sub;
+        const link = fact.href ? (
+          <Link
+            href={fact.href}
+            variant={compact ? "inline" : undefined}
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                !fact.href
+              )
+                return;
+              event.preventDefault();
+              view.navigate(fact.href);
+            }}
+          >
+            {fact.value}
+          </Link>
+        ) : undefined;
         return {
           id: fact.id,
           label: fact.label,
-          value: fact.href ? (
-            <Link
-              href={fact.href}
-              variant={compact ? "inline" : undefined}
-              onClick={(event) => {
-                if (
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey ||
-                  !fact.href
-                )
-                  return;
-                event.preventDefault();
-                view.navigate(fact.href);
-              }}
-            >
-              {fact.value}
-            </Link>
+          value: link ? (
+            inlineGoal ? (
+              <span className={css.goalRow}>
+                {link}
+                <FactFigure fact={fact} view={view} />
+              </span>
+            ) : (
+              link
+            )
           ) : fact.who ? (
             compact || view.phone ? (
               <span
@@ -119,6 +133,11 @@ export function Facts({
             ) : (
               <Name name={fact.who} label={fact.value} />
             )
+          ) : inlineGoal ? (
+            <span className={css.goalRow}>
+              <Named>{version ? String(view.version) : fact.value}</Named>
+              <FactFigure fact={fact} view={view} />
+            </span>
           ) : (
             <Named>{version ? String(view.version) : fact.value}</Named>
           ),
@@ -137,7 +156,8 @@ export function Facts({
                 : detail,
           keepDetail: fact.keepSub,
           figure:
-            (fact.who && !compact && !view.phone) || fact.figure ? (
+            !inlineGoal &&
+            ((fact.who && !compact && !view.phone) || fact.figure) ? (
               <FactFigure fact={fact} view={view} />
             ) : undefined,
         };

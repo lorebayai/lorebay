@@ -477,6 +477,7 @@ export const servedCancels: Partial<Record<string, readonly ServedCancel[]>> = {
   "served-cancel-refused": [
     cancelPreview,
     {
+      preview: cancelPreview.preview,
       error:
         "T-62 isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.",
       refused: true,

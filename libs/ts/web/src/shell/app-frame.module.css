@@ -96,3 +96,11 @@
   gap: var(--space-2xs);
   min-inline-size: 0;
 }
+
+.appShell nav[data-fade-start] {
+  --row-edge-start: var(--space-control-lg);
+}
+
+.appShell nav[data-fade-end] {
+  --row-edge-end: var(--space-control-lg);
+}

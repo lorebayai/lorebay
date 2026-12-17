@@ -1,7 +1,7 @@
 .record {
   display: grid;
   margin-block: var(--space-md);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   overflow-wrap: anywhere;
 }
 

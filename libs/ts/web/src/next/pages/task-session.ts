@@ -312,7 +312,12 @@ export function useTaskCancel(
       }
       attempt.current = undefined;
       const refused = stateRefusals.has(result.code);
-      setAnswer({ pending: false, error, refused });
+      setAnswer({
+        pending: false,
+        ...(refused && preview !== undefined && { preview }),
+        error,
+        refused,
+      });
       onAnswer();
     } catch (error) {
       setAnswer({ pending: false, preview, error: cancelUnavailable });

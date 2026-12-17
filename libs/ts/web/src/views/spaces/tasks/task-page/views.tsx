@@ -9,6 +9,7 @@ import { FileTile } from "@lorebay/ui/file-tile";
 import type { FileKind } from "@lorebay/ui/file-thumbnail";
 import { Icon } from "@lorebay/ui/icon";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
+import { showScrollEdges } from "@lorebay/ui/scroll-edges";
 import { TaskLink as Link } from "./frame";
 import {
   Tabs,
@@ -31,7 +32,14 @@ import {
   Waypoints,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
 import { Mark, Name, Named, StepsLine, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
@@ -411,6 +419,47 @@ function Steps({
   );
 }
 
+function TaskMarkdown(props: ComponentProps<typeof MarkdownView>) {
+  const container = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = container.current;
+    if (!root) return;
+    const boxes = Array.from(
+      root.querySelectorAll("table"),
+      (table) => table.parentElement,
+    ).filter((box): box is HTMLElement => box instanceof HTMLElement);
+    if (!boxes.length) return;
+    const cleanups = boxes.map((box) => {
+      box.dataset.tableScroll = "";
+      const sync = () => {
+        showScrollEdges(box);
+      };
+      sync();
+      box.addEventListener("scroll", sync, { passive: true });
+      const observer = new ResizeObserver(sync);
+      observer.observe(box);
+      if (box.firstElementChild) observer.observe(box.firstElementChild);
+      return () => {
+        box.removeEventListener("scroll", sync);
+        observer.disconnect();
+        delete box.dataset.tableScroll;
+        box.removeAttribute("data-fade-start");
+        box.removeAttribute("data-fade-end");
+      };
+    });
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [props.markdown, props.variant]);
+
+  return (
+    <div ref={container} className={css.markdownWrap}>
+      <MarkdownView {...props} />
+    </div>
+  );
+}
+
 function Drafts({
   result,
   items,
@@ -425,7 +474,7 @@ function Drafts({
     <section className={css.drafts} aria-labelledby={headingId}>
       <h2 id={headingId}>Result so far</h2>
       {result && (
-        <MarkdownView
+        <TaskMarkdown
           markdown={result}
           variant="compact"
           headingLevel={3}
@@ -809,7 +858,7 @@ export function FailedView({
       icon: FileText,
       label: "Partial result",
       detail: (
-        <MarkdownView
+        <TaskMarkdown
           markdown={content.result}
           variant="compact"
           headingLevel={underTitle(view)}
@@ -865,7 +914,7 @@ export function DeliveredWork({
   if (content.markdown)
     return (
       <div className={css.sheet}>
-        <MarkdownView
+        <TaskMarkdown
           className={css.markdownSheet}
           markdown={content.markdown}
           headingLevel={underTitle(view)}
@@ -992,7 +1041,7 @@ export function CanceledView({
       icon: FileText,
       label: "Partial result",
       detail: (
-        <MarkdownView
+        <TaskMarkdown
           markdown={content.result}
           variant="compact"
           headingLevel={underTitle(view)}
