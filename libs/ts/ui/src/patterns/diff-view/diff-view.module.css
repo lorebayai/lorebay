@@ -155,7 +155,7 @@
 }
 
 .inline {
-  padding-inline-start: 14px;
+  padding-inline-start: var(--diff-view-gutter-width);
 }
 
 .prose > :is(ul, ol) + :is(ul, ol) {
@@ -177,7 +177,7 @@
 .redline::after {
   position: absolute;
   inset-block: 3px;
-  inset-inline-start: -14px;
+  inset-inline-start: calc(-1 * var(--diff-view-gutter-width));
   inline-size: var(--space-3xs);
   border-radius: var(--radius-full);
   background: var(--color-primary);

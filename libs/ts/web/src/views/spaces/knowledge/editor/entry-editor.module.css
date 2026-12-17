@@ -82,9 +82,11 @@
   display: grid;
   min-inline-size: 0;
   gap: var(--space-sm);
-  padding: var(--space-md);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-raised);
+}
+
+.conflictDiff {
+  inline-size: auto;
+  margin-inline-start: calc(-1 * var(--diff-view-gutter-width));
 }
 
 .conflict h2 {

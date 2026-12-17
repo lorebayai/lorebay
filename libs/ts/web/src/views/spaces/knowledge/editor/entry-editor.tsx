@@ -422,6 +422,7 @@ export function EntryEditor({
             title={draft.name}
             header="legend"
             surface="embedded"
+            className={css.conflictDiff}
             changes={[
               {
                 byline: (

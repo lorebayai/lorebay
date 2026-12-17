@@ -2100,13 +2100,13 @@ here.
   switches between them.
 - **Difference view.** Show Markdown changes as an inline redline by default.
   Show only the legend where the text around the diff already names the path,
-  title and author.
-  Underline and tint additions, strike through removals, and mark changed
-  blocks in the gutter. Fold longer unchanged runs with one neighboring
-  block on each side of an edit. Open a Rule in full. Start history at the
-  latest pair of revisions. A wide comparison aligns before and after in
-  two columns and uses the inline redline when its content area is 560px
-  wide or less.
+  title and author. Underline and tint additions, strike through removals, and
+  mark changed blocks in the gutter. Where text above and below shares the
+  diff's column, the gutter hangs in the margin and the words keep that
+  column's edge. Fold longer unchanged runs with one neighboring block on each
+  side of an edit. Open a Rule in full. Start history at the latest pair of
+  revisions. A wide comparison aligns before and after in two columns and uses
+  the inline redline when its content area is 560px wide or less.
 - **Markdown editor.** Show Body with Write and Preview tabs, one field at a
   time, in every panel and on phones. Put Heading, Bold, List and Link to an
   entry above the field. The formatting row scrolls on narrow panels.
@@ -2288,6 +2288,7 @@ components:
   diff-view-label: {size: 0.8125rem}
   diff-view-fold-icon: {size: 14px}
   diff-view-mark: {size: 1.5px, rounded: 2px}
+  diff-view-gutter: {width: 14px}
   diff-view-cell: {padding: 30px}
   diff-view-story-narrow: {width: 310px}
   markdown-view-story: {width: 1162px}
