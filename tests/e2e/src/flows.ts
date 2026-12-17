@@ -69,6 +69,19 @@ export function toolWrite(
   return agent.call(tool, { ...args, idempotency_key: randomUUID() });
 }
 
+/** Expects the agent's outline read to show these headlines, newest first, and none left out. */
+export async function expectAgentOutline(
+  agent: Agent,
+  task_id: string,
+  headlines: readonly string[],
+): Promise<void> {
+  const { outline } = toolRecord<{
+    outline: { items: readonly { headline: string }[]; omitted: number };
+  }>(await agent.call("get_task", { task_id, include_outline: true }));
+  expect(outline.items.map(({ headline }) => headline)).toEqual(headlines);
+  expect(outline.omitted).toBe(0);
+}
+
 /** The capabilities a browser sign-in uses: the sign-in page with a password. */
 export const browserSignInNeeds = [
   "surface.sign_in",

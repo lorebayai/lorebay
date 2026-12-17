@@ -3,6 +3,7 @@ import {
   agentNeeds,
   cliItems,
   cliRecord,
+  expectAgentOutline,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -108,7 +109,10 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
   });
 
   await test.step("the person reads where the work stands", async () => {
-    // TODO(#658): Read the same checkpoints from MCP when it lists newest first.
+    await expectAgentOutline(laptop, task_id, [
+      "Moved the reference",
+      "Moved the guides",
+    ]);
     const outline = cliItems<{ agent: { name: string }; headline: string }>(
       await session.cli.run("task", "outline", key, "--space", space.slug),
     );
