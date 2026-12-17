@@ -466,7 +466,7 @@ def longest_folder_match(
     boundary = Path(min_root) if min_root else None
     best: tuple[int, str, dict[str, Any]] | None = None
     for raw_key, entry in folders.items():
-        if not isinstance(raw_key, str) or not isinstance(entry, dict):
+        if not isinstance(raw_key, str) or not raw_key.strip() or not isinstance(entry, dict):
             continue
         folder = Path(os.path.realpath(raw_key))
         if boundary is not None and folder != boundary and boundary not in folder.parents:
@@ -476,6 +476,21 @@ def longest_folder_match(
             if best is None or depth > best[0]:
                 best = (depth, raw_key, entry)
     return (best[1], best[2]) if best else None
+
+
+def _find_repo_entry(repos: dict[str, Any], repo_root: str) -> tuple[str, dict[str, Any]] | None:
+    direct = repos.get(repo_root)
+    if isinstance(direct, dict):
+        return repo_root, direct
+    for raw_key, candidate in repos.items():
+        if (
+            isinstance(raw_key, str)
+            and raw_key.strip()
+            and isinstance(candidate, dict)
+            and os.path.realpath(raw_key) == repo_root
+        ):
+            return raw_key, candidate
+    return None
 
 
 def resolve_saved_choice(
@@ -501,14 +516,9 @@ def resolve_saved_choice(
             return entry if _normalize_url(entry.get("server")) == mcp_url else None
     repos = choices.get("repositories")
     if repo_root and isinstance(repos, dict):
-        entry = repos.get(repo_root)
-        if not isinstance(entry, dict):
-            for raw_key, candidate in repos.items():
-                if isinstance(raw_key, str) and isinstance(candidate, dict) and os.path.realpath(raw_key) == repo_root:
-                    entry = candidate
-                    break
-        if isinstance(entry, dict) and _normalize_url(entry.get("server")) == mcp_url:
-            return entry
+        found = _find_repo_entry(repos, repo_root)
+        if found is not None and _normalize_url(found[1].get("server")) == mcp_url:
+            return found[1]
     return None
 
 
@@ -591,7 +601,8 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     existing = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
 
     if source in {"resume", "compact"} and existing and _normalize_url(existing.get("server")) == mcp_url:
-        start_cwd = existing.get("start_cwd") or real_cwd
+        raw_start = existing.get("start_cwd")
+        start_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else real_cwd
         agent_id = existing.get("agent_id")
         space = existing.get("space_id") or existing.get("space_slug")
     else:
@@ -701,7 +712,8 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
         updated = _merge_entry(entry, fields, namespace, mcp_url)
-        updated["start_cwd"] = entry.get("start_cwd") or start_cwd
+        raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+        updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
         updated["updated_at"] = time.time()
         current[session_id] = updated
         return {"version": 1, "sessions": prune_sessions(current)}
@@ -869,10 +881,11 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     session_rec = sessions.get(session_id) if (session_id and isinstance(sessions.get(session_id), dict)) else None
-    save_cwd = (session_rec.get("start_cwd") if session_rec else None) or fallback_cwd
     active_session_rec = (
         session_rec if (session_rec and _normalize_url(session_rec.get("server")) == mcp_url) else None
     )
+    raw_start = active_session_rec.get("start_cwd") if active_session_rec else None
+    save_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else fallback_cwd
 
     fields = _extract_fields(bare_name, tool_input, result, active_session_rec)
     if fields is None:
@@ -883,7 +896,8 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
             current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
             entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
             updated = _merge_entry(entry, fields, namespace, mcp_url)
-            updated["start_cwd"] = entry.get("start_cwd") or save_cwd
+            entry_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+            updated["start_cwd"] = entry_start if isinstance(entry_start, str) and entry_start.strip() else save_cwd
             updated["updated_at"] = time.time()
             current[session_id] = updated
             return {"version": 1, "sessions": prune_sessions(current)}
@@ -897,19 +911,16 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
         repos = doc.get("repositories") if isinstance(doc.get("repositories"), dict) else {}
         folders = doc.get("folders") if isinstance(doc.get("folders"), dict) else {}
         matched = longest_folder_match(folders, save_cwd, min_root=worktree_root)
-        if matched is not None and _normalize_url(matched[1].get("server")) == mcp_url:
+        if matched is not None:
             folders[matched[0]] = _merge_entry(matched[1], fields, namespace, mcp_url)
         elif repo_root is None:
-            existing = folders.get(save_cwd) if isinstance(folders.get(save_cwd), dict) else {}
-            folders[save_cwd] = _merge_entry(existing, fields, namespace, mcp_url)
+            folders[save_cwd] = _merge_entry({}, fields, namespace, mcp_url)
         else:
-            repo_key = repo_root
-            if repo_key not in repos:
-                for raw_key in repos:
-                    if isinstance(raw_key, str) and os.path.realpath(raw_key) == repo_root:
-                        repo_key = raw_key
-                        break
-            existing = repos.get(repo_key) if isinstance(repos.get(repo_key), dict) else {}
+            found = _find_repo_entry(repos, repo_root)
+            if found is not None:
+                repo_key, existing = found
+            else:
+                repo_key, existing = repo_root, {}
             repos[repo_key] = _merge_entry(existing, fields, namespace, mcp_url)
         result_doc = dict(doc)
         result_doc["version"] = 1

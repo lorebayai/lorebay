@@ -481,6 +481,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 repo = root / "repo"
                 repo.mkdir()
                 subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subfolder = repo / "packages" / "app"
+                subfolder.mkdir(parents=True)
                 outside = root / "outside"
                 outside.mkdir()
                 env, data_dir = _setup_claude_env(root / "home", mcp_url)
@@ -501,6 +503,16 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             }
                         },
                         "folders": {
+                            str(subfolder.resolve()): {
+                                "agent_id": "old-sub-agent",
+                                "agent_name": "OldSubAgent",
+                                "space_id": "old-sub-space-id",
+                                "space_slug": "old-sub-space-slug",
+                                "tenant": "old-tenant",
+                                "namespace": "old-tenant",
+                                "server": "https://old.lorebay.example.com/mcp/old-tenant",
+                                "confirmed": True,
+                            },
                             str(outside.resolve()): {
                                 "agent_id": "old-folder-agent",
                                 "agent_name": "OldFolderAgent",
@@ -510,7 +522,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 "namespace": "old-tenant",
                                 "server": "https://old.lorebay.example.com/mcp/old-tenant",
                                 "confirmed": True,
-                            }
+                            },
                         },
                     }),
                     encoding="utf-8",
@@ -555,6 +567,57 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     query = server.state["requests"][-1]["query"]
                     self.assertEqual(query.get("agent_id"), f"new-{label}-agent")
                     self.assertNotIn("space", query)
+
+                # Git subfolder with an override for the old server must update that override on the new server
+                # without overwriting repositories[repo], and subsequent SessionStart in the subfolder must use it.
+                _run_hook(
+                    "session-start",
+                    {"session_id": "sess-sub-1", "cwd": str(subfolder), "source": "startup"},
+                    env,
+                )
+                first_sub_query = server.state["requests"][-1]["query"]
+                self.assertNotIn("agent_id", first_sub_query)
+                self.assertNotIn("space", first_sub_query)
+
+                sub_post = _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-sub-1",
+                        "cwd": str(subfolder),
+                        "tool_name": "mcp__plugin_lorebay_lorebay__get_session_start",
+                        "tool_input": {},
+                        "tool_response": {
+                            "agent": {"id": "new-sub-agent", "name": "NewSubAgent"},
+                            "space": {"id": "new-sub-space-id", "slug": "new-sub-slug"},
+                        },
+                    },
+                    env,
+                )
+                self.assertEqual(sub_post.returncode, 0)
+
+                saved_after_sub = json.loads(choices_path.read_text(encoding="utf-8"))
+                sub_entry = saved_after_sub["folders"][str(subfolder.resolve())]
+                self.assertEqual(sub_entry["server"], mcp_url)
+                self.assertEqual(sub_entry["tenant"], "acme")
+                self.assertEqual(sub_entry["agent_id"], "new-sub-agent")
+                self.assertEqual(sub_entry["agent_name"], "NewSubAgent")
+                self.assertEqual(sub_entry["space_id"], "new-sub-space-id")
+                self.assertEqual(sub_entry["space_slug"], "new-sub-slug")
+                self.assertTrue(sub_entry["confirmed"])
+                self.assertNotIn("namespace", sub_entry)
+
+                repo_after_sub = saved_after_sub["repositories"][str(repo.resolve())]
+                self.assertEqual(repo_after_sub["agent_id"], "new-repo-agent")
+                self.assertNotIn("space_id", repo_after_sub)
+
+                _run_hook(
+                    "session-start",
+                    {"session_id": "sess-sub-2", "cwd": str(subfolder), "source": "startup"},
+                    env,
+                )
+                next_sub_query = server.state["requests"][-1]["query"]
+                self.assertEqual(next_sub_query.get("agent_id"), "new-sub-agent")
+                self.assertEqual(next_sub_query.get("space"), "new-sub-space-id")
         finally:
             server.shutdown()
             server.server_close()
