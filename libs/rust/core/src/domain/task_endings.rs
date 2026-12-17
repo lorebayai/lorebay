@@ -1,0 +1,481 @@
+use std::slice::from_ref;
+
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+
+use super::agent_departure::bounded_reason_name;
+use super::agent_names::{agent_name, agent_names};
+use super::id::decode_task_id;
+use super::key::{ItemRef, KeyKind, format_key};
+use super::people::people_names;
+use super::stored::{require_stored_id, stored_time, wire_time};
+use super::task_access::{TaskAccessError, TaskAction, check_task};
+use super::task_leases::{TASK_FINISHED, renew, task_event};
+use super::task_results::record_result;
+use super::task_state::change_state;
+use super::tasks::{settle_task_requests, task_write_response};
+use super::{
+    CancelTaskInput, ParentTask, TASK_REASON_MAX_CHARACTERS, TaskError, TaskNote, TaskReason,
+    TaskResult, TaskState, TaskTarget, TaskTextError, TaskTitle, TaskWrite,
+};
+use crate::entity::space_task as task;
+use crate::repository::TaskRepository;
+use crate::{Caller, TextSanitizer, Write, WriteOperation};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TaskEnding {
+    Done,
+    Failed(TaskFailureInput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TaskCancelReason {
+    Agent {
+        code: TaskCancelCode,
+        words: TaskReason,
+        of: Option<String>,
+    },
+    Person(TaskReason),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskCancelCode {
+    Duplicate,
+    NotNeeded,
+    Stopped,
+    WontDo,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskFailureSource {
+    Agent,
+    Rule,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskFinishInput {
+    #[builder(default = None)]
+    pub title: Option<TaskTitle>,
+    #[builder(default = None)]
+    pub result: Option<TaskResult>,
+    pub ending: TaskEnding,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskFailureInput {
+    pub reason: TaskReason,
+    #[builder(default = None)]
+    pub tried: Option<TaskNote>,
+    #[builder(default = None)]
+    pub needs: Option<TaskNote>,
+    #[builder(default = None)]
+    pub next: Option<TaskNote>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskFailure {
+    pub reason: String,
+    pub source: TaskFailureSource,
+    pub tried: Option<String>,
+    pub needs: Option<String>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskCancellation {
+    pub code: TaskCancelCode,
+    pub words: String,
+    pub of: Option<ParentTask>,
+}
+
+impl TaskCancelCode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Duplicate => "duplicate",
+            Self::NotNeeded => "not_needed",
+            Self::Stopped => "stopped",
+            Self::WontDo => "wont_do",
+        }
+    }
+}
+
+impl TryFrom<&str> for TaskCancelCode {
+    type Error = TaskError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "duplicate" => Ok(Self::Duplicate),
+            "not_needed" => Ok(Self::NotNeeded),
+            "stopped" => Ok(Self::Stopped),
+            "wont_do" => Ok(Self::WontDo),
+            _ => Err(TaskError::Validation {
+                field: "reason.code",
+                code: "invalid",
+                detail: "Choose duplicate, not_needed, stopped or wont_do.".into(),
+            }),
+        }
+    }
+}
+
+/// Completes a working or waiting task as `done` or `failed`; repeating bare `done` is a no-op.
+pub async fn finish_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    input: TaskFinishInput,
+) -> Result<TaskWrite, TaskError> {
+    write
+        .begin_operation(caller, WriteOperation::FinishTask, target.into())
+        .await??;
+    let mut task = check_task(write.access(), caller, target.check(TaskAction::Change)).await?;
+    renew(write, caller, &mut task).await?;
+    if task.state == "done"
+        && matches!(input.ending, TaskEnding::Done)
+        && input.title.is_none()
+        && input.result.is_none()
+    {
+        write.finish_without_record();
+        return task_write_response(write, caller, task, Vec::new()).await;
+    }
+    if !matches!(task.state.as_str(), "working" | "waiting") {
+        return Err(TaskAccessError::StateInvalid(task.state).into());
+    }
+    finish_active_task(write, caller, task, input).await
+}
+
+async fn finish_active_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut task: task::Model,
+    input: TaskFinishInput,
+) -> Result<TaskWrite, TaskError> {
+    let before_state = task.state.clone();
+    let now = write.now_millis()?;
+    let mut sanitizer = TextSanitizer::new();
+    let key = format_key(KeyKind::Task, task.number);
+    if let Some(title) = input.title {
+        apply_title(&mut task, title, &key, &mut sanitizer)?;
+    }
+    let has_result = input.result.is_some();
+    if let Some(result) = input.result {
+        apply_result(&mut task, result, &key, now, &mut sanitizer)?;
+    }
+    apply_ending(
+        write,
+        caller,
+        &mut task,
+        input.ending,
+        (&key, now, &mut sanitizer),
+    )
+    .await?;
+    let task = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(task.into_active_model().reset_all())
+        .await?;
+    let task = settle_task_requests(write, caller, task, has_result).await?;
+    task_event(
+        write,
+        &caller.tenant_id,
+        &task,
+        (TASK_FINISHED, &before_state),
+        now,
+    )?;
+    task_write_response(write, caller, task, sanitizer.into_removals()).await
+}
+
+async fn apply_ending(
+    write: &Write<'_>,
+    caller: &Caller,
+    task: &mut task::Model,
+    ending: TaskEnding,
+    (key, now, sanitizer): (&str, i64, &mut TextSanitizer),
+) -> Result<(), TaskError> {
+    match ending {
+        TaskEnding::Done => {
+            if task.result_headline.is_none() {
+                return Err(TaskError::Validation {
+                    field: "result.headline",
+                    code: "required",
+                    detail: "Provide a result headline to finish this task.".into(),
+                });
+            }
+            change_state(task, TaskState::Done, None, caller, now)?;
+            task.result_version = task
+                .result_version
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("Result version overflow"))?;
+            record_result(write.transaction(), caller, task).await?;
+        }
+        TaskEnding::Failed(failure) => {
+            let reason = apply_failure(task, failure, key, sanitizer)?;
+            change_state(task, TaskState::Failed, Some(reason), caller, now)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn apply_title(
+    task: &mut task::Model,
+    title: TaskTitle,
+    key: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<(), TaskError> {
+    let title: TaskTitle =
+        clean_task_text(title.into(), &format!("{key}'s title"), "title", sanitizer)?;
+    task.title = title.into();
+    Ok(())
+}
+
+pub(super) fn apply_result(
+    task: &mut task::Model,
+    result: TaskResult,
+    key: &str,
+    now: i64,
+    sanitizer: &mut TextSanitizer,
+) -> Result<(), TaskError> {
+    let (mut headline, mut body) = result.into_parts();
+    let location = format!("{key}'s result");
+    sanitizer.clean_optional(&mut headline, &location);
+    sanitizer.clean(&mut body, &location);
+    let clean = TaskResult::try_new(headline, Some(body))?;
+    task.result_headline = clean.headline().map(str::to_owned);
+    task.result = clean.body().to_owned();
+    task.result_revision = task
+        .result_revision
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("Result revision overflow"))?;
+    let changed_at = stored_time(now.max(wire_time(task.last_activity_at)))?;
+    task.result_changed_at = Some(changed_at);
+    task.last_activity_at = changed_at;
+    Ok(())
+}
+
+pub(super) fn clean_task_text<T: TryFrom<String, Error = TaskTextError>>(
+    mut text: String,
+    location: &str,
+    field: &'static str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<T, TaskError> {
+    sanitizer.clean(&mut text, location);
+    T::try_from(text).map_err(|error| TaskError::Text { field, error })
+}
+
+pub(super) fn validate_cancel_input(
+    caller: &Caller,
+    input: &CancelTaskInput,
+) -> Result<(), TaskError> {
+    match (caller.is_agent(), &input.reason) {
+        (true, TaskCancelReason::Agent { code, of, .. }) => {
+            if *code == TaskCancelCode::Duplicate && of.is_none() {
+                return Err(TaskError::Validation {
+                    field: "reason.of",
+                    code: "required",
+                    detail: "Name another task in this space.".into(),
+                });
+            }
+            if *code != TaskCancelCode::Duplicate && of.is_some() {
+                return Err(TaskError::Validation {
+                    field: "reason.of",
+                    code: "invalid",
+                    detail: "Send reason.of only when code is duplicate.".into(),
+                });
+            }
+            Ok(())
+        }
+        (true, TaskCancelReason::Person(_)) => Err(TaskError::Validation {
+            field: "reason",
+            code: "invalid",
+            detail: "Send an agent cancel reason with code and words.".into(),
+        }),
+        (false, TaskCancelReason::Person(_)) if input.side_effects.is_some() => {
+            Err(TaskError::Validation {
+                field: "side_effects",
+                code: "invalid",
+                detail: "People cannot send side_effects when canceling a task.".into(),
+            })
+        }
+        (false, TaskCancelReason::Person(_)) => Ok(()),
+        (false, TaskCancelReason::Agent { .. }) => Err(TaskError::Validation {
+            field: "reason",
+            code: "invalid",
+            detail: "Send cancel words as a person.".into(),
+        }),
+    }
+}
+
+pub(super) async fn apply_cancel(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    path_space: Option<&str>,
+    row: &mut task::Model,
+    (reason, side_effects, cleaner): (TaskCancelReason, Option<TaskNote>, &mut TextSanitizer),
+) -> Result<String, TaskError> {
+    let key = format_key(KeyKind::Task, row.number);
+    match reason {
+        TaskCancelReason::Agent { code, words, of } => {
+            let words: TaskReason = clean_task_text(
+                words.into(),
+                &format!("{key}'s cancel reason"),
+                "reason.words",
+                cleaner,
+            )?;
+            let side_effects = side_effects
+                .map(|note| {
+                    clean_task_text::<TaskNote>(
+                        note.into(),
+                        &format!("{key}'s side effects"),
+                        "side_effects",
+                        cleaner,
+                    )
+                })
+                .transpose()?;
+            let duplicate = match (code, of.as_deref()) {
+                (TaskCancelCode::Duplicate, Some(reference)) => {
+                    Some(resolve_cancel_of(transaction, row, path_space, reference).await?)
+                }
+                _ => None,
+            };
+            let phrase = cancel_phrase(
+                transaction,
+                caller,
+                row,
+                code,
+                duplicate.as_ref().map(|target| target.number),
+            )
+            .await?;
+            row.cancel_code = Some(code.as_str().to_owned());
+            row.cancel_words = Some(words.into());
+            row.cancel_of = duplicate.map(|target| target.id);
+            row.side_effects = side_effects.map(String::from);
+            Ok(phrase)
+        }
+        TaskCancelReason::Person(words) => {
+            let words: TaskReason = clean_task_text(
+                words.into(),
+                &format!("{key}'s cancel reason"),
+                "reason",
+                cleaner,
+            )?;
+            row.cancel_code = None;
+            row.cancel_words = None;
+            row.cancel_of = None;
+            row.side_effects = None;
+            Ok(words.into())
+        }
+    }
+}
+
+fn apply_failure(
+    task: &mut task::Model,
+    failure: TaskFailureInput,
+    key: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, TaskError> {
+    let reason: TaskReason = clean_task_text(
+        failure.reason.into(),
+        &format!("{key}'s failure reason"),
+        "reason",
+        sanitizer,
+    )?;
+    task.failure_tried = clean_optional_note(failure.tried, key, "tried", sanitizer)?;
+    task.failure_needs = clean_optional_note(failure.needs, key, "needs", sanitizer)?;
+    task.failure_next = clean_optional_note(failure.next, key, "next", sanitizer)?;
+    Ok(reason.into())
+}
+
+fn clean_optional_note(
+    note: Option<TaskNote>,
+    key: &str,
+    field: &'static str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<Option<String>, TaskError> {
+    let note = note
+        .map(|value| {
+            clean_task_text::<TaskNote>(
+                value.into(),
+                &format!("{key}'s failure {field}"),
+                field,
+                sanitizer,
+            )
+        })
+        .transpose()?;
+    Ok(note.map(String::from))
+}
+
+async fn resolve_cancel_of(
+    transaction: &DatabaseTransaction,
+    task: &task::Model,
+    path_space: Option<&str>,
+    reference: &str,
+) -> Result<task::Model, TaskError> {
+    let repo = TaskRepository::builder().connection(transaction).build();
+    let space = task.space_id.to_string();
+    let found = match ItemRef::parse(KeyKind::Task, reference) {
+        ItemRef::Key(number) if path_space.is_some() => repo.by_number(&space, number).await?,
+        ItemRef::Key(_) => None,
+        ItemRef::Id(id) => match decode_task_id(id) {
+            Some(random_id) => repo
+                .by_random_ids(&space, &[random_id])
+                .await?
+                .into_iter()
+                .next(),
+            None => None,
+        },
+    };
+    found
+        .filter(|candidate| candidate.id != task.id)
+        .ok_or_else(invalid_duplicate_of)
+}
+
+fn invalid_duplicate_of() -> TaskError {
+    TaskError::Validation {
+        field: "reason.of",
+        code: "invalid",
+        detail: "Name another task in this space.".into(),
+    }
+}
+
+async fn cancel_phrase(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    row: &task::Model,
+    code: TaskCancelCode,
+    duplicate_of: Option<i64>,
+) -> Result<String, TaskError> {
+    match code {
+        TaskCancelCode::NotNeeded => Ok("not needed".to_owned()),
+        TaskCancelCode::Duplicate => Ok(format!(
+            "duplicate of {}",
+            format_key(
+                KeyKind::Task,
+                duplicate_of.ok_or_else(invalid_duplicate_of)?,
+            )
+        )),
+        TaskCancelCode::WontDo => {
+            let agent_id = require_stored_id(caller.agent()?)?;
+            let names = agent_names(transaction, &[row.space_id]).await?;
+            let name = agent_name(&names, agent_id)?;
+            let suffix = " won't do this";
+            let bounded = bounded_reason_name(&name, TASK_REASON_MAX_CHARACTERS - suffix.len());
+            Ok(format!("{bounded}{suffix}"))
+        }
+        TaskCancelCode::Stopped => {
+            let mut names =
+                people_names(transaction, &caller.tenant_id, from_ref(&caller.person_id)).await?;
+            let name = names
+                .remove(&caller.person_id)
+                .ok_or_else(|| DbErr::Type("Missing caller person name".into()))?;
+            let prefix = "stopped by ";
+            let bounded = bounded_reason_name(&name, TASK_REASON_MAX_CHARACTERS - prefix.len());
+            Ok(format!("{prefix}{bounded}"))
+        }
+    }
+}

@@ -255,6 +255,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ChangeLapsedClaims
             | WriteOperation::ChangeQuietFlags
             | WriteOperation::EndAbandonedStores
+            | WriteOperation::FinishTask
             | WriteOperation::LinkFile
             | WriteOperation::PassPersonRequest
             | WriteOperation::RefuseAgentFile

@@ -1,7 +1,8 @@
 use lorebay_core::{
-    CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, TaskChanges, TaskState,
-    WriteOperation, WriteOutcome, WriteScope, add_checkpoint, change_task, claim_task, create_task,
-    delete_agent_file, delete_task, list_tasks, plan_task, read_space, start_agent_file_store,
+    CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, TaskEnding, TaskFinishInput,
+    TaskResult, WriteOperation, WriteOutcome, WriteScope, add_checkpoint, claim_task, create_task,
+    delete_agent_file, delete_task, finish_task, list_tasks, plan_task, read_space,
+    start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -76,15 +77,15 @@ async fn check_rolled_back_counter(fixture: &Fixture) -> anyhow::Result<()> {
     fixture
         .state
         .run_write(async |write| {
-            change_task(
+            finish_task(
                 write,
                 &fixture.agent,
                 target(&counter_check),
-                TaskChanges::builder()
-                    .title(None)
-                    .state(Some(TaskState::Done))
-                    .result(None)
-                    .build(),
+                TaskFinishInput {
+                    title: None,
+                    result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
+                    ending: TaskEnding::Done,
+                },
             )
             .await
         })

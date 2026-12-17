@@ -1887,8 +1887,15 @@ async fn finish_task_state(
     } else {
         ("finish", json!({"state": state}))
     };
+    if state == "done" {
+        body["result"] = json!({"headline": "Done"});
+    }
     if let Some(reason) = reason {
-        body["reason"] = json!(reason);
+        body["reason"] = if state == "canceled" {
+            json!({"code": "wont_do", "words": reason})
+        } else {
+            json!(reason)
+        };
     }
     let response = request(
         server,
@@ -3029,16 +3036,16 @@ async fn assert_retry_and_failed_follow_up(
         server,
         agent_tok,
         "update_task",
-        json!({"task_id": failed_id, "result": "**Next:** Verify imported rows\n**Open:** Needs staging key"}),
+        json!({"task_id": failed_id, "result": {"body": "**Next:** Stale result step\n**Open:** Needs staging key"}}),
         "2025-11-25",
     )
     .await;
-    finish_task_state(
+    call_version(
         server,
         agent_tok,
-        "space-a",
-        &failed,
-        ("failed", Some("Stuck")),
+        "update_task",
+        json!({"task_id": failed_id, "state": "failed", "reason": "Stuck", "next": "Verify imported rows"}),
+        "2025-11-25",
     )
     .await;
 
@@ -3073,7 +3080,7 @@ async fn assert_reverse_retry_order(
         server,
         agent_tok,
         "update_task",
-        json!({"task_id": rev_id, "result": result}),
+        json!({"task_id": rev_id, "result": {"body": result}}),
         "2025-11-25",
     )
     .await;

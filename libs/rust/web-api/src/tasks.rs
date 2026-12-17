@@ -1,26 +1,33 @@
+use std::fmt::{self, Formatter};
+
 use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentFile, AgentFileRole, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointSteps,
-    CreatedTask, LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, PageOptions, ParentTask,
-    SpaceIdentity, TaskChanges, TaskClaim, TaskFilters, TaskFlag, TaskGroup, TaskGroupPage,
-    TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword, TaskRead, TaskResult, TaskResultVersion,
-    TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskWrite, add_checkpoint,
-    cancel_task, change_task, claim_task, create_task, decode_task_id, encode_task_id,
-    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_outline, read_task,
-    read_task_by_id,
+    AgentFile, AgentFileRole, Caller, CancelTaskInput, Checkpoint, CheckpointAdded,
+    CheckpointSteps, CreatedTask, LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint,
+    PageOptions, ParentTask, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason,
+    TaskCancellation, TaskChanges, TaskClaim, TaskEnding, TaskFailure, TaskFailureInput,
+    TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
+    TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword, TaskNote, TaskRead, TaskReason,
+    TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle,
+    TaskWrite, add_checkpoint, cancel_task, change_task, claim_task, create_task, decode_task_id,
+    encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    read_checkpoint, read_outline, read_task, read_task_by_id,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, malformed};
+use lorebay_http::{ApiTime, Page, PageQuery, malformed, validation_failed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
-use lorebay_problem::ProblemDocument;
+use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+use serde::de::{Error as DeError, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Number, Value};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -51,7 +58,7 @@ pub(crate) struct CreateTaskRequest {
     title: String,
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
@@ -62,7 +69,7 @@ pub(crate) struct CreateTaskRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddCheckpointRequest {
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(required = true, nullable = false)]
     headline: Option<String>,
     #[serde(default)]
@@ -96,14 +103,25 @@ pub(crate) struct LatestCheckpointResponse {
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
+pub(crate) struct TaskResultRequest {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    headline: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    body: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ChangeTaskRequest {
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     title: Option<String>,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
-    result: Option<String>,
-    result_version: Option<i64>,
+    result: Option<TaskResultRequest>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -111,13 +129,72 @@ pub(crate) struct ChangeTaskRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct FinishTaskRequest {
     state: String,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     reason: Option<String>,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
-    result: Option<String>,
-    result_version: Option<i64>,
+    tried: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    needs: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    next: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    result: Option<TaskResultRequest>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiTaskCancelCode {
+    Duplicate,
+    NotNeeded,
+    Stopped,
+    WontDo,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AgentCancelReasonRequest {
+    #[serde(
+        default,
+        deserialize_with = "present_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(required = true, nullable = false, value_type = ApiTaskCancelCode)]
+    code: Option<Value>,
+    #[serde(
+        default,
+        deserialize_with = "present_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(required = true, nullable = false, value_type = String)]
+    words: Option<Value>,
+    #[serde(
+        default,
+        deserialize_with = "present_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, value_type = Option<String>)]
+    of: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum CancelReasonSchema {
+    Agent(AgentCancelReasonRequest),
+    Person(String),
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum CancelReasonInput {
+    Agent(AgentCancelReasonRequest),
+    Other(Value),
+    Person(String),
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -126,9 +203,12 @@ pub(crate) struct FinishTaskRequest {
 pub(crate) struct CancelTaskRequest {
     #[serde(default)]
     confirm: bool,
-    #[serde(default, deserialize_with = "present_string")]
-    #[schema(required = true, nullable = false)]
-    reason: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, inline, value_type = CancelReasonSchema)]
+    reason: Option<CancelReasonInput>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    side_effects: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -177,6 +257,13 @@ pub(crate) enum ApiAgentFileRole {
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
+pub(crate) enum ApiTaskFailureSource {
+    Agent,
+    Rule,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum ApiTaskState {
     Canceled,
     Done,
@@ -184,6 +271,36 @@ pub(crate) enum ApiTaskState {
     Planned,
     Waiting,
     Working,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskResultResponse {
+    #[schema(required = true)]
+    headline: Option<String>,
+    body: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskFailureResponse {
+    reason: String,
+    source: ApiTaskFailureSource,
+    #[schema(required = true)]
+    tried: Option<String>,
+    #[schema(required = true)]
+    needs: Option<String>,
+    #[schema(required = true)]
+    next: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskCancelReasonResponse {
+    code: ApiTaskCancelCode,
+    words: String,
+    #[schema(required = true)]
+    of: Option<ParentTaskResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -324,8 +441,15 @@ pub(crate) struct TaskResponse {
     #[schema(required = true)]
     state_changed_agent_id: Option<String>,
     state_changed_agent_name: Option<String>,
-    result: String,
+    #[schema(required = true)]
+    result: Option<TaskResultResponse>,
     result_version: i64,
+    #[schema(required = true)]
+    failure: Option<TaskFailureResponse>,
+    #[schema(required = true)]
+    cancel_reason: Option<TaskCancelReasonResponse>,
+    #[schema(required = true)]
+    side_effects: Option<String>,
     created_at: ApiTime,
     #[schema(required = true)]
     started_at: Option<ApiTime>,
@@ -371,7 +495,7 @@ pub(crate) struct CheckpointAddedResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResultVersionResponse {
     version: i64,
-    result: String,
+    result: TaskResultResponse,
     person: String,
     agent_id: String,
     agent_name: String,
@@ -477,79 +601,100 @@ impl TryFrom<LatestCheckpoint> for LatestCheckpointResponse {
     }
 }
 
+impl From<TaskCancelCode> for ApiTaskCancelCode {
+    fn from(code: TaskCancelCode) -> Self {
+        match code {
+            TaskCancelCode::Duplicate => Self::Duplicate,
+            TaskCancelCode::NotNeeded => Self::NotNeeded,
+            TaskCancelCode::Stopped => Self::Stopped,
+            TaskCancelCode::WontDo => Self::WontDo,
+        }
+    }
+}
+
+impl From<TaskFailureSource> for ApiTaskFailureSource {
+    fn from(source: TaskFailureSource) -> Self {
+        match source {
+            TaskFailureSource::Agent => Self::Agent,
+            TaskFailureSource::Rule => Self::Rule,
+        }
+    }
+}
+
+impl From<TaskResult> for TaskResultResponse {
+    fn from(result: TaskResult) -> Self {
+        Self::builder()
+            .headline(result.headline().map(str::to_owned))
+            .body(result.body().to_owned())
+            .build()
+    }
+}
+
+impl From<TaskFailure> for TaskFailureResponse {
+    fn from(failure: TaskFailure) -> Self {
+        Self::builder()
+            .reason(failure.reason)
+            .source(failure.source)
+            .tried(failure.tried)
+            .needs(failure.needs)
+            .next(failure.next)
+            .build()
+    }
+}
+
+impl From<TaskCancellation> for TaskCancelReasonResponse {
+    fn from(cancel: TaskCancellation) -> Self {
+        Self::builder()
+            .code(cancel.code)
+            .words(cancel.words)
+            .of(cancel.of.map(Into::into))
+            .build()
+    }
+}
+
+impl TryFrom<TaskResultRequest> for TaskResult {
+    type Error = ApiProblem;
+
+    fn try_from(request: TaskResultRequest) -> Result<Self, Self::Error> {
+        Self::try_new(request.headline, request.body).map_err(ApiProblem::from)
+    }
+}
+
 impl TryFrom<ChangeTaskRequest> for TaskChanges {
     type Error = ApiProblem;
 
     fn try_from(request: ChangeTaskRequest) -> Result<Self, Self::Error> {
-        check_result_version(request.result_version)?;
-        let title = request
-            .title
-            .map(TaskTitle::try_from)
-            .transpose()
-            .map_err(|error| text_problem("title", error))?;
+        let title = parse_optional_title(request.title)?;
+        let result = request.result.map(TaskResult::try_from).transpose()?;
         let changes = Self::builder()
             .title(title)
             .state(None::<TaskState>)
-            .result(task_result(request.result)?)
-            .result_version(request.result_version)
+            .result(result)
             .build();
         changes.validate()?;
         Ok(changes)
     }
 }
 
-impl TryFrom<FinishTaskRequest> for TaskChanges {
+impl TryFrom<FinishTaskRequest> for TaskFinishInput {
     type Error = ApiProblem;
 
     fn try_from(request: FinishTaskRequest) -> Result<Self, Self::Error> {
-        check_result_version(request.result_version)?;
-        let state = match request.state.as_str() {
-            "done" => TaskState::Done,
-            "failed" => TaskState::Failed,
-            _ => {
-                return Err(ApiProblem::invalid(
-                    "state",
-                    "invalid",
-                    "Send `done` or `failed`.",
-                ));
-            }
-        };
-        if (state == TaskState::Failed) != request.reason.is_some() {
-            return Err(ApiProblem::invalid(
-                "reason",
-                if request.reason.is_some() {
-                    "invalid"
-                } else {
-                    "required"
-                },
-                "Send a reason for `failed`, and none for `done`.",
-            ));
+        match request.state.as_str() {
+            "done" => parse_done_input(request),
+            "failed" => parse_failure_input(request),
+            _ => Err(ApiProblem::invalid(
+                "state",
+                "invalid",
+                "Send `done` or `failed`.",
+            )),
         }
-        let changes = Self::builder()
-            .title(None::<TaskTitle>)
-            .state(state)
-            .state_reason(request.reason)
-            .result(task_result(request.result)?)
-            .result_version(request.result_version)
-            .build();
-        changes.validate()?;
-        lorebay_core::validate_reason_characters(changes.state_reason.as_deref())?;
-        Ok(changes)
     }
 }
 
-impl TryFrom<CancelTaskRequest> for CancelTaskInput {
-    type Error = ApiProblem;
-
-    fn try_from(request: CancelTaskRequest) -> Result<Self, Self::Error> {
-        let reason = request
-            .reason
-            .ok_or_else(|| ApiProblem::invalid("reason", "required", "Send a reason."))?;
-        lorebay_core::validate_reason_characters(Some(&reason))?;
-        Ok(Self {
-            reason,
-            confirm: request.confirm,
-        })
+impl<'de> Deserialize<'de> for CancelReasonInput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(CancelReasonVisitor)
     }
 }
 
@@ -783,8 +928,15 @@ impl TryFrom<TaskRead> for TaskResponse {
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
-            .result(task.result.clone())
+            .result(task.result.clone().map(TaskResultResponse::from))
             .result_version(task.result_version)
+            .failure(task.failure.clone().map(TaskFailureResponse::from))
+            .cancel_reason(
+                task.cancel_reason
+                    .clone()
+                    .map(TaskCancelReasonResponse::from),
+            )
+            .side_effects(task.side_effects.clone())
             .created_at(api_time(task.created_at)?)
             .started_at(optional_time(task.started_at)?)
             .ended_at(optional_time(task.ended_at)?)
@@ -843,7 +995,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
     fn try_from(version: TaskResultVersion) -> Result<Self, Self::Error> {
         Ok(Self::builder()
             .version(version.version)
-            .result(version.result)
+            .result(TaskResultResponse::from(version.result))
             .person(version.person)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
@@ -972,7 +1124,7 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1112,7 +1264,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.result_changed; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1141,12 +1293,8 @@ pub(crate) async fn change<S: WebApiState>(
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
-        operation: if changes.state == Some(TaskState::Canceled) {
-            WriteOperation::CancelTask
-        } else {
-            WriteOperation::ChangeTask
-        },
-        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
+        operation: WriteOperation::ChangeTask,
+        target: CallTarget::Object(TargetKind::Task, &task_id),
     };
     let target = TaskTarget {
         path_space: Some(&space),
@@ -1271,7 +1419,7 @@ pub(crate) async fn claim<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1395,7 +1543,7 @@ pub(crate) async fn outline<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.result_changed; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1413,7 +1561,7 @@ pub(crate) async fn finish<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<FinishTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes = request.clone().try_into()?;
+    let changes: TaskFinishInput = request.clone().try_into()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "POST",
@@ -1424,15 +1572,15 @@ pub(crate) async fn finish<S: WebApiState>(
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
-        operation: WriteOperation::ChangeTask,
-        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
+        operation: WriteOperation::FinishTask,
+        target: CallTarget::Object(TargetKind::Task, &task_id),
     };
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
     };
     let written = write_once(state.library(), call, async |write| {
-        let task = change_task(write, &caller, target, changes).await?;
+        let task = finish_task(write, &caller, target, changes).await?;
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![task_record(task.read.task.task_id.expose())?],
@@ -1492,7 +1640,7 @@ pub(crate) async fn cancel<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CancelTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes = request.clone().try_into()?;
+    let changes = parse_cancel_input(&caller, &request)?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "POST",
@@ -1504,7 +1652,7 @@ pub(crate) async fn cancel<S: WebApiState>(
         caller: &caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::CancelTask,
-        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
+        target: CallTarget::Object(TargetKind::Task, &task_id),
     };
     let target = TaskTarget {
         path_space: Some(&space),
@@ -1568,26 +1716,251 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
 }
 
-fn check_result_version(version: Option<i64>) -> Result<(), ApiProblem> {
-    if version.is_some_and(|version| version <= 0) {
+fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
+    let errors: Vec<_> = [
+        ("reason", &request.reason),
+        ("tried", &request.tried),
+        ("needs", &request.needs),
+        ("next", &request.next),
+    ]
+    .into_iter()
+    .filter(|(_, value)| value.is_some())
+    .map(|(field, _)| {
+        InvalidField::builder()
+            .field(field)
+            .code("invalid")
+            .detail(format!("Send no `{field}` when `state` is `done`."))
+            .build()
+    })
+    .collect();
+    if !errors.is_empty() {
+        return Err(validation_failed(errors).into());
+    }
+    let result = request.result.map(TaskResult::try_from).transpose()?;
+    Ok(TaskFinishInput::builder()
+        .result(result)
+        .ending(TaskEnding::Done)
+        .build())
+}
+
+fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
+    let reason = request
+        .reason
+        .ok_or_else(|| ApiProblem::invalid("reason", "required", "Send a reason."))?;
+    let reason = TaskReason::try_from(reason).map_err(|error| text_problem("reason", error))?;
+    let tried = parse_optional_note("tried", request.tried)?;
+    let needs = parse_optional_note("needs", request.needs)?;
+    let next = parse_optional_note("next", request.next)?;
+    let result = request.result.map(TaskResult::try_from).transpose()?;
+    let failure = TaskFailureInput::builder()
+        .reason(reason)
+        .tried(tried)
+        .needs(needs)
+        .next(next)
+        .build();
+    Ok(TaskFinishInput::builder()
+        .result(result)
+        .ending(TaskEnding::Failed(failure))
+        .build())
+}
+
+fn parse_optional_title(title: Option<String>) -> Result<Option<TaskTitle>, ApiProblem> {
+    title
+        .map(TaskTitle::try_from)
+        .transpose()
+        .map_err(|error| text_problem("title", error))
+}
+
+fn parse_optional_note(field: &str, value: Option<String>) -> Result<Option<TaskNote>, ApiProblem> {
+    value
+        .map(TaskNote::try_from)
+        .transpose()
+        .map_err(|error| text_problem(field, error))
+}
+
+struct CancelReasonVisitor;
+
+impl<'de> Visitor<'de> for CancelReasonVisitor {
+    type Value = CancelReasonInput;
+
+    fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string or cancel reason object")
+    }
+
+    fn visit_bool<E: DeError>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Bool(value)))
+    }
+
+    fn visit_i64<E: DeError>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Number(value.into())))
+    }
+
+    fn visit_u64<E: DeError>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Number(value.into())))
+    }
+
+    fn visit_f64<E: DeError>(self, value: f64) -> Result<Self::Value, E> {
+        let number =
+            Number::from_f64(value).ok_or_else(|| DeError::custom("invalid JSON number"))?;
+        Ok(CancelReasonInput::Other(Value::Number(number)))
+    }
+
+    fn visit_str<E: DeError>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Person(value.to_owned()))
+    }
+
+    fn visit_string<E: DeError>(self, value: String) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Person(value))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        Vec::<Value>::deserialize(SeqAccessDeserializer::new(seq))
+            .map(|items| CancelReasonInput::Other(Value::Array(items)))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        AgentCancelReasonRequest::deserialize(MapAccessDeserializer::new(map))
+            .map(CancelReasonInput::Agent)
+    }
+}
+
+fn parse_cancel_input(
+    caller: &Caller,
+    request: &CancelTaskRequest,
+) -> Result<CancelTaskInput, ApiProblem> {
+    if !caller.is_agent() {
+        return parse_person_cancel_input(request);
+    }
+    let reason = match request.reason.as_ref() {
+        None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
+        Some(CancelReasonInput::Agent(reason)) => parse_agent_cancel_reason(reason)?,
+        Some(CancelReasonInput::Person(_) | CancelReasonInput::Other(_)) => {
+            return Err(ApiProblem::invalid(
+                "reason",
+                "invalid",
+                "Send an agent cancel reason with code and words.",
+            ));
+        }
+    };
+    let side_effects = parse_optional_note("side_effects", request.side_effects.clone())?;
+    Ok(CancelTaskInput::builder()
+        .reason(reason)
+        .side_effects(side_effects)
+        .confirm(request.confirm)
+        .build())
+}
+
+fn parse_person_cancel_input(request: &CancelTaskRequest) -> Result<CancelTaskInput, ApiProblem> {
+    let reason = match request.reason.as_ref() {
+        None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
+        Some(CancelReasonInput::Person(words)) => {
+            TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason", error))?
+        }
+        Some(CancelReasonInput::Agent(_) | CancelReasonInput::Other(_)) => {
+            return Err(ApiProblem::invalid(
+                "reason",
+                "invalid",
+                "Send cancel words as a string.",
+            ));
+        }
+    };
+    if request.side_effects.is_some() {
         return Err(ApiProblem::invalid(
-            "result_version",
+            "side_effects",
             "invalid",
-            "`result_version` must be a positive integer or null.",
+            "People cannot send side_effects when canceling a task.",
         ));
     }
-    Ok(())
+    Ok(CancelTaskInput::builder()
+        .reason(TaskCancelReason::Person(reason))
+        .confirm(request.confirm)
+        .build())
 }
 
-fn task_result(result: Option<String>) -> Result<Option<TaskResult>, ApiProblem> {
-    result
-        .map(TaskResult::try_from)
-        .transpose()
-        .map_err(|error| text_problem("result", error))
+fn parse_agent_cancel_reason(
+    reason: &AgentCancelReasonRequest,
+) -> Result<TaskCancelReason, ApiProblem> {
+    let code = parse_cancel_code(reason.code.as_ref())?;
+    let words = parse_cancel_words(reason.words.as_ref())?;
+    let of = parse_cancel_duplicate_of(code, reason.of.as_ref())?;
+    Ok(TaskCancelReason::Agent { code, words, of })
 }
 
-fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
+fn parse_cancel_code(value: Option<&Value>) -> Result<TaskCancelCode, ApiProblem> {
+    match value {
+        None => Err(ApiProblem::invalid(
+            "reason.code",
+            "required",
+            "Send a cancel code.",
+        )),
+        Some(Value::String(code)) => TaskCancelCode::try_from(code.as_str()).map_err(Into::into),
+        Some(_) => Err(ApiProblem::invalid(
+            "reason.code",
+            "invalid",
+            "Choose duplicate, not_needed, stopped or wont_do.",
+        )),
+    }
+}
+
+fn parse_cancel_words(value: Option<&Value>) -> Result<TaskReason, ApiProblem> {
+    match value {
+        None => Err(ApiProblem::invalid(
+            "reason.words",
+            "required",
+            "Send cancel words.",
+        )),
+        Some(Value::String(words)) => {
+            TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason.words", error))
+        }
+        Some(_) => Err(ApiProblem::invalid(
+            "reason.words",
+            "invalid",
+            "Send cancel words as a string.",
+        )),
+    }
+}
+
+fn parse_cancel_duplicate_of(
+    code: TaskCancelCode,
+    value: Option<&Value>,
+) -> Result<Option<String>, ApiProblem> {
+    if code != TaskCancelCode::Duplicate {
+        return match value {
+            None => Ok(None),
+            Some(_) => Err(ApiProblem::invalid(
+                "reason.of",
+                "invalid",
+                "Send reason.of only when code is duplicate.",
+            )),
+        };
+    }
+    match value {
+        Some(Value::String(of)) if !of.trim().is_empty() => Ok(Some(of.clone())),
+        None | Some(Value::String(_)) => Err(ApiProblem::invalid(
+            "reason.of",
+            "required",
+            "Name another task in this space.",
+        )),
+        Some(_) => Err(ApiProblem::invalid(
+            "reason.of",
+            "invalid",
+            "Name another task in this space.",
+        )),
+    }
+}
+
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+fn present_non_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Err(DeError::invalid_type(Unexpected::Unit, &"a non-null value"));
+    }
+    Ok(Some(value))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

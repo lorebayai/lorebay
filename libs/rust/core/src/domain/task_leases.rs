@@ -62,7 +62,10 @@ pub struct TaskFlag {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct CancelTaskInput {
-    pub reason: String,
+    pub reason: super::TaskCancelReason,
+    #[builder(default = None)]
+    pub side_effects: Option<super::TaskNote>,
+    #[builder(default = false)]
     pub confirm: bool,
 }
 
@@ -101,7 +104,8 @@ pub async fn cancel_task(
     target: TaskTarget<'_>,
     input: CancelTaskInput,
 ) -> Result<TaskWrite, TaskError> {
-    super::validate_reason_characters(Some(&input.reason))?;
+    super::task_endings::validate_cancel_input(caller, &input)?;
+    let path_space = target.path_space;
     write
         .begin_operation(caller, WriteOperation::CancelTask, target.into())
         .await??;
@@ -111,16 +115,14 @@ pub async fn cancel_task(
     require_live_claim(write, caller, &row, now)?;
     let before_state = row.state.clone();
     let mut cleaner = crate::TextSanitizer::new();
-    let mut reason = input.reason;
-    cleaner.clean(&mut reason, &format!("T-{}'s cancel reason", row.number));
-    super::validate_reason_characters(Some(&reason)).map_err(|_| TaskError::Text {
-        field: "reason",
-        error: if reason.trim().is_empty() {
-            super::TaskTextError::Empty
-        } else {
-            super::TaskTextError::TooLong(super::TASK_REASON_MAX_CHARACTERS)
-        },
-    })?;
+    let reason = super::task_endings::apply_cancel(
+        write.transaction(),
+        caller,
+        path_space,
+        &mut row,
+        (input.reason, input.side_effects, &mut cleaner),
+    )
+    .await?;
     confirm_abandoned(write, caller, &row, input.confirm).await?;
     let before = flags(&row, now);
     super::task_state::change_state(
@@ -128,7 +130,7 @@ pub async fn cancel_task(
         super::TaskState::Canceled,
         Some(reason),
         caller,
-        write.now_millis()?,
+        now,
     )?;
     flag_event(write, &caller.tenant_id, &row, &before, now)?;
     let row = row
@@ -424,7 +426,7 @@ pub async fn change_quiet_flags(
     Ok(Some(row.id))
 }
 
-fn task_event(
+pub(super) fn task_event(
     write: &mut Write<'_>,
     tenant: &str,
     row: &task::Model,
@@ -432,6 +434,7 @@ fn task_event(
     at: i64,
 ) -> anyhow::Result<()> {
     let mut reference = object_refs("task", row.id, Some(row.space_id));
+    reference.version = (row.result_version > 0).then_some(row.result_version);
     if let Some(record) = reference.record.as_mut() {
         record.key = Some(format!("T-{}", row.number));
     }

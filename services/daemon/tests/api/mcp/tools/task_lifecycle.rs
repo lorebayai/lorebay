@@ -32,20 +32,7 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
         assert!(changed["state_reason"].is_null());
         let reason = (final_state != "done").then_some("Work stopped");
         changed = transition(&server, &agent, &task, final_state, reason).await;
-        assert!(changed["holder"].is_null());
-        assert!(changed["ended_at"].is_i64());
-        let error = call_error(
-            &server,
-            &agent,
-            "update_task",
-            json!({"task_id":task["task_id"],"state":"waiting"}),
-        )
-        .await;
-        assert_eq!(error["code"], "validation.failed");
-        assert_eq!(
-            tasks::read(&server, &person, task["key"].as_str().unwrap()).await["state"],
-            changed["state"]
-        );
+        assert_final_readback(&server, (&person, &agent), &changed, final_state).await;
     }
     for state in ["done", "failed", "canceled"] {
         let task = tasks::create(&server, &agent, SPACE, "Wait then stop").await;
@@ -74,25 +61,7 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
 async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Wait for a person").await;
-    for state in ["failed", "canceled"] {
-        for reason in [
-            None,
-            Some(""),
-            Some("  "),
-            Some("First\0Second"),
-            Some("First\nSecond"),
-            Some("First\rSecond"),
-        ] {
-            let mut body = json!({"task_id":task["task_id"], "state":state});
-            if let Some(reason) = reason {
-                body["state_reason"] = json!(reason);
-            }
-            assert_eq!(
-                call_error(&server, &agent, "update_task", body).await["code"],
-                "task.reason_invalid"
-            );
-        }
-    }
+    assert_ending_validation(&server, &agent, &task).await;
     let response = request(
         &server,
         &person,
@@ -106,21 +75,35 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
         tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"
     );
-    let response = call_error(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","state_reason":format!("{}password=secret12", "a".repeat(1973))})).await;
+    let response = call_error(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","reason":format!("{}password=secret12", "a".repeat(1973))})).await;
     assert_eq!(response["code"], "validation.failed");
     assert!(!response.to_string().contains("secret12"));
-    assert_eq!(response["errors"][0]["field"], "state_reason");
-    let changed = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","state_reason":"password=secret12","result":format!("Bearer {}", "abcdefghijklmnop")})).await;
+    assert_eq!(response["errors"][0]["field"], "reason");
+    let changed = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","reason":"password=secret12","tried":"password=secret12","result":{"headline":"Failed","body":format!("Bearer {}", "abcdefghijklmnop")}})).await;
     assert_eq!(
         changed["state_reason"],
         "password=[secret removed by Lorebay]"
     );
-    assert_eq!(changed["result"], "Bearer [secret removed by Lorebay]");
+    assert_eq!(
+        changed["failure"],
+        json!({
+            "reason": "password=[secret removed by Lorebay]",
+            "source": "agent",
+            "tried": "password=[secret removed by Lorebay]",
+            "needs": Value::Null,
+            "next": Value::Null
+        })
+    );
+    assert_eq!(
+        changed["result"],
+        json!({"headline":"Failed","body":"Bearer [secret removed by Lorebay]"})
+    );
     assert_eq!(
         changed["removed"],
         json!([
             "1 secret removed from T-1's result; rotate it.",
-            "1 secret removed from T-1's failure reason; rotate it."
+            "1 secret removed from T-1's failure reason; rotate it.",
+            "1 secret removed from T-1's failure tried; rotate it."
         ])
     );
     let open = call(
@@ -277,13 +260,161 @@ async fn transition(
         }
     }
     let mut arguments = json!({"task_id":task["task_id"],"state":state});
-    if let Some(reason) = reason {
-        arguments["state_reason"] = json!(reason);
+    match state {
+        "done" => arguments["result"] = json!({"headline":"Work done","body":"Findings"}),
+        "failed" => arguments["reason"] = json!(reason.unwrap_or("Stopped")),
+        "canceled" => {
+            arguments["reason"] = json!({"code":"wont_do","words":reason.unwrap_or("Stopped")});
+        }
+        _ => {}
     }
     let changed = call(server, agent, "update_task", arguments).await;
     assert_eq!(changed["outcome"], "done");
     assert_eq!(changed["state"], state);
     changed
+}
+
+async fn assert_final_readback(
+    server: &Server,
+    (person, agent): (&Value, &Value),
+    changed: &Value,
+    final_state: &str,
+) {
+    assert!(changed["holder"].is_null());
+    assert!(changed["ended_at"].is_i64());
+    let mut expected = changed.clone();
+    let object = expected.as_object_mut().unwrap();
+    object.remove("task_title");
+    object.remove("outcome");
+    object.remove("removed");
+    let read_back = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":changed["task_id"]}),
+    )
+    .await;
+    assert_eq!(read_back, expected);
+    assert_ending_record(&read_back, final_state);
+    let error = call_error(
+        server,
+        agent,
+        "update_task",
+        json!({"task_id":changed["task_id"],"state":"waiting"}),
+    )
+    .await;
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(
+        tasks::mcp_task(tasks::read(server, person, changed["key"].as_str().unwrap()).await),
+        expected
+    );
+}
+
+async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) {
+    for (body, field) in [
+        (json!({"state":"failed"}), "reason"),
+        (
+            json!({"state":"failed","reason":{"code":"wont_do","words":"Stop"}}),
+            "reason",
+        ),
+        (
+            json!({"state":"canceled","reason":"Plain string"}),
+            "reason",
+        ),
+        (
+            json!({"state":"canceled","reason":{"code":"bad","words":"Stop"}}),
+            "reason.code",
+        ),
+        (
+            json!({"state":"canceled","reason":{"code":"duplicate","words":"Duplicate"}}),
+            "reason.of",
+        ),
+        (
+            json!({"state":"canceled","reason":{"code":"duplicate","words":"Duplicate","of":"T-1"}}),
+            "reason.of",
+        ),
+        (
+            json!({"state":"done","result":{"headline":"Done"},"tried":"Checked"}),
+            "tried",
+        ),
+    ] {
+        let mut arguments = body;
+        arguments["task_id"] = task["task_id"].clone();
+        let error = call_error(server, agent, "update_task", arguments).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], field);
+    }
+    assert_non_duplicate_of_rejected(server, agent, task).await;
+    for bad_reason in ["", "  ", "First\0Second", "First\nSecond", "First\rSecond"] {
+        for body in [
+            json!({"task_id":task["task_id"],"state":"failed","reason":bad_reason}),
+            json!({"task_id":task["task_id"],"state":"canceled","reason":{"code":"wont_do","words":bad_reason}}),
+        ] {
+            assert_eq!(
+                call_error(server, agent, "update_task", body).await["code"],
+                "validation.failed"
+            );
+        }
+    }
+}
+
+async fn assert_non_duplicate_of_rejected(server: &Server, agent: &Value, task: &Value) {
+    for of in ["T-1", "", "  "] {
+        let body = json!({
+            "task_id": task["task_id"],
+            "state": "canceled",
+            "reason": {"code": "stopped", "words": "Stopped", "of": of}
+        });
+        let error = call_error(server, agent, "update_task", body).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], "reason.of");
+        assert_eq!(
+            error["errors"][0]["detail"],
+            "Send reason.of only when code is duplicate."
+        );
+    }
+}
+
+fn assert_ending_record(task: &Value, state: &str) {
+    match state {
+        "done" => {
+            assert_eq!(
+                task["result"],
+                json!({"headline":"Work done","body":"Findings"})
+            );
+            assert_eq!(task["result_version"], 1);
+            assert!(task["failure"].is_null());
+            assert!(task["cancel_reason"].is_null());
+            assert!(task["side_effects"].is_null());
+        }
+        "failed" => {
+            assert_eq!(
+                task["failure"],
+                json!({
+                    "reason": "Work stopped",
+                    "source": "agent",
+                    "tried": Value::Null,
+                    "needs": Value::Null,
+                    "next": Value::Null
+                })
+            );
+            assert!(task["result"].is_null());
+            assert_eq!(task["result_version"], 0);
+            assert!(task["cancel_reason"].is_null());
+            assert!(task["side_effects"].is_null());
+        }
+        "canceled" => {
+            assert_eq!(
+                task["cancel_reason"],
+                json!({"code":"wont_do","words":"Work stopped","of":Value::Null})
+            );
+            assert!(task["result"].is_null());
+            assert_eq!(task["result_version"], 0);
+            assert!(task["failure"].is_null());
+            assert!(task["side_effects"].is_null());
+        }
+        _ => {}
+    }
 }
 
 async fn assert_waiting_refusals(server: &Server, agent: &Value, task: &Value, waiting: &Value) {
@@ -334,7 +465,7 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
             "upload_file",
             json!({"name":"wrong.txt","description":"Wrong writer","size":0}),
         ),
-        ("update_task", json!({"result":"Wrong writer"})),
+        ("update_task", json!({"result":{"headline":"Wrong writer"}})),
     ] {
         let mut arguments = extra;
         arguments["task_id"] = task["task_id"].clone();

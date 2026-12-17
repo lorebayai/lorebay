@@ -495,11 +495,13 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::ParentId, Expr::value(Option::<Uuid>::None))
-            .filter(Column::ParentId.eq(id))
-            .exec(self.connection)
-            .await?;
+        for column in [Column::ParentId, Column::CancelOf] {
+            Entity::update_many()
+                .col_expr(column, Expr::value(Option::<Uuid>::None))
+                .filter(column.eq(id))
+                .exec(self.connection)
+                .await?;
+        }
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }
@@ -720,9 +722,11 @@ fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
         .replace('_', "\\_");
     let pattern = LikeExpr::new(format!("%{escaped}%")).escape('\\');
     let title = keyword_column(backend, Column::Title);
+    let result_headline = keyword_column(backend, Column::ResultHeadline);
     let result = keyword_column(backend, Column::Result);
     Condition::any()
         .add(title.like(pattern.clone()))
+        .add(result_headline.like(pattern.clone()))
         .add(result.like(pattern))
 }
 

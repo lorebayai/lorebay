@@ -571,7 +571,7 @@ async fn request_audit_keeps_decision_facts_and_omits_private_words() {
         world.public,
         ("PATCH", &task_path),
         &agent,
-        json!({"result":"First result"}),
+        json!({"result":{"body":"First result"}}),
         200,
     )
     .await;
@@ -587,14 +587,22 @@ async fn request_audit_keeps_decision_facts_and_omits_private_words() {
         world.public,
         ("PATCH", &task_path),
         &agent,
-        json!({"result":"Newer result","result_version":1}),
+        json!({"result":{"body":"Newer result"}}),
+        200,
+    )
+    .await;
+    json_call(
+        world.public,
+        ("POST", &format!("{task_path}/finish")),
+        &agent,
+        json!({"state":"failed","reason":"Private failure reason","tried":"Private tried words"}),
         200,
     )
     .await;
     let page = timeout(Duration::from_secs(10), async {
         loop {
-            let page = json_get(world.internal, "/v1/namespaces/team/audit-events?kind=request.created&kind=request.resolved&kind=request.stale&limit=100", &world.alice).await;
-            if page["items"].as_array().unwrap().len() == 6 { break page; }
+            let page = json_get(world.internal, "/v1/namespaces/team/audit-events?kind=request.created&kind=request.resolved&kind=request.stale&kind=task.finished&limit=100", &world.alice).await;
+            if page["items"].as_array().unwrap().len() == 7 { break page; }
             sleep(Duration::from_millis(20)).await;
         }
     }).await.unwrap();
@@ -608,6 +616,7 @@ async fn request_audit_keeps_decision_facts_and_omits_private_words() {
         "Private value name",
         "Private decline reason",
         "Private stale question",
+        "Private tried words",
         "request.held",
         "request.hold_taken_back",
     ] {

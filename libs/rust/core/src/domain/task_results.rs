@@ -8,7 +8,7 @@ use super::id::primary_key;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::tasks::task_in_space;
-use super::{Page, PageOptions, TaskError};
+use super::{Page, PageOptions, TaskError, TaskResult};
 use crate::domain::stored::{require_stored_id, wire_time};
 use crate::entity::{space_task, space_task_result};
 use crate::repository::TaskResultRepository;
@@ -18,7 +18,7 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 #[builder(field_defaults(setter(into)))]
 pub struct TaskResultVersion {
     pub version: i64,
-    pub result: String,
+    pub result: TaskResult,
     pub person: String,
     pub agent_id: String,
     pub agent_name: String,
@@ -50,6 +50,13 @@ pub(super) async fn record_result(
     caller: &Caller,
     task: &space_task::Model,
 ) -> Result<(), TaskError> {
+    let headline = task
+        .result_headline
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Done task missing result headline"))?;
+    let created_at = task
+        .ended_at
+        .ok_or_else(|| anyhow::anyhow!("Done task missing finish time"))?;
     TaskResultRepository::builder()
         .connection(transaction)
         .build()
@@ -57,10 +64,11 @@ pub(super) async fn record_result(
             id: Set(primary_key()),
             task_id: Set(task.id),
             version: Set(task.result_version),
+            headline: Set(headline),
             result: Set(task.result.clone()),
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(require_stored_id(caller.agent()?)?),
-            created_at: Set(task.last_activity_at),
+            created_at: Set(created_at),
         })
         .await?;
     Ok(())
@@ -110,7 +118,7 @@ pub(super) async fn result_page(
         .map(|row| {
             Ok(TaskResultVersion {
                 version: row.version,
-                result: row.result,
+                result: TaskResult::from_stored(Some(row.headline), row.result),
                 person: names
                     .get(&row.person_id.to_string())
                     .cloned()

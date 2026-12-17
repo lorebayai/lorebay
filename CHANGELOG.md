@@ -41,6 +41,47 @@ that depends on a crate under `libs/rust/` can observe.
   Recreate development databases.
 - **Breaking (Library):** `lorebay_core::Caller` adds
   `agent_session_key: Option<String>` and `Caller::holding_session`.
+- **Breaking:** Task `result` is `{headline, body}` (`null` before the first
+  write; `{}` refused; each write replaces the whole result). Draft writes
+  (`PATCH .../tasks/{task}` and MCP `update_task` without a finished state)
+  take `title` and/or `result`; ending moves to `POST .../tasks/{task}/finish`
+  on the Web API and `state` `done` or `failed` on MCP `update_task`, while
+  agent cancellations on `POST .../tasks/{task}/cancel` and `state: "canceled"`
+  take `reason: {code, words, of?}` (`code` in `duplicate`, `not_needed`,
+  `stopped`, `wont_do`, with `of` required and allowed only for `duplicate`) and
+  optional `side_effects`. Finishing `done` takes an optional `result` and
+  requires a one-line `result.headline` (1–200 characters, supplied or already
+  in the draft), repeating bare `done` is a no-op, and `failed` takes a one-line
+  `reason` (1–2,000 characters) with an optional `result` and optional `tried`,
+  `needs` and `next` notes (1–20,000 characters); MCP `update_task` also takes
+  `title` with either ending. Task reads return
+  `result_version` as the Done count (0 before Done), `results` only for Done
+  versions, `failure` (`{reason, source, tried, needs, next}` or `null`),
+  `cancel_reason` (`{code, words, of}` or `null`) and `side_effects`;
+  `lorebay task show` renders the structured fields. Any title, result or
+  different-state write on Done, Failed or Canceled, or finishing Planned,
+  returns `task.state_invalid`. Removed `result_version` from all task write
+  inputs (`validation.malformed` on the Web API, `validation.failed` on MCP),
+  `task.result_changed` and `task.reason_invalid`.
+- **Breaking (schema):** The task create migration adds `result_headline`,
+  `result_revision`, `result_changed_at`, `failure_tried`, `failure_needs`,
+  `failure_next`, `side_effects`, `cancel_code`, `cancel_words` and `cancel_of`
+  on `space_task`, `headline` on `space_task_result` and ending check
+  constraints. Recreate development databases.
+- **Breaking (Library):** `lorebay-core` adds `finish_task`, `TaskFinishInput`,
+  `TaskEnding`, `TaskFailureInput`, `TaskFailure`, `TaskFailureSource`,
+  `TaskCancellation`, `TaskCancelReason`, `TaskCancelCode`, `TaskReason`,
+  `TaskNote`, `TaskError::Validation` and `WriteOperation::FinishTask`.
+  `TaskResult` holds structured `headline` and `body`, `Task.result` is
+  `Option<TaskResult>`, `Task` adds `failure`, `cancel_reason` and
+  `side_effects`, `TaskChanges` drops `state_reason` and `result_version` with
+  `TaskChanges::validate` returning `Result<(), TaskError>`, and
+  `CancelTaskInput` takes `TaskCancelReason` and optional `side_effects`.
+  Removed `TaskError::ResultChanged`, `TaskError::InvalidReason` and
+  `validate_reason_characters`.
+- Manual Done or Failed task completion emits `task.finished` with the task's
+  person as recipient, so an agent's Failed ending notifies the person it acts
+  for.
 - Agents holding a Working or Waiting task can record external links through
   MCP `link_file` and Web API
   `POST /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link`

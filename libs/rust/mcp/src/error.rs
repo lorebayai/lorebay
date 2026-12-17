@@ -383,14 +383,12 @@ impl From<TaskError> for ToolError {
             TaskError::InvalidCursor => Self::invalid_cursor(),
             TaskError::InvalidPageSize(_) => Self::invalid_limit(),
             TaskError::NoChanges(error) => error.into(),
-            TaskError::Text { field, error } => Self::task_text(
-                if field == "reason" {
-                    "state_reason"
-                } else {
-                    field
-                },
-                error,
-            ),
+            TaskError::Text { field, error } => Self::task_text(field, error),
+            TaskError::Validation {
+                field,
+                code,
+                detail,
+            } => Self::validation_field(field, code, &detail),
             error => Self::from_operation(error.code(), &error),
         }
     }

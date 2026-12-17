@@ -770,26 +770,37 @@ pub async fn authorize_repeat(
                 if operation == WriteOperation::CancelTask {
                     authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
                 }
-                if operation == WriteOperation::ChangeTask
-                    && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
+                if matches!(
+                    operation,
+                    WriteOperation::ChangeTask | WriteOperation::FinishTask
+                ) && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
                 {
-                    let CallTarget::Object(crate::TargetKind::Task, id) = target else {
-                        return Err(SpaceAccessError::PermissionRequired.into());
-                    };
-                    let task = TaskRepository::builder()
-                        .connection(handle.transaction())
-                        .build()
-                        .by_random_id(id)
-                        .await?
-                        .ok_or(SpaceAccessError::NotFound)?;
-                    if task.person_id.to_string() != caller.person_id {
-                        return Err(SpaceAccessError::PermissionRequired.into());
-                    }
+                    authorize_task_change_repeat(handle, caller, target).await?;
                 }
             }
             Ok(())
         })
         .await
+}
+
+async fn authorize_task_change_repeat(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+) -> Result<(), SpaceError> {
+    let CallTarget::Object(crate::TargetKind::Task, id) = target else {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    };
+    let task = TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_random_id(id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    if task.person_id.to_string() != caller.person_id {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    Ok(())
 }
 
 pub(crate) async fn space_identity(
@@ -1053,7 +1064,7 @@ fn repeat_roles(
     use WriteOperation::{
         AddCheckpoint, AddMember, ApprovePersonRequest, ChangeKnowledgeEntry, ChangeMember,
         ChangeSpace, ClaimTask, CompleteAgentFile, CreateKnowledgeEntry, CreateSpace, CreateTask,
-        DeclineAgent, DeleteKnowledgeEntry, LinkFile, OkAgent, RegisterAgentFile,
+        DeclineAgent, DeleteKnowledgeEntry, FinishTask, LinkFile, OkAgent, RegisterAgentFile,
         RejectPersonRequest, RemoveMember, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
         StartTask,
     };
@@ -1083,6 +1094,7 @@ fn repeat_roles(
         | ClaimTask
         | CompleteAgentFile
         | CreateTask
+        | FinishTask
         | LinkFile
         | RegisterAgentFile
         | StartTask => {

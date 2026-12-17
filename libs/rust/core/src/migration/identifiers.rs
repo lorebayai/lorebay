@@ -240,15 +240,21 @@ pub(super) enum SpaceTenantSlug {
     TenantId,
 }
 
-#[derive(DeriveIden)]
+#[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTask {
     AgentId,
+    CancelCode,
+    CancelOf,
+    CancelWords,
     CheckpointCount,
     ClaimLapsedAt,
     ClaimLapsesAt,
     ClaimedAt,
     CreatedAt,
     EndedAt,
+    FailureNeeds,
+    FailureNext,
+    FailureTried,
     Holder,
     HoldingSessionKey,
     HoldingSignInId,
@@ -266,7 +272,11 @@ pub(super) enum SpaceTask {
     Quiet,
     RandomId,
     Result,
+    ResultChangedAt,
+    ResultHeadline,
+    ResultRevision,
     ResultVersion,
+    SideEffects,
     SpaceId,
     StartedAt,
     State,
@@ -282,6 +292,7 @@ pub(super) enum SpaceTask {
 pub(super) enum SpaceTaskResult {
     AgentId,
     CreatedAt,
+    Headline,
     Id,
     PersonId,
     Result,

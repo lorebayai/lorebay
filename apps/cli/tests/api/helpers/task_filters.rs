@@ -154,9 +154,9 @@ async fn create_filter_fixtures(
         let task = create_task(server, space, tokens, title).await;
         if index == 0 || index == 5 {
             let changes = if index == 0 {
-                json!({"result": FILTER_KEYWORD})
+                json!({"result": {"headline": FILTER_KEYWORD}})
             } else {
-                json!({"reason":"Fixture complete"})
+                json!({"reason":{"code":"not_needed","words":"Fixture complete"}})
             };
             let id = task["task_id"].as_str().unwrap();
             server

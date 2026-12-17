@@ -171,6 +171,15 @@
           },
           "op": "nonempty",
           "value": true
+        },
+        {
+          "label": "failure records what was tried",
+          "query": {
+            "cli": ["task", "show", "{failed_task}", "--space", "{space}"],
+            "path": ["failure", "tried"]
+          },
+          "op": "nonempty",
+          "value": true
         }
       ]
     },
@@ -231,6 +240,15 @@
           "query": {
             "cli": ["task", "show", "{canceled_task}", "--space", "{space}"],
             "path": ["state_reason"]
+          },
+          "op": "nonempty",
+          "value": true
+        },
+        {
+          "label": "cancellation records structured reason code",
+          "query": {
+            "cli": ["task", "show", "{canceled_task}", "--space", "{space}"],
+            "path": ["cancel_reason", "code"]
           },
           "op": "nonempty",
           "value": true

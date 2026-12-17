@@ -50,6 +50,7 @@ export {
   type RequestRecord,
   type Space,
   type TaskRecord,
+  type TaskResultRecord,
 } from "./flows";
 export { McpAuthenticationChallenge, type Agent, type ToolResult } from "./mcp";
 export {

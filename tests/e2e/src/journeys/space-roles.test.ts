@@ -146,6 +146,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       toolRecord(
         await toolWrite(reviewer, "update_task", {
           task_id: parent.task_id,
+          result: { headline: `Queued ${label} work.` },
           state: "done",
         }),
       );

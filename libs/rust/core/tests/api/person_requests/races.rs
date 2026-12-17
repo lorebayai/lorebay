@@ -334,7 +334,25 @@ fn qa_write(
         state.run_write(async |write| {
             match operation {
                 QaWrite::Ask => { lorebay_core::ask_question(write, &agent, SPACE, serde_json::from_value(serde_json::json!({"to":person.person_id,"question":"Another question?","task_id":task,"wait":true}))?).await?; }
-                QaWrite::End => { lorebay_core::change_task(write, &agent, TaskTarget { path_space: None, task_id: &task }, lorebay_core::TaskChanges::builder().title(None).state(Some(lorebay_core::TaskState::Done)).result(None).build()).await?; }
+                QaWrite::End => {
+                    lorebay_core::finish_task(
+                        write,
+                        &agent,
+                        TaskTarget {
+                            path_space: None,
+                            task_id: &task,
+                        },
+                        lorebay_core::TaskFinishInput {
+                            title: None,
+                            result: Some(lorebay_core::TaskResult::try_new(
+                                Some("Done".to_owned()),
+                                None,
+                            )?),
+                            ending: lorebay_core::TaskEnding::Done,
+                        },
+                    )
+                    .await?;
+                }
                 QaWrite::Resolve => { lorebay_core::answer_request(write, &person, SPACE, &request, serde_json::from_value(serde_json::json!({"text":"Proceed"}))?).await?; }
             }
             Ok::<_, anyhow::Error>(())

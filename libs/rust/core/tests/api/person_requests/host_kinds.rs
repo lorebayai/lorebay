@@ -322,7 +322,7 @@ async fn decides_task_linked_at_result_v2(
     let task = fixture.task("Vendor decision at result v2").await;
     change_result(fixture, &task, "First result").await?;
     change_result(fixture, &task, "Second result").await?;
-    assert_eq!(fixture.read(&task).await.task.result_version, 2);
+    assert_eq!(fixture.read(&task).await.task.result_version, 0);
     let mut request = input(&fixture.person, RequestForm::Approval);
     request.task_id = Some(task.task_id.clone());
     let opened = ask(state, &fixture.agent, request).await?;

@@ -558,7 +558,7 @@ fn new_request(
         decided_by: None,
         decided_at: None,
         created_at: now.fixed_offset(),
-        target_version: task.map_or(1, |task| task.result_version.max(1)),
+        target_version: task.map_or(1, |task| task.result_revision.max(1)),
         blocking: false,
         prompt: None,
         why: None,

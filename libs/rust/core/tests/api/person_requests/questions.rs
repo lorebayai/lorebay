@@ -4,14 +4,16 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
-    ActorChannel, AgentDeparture, AskApproval, AskQuestion, AskedRequest, Caller, CreatedTask,
-    DecidedRequest, Event, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
-    PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer, RequestApproval,
-    RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskChanges, WaitingRequestFilters,
-    answer_request, approve_request, ask_approval, ask_question, change_space_member_role,
-    change_task, decline_request, list_agent_waiting_requests, list_person_requests,
-    list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
-    record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
+    ActorChannel, AgentDeparture, AskApproval, AskQuestion, AskedRequest, Caller, CancelTaskInput,
+    CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer,
+    RequestApproval, RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskCancelCode,
+    TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResult,
+    WaitingRequestFilters, answer_request, approve_request, ask_approval, ask_question,
+    cancel_task, change_space_member_role, change_task, decline_request, finish_task,
+    list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
+    read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
+    record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
@@ -109,21 +111,55 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
         let changed = fixture
             .state
-            .run_write(async |write| {
-                change_task(
-                    write,
-                    &fixture.agent,
-                    target(&task),
-                    TaskChanges::builder()
-                        .title(None)
-                        .state(Some(state))
-                        .state_reason(
-                            (state != lorebay_core::TaskState::Done).then(|| "Stopped".into()),
-                        )
-                        .result(None)
-                        .build(),
-                )
-                .await
+            .run_write(async |write| match state {
+                lorebay_core::TaskState::Done => {
+                    finish_task(
+                        write,
+                        &fixture.agent,
+                        target(&task),
+                        TaskFinishInput {
+                            title: None,
+                            result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
+                            ending: TaskEnding::Done,
+                        },
+                    )
+                    .await
+                }
+                lorebay_core::TaskState::Failed => {
+                    finish_task(
+                        write,
+                        &fixture.agent,
+                        target(&task),
+                        TaskFinishInput {
+                            title: None,
+                            result: None,
+                            ending: TaskEnding::Failed(TaskFailureInput {
+                                reason: "Stopped".to_owned().try_into().unwrap(),
+                                tried: None,
+                                needs: None,
+                                next: None,
+                            }),
+                        },
+                    )
+                    .await
+                }
+                _ => {
+                    cancel_task(
+                        write,
+                        &fixture.agent,
+                        target(&task),
+                        CancelTaskInput {
+                            reason: TaskCancelReason::Agent {
+                                code: TaskCancelCode::Stopped,
+                                words: "Stopped".to_owned().try_into().unwrap(),
+                                of: None,
+                            },
+                            side_effects: None,
+                            confirm: true,
+                        },
+                    )
+                    .await
+                }
             })
             .await?;
         assert_eq!(changed.read.task.state, state);
@@ -343,15 +379,15 @@ async fn nonholding_asks(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> 
             fixture
                 .state
                 .run_write(async |write| {
-                    change_task(
+                    finish_task(
                         write,
                         &fixture.agent,
                         target(&task),
-                        TaskChanges::builder()
-                            .title(None)
-                            .state(Some(state))
-                            .result(None)
-                            .build(),
+                        TaskFinishInput {
+                            title: None,
+                            result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
+                            ending: TaskEnding::Done,
+                        },
                     )
                     .await
                 })
@@ -1480,13 +1516,10 @@ pub(super) async fn change_result(
     task: &CreatedTask,
     text: &str,
 ) -> anyhow::Result<()> {
-    let current = fixture.read(task).await.task.result_version;
     let changes = TaskChanges {
         title: None,
         state: None,
-        state_reason: None,
-        result: Some(text.to_owned().try_into()?),
-        result_version: (current > 0).then_some(current),
+        result: Some(TaskResult::try_new(None, Some(text.to_owned()))?),
     };
     let changed = fixture
         .state

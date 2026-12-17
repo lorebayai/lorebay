@@ -45,10 +45,10 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":task["task_id"], "result":"Half done"}),
+        json!({"task_id":task["task_id"], "result":{"headline":"Half done"}}),
     )
     .await;
-    assert_eq!(updated["result_version"], 1);
+    assert_eq!(updated["result_version"], 0);
     assert_link_file_replay(&server, &agent, &task).await;
     let mut request = person_requests::creation("Guide");
     request["task_id"] = task["task_id"].clone();
@@ -231,7 +231,7 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
             server,
             agent,
             "update_task",
-            json!({"task_id":arguments["parent"],"state":"done"}),
+            json!({"task_id":arguments["parent"],"state":"done","result":{"headline":"Done"}}),
         )
         .await;
         let mut fresh = arguments.clone();

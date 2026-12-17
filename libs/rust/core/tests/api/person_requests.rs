@@ -432,7 +432,9 @@ async fn repeated_deletion(fixture: &Fixture) {
         &fixture.recording_state(&reported),
         &fixture.agent,
         &task,
-        super::report_changes(None, Some("First result".to_owned().try_into().unwrap())),
+        super::report_changes(Some(
+            lorebay_core::TaskResult::try_new(None, Some("First result".to_owned())).unwrap(),
+        )),
     )
     .await;
     let submitted = Records::default();

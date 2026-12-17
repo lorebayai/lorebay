@@ -48,40 +48,63 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       const done = await start("Fix the login typo");
       const failed = await start("Upgrade the database");
       const canceled = await start("Draft the old roadmap");
-      // TODO(#658): Cover the required result headline and structured failure and cancel reasons.
+      toolRefusal(
+        await toolWrite(agent, "update_task", {
+          task_id: done.task_id,
+          result: { body: "Fixed the typo on the sign-in page." },
+          state: "done",
+        }),
+      );
+      const doneResult = {
+        headline: "Fixed the typo on the sign-in page.",
+        body: "Updated the label on the sign-in form.",
+      };
       expect(
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
             task_id: done.task_id,
-            result: "Fixed the typo on the sign-in page.",
+            result: doneResult,
             state: "done",
           }),
         ).state,
       ).toBe("done");
       const failedReason = "The migration timed out";
+      const failedDetails = {
+        tried: "Ran the schema upgrade twice against staging.",
+        needs: "A larger lock timeout window.",
+        next: "Schedule the migration during maintenance.",
+      };
       expect(
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
             task_id: failed.task_id,
             state: "failed",
-            state_reason: failedReason,
+            reason: failedReason,
+            ...failedDetails,
           }),
         ).state,
       ).toBe("failed");
       const canceledReason = "The roadmap moved";
+      const sideEffects = "Archived the draft roadmap note.";
       expect(
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
             task_id: canceled.task_id,
             state: "canceled",
-            state_reason: canceledReason,
+            reason: { code: "not_needed", words: canceledReason },
+            side_effects: sideEffects,
           }),
         ).state,
       ).toBe("canceled");
       return [
-        { ...done, state: "done" },
-        { ...failed, state: "failed", reason: failedReason },
-        { ...canceled, state: "canceled", reason: canceledReason },
+        { ...done, state: "done", result: doneResult },
+        { ...failed, state: "failed", reason: failedReason, ...failedDetails },
+        {
+          ...canceled,
+          state: "canceled",
+          reason: canceledReason,
+          sideEffects,
+        },
       ] as const;
     });
 
@@ -131,7 +154,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
         { timeout: lease + 30_000 },
       )
       .toBe(true);
-    const path = `/v1/namespaces/${org.slug}/spaces/${space.id}/tasks/${abandoned.key}/cancel`;
+    const path = `v1/namespaces/${org.slug}/spaces/${space.id}/tasks/${abandoned.key}/cancel`;
     const response = await asPerson(discovery, session, path, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -172,12 +195,26 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       cliRecord<TaskRecord>(
         await session.cli.run("task", "show", key, "--space", space.slug),
       );
-    expect((await show(done.key)).state).toBe("done");
+    const doneTask = await show(done.key);
+    expect(doneTask.state).toBe("done");
+    expect(doneTask.result).toEqual(done.result);
     const failedTask = await show(failed.key);
     expect(failedTask.state).toBe("failed");
     expect(failedTask.state_reason).toContain(failed.reason);
+    expect(failedTask.failure).toEqual({
+      reason: failed.reason,
+      source: "agent",
+      tried: failed.tried,
+      needs: failed.needs,
+      next: failed.next,
+    });
     const canceledTask = await show(canceled.key);
     expect(canceledTask.state).toBe("canceled");
-    expect(canceledTask.state_reason).toContain(canceled.reason);
+    expect(canceledTask.cancel_reason).toEqual({
+      code: "not_needed",
+      words: canceled.reason,
+      of: null,
+    });
+    expect(canceledTask.side_effects).toBe(canceled.sideEffects);
   });
 });

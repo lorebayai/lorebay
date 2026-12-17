@@ -11,7 +11,6 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::stored::require_stored_id;
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
-    TaskResultRepository,
 };
 use crate::{CallTarget, Caller, CallerError, LibraryState, TenantError};
 
@@ -284,16 +283,9 @@ async fn build_retry_prompt(
         .build()
         .latest_text_for_task(task.id)
         .await?;
-    let result_at = TaskResultRepository::builder()
-        .connection(tx)
-        .build()
-        .list(&task.id.to_string(), None, 1)
-        .await?
-        .into_iter()
-        .next()
-        .map(|row| row.created_at);
     let (next_step, what_it_needs) = extract_retry_context(
-        (&task.result, result_at),
+        (task.failure_next.as_deref(), task.failure_needs.as_deref()),
+        (&task.result, task.result_changed_at),
         checkpoint
             .as_ref()
             .map(|(content, created_at)| (content.as_str(), *created_at)),
@@ -346,37 +338,40 @@ async fn build_rename_prompt(
 }
 
 fn extract_retry_context(
+    failure: (Option<&str>, Option<&str>),
     result: (&str, Option<DateTimeWithTimeZone>),
     checkpoint: Option<(&str, DateTimeWithTimeZone)>,
     state_reason: Option<&str>,
 ) -> (String, String) {
-    let next_step = latest_labeled_section(
-        result,
-        checkpoint,
-        &["last next step", "next step", "next"],
-        Prefer::Checkpoint,
-    )
-    .or_else(|| {
-        checkpoint
-            .map(|(text, _)| text.trim())
-            .filter(|trimmed| !trimmed.is_empty())
-            .map(str::to_owned)
-    })
-    .unwrap_or_else(|| "none recorded".to_owned());
-    let what_it_needs = latest_labeled_section(
-        result,
-        checkpoint,
-        &["what it needs", "needs", "open"],
-        Prefer::Result,
-    )
-    .or_else(|| {
-        state_reason
-            .map(str::trim)
-            .filter(|reason| !reason.is_empty())
-            .map(str::to_owned)
-    })
-    .unwrap_or_else(|| "none recorded".to_owned());
+    let next_step = trimmed_nonempty(failure.0)
+        .or_else(|| {
+            latest_labeled_section(
+                result,
+                checkpoint,
+                &["last next step", "next step", "next"],
+                Prefer::Checkpoint,
+            )
+        })
+        .or_else(|| trimmed_nonempty(checkpoint.map(|(text, _)| text)))
+        .unwrap_or_else(|| "none recorded".to_owned());
+    let what_it_needs = trimmed_nonempty(failure.1)
+        .or_else(|| {
+            latest_labeled_section(
+                result,
+                checkpoint,
+                &["what it needs", "needs", "open"],
+                Prefer::Result,
+            )
+        })
+        .or_else(|| trimmed_nonempty(state_reason))
+        .unwrap_or_else(|| "none recorded".to_owned());
     (next_step, what_it_needs)
+}
+
+fn trimmed_nonempty(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 #[derive(Clone, Copy, Debug)]

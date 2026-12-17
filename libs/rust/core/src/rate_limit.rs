@@ -20,6 +20,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ClaimTask
         | WriteOperation::CreateSpace
         | WriteOperation::CreateTask
+        | WriteOperation::FinishTask
         | WriteOperation::JoinSpace
         | WriteOperation::LinkFile
         | WriteOperation::RegisterAgentFile

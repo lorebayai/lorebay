@@ -303,7 +303,7 @@ async fn call_upload_agent_file_refuses_publication_when_task_is_done() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":task["task_id"],"title":"Paused upload","state":"done"}),
+        json!({"task_id":task["task_id"],"title":"Paused upload","state":"done","result":{"headline":"Done"}}),
     )
     .await;
     let error = call_error(
@@ -504,7 +504,7 @@ async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
                 server,
                 agent,
                 "update_task",
-                json!({"task_id":task["task_id"],"state":"done"}),
+                json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"}}),
             )
             .await;
         }
@@ -1120,7 +1120,7 @@ async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id": done_task["task_id"], "state": "done"}),
+        json!({"task_id": done_task["task_id"], "state": "done", "result": {"headline": "Done"}}),
     )
     .await;
     let failed_task = tasks::create(&server, &agent, SPACE, "Failed task").await;
@@ -1128,7 +1128,7 @@ async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id": failed_task["task_id"], "state": "failed", "state_reason": "Stopped"}),
+        json!({"task_id": failed_task["task_id"], "state": "failed", "reason": "Stopped"}),
     )
     .await;
     let canceled_task = tasks::create(&server, &agent, SPACE, "Canceled task").await;
@@ -1136,7 +1136,11 @@ async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id": canceled_task["task_id"], "state": "canceled", "state_reason": "Dropped"}),
+        json!({
+            "task_id": canceled_task["task_id"],
+            "state": "canceled",
+            "reason": {"code": "not_needed", "words": "Dropped"}
+        }),
     )
     .await;
     for invalid in [&planned, &done_task, &failed_task, &canceled_task] {

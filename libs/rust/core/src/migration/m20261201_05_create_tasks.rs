@@ -16,54 +16,54 @@ impl MigrationTrait for Migration {
         manager.create_table(task()).await?;
         manager.create_table(task_result()).await?;
         manager.create_table(checkpoint()).await?;
-        manager
-            .create_index(index(
-                "space_task_state_claim_lapses_at_idx",
-                SpaceTask::Table,
-                [SpaceTask::State, SpaceTask::ClaimLapsesAt],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_task_parent_id_space_id_idx",
-                SpaceTask::Table,
-                [SpaceTask::ParentId, SpaceTask::SpaceId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_task_space_activity",
-                SpaceTask::Table,
-                [SpaceTask::SpaceId, SpaceTask::LastActivityAt],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_task_space_person",
-                SpaceTask::Table,
-                [SpaceTask::SpaceId, SpaceTask::PersonId, SpaceTask::State],
-            ))
-            .await?;
-        manager
-            .create_index(index(
-                "space_checkpoint_task_time",
-                SpaceCheckpoint::Table,
-                [SpaceCheckpoint::TaskId, SpaceCheckpoint::CreatedAt],
-            ))
-            .await?;
-        manager
-            .create_index(
-                index(
-                    "space_checkpoint_task_chapter",
-                    SpaceCheckpoint::Table,
-                    [SpaceCheckpoint::TaskId, SpaceCheckpoint::Chapter],
-                )
-                .unique()
-                .to_owned(),
-            )
-            .await?;
+        task_indexes(manager).await?;
         Ok(())
     }
+}
+
+async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
+        index(
+            "space_task_state_claim_lapses_at_idx",
+            SpaceTask::Table,
+            [SpaceTask::State, SpaceTask::ClaimLapsesAt],
+        ),
+        index(
+            "space_task_parent_id_space_id_idx",
+            SpaceTask::Table,
+            [SpaceTask::ParentId, SpaceTask::SpaceId],
+        ),
+        index(
+            "space_task_cancel_of_space_id_idx",
+            SpaceTask::Table,
+            [SpaceTask::CancelOf, SpaceTask::SpaceId],
+        ),
+        index(
+            "space_task_space_activity",
+            SpaceTask::Table,
+            [SpaceTask::SpaceId, SpaceTask::LastActivityAt],
+        ),
+        index(
+            "space_task_space_person",
+            SpaceTask::Table,
+            [SpaceTask::SpaceId, SpaceTask::PersonId, SpaceTask::State],
+        ),
+        index(
+            "space_checkpoint_task_time",
+            SpaceCheckpoint::Table,
+            [SpaceCheckpoint::TaskId, SpaceCheckpoint::CreatedAt],
+        ),
+        index(
+            "space_checkpoint_task_chapter",
+            SpaceCheckpoint::Table,
+            [SpaceCheckpoint::TaskId, SpaceCheckpoint::Chapter],
+        )
+        .unique()
+        .to_owned(),
+    ] {
+        manager.create_index(definition).await?;
+    }
+    Ok(())
 }
 
 fn task() -> TableCreateStatement {
@@ -105,7 +105,10 @@ fn task() -> TableCreateStatement {
         .col(big_integer(SpaceTask::CheckpointCount).default(0))
         .to_owned();
     task_keys(&mut table);
+    task_ending_columns(&mut table);
     task_checks(&mut table);
+    task_ending_checks(&mut table);
+    task_ending_state_checks(&mut table);
     task_holding_session_checks(&mut table);
     table
 }
@@ -126,13 +129,7 @@ fn task_keys(table: &mut TableCreateStatement) {
                 .col(SpaceTask::Id)
                 .col(SpaceTask::SpaceId),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_parent_id_space_id_fkey")
-                .from(SpaceTask::Table, (SpaceTask::ParentId, SpaceTask::SpaceId))
-                .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
-                .on_delete(ForeignKeyAction::NoAction),
-        )
+        .foreign_key(&mut task_parent_key())
         .foreign_key(&mut task_space_key());
 }
 
@@ -156,6 +153,27 @@ fn task_holding_session_checks(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(Expr::col(SpaceTask::Holder).is_not_null()),
         ));
+}
+
+fn task_ending_columns(table: &mut TableCreateStatement) {
+    table
+        .col(text_null(SpaceTask::ResultHeadline))
+        .col(big_integer(SpaceTask::ResultRevision).default(0))
+        .col(timestamp_with_time_zone_null(SpaceTask::ResultChangedAt))
+        .col(text_null(SpaceTask::FailureTried))
+        .col(text_null(SpaceTask::FailureNeeds))
+        .col(text_null(SpaceTask::FailureNext))
+        .col(text_null(SpaceTask::SideEffects))
+        .col(text_null(SpaceTask::CancelCode))
+        .col(text_null(SpaceTask::CancelWords))
+        .col(uuid_null(SpaceTask::CancelOf))
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_cancel_of_space_id_fkey")
+                .from(SpaceTask::Table, (SpaceTask::CancelOf, SpaceTask::SpaceId))
+                .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
+                .on_delete(ForeignKeyAction::NoAction),
+        );
 }
 
 fn task_checks(table: &mut TableCreateStatement) {
@@ -216,12 +234,110 @@ fn task_checks(table: &mut TableCreateStatement) {
         );
 }
 
+fn task_ending_checks(table: &mut TableCreateStatement) {
+    for (name, column) in [
+        ("space_task_failure_tried_check", SpaceTask::FailureTried),
+        ("space_task_failure_needs_check", SpaceTask::FailureNeeds),
+        ("space_task_failure_next_check", SpaceTask::FailureNext),
+        ("space_task_side_effects_check", SpaceTask::SideEffects),
+    ] {
+        table.check((
+            name,
+            Expr::col(column)
+                .is_null()
+                .or(length(column).between(1, 20000)),
+        ));
+    }
+    table
+        .check((
+            "space_task_result_headline_check",
+            Expr::col(SpaceTask::ResultHeadline)
+                .is_null()
+                .or(length(SpaceTask::ResultHeadline).between(1, 200)),
+        ))
+        .check((
+            "space_task_result_revision_check",
+            Expr::col(SpaceTask::ResultRevision).gte(0),
+        ))
+        .check((
+            "space_task_cancel_code_check",
+            Expr::col(SpaceTask::CancelCode)
+                .is_null()
+                .or(Expr::col(SpaceTask::CancelCode).is_in([
+                    "duplicate",
+                    "not_needed",
+                    "stopped",
+                    "wont_do",
+                ])),
+        ))
+        .check((
+            "space_task_cancel_words_check",
+            Expr::col(SpaceTask::CancelWords)
+                .is_null()
+                .or(length(SpaceTask::CancelWords).between(1, 2000)),
+        ));
+}
+
+fn task_ending_state_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_task_done_result_headline_check",
+            Expr::col(SpaceTask::State)
+                .ne("done")
+                .or(Expr::col(SpaceTask::ResultHeadline).is_not_null()),
+        ))
+        .check((
+            "space_task_failure_columns_check",
+            Cond::any()
+                .add(Expr::col(SpaceTask::State).eq("failed"))
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTask::FailureTried).is_null())
+                        .add(Expr::col(SpaceTask::FailureNeeds).is_null())
+                        .add(Expr::col(SpaceTask::FailureNext).is_null()),
+                ),
+        ))
+        .check((
+            "space_task_cancel_columns_check",
+            Cond::any()
+                .add(Expr::col(SpaceTask::State).eq("canceled"))
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTask::CancelCode).is_null())
+                        .add(Expr::col(SpaceTask::CancelWords).is_null())
+                        .add(Expr::col(SpaceTask::CancelOf).is_null())
+                        .add(Expr::col(SpaceTask::SideEffects).is_null()),
+                ),
+        ))
+        .check((
+            "space_task_cancel_of_check",
+            Cond::any()
+                .add(Expr::col(SpaceTask::CancelOf).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceTask::CancelCode).is_not_null())
+                        .add(Expr::col(SpaceTask::CancelCode).eq("duplicate")),
+                ),
+        ))
+        .check((
+            "space_task_cancel_code_words_check",
+            Expr::col(SpaceTask::CancelCode)
+                .is_null()
+                .eq(Expr::col(SpaceTask::CancelWords).is_null()),
+        ));
+}
+
 fn task_result() -> TableCreateStatement {
     Table::create()
         .table(SpaceTaskResult::Table)
         .col(uuid(SpaceTaskResult::Id).primary_key())
         .col(uuid(SpaceTaskResult::TaskId))
         .col(big_integer(SpaceTaskResult::Version))
+        .col(text(SpaceTaskResult::Headline))
+        .check((
+            "space_task_result_headline_check",
+            length(SpaceTaskResult::Headline).between(1, 200),
+        ))
         .col(text(SpaceTaskResult::Result))
         .check((
             "space_task_result_result_check",
@@ -292,6 +408,15 @@ fn checkpoint() -> TableCreateStatement {
                 .to(SpaceTask::Table, SpaceTask::Id)
                 .on_delete(ForeignKeyAction::Cascade),
         )
+        .to_owned()
+}
+
+fn task_parent_key() -> ForeignKeyCreateStatement {
+    ForeignKey::create()
+        .name("space_task_parent_id_space_id_fkey")
+        .from(SpaceTask::Table, (SpaceTask::ParentId, SpaceTask::SpaceId))
+        .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
+        .on_delete(ForeignKeyAction::NoAction)
         .to_owned()
 }
 

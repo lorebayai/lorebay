@@ -193,7 +193,7 @@ async fn disconnection_reason(
 /// `space` selects a Viewer role change; `None` selects a disconnection. Only
 /// interpolated names are shortened, preserving the rule wording.
 pub fn agent_work_reason(name: &str, space: Option<&str>) -> String {
-    let limit = super::task_state::TASK_REASON_MAX_CHARACTERS;
+    let limit = super::TASK_REASON_MAX_CHARACTERS;
     if let Some(space) = space {
         let rule = " became a Viewer of ";
         let space = bounded_reason_name(space, (limit - rule.len()) / 2);
@@ -205,7 +205,7 @@ pub fn agent_work_reason(name: &str, space: Option<&str>) -> String {
     }
 }
 
-fn bounded_reason_name(name: &str, limit: usize) -> String {
+pub(super) fn bounded_reason_name(name: &str, limit: usize) -> String {
     let mut chars = name.chars().map(|ch| {
         if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
             ' '

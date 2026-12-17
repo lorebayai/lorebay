@@ -203,7 +203,8 @@ send the same call again. Never use a key for another write.
 
 ### 10. Write the result
 
-Write the result with `update_task` in four sections, leaving out any that
+Write the result with `update_task`: a `headline` — one sentence with the
+conclusion first — and a `body` in four sections, leaving out any section that
 would be empty:
 
 - **Deliverables:** what was delivered, with links where possible, such as
@@ -215,8 +216,7 @@ would be empty:
 
 Update the result each time you finish a stretch and stop to wait for the
 person, not only when the session ends. Describe the whole piece of work so
-far, not just the last stretch. On `task.result_changed`, read the latest
-result and reconcile it before writing again.
+far, not just the last stretch; each `result` write replaces the whole result.
 
 For further work after an ended task, follow practice 13. Carry over what is
 still unresolved in its Open, so a reader needs only the latest task.
@@ -249,11 +249,12 @@ space leads can approve or decline a Rule change (through step-up), and if
 `say` states that step-up approval is not served on the server yet, tell the
 person accurately without inventing a link.
 
-The task may be `done` by then: the confirmation answers your question and is
-no ask for more work, so submit from the task without reopening it, then
-add the request's reference, such as `#R-3`, to the result's Deliverables. A
-session with no task proposes nothing: tell the person what you would have
-proposed.
+If the task has not ended yet, add the request's reference, such as `#R-3`, to
+the result's Deliverables before ending it. The task may already be `done` by
+then: the confirmation answers your question and is no ask for more work, so
+submit from the task without reopening it and leave its result as it is, since
+the request names its task. A session with no task proposes nothing: tell the
+person what you would have proposed.
 
 Never propose a change to the content of an entry you have not read in full,
 since the proposed content replaces the whole entry on approval: tell the
@@ -270,9 +271,15 @@ When the session has a task (practice 2), end it with `update_task` in three cas
 
 An ended task stays ended. For further work, follow practice 13.
 
-Set `done` when work is done, `failed` with a one-line `state_reason` when it
-could not be done, or `canceled` with a reason when the person drops it. `done`
-means you report the work done; it is not accepted.
+- **`done`:** when work is done, with a `result` `headline` (supplied here or
+  already in the draft); `done` means you report the work done, not that it is
+  accepted.
+- **`failed`:** when it could not be done, with a one-line `reason`, and `tried`,
+  `needs` and `next` where they apply (plus `result` if useful).
+- **`canceled`:** when the work is dropped or duplicated, with `reason` holding
+  `code` (`duplicate`, `not_needed`, `stopped` or `wont_do`), one-line `words`,
+  and `of` (the other task's `task_id`) when `code` is `duplicate`, plus
+  `side_effects` when the attempt already changed anything.
 
 When work cannot continue without the person, ask a Question with
 `ask_question`, `task_id` and `wait: true`, or ask for approval before an action

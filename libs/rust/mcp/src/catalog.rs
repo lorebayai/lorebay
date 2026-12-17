@@ -5,8 +5,8 @@ use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, DEFAULT_PAGE_SIZE,
     KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE,
-    MAX_PEOPLE_FILTER_IDS, RESULT_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS,
-    TaskGroup,
+    MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, RESULT_MAX_CHARACTERS,
+    TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TaskGroup,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
@@ -94,7 +94,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), oldest first, or include_results for result history, newest first with each writer and time. Choose at most one; limit and cursor page that history.",
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, body} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), oldest first, or include_results for result history, newest first with each version, result, writer and time. Choose at most one; limit and cursor page that history.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -337,14 +337,35 @@ fn create_task() -> (ToolName, Tool) {
 fn update_task() -> (ToolName, Tool) {
     tool(
         ToolName::UpdateTask,
-        "Change a task using task_id, not a task key. Provide at least one of title, state or result. While working or waiting, only the holder writes. Done cannot return to working; create a new task. Failed and canceled require a one-line reason. Waiting is derived from open holding Questions and Approvals. A result replaces the whole Markdown text and an empty string clears it. Pass the result_version it replaces; omit it or pass null for the first result. A mismatch returns task.result_changed. Returns the updated task, its title and result_version.",
+        "Change or end a task using task_id, not a task key. While working or waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Done, failed and canceled are final (create a new task instead): any title, result or different-state write on a finished task, or finishing a planned task, returns task.state_invalid. For draft changes (state omitted, planned or working), pass title and/or result ({headline?, body?}); result replaces the whole result and {} is refused. For done, pass title and/or result; the supplied or stored result must have a one-line headline (1-200 chars; body up to 100,000), repeating bare done with no title or result is a no-op, and reason, tried, needs, next and side_effects are refused. For failed, pass a one-line string reason (1-2,000 chars) and optional title, result and notes tried, needs and next (1-20,000 chars); side_effects is refused. For canceled, pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; one-line words 1-2,000 chars; of is another task_id in the same space, required only with duplicate) and optional side_effects (1-20,000 chars); title, result, tried, needs and next are refused. Returns the updated task and its task_title.",
         json!({
             "task_id":{"type":"string"},
             "title":{"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS},
             "state":{"type":"string", "enum":["planned", "working", "done", "failed", "canceled"]},
-            "state_reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
-            "result":{"type":"string", "maxLength":RESULT_MAX_CHARACTERS},
-            "result_version":{"type":["integer","null"], "minimum":1, "maximum":i64::MAX}
+            "reason":{
+                "type":["string","object"],
+                "minLength":1,
+                "maxLength":TASK_REASON_MAX_CHARACTERS,
+                "properties":{
+                    "code":{"type":"string", "enum":["duplicate", "not_needed", "stopped", "wont_do"]},
+                    "words":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
+                    "of":{"type":"string", "description":"Task ID of the duplicate task in the same space, required when code is duplicate."}
+                },
+                "required":["code", "words"],
+                "additionalProperties":false
+            },
+            "result":{
+                "type":"object",
+                "properties":{
+                    "headline":{"type":"string", "minLength":1, "maxLength":RESULT_HEADLINE_MAX_CHARACTERS},
+                    "body":{"type":"string", "maxLength":RESULT_MAX_CHARACTERS}
+                },
+                "additionalProperties":false
+            },
+            "tried":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
+            "needs":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
+            "next":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
+            "side_effects":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS}
         }),
         &["task_id"],
         false,

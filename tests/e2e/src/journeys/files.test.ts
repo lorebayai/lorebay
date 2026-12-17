@@ -81,12 +81,14 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
           encoding: "utf-8",
         }),
       );
-      // TODO(#658): Finish with a result headline once the server requires one.
       expect(
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
             task_id: task.task_id,
-            result: "Closed 21 bugs in two weeks; see bugs.txt.",
+            result: {
+              headline: "Closed 21 bugs in two weeks.",
+              body: "See bugs.txt for the weekly counts.",
+            },
             state: "done",
           }),
         ).state,
