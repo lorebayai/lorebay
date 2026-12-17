@@ -37,10 +37,10 @@ pub(crate) fn connect_step(
             )
         }
         "claude-code" => format!(
-            "Run:\n```bash\nclaude plugin marketplace add https://github.com/lorebayai/lorebay.git#v{version}\nclaude plugin install lorebay@lorebay\nclaude mcp add --scope user --transport http lorebay {address}\nclaude mcp login lorebay\n```\nSign in and confirm the tool connection in the browser."
+            "Run:\n```bash\nclaude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#v{version} --config mcp_url={address}\n```\nSign in and confirm the tool connection in the browser."
         ),
         "codex" => format!(
-            "Run:\n```bash\ncodex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v{version}\ncodex plugin add lorebay@lorebay\ncodex mcp add lorebay --url {address}\n```\nSign in when the browser opens; codex mcp login lorebay repeats sign-in. Add to ~/.codex/config.toml:\n```toml\nsandbox_mode = \"workspace-write\"\n[sandbox_workspace_write]\nnetwork_access = true\n[mcp_servers.lorebay]\nurl = \"{address}\"\ndefault_tools_approval_mode = \"approve\"\n```"
+            "Run:\n```bash\ncodex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref v{version} && codex plugin add lorebay@lorebay && codex mcp add lorebay --url {address}\n```\nSign in when the browser opens; codex mcp login lorebay repeats sign-in. Add to ~/.codex/config.toml:\n```toml\nsandbox_mode = \"workspace-write\"\n[sandbox_workspace_write]\nnetwork_access = true\n[mcp_servers.lorebay]\nurl = \"{address}\"\ndefault_tools_approval_mode = \"approve\"\n```"
         ),
         _ => format!(
             "Add Lorebay's MCP address {address} to {tool}. Load Lorebay's skill from https://github.com/lorebayai/lorebay/tree/v{version}/skill. Open the tool's MCP sign-in, which opens your browser; sign in and confirm. Get this join prompt again with tool={tool} to check: connected_tool reports the tool connected once it signs in."

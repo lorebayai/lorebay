@@ -1,6 +1,15 @@
 layer: "configuration"
 
 tasks:
+  check:
+    command: "python3 -B -m unittest discover -s skill/tests/integration -p 'test_*.py'"
+    inputs:
+      - "/skill/**/*"
+      - "/.claude-plugin/**/*"
+      - "/.agents/**/*"
+      - "/.moon/check-skill-plugin.sh"
+    options:
+      runFromWorkspaceRoot: true
   plugin:
     command: "bash .moon/check-skill-plugin.sh"
     inputs:

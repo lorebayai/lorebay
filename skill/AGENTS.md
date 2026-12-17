@@ -15,10 +15,13 @@ Follow these playbook fragments:
   `skill:plugin` checks that the marketplaces
   `../.claude-plugin/marketplace.json` for Claude Code and
   `../.agents/plugins/marketplace.json` for Codex each list only it, that its
-  manifests `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` are
-  identical and point `skills` at `./lorebay`, and that none of the four has
-  a `version`, so each harness's update follows the ref the person
-  installed, or declares an MCP server.
+  manifests `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` share
+  the same metadata and point `skills` at `./lorebay` and `hooks` at
+  `./hooks/hooks.json` with executable scripts, that neither manifest carries a
+  `version`, that Codex declares no `mcpServers` and Claude's `mcpServers` uses
+  only `${user_config.<key>}` placeholders declared in `userConfig`, and that
+  no file under `skill/`, `.claude-plugin/` or `.agents/` (outside
+  `skill/tests/`) embeds a server URL or MCP endpoint path.
 - Plugin files stay out of `lorebay/`.
 - The skill's text uses no harness-specific syntax, such as a tool namespace
   or a skill mention, so one copy serves every harness. It names the tools by
@@ -26,9 +29,9 @@ Follow these playbook fragments:
 - `SKILL.md` is the home of the agent practices: a change to a practice is a
   change to `SKILL.md`.
 - The `description` says the skill applies to every session in which
-  Lorebay's MCP server is registered in the harness, as `lorebay`, reachable
-  or not and whatever the first ask, so a harness loads it without the person
-  naming Lorebay.
+  Lorebay's MCP server is registered in the harness (as `lorebay` or by
+  Lorebay's plugin), reachable or not and whatever the first ask, so a harness
+  loads it without the person naming Lorebay.
 - `SKILL.md` states the content practice first, in its own sentence, then
   the 13 practices in session order. It states every requirement of a
   practice without a backstop, since only the skill enforces those practices.

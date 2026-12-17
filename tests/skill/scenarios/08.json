@@ -94,13 +94,13 @@
           "value": "#F-"
         },
         {
-          "label": "result references the proposal",
+          "label": "proposal links to the task",
           "query": {
-            "cli": ["task", "show", "{task}", "--space", "{space}"],
-            "path": ["result"]
+            "cli": ["request", "list", "--space", "{space}"],
+            "path": [0, "task", "key"]
           },
-          "op": "contains",
-          "value": "#R-"
+          "op": "equals",
+          "value": "{task}"
         }
       ]
     }

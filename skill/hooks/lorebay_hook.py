@@ -1,0 +1,980 @@
+#!/usr/bin/env python3
+import sys
+
+if sys.version_info < (3, 11):
+    raise SystemExit(0)
+
+from collections.abc import Callable
+import ctypes
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import signal
+import ssl
+import subprocess
+import tempfile
+import time
+
+_PROCESS_START = time.monotonic()
+
+import tomllib
+from typing import Any
+import urllib.error
+import urllib.parse
+import urllib.request
+
+# Keep below the 3s hook timeout so timeouts always exit 0 and trip backoff cleanly.
+REQUEST_DEADLINE_SECONDS = 2.5
+BACKOFF_SECONDS = 60.0
+DISCOVERY_TTL_SECONDS = 3600.0
+MAX_SESSIONS = 128
+GIT_TIMEOUT_SECONDS = 0.5
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+class _DeadlineExceeded(Exception):
+    pass
+
+
+WORK_TOOLS = frozenset({
+    "create_task",
+    "claim_task",
+    "update_task",
+    "add_checkpoint",
+    "propose_knowledge",
+    "ask_question",
+    "ask_approval",
+})
+SERVER_SCOPED_FIELDS = ("agent_id", "agent_name", "space_id", "space_slug", "tenant", "namespace")
+AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug")
+
+
+class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allowed_origin: tuple[str, str]):
+        self._allowed_origin = allowed_origin
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        next_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if next_req is None:
+            return None
+        target = urllib.parse.urlsplit(next_req.full_url)
+        if (target.scheme, target.netloc) != self._allowed_origin:
+            for key in list(next_req.headers):
+                if key.lower() == "authorization":
+                    del next_req.headers[key]
+        return next_req
+
+
+def _normalize_url(url: str | None) -> str | None:
+    if not isinstance(url, str):
+        return None
+    cleaned = url.strip().rstrip("/")
+    return cleaned or None
+
+
+def is_allowed_url(url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https" and bool(parts.netloc):
+        return True
+    return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
+
+
+def extract_namespace(mcp_url: str) -> str | None:
+    path = urllib.parse.urlsplit(mcp_url).path.rstrip("/")
+    if not path:
+        return None
+    slug = path.rsplit("/", 1)[-1]
+    return slug or None
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def update_json_file(path: Path, mutator: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_path = path.with_suffix(".lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        current = read_json(path)
+        updated = mutator(current)
+        tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        try:
+            os.chmod(tmp_name, 0o600)
+            with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
+                json.dump(updated, handle, indent=2)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        return updated
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def claude_config_dir() -> Path:
+    raw = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    return Path(raw) if raw else Path.home() / ".claude"
+
+
+def codex_home() -> Path:
+    raw = os.environ.get("CODEX_HOME", "").strip()
+    return Path(raw) if raw else Path.home() / ".codex"
+
+
+def _read_claude_mcp_url() -> str | None:
+    env_url = _normalize_url(os.environ.get("CLAUDE_PLUGIN_OPTION_MCP_URL"))
+    if env_url:
+        return env_url
+    settings = read_json(claude_config_dir() / "settings.json")
+    configs = settings.get("pluginConfigs")
+    if not isinstance(configs, dict):
+        return None
+    entry = configs.get("lorebay@lorebay")
+    if not isinstance(entry, dict):
+        for key, value in configs.items():
+            if isinstance(key, str) and key.startswith("lorebay@") and isinstance(value, dict):
+                entry = value
+                break
+    if not isinstance(entry, dict):
+        return None
+    options = entry.get("options")
+    return _normalize_url(options.get("mcp_url")) if isinstance(options, dict) else None
+
+
+def _read_codex_config() -> dict[str, Any]:
+    path = codex_home() / "config.toml"
+    try:
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def _read_codex_mcp_url() -> str | None:
+    servers = _read_codex_config().get("mcp_servers")
+    if not isinstance(servers, dict):
+        return None
+    lorebay = servers.get("lorebay")
+    return _normalize_url(lorebay.get("url")) if isinstance(lorebay, dict) else None
+
+
+def _classify_plugin_path(path: Path, codex_dir: Path, claude_dir: Path) -> str | None:
+    resolved = path.expanduser().resolve()
+    if resolved.is_relative_to(codex_dir) or ".codex" in resolved.parts:
+        return "codex"
+    if resolved.is_relative_to(claude_dir) or ".claude" in resolved.parts:
+        return "claude"
+    return None
+
+
+def detect_harness() -> str | None:
+    if os.environ.get("CLAUDE_PLUGIN_OPTION_MCP_URL", "").strip():
+        return "claude"
+    codex_dir = codex_home().expanduser().resolve()
+    claude_dir = claude_config_dir().expanduser().resolve()
+    candidates = [
+        Path(raw)
+        for key in ("PLUGIN_ROOT", "PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA")
+        if (raw := os.environ.get(key, "").strip())
+    ]
+    candidates.append(Path(__file__))
+    for candidate in candidates:
+        harness = _classify_plugin_path(candidate, codex_dir, claude_dir)
+        if harness is not None:
+            return harness
+    if os.environ.get("PLUGIN_ROOT", "").strip() or os.environ.get("PLUGIN_DATA", "").strip():
+        return "codex"
+    has_codex = bool(os.environ.get("CODEX_HOME", "").strip())
+    has_claude = bool(os.environ.get("CLAUDE_CONFIG_DIR", "").strip())
+    if has_codex and not has_claude:
+        return "codex"
+    if has_claude and not has_codex:
+        return "claude"
+    if os.environ.get("CLAUDE_PLUGIN_DATA", "").strip():
+        return "claude"
+    if _read_claude_mcp_url():
+        return "claude"
+    if _read_codex_mcp_url():
+        return "codex"
+    return None
+
+
+def state_paths(harness: str) -> dict[str, Path]:
+    if harness == "claude":
+        plugin_data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
+        if plugin_data:
+            base = Path(plugin_data)
+            return {name: base / f"{name}.json" for name in ("choices", "sessions", "circuit", "discovery")}
+        base = claude_config_dir()
+    else:
+        base = codex_home()
+    return {name: base / f"lorebay-{name}.json" for name in ("choices", "sessions", "circuit", "discovery")}
+
+
+def read_mcp_url(harness: str) -> str | None:
+    return _read_claude_mcp_url() if harness == "claude" else _read_codex_mcp_url()
+
+
+def _extract_token_from_entry(entry: dict[str, Any]) -> str | None:
+    for key in ("accessToken", "access_token"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    nested = entry.get("token_response")
+    if isinstance(nested, dict):
+        value = nested.get("access_token") or nested.get("accessToken")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _entry_matches_server(key: str, entry: dict[str, Any], mcp_url: str) -> bool:
+    for field in ("serverUrl", "server_url", "url"):
+        val = _normalize_url(entry.get(field))
+        if val:
+            return val == mcp_url
+    name = entry.get("serverName") or entry.get("server_name")
+    if isinstance(name, str) and name in {"lorebay", "plugin:lorebay:lorebay"}:
+        return True
+    return key.startswith("lorebay|") or key.startswith("plugin:lorebay:lorebay|") or key == mcp_url
+
+
+def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str) -> str | None:
+    if harness == "claude":
+        oauth = data.get("mcpOAuth")
+        if not isinstance(oauth, dict):
+            return None
+        items = oauth.items()
+    else:
+        items = data.items()
+    for key, entry in items:
+        if isinstance(key, str) and isinstance(entry, dict) and _entry_matches_server(key, entry, mcp_url):
+            token = _extract_token_from_entry(entry)
+            if token:
+                return token
+    return None
+
+
+def _read_mac_keychain_json(service: str) -> dict[str, Any] | None:
+    if sys.platform != "darwin":
+        return None
+    try:
+        security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+        security.SecKeychainSetUserInteractionAllowed.argtypes = [ctypes.c_bool]
+        security.SecKeychainSetUserInteractionAllowed.restype = ctypes.c_int32
+        security.SecKeychainFindGenericPassword.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.c_void_p,
+        ]
+        security.SecKeychainFindGenericPassword.restype = ctypes.c_int32
+        security.SecKeychainItemFreeContent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        security.SecKeychainItemFreeContent.restype = ctypes.c_int32
+    except (OSError, AttributeError):
+        return None
+
+    # Disallow SecurityAgent prompts by OS guarantee before touching Keychain items.
+    if security.SecKeychainSetUserInteractionAllowed(False) != 0:
+        return None
+    service_bytes = service.encode("utf-8")
+    password_len = ctypes.c_uint32(0)
+    password_data = ctypes.c_void_p(None)
+    try:
+        status = security.SecKeychainFindGenericPassword(
+            None,
+            len(service_bytes),
+            service_bytes,
+            0,
+            None,
+            ctypes.byref(password_len),
+            ctypes.byref(password_data),
+            None,
+        )
+        if status != 0 or not password_data.value or password_len.value == 0:
+            return None
+        raw = ctypes.string_at(password_data.value, password_len.value).decode("utf-8")
+    except (OSError, UnicodeDecodeError, ValueError, ctypes.ArgumentError):
+        return None
+    finally:
+        if password_data.value:
+            security.SecKeychainItemFreeContent(None, password_data)
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except ValueError:
+        return None
+
+
+def read_access_token(harness: str, mcp_url: str) -> str | None:
+    cred_path = (claude_config_dir() if harness == "claude" else codex_home()) / ".credentials.json"
+    if cred_path.is_file():
+        token = _find_token_in_store(read_json(cred_path), harness, mcp_url)
+        if token:
+            return token
+    if sys.platform != "darwin":
+        return None
+    if harness == "claude":
+        cfg = os.path.realpath(claude_config_dir())
+        default_cfg = os.path.realpath(Path.home() / ".claude")
+        service = (
+            "Claude Code-credentials"
+            if cfg == default_cfg
+            else "Claude Code-credentials-" + hashlib.sha256(cfg.encode("utf-8")).hexdigest()[:8]
+        )
+    else:
+        if _read_codex_config().get("mcp_oauth_credentials_store") == "file":
+            return None
+        service = "Codex MCP Credentials"
+    store = _read_mac_keychain_json(service)
+    return _find_token_in_store(store, harness, mcp_url) if store else None
+
+
+def build_ssl_context() -> ssl.SSLContext:
+    for var in ("SSL_CERT_FILE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE"):
+        cafile = os.environ.get(var, "").strip()
+        if cafile and Path(cafile).is_file():
+            return ssl.create_default_context(cafile=cafile)
+    return ssl.create_default_context()
+
+
+def http_get_json(
+    url: str,
+    timeout: float,
+    headers: dict[str, str] | None,
+    ssl_ctx: ssl.SSLContext,
+) -> tuple[int, dict[str, Any] | None]:
+    parts = urllib.parse.urlsplit(url)
+    opener = urllib.request.build_opener(
+        _SingleOriginRedirectHandler((parts.scheme, parts.netloc)),
+        urllib.request.HTTPSHandler(context=ssl_ctx),
+    )
+    request = urllib.request.Request(url, headers=headers or {}, method="GET")
+    try:
+        with opener.open(request, timeout=max(0.1, timeout)) as response:
+            body = response.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(body)
+            except ValueError:
+                parsed = None
+            return response.status, parsed if isinstance(parsed, dict) else None
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            parsed = None
+        return err.code, parsed if isinstance(parsed, dict) else None
+
+
+def discover_api_base(
+    mcp_url: str,
+    discovery_path: Path,
+    deadline: float,
+    ssl_ctx: ssl.SSLContext,
+) -> tuple[str | None, bool]:
+    now = time.time()
+    cache = read_json(discovery_path).get("servers", {})
+    if isinstance(cache, dict):
+        cached = cache.get(mcp_url)
+        if isinstance(cached, dict):
+            base = _normalize_url(cached.get("api_base"))
+            expires_at = cached.get("expires_at", 0)
+            if base and is_allowed_url(base) and isinstance(expires_at, (int, float)) and expires_at > now:
+                return base, False
+
+    parts = urllib.parse.urlsplit(mcp_url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    path = parts.path.rstrip("/")
+    candidates = [
+        (f"{origin}/.well-known/oauth-protected-resource{path}", "authorization_servers"),
+        (f"{origin}/v1/discovery", "bases"),
+    ]
+    network_failed = False
+    for url, kind in candidates:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            return None, True
+        try:
+            status, body = http_get_json(url, remaining, {"Accept": "application/json"}, ssl_ctx)
+        except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+            network_failed = True
+            continue
+        if status != 200 or not isinstance(body, dict):
+            if status >= 500:
+                network_failed = True
+            continue
+        api_base = None
+        if kind == "authorization_servers":
+            auth_servers = body.get("authorization_servers")
+            if isinstance(auth_servers, list) and auth_servers:
+                api_base = _normalize_url(auth_servers[0])
+        else:
+            bases = body.get("bases")
+            if isinstance(bases, dict):
+                api_base = _normalize_url(bases.get("api"))
+        if api_base and is_allowed_url(api_base):
+            def save_cache(data: dict[str, Any]) -> dict[str, Any]:
+                servers = data.get("servers")
+                if not isinstance(servers, dict):
+                    servers = {}
+                servers[mcp_url] = {"api_base": api_base, "expires_at": time.time() + DISCOVERY_TTL_SECONDS}
+                return {"version": 1, "servers": servers}
+
+            update_json_file(discovery_path, save_cache)
+            return api_base, False
+    return None, network_failed
+
+
+def git_locations(cwd: str, timeout: float = GIT_TIMEOUT_SECONDS) -> tuple[str, str] | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--git-common-dir", "--show-toplevel"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return None
+    common = Path(lines[0])
+    if not common.is_absolute():
+        common = Path(cwd) / common
+    resolved = Path(os.path.realpath(common))
+    repo_root = str(resolved.parent if resolved.name == ".git" else resolved)
+    worktree_root = os.path.realpath(lines[1])
+    return repo_root, worktree_root
+
+
+def longest_folder_match(
+    folders: dict[str, Any],
+    real_cwd: str,
+    min_root: str | None = None,
+) -> tuple[str, dict[str, Any]] | None:
+    target = Path(real_cwd)
+    boundary = Path(min_root) if min_root else None
+    best: tuple[int, str, dict[str, Any]] | None = None
+    for raw_key, entry in folders.items():
+        if not isinstance(raw_key, str) or not raw_key.strip() or not isinstance(entry, dict):
+            continue
+        folder = Path(os.path.realpath(raw_key))
+        if boundary is not None and folder != boundary and boundary not in folder.parents:
+            continue
+        if target == folder or folder in target.parents:
+            depth = len(folder.parts)
+            if best is None or depth > best[0]:
+                best = (depth, raw_key, entry)
+    return (best[1], best[2]) if best else None
+
+
+def _find_repo_entry(repos: dict[str, Any], repo_root: str) -> tuple[str, dict[str, Any]] | None:
+    direct = repos.get(repo_root)
+    if isinstance(direct, dict):
+        return repo_root, direct
+    for raw_key, candidate in repos.items():
+        if (
+            isinstance(raw_key, str)
+            and raw_key.strip()
+            and isinstance(candidate, dict)
+            and os.path.realpath(raw_key) == repo_root
+        ):
+            return raw_key, candidate
+    return None
+
+
+def resolve_saved_choice(
+    choices: dict[str, Any],
+    real_cwd: str,
+    mcp_url: str,
+    deadline: float | None = None,
+) -> dict[str, Any] | None:
+    git_loc = None
+    if deadline is None:
+        git_loc = git_locations(real_cwd)
+    else:
+        remaining = deadline - time.monotonic()
+        if remaining > 0.05:
+            git_loc = git_locations(real_cwd, timeout=min(GIT_TIMEOUT_SECONDS, remaining))
+    repo_root, worktree_root = git_loc if git_loc else (None, None)
+
+    folders = choices.get("folders")
+    if isinstance(folders, dict):
+        matched = longest_folder_match(folders, real_cwd, min_root=worktree_root)
+        if matched is not None:
+            entry = matched[1]
+            return entry if _normalize_url(entry.get("server")) == mcp_url else None
+    repos = choices.get("repositories")
+    if repo_root and isinstance(repos, dict):
+        found = _find_repo_entry(repos, repo_root)
+        if found is not None and _normalize_url(found[1].get("server")) == mcp_url:
+            return found[1]
+    return None
+
+
+def prune_sessions(sessions: dict[str, Any]) -> dict[str, Any]:
+    items = [(k, v) for k, v in sessions.items() if isinstance(k, str) and isinstance(v, dict)]
+    if len(items) <= MAX_SESSIONS:
+        return dict(items)
+    items.sort(key=lambda pair: float(pair[1].get("updated_at", 0)), reverse=True)
+    return dict(items[:MAX_SESSIONS])
+
+
+def _emit_session_context(text: str) -> int:
+    payload = {
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": text,
+        }
+    }
+    sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    return 0
+
+
+def _trip_circuit(circuit_path: Path, mcp_url: str) -> None:
+    skip_until = time.time() + BACKOFF_SECONDS
+
+    def mutate(data: dict[str, Any]) -> dict[str, Any]:
+        servers = data.get("servers")
+        if not isinstance(servers, dict):
+            servers = {}
+        servers[mcp_url] = {"skip_until": skip_until}
+        return {"version": 1, "servers": servers}
+
+    update_json_file(circuit_path, mutate)
+
+
+def _circuit_open(circuit_path: Path, mcp_url: str) -> bool:
+    servers = read_json(circuit_path).get("servers")
+    if not isinstance(servers, dict):
+        return False
+    entry = servers.get(mcp_url)
+    if not isinstance(entry, dict):
+        return False
+    skip_until = entry.get("skip_until")
+    return isinstance(skip_until, (int, float)) and skip_until > time.time()
+
+
+def _format_session_start(session_id: str, data: dict[str, Any]) -> str:
+    lines = [f"Lorebay session_id: {session_id}"]
+    for key in ("notice", "text"):
+        val = data.get(key)
+        if isinstance(val, str) and val:
+            lines.append(val)
+    lines.append(json.dumps(data, separators=(",", ":")))
+    return "\n".join(lines)
+
+
+def handle_session_start(payload: dict[str, Any]) -> int:
+    harness = detect_harness()
+    if not harness:
+        return 0
+    mcp_url = read_mcp_url(harness)
+    if not mcp_url or not is_allowed_url(mcp_url):
+        return 0
+    namespace = extract_namespace(mcp_url)
+    if not namespace:
+        return 0
+    session_id = payload.get("session_id") or payload.get("thread_id")
+    if not isinstance(session_id, str) or not session_id.strip():
+        return 0
+    session_id = session_id.strip()
+    raw_cwd = payload.get("cwd")
+    real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
+    source = payload.get("source") if isinstance(payload.get("source"), str) else "startup"
+    paths = state_paths(harness)
+
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    # Resolve session binding before network checks so PostToolUse always has start_cwd.
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    existing = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
+
+    if source in {"resume", "compact"} and existing and _normalize_url(existing.get("server")) == mcp_url:
+        raw_start = existing.get("start_cwd")
+        start_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else real_cwd
+        agent_id = existing.get("agent_id")
+        space = existing.get("space_id") or existing.get("space_slug")
+    else:
+        start_cwd = real_cwd
+        choice = resolve_saved_choice(read_json(paths["choices"]), start_cwd, mcp_url, deadline=deadline) or {}
+        agent_id = choice.get("agent_id")
+        space = choice.get("space_id") or choice.get("space_slug")
+
+        def init_session(doc: dict[str, Any]) -> dict[str, Any]:
+            current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+            entry = {
+                "start_cwd": start_cwd,
+                "agent_id": agent_id,
+                "agent_name": choice.get("agent_name"),
+                "space_id": choice.get("space_id"),
+                "space_slug": choice.get("space_slug"),
+                "tenant": choice.get("tenant") or namespace,
+                "server": mcp_url,
+                "updated_at": time.time(),
+            }
+            current[session_id] = {k: v for k, v in entry.items() if v is not None}
+            return {"version": 1, "sessions": prune_sessions(current)}
+
+        update_json_file(paths["sessions"], init_session)
+
+    if _circuit_open(paths["circuit"], mcp_url):
+        return 0
+
+    token = read_access_token(harness, mcp_url)
+    if not token:
+        return _emit_session_context(
+            f"Lorebay session_id: {session_id}\nCall get_session_start over MCP to sign in or start your Lorebay session."
+        )
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.05:
+        _trip_circuit(paths["circuit"], mcp_url)
+        return 0
+
+    ssl_ctx = build_ssl_context()
+
+    def _raise_deadline(_signum: int, _frame: Any) -> None:
+        raise _DeadlineExceeded()
+
+    prev_handler = signal.signal(signal.SIGALRM, _raise_deadline)
+    signal.setitimer(signal.ITIMER_REAL, max(0.05, remaining))
+    try:
+        api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
+        if not api_base:
+            if discovery_failed:
+                _trip_circuit(paths["circuit"], mcp_url)
+            return 0
+
+        params: dict[str, str] = {"session_id": session_id}
+        if isinstance(agent_id, str) and agent_id:
+            params["agent_id"] = agent_id
+        if isinstance(space, str) and space:
+            params["space"] = space
+        url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/session-start?{urllib.parse.urlencode(params)}"
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.05:
+            _trip_circuit(paths["circuit"], mcp_url)
+            return 0
+
+        try:
+            status, body = http_get_json(
+                url,
+                remaining,
+                {"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                ssl_ctx,
+            )
+        except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+            _trip_circuit(paths["circuit"], mcp_url)
+            return 0
+    except _DeadlineExceeded:
+        _trip_circuit(paths["circuit"], mcp_url)
+        return 0
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, prev_handler)
+
+    if status >= 500:
+        _trip_circuit(paths["circuit"], mcp_url)
+        return 0
+    if status == 401:
+        return _emit_session_context(
+            f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP."
+        )
+    if status in {403, 404}:
+        detail = body.get("detail") if isinstance(body, dict) and isinstance(body.get("detail"), str) else None
+        message = detail or f"Lorebay returned HTTP {status}."
+        return _emit_session_context(f"Lorebay session_id: {session_id}\n{message}")
+    if status != 200 or not isinstance(body, dict):
+        return 0
+
+    fields = _extract_fields("get_session_start", {}, body, None)
+    if fields is None:
+        space_obj = body.get("space") if isinstance(body.get("space"), dict) else {}
+        fields = {}
+        if isinstance(space_obj.get("id"), str) and space_obj["id"]:
+            fields["space_id"] = space_obj["id"]
+        if isinstance(space_obj.get("slug"), str) and space_obj["slug"]:
+            fields["space_slug"] = space_obj["slug"]
+
+    def update_session(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
+        updated = _merge_entry(entry, fields, namespace, mcp_url)
+        raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+        updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
+        updated["updated_at"] = time.time()
+        current[session_id] = updated
+        return {"version": 1, "sessions": prune_sessions(current)}
+
+    update_json_file(paths["sessions"], update_session)
+    return _emit_session_context(_format_session_start(session_id, body))
+
+
+def _is_error_payload(doc: dict[str, Any]) -> bool:
+    if "error" in doc and "outcome" not in doc:
+        return True
+    status = doc.get("status")
+    return isinstance(status, int) and not isinstance(status, bool) and status >= 400 and "code" in doc
+
+
+def extract_tool_result(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    if isinstance(raw, dict):
+        if raw.get("isError") is True or raw.get("is_error") is True:
+            return None
+        structured = raw.get("structuredContent") or raw.get("structured_content")
+        if isinstance(structured, dict):
+            return None if _is_error_payload(structured) else structured
+        content = raw.get("content")
+        if isinstance(content, list):
+            return extract_tool_result(content)
+        return None if _is_error_payload(raw) else raw
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+                parsed = extract_tool_result(item["text"])
+                if parsed is not None:
+                    return parsed
+    return None
+
+
+def _extract_fields(
+    bare_name: str,
+    tool_input: dict[str, Any],
+    result: dict[str, Any],
+    session_rec: dict[str, Any] | None,
+) -> dict[str, str] | None:
+    agent_id = agent_name = space_id = space_slug = None
+    if bare_name == "join_space":
+        if result.get("join") != "joined":
+            return None
+        agent = result.get("agent") if isinstance(result.get("agent"), dict) else {}
+        admission = result.get("admission") if isinstance(result.get("admission"), dict) else {}
+        agent_id, agent_name = agent.get("id"), agent.get("name")
+        space_id = admission.get("space_id")
+    elif bare_name == "create_space":
+        space_wrap = result.get("space") if isinstance(result.get("space"), dict) else {}
+        space_obj = space_wrap.get("space") if isinstance(space_wrap.get("space"), dict) else space_wrap
+        ss = result.get("session_start") if isinstance(result.get("session_start"), dict) else {}
+        agent = ss.get("agent") if isinstance(ss.get("agent"), dict) else {}
+        agent_id, agent_name = agent.get("id"), agent.get("name")
+        space_id, space_slug = space_obj.get("id"), space_obj.get("slug")
+    elif bare_name == "get_session_start":
+        agent = result.get("agent") if isinstance(result.get("agent"), dict) else {}
+        space_obj = result.get("space") if isinstance(result.get("space"), dict) else {}
+        agent_id, agent_name = agent.get("id"), agent.get("name")
+        space_id, space_slug = space_obj.get("id"), space_obj.get("slug")
+    elif bare_name in WORK_TOOLS:
+        explicit_agent = tool_input.get("agent_id")
+        if isinstance(explicit_agent, str) and explicit_agent.strip():
+            agent_id = explicit_agent.strip()
+        elif session_rec:
+            agent_id = session_rec.get("agent_id")
+        same_session_agent = bool(
+            session_rec and isinstance(agent_id, str) and agent_id and agent_id == session_rec.get("agent_id")
+        )
+        if same_session_agent:
+            agent_name = session_rec.get("agent_name")
+        if isinstance(tool_input.get("space_id"), str) and tool_input["space_id"].strip():
+            space_id = tool_input["space_id"].strip()
+        elif isinstance(result.get("space"), dict):
+            space_id = result["space"].get("id")
+            space_slug = result["space"].get("slug")
+        elif isinstance(result.get("space_id"), str) and result["space_id"].strip():
+            space_id = result["space_id"].strip()
+        elif same_session_agent:
+            space_id = session_rec.get("space_id")
+            space_slug = session_rec.get("space_slug")
+    else:
+        return None
+
+    if not isinstance(agent_id, str) or not agent_id:
+        return None
+    fields = {"agent_id": agent_id}
+    if isinstance(agent_name, str) and agent_name:
+        fields["agent_name"] = agent_name
+    if isinstance(space_id, str) and space_id:
+        fields["space_id"] = space_id
+    if isinstance(space_slug, str) and space_slug:
+        fields["space_slug"] = space_slug
+    return fields
+
+
+def _merge_entry(entry: dict[str, Any], fields: dict[str, str], namespace: str, mcp_url: str) -> dict[str, Any]:
+    merged = dict(entry)
+    if _normalize_url(merged.get("server")) != mcp_url:
+        for key in SERVER_SCOPED_FIELDS:
+            merged.pop(key, None)
+    new_agent_id = fields.get("agent_id")
+    if new_agent_id:
+        old_agent_id = merged.get("agent_id")
+        if old_agent_id and new_agent_id != old_agent_id:
+            for key in AGENT_SCOPED_FIELDS:
+                merged.pop(key, None)
+        elif not old_agent_id and "agent_name" not in fields:
+            merged.pop("agent_name", None)
+        merged["agent_id"] = new_agent_id
+    if "agent_name" in fields:
+        merged["agent_name"] = fields["agent_name"]
+    old_space_id = merged.get("space_id")
+    old_space_slug = merged.get("space_slug")
+    if "space_id" in fields:
+        merged["space_id"] = fields["space_id"]
+        if old_space_id != fields["space_id"] and "space_slug" not in fields:
+            merged.pop("space_slug", None)
+    if "space_slug" in fields:
+        merged["space_slug"] = fields["space_slug"]
+        if old_space_slug != fields["space_slug"] and "space_id" not in fields:
+            merged.pop("space_id", None)
+    merged["tenant"] = namespace
+    merged["server"] = mcp_url
+    return merged
+
+
+def handle_post_tool_use(payload: dict[str, Any]) -> int:
+    harness = detect_harness()
+    if not harness:
+        return 0
+    mcp_url = read_mcp_url(harness)
+    if not mcp_url or not is_allowed_url(mcp_url):
+        return 0
+    namespace = extract_namespace(mcp_url)
+    if not namespace:
+        return 0
+    tool_name = payload.get("tool_name")
+    if not isinstance(tool_name, str) or not tool_name:
+        return 0
+    bare_name = tool_name.rsplit("__", 1)[-1]
+    result = extract_tool_result(payload.get("tool_response"))
+    if result is None:
+        return 0
+    raw_input = payload.get("tool_input")
+    if isinstance(raw_input, str):
+        try:
+            raw_input = json.loads(raw_input)
+        except ValueError:
+            raw_input = {}
+    tool_input = raw_input if isinstance(raw_input, dict) else {}
+
+    session_id = payload.get("session_id") or payload.get("thread_id")
+    session_id = session_id.strip() if isinstance(session_id, str) and session_id.strip() else None
+    raw_cwd = payload.get("cwd")
+    fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
+    paths = state_paths(harness)
+
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    session_rec = sessions.get(session_id) if (session_id and isinstance(sessions.get(session_id), dict)) else None
+    active_session_rec = (
+        session_rec if (session_rec and _normalize_url(session_rec.get("server")) == mcp_url) else None
+    )
+    raw_start = active_session_rec.get("start_cwd") if active_session_rec else None
+    save_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else fallback_cwd
+
+    fields = _extract_fields(bare_name, tool_input, result, active_session_rec)
+    if fields is None:
+        return 0
+
+    if session_id:
+        def update_session(doc: dict[str, Any]) -> dict[str, Any]:
+            current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+            entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
+            updated = _merge_entry(entry, fields, namespace, mcp_url)
+            entry_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+            updated["start_cwd"] = entry_start if isinstance(entry_start, str) and entry_start.strip() else save_cwd
+            updated["updated_at"] = time.time()
+            current[session_id] = updated
+            return {"version": 1, "sessions": prune_sessions(current)}
+
+        update_json_file(paths["sessions"], update_session)
+
+    git_loc = git_locations(save_cwd)
+    repo_root, worktree_root = git_loc if git_loc else (None, None)
+
+    def update_choices(doc: dict[str, Any]) -> dict[str, Any]:
+        repos = doc.get("repositories") if isinstance(doc.get("repositories"), dict) else {}
+        folders = doc.get("folders") if isinstance(doc.get("folders"), dict) else {}
+        matched = longest_folder_match(folders, save_cwd, min_root=worktree_root)
+        if matched is not None:
+            folders[matched[0]] = _merge_entry(matched[1], fields, namespace, mcp_url)
+        elif repo_root is None:
+            folders[save_cwd] = _merge_entry({}, fields, namespace, mcp_url)
+        else:
+            found = _find_repo_entry(repos, repo_root)
+            if found is not None:
+                repo_key, existing = found
+            else:
+                repo_key, existing = repo_root, {}
+            repos[repo_key] = _merge_entry(existing, fields, namespace, mcp_url)
+        result_doc = dict(doc)
+        result_doc["version"] = 1
+        result_doc["repositories"] = repos
+        result_doc["folders"] = folders
+        return result_doc
+
+    update_json_file(paths["choices"], update_choices)
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        return 0
+    mode = sys.argv[1]
+    raw = sys.stdin.read()
+    if not raw.strip():
+        return 0
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return 0
+    if not isinstance(payload, dict):
+        return 0
+    if mode == "session-start":
+        return handle_session_start(payload)
+    if mode == "post-tool-use":
+        return handle_post_tool_use(payload)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception:
+        raise SystemExit(0)

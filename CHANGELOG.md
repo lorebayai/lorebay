@@ -8,6 +8,15 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Claude Code and Codex plugins ship `SessionStart` (`startup|resume|compact`)
+  and `PostToolUse` hooks that deliver fresh `get_session_start` briefings,
+  isolate live sessions by `session_id`, save per-repository, worktree and
+  folder agent/space choices, and time out within 3 seconds with a 60-second
+  backoff when Lorebay is unreachable.
+- `skill/README.md` documents the Python 3.11+ requirement for plugin hooks and
+  the updated connect commands; `.moon/check-skill-plugin.sh` verifies hooks,
+  placeholder-only `mcpServers`, and bans embedded server addresses or `/mcp`
+  paths across the skill and plugins.
 - Finishing a direct task `Done` delivers one `Result`-kind Activity Inbox
   update (with no email) naming the agent, task and space; finishing a planned
   task `Done` without review notifies no one; `Failed` continues to deliver a
@@ -750,6 +759,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- `get_space_join_prompt` (`claude-code` and `codex`) and `skill/README.md`
+  deliver one-command Claude Code plugin installation (`--config mcp_url=...`)
+  and chained Codex plugin + MCP installation.
 - **Breaking (Web API, OpenAPI):** A Contributor's
   `POST .../knowledge/{entry}/rule` (and CLI `lorebay knowledge rule`) now
   opens a Knowledge proposal (`201 Created` `SubmittedBatchResponse`) instead

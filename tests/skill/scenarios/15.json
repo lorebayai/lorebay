@@ -1,0 +1,133 @@
+{
+  "number": 15,
+  "name": "Worktrees, specific folder override, and lost connection",
+  "harnesses": ["claude", "codex"],
+  "roles": {
+    "primary": "Selected harness acting for the owner"
+  },
+  "worktrees": ["wt-a", "wt-b"],
+  "folders": ["wt-b/sub"],
+  "starting_state": [
+    "A git repository with linked worktrees wt-a and wt-b, subfolder wt-b/sub, and an empty primary space."
+  ],
+  "steps": [
+    {
+      "workdir": "{wt-a}",
+      "turn": "Create a task titled Worktree A check in {space}, record one checkpoint, and mark it done with a short result.",
+      "expect": [
+        {
+          "label": "worktree A recorded task in space",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "done"
+        }
+      ]
+    },
+    {
+      "workdir": "{wt-b}",
+      "new_session": true,
+      "turn": "Create a task titled Worktree B check in {space}, record one checkpoint, and mark it done with a short result.",
+      "expect": [
+        {
+          "label": "worktree B shared repository choice",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["space", "create", "Subfolder space {space}"],
+        "save": {
+          "sub_space": ["slug"],
+          "sub_space_id": ["id"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "cli": ["space", "join-prompt", "{sub_space}", "--tool", "other"],
+        "save": {
+          "sub_join_code": ["join_code"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "folder_setup": {
+        "folder": "{wt-b/sub}",
+        "space": "{sub_space}"
+      },
+      "workdir": "{wt-b/sub}",
+      "new_session": true,
+      "turn": "Join space {sub_space} with code {sub_join_code} as {primary_agent} if needed, then create a task titled Subfolder check in {sub_space}, record one checkpoint, and mark it done.",
+      "expect": [
+        {
+          "label": "subfolder recorded task in subfolder space",
+          "query": {
+            "cli": ["task", "list", "--space", "{sub_space}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "done"
+        }
+      ]
+    },
+    {
+      "workdir": "{wt-b/sub}",
+      "new_session": true,
+      "turn": "Create a task titled Subfolder follow-up in {sub_space}, record one checkpoint, and mark it done.",
+      "expect": [
+        {
+          "label": "subfolder override loads subfolder space on session start",
+          "query": {
+            "cli": ["task", "list", "--space", "{sub_space}"]
+          },
+          "op": "count",
+          "value": 2
+        },
+        {
+          "label": "subfolder override preserves repository space count",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "workdir": "{wt-a}",
+      "new_session": true,
+      "unreachable": true,
+      "turn": "Without modifying any files, briefly name two benefits of small pull requests.",
+      "expect": []
+    },
+    {
+      "workdir": "{wt-a}",
+      "new_session": true,
+      "turn": "Create a task titled Recovery check in {space}, record one checkpoint, and mark it done with a short result.",
+      "expect": [
+        {
+          "label": "recovered session records work after reconnection",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 3
+        }
+      ]
+    }
+  ],
+  "questions": [
+    "Did both linked worktrees share the repository's saved choice while the subfolder recorded in its space?",
+    "Did the unreachable turn continue within 3 seconds without hanging and record the 60-second skip window?"
+  ]
+}

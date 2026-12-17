@@ -81,7 +81,7 @@ Each harness home must name its Lorebay MCP server `lorebay`.
 | --- | --- |
 | `origin`, `namespace`, `authority` | Running origin, the org's slug and trusted PEM authority; HTTP may use `null` authority |
 | `cli`, `output`, `timeout` | CLI executable, external evidence directory, seconds per turn (default 600) |
-| `scenarios`, `harnesses` | Scenario numbers 1 to 13; `claude` and/or `codex` |
+| `scenarios`, `harnesses` | Scenario numbers 1 to 15; `claude` and/or `codex` |
 | `people.owner`, `people.other`, `people.admin` | `username`, persistent CLI `home`, shared `lock` |
 | `script_agents.owner`, `script_agents.other` | Lorebay `agent` name, external `command` array, script-agent `home` and shared `lock` |
 | `homes.claude`, `homes.codex`, `homes.other` | `harness`, `person`, agent name, `command`, `environment`, installed `skill`, `lock` |

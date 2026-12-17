@@ -1,11 +1,11 @@
 ---
 name: lorebay
-description: How to record your work for the person in Lorebay. Use in every session in which the MCP server `lorebay` is registered in the harness, reachable or not, whatever the first ask, even when the person never names Lorebay.
+description: How to record your work for the person in Lorebay. Use in every session in which Lorebay's MCP server is registered in the harness (as `lorebay` or by Lorebay's plugin), reachable or not, whatever the first ask, even when the person never names Lorebay.
 ---
 
 # Lorebay
 
-The tools of the MCP server `lorebay` are named here by their bare names, such
+Lorebay's MCP tools are named here by their bare names, such
 as `add_checkpoint`; follow the descriptions and argument schemas the server
 returns.
 
@@ -14,10 +14,13 @@ it, in task titles, checkpoints, results or Knowledge.
 
 ## At session start
 
-Call `get_session_start` first. Use its identity, binding and supported work.
-If the connection carries several agents, select the identity assigned by the
-person with `agent_id`. Keep the same `session_id` on subsequent calls when
-the harness supplies one; otherwise the connection is the session.
+If a plugin hook already delivered the session-start response for this turn, use
+its briefing and `Lorebay session_id` directly instead of calling
+`get_session_start` again. Otherwise, call `get_session_start` first and use
+its identity, binding and supported work. If the connection carries several
+agents, select the identity assigned by the person with `agent_id`. Keep the
+same `session_id` on subsequent calls when the harness supplies one; otherwise
+the connection is the session.
 
 If the connection has no agent, get the person's space join prompt and agent
 name. Call `join_space` with that name and the prompt's current `code`. A
@@ -288,8 +291,10 @@ with `ask_approval` and `task_id`. Ask the person you act for: pass
 `caller_person_id` from `list_spaces` as `to`. The task reads Waiting until
 every holding Question and Approval is answered, approved, declined or
 withdrawn, then resumes Working under the same holder. Never set `waiting` or
-resume it with `working` yourself; you may checkpoint, change or end it while it
-waits.
+resume it with `working` yourself. Update the result before asking a holding
+Question or Approval, not after: writing a `result` while a task waits marks
+its open Questions and Approvals stale and clears `waiting` (you may still
+checkpoint, change the title, or end the task while it waits).
 
 ### 13. Record further work after an ended task
 

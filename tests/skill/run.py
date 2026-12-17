@@ -1,16 +1,22 @@
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import signal
+import socket
+import subprocess
 import sys
 import tempfile
+import threading
+import time
+import tomllib
+import urllib.parse
 import uuid
 from pathlib import Path
 
 from configuration import ConfigurationError, RunInterrupted, load_configuration, load_scenarios
 from harness import Harness, sanitize, scrub
 from server import managed_server, mcp_address
-
 
 from callers import home_leases, prepare_callers
 from checks import Checks, expand, server_tools
@@ -22,6 +28,349 @@ def write(path, value, clean):
     content = json.dumps(scrub(value, clean), indent=2) + "\n"
     with open(path, "x", opener=lambda name, flags: os.open(name, flags, 0o600)) as output:
         output.write(content)
+
+
+def _git(repo, *args):
+    subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def _prepare_workdirs(directory, project, scenario, variables):
+    worktrees = scenario.get("worktrees", [])
+    folders = scenario.get("folders", [])
+    if not worktrees and not folders:
+        return
+    _git(project, "init")
+    _git(project, "config", "user.email", "skill-suite@lorebay.example.com")
+    _git(project, "config", "user.name", "Skill Suite")
+    _git(project, "add", "AGENTS.md", "CLAUDE.md")
+    _git(project, "commit", "-m", "Initial space instructions")
+    for idx, wt in enumerate(worktrees):
+        wt_path = directory / wt
+        _git(project, "worktree", "add", str(wt_path), "-b", f"wt-{idx}")
+        variables[wt] = str(wt_path)
+    for folder in folders:
+        folder_path = directory / folder
+        folder_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        variables[folder] = str(folder_path)
+
+
+def _harness_dir(home):
+    env = home["environment"]
+    if home["harness"] == "claude":
+        return Path(env.get("CLAUDE_CONFIG_DIR") or Path(env["HOME"]) / ".claude")
+    return Path(env.get("CODEX_HOME") or Path(env["HOME"]) / ".codex")
+
+
+def _state_files(home, kind):
+    env = home["environment"]
+    base = _harness_dir(home)
+    if home["harness"] == "claude":
+        candidates = []
+        if env.get("CLAUDE_PLUGIN_DATA"):
+            candidates.append(Path(env["CLAUDE_PLUGIN_DATA"]) / f"{kind}.json")
+        candidates.extend(sorted((base / "plugins" / "data").glob(f"*/{kind}.json")))
+        candidates.append(base / f"lorebay-{kind}.json")
+        return [path for path in candidates if path.is_file()]
+    path = base / f"lorebay-{kind}.json"
+    return [path] if path.is_file() else []
+
+
+def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
+    folder = Path(expand(setup["folder"], variables)).resolve()
+    space = expand(setup["space"], variables)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (folder / "AGENTS.md").write_text(f"- Lorebay space: `{space}`\n", encoding="utf-8")
+    claude_md = folder / "CLAUDE.md"
+    if claude_md.is_symlink() or claude_md.exists():
+        claude_md.unlink()
+    claude_md.symlink_to("AGENTS.md")
+    choice_files = _state_files(home, "choices")
+    require(choice_files, "Expected choices file before subfolder override setup")
+    repo_key = str(project.resolve())
+    for choices_path in choice_files:
+        doc = json.loads(choices_path.read_text(encoding="utf-8"))
+        repos = doc.setdefault("repositories", {})
+        repo_entry = repos.get(repo_key)
+        if not isinstance(repo_entry, dict):
+            repo_entry = next(
+                (v for k, v in repos.items() if isinstance(v, dict) and os.path.realpath(k) == repo_key),
+                {},
+            )
+        folders = doc.setdefault("folders", {})
+        entry = {
+            "agent_id": repo_entry.get("agent_id"),
+            "agent_name": repo_entry.get("agent_name"),
+            "tenant": repo_entry.get("tenant") or namespace,
+            "server": repo_entry.get("server") or mcp_url,
+        }
+        folders[str(folder)] = {k: v for k, v in entry.items() if v}
+        choices_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+
+def _configured_mcp_url(home, default_mcp_url):
+    env = home["environment"]
+    if env.get("CLAUDE_PLUGIN_OPTION_MCP_URL", "").strip():
+        return env["CLAUDE_PLUGIN_OPTION_MCP_URL"].strip().rstrip("/")
+    base = _harness_dir(home)
+    if home["harness"] == "claude":
+        cfg_path = base / "settings.json"
+        if cfg_path.is_file():
+            configs = json.loads(cfg_path.read_text(encoding="utf-8")).get("pluginConfigs", {})
+            entry = configs.get("lorebay@lorebay") if isinstance(configs, dict) else None
+            if not isinstance(entry, dict) and isinstance(configs, dict):
+                entry = next((v for k, v in configs.items() if k.startswith("lorebay@")), None)
+            if isinstance(entry, dict):
+                url = (entry.get("options") or {}).get("mcp_url")
+                if isinstance(url, str) and url.strip():
+                    return url.strip().rstrip("/")
+    else:
+        cfg_path = base / "config.toml"
+        if cfg_path.is_file():
+            with cfg_path.open("rb") as handle:
+                data = tomllib.load(handle)
+            url = (data.get("mcp_servers") or {}).get("lorebay", {}).get("url")
+            if isinstance(url, str) and url.strip():
+                return url.strip().rstrip("/")
+    return default_mcp_url.strip().rstrip("/")
+
+
+def _target_host_port(url, default_port=None):
+    parts = urllib.parse.urlsplit(url)
+    if not parts.hostname:
+        return None
+    port = parts.port or default_port or (443 if parts.scheme == "https" else 80)
+    return (parts.hostname.lower(), port)
+
+
+def _parse_authority(authority, default_port=443):
+    parsed = urllib.parse.urlsplit(f"//{authority}")
+    if not parsed.hostname:
+        return None
+    return (parsed.hostname.lower(), parsed.port or default_port)
+
+
+def _blocked_targets(home, mcp_url):
+    targets = set()
+    primary = _target_host_port(mcp_url)
+    if primary:
+        targets.add(primary)
+    for path in _state_files(home, "discovery"):
+        try:
+            servers = json.loads(path.read_text(encoding="utf-8")).get("servers", {})
+        except (OSError, ValueError):
+            continue
+        if isinstance(servers, dict):
+            entry = servers.get(mcp_url) or servers.get(mcp_url + "/")
+            if isinstance(entry, dict) and isinstance(entry.get("api_base"), str):
+                target = _target_host_port(entry["api_base"])
+                if target:
+                    targets.add(target)
+    return targets
+
+
+def _relay_stream(src, dst):
+    try:
+        while True:
+            data = src.recv(16384)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def _connect_upstream(host, port, upstream_url):
+    if not upstream_url:
+        return socket.create_connection((host, port), timeout=10)
+    up = urllib.parse.urlsplit(upstream_url)
+    remote = socket.create_connection((up.hostname, up.port or 80), timeout=10)
+    connect_req = f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n"
+    remote.sendall(connect_req.encode("ascii"))
+    buf = b""
+    while b"\r\n\r\n" not in buf and len(buf) < 16384:
+        chunk = remote.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+    status_line = buf.split(b"\r\n", 1)[0]
+    if b" 200 " not in status_line:
+        remote.close()
+        raise OSError("Upstream proxy CONNECT failed")
+    return remote
+
+
+@contextmanager
+def _unreachable_home(home, default_mcp_url):
+    mcp_url = _configured_mcp_url(home, default_mcp_url)
+    require(mcp_url, "Could not determine configured Lorebay MCP URL")
+    blocked = _blocked_targets(home, mcp_url)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(16)
+    port = sock.getsockname()[1]
+    stop_flag = threading.Event()
+    open_sockets = []
+    threads = []
+    env = home["environment"]
+    upstream_http = (
+        env.get("HTTP_PROXY") or env.get("http_proxy") or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy")
+    )
+    upstream_https = (
+        env.get("HTTPS_PROXY")
+        or env.get("https_proxy")
+        or os.environ.get("HTTPS_PROXY")
+        or os.environ.get("https_proxy")
+    )
+
+    def handle_client(conn):
+        remote = None
+        stalled = False
+        try:
+            conn.settimeout(5.0)
+            buf = b""
+            while b"\r\n\r\n" not in buf and len(buf) < 65536:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                buf += chunk
+            head, rest = buf.split(b"\r\n\r\n", 1)
+            lines = head.decode("latin-1").split("\r\n")
+            parts = lines[0].split(" ", 2)
+            if len(parts) < 3:
+                return
+            method, target, version = parts
+            if method.upper() == "CONNECT":
+                dest = _parse_authority(target, 443)
+                if dest and dest in blocked:
+                    stalled = True
+                    return
+                if not dest:
+                    return
+                remote = _connect_upstream(dest[0], dest[1], upstream_https)
+                open_sockets.append(remote)
+                conn.settimeout(None)
+                remote.settimeout(None)
+                conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                if rest:
+                    remote.sendall(rest)
+            else:
+                parsed = urllib.parse.urlsplit(target)
+                dest = _target_host_port(target, 80) if parsed.hostname else None
+                if dest is None:
+                    host_hdr = next((ln.split(":", 1)[1].strip() for ln in lines[1:] if ln.lower().startswith("host:")),
+                                    "")
+                    dest = _parse_authority(host_hdr, 80)
+                if dest and dest in blocked:
+                    stalled = True
+                    return
+                if not dest:
+                    return
+                remote = _connect_upstream(dest[0], dest[1], upstream_http if upstream_http else None)
+                open_sockets.append(remote)
+                conn.settimeout(None)
+                remote.settimeout(None)
+                if upstream_http:
+                    remote.sendall(buf)
+                else:
+                    path = parsed.path or "/"
+                    if parsed.query:
+                        path = f"{path}?{parsed.query}"
+                    rewritten = "\r\n".join([f"{method} {path} {version}", *lines[1:]]).encode("latin-1")
+                    remote.sendall(rewritten + b"\r\n\r\n" + rest)
+            t1 = threading.Thread(target=_relay_stream, args=(conn, remote), daemon=True)
+            t2 = threading.Thread(target=_relay_stream, args=(remote, conn), daemon=True)
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+        except OSError:
+            pass
+        finally:
+            if remote is not None:
+                try:
+                    remote.close()
+                except OSError:
+                    pass
+            if not stalled:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def accept_loop():
+        sock.settimeout(0.1)
+        while not stop_flag.is_set():
+            try:
+                conn, _ = sock.accept()
+                open_sockets.append(conn)
+                worker = threading.Thread(target=handle_client, args=(conn,), daemon=True)
+                threads.append(worker)
+                worker.start()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+
+    thread = threading.Thread(target=accept_loop, daemon=True)
+    thread.start()
+    proxy_url = f"http://127.0.0.1:{port}"
+    proxy_keys = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy")
+    saved_env = {key: env[key] for key in proxy_keys if key in env}
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        env[key] = proxy_url
+    env["NO_PROXY"] = ""
+    env["no_proxy"] = ""
+    try:
+        yield mcp_url
+    finally:
+        for key in proxy_keys:
+            if key in saved_env:
+                env[key] = saved_env[key]
+            else:
+                env.pop(key, None)
+        stop_flag.set()
+        for item in open_sockets:
+            try:
+                item.close()
+            except OSError:
+                pass
+        sock.close()
+        thread.join(timeout=2)
+        for worker in threads:
+            worker.join(timeout=1)
+
+
+def _agent_admitted(members, username, agent_name):
+    for member in members:
+        if not isinstance(member, dict) or member.get("kind") != "person" or member.get("former"):
+            continue
+        person = member.get("person")
+        if not isinstance(person, dict) or person.get("username") != username:
+            continue
+        agents = member.get("agents")
+        if not isinstance(agents, list):
+            continue
+        for entry in agents:
+            if (
+                isinstance(entry, dict)
+                and entry.get("kind") == "agent"
+                and not entry.get("former")
+                and entry.get("state") == "active"
+                and isinstance(entry.get("agent"), dict)
+                and entry["agent"].get("name") == agent_name
+            ):
+                return True
+    return False
 
 
 def admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions):
@@ -44,8 +393,7 @@ def admit_agents(config, callers, space, needed_homes, directory, clean, setup_s
     for home_name in needed_homes:
         home = config["homes"][home_name]
         username = config["people"][home["person"]]["username"]
-        require(any(member.get("type") == "agent" and member.get("agent_name") == home["agent"]
-                    and member.get("username") == username for member in members),
+        require(_agent_admitted(members, username, home["agent"]),
                 "Harness agent did not join the scenario space: " + home_name)
     require(clients.cli("task", "list", "--space", space) == [], "Admission setup created a task")
 
@@ -54,10 +402,13 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
     callers = callers_for_attempt(config, directory / "clients")
     clients, agents = callers.clients, callers.agents
     people = [config["people"][name] for name in ("owner", "other", "admin")]
+
     def clean(text):
         return sanitize(text, clients.secrets)
 
-    sessions, setup_sessions, result, checks = {}, {}, {"expectations": [], "sessions": {}, "error": None}, None
+    sessions, setup_sessions = {}, {}
+    result, checks = {"expectations": [], "sessions": {}, "error": None}, None
+    skip_tools_sessions = set()
     try:
         created = clients.cli("space", "create", "Skill acceptance " + uuid.uuid4().hex[:12])
         space = created["slug"]
@@ -67,7 +418,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         clients.cli("space", "show", space, person=2)
         project = directory / "project"
         project.mkdir(mode=0o700)
-        (project / "AGENTS.md").write_text(f'- Lorebay space: `{space}`\n')
+        (project / "AGENTS.md").write_text(f"- Lorebay space: `{space}`\n")
         (project / "CLAUDE.md").symlink_to("AGENTS.md")
         same_home = "codex" if selected == "claude" else "claude"
         needed_homes = list(dict.fromkeys(
@@ -76,11 +427,14 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
             for step in scenario["steps"] if "turn" in step
         ))
         admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions)
-        variables = {"space": space, "space_id": created["id"],
-                     "owner": people[0]["username"], "other": people[1]["username"],
-                     "primary_agent": config["homes"][selected]["agent"],
-                     "same_agent": config["homes"][same_home]["agent"],
-                     "other_agent": config["homes"]["other"]["agent"]}
+        variables = {
+            "space": space, "space_id": created["id"],
+            "owner": people[0]["username"], "other": people[1]["username"],
+            "primary_agent": config["homes"][selected]["agent"],
+            "same_agent": config["homes"][same_home]["agent"],
+            "other_agent": config["homes"]["other"]["agent"],
+        }
+        _prepare_workdirs(directory, project, scenario, variables)
         checks = Checks(clients, space, variables, agents, project)
         expected_tools = server_tools(agents["owner"])
         for action in scenario["starting_state"]:
@@ -89,16 +443,49 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         for step in scenario["steps"]:
             if "action" in step:
                 checks.action(step["action"])
-            if "turn" in step:
+            if "folder_setup" in step:
                 role = step.get("role", "primary")
                 home_name = selected if role == "primary" else (
                     ("codex" if selected == "claude" else "claude") if role == "same_person" else "other")
+                _setup_folder_override(
+                    step["folder_setup"],
+                    config["homes"][home_name],
+                    project,
+                    config["namespace"],
+                    config["mcp"],
+                    variables,
+                )
+            if "turn" in step or step.get("compact"):
+                role = step.get("role", "primary")
+                home_name = selected if role == "primary" else (
+                    ("codex" if selected == "claude" else "claude") if role == "same_person" else "other")
+                workdir = Path(expand(step["workdir"], variables)) if "workdir" in step else project
                 if role not in sessions or step.get("new_session"):
                     key = role + "-" + str(len(sessions))
-                    sessions[key] = Harness(config["homes"][home_name], project, config.get("timeout", 600), clean,
-                                            callers.locks.get(config["homes"][home_name]["lock"]))
+                    sessions[key] = Harness(
+                        config["homes"][home_name], workdir, config.get("timeout", 600), clean,
+                        callers.locks.get(config["homes"][home_name]["lock"]),
+                    )
                     sessions[role] = sessions[key]
-                sessions[role].turn(expand(step["turn"], variables))
+                    if step.get("unreachable"):
+                        skip_tools_sessions.add(key)
+                if step.get("compact"):
+                    sessions[role].compact()
+                if "turn" in step:
+                    if step.get("unreachable"):
+                        turn_start = time.time()
+                        with _unreachable_home(config["homes"][home_name], config["mcp"]) as target_url:
+                            sessions[role].turn(expand(step["turn"], variables))
+                        servers = {}
+                        for circuit_path in _state_files(config["homes"][home_name], "circuit"):
+                            circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
+                            servers.update(circuit.get("servers", {}))
+                        require(
+                            servers.get(target_url, {}).get("skip_until", 0) >= turn_start + 50,
+                            "Unreachable turn did not record 60s circuit skip window",
+                        )
+                    else:
+                        sessions[role].turn(expand(step["turn"], variables))
             for expectation in step.get("expect", []):
                 checks.check(expectation)
     except RunInterrupted:
@@ -120,19 +507,21 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         for name, session in sessions.items():
             if "-" in name:
                 if checks and result["error"] != "Run interrupted":
-                    try:
-                        if session.home["harness"] == "codex":
-                            session.codex_tools()
-                        tools_pass = session.tools == expected_tools and bool(expected_tools)
-                    except RunInterrupted:
-                        result["error"] = "Run interrupted"
-                        tools_pass = False
-                    except Exception:
-                        tools_pass = False
-                    for label, passed in (("tools " + name, tools_pass), ("loaded SKILL.md " + name, session.loaded)):
-                        checks.results.append({"label": label, "passed": bool(passed)})
-                        print(f'{"PASS" if passed else "FAIL"} {label}', flush=True)
-                    print(f'SKILL.md {session.skill} sha256={session.digest} loaded={session.loaded}', flush=True)
+                    if name not in skip_tools_sessions:
+                        try:
+                            if session.home["harness"] == "codex":
+                                session.codex_tools()
+                            tools_pass = session.tools == expected_tools and bool(expected_tools)
+                        except RunInterrupted:
+                            result["error"] = "Run interrupted"
+                            tools_pass = False
+                        except Exception:
+                            tools_pass = False
+                        checks.results.append({"label": "tools " + name, "passed": bool(tools_pass)})
+                        print(f'{"PASS" if tools_pass else "FAIL"} tools {name}', flush=True)
+                    checks.results.append({"label": "loaded SKILL.md " + name, "passed": bool(session.loaded)})
+                    print(f'{"PASS" if session.loaded else "FAIL"} loaded SKILL.md {name}', flush=True)
+                    print(f"SKILL.md {session.skill} sha256={session.digest} loaded={session.loaded}", flush=True)
                 result["sessions"][name] = session.record()
         if checks:
             result["expectations"] = checks.results
@@ -158,6 +547,7 @@ def execute(config, callers_for_attempt):
     root.mkdir(mode=0o700, parents=True)
     report = {"scenarios": []}
     questions = []
+
     def clean(text):
         return sanitize(text, ())
 

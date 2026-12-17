@@ -695,14 +695,21 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
             assert!(step.contains("Lorebay · "));
             assert!(step.contains("internet over HTTPS"));
             assert!(!step.contains("skill"));
-        } else if matches!(tool, "claude-code" | "codex") {
+        } else if tool == "claude-code" {
             assert!(step.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
-            assert!(step.contains("plugin marketplace add"));
-            assert!(step.contains("lorebay@lorebay"));
-            if tool == "codex" {
-                assert!(step.contains("[mcp_servers.lorebay]"));
-                assert!(step.contains("network_access = true"));
-            }
+            assert!(step.contains("claude plugin install lorebay --marketplace"));
+            assert!(step.contains(&format!("--config mcp_url={address}")));
+            assert!(!step.contains("claude mcp add"));
+            assert!(!step.contains("claude mcp login"));
+        } else if tool == "codex" {
+            assert!(step.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
+            assert!(step.contains(&format!(
+                "&& codex plugin add lorebay@lorebay && codex mcp add lorebay --url {address}"
+            )));
+            assert!(step.contains("codex plugin marketplace add"));
+            assert!(step.contains("[mcp_servers.lorebay]"));
+            assert!(step.contains("network_access = true"));
+            assert!(step.contains("default_tools_approval_mode = \"approve\""));
         } else {
             assert!(step.contains("skill"));
             assert!(step.contains("browser"));
@@ -747,7 +754,7 @@ async fn assert_live_tools(server: &Server, person: &Value, path: &str) {
                 named_other["connect_step"]
                     .as_str()
                     .unwrap()
-                    .contains("codex plugin")
+                    .contains("&& codex plugin add lorebay@lorebay")
             );
         }
     }

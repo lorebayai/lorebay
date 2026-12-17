@@ -1,0 +1,567 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+TESTS_SKILL_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = TESTS_SKILL_DIR.parent.parent
+RUN_SH = REPO_ROOT / "skill" / "hooks" / "run.sh"
+
+if str(TESTS_SKILL_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_SKILL_DIR))
+
+from configuration import ConfigurationError
+from harness import Harness, _CodexAppSession, sanitize
+from leases import HomeInUse, HomeLock
+
+
+def _import_run():
+    if importlib.util.find_spec("playwright") is not None:
+        import run
+        return run
+    pw = types.ModuleType("playwright")
+    pw_sync = types.ModuleType("playwright.sync_api")
+    pw_sync.expect = None
+    pw_sync.sync_playwright = None
+    pw.sync_api = pw_sync
+    saved = {name: sys.modules.get(name) for name in ("playwright", "playwright.sync_api")}
+    sys.modules["playwright"] = pw
+    sys.modules["playwright.sync_api"] = pw_sync
+    try:
+        import run
+        return run
+    finally:
+        for name, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+
+_run = _import_run()
+_unreachable_home = _run._unreachable_home
+
+
+class _DummyHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        state = self.server.state
+        state["requests"].append(self.path)
+        body = json.dumps({"ok": True}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        return
+
+
+def _write_fake_app_server(path: Path, mode: str) -> None:
+    script = f"""#!/usr/bin/env python3
+import json
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+mode = {mode!r}
+pid_file = Path(os.environ["FAKE_PID_FILE"])
+pid_file.write_text(str(os.getpid()), encoding="utf-8")
+line = sys.stdin.readline()
+req = json.loads(line)
+if mode == "error":
+    print(json.dumps({{"id": req["id"], "error": {{"code": -32000, "message": "init failed"}}}}), flush=True)
+    time.sleep(60)
+elif mode == "interrupt":
+    os.kill(os.getppid(), signal.SIGUSR1)
+    time.sleep(60)
+"""
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o700)
+
+
+class SkillHarnessIntegrationTest(unittest.TestCase):
+    def test_codex_app_session_cleans_up_child_and_lock_on_enter_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for mode in ("error", "interrupt"):
+                lock_path = root / f"{mode}.lock"
+                pid_file = root / f"{mode}.pid"
+                fake_cmd = root / f"fake-codex-{mode}.py"
+                _write_fake_app_server(fake_cmd, mode)
+                env = dict(os.environ)
+                env["FAKE_PID_FILE"] = str(pid_file)
+                prev_handler = signal.getsignal(signal.SIGUSR1)
+
+                def raise_kb(_signum, _frame):
+                    raise KeyboardInterrupt()
+
+                if mode == "interrupt":
+                    signal.signal(signal.SIGUSR1, raise_kb)
+                child_pid = None
+                try:
+                    with HomeLock(lock_path) as fd:
+                        session = _CodexAppSession([str(fake_cmd)], env, root, pass_fds=(fd,))
+                        child_pid = session.child.pid
+                        expected = ConfigurationError if mode == "error" else KeyboardInterrupt
+                        with self.assertRaises(expected):
+                            session.__enter__()
+                        self.assertFalse(session.reader.is_alive())
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child_pid, 0)
+                    try:
+                        with HomeLock(lock_path):
+                            pass
+                    except HomeInUse:
+                        self.fail(f"HomeLock remained held after _CodexAppSession {mode} failure")
+                finally:
+                    if mode == "interrupt":
+                        signal.signal(signal.SIGUSR1, prev_handler)
+                    if child_pid is not None:
+                        try:
+                            os.killpg(child_pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+
+    def test_unreachable_home_preserves_server_identity_and_records_circuit(self):
+        live = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
+        live.state = {"requests": []}
+        other = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
+        other.state = {"requests": []}
+        live_thread = threading.Thread(target=live.serve_forever, daemon=True)
+        other_thread = threading.Thread(target=other.serve_forever, daemon=True)
+        live_thread.start()
+        other_thread.start()
+        try:
+            live_url = f"http://127.0.0.1:{live.server_address[1]}/mcp/acme"
+            other_url = f"http://127.0.0.1:{other.server_address[1]}/ok"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                codex_dir = root / "codex"
+                codex_dir.mkdir()
+                (codex_dir / "config.toml").write_text(
+                    'mcp_oauth_credentials_store = "file"\n'
+                    '[mcp_servers.lorebay]\n'
+                    f'url = "{live_url}"\n',
+                    encoding="utf-8",
+                )
+                (codex_dir / ".credentials.json").write_text(
+                    json.dumps({
+                        "lorebay|abc": {
+                            "server_name": "lorebay",
+                            "server_url": live_url,
+                            "token_response": {"access_token": "tok-codex"},
+                        }
+                    }),
+                    encoding="utf-8",
+                )
+                home = {
+                    "harness": "codex",
+                    "environment": {
+                        "HOME": str(root),
+                        "CODEX_HOME": str(codex_dir),
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    },
+                }
+                workdir = root / "work"
+                workdir.mkdir()
+                turn_start = time.time()
+                with _unreachable_home(home, "acme") as target_url:
+                    self.assertEqual(target_url, live_url)
+                    hook_env = {
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        "NO_PROXY": "127.0.0.1,localhost",
+                        **home["environment"],
+                        "CLAUDE_PLUGIN_ROOT": str(REPO_ROOT / "skill"),
+                    }
+                    res = subprocess.run(
+                        [str(RUN_SH), "session-start"],
+                        input=json.dumps({"session_id": "s-outage", "cwd": str(workdir), "source": "startup"}),
+                        text=True,
+                        capture_output=True,
+                        env=hook_env,
+                        timeout=6.0,
+                        check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertEqual(res.stdout, "")
+
+                    # Non-Lorebay traffic still passes through the selective proxy.
+                    proxy = hook_env.get("HTTP_PROXY")
+                    if proxy:
+                        import urllib.request
+
+                        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy}))
+                        with opener.open(other_url, timeout=3.0) as resp:
+                            self.assertEqual(resp.status, 200)
+
+                self.assertEqual(live.state["requests"], [])
+                circuit = json.loads((codex_dir / "lorebay-circuit.json").read_text(encoding="utf-8"))
+                self.assertGreaterEqual(circuit["servers"].get(live_url, {}).get("skip_until", 0), turn_start + 50)
+
+                # Claude HTTPS home with CONNECT also preserves authorized server identity.
+                claude_cfg = root / "claude-cfg"
+                claude_data = root / "claude-data"
+                claude_cfg.mkdir()
+                claude_data.mkdir()
+                https_url = "https://lorebay.example.com/mcp/acme"
+                (claude_cfg / "settings.json").write_text(
+                    json.dumps({"pluginConfigs": {"lorebay@lorebay": {"options": {"mcp_url": https_url}}}}),
+                    encoding="utf-8",
+                )
+                (claude_cfg / ".credentials.json").write_text(
+                    json.dumps({
+                        "mcpOAuth": {
+                            "plugin:lorebay:lorebay|abc": {
+                                "serverName": "plugin:lorebay:lorebay",
+                                "serverUrl": https_url,
+                                "accessToken": "tok-claude",
+                            }
+                        }
+                    }),
+                    encoding="utf-8",
+                )
+                claude_home = {
+                    "harness": "claude",
+                    "environment": {
+                        "HOME": str(root),
+                        "CLAUDE_CONFIG_DIR": str(claude_cfg),
+                        "CLAUDE_PLUGIN_DATA": str(claude_data),
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    },
+                }
+                claude_start = time.time()
+                with _unreachable_home(claude_home, https_url) as target_https:
+                    self.assertEqual(target_https, https_url)
+                    claude_env = {
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        **claude_home["environment"],
+                        "CLAUDE_PLUGIN_ROOT": str(REPO_ROOT / "skill"),
+                    }
+                    res_claude = subprocess.run(
+                        [str(RUN_SH), "session-start"],
+                        input=json.dumps({"session_id": "s-claude-outage", "cwd": str(workdir), "source": "startup"}),
+                        text=True,
+                        capture_output=True,
+                        env=claude_env,
+                        timeout=6.0,
+                        check=False,
+                    )
+                    self.assertEqual(res_claude.returncode, 0, res_claude.stderr)
+                    self.assertEqual(res_claude.stdout, "")
+                claude_circuit = json.loads((claude_data / "circuit.json").read_text(encoding="utf-8"))
+                self.assertGreaterEqual(
+                    claude_circuit["servers"].get(https_url, {}).get("skip_until", 0), claude_start + 50
+                )
+        finally:
+            live.shutdown()
+            live.server_close()
+            other.shutdown()
+            other.server_close()
+
+    def test_admit_agents_checks_nested_member_list_format(self):
+        class _FakeClients:
+            def __init__(self, members):
+                self._members = members
+
+            def cli(self, *args):
+                if args[:2] == ("space", "join-prompt"):
+                    return {"join_code": "JOIN-123"}
+                if args[:2] == ("member", "list"):
+                    return self._members
+                if args[:2] == ("task", "list"):
+                    return []
+                raise AssertionError(f"Unexpected cli call: {args}")
+
+        class _FakeAgent:
+            def call(self, tool, **_kwargs):
+                if tool == "join_space":
+                    return {"join": "joined"}
+                raise AssertionError(f"Unexpected agent call: {tool}")
+
+        class _FakeHarness:
+            def __init__(self, _home, _setup, _timeout, _clean, _lock):
+                self.turns = []
+
+            def turn(self, prompt):
+                self.turns.append(prompt)
+
+        config = {
+            "people": {
+                "owner": {"username": "member-1"},
+                "other": {"username": "member-2"},
+            },
+            "script_agents": {
+                "owner": {"agent": "test-home member-1 script"},
+            },
+            "homes": {
+                "claude": {
+                    "person": "owner",
+                    "agent": "test-home member-1 Claude Code",
+                    "lock": "claude-lock",
+                },
+            },
+        }
+
+        def run_admit(members):
+            callers = types.SimpleNamespace(
+                clients=_FakeClients(members),
+                agents={"owner": _FakeAgent()},
+                locks={},
+            )
+            setup_sessions = {}
+            with tempfile.TemporaryDirectory() as tmp:
+                with mock.patch.object(_run, "Harness", _FakeHarness):
+                    _run.admit_agents(
+                        config, callers, "space-1", ["claude"], Path(tmp), lambda text: text, setup_sessions
+                    )
+            self.assertIn("setup-claude", setup_sessions)
+
+        valid_members = [
+            {
+                "kind": "person",
+                "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                "role": "owner",
+                "agents": [
+                    {
+                        "kind": "agent",
+                        "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                        "role": "contributor",
+                        "state": "active",
+                    },
+                    {
+                        "kind": "agent",
+                        "agent": {"id": "a2", "name": "test-home member-1 script"},
+                        "role": "contributor",
+                        "state": "active",
+                    },
+                ],
+            },
+            {
+                "kind": "person",
+                "person": {"id": "p2", "name": "member-2", "username": "member-2"},
+                "role": "contributor",
+                "agents": [],
+            },
+        ]
+        run_admit(valid_members)
+
+        negative_cases = [
+            (
+                "wrong username",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p2", "name": "member-2", "username": "member-2"},
+                        "role": "contributor",
+                        "agents": [
+                            {
+                                "kind": "agent",
+                                "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                                "role": "contributor",
+                                "state": "active",
+                            }
+                        ],
+                    }
+                ],
+            ),
+            (
+                "wrong agent name",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                        "role": "owner",
+                        "agents": [
+                            {
+                                "kind": "agent",
+                                "agent": {"id": "a2", "name": "test-home member-1 script"},
+                                "role": "contributor",
+                                "state": "active",
+                            }
+                        ],
+                    }
+                ],
+            ),
+            (
+                "non-agent entry",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                        "role": "owner",
+                        "agents": [
+                            {
+                                "kind": "person",
+                                "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                                "role": "contributor",
+                                "state": "active",
+                            }
+                        ],
+                    }
+                ],
+            ),
+            (
+                "pending agent entry",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                        "role": "owner",
+                        "agents": [
+                            {
+                                "kind": "agent",
+                                "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                                "role": "contributor",
+                                "state": "pending",
+                            }
+                        ],
+                    }
+                ],
+            ),
+            (
+                "former agent entry",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                        "role": "owner",
+                        "agents": [
+                            {
+                                "kind": "agent",
+                                "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                                "role": "contributor",
+                                "former": {"joined_at": "2026-12-17T08:00:00Z", "left_at": "2026-12-17T08:05:00Z"},
+                            }
+                        ],
+                    }
+                ],
+            ),
+        ]
+        for label, members in negative_cases:
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(RuntimeError, "Harness agent did not join the scenario space: claude"):
+                    run_admit(members)
+
+    def test_codex_turn_collects_scrubbed_deduplicated_hook_context_from_rollout(self):
+        session_id = "01a2837f-134c-7960-81a8-15a23f8fa519"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            codex_dir = root / "codex-home"
+            rollout = (
+                codex_dir / "sessions" / "2026" / "12" / "17"
+                / f"rollout-2026-12-17T10-00-00-{session_id}.jsonl"
+            )
+            fake_codex = root / "fake-codex.py"
+            fake_codex.write_text(
+                f"""#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+sys.stdin.read()
+rollout = Path({str(rollout)!r})
+rollout.parent.mkdir(parents=True, exist_ok=True)
+if not rollout.exists():
+    lines = [
+        {{
+            "type": "response_item",
+            "payload": {{
+                "type": "message",
+                "id": "msg-user-1",
+                "role": "developer",
+                "content": [{{"type": "input_text", "text": "ignored"}}],
+                "internal_chat_message_metadata_passthrough": {{
+                    "content_item_kinds": ["user.text"],
+                }},
+            }},
+        }},
+        {{
+            "type": "response_item",
+            "payload": {{
+                "type": "message",
+                "id": "msg-hook-1",
+                "role": "developer",
+                "content": [{{
+                    "type": "input_text",
+                    "text": "Briefing 1 token=secret-tok-123 url=https://lorebay.example.com/mcp/acme",
+                }}],
+                "internal_chat_message_metadata_passthrough": {{
+                    "content_item_kinds": ["hooks.additional_context"],
+                }},
+            }},
+        }},
+    ]
+    rollout.write_text("\\n".join(json.dumps(item) for item in lines) + "\\n", encoding="utf-8")
+else:
+    item2 = {{
+        "type": "response_item",
+        "payload": {{
+            "type": "message",
+            "id": "msg-hook-2",
+            "role": "developer",
+            "content": [{{
+                "type": "input_text",
+                "text": "Briefing 2 Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+            }}],
+            "internal_chat_message_metadata_passthrough": {{
+                "content_item_kinds": ["hooks.additional_context"],
+            }},
+        }},
+    }}
+    with rollout.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(item2) + "\\n")
+print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
+""",
+                encoding="utf-8",
+            )
+            fake_codex.chmod(0o700)
+            home = {
+                "harness": "codex",
+                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "command": [str(fake_codex)],
+                "environment": {
+                    "HOME": str(root),
+                    "CODEX_HOME": str(codex_dir),
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+            }
+            harness = Harness(
+                home,
+                project,
+                timeout=10,
+                clean=lambda text: sanitize(text, ["secret-tok-123"]),
+            )
+            harness.turn("first")
+            harness.turn("second")
+
+            self.assertEqual(harness.hook_sessions, [session_id, session_id])
+            hook_events = [
+                ev for ev in harness.events if ev.get("type") == "codex_hook_context"
+            ]
+            self.assertEqual(len(hook_events), 2)
+            self.assertEqual(hook_events[0]["session_id"], session_id)
+            self.assertEqual(hook_events[0]["text"], "Briefing 1 token=<redacted> url=<url>")
+            self.assertEqual(hook_events[1]["text"], "Briefing 2 Bearer <token>")
+            serialized = json.dumps(harness.events)
+            self.assertNotIn("secret-tok-123", serialized)
+            self.assertNotIn("eyJhbGciOiJIUzI1NiJ9", serialized)
+            self.assertNotIn("lorebay.example.com", serialized)
+
+
+if __name__ == "__main__":
+    unittest.main()

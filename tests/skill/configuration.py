@@ -44,12 +44,23 @@ def validate_query(query):
     require(set(query) <= {"cli", "person", "select", "path", "variable", "download"}, "Unknown query field")
 
 
+def _validate_rel_paths(paths, label):
+    require(isinstance(paths, list), f"{label} must be a list")
+    for raw in paths:
+        require(isinstance(raw, str) and raw and not Path(raw).is_absolute(), f"Invalid {label} path")
+        require(".." not in Path(raw).parts, f"Relative {label} path cannot traverse upward")
+
+
 def load_scenarios():
     scenarios = [json.loads(path.read_text()) for path in sorted((DIRECTORY / "scenarios").glob("*.json"))]
-    require([row["number"] for row in scenarios] == list(range(1, 14)), "Expected scenarios 1 through 13")
+    require([row["number"] for row in scenarios] == list(range(1, 16)), "Expected scenarios 1 through 15")
     for row in scenarios:
-        require(set(row) == {"number", "name", "harnesses", "roles", "starting_state", "steps", "questions"},
-                "Invalid scenario fields")
+        required = {"number", "name", "harnesses", "roles", "starting_state", "steps", "questions"}
+        require(required <= set(row) <= required | {"worktrees", "folders"}, "Invalid scenario fields")
+        if "worktrees" in row:
+            _validate_rel_paths(row["worktrees"], "worktrees")
+        if "folders" in row:
+            _validate_rel_paths(row["folders"], "folders")
         require(row["harnesses"] and set(row["harnesses"]) <= {"claude", "codex"}, "Invalid harnesses")
         require(row["roles"] and row["questions"] and row["starting_state"], "Scenario is incomplete")
         require(any("turn" in step for step in row["steps"]), "Scenario needs a person's turn")
@@ -58,8 +69,18 @@ def load_scenarios():
             if isinstance(action, dict):
                 validate_action(action)
         for step in row["steps"]:
-            require(set(step) <= {"turn", "role", "new_session", "action", "expect"}, "Unknown step field")
-            if "turn" in step:
+            allowed = {
+                "turn", "role", "new_session", "action", "expect", "compact", "workdir", "unreachable", "folder_setup",
+            }
+            require(set(step) <= allowed, "Unknown step field")
+            if "folder_setup" in step:
+                fs = step["folder_setup"]
+                require(
+                    isinstance(fs, dict) and set(fs) == {"folder", "space"}
+                    and all(isinstance(fs[k], str) and fs[k] for k in ("folder", "space")),
+                    "Invalid folder_setup",
+                )
+            if "turn" in step or step.get("compact"):
                 require(step.get("role", "primary") in row["roles"], "Unknown turn role")
             if "action" in step:
                 validate_action(step["action"])
@@ -93,7 +114,7 @@ def validate_configuration(config):
     require(isinstance(config["namespace"], str)
             and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", config["namespace"]), "Invalid namespace")
     config["output"] = str(outside(config["output"]))
-    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 14)), "Invalid scenario selection")
+    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 16)), "Invalid scenario selection")
     require(config["harnesses"] and set(config["harnesses"]) <= {"claude", "codex"}, "Invalid harness selection")
     require(set(config["people"]) == {"owner", "other", "admin"}, "Configure three CLI people")
     for person in config["people"].values():
@@ -118,8 +139,8 @@ def validate_configuration(config):
         require("HOME" in home["environment"], "Each harness needs its own HOME")
         outside(home["environment"]["HOME"])
         require(set(home["environment"]) <= {
-            "HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PATH", "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE",
-            "SSL_CERT_FILE", "CURL_CA_BUNDLE", "BROWSER",
+            "HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_PLUGIN_DATA", "CODEX_HOME", "PATH",
+            "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "BROWSER",
         }, "Home environment contains an unsupported key")
     require(len({home["environment"]["HOME"] for home in config["homes"].values()}) == 3,
             "Harness homes must differ")
