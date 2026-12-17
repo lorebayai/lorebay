@@ -232,14 +232,37 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         space_id: Uuid,
         task_id: Uuid,
     ) -> Result<Vec<Model>, DbErr> {
-        QueryOrder::order_by(
+        self.completed_for_task_with_lock(space_id, task_id, None)
+            .await
+    }
+
+    pub async fn completed_for_task_shared(
+        &self,
+        space_id: Uuid,
+        task_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.completed_for_task_with_lock(space_id, task_id, Some(LockType::Share))
+            .await
+    }
+
+    async fn completed_for_task_with_lock(
+        &self,
+        space_id: Uuid,
+        task_id: Uuid,
+        lock: Option<LockType>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = QueryOrder::order_by(
             completed_for_task_query(space_id, task_id),
             task_file_rank_expr(),
             Order::Asc,
         )
-        .order_by_asc(Column::Number)
-        .all(self.connection)
-        .await
+        .order_by_asc(Column::Number);
+        if let Some(lock) = lock
+            && self.connection.get_database_backend() == DbBackend::Postgres
+        {
+            query = query.lock(lock);
+        }
+        query.all(self.connection).await
     }
 
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
@@ -263,12 +286,26 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         let Some(condition) = item.condition(Column::Number, Column::Id) else {
             return Ok(None);
         };
-        Entity::find()
+        let mut query = Entity::find()
             .filter(Column::TaskId.eq(task_id))
             .filter(condition)
-            .filter(Column::CompletedAt.is_not_null())
-            .one(self.connection)
-            .await
+            .filter(Column::CompletedAt.is_not_null());
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn lock_for_task(&self, task_id: Uuid) -> Result<(), DbErr> {
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            Entity::find()
+                .filter(Column::TaskId.eq(task_id))
+                .order_by_asc(Column::Id)
+                .lock(LockType::Update)
+                .all(self.connection)
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn by_task_and_link_address(

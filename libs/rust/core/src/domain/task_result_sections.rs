@@ -369,7 +369,7 @@ pub(super) async fn snapshot_deliverables(
     let files = AgentFileRepository::builder()
         .connection(transaction)
         .build()
-        .completed_for_task(space_id, task_id)
+        .completed_for_task_shared(space_id, task_id)
         .await?;
     if files.is_empty() {
         return Ok(());

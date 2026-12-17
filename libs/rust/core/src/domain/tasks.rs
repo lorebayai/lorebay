@@ -97,8 +97,6 @@ pub enum TaskError {
         latest: i64,
         given: i64,
     },
-    #[error("{0}")]
-    ReviewOpen(String),
     #[error("{key}'s {} section is {} characters; the limit is {}. Store the rest as a file.", section.label(), super::format_count(*actual), super::format_count(*limit))]
     ResultSectionTooLong {
         key: String,
@@ -106,6 +104,8 @@ pub enum TaskError {
         actual: usize,
         limit: usize,
     },
+    #[error("{0}")]
+    ReviewOpen(String),
     #[error("{error}")]
     Text {
         field: &'static str,
@@ -799,27 +799,15 @@ pub async fn delete_task(
     caller.person()?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Delete)).await?;
     let transaction = write.transaction();
-    delete_results_for_task(transaction, task.id).await?;
-    let files = AgentFileRepository::builder()
+    let files_repo = AgentFileRepository::builder()
         .connection(transaction)
-        .build()
+        .build();
+    files_repo.lock_for_task(task.id).await?;
+    delete_results_for_task(transaction, task.id).await?;
+    let files = files_repo
         .delete_task_agent_files(&task.id.to_string())
         .await?;
-    let result_requests = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .result_ids_for_task(task.id)
-        .await?;
-    RequestAssignmentRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_for_requests(&result_requests)
-        .await?;
-    PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_ids(&result_requests)
-        .await?;
+    delete_result_requests(transaction, task.id).await?;
     CheckpointRepository::builder()
         .connection(transaction)
         .build()
@@ -851,6 +839,28 @@ pub async fn delete_task(
         .await
         .map_err(anyhow::Error::from)?;
     }
+    Ok(())
+}
+
+async fn delete_result_requests(
+    transaction: &DatabaseTransaction,
+    task_id: Uuid,
+) -> Result<(), DbErr> {
+    let result_requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .result_ids_for_task(task_id)
+        .await?;
+    RequestAssignmentRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_requests(&result_requests)
+        .await?;
+    PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_ids(&result_requests)
+        .await?;
     Ok(())
 }
 
@@ -1673,7 +1683,6 @@ pub(super) fn listing_filter<'a>(
     filters: &'a TaskFilters,
     person_id: Option<&'a str>,
     caller: &'a Caller,
-    keyword_task_ids: Vec<Uuid>,
 ) -> Result<TaskListFilter<'a>, TaskError> {
     let own_agent_id = (filters.own && caller.is_agent())
         .then(|| caller.agent())
@@ -1689,7 +1698,6 @@ pub(super) fn listing_filter<'a>(
         own_person_id: filters.own.then(|| caller.person_id()),
         own_agent_id,
         keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
-        keyword_task_ids,
     })
 }
 

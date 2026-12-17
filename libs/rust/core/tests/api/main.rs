@@ -435,10 +435,6 @@ async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "scenario verifies keyword search across task titles and structured result sections"
-)]
 async fn list_tasks_matches_keyword_when_ascii_case_differs() {
     for field in ["person", "agent"] {
         let mut input = filters(None);
@@ -452,85 +448,110 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
         assert!(matches!(error, TaskFilterError::NulByte(f) if f == field));
     }
 
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let matched = fixture.task("Build A%_B\\ \u{00C4}").await;
-        fixture.task("Build AxxB/ \u{00E4}").await;
-        let result = fixture.task("Other title").await;
-        let result_draft = TaskResultInput::try_new(
-            TaskResultDraft::builder()
-                .headline(Some("HEADLINEMATCH".to_owned()))
-                .decisions(vec![
-                    DecisionInput::builder()
-                        .choice("DECISIONMATCH")
-                        .dead_ends(Some("DEADENDMATCH".to_owned()))
-                        .build(),
-                ])
-                .verified(vec![
-                    VerifiedItemInput::builder()
-                        .what("VERIFIEDMATCH")
-                        .outcome(VerifiedAgentOutcome::Pass)
-                        .build(),
-                ])
-                .open(vec![
-                    OpenNoteInput::builder()
-                        .kind(OpenNoteKind::WatchFor)
-                        .text("OPENMATCH")
-                        .if_happens(Some("IFHAPPENSMATCH".to_owned()))
-                        .build(),
-                ])
-                .next(Some("NEXTMATCH".to_owned()))
-                .confidence(Some(
-                    ResultConfidence::builder()
-                        .level(ConfidenceLevel::Medium)
-                        .reason("CONFIDENCEMATCH")
-                        .build(),
-                ))
-                .build(),
-        )
+    with_postgres(async |fixture| assert_keyword_search_matches(fixture).await).await;
+}
+
+#[tokio::test]
+async fn list_tasks_matches_keyword_when_ascii_case_differs_sqlite() {
+    helpers::with_sqlite(async |fixture, _| assert_keyword_search_matches(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "valid test structured result draft fixture"
+)]
+fn keyword_search_result_input() -> TaskResultInput {
+    TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("HEADLINEMATCH".to_owned()))
+            .decisions(vec![
+                DecisionInput::builder()
+                    .choice("DECISIONMATCH")
+                    .reason(Some("DECISIONREASONMATCH".to_owned()))
+                    .alternatives_ruled_out(Some("ALTERNATIVESMATCH".to_owned()))
+                    .dead_ends(Some("DEADENDMATCH".to_owned()))
+                    .build(),
+            ])
+            .verified(vec![
+                VerifiedItemInput::builder()
+                    .what("VERIFIEDMATCH")
+                    .evidence(Some("EVIDENCEMATCH".to_owned()))
+                    .outcome(VerifiedAgentOutcome::Pass)
+                    .build(),
+            ])
+            .open(vec![
+                OpenNoteInput::builder()
+                    .kind(OpenNoteKind::WatchFor)
+                    .text("OPENMATCH")
+                    .if_happens(Some("IFHAPPENSMATCH".to_owned()))
+                    .build(),
+            ])
+            .next(Some("NEXTMATCH BUILD done".to_owned()))
+            .confidence(Some(
+                ResultConfidence::builder()
+                    .level(ConfidenceLevel::Medium)
+                    .reason("CONFIDENCEMATCH")
+                    .build(),
+            ))
+            .build(),
+    )
+    .unwrap()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario verifies keyword matching across structured result sections"
+)]
+async fn assert_keyword_search_matches(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let matched = fixture.task("Build A%_B\\ \u{00C4}").await;
+    fixture.task("Build AxxB/ \u{00E4}").await;
+    let result = fixture.task("Other title").await;
+    let result_draft = keyword_search_result_input();
+    fixture
+        .state
+        .run_write(async |write| {
+            let changes = TaskChanges::builder().result(result_draft).build();
+            change_task(write, &fixture.agent, target(&result), changes).await
+        })
+        .await
         .unwrap();
-        fixture
-            .state
-            .run_write(async |write| {
-                let changes = TaskChanges::builder().result(result_draft).build();
-                change_task(write, &fixture.agent, target(&result), changes).await
-            })
-            .await
-            .unwrap();
-        for (keyword, expected) in [
-            ("build", vec!["T-1", "T-2", "T-3"]),
-            ("a%_b\\", vec![matched.key.as_str()]),
-            ("%", vec![matched.key.as_str()]),
-            ("_", vec![matched.key.as_str()]),
-            ("\\", vec![matched.key.as_str()]),
-            ("\u{00C4}", vec![matched.key.as_str()]),
-            ("\u{00E4}", vec!["T-2"]),
-            ("headlinematch", vec![result.key.as_str()]),
-            ("decisionmatch", vec![result.key.as_str()]),
-            ("deadendmatch", vec![result.key.as_str()]),
-            ("verifiedmatch", vec![result.key.as_str()]),
-            ("openmatch", vec![result.key.as_str()]),
-            ("ifhappensmatch", vec![result.key.as_str()]),
-            ("nextmatch", vec![result.key.as_str()]),
-            ("confidencematch", vec![result.key.as_str()]),
-        ] {
-            let listed = list_task_groups(
-                &fixture.state,
-                &fixture.person,
-                SPACE,
-                page(),
-                TaskGroupQuery {
-                    filters: filters(Some(keyword)),
-                    group: None,
-                },
-            )
-            .await
-            .unwrap();
-            let keys: BTreeSet<String> = listed.items.into_iter().map(|item| item.key).collect();
-            assert_eq!(keys, expected.into_iter().map(str::to_owned).collect());
-        }
-    })
-    .await;
+    for (keyword, expected) in [
+        ("build", vec!["T-1", "T-2", "T-3"]),
+        ("a%_b\\", vec![matched.key.as_str()]),
+        ("%", vec![matched.key.as_str()]),
+        ("_", vec![matched.key.as_str()]),
+        ("\\", vec![matched.key.as_str()]),
+        ("\u{00C4}", vec![matched.key.as_str()]),
+        ("\u{00E4}", vec!["T-2"]),
+        ("headlinematch", vec![result.key.as_str()]),
+        ("decisionmatch", vec![result.key.as_str()]),
+        ("decisionreasonmatch", vec![result.key.as_str()]),
+        ("alternativesmatch", vec![result.key.as_str()]),
+        ("deadendmatch", vec![result.key.as_str()]),
+        ("verifiedmatch", vec![result.key.as_str()]),
+        ("evidencematch", vec![result.key.as_str()]),
+        ("openmatch", vec![result.key.as_str()]),
+        ("ifhappensmatch", vec![result.key.as_str()]),
+        ("nextmatch", vec![result.key.as_str()]),
+        ("confidencematch", vec![result.key.as_str()]),
+        ("nonexistentmatch", vec![]),
+    ] {
+        let listed = list_task_groups(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            page(),
+            TaskGroupQuery {
+                filters: filters(Some(keyword)),
+                group: None,
+            },
+        )
+        .await
+        .unwrap();
+        let keys: BTreeSet<String> = listed.items.into_iter().map(|item| item.key).collect();
+        assert_eq!(keys, expected.into_iter().map(str::to_owned).collect());
+    }
 }
 
 #[tokio::test]
@@ -979,8 +1000,166 @@ async fn report_agent_file_fails_when_agent_file_is_deleted_concurrently() {
             "agent_file.not_found"
         );
         assert!(fixture.read(&task).await.files.is_empty());
+        assert_finish_serializes_with_concurrent_file_deletion(fixture, &task).await;
     })
     .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario verifies valid Done input and completed test upload"
+)]
+fn finish_done_input(headline: &str) -> TaskFinishInput {
+    TaskFinishInput::builder()
+        .result(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some(headline.to_owned()))
+                    .build(),
+            )
+            .unwrap(),
+        )
+        .ending(TaskEnding::Done)
+        .build()
+}
+
+async fn assert_finish_serializes_with_concurrent_file_deletion(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+) {
+    assert_finish_waits_for_concurrent_file_deletion(fixture, task).await;
+    assert_file_deletion_waits_for_concurrent_finish(fixture).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario verifies finish_task waits on delete_agent_file lock in space_agent_file"
+)]
+async fn assert_finish_waits_for_concurrent_file_deletion(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+) {
+    let second = register(&fixture.state, &fixture.streams, &fixture.agent, task).await;
+    put(fixture, &second, b"result").await;
+    complete_agent_file(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        target(task),
+        &second.id,
+    )
+    .await
+    .unwrap();
+    let held = Pause::default();
+    let deleter = fixture.state_with(Gates {
+        before_commit: Some(held.gate()),
+        ..Gates::default()
+    });
+    let (person, deleting, key) = (fixture.person.clone(), task.clone(), second.key.clone());
+    let deletion =
+        tokio::spawn(
+            async move { remove_agent_file(&deleter, &person, target(&deleting), &key).await },
+        );
+    held.reached().await;
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let finisher = fixture.state_with(Gates {
+        report_pid: Some(report_pid),
+        ..Gates::default()
+    });
+    let (agent, finishing_task, finish_input) = (
+        fixture.agent.clone(),
+        task.clone(),
+        finish_done_input("Finished alongside deletion"),
+    );
+    let finishing = tokio::spawn(async move {
+        finisher
+            .run_write(async |write| {
+                finish_task(write, &agent, target(&finishing_task), finish_input).await
+            })
+            .await
+    });
+    wait_for_space_agent_file_lock(fixture, next_pid(&mut pid).await).await;
+    held.release();
+    deletion.await.unwrap().unwrap();
+    let finished = finishing.await.unwrap().unwrap();
+    assert!(finished.read.task.result.unwrap().deliverables.is_empty());
+    assert!(fixture.read(task).await.files.is_empty());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario verifies delete_agent_file waits on finish_task lock in space_agent_file"
+)]
+async fn assert_file_deletion_waits_for_concurrent_finish(fixture: &helpers::Fixture) {
+    let task = fixture.task("Finish pauses before delete").await;
+    let item = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
+    put(fixture, &item, b"result").await;
+    complete_agent_file(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        target(&task),
+        &item.id,
+    )
+    .await
+    .unwrap();
+    let held = Pause::default();
+    let finisher = fixture.state_with(Gates {
+        before_commit: Some(held.gate()),
+        ..Gates::default()
+    });
+    let (agent, finishing_task, finish_input) = (
+        fixture.agent.clone(),
+        task.clone(),
+        finish_done_input("Finished before deletion"),
+    );
+    let finishing = tokio::spawn(async move {
+        finisher
+            .run_write(async |write| {
+                finish_task(write, &agent, target(&finishing_task), finish_input).await
+            })
+            .await
+    });
+    held.reached().await;
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let deleter = fixture.state_with(Gates {
+        report_pid: Some(report_pid),
+        ..Gates::default()
+    });
+    let (person, deleting, key) = (fixture.person.clone(), task.clone(), item.key.clone());
+    let deletion =
+        tokio::spawn(
+            async move { remove_agent_file(&deleter, &person, target(&deleting), &key).await },
+        );
+    wait_for_space_agent_file_lock(fixture, next_pid(&mut pid).await).await;
+    held.release();
+    let finished = finishing.await.unwrap().unwrap();
+    assert_eq!(finished.read.task.result.unwrap().deliverables.len(), 1);
+    deletion.await.unwrap().unwrap();
+    let read = fixture.read(&task).await;
+    assert!(read.files.is_empty());
+    let deliverables = read.task.result.unwrap().deliverables;
+    assert_eq!(deliverables.len(), 1);
+    assert!(matches!(
+        deliverables[0],
+        ResultDeliverable::Tombstone(ref tombstone) if tombstone.key == item.key
+    ));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario asserts database lock waiter targets space_agent_file"
+)]
+async fn wait_for_space_agent_file_lock(fixture: &helpers::Fixture, pid: i32) {
+    fixture.wait_for_lock(pid).await;
+    helpers::wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries.iter().any(|query| {
+            query.contains("\"space_agent_file\"")
+                && !query.contains("space_task_result_deliverable")
+        })
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

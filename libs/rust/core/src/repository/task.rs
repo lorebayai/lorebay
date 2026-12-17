@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
-    Order, Query, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior,
+    LockType, Order, Query, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -23,6 +23,11 @@ use crate::domain::{GroupPosition, GroupQuery, TaskGroup};
 use crate::entity::space;
 use crate::entity::space_person_request as request;
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::{
+    space_task_result as task_result, space_task_result_decision as task_result_decision,
+    space_task_result_open_note as task_result_open_note,
+    space_task_verified_item as task_verified_item,
+};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -58,8 +63,6 @@ pub(crate) struct TaskListFilter<'a> {
     pub own_person_id: Option<&'a str>,
     pub own_agent_id: Option<&'a str>,
     pub keyword: Option<&'a str>,
-    #[builder(default = Vec::new())]
-    pub keyword_task_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -106,7 +109,7 @@ impl TaskListFilter<'_> {
                 .add(Column::State.is_in(["working", "waiting"]));
         }
         if let Some(keyword) = self.keyword {
-            condition = condition.add(keyword_match(backend, keyword, &self.keyword_task_ids));
+            condition = condition.add(keyword_match(backend, keyword));
         }
         condition
     }
@@ -280,16 +283,6 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         }
         self.query()
             .filter(Column::Id.is_in(ids.iter().copied()))
-            .all(self.connection)
-            .await
-    }
-
-    pub async fn ids_in_space(&self, space_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
-        Entity::find()
-            .select_only()
-            .column(Column::Id)
-            .filter(Column::SpaceId.eq(space_id))
-            .into_tuple()
             .all(self.connection)
             .await
     }
@@ -825,19 +818,134 @@ fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Se
     select
 }
 
-fn keyword_match(backend: DbBackend, keyword: &str, keyword_task_ids: &[Uuid]) -> Condition {
-    let mut condition = super::knowledge::keyword_condition(
+fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
+    super::knowledge::keyword_condition(
         backend,
         keyword,
         [
             (Entity, Column::Title).into_column_ref(),
             (Entity, Column::ResultHeadline).into_column_ref(),
         ],
-    );
-    if !keyword_task_ids.is_empty() {
-        condition = condition.add(Column::Id.is_in(keyword_task_ids.iter().copied()));
-    }
-    condition
+    )
+    .add(result_keyword_exists(backend, keyword))
+}
+
+fn result_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
+    let result_matches = Condition::any()
+        .add(super::knowledge::keyword_condition(
+            backend,
+            keyword,
+            [
+                (task_result::Entity, task_result::Column::Headline).into_column_ref(),
+                (task_result::Entity, task_result::Column::Next).into_column_ref(),
+                (task_result::Entity, task_result::Column::ConfidenceReason).into_column_ref(),
+            ],
+        ))
+        .add(decision_keyword_exists(backend, keyword))
+        .add(verified_keyword_exists(backend, keyword))
+        .add(open_note_keyword_exists(backend, keyword));
+    Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(task_result::Entity)
+            .and_where(
+                Expr::col((task_result::Entity, task_result::Column::TaskId))
+                    .equals((Entity, Column::Id)),
+            )
+            .cond_where(result_matches)
+            .to_owned(),
+    )
+}
+
+fn decision_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
+    result_child_exists::<task_result_decision::Entity>(
+        backend,
+        keyword,
+        task_result_decision::Column::TaskResultId,
+        [
+            (
+                task_result_decision::Entity,
+                task_result_decision::Column::Choice,
+            )
+                .into_column_ref(),
+            (
+                task_result_decision::Entity,
+                task_result_decision::Column::Reason,
+            )
+                .into_column_ref(),
+            (
+                task_result_decision::Entity,
+                task_result_decision::Column::AlternativesRuledOut,
+            )
+                .into_column_ref(),
+            (
+                task_result_decision::Entity,
+                task_result_decision::Column::DeadEnds,
+            )
+                .into_column_ref(),
+        ],
+    )
+}
+
+fn verified_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
+    result_child_exists::<task_verified_item::Entity>(
+        backend,
+        keyword,
+        task_verified_item::Column::TaskResultId,
+        [
+            (task_verified_item::Entity, task_verified_item::Column::What).into_column_ref(),
+            (
+                task_verified_item::Entity,
+                task_verified_item::Column::Evidence,
+            )
+                .into_column_ref(),
+        ],
+    )
+}
+
+fn open_note_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
+    result_child_exists::<task_result_open_note::Entity>(
+        backend,
+        keyword,
+        task_result_open_note::Column::TaskResultId,
+        [
+            (
+                task_result_open_note::Entity,
+                task_result_open_note::Column::Text,
+            )
+                .into_column_ref(),
+            (
+                task_result_open_note::Entity,
+                task_result_open_note::Column::IfHappens,
+            )
+                .into_column_ref(),
+        ],
+    )
+}
+
+fn result_child_exists<E>(
+    backend: DbBackend,
+    keyword: &str,
+    result_col: E::Column,
+    columns: impl IntoIterator<Item = ColumnRef>,
+) -> SimpleExpr
+where
+    E: EntityTrait,
+    E::Column: IntoColumnRef,
+{
+    Expr::exists(
+        Query::select()
+            .expr(Expr::val(1))
+            .from(E::default())
+            .and_where(
+                Expr::col((E::default(), result_col))
+                    .equals((task_result::Entity, task_result::Column::Id)),
+            )
+            .cond_where(super::knowledge::keyword_condition(
+                backend, keyword, columns,
+            ))
+            .to_owned(),
+    )
 }
 
 fn open_result_request() -> SimpleExpr {
@@ -866,4 +974,37 @@ fn group_expression() -> SimpleExpr {
     )
     .finally(Expr::col(Column::State))
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{DbBackend, EntityTrait, QueryFilter, QueryTrait};
+
+    use super::{Entity, TaskListFilter};
+
+    #[test]
+    fn keyword_filter_uses_fixed_bind_parameters_with_exists_subqueries() {
+        let filter = TaskListFilter {
+            person_id: None,
+            agent: None,
+            state: None,
+            own_person_id: None,
+            own_agent_id: None,
+            keyword: Some("needle"),
+        };
+        for (backend, expected_binds) in [(DbBackend::Sqlite, 17), (DbBackend::Postgres, 43)] {
+            let statement = Entity::find()
+                .filter(filter.condition(backend))
+                .build(backend);
+            let bind_count = statement.values.as_ref().map_or(0, |values| values.0.len());
+            assert_eq!(bind_count, expected_binds, "{backend:?}: {}", statement.sql);
+            let sql = statement.sql.to_ascii_lowercase();
+            assert!(sql.contains("exists("), "{sql}");
+            assert!(sql.contains("space_task_result"), "{sql}");
+            assert!(sql.contains("space_task_result_decision"), "{sql}");
+            assert!(sql.contains("space_task_verified_item"), "{sql}");
+            assert!(sql.contains("space_task_result_open_note"), "{sql}");
+            assert!(!sql.contains(" in ("), "{sql}");
+        }
+    }
 }

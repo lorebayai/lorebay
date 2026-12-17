@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, IntoColumnRef};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect,
@@ -9,8 +9,6 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::RESULT_BATCH;
-use super::knowledge::keyword_condition;
 use crate::domain::stored::stored_id;
 use crate::entity::space_task_result::{ActiveModel, Column, Entity, Model};
 
@@ -129,53 +127,5 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
             .limit(limit)
             .all(self.connection)
             .await
-    }
-
-    pub async fn result_task_map(&self, task_ids: &[Uuid]) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
-        let mut pairs = Vec::new();
-        for chunk in task_ids.chunks(RESULT_BATCH) {
-            pairs.extend(
-                Entity::find()
-                    .select_only()
-                    .columns([Column::Id, Column::TaskId])
-                    .filter(Column::TaskId.is_in(chunk.iter().copied()))
-                    .into_tuple::<(Uuid, Uuid)>()
-                    .all(self.connection)
-                    .await?,
-            );
-        }
-        Ok(pairs)
-    }
-
-    pub async fn task_ids_matching_keyword(
-        &self,
-        task_ids: &[Uuid],
-        keyword: &str,
-    ) -> Result<Vec<Uuid>, DbErr> {
-        let backend = self.connection.get_database_backend();
-        let condition = keyword_condition(
-            backend,
-            keyword,
-            [
-                (Entity, Column::Headline).into_column_ref(),
-                (Entity, Column::Next).into_column_ref(),
-                (Entity, Column::ConfidenceReason).into_column_ref(),
-            ],
-        );
-        let mut matched = Vec::new();
-        for chunk in task_ids.chunks(RESULT_BATCH) {
-            matched.extend(
-                Entity::find()
-                    .select_only()
-                    .column(Column::TaskId)
-                    .filter(Column::TaskId.is_in(chunk.iter().copied()))
-                    .filter(condition.clone())
-                    .distinct()
-                    .into_tuple::<Uuid>()
-                    .all(self.connection)
-                    .await?,
-            );
-        }
-        Ok(matched)
     }
 }

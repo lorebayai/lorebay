@@ -2,10 +2,7 @@ use sea_orm::{ConnectionTrait, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{
-    delete_by_uuid_batched, for_results_batched, insert_batched,
-    result_ids_matching_keyword_batched,
-};
+use super::{delete_by_uuid_batched, for_results_batched, insert_batched};
 use crate::entity::space_task_result_decision::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -31,25 +28,5 @@ impl<C: ConnectionTrait> TaskResultDecisionRepository<'_, C> {
 
     pub async fn delete_for_results(&self, result_ids: &[Uuid]) -> Result<(), DbErr> {
         delete_by_uuid_batched::<Entity, _>(self.connection, Column::TaskResultId, result_ids).await
-    }
-
-    pub async fn result_ids_matching_keyword(
-        &self,
-        result_ids: &[Uuid],
-        keyword: &str,
-    ) -> Result<Vec<Uuid>, DbErr> {
-        result_ids_matching_keyword_batched::<Entity, _>(
-            self.connection,
-            Column::TaskResultId,
-            &[
-                Column::Choice,
-                Column::Reason,
-                Column::AlternativesRuledOut,
-                Column::DeadEnds,
-            ],
-            result_ids,
-            keyword,
-        )
-        .await
     }
 }

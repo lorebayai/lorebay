@@ -1,7 +1,7 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use lorebay_types::{CursorBinding, SortKey};
-use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use sea_orm::ConnectionTrait;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -16,8 +16,7 @@ use super::tasks::{
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::space_task as task;
 use crate::repository::{
-    PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultDecisionRepository,
-    TaskResultOpenNoteRepository, TaskResultRepository, TaskVerifiedItemRepository,
+    PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
@@ -112,8 +111,6 @@ async fn run_list_task_groups(
         });
     };
     let now = state.now_millis()?;
-    let keyword_task_ids =
-        resolve_keyword_task_ids(handle.transaction(), space_id, filters).await?;
     let read = GroupRead {
         repository: TaskRepository::builder()
             .connection(handle.transaction())
@@ -122,7 +119,7 @@ async fn run_list_task_groups(
                 state.settings().task_timers.claim_lease,
             )))
             .build(),
-        filter: listing_filter(filters, person_id.as_deref(), caller, keyword_task_ids)?,
+        filter: listing_filter(filters, person_id.as_deref(), caller)?,
         space_id,
         binding,
         reader: require_stored_id(&caller.person_id)?,
@@ -144,70 +141,6 @@ async fn run_list_task_groups(
         groups,
         next_cursor,
     })
-}
-
-async fn resolve_keyword_task_ids(
-    transaction: &DatabaseTransaction,
-    space_id: Uuid,
-    filters: &TaskFilters,
-) -> Result<Vec<Uuid>, TaskError> {
-    match filters.keyword.as_ref() {
-        Some(keyword) => keyword_matching_task_ids(transaction, space_id, keyword.as_str()).await,
-        None => Ok(Vec::new()),
-    }
-}
-
-async fn keyword_matching_task_ids(
-    transaction: &DatabaseTransaction,
-    space_id: Uuid,
-    keyword: &str,
-) -> Result<Vec<Uuid>, TaskError> {
-    let task_ids = TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .ids_in_space(space_id)
-        .await?;
-    if task_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let result_repo = TaskResultRepository::builder()
-        .connection(transaction)
-        .build();
-    let mut matched: BTreeSet<Uuid> = result_repo
-        .task_ids_matching_keyword(&task_ids, keyword)
-        .await?
-        .into_iter()
-        .collect();
-    let result_task_pairs = result_repo.result_task_map(&task_ids).await?;
-    if result_task_pairs.is_empty() {
-        return Ok(matched.into_iter().collect());
-    }
-    let task_by_result: HashMap<Uuid, Uuid> = result_task_pairs.iter().copied().collect();
-    let result_ids: Vec<Uuid> = result_task_pairs.iter().map(|(id, _)| *id).collect();
-    for matching_results in [
-        TaskResultDecisionRepository::builder()
-            .connection(transaction)
-            .build()
-            .result_ids_matching_keyword(&result_ids, keyword)
-            .await?,
-        TaskVerifiedItemRepository::builder()
-            .connection(transaction)
-            .build()
-            .result_ids_matching_keyword(&result_ids, keyword)
-            .await?,
-        TaskResultOpenNoteRepository::builder()
-            .connection(transaction)
-            .build()
-            .result_ids_matching_keyword(&result_ids, keyword)
-            .await?,
-    ] {
-        for result_id in matching_results {
-            if let Some(task_id) = task_by_result.get(&result_id) {
-                matched.insert(*task_id);
-            }
-        }
-    }
-    Ok(matched.into_iter().collect())
 }
 
 pub(super) async fn summaries(
