@@ -128,6 +128,13 @@
   min-block-size: 0;
 }
 
+/* A phone keeps the server's wide markup until the task arrives. */
+@media (width < 640px) {
+  .loading[data-server-markup]:not([data-decision]) .loadingReader {
+    min-block-size: 0;
+  }
+}
+
 .loading[data-phone][data-decision] .loadingReader {
   min-block-size: 90dvh;
 }
