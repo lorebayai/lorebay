@@ -1902,8 +1902,10 @@ here.
   Decision blocks and inline editors in a page align their actions to the
   content's start edge, main action first. They include a request in chat,
   in the Inbox, in a record pane or on step-up, and a settings row's field
-  editor. Headers, toolbars, rows and banners keep their actions at the
-  trailing end. Every phone stack puts the main action first.
+  editor. A decision block under 480px wide, as in a page's side column,
+  may stack its actions at full width. Headers, toolbars, rows and banners
+  keep their actions at the trailing end. Every stack in a decision block
+  or on a phone puts the main action first.
 - **Dialogs.** A `headline-sm` title with its description 4px below it,
   20px padding, buttons 20px below the content, an `outline-subtle`
   border and `shadow-float`. Alert dialogs use `surface-raised`, with the
