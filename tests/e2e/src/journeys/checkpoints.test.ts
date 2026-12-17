@@ -156,7 +156,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     toolRecord(
       await toolWrite(laptop, "update_task", {
         task_id,
-        result: "Docs moved.",
+        result: { headline: "Docs moved." },
         state: "done",
       }),
     );

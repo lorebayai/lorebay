@@ -130,7 +130,8 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       await taskPage.open(org.slug, space.slug, key);
       await taskPage.expectTitle("Summarize the survey");
       await taskPage.expectState("Done");
-      await taskPage.expectText(result);
+      await taskPage.expectText(result.body);
+      await taskPage.expectHeadline("Writer", result.headline ?? "");
       await taskPage.openFiles();
       await taskPage.expectFile("themes.md", "Survey answers by theme");
       await taskPage.expectLink("October survey results", survey);

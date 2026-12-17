@@ -82,6 +82,14 @@ export class TaskPage {
       .click();
   }
 
+  /** Expects the Details tab to give the result's headline in its agent's words. */
+  async expectHeadline(agent: string, headline: string): Promise<void> {
+    await this.page.getByRole("tab", { name: "Details", exact: true }).click();
+    await expect(
+      this.page.getByRole("definition").filter({ hasText: `${agent} says` }),
+    ).toContainText(headline);
+  }
+
   async openFiles(): Promise<void> {
     await this.page.getByRole("tab", { name: "Files", exact: true }).click();
   }

@@ -89,9 +89,14 @@ const taskCheckpoint = z.object({
   chapter: z.number().int(),
 });
 
+const taskResult = z.object({
+  headline: z.string().nullable(),
+  body: z.string(),
+});
+
 const taskResultVersion = z.object({
   version: z.number().int(),
-  result: z.string(),
+  result: taskResult,
   person: z.string(),
   agent_id: z.string(),
   agent_name: z.string(),
@@ -163,7 +168,7 @@ const taskDetail = z.object({
   state_changed_by: z.string().nullable(),
   state_changed_agent_id: z.string().nullable(),
   state_changed_agent_name: z.string().nullable(),
-  result: z.string(),
+  result: taskResult.nullable(),
   result_version: z.number().int(),
   created_at: z.string(),
   started_at: z.string().nullable(),
@@ -175,6 +180,7 @@ const taskDetail = z.object({
 
 export type TaskDetail = z.output<typeof taskDetail>;
 export type TaskCheckpoint = z.output<typeof taskCheckpoint>;
+export type TaskResult = z.output<typeof taskResult>;
 export type TaskResultVersion = z.output<typeof taskResultVersion>;
 export type TaskFile = z.output<typeof taskFile>;
 

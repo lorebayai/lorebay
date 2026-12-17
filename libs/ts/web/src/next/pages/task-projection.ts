@@ -1,4 +1,9 @@
-import type { TaskCheckpoint, TaskDetail, TaskFile } from "../../api/tasks";
+import type {
+  TaskCheckpoint,
+  TaskDetail,
+  TaskFile,
+  TaskResult,
+} from "../../api/tasks";
 import { noticeDate } from "../../tables/notice-change";
 import { ageText } from "../../views/spaces/requests/request";
 import {
@@ -281,6 +286,13 @@ function latestCheckpoint(
   };
 }
 
+/** The result's body, or its headline when it has no body. */
+function resultText(result: TaskResult | null) {
+  return (
+    [result?.body, result?.headline].find((text) => text?.trim()) ?? undefined
+  );
+}
+
 function taskContent(
   task: TaskDetail,
   checkpoints: readonly TaskCheckpoint[],
@@ -337,8 +349,8 @@ export function projectTask(
     reader: string | undefined;
     clock: TaskClock;
     checkpoints: readonly TaskCheckpoint[];
-    /** The text of the version on screen. */
-    result: string;
+    /** The result of the version on screen, or null before the first write. */
+    result: TaskResult | null;
   },
 ) {
   const agent = agentName(task) ?? task.person;
@@ -356,6 +368,7 @@ export function projectTask(
     status: task.state,
     ...taskStatus(task, reader, clock),
     facts: taskFacts(task, clock),
+    headline: result?.headline ?? undefined,
     comments: 0,
   };
   const agents = [
@@ -372,7 +385,7 @@ export function projectTask(
     isSponsor,
     actors,
     content: {
-      ...taskContent(task, checkpoints, result.trim() ? result : undefined),
+      ...taskContent(task, checkpoints, resultText(result)),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: task.files.map((file) => taskFile(file, task)),
