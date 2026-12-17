@@ -517,6 +517,7 @@ function ScopedChangeCard({
             <div>
               <Button
                 ref={previewButton}
+                className={css.previewToggle}
                 size={buttonSize}
                 variant="ghost"
                 aria-expanded={preview}

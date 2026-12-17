@@ -1141,15 +1141,10 @@ function TasksListScenario({
                     Decline…
                   </Button>
                 );
-                return phone ? (
+                return (
                   <>
                     {accept}
                     {decline}
-                  </>
-                ) : (
-                  <>
-                    {decline}
-                    {accept}
                   </>
                 );
               }

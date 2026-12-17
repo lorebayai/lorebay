@@ -242,7 +242,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
-  justify-content: end;
+  justify-content: start;
 }
 
 .recordActions[data-phone] {

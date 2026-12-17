@@ -37,6 +37,11 @@
     calc(var(--space-control-lg) + var(--space-sm)) auto;
   inline-size: min(408px, 48%);
   min-block-size: 0;
+  pointer-events: none;
+}
+
+.overlay > * {
+  pointer-events: auto;
 }
 .body[data-outlined] .overlay {
   inset-block-end: auto;

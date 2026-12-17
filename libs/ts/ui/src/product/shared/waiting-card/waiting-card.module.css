@@ -150,6 +150,13 @@
   font: var(--type-body-sm);
 }
 
+:global([data-presentation="sheet"]) .hint,
+:global([data-side="bottom"]) .hint,
+:global([data-phone][data-presentation="dialog"]) .hint,
+:global([data-request-phone-pane]) .hint {
+  text-align: center;
+}
+
 .receipt {
   font: var(--type-body-md);
 }

@@ -11,6 +11,7 @@ import {
 import { DecisionActions, DecisionEvidence } from "./decision-view";
 import css from "./decision-view.module.css";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
+import { SelectedReview } from "./review-evidence";
 
 export type RequestReviewDecisions = {
   approve: (id: string) => (() => void) | undefined;
@@ -66,7 +67,32 @@ export function RequestReview({
     setOpen(id);
     requestAnimationFrame(focusChange);
   }
-  if (!changes || needsStepUp(request))
+  const knowledgeBody = changes ? (
+    <div ref={content} data-request-phone-pane={phone || undefined}>
+      <KnowledgeReview
+        changes={changes}
+        entries={request.knowledgeEntries}
+        targetTitle={request.target.title}
+        asker={request.asker}
+        phone={phone}
+        openChange={open}
+        setOpenChange={setOpen}
+        viewed={viewed}
+        view={(id) => {
+          setViewed((current) =>
+            current.includes(id) ? current : [...current, id],
+          );
+        }}
+        settled={settled}
+        approve={decisions?.approve ?? (() => undefined)}
+        decline={decisions?.decline ?? (() => undefined)}
+        declining={declining}
+        setDeclining={setDeclining}
+        locked={!decisions || needsStepUp(request)}
+      />
+    </div>
+  ) : null;
+  if (!changes || needsStepUp(request) || request.review || request.reviewError)
     return (
       <DecisionActions
         request={request}
@@ -90,7 +116,22 @@ export function RequestReview({
             editing: Boolean(fields),
             evidence: (
               <>
-                <DecisionEvidence request={request} navigation={navigation} />
+                {request.review || request.reviewError ? (
+                  <SelectedReview
+                    request={request}
+                    navigation={navigation}
+                    phone={phone}
+                    knowledge={!needsStepUp(request) ? decisions : undefined}
+                    knowledgeSuspended={needsStepUp(request)}
+                  />
+                ) : (
+                  (knowledgeBody ?? (
+                    <DecisionEvidence
+                      request={request}
+                      navigation={navigation}
+                    />
+                  ))
+                )}
                 {fields}
               </>
             ),
@@ -112,31 +153,7 @@ export function RequestReview({
   return render({
     title: request.target.title,
     editing: Boolean(declining),
-    evidence: (
-      <div ref={content} data-request-phone-pane={phone || undefined}>
-        <KnowledgeReview
-          changes={changes}
-          entries={request.knowledgeEntries}
-          targetTitle={request.target.title}
-          asker={request.asker}
-          phone={phone}
-          openChange={open}
-          setOpenChange={setOpen}
-          viewed={viewed}
-          view={(id) => {
-            setViewed((current) =>
-              current.includes(id) ? current : [...current, id],
-            );
-          }}
-          settled={settled}
-          approve={decisions?.approve ?? (() => undefined)}
-          decline={decisions?.decline ?? (() => undefined)}
-          declining={declining}
-          setDeclining={setDeclining}
-          locked={!decisions}
-        />
-      </div>
-    ),
+    evidence: knowledgeBody,
     actions: !declining && (
       <ChangeActions
         changes={changes}

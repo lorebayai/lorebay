@@ -14,7 +14,8 @@
 
 .panel[data-overlay] {
   --full-page-action-typography: var(--type-label-md);
-  block-size: min(100%, 760px);
+  block-size: auto;
+  max-block-size: min(100%, 760px);
 }
 
 .header {
