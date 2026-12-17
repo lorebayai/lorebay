@@ -426,12 +426,21 @@ function TaskMarkdown(props: ComponentProps<typeof MarkdownView>) {
     const root = container.current;
     if (!root) return;
     const boxes = Array.from(
-      root.querySelectorAll("table"),
-      (table) => table.parentElement,
+      new Set([
+        ...Array.from(
+          root.querySelectorAll("table"),
+          (table) => table.parentElement,
+        ),
+        ...root.querySelectorAll("pre"),
+      ]),
     ).filter((box): box is HTMLElement => box instanceof HTMLElement);
     if (!boxes.length) return;
+    let active = true;
+    const syncAll = () => {
+      for (const box of boxes) showScrollEdges(box);
+    };
     const cleanups = boxes.map((box) => {
-      box.dataset.tableScroll = "";
+      box.dataset.markdownScroll = "";
       const sync = () => {
         showScrollEdges(box);
       };
@@ -443,12 +452,16 @@ function TaskMarkdown(props: ComponentProps<typeof MarkdownView>) {
       return () => {
         box.removeEventListener("scroll", sync);
         observer.disconnect();
-        delete box.dataset.tableScroll;
+        delete box.dataset.markdownScroll;
         box.removeAttribute("data-fade-start");
         box.removeAttribute("data-fade-end");
       };
     });
+    void document.fonts.ready.then(() => {
+      if (active) syncAll();
+    });
     return () => {
+      active = false;
       for (const cleanup of cleanups) cleanup();
     };
   }, [props.markdown, props.variant]);

@@ -428,27 +428,33 @@
   display: contents;
 }
 
-.markdownWrap [data-table-scroll] {
-  --table-edge-start: 0px;
-  --table-edge-end: 0px;
+.markdownWrap [data-markdown-scroll] {
+  --markdown-edge-start: 0px;
+  --markdown-edge-end: 0px;
 }
 
-.markdownWrap [data-table-scroll]:is([data-fade-start], [data-fade-end]) {
+.markdownWrap [data-markdown-scroll]:is([data-fade-start], [data-fade-end]) {
   mask-image: linear-gradient(
     calc(90deg * var(--inline-direction-sign)),
     transparent,
-    var(--color-on-surface) var(--table-edge-start),
-    var(--color-on-surface) calc(100% - var(--table-edge-end)),
+    var(--color-on-surface) var(--markdown-edge-start),
+    var(--color-on-surface) calc(100% - var(--markdown-edge-end)),
     transparent
   );
 }
 
-.markdownWrap [data-table-scroll][data-fade-start] {
-  --table-edge-start: var(--space-control-lg);
+.markdownWrap [data-markdown-scroll][data-fade-start] {
+  --markdown-edge-start: var(--space-control-lg);
 }
 
-.markdownWrap [data-table-scroll][data-fade-end] {
-  --table-edge-end: var(--space-control-lg);
+.markdownWrap [data-markdown-scroll][data-fade-end] {
+  --markdown-edge-end: var(--space-control-lg);
+}
+
+/* mask-image clips outer outlines at border-box; draw the ring inside when faded. */
+.markdownWrap
+  [data-markdown-scroll]:is([data-fade-start], [data-fade-end]):focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
 @container page (width >= 44rem) {

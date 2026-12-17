@@ -124,12 +124,36 @@ export const AcceptedOthersPhone: Story = {
 export const DoneWithMarkdownResult: Story = {
   name: "A done task with a Markdown result",
   args: { state: "served-done" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const codeBlock = await canvas.findByRole("region", { name: "Code block" });
+    await waitFor(async () => {
+      await expect(codeBlock).toHaveAttribute("data-markdown-scroll", "");
+      await expect(codeBlock).not.toHaveAttribute("data-fade-start");
+      await expect(codeBlock).toHaveAttribute("data-fade-end", "");
+    });
+  },
 };
 
 export const DoneWithMarkdownResultPhone: Story = {
   name: "A done task with a Markdown result on a phone",
   args: { state: "served-done", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const table = await canvas.findByRole("region", {
+      name: "Table, scrolls sideways",
+    });
+    const codeBlock = await canvas.findByRole("region", { name: "Code block" });
+    await waitFor(async () => {
+      await expect(table).toHaveAttribute("data-markdown-scroll", "");
+      await expect(table).not.toHaveAttribute("data-fade-start");
+      await expect(table).toHaveAttribute("data-fade-end", "");
+      await expect(codeBlock).toHaveAttribute("data-markdown-scroll", "");
+      await expect(codeBlock).not.toHaveAttribute("data-fade-start");
+      await expect(codeBlock).toHaveAttribute("data-fade-end", "");
+    });
+  },
 };
 
 export const DoneWithLinks: Story = {
