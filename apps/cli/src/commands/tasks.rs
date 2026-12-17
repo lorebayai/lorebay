@@ -52,27 +52,31 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
             read(&space, &task).await
         }
-        command @ TaskCommand::Verify { .. } => run_verify(command, store).await,
+        TaskCommand::Verify {
+            space,
+            task,
+            item,
+            pass,
+            evidence,
+            note,
+            version,
+            ..
+        } => run_verify(space, task, (item, pass, evidence, note, version), store).await,
     }
 }
 
-async fn run_verify(command: TaskCommand, store: &Store) -> Result<Outcome> {
-    let TaskCommand::Verify {
-        space,
-        task,
-        item,
-        pass,
-        fail: _,
-        evidence,
-        note,
-        version,
-    } = command
-    else {
-        return Ok(Outcome::new(
-            Value::Null,
-            Fields::builder().values(Vec::new()).build(),
-        ));
-    };
+async fn run_verify(
+    space: Option<String>,
+    task: String,
+    (item, pass, evidence, note, version): (
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+    ),
+    store: &Store,
+) -> Result<Outcome> {
     let (space, task) = Space::task(store, space.as_deref(), &task)?;
     verify(
         &space,

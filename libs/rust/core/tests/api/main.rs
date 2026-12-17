@@ -11,11 +11,11 @@ use lorebay_core::{
     TaskError, TaskFinishInput, TaskGroup, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote,
     TaskResult, TaskReviewState, TaskState, TaskTextError, TaskTitle, TenantKind,
     VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
-    add_checkpoint, add_person, add_space_member, change_space, change_task,
+    add_checkpoint, add_person, add_space_member, change_space, change_task, create_space,
     create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
     list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
-    read_space, read_task, read_task_by_id, read_task_results, resolve_space, review_task,
-    start_agent_file_store, verify_task,
+    read_space, read_task, read_task_by_id, read_task_results, remove_person, resolve_space,
+    review_task, start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -1520,6 +1520,7 @@ async fn review_task_core_flow(fixture: &helpers::Fixture) {
 
     let t3 = finish_and_ask_review_on_delivered(&state, fixture, &bob_id).await;
     assert_solo_no_reviewer(fixture, &state).await;
+    assert_ownerless_review_task_no_reviewer(fixture, &state).await;
     assert_review_asked_and_finished_events(fixture, (&t1.read.task.key, &lead_a), &t3.key).await;
     assert_to_review_survives_done_window(&state, fixture, &clock, &t1.read.task.key).await;
     state
@@ -1562,6 +1563,113 @@ async fn assert_solo_no_reviewer(fixture: &helpers::Fixture, state: &LibraryStat
     .await
     .unwrap();
     assert!(solo_finished.last().unwrap().recipients.is_empty());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies review_task hitting No reviewer yet in an ownerless space"
+)]
+async fn assert_ownerless_review_task_no_reviewer(
+    fixture: &helpers::Fixture,
+    state: &LibraryState,
+) {
+    let (space_id, dave_id) = setup_ownerless_contributor_space(fixture, state).await;
+    let delivered = create_and_finish_review(
+        state,
+        &fixture.agent,
+        "ownerless",
+        "Ownerless review",
+        false,
+    )
+    .await;
+    state
+        .run_write(async |write| remove_person(write, &fixture.person.tenant_id, &dave_id).await)
+        .await
+        .unwrap();
+    let asked = state
+        .run_write(async |write| {
+            review_task(
+                write,
+                &fixture.agent,
+                lorebay_core::TaskTarget {
+                    path_space: Some("ownerless"),
+                    task_id: &delivered.read.task.key,
+                },
+                ReviewTaskInput {
+                    reviewer: ReviewerRef::IdOrUsername(fixture.person.person_id.clone()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(asked.review, TaskReviewState::Unreviewed);
+    assert_eq!(asked.review_words, "No reviewer yet");
+    assert!(asked.request.is_none());
+    let events = helpers::wait_for_events(&fixture.database, 1, |event| {
+        event.kind == TASK_REVIEW_ASKED.name && event.refs.space_id == Some(space_id)
+    })
+    .await
+    .unwrap();
+    let review_event = events
+        .iter()
+        .find(|event| event.kind == TASK_REVIEW_ASKED.name && event.refs.space_id == Some(space_id))
+        .unwrap();
+    assert_eq!(review_event.metadata["no_reviewer_yet"], true);
+    assert!(review_event.recipients.is_empty());
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.kind == REQUEST_CREATED.name && e.refs.space_id == Some(space_id))
+            .count(),
+        0
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper creates a space where alice is a contributor under another owner"
+)]
+async fn setup_ownerless_contributor_space(
+    fixture: &helpers::Fixture,
+    state: &LibraryState,
+) -> (uuid::Uuid, String) {
+    let dave_id = uuid::Uuid::now_v7().to_string();
+    state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &dave_id,
+                PersonDetails::new("dave".to_owned(), "Dave".to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let dave = Caller {
+        person_id: dave_id.clone(),
+        account_id: Some(uuid::Uuid::now_v7().to_string()),
+        agent: None,
+        ..fixture.person.clone()
+    };
+    let (space, _) = state
+        .run_write(async |write| {
+            create_space(
+                write,
+                &dave,
+                NewSpace::new("Ownerless".to_owned(), Some("ownerless".to_owned())).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, &dave, "ownerless", "alice", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    fixture.join_agent(&fixture.agent, "ownerless").await;
+    (space.id.parse().unwrap(), dave_id)
 }
 
 #[expect(

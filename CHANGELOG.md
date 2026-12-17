@@ -53,8 +53,9 @@ that depends on a crate under `libs/rust/` can observe.
   (`409`), and Result request withdrawals with `validation.failed`.
 - **Breaking (schema):** `space_person_request` adds the `"result"` kind, a
   partial unique index `space_person_request_from_task_id_key` on open Result
-  requests per task, and `space_person_request_result_check`; `space_task_result`
-  adds `no_reviewer_yet` and `updated_at`. Recreate development databases.
+  requests per task, and `space_person_request_result_check`;
+  `space_task_result` adds `no_reviewer_yet` and `updated_at`. Recreate
+  development databases.
 - **Breaking (Web API, OpenAPI, MCP):** `TaskSummaryResponse`, `TaskResponse`,
   and MCP task responses add `review`, `review_words`, `review_reason`, and
   `review_request`; `TaskGroup::ORDER` and `list_tasks` include `to_review` in
@@ -63,7 +64,6 @@ that depends on a crate under `libs/rust/` can observe.
   `TASK_REVIEW_ASKED`, `TaskError::ReviewOpen`, `TaskGroup::ToReview`,
   `TaskReviewState`, `ReviewerRef`, `ReviewTaskInput`, `ReviewTaskResult`,
   `TaskWrite.say`, `review_task`, and `read_review_outcome`.
-
 - Finishing a direct task `Done` delivers one `Result`-kind Activity Inbox
   update (with no email) naming the agent, task and space; finishing a planned
   task `Done` without review notifies no one; `Failed` continues to deliver a

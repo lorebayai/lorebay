@@ -420,7 +420,7 @@ async fn lock_task(
     action: TaskAction,
 ) -> Result<Model, TaskAccessError> {
     let lock = match action {
-        TaskAction::PlanChild => LockType::NoKeyUpdate,
+        TaskAction::PlanChild | TaskAction::Review => LockType::NoKeyUpdate,
         _ => LockType::Update,
     };
     match (handle, action) {

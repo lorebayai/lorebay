@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
 
-use lorebay_http::ApiTime;
 use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::Serialize;
@@ -19,9 +18,7 @@ use super::space_access::{SpaceAccessError, tenant_space};
 use super::spaces::space_identity;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
-use super::tasks::{
-    Task, TaskError, TaskTarget, TaskWaitingPerson, TaskWaitingRequest, readable_task,
-};
+use super::tasks::{Task, TaskError, TaskTarget, readable_task};
 use crate::entity::{member, space, space_person_request, space_task};
 use crate::events::REQUEST_CREATED;
 use crate::operation::object_refs;
@@ -44,14 +41,6 @@ const INVALID_REVIEWER_DETAIL: &str = "Name an active Owner, Admin, or Contribut
 #[serde(rename_all = "snake_case")]
 pub enum TaskReviewState {
     Unreviewed,
-}
-
-impl TaskReviewState {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Unreviewed => "unreviewed",
-        }
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -312,7 +301,7 @@ pub(super) fn apply_task_review(
         }
         task.review_words = Some("to review".to_owned());
         task.review_reason = None;
-        task.review_request = Some(result_request_record(request, names)?);
+        task.review_request = Some(super::tasks::waiting_request_record(request, names)?);
     } else if no_reviewer_yet {
         let space = space_name
             .ok_or_else(|| DbErr::Type("Missing space name for No reviewer yet".into()))?;
@@ -596,33 +585,6 @@ async fn review_reason_context(
 
 fn no_reviewer_yet_reason(person: &str, space: &str) -> String {
     format!("No reviewer besides {person} · ask an owner or admin of {space}")
-}
-
-fn result_request_record(
-    row: space_person_request::Model,
-    names: &HashMap<String, String>,
-) -> Result<TaskWaitingRequest, DbErr> {
-    Ok(TaskWaitingRequest {
-        id: row.id.to_string(),
-        key: format_key(
-            KeyKind::Request,
-            row.number
-                .ok_or_else(|| DbErr::Type("Result request is missing its number".into()))?,
-        ),
-        kind: row.kind,
-        waits_on: row
-            .waits_on
-            .map(|id| {
-                let id = id.to_string();
-                let name = names
-                    .get(&id)
-                    .cloned()
-                    .ok_or_else(|| DbErr::Type("Missing reviewer person name".into()))?;
-                Ok::<_, DbErr>(TaskWaitingPerson { id, name })
-            })
-            .transpose()?,
-        asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
-    })
 }
 
 fn invalid_reviewer() -> TaskError {

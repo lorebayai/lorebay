@@ -1416,34 +1416,39 @@ async fn populate_full_task_result(
     Ok(result_row.no_reviewer_yet)
 }
 
+pub(super) fn waiting_request_record(
+    row: space_person_request::Model,
+    names: &HashMap<String, String>,
+) -> Result<TaskWaitingRequest, DbErr> {
+    Ok(TaskWaitingRequest {
+        id: row.id.to_string(),
+        key: format_key(
+            KeyKind::Request,
+            row.number
+                .ok_or_else(|| DbErr::Type("Task request is missing its number".into()))?,
+        ),
+        kind: row.kind,
+        waits_on: row
+            .waits_on
+            .map(|id| {
+                let id = id.to_string();
+                let name = names
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| DbErr::Type("Missing waiting person name".into()))?;
+                Ok::<_, DbErr>(TaskWaitingPerson { id, name })
+            })
+            .transpose()?,
+        asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
+    })
+}
+
 fn waiting_request_records(
     rows: Vec<space_person_request::Model>,
     names: &HashMap<String, String>,
 ) -> Result<Vec<TaskWaitingRequest>, DbErr> {
     rows.into_iter()
-        .map(|row| {
-            Ok(TaskWaitingRequest {
-                id: row.id.to_string(),
-                key: format_key(
-                    KeyKind::Request,
-                    row.number
-                        .ok_or_else(|| DbErr::Type("Task request is missing its number".into()))?,
-                ),
-                kind: row.kind,
-                waits_on: row
-                    .waits_on
-                    .map(|id| {
-                        let id = id.to_string();
-                        let name = names
-                            .get(&id)
-                            .cloned()
-                            .ok_or_else(|| DbErr::Type("Missing waiting person name".into()))?;
-                        Ok::<_, DbErr>(TaskWaitingPerson { id, name })
-                    })
-                    .transpose()?,
-                asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
-            })
-        })
+        .map(|row| waiting_request_record(row, names))
         .collect()
 }
 

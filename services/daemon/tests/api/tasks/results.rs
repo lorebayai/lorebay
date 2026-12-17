@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, create_space, list_page, login,
-    millis, namespace_path, namespace_space_path, request, task_key, with_millis,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, call, call_error, create_space,
+    list_page, login, millis, namespace_path, namespace_space_path, request, task_key, with_millis,
 };
 use crate::space_members;
 
@@ -604,8 +604,10 @@ async fn review_task_web_api_flow() {
     assert_unreviewed_direct_and_planned(&server, &alice, &harbor).await;
     assert_result_request_and_to_review_ordering(&server, (&alice, &bob, &carol), &harbor).await;
     assert_review_refusals(&server, (&alice, &bob, &dave), (&harbor, &scout)).await;
-    assert_fallback_no_reviewer_withdraw_and_delete(&server, (&alice, &bob, &carol), &harbor).await;
-    server.stop().await;
+    assert_fallback_no_reviewer_and_withdraw(&server, (&alice, &bob, &carol), &harbor).await;
+    let restarted =
+        assert_review_task_ownerless_no_reviewer_replay(server, &alice, &dave, &harbor).await;
+    restarted.stop().await;
 }
 
 async fn assert_unreviewed_direct_and_planned(server: &Server, alice: &Value, harbor: &Value) {
@@ -834,11 +836,28 @@ async fn assert_review_caller_and_target_refusals(
     }
 }
 
-async fn assert_fallback_no_reviewer_withdraw_and_delete(
+async fn assert_fallback_no_reviewer_and_withdraw(
     server: &Server,
     (alice, bob, _carol): (&Value, &Value, &Value),
     harbor: &Value,
 ) {
+    let self_task = create(server, harbor, SPACE, "Own owner review").await;
+    finish_done(
+        server,
+        harbor,
+        &self_task,
+        json!({"state": "done", "result": {"headline": "Self review done"}}),
+    )
+    .await;
+    let self_asked = post_review(
+        server,
+        alice,
+        &format!("{}/{}", tasks_path(), self_task["key"].as_str().unwrap()),
+        "alice",
+    )
+    .await;
+    assert_eq!(self_asked["request"]["waits_on"]["name"], "alice");
+
     let bob_space = create_space(server, bob, "Bob Space").await;
     let bob_slug = bob_space["slug"].as_str().unwrap();
     let bob_id = bob_space["id"].as_str().unwrap();
@@ -876,7 +895,86 @@ async fn assert_fallback_no_reviewer_withdraw_and_delete(
     .await;
     assert_eq!(fallback["request"]["waits_on"]["name"], "bob");
     assert_solo_no_reviewer_and_idempotency(server, alice, harbor).await;
-    assert_result_withdraw_refused_and_delete(server, alice, harbor).await;
+    assert_result_withdraw_refused(server, alice, harbor).await;
+}
+
+async fn assert_review_task_ownerless_no_reviewer_replay(
+    server: Server,
+    alice: &Value,
+    dave: &Value,
+    harbor: &Value,
+) -> Server {
+    let (dave_tasks, key) = setup_dave_ownerless_task(&server, alice, dave, harbor).await;
+    let directory = server.stop().await;
+    let users = [
+        ("alice", TEST_PASSWORD),
+        ("bob", TEST_PASSWORD),
+        ("carol", TEST_PASSWORD),
+    ];
+    let restarted = Server::restart_with_users(directory, &users).await;
+    let alice_re = login(&restarted, "alice").await;
+    let (replayed, _) = idempotency::replay(
+        &restarted,
+        &alice_re,
+        (Method::POST, &format!("{dave_tasks}/{key}/review")),
+        (json!({"reviewer": "alice"}), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replayed["review"], "unreviewed");
+    assert_eq!(replayed["review_words"], "No reviewer yet");
+    assert_eq!(
+        replayed["review_reason"],
+        "No reviewer besides alice · ask an owner or admin of Dave Space"
+    );
+    assert!(replayed["request"].is_null());
+    let readback = request(
+        &restarted,
+        &alice_re,
+        Method::GET,
+        &format!("{dave_tasks}/{key}"),
+        Value::Null,
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(readback["review_words"], "No reviewer yet");
+    restarted
+}
+
+async fn setup_dave_ownerless_task(
+    server: &Server,
+    alice: &Value,
+    dave: &Value,
+    harbor: &Value,
+) -> (String, String) {
+    let dave_space = create_space(server, dave, "Dave Space").await;
+    let dave_slug = dave_space["slug"].as_str().unwrap().to_owned();
+    let dave_id = dave_space["id"].as_str().unwrap().to_owned();
+    let add = request(
+        server,
+        dave,
+        Method::POST,
+        &format!("{}/members", namespace_space_path(&dave_slug)),
+        json!({"person": "alice", "role": "contributor"}),
+    )
+    .await;
+    assert_eq!(add.status(), StatusCode::CREATED);
+    join_agent_in_space(server, alice, harbor, &dave_id, "Harbor").await;
+    let ownerless = create(server, harbor, &dave_slug, "Ownerless review").await;
+    let key = ownerless["key"].as_str().unwrap().to_owned();
+    let dave_tasks = format!("{}/tasks", namespace_space_path(&dave_slug));
+    let finished = request(
+        server,
+        harbor,
+        Method::POST,
+        &format!("{dave_tasks}/{key}/finish"),
+        json!({"state": "done", "result": {"headline": "Ownerless done"}}),
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::OK);
+    (dave_tasks, key)
 }
 
 async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value, harbor: &Value) {
@@ -928,7 +1026,7 @@ async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value,
     assert_eq!(readback["review_words"], "No reviewer yet");
 }
 
-async fn assert_result_withdraw_refused_and_delete(server: &Server, alice: &Value, harbor: &Value) {
+async fn assert_result_withdraw_refused(server: &Server, alice: &Value, harbor: &Value) {
     let t1_review = format!("{}/T-1/review", tasks_path());
     let (idem_review, _) = idempotency::replay(
         server,
