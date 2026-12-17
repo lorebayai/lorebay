@@ -153,10 +153,14 @@ export function CancelTaskDialog({
           <span className={css.people}>
             <Who name={agent} size="sm" /> for <Who name={sponsor} size="sm" />
           </span>
-          <span>
-            Closes the task. <Name name={agent} /> can keep working.{" "}
-            {sponsorIsViewer ? "You are told why." : `${sponsor} is told why.`}
-          </span>
+          {!preview && (
+            <span>
+              Closes the task, but cannot stop <Name name={agent} />.{" "}
+              {sponsorIsViewer
+                ? "You are told why."
+                : `${sponsor} is told why.`}
+            </span>
+          )}
           {preview && (
             <span ref={sentence} className={css.preview} tabIndex={-1}>
               {preview}
