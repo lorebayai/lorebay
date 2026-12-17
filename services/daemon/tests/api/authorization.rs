@@ -472,12 +472,12 @@ async fn assert_sign_in_request_metadata(server: &Server, session: &Value) {
                 &["https://chatgpt.com/callback"],
                 Some("claude-code"),
                 Some("2026.1"),
-                None,
+                Some(("eyJhbGciOiJFUzI1NiJ9.e30.sig", false)),
             ),
             "https://chatgpt.com/callback",
             json!({"name": "ChatGPT App", "software_id": "claude-code", "version": "2026.1",
                 "vendor": {"code": "chatgpt", "name": "ChatGPT", "strength": "verified"}}),
-            (false, None),
+            (false, Some("tool")),
         ),
         (
             metadata_registration(
@@ -498,7 +498,7 @@ async fn assert_sign_in_request_metadata(server: &Server, session: &Value) {
                 &["https://chatgpt.com/callback", REDIRECT_URI],
                 Some("chatgpt"),
                 Some("2026.2"),
-                None,
+                Some(("eyJhbGciOiJFUzI1NiJ9.e30.sig", false)),
             ),
             "https://chatgpt.com/callback",
             json!({"name": "Mixed Redirect App", "software_id": "chatgpt", "version": "2026.2",
@@ -558,32 +558,43 @@ async fn assert_sign_in_request_case(
 }
 
 async fn assert_posting_provenance_decisions(server: &Server, session: &Value, cli: &Value) {
-    for (name, override_posts, expected_posts, expected_source) in [
-        ("Tool posts agent", None, true, "tool"),
-        ("Person override agent", Some(false), false, "person"),
+    let verified = "https://chatgpt.com/callback";
+    for (name, redirect, declared, (posts, source)) in [
+        ("Shared tool", REDIRECT_URI, Some(true), (true, "tool")),
+        ("Verified tool", verified, Some(false), (false, "tool")),
+        ("Own tool", REDIRECT_URI, Some(false), (false, "person")),
+        ("Silent tool", REDIRECT_URI, None, (true, "person")),
     ] {
-        let client = server
-            .register_client_with(json!({
-                "client_name": name,
-                "redirect_uris": [REDIRECT_URI],
-                "token_endpoint_auth_method": "none",
-                "grant_types": ["authorization_code", "refresh_token"],
-                "software_id": "codex",
-                "software_version": "0.9.0",
-                "posts": true
-            }))
-            .await;
-        let mut req = authorization_request(&client, REDIRECT_URI, server);
-        req["resource"] = json!(format!("https://lorebay.test:8443{}", mcp_path()));
-        req["decision"] = json!("connect");
-        if let Some(posts) = override_posts {
-            req["posts"] = json!(posts);
+        let mut registration = json!({
+            "client_name": name,
+            "redirect_uris": [redirect],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "software_id": "codex"
+        });
+        if let Some(declared) = declared {
+            registration["posts"] = json!(declared);
         }
-        let query = decide(server, "team", req, session).await;
+        let client = server.register_client_with(registration).await;
+        let mut request = authorization_request(&client, redirect, server);
+        request["resource"] = json!(format!("https://lorebay.test:8443{}", mcp_path()));
+        let (wrong, code) = if source == "tool" {
+            (json!(!posts), "fixed")
+        } else {
+            (Value::Null, "required")
+        };
+        let body = json!({"request": request, "decision": "connect", "posts": wrong});
+        let refused = decision(server, "team", body, Some(session)).await;
+        assert_invalid_code(refused, "posts", Some(code)).await;
+        request["decision"] = json!("connect");
+        request["posts"] = json!((source == "person").then_some(posts));
+        let query = decide(server, "team", request, session).await;
         let exchanged = server
-            .exchange_code_at(&client, &query["code"], REDIRECT_URI)
+            .exchange_code_at(&client, &query["code"], redirect)
             .await;
-        assert_eq!(exchanged.status(), StatusCode::OK);
+        let tokens = successful_tokens(exchanged).await;
+        let refresh = tokens["refresh_token"].as_str().unwrap();
+        successful_tokens(server.refresh_oauth(&client, refresh).await).await;
         let items = list(server, cli, &api("/namespaces/team/sign-ins")).await;
         let item = items
             .as_array()
@@ -591,12 +602,9 @@ async fn assert_posting_provenance_decisions(server: &Server, session: &Value, c
             .iter()
             .find(|connection| connection["tool"]["name"] == name)
             .unwrap();
-        assert_eq!(item["posts"], expected_posts);
-        assert_eq!(item["posts_set_by"], expected_source);
-        assert_eq!(
-            item["vendor"],
-            json!({"code": "codex", "name": "Codex", "strength": "declared"})
-        );
+        assert_eq!(item["posts"], posts);
+        assert_eq!(item["posts_set_by"], source);
+        assert_eq!(item["receives_personal_context"], !posts);
     }
 }
 

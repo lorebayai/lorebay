@@ -271,6 +271,9 @@ impl From<AuthorizationError> for AuthProblem {
                 field_problem(field, "invalid", "Invalid authorization parameter.").into()
             }
             AuthorizationError::NotFound => not_found_problem().into(),
+            AuthorizationError::PostsFixed => {
+                field_problem("posts", "fixed", error.to_string()).into()
+            }
             AuthorizationError::PostsRequired => {
                 field_problem("posts", "required", error.to_string()).into()
             }

@@ -59,6 +59,8 @@ pub(crate) enum AuthorizationError {
     InvalidTarget,
     #[error("Sign-in request was not found")]
     NotFound,
+    #[error("This tool already says whether it posts.")]
+    PostsFixed,
     #[error("Choose whether this agent posts.")]
     PostsRequired,
     #[error(transparent)]
@@ -340,9 +342,12 @@ async fn approve_target(
     input: &AuthorizationInput,
     details: AuthorizationDetails,
 ) -> Result<TargetAgent, AuthorizationError> {
-    let (posts, posts_source) = match (input.posts, details.posts) {
-        (Some(posts), _) => (posts, PostsSetBy::Person),
-        (None, Some(posts)) => (posts, PostsSetBy::Tool),
+    let (posts, posts_source) = match (details.posts, input.posts) {
+        (Some(settled), Some(chosen)) if settled != chosen => {
+            return Err(AuthorizationError::PostsFixed);
+        }
+        (Some(settled), _) => (settled, PostsSetBy::Tool),
+        (None, Some(chosen)) => (chosen, PostsSetBy::Person),
         (None, None) => return Err(AuthorizationError::PostsRequired),
     };
     let tenant_uuid = require_stored_id(tenant_id)?;
@@ -508,13 +513,14 @@ async fn client_details<C: ConnectionTrait>(
         return Err(AuthorizationError::InvalidParameter("redirect_uri"));
     }
     let vendor = metadata.vendor_mark(&client.client_name);
+    let posts = metadata.settled_posts(vendor.strength);
     Ok(AuthorizationDetails::builder()
         .client_name(client.client_name)
         .oauth_client_id(client.id)
         .software_id(metadata.software_id)
         .software_version(metadata.software_version)
         .vendor(vendor)
-        .posts(metadata.posts)
+        .posts(posts)
         .build())
 }
 

@@ -306,7 +306,7 @@ struct SignInDecisionRequest {
     agent: Option<String>,
     name: Option<String>,
     decision: SignInDecision,
-    /// Whether the agent posts. A boolean is required for `connect` unless the registered client declared `posts`.
+    /// Whether the agent posts. Required for `connect` unless the registration declared `true`, or `false` with a `verified` mark.
     posts: Option<bool>,
 }
 
