@@ -25,7 +25,7 @@ use crate::entity::{
 use crate::repository::MemberRepository;
 use crate::{
     Caller, LibraryState, OperationWriteRecord, SpaceRole, TASK_FINISHED, TASK_FLAGS_CHANGED,
-    TASK_ITEM_VERIFIED, WriteOperation, WriteScope, read_role,
+    TASK_ITEM_VERIFIED, TASK_REVIEW_ASKED, WriteOperation, WriteScope, read_role,
 };
 
 /// A lead's decline of a pending agent join.
@@ -311,6 +311,7 @@ const CORE_KINDS: &[EventKind] = &[
     TASK_ITEM_VERIFIED,
     TASK_CLAIMED,
     TASK_PLANNED,
+    TASK_REVIEW_ASKED,
     TASK_STARTED,
     TENANT_CHANGED,
     TENANT_CREATED,
@@ -394,6 +395,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RemoveAgent => "RemoveAgent",
         WriteOperation::RemoveMember => "RemoveMember",
         WriteOperation::RemovePerson => "RemovePerson",
+        WriteOperation::ReviewTask => "ReviewTask",
         WriteOperation::RevisePersonRequest => "RevisePersonRequest",
         WriteOperation::RollBackKnowledgeEntry => "RollBackKnowledgeEntry",
         WriteOperation::RotateJoinCode => "RotateJoinCode",
@@ -472,6 +474,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RemoveAgent => Some(AGENT_REMOVED),
         WriteOperation::RemoveMember => Some(MEMBER_REMOVED),
         WriteOperation::RemovePerson => Some(PERSON_REMOVED),
+        WriteOperation::ReviewTask => Some(TASK_REVIEW_ASKED),
         WriteOperation::RevisePersonRequest => Some(REQUEST_REVISED),
         WriteOperation::RollBackKnowledgeEntry => Some(KNOWLEDGE_RESTORED),
         WriteOperation::RotateJoinCode => Some(SPACE_JOIN_CODE_ROTATED),

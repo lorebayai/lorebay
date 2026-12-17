@@ -6,6 +6,7 @@ const scope = z.object({ namespace: z.string(), space: z.string() });
 
 export const taskGroupNames = [
   "waiting_on_people",
+  "to_review",
   "failed_or_quiet",
   "working",
   "planned",

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -27,5 +29,21 @@ impl<C: ConnectionTrait> RequestAssignmentRepository<'_, C> {
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
+    }
+
+    pub async fn delete_for_requests(&self, request_ids: &[Uuid]) -> Result<(), DbErr> {
+        let ids: Vec<_> = request_ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for chunk in ids.chunks(500) {
+            Entity::delete_many()
+                .filter(Column::RequestId.is_in(chunk.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
     }
 }

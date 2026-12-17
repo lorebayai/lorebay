@@ -37,6 +37,33 @@ that depends on a crate under `libs/rust/` can observe.
   the updated connect commands; `.moon/check-skill-plugin.sh` verifies hooks,
   placeholder-only `mcpServers`, and bans embedded server addresses or `/mcp`
   paths across the skill and plugins.
+- Tasks finished as `done` support `review` and `reviewer` arguments to open a
+  non-blocking `"result"` request (routed to an eligible named reviewer, rotated
+  among space leads outside the making party, or answered as `"No reviewer yet"`
+  with the reason), notify the person the task is for on `task.finished` when a
+  Result request opens (including planned tasks), return agent delivery guidance
+  in `say`, and surface scalar `review`, `review_words`, `review_reason`,
+  `review_request`, and the `to_review` task group across the Web API, MCP, CLI,
+  and `@lorebay/web` group schema.
+- Added `review_task` across the Web API
+  (`POST /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review`), MCP
+  (`review_task`), and CLI (`lorebay task review <task> --reviewer <person>`),
+  recording `task.review_asked` and refusing non-Done tasks with
+  `task.state_invalid`, duplicate open Result requests with `task.review_open`
+  (`409`), and Result request withdrawals with `validation.failed`.
+- **Breaking (schema):** `space_person_request` adds the `"result"` kind, a
+  partial unique index `space_person_request_from_task_id_key` on open Result
+  requests per task, and `space_person_request_result_check`;
+  `space_task_result` adds `no_reviewer_yet` and `updated_at`. Recreate
+  development databases.
+- **Breaking (Web API, OpenAPI, MCP):** `TaskSummaryResponse`, `TaskResponse`,
+  and MCP task responses add `review`, `review_words`, `review_reason`, and
+  `review_request`; `TaskGroup::ORDER` and `list_tasks` include `to_review` in
+  second position; `RequestWords` adds `ResultWords` (`{ version, headline }`).
+- **Breaking (Library):** `lorebay-core` adds `WriteOperation::ReviewTask`,
+  `TASK_REVIEW_ASKED`, `TaskError::ReviewOpen`, `TaskGroup::ToReview`,
+  `TaskReviewState`, `ReviewerRef`, `ReviewTaskInput`, `ReviewTaskResult`,
+  `TaskWrite.say`, `review_task`, and `read_review_outcome`.
 - Finishing a direct task `Done` delivers one `Result`-kind Activity Inbox
   update (with no email) naming the agent, task and space; finishing a planned
   task `Done` without review notifies no one; `Failed` continues to deliver a

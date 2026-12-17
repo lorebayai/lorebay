@@ -737,11 +737,11 @@ impl HostRequestKind for RequestKind {
 }
 
 async fn assert_request_kind_registrations(fixture: &Fixture) {
-    for name in ["ref.taken", "approval"] {
-        let kinds: Vec<Arc<dyn HostRequestKind>> = if name == "approval" {
-            vec![Arc::new(RequestKind(name))]
-        } else {
+    for name in ["ref.taken", "approval", "result"] {
+        let kinds: Vec<Arc<dyn HostRequestKind>> = if name == "ref.taken" {
             vec![Arc::new(RequestKind(name)), Arc::new(RequestKind(name))]
+        } else {
+            vec![Arc::new(RequestKind(name))]
         };
         let mut config = fixture.config.clone();
         config.data_directory = fixture.directory.path().join("refused");

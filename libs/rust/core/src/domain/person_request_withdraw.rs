@@ -256,6 +256,9 @@ pub async fn withdraw_person_request(
     let mut parent = withdrawal_parent(write, caller, target)
         .await
         .map_err(unknown_request)?;
+    if parent.kind == "result" {
+        return Err(invalid("request", "Result requests cannot be withdrawn."));
+    }
     let request_id = parent.id.to_string();
     let space = parent.space_id.map(|id| id.to_string());
     let item = ItemRef::Id(&request_id);

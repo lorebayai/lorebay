@@ -73,9 +73,13 @@ pub(crate) fn record_id(id: &str) -> Result<Uuid, ToolError> {
 }
 
 pub(crate) fn recorded(id: Uuid) -> RecordedOutcome {
+    recorded_ids(vec![id])
+}
+
+pub(crate) fn recorded_ids(result_ids: Vec<Uuid>) -> RecordedOutcome {
     RecordedOutcome {
         status: DONE,
-        result_ids: vec![id],
+        result_ids,
     }
 }
 

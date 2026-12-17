@@ -30,6 +30,7 @@ use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, res
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
 use super::task_results::result_page;
+use super::task_review::{TaskReviewState, apply_task_review};
 use super::task_state::change_state;
 use super::task_verified::{
     delete_for_task as delete_verified_for_task, load_verified_for_results,
@@ -48,7 +49,8 @@ use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, NamespaceTaskAfter, NamespaceTaskQuery,
-    PersonRequestRepository, SpaceRepository, TaskListFilter, TaskRepository, TaskResultRepository,
+    PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskListFilter,
+    TaskRepository, TaskResultRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
@@ -96,6 +98,8 @@ pub enum TaskError {
         latest: i64,
         given: i64,
     },
+    #[error("{0}")]
+    ReviewOpen(String),
     #[error("{error}")]
     Text {
         field: &'static str,
@@ -200,6 +204,14 @@ pub struct Task {
     pub title: String,
     pub state: TaskState,
     pub group: Option<TaskGroup>,
+    #[builder(default = None)]
+    pub review: Option<TaskReviewState>,
+    #[builder(default = None)]
+    pub review_words: Option<String>,
+    #[builder(default = None)]
+    pub review_reason: Option<String>,
+    #[builder(default = None)]
+    pub review_request: Option<TaskWaitingRequest>,
     pub person: String,
     pub person_id: String,
     pub agent_id: Option<String>,
@@ -268,6 +280,7 @@ pub struct TaskWaitingRequest {
 pub struct TaskWrite {
     pub read: TaskRead,
     pub removed: Vec<String>,
+    pub say: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -493,6 +506,7 @@ impl TaskError {
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::VerifiedItemNotFound => "verified_item.not_found",
             Self::ResultChanged { .. } => "task.result_changed",
+            Self::ReviewOpen(_) => "task.review_open",
             Self::NotAbandoned(_) => "task.not_abandoned",
             Self::CancelPreview(_) => "validation.failed",
             Self::CheckpointTooLong { .. }
@@ -517,6 +531,14 @@ pub struct TaskSummary {
     pub title: String,
     pub state: TaskState,
     pub group: Option<TaskGroup>,
+    #[builder(default = None)]
+    pub review: Option<TaskReviewState>,
+    #[builder(default = None)]
+    pub review_words: Option<String>,
+    #[builder(default = None)]
+    pub review_reason: Option<String>,
+    #[builder(default = None)]
+    pub review_request: Option<TaskWaitingRequest>,
     pub person: String,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
@@ -545,6 +567,10 @@ impl From<Task> for TaskSummary {
             title: task.title,
             state: task.state,
             group: task.group,
+            review: task.review,
+            review_words: task.review_words,
+            review_reason: task.review_reason,
+            review_request: task.review_request,
             person: task.person,
             agent_id: task.agent_id.map(|id| id.to_string()),
             holder_id: task.holder_id,
@@ -574,6 +600,10 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("parent", &task.parent)?;
         row.serialize_entry("title", &task.title)?;
         row.serialize_entry("state", &task.state)?;
+        row.serialize_entry("review", &task.review)?;
+        row.serialize_entry("review_words", &task.review_words)?;
+        row.serialize_entry("review_reason", &task.review_reason)?;
+        row.serialize_entry("review_request", &task.review_request)?;
         row.serialize_entry("person", &task.person)?;
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
@@ -757,6 +787,7 @@ pub(super) async fn task_write_response(
         )
         .await?,
         removed,
+        say: None,
     })
 }
 
@@ -775,6 +806,21 @@ pub async fn delete_task(
         .connection(transaction)
         .build()
         .delete_task_agent_files(&task.id.to_string())
+        .await?;
+    let result_requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .result_ids_for_task(task.id)
+        .await?;
+    RequestAssignmentRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_requests(&result_requests)
+        .await?;
+    PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_ids(&result_requests)
         .await?;
     delete_verified_for_task(transaction, task.id).await?;
     TaskRepository::builder()
@@ -1290,20 +1336,16 @@ pub(super) async fn full_task(
         .build()
         .effective_holding(&[task.id], stored_time(now)?.with_timezone(&chrono::Utc))
         .await?;
-    let names = names_for(
-        tenant,
-        handle,
-        from_ref(&task),
-        task.state_changed_by
-            .map(|id| id.to_string())
-            .into_iter()
-            .chain(
-                holding
-                    .iter()
-                    .filter_map(|row| row.waits_on.map(|id| id.to_string())),
-            ),
-    )
-    .await?;
+    let open_result = if task.state == "done" {
+        PersonRequestRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .open_result_for_task(task.id)
+            .await?
+    } else {
+        None
+    };
+    let names = full_task_names(tenant, handle, &task, &holding, open_result.as_ref()).await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), tenant, &task.id.to_string()).await?;
     let silent_flag =
@@ -1314,36 +1356,100 @@ pub(super) async fn full_task(
     if let Some(flag) = silent_flag {
         task.flags.push(flag);
     }
-    attach_verified_result(handle.transaction(), tenant, task_id, task_space, &mut task).await?;
+    let no_reviewer_yet =
+        populate_full_task_result((tenant, task_id, task_space), handle, &mut task).await?;
+    apply_task_review(
+        &mut task,
+        (open_result, no_reviewer_yet, Some(&space.name)),
+        &names,
+        true,
+    )?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     read.waiting_requests = waiting_request_records(holding, &names)?;
     Ok(read)
 }
 
-async fn attach_verified_result(
-    connection: &DatabaseTransaction,
+async fn full_task_names(
     tenant: &str,
-    task_id: Uuid,
-    task_space: Uuid,
+    handle: OperationHandle<'_>,
+    task: &task::Model,
+    holding: &[space_person_request::Model],
+    open_result: Option<&space_person_request::Model>,
+) -> Result<HashMap<String, String>, TaskError> {
+    let extra = task
+        .state_changed_by
+        .map(|id| id.to_string())
+        .into_iter()
+        .chain(
+            holding
+                .iter()
+                .filter_map(|row| row.waits_on.map(|id| id.to_string())),
+        )
+        .chain(
+            open_result
+                .and_then(|row| row.waits_on)
+                .map(|id| id.to_string()),
+        );
+    Ok(names_for(tenant, handle, from_ref(task), extra).await?)
+}
+
+async fn populate_full_task_result(
+    (tenant, task_id, task_space): (&str, Uuid, Uuid),
+    handle: OperationHandle<'_>,
     task: &mut Task,
-) -> Result<(), TaskError> {
-    if task.result_version > 0
-        && let Some(result_row) = TaskResultRepository::builder()
-            .connection(connection)
-            .build()
-            .by_task_version(task_id, task.result_version)
-            .await?
-    {
-        let mut verified =
-            load_verified_for_results(connection, tenant, task_space, from_ref(&result_row), None)
-                .await?;
-        if let (Some(result), Some((items, count))) =
-            (task.result.as_mut(), verified.remove(&result_row.id))
-        {
-            result.set_verified(items, count);
-        }
+) -> Result<bool, TaskError> {
+    if task.result_version <= 0 {
+        return Ok(false);
     }
-    Ok(())
+    let Some(result_row) = TaskResultRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_task_version(task_id, task.result_version)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let mut verified = load_verified_for_results(
+        handle.transaction(),
+        tenant,
+        task_space,
+        from_ref(&result_row),
+        None,
+    )
+    .await?;
+    if let (Some(result), Some((items, count))) =
+        (task.result.as_mut(), verified.remove(&result_row.id))
+    {
+        result.set_verified(items, count);
+    }
+    Ok(result_row.no_reviewer_yet)
+}
+
+pub(super) fn waiting_request_record(
+    row: space_person_request::Model,
+    names: &HashMap<String, String>,
+) -> Result<TaskWaitingRequest, DbErr> {
+    Ok(TaskWaitingRequest {
+        id: row.id.to_string(),
+        key: format_key(
+            KeyKind::Request,
+            row.number
+                .ok_or_else(|| DbErr::Type("Task request is missing its number".into()))?,
+        ),
+        kind: row.kind,
+        waits_on: row
+            .waits_on
+            .map(|id| {
+                let id = id.to_string();
+                let name = names
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| DbErr::Type("Missing waiting person name".into()))?;
+                Ok::<_, DbErr>(TaskWaitingPerson { id, name })
+            })
+            .transpose()?,
+        asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
+    })
 }
 
 fn waiting_request_records(
@@ -1351,29 +1457,7 @@ fn waiting_request_records(
     names: &HashMap<String, String>,
 ) -> Result<Vec<TaskWaitingRequest>, DbErr> {
     rows.into_iter()
-        .map(|row| {
-            Ok(TaskWaitingRequest {
-                id: row.id.to_string(),
-                key: format_key(
-                    KeyKind::Request,
-                    row.number
-                        .ok_or_else(|| DbErr::Type("Task request is missing its number".into()))?,
-                ),
-                kind: row.kind,
-                waits_on: row
-                    .waits_on
-                    .map(|id| {
-                        let id = id.to_string();
-                        let name = names
-                            .get(&id)
-                            .cloned()
-                            .ok_or_else(|| DbErr::Type("Missing waiting person name".into()))?;
-                        Ok::<_, DbErr>(TaskWaitingPerson { id, name })
-                    })
-                    .transpose()?,
-                asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
-            })
-        })
+        .map(|row| waiting_request_record(row, names))
         .collect()
 }
 

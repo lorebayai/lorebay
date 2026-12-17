@@ -162,7 +162,7 @@ async fn list_tasks_fails_when_group_or_cursor_is_invalid() {
     let mut query = filters.to_vec();
     query.push(("limit", "1"));
     let page = list_page(&server, &person, &tasks_path(), &query).await;
-    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
+    let cursor = page["groups"][3]["next_cursor"].as_str().unwrap();
     assert_query_error(&server, &person, &[("group", "nope")], "group").await;
     for (field, value) in [
         ("own", "false"),
@@ -200,7 +200,7 @@ async fn assert_own_cursors(server: &Server, person: &Value) {
         &[("own", "true"), ("limit", "1")],
     )
     .await;
-    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
+    let cursor = page["groups"][3]["next_cursor"].as_str().unwrap();
     assert_query_error(server, person, &[("cursor", cursor)], "cursor").await;
     assert_keys(
         server,
@@ -210,7 +210,7 @@ async fn assert_own_cursors(server: &Server, person: &Value) {
     )
     .await;
     let page = list_page(server, person, &tasks_path(), &[("limit", "1")]).await;
-    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
+    let cursor = page["groups"][3]["next_cursor"].as_str().unwrap();
     assert_query_error(
         server,
         person,

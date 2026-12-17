@@ -347,7 +347,9 @@ fn task_result() -> TableCreateStatement {
         ))
         .col(uuid(SpaceTaskResult::PersonId))
         .col(uuid(SpaceTaskResult::AgentId))
+        .col(boolean(SpaceTaskResult::NoReviewerYet).default(false))
         .col(timestamp_with_time_zone(SpaceTaskResult::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceTaskResult::UpdatedAt))
         .index(
             Index::create()
                 .name("space_task_result_task_version")

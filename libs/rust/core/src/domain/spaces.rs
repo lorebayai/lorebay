@@ -1065,8 +1065,8 @@ fn repeat_roles(
         AddCheckpoint, AddMember, ApprovePersonRequest, ChangeKnowledgeEntry, ChangeMember,
         ChangeSpace, ClaimTask, CompleteAgentFile, CreateKnowledgeEntry, CreateSpace, CreateTask,
         DeclineAgent, DeleteKnowledgeEntry, FinishTask, LinkFile, OkAgent, RegisterAgentFile,
-        RejectPersonRequest, RemoveMember, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        StartTask, VerifyTask,
+        RejectPersonRequest, RemoveMember, ReviewTask, RollBackKnowledgeEntry, RotateJoinCode,
+        RuleKnowledge, StartTask, VerifyTask,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
@@ -1102,7 +1102,7 @@ fn repeat_roles(
             Ok(WRITE_ROLES)
         }
         WriteOperation::WithdrawRequest => Ok(READ_ROLES),
-        VerifyTask => Ok(WRITE_ROLES),
+        ReviewTask | VerifyTask => Ok(WRITE_ROLES),
         _ => Ok(WRITE_ROLES),
     }
 }

@@ -50,6 +50,14 @@ pub enum DecisionBound {
 pub enum RequestWords {
     Approval(ApprovalWords),
     Question(QuestionWords),
+    Result(ResultWords),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ResultWords {
+    pub version: i64,
+    pub headline: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -617,7 +625,7 @@ impl RequestProjection<'_> {
                     version: Some(1),
                 });
         }
-        if matches!(row.kind.as_str(), "question" | "approval") {
+        if matches!(row.kind.as_str(), "question" | "approval" | "result") {
             row.from_task_id
                 .and_then(|id| self.tasks.get(&id))
                 .map(|task| PersonRequestEntry {
@@ -1175,6 +1183,10 @@ fn request_words(
                 .map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
         }),
+        "result" => RequestWords::Result(ResultWords {
+            version: row.target_version,
+            headline: row.prompt.clone().unwrap_or_default(),
+        }),
         _ => return Ok(None),
     };
     Ok(Some(words))
@@ -1274,6 +1286,7 @@ fn request_wire_verb(kind: &str) -> &'static str {
     match kind {
         "agent_join" | "approval" => "approve",
         "question" => "answer",
+        "knowledge" | "result" => "review",
         _ => "review",
     }
 }

@@ -10,11 +10,12 @@ use uuid::Uuid;
 use lorebay_core::{
     CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody, CheckpointHeadline,
     CheckpointSteps, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageArgument,
-    PageOptions, PeopleListOptions, PeopleSort, SpaceMemberFilters, SpaceMemberKind, SpaceRole,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFilters,
-    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest,
-    TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState, TaskStateError, TaskTitle,
-    VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation,
+    PageOptions, PeopleListOptions, PeopleSort, ReviewTaskInput, ReviewerRef, SpaceMemberFilters,
+    SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
+    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState,
+    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
+    WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -226,7 +227,15 @@ impl Arguments {
     }
 
     fn draft_update(&self, state: Option<TaskState>) -> Result<TaskChanges, ToolError> {
-        self.refuse_fields(&["reason", "tried", "needs", "next", "side_effects"])?;
+        self.refuse_fields(&[
+            "reason",
+            "tried",
+            "needs",
+            "next",
+            "side_effects",
+            "review",
+            "reviewer",
+        ])?;
         let changes = TaskChanges::builder()
             .title(self.optional_task_title()?)
             .state(state)
@@ -243,8 +252,19 @@ impl Arguments {
             .title(self.optional_task_title()?)
             .result(result)
             .verified(verified)
+            .review(self.optional_bool("review")?)
+            .reviewer(self.optional_string("reviewer").map(ReviewerRef::Id))
             .ending(TaskEnding::Done)
             .build())
+    }
+
+    pub fn review_task(&self) -> Result<(String, ReviewTaskInput), ToolError> {
+        Ok((
+            self.string("task_id")?,
+            ReviewTaskInput::builder()
+                .reviewer(ReviewerRef::Id(self.string("reviewer")?))
+                .build(),
+        ))
     }
 
     pub fn verify_task(&self) -> Result<(String, String, VerifyTaskInput), ToolError> {
@@ -271,7 +291,7 @@ impl Arguments {
     }
 
     fn failed_update(&self) -> Result<TaskFinishInput, ToolError> {
-        self.refuse_fields(&["side_effects"])?;
+        self.refuse_fields(&["side_effects", "review", "reviewer"])?;
         let reason = match self.values.get("reason") {
             None => {
                 return Err(ToolError::validation_field(
@@ -304,7 +324,9 @@ impl Arguments {
     }
 
     fn cancel_update(&self) -> Result<CancelTaskInput, ToolError> {
-        self.refuse_fields(&["title", "result", "tried", "needs", "next"])?;
+        self.refuse_fields(&[
+            "title", "result", "tried", "needs", "next", "review", "reviewer",
+        ])?;
         let reason = match self.values.get("reason") {
             None => {
                 return Err(ToolError::validation_field(

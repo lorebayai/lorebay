@@ -17,7 +17,9 @@ pub struct Model {
     pub result: String,
     pub person_id: Uuid,
     pub agent_id: Uuid,
+    pub no_reviewer_yet: bool,
     pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

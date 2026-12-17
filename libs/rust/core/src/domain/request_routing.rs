@@ -49,12 +49,25 @@ pub(super) async fn next_leads(
     space: Uuid,
     count: usize,
 ) -> Result<Vec<Option<Uuid>>, PersonRequestError> {
+    next_leads_excluding(transaction, tenant, space, count, None).await
+}
+
+pub(super) async fn next_leads_excluding(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    space: Uuid,
+    count: usize,
+    exclude_person: Option<Uuid>,
+) -> Result<Vec<Option<Uuid>>, PersonRequestError> {
     let mut leads = MemberRepository::builder()
         .connection(transaction)
         .build()
         .active_in_space(tenant, &space.to_string())
         .await?;
-    leads.retain(|member| matches!(member.role.as_str(), "owner" | "admin"));
+    leads.retain(|member| {
+        matches!(member.role.as_str(), "owner" | "admin")
+            && exclude_person != Some(member.account_id)
+    });
     let Some(previous) = leads.last() else {
         return Ok(vec![None; count]);
     };

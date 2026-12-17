@@ -70,7 +70,9 @@ pub(super) async fn record_result(
             result: Set(task.result.clone()),
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(require_stored_id(caller.agent()?)?),
+            no_reviewer_yet: Set(false),
             created_at: Set(created_at),
+            updated_at: Set(created_at),
         })
         .await?;
     insert_verified_items(transaction, inserted.id, verified, created_at).await?;

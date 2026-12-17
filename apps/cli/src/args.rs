@@ -631,6 +631,15 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Ask for review on a finished task, naming a reviewer.
+    Review {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference")]
+        task: String,
+        #[arg(long, help = "Reviewer username or ID")]
+        reviewer: String,
+    },
     /// Show task fields, result version, state attribution and files with their agents.
     Show {
         #[arg(long, help = "Space containing the task")]

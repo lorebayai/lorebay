@@ -5,10 +5,11 @@ use std::sync::{Arc, PoisonError};
 use anyhow::{Context, Result};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, AgentAdmissionInput, AgentIdentity, Caller, CreatedTask, Event,
-    HandlerFailure, LogHandler, OrgRole, Position, RecordRef, Refs, States, TaskEnding,
-    TaskFailureInput, TaskFinishInput, TaskReason, TaskResult, TaskState, TaskTarget, TenantKind,
-    admit_named_agent, agent_join_code, claim_task, create_task, finish_task, plan_task,
-    read_events, read_task, resolve_space,
+    HandlerFailure, LogHandler, NewSpace, OrgRole, Position, RecordRef, Refs, ReviewerRef,
+    SpaceRole, States, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResult,
+    TaskState, TaskTarget, TenantKind, add_space_member, admit_named_agent, agent_join_code,
+    claim_task, create_space, create_task, finish_task, people_in_tenant, plan_task, read_events,
+    read_task, resolve_space,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -248,38 +249,101 @@ async fn tasks_finished_done_writes_result_update_without_email() -> Result<()> 
 async fn finish_task_delivers_result_update_and_silences_unreviewed_planned_done() -> Result<()> {
     with_database(async |db| {
         let harness = super::helpers::InboxHarness::new(db).await?;
-        let space_id = harness.space("alice").await?;
         let owner = owner_caller(&harness);
-        let agent = admit_task_agent(&harness, &owner, &space_id.to_string()).await?;
-        let (direct, planned, failed) =
-            finish_task_scenarios(&harness, &agent, &space_id.to_string()).await?;
+        let (space_id, solo_space, bob_person, agent, solo_agent) =
+            setup_review_spaces_and_agents(db, &harness, &owner).await?;
+        let base = finish_task_scenarios(&harness, &agent, &space_id.to_string()).await?;
+        let review_tasks = finish_review_notification_scenarios(
+            &harness,
+            (&agent, &solo_agent),
+            (&space_id.to_string(), &solo_space.to_string()),
+            &bob_person,
+        )
+        .await?;
+        let events = wait_review_notification_events(db, harness.tenant).await?;
+        let finished: Vec<_> = events
+            .iter()
+            .filter(|event| event.kind == "task.finished")
+            .cloned()
+            .collect();
+        assert_finished_events(
+            &finished,
+            &harness,
+            (&agent, space_id),
+            (&base.0, &base.1, &base.2),
+        )?;
+        assert_review_notification_events(
+            &events,
+            &harness,
+            &review_tasks,
+            (space_id, solo_space, &bob_person),
+        )?;
+        consume_and_verify_task_updates(
+            db,
+            &harness,
+            &owner,
+            (&events, &bob_person),
+            (&base.0, &base.2, &review_tasks),
+        )
+        .await
+    })
+    .await
+}
 
-        let finished = until(async || {
-            let events = read_events(db.database.connection(), Position::START, 1_000)
-                .await?
-                .into_iter()
-                .filter(|event| {
-                    event.tenant_id == Some(harness.tenant) && event.kind == "task.finished"
-                })
-                .collect::<Vec<_>>();
-            let ready = events.iter().any(|event| {
-                event
-                    .refs
-                    .record
-                    .as_ref()
-                    .and_then(|record| record.key.as_deref())
-                    == Some(failed.key.as_str())
-            });
-            Ok(ready.then_some(events))
+async fn setup_review_spaces_and_agents(
+    db: &TestDatabase,
+    harness: &super::helpers::InboxHarness,
+    owner: &Caller,
+) -> Result<(Uuid, Uuid, String, Caller, Caller)> {
+    let space_id = harness.space("alice").await?;
+    let (solo, _) = harness
+        .auth
+        .library
+        .run_write(async |write| {
+            create_space(
+                write,
+                owner,
+                NewSpace::new("Solo".to_owned(), Some("solo".to_owned()))?,
+            )
+            .await
         })
         .await?;
-        assert_eq!(
-            finished.len(),
-            3,
-            "repeating bare Done emits no second task.finished event"
-        );
-        assert_finished_events(&finished, &harness, &agent, (&direct, &planned, &failed))?;
-        consume_and_verify_task_updates(db, &harness, &owner, &finished, (&direct, &failed)).await
+    let solo_space: Uuid = solo.id.parse()?;
+    add_space_member(
+        &harness.auth.library,
+        owner,
+        &space_id.to_string(),
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+    let bob_person = people_in_tenant(db.database.connection(), &harness.tenant.to_string())
+        .await?
+        .into_iter()
+        .find(|person| person.username == "bob")
+        .context("missing Bob person")?
+        .id;
+    let agent = admit_task_agent(harness, owner, &space_id.to_string()).await?;
+    let solo_agent = admit_task_agent(harness, owner, &solo_space.to_string()).await?;
+    Ok((space_id, solo_space, bob_person, agent, solo_agent))
+}
+
+async fn wait_review_notification_events(db: &TestDatabase, tenant: Uuid) -> Result<Vec<Event>> {
+    until(async || {
+        let events = read_events(db.database.connection(), Position::START, 1_000)
+            .await?
+            .into_iter()
+            .filter(|event| {
+                event.tenant_id == Some(tenant)
+                    && matches!(event.kind.as_str(), "task.finished" | "request.created")
+            })
+            .collect::<Vec<_>>();
+        let finished = events.iter().filter(|e| e.kind == "task.finished").count();
+        let created = events
+            .iter()
+            .filter(|e| e.kind == "request.created")
+            .count();
+        Ok((finished == 8 && created == 3).then_some(events))
     })
     .await
 }
@@ -1332,23 +1396,157 @@ async fn finish_task_scenarios(
 }
 
 fn done_finish_input(headline: &str) -> Result<TaskFinishInput> {
+    done_finish_review_input(headline, None, None)
+}
+
+fn done_finish_review_input(
+    headline: &str,
+    review: Option<bool>,
+    reviewer: Option<String>,
+) -> Result<TaskFinishInput> {
     Ok(TaskFinishInput::builder()
         .ending(TaskEnding::Done)
         .result(Some(TaskResult::try_new(
             Some(headline.to_owned()),
             Some("Complete output".to_owned()),
         )?))
+        .review(review)
+        .reviewer(reviewer.map(ReviewerRef::Id))
         .build())
+}
+
+struct ReviewNotificationTasks {
+    direct_review: CreatedTask,
+    direct_named: CreatedTask,
+    planned_review: CreatedTask,
+    solo_planned: CreatedTask,
+    solo_direct: CreatedTask,
+}
+
+async fn finish_review_notification_scenarios(
+    harness: &super::helpers::InboxHarness,
+    (agent, solo_agent): (&Caller, &Caller),
+    (space, solo_space): (&str, &str),
+    bob_person: &str,
+) -> Result<ReviewNotificationTasks> {
+    let library = &harness.auth.library;
+    let create = async |caller: &Caller, space_id: &str, title: &str| -> Result<CreatedTask> {
+        let task_title = title.to_owned().try_into()?;
+        Ok(library
+            .run_write(async |write| create_task(write, caller, space_id, task_title).await)
+            .await?)
+    };
+    let direct_review = create(agent, space, "Direct review").await?;
+    let direct_named = create(agent, space, "Direct named review").await?;
+    let root = create(agent, space, "Planned review root").await?;
+    let planned_review = plan_and_claim(library, agent, space, &root, "Planned review").await?;
+    let solo_root = create(solo_agent, solo_space, "Solo planned root").await?;
+    let solo_planned = plan_and_claim(
+        library,
+        solo_agent,
+        solo_space,
+        &solo_root,
+        "Solo planned review",
+    )
+    .await?;
+    let solo_direct = create(solo_agent, solo_space, "Solo direct review").await?;
+
+    let inputs = [
+        done_finish_review_input("Direct review summary", Some(true), None)?,
+        done_finish_review_input("Named reviewer summary", None, Some(bob_person.to_owned()))?,
+        done_finish_review_input("Planned review summary", Some(true), None)?,
+        done_finish_review_input("Solo planned summary", Some(true), None)?,
+        done_finish_review_input("Solo direct summary", Some(true), None)?,
+    ];
+    let callers = [
+        (agent, &direct_review),
+        (agent, &direct_named),
+        (agent, &planned_review),
+        (solo_agent, &solo_planned),
+        (solo_agent, &solo_direct),
+    ];
+    for ((caller, task), input) in callers.into_iter().zip(inputs) {
+        library
+            .run_write(async |write| finish_task(write, caller, task_target(task), input).await)
+            .await?;
+    }
+    Ok(ReviewNotificationTasks {
+        direct_review,
+        direct_named,
+        planned_review,
+        solo_planned,
+        solo_direct,
+    })
+}
+
+async fn plan_and_claim(
+    library: &lorebay_core::LibraryState,
+    agent: &Caller,
+    space: &str,
+    root: &CreatedTask,
+    title: &str,
+) -> Result<CreatedTask> {
+    let task_title = title.to_owned().try_into()?;
+    let planned = library
+        .run_write(async |write| {
+            plan_task(write, agent, space, root.task_id.expose(), task_title).await
+        })
+        .await?;
+    library
+        .run_write(async |write| claim_task(write, agent, task_target(&planned)).await)
+        .await?;
+    Ok(planned)
+}
+
+fn assert_review_notification_events(
+    events: &[Event],
+    harness: &super::helpers::InboxHarness,
+    tasks: &ReviewNotificationTasks,
+    (space_id, solo_space, bob_person): (Uuid, Uuid, &str),
+) -> Result<()> {
+    let finished: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "task.finished")
+        .cloned()
+        .collect();
+    for delivered in [
+        &tasks.direct_review,
+        &tasks.direct_named,
+        &tasks.planned_review,
+    ] {
+        assert_eq!(
+            event_by_task_key(&finished, space_id, &delivered.key)?.recipients,
+            [harness.person]
+        );
+    }
+    for no_reviewer in [&tasks.solo_planned, &tasks.solo_direct] {
+        assert!(
+            event_by_task_key(&finished, solo_space, &no_reviewer.key)?
+                .recipients
+                .is_empty()
+        );
+    }
+    let created: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "request.created")
+        .collect();
+    assert_eq!(created.len(), 3);
+    for event in created {
+        assert_eq!(event.metadata["kind"], "result");
+        assert_eq!(event.metadata["blocking"], false);
+        assert_eq!(event.recipients, [bob_person.parse::<Uuid>()?]);
+    }
+    Ok(())
 }
 
 fn assert_finished_events(
     finished: &[Event],
     harness: &super::helpers::InboxHarness,
-    agent: &Caller,
+    (agent, space_id): (&Caller, Uuid),
     (direct, planned, failed): (&CreatedTask, &CreatedTask, &CreatedTask),
 ) -> Result<()> {
     let agent_id = agent.agent.as_ref().map(|identity| identity.id.as_str());
-    let direct_event = event_by_task_key(finished, &direct.key)?;
+    let direct_event = event_by_task_key(finished, space_id, &direct.key)?;
     assert_eq!(direct_event.operation, "FinishTask");
     assert_eq!(
         (
@@ -1361,26 +1559,27 @@ fn assert_finished_events(
     );
     assert_eq!(direct_event.recipients, [harness.person]);
 
-    let planned_event = event_by_task_key(finished, &planned.key)?;
+    let planned_event = event_by_task_key(finished, space_id, &planned.key)?;
     assert_eq!(event_state(planned_event, false), Some("done"));
     assert!(planned_event.recipients.is_empty());
 
-    let failed_event = event_by_task_key(finished, &failed.key)?;
+    let failed_event = event_by_task_key(finished, space_id, &failed.key)?;
     assert_eq!(event_state(failed_event, false), Some("failed"));
     assert_eq!(failed_event.recipients, [harness.person]);
     Ok(())
 }
 
-fn event_by_task_key<'a>(events: &'a [Event], key: &str) -> Result<&'a Event> {
+fn event_by_task_key<'a>(events: &'a [Event], space_id: Uuid, key: &str) -> Result<&'a Event> {
     events
         .iter()
         .find(|event| {
-            event
-                .refs
-                .record
-                .as_ref()
-                .and_then(|record| record.key.as_deref())
-                == Some(key)
+            event.refs.space_id == Some(space_id)
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .and_then(|record| record.key.as_deref())
+                    == Some(key)
         })
         .context("missing task.finished event")
 }
@@ -1398,31 +1597,68 @@ async fn consume_and_verify_task_updates(
     db: &TestDatabase,
     harness: &super::helpers::InboxHarness,
     owner: &Caller,
-    finished: &[Event],
-    (direct, failed): (&CreatedTask, &CreatedTask),
+    (events, bob_person): (&[Event], &str),
+    (direct, failed, review_tasks): (&CreatedTask, &CreatedTask, &ReviewNotificationTasks),
 ) -> Result<()> {
+    let bob_account = Uuid::from_u128(999);
     let directory = Directory {
-        accounts: HashMap::from([(harness.person, harness.account)]),
+        accounts: HashMap::from([
+            (harness.person, harness.account),
+            (bob_person.parse()?, bob_account),
+        ]),
         slugs: HashMap::from([(harness.tenant, "team".into())]),
         database: Some(db.database.clone()),
         ..Directory::default()
     };
-    let rows = project_twice(db, harness, &directory, finished).await?;
-    assert_eq!(rows.len(), 2);
+    let rows = project_twice(db, harness, &directory, events).await?;
+    assert_eq!(rows.len(), 5);
+    assert!(
+        list_inbox(
+            db.database.connection(),
+            &inbox_query(bob_account, harness.tenant, 50),
+        )
+        .await?
+        .is_empty(),
+        "non-blocking Result requests create zero Inbox updates"
+    );
 
-    let direct_row = rows
+    let result_rows: Vec<_> = rows
         .iter()
-        .find(|row| row.kind.as_deref() == Some("result"))
-        .context("missing Result update for direct Done task")?;
-    assert_direct_delivery_update(&directory, harness, owner, direct_row, direct).await?;
+        .filter(|row| row.kind.as_deref() == Some("result"))
+        .collect();
+    assert_eq!(result_rows.len(), 4);
+    for expected in [
+        direct,
+        &review_tasks.direct_review,
+        &review_tasks.direct_named,
+        &review_tasks.planned_review,
+    ] {
+        let row = result_rows
+            .iter()
+            .copied()
+            .find(|row| {
+                row.fields.0.get("task_key").and_then(Value::as_str) == Some(expected.key.as_str())
+            })
+            .context("missing Result update for delivered or review-asked task")?;
+        assert_direct_delivery_update(&directory, harness, owner, row, expected).await?;
+    }
+    assert_failed_update_and_no_emails(db, &directory, harness, &rows, (failed, bob_account)).await
+}
 
+async fn assert_failed_update_and_no_emails(
+    db: &TestDatabase,
+    directory: &Directory,
+    harness: &super::helpers::InboxHarness,
+    rows: &[InboxUpdate],
+    (failed, bob_account): (&CreatedTask, Uuid),
+) -> Result<()> {
     let failed_row = rows
         .iter()
         .find(|row| row.kind.as_deref() == Some("task"))
         .context("missing Task update for Failed task")?;
     assert_eq!(failed_row.type_key, "tasks.finished");
     let failed_text = render(
-        &directory,
+        directory,
         failed_row,
         Some((harness.account, harness.person)),
     )
@@ -1431,12 +1667,14 @@ async fn consume_and_verify_task_updates(
         failed_text.lines,
         [format!("Harbor's {} failed · alice", failed.key)]
     );
-    assert!(
-        list_deliveries(db.database.connection(), harness.account)
-            .await?
-            .is_empty(),
-        "task finishes send no delivery email"
-    );
+    for account in [harness.account, bob_account] {
+        assert!(
+            list_deliveries(db.database.connection(), account)
+                .await?
+                .is_empty(),
+            "task finishes and non-blocking Result requests send no immediate email"
+        );
+    }
     Ok(())
 }
 

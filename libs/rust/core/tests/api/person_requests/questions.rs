@@ -121,6 +121,8 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
                             title: None,
                             result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
                             verified: None,
+                            review: None,
+                            reviewer: None,
                             ending: TaskEnding::Done,
                         },
                     )
@@ -135,6 +137,8 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
                             title: None,
                             result: None,
                             verified: None,
+                            review: None,
+                            reviewer: None,
                             ending: TaskEnding::Failed(TaskFailureInput {
                                 reason: "Stopped".to_owned().try_into().unwrap(),
                                 tried: None,
@@ -377,6 +381,8 @@ async fn nonholding_asks(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> 
                             title: None,
                             result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
                             verified: None,
+                            review: None,
+                            reviewer: None,
                             ending: TaskEnding::Done,
                         },
                     )

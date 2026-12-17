@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::iter::empty;
 
 use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::ConnectionTrait;
@@ -8,13 +7,17 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::spaces::space_identity;
 use super::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
+use super::task_review::apply_task_review;
 use super::tasks::{
     LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for, parents_for,
 };
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::space_task as task;
-use crate::repository::{TaskListFilter, TaskRepository};
+use crate::repository::{
+    PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultRepository,
+};
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 /// The first read gives every group's page and counts; a group read gives one page.
@@ -137,11 +140,71 @@ pub(super) async fn summaries(
     now: i64,
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let parents = parents_for(handle, &records).await?;
-    let names = names_for(&caller.tenant_id, handle, &records, empty()).await?;
-    Ok(records
+    let done_ids: Vec<_> = records
+        .iter()
+        .filter(|row| row.state == "done")
+        .map(|row| row.id)
+        .collect();
+    let mut open_results: HashMap<Uuid, _> = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .open_results_for_tasks(&done_ids)
+        .await?
         .into_iter()
-        .map(|record| named_task(record, &names, now, true, &parents).map(TaskSummary::from))
-        .collect::<Result<_, _>>()?)
+        .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
+        .collect();
+    let review_flags = TaskResultRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .latest_review_flags(&done_ids)
+        .await?;
+    let names = names_for(
+        &caller.tenant_id,
+        handle,
+        &records,
+        open_results
+            .values()
+            .filter_map(|row| row.waits_on.map(|id| id.to_string())),
+    )
+    .await?;
+    let space_name = review_space_name(handle, &records, &review_flags).await?;
+    records
+        .into_iter()
+        .map(|record| {
+            let id = record.id;
+            let mut task = named_task(record, &names, now, true, &parents)?;
+            apply_task_review(
+                &mut task,
+                (
+                    open_results.remove(&id),
+                    review_flags.get(&id).copied().unwrap_or(false),
+                    space_name.as_deref(),
+                ),
+                &names,
+                true,
+            )?;
+            Ok(TaskSummary::from(task))
+        })
+        .collect()
+}
+
+async fn review_space_name(
+    handle: OperationHandle<'_>,
+    records: &[task::Model],
+    review_flags: &HashMap<Uuid, bool>,
+) -> Result<Option<String>, TaskError> {
+    let Some(space_id) = records
+        .first()
+        .filter(|_| review_flags.values().any(|flag| *flag))
+        .map(|row| row.space_id)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        space_identity(handle.transaction(), &space_id.to_string())
+            .await?
+            .name,
+    ))
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -197,7 +260,7 @@ impl<C: ConnectionTrait> GroupRead<'_, C> {
         let has_more = records.len() as u64 > self.page_size;
         records.truncate(self.page_size as usize);
         let next_cursor = records.last().filter(|_| has_more).map(|row| {
-            let key = group_sort_key(group, &row.task, row.flag);
+            let key = group_sort_key(group, &row.task, row.flag, row.time);
             encode_keyset(&self.binding, SortKey::Text(key), row.task.id)
         });
         Ok(Page {
@@ -231,7 +294,7 @@ fn selected_group(
     Ok(Some(after.group))
 }
 
-fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32) -> String {
+fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32, time: Option<i64>) -> String {
     let group_word = group.as_str();
     let number = task.number;
     match group {
@@ -241,6 +304,9 @@ fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32) -> String {
                 .map(|id| id.to_string())
                 .unwrap_or_default();
             format!("{group_word}:{agent}:{number}")
+        }
+        TaskGroup::ToReview => {
+            format!("{group_word}:{flag}:{}:{number}", time.unwrap_or_default())
         }
         TaskGroup::WaitingOnPeople => {
             format!(
@@ -287,7 +353,7 @@ fn parse_group_position(value: &str) -> Option<GroupPosition> {
                 Some(Uuid::parse_str(key).ok()?)
             },
         ),
-        TaskGroup::WaitingOnPeople => {
+        TaskGroup::WaitingOnPeople | TaskGroup::ToReview => {
             let (flag, time) = key.split_once(':')?;
             let flag = flag
                 .parse::<i32>()

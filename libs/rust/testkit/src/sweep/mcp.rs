@@ -32,6 +32,7 @@ pub const TOOLS: &[&str] = &[
     "list_requests",
     "list_spaces",
     "list_tasks",
+    "review_task",
     "revise_request",
     "withdraw_request",
     "update_task",
@@ -195,6 +196,9 @@ fn arguments(name: &str, target: &Target) -> Value {
             "description":"foreign file", "size":1, "content":"x", "encoding":"utf-8"}),
         "link_file" => {
             json!({"task_id":target.task["task_id"], "address":"https://example.com/work"})
+        }
+        "review_task" => {
+            json!({"task_id":target.task["task_id"], "reviewer":target.person_id})
         }
         "verify_task" => {
             json!({"task_id":target.task["task_id"], "item":"V-1", "pass":true, "note":"foreign verify"})

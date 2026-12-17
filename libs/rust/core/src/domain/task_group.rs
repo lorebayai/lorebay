@@ -14,12 +14,15 @@ pub enum TaskGroup {
     Done,
     FailedOrQuiet,
     Planned,
+    ToReview,
     WaitingOnPeople,
     Working,
 }
 
 #[derive(Debug, Error)]
-#[error("Must be waiting_on_people, failed_or_quiet, working, planned, done or canceled.")]
+#[error(
+    "Must be waiting_on_people, to_review, failed_or_quiet, working, planned, done or canceled."
+)]
 pub struct TaskGroupError;
 
 impl TaskGroupError {
@@ -32,8 +35,9 @@ impl TaskGroupError {
 }
 
 impl TaskGroup {
-    pub const ORDER: [Self; 6] = [
+    pub const ORDER: [Self; 7] = [
         Self::WaitingOnPeople,
+        Self::ToReview,
         Self::FailedOrQuiet,
         Self::Working,
         Self::Planned,
@@ -47,6 +51,7 @@ impl TaskGroup {
             Self::Done => "done",
             Self::FailedOrQuiet => "failed_or_quiet",
             Self::Planned => "planned",
+            Self::ToReview => "to_review",
             Self::WaitingOnPeople => "waiting_on_people",
             Self::Working => "working",
         }
@@ -56,7 +61,7 @@ impl TaskGroup {
     pub const fn state(self) -> TaskState {
         match self {
             Self::Canceled => TaskState::Canceled,
-            Self::Done => TaskState::Done,
+            Self::Done | Self::ToReview => TaskState::Done,
             Self::FailedOrQuiet => TaskState::Failed,
             Self::Planned => TaskState::Planned,
             Self::WaitingOnPeople => TaskState::Waiting,

@@ -287,6 +287,7 @@ async fn assert_final_readback(
     object.remove("task_title");
     object.remove("outcome");
     object.remove("removed");
+    object.remove("say");
     let read_back = call(
         server,
         agent,
@@ -937,4 +938,188 @@ async fn assert_mcp_verify_failure_and_idempotency(server: &Server, scout: &Valu
     assert_eq!(first["verified_count"], "1 of 1 checked");
     assert_eq!(first, repeat);
     assert_eq!(first["item"]["outcomes"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn review_task_over_mcp_opens_request_and_enforces_refusals() {
+    let (server, person, agent) = tasks::setup().await;
+    let bob = login(&server, "bob").await;
+    let scout = authorize_for(&server, &bob, "Scout").await;
+    tasks::space_member(&server, &person, Method::POST, "admin").await;
+    join_agent_in_space(&server, &bob, &scout, server.space_id(), "Scout").await;
+    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
+    let bob_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let reviewed = tasks::create(&server, &agent, SPACE, "MCP finish review").await;
+    let finished = call(
+        &server,
+        &agent,
+        "update_task",
+        json!({
+            "task_id": reviewed["task_id"],
+            "state": "done",
+            "review": true,
+            "result": {"headline": "Ready over MCP"}
+        }),
+    )
+    .await;
+    assert_eq!(finished["review"], "unreviewed");
+    assert_eq!(finished["review_words"], "to review");
+    let listed = call(
+        &server,
+        &agent,
+        "list_tasks",
+        json!({"space_id": server.space_id(), "group": "to_review"}),
+    )
+    .await;
+    assert!(
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["task_id"] == reviewed["task_id"])
+    );
+    let duplicate = call_error(
+        &server,
+        &agent,
+        "review_task",
+        json!({"task_id": reviewed["task_id"], "reviewer": bob_id}),
+    )
+    .await;
+    assert_eq!(duplicate["code"], "task.review_open");
+
+    assert_mcp_late_review_and_refusals(&server, &person, &agent, (&scout, &bob_id)).await;
+    assert_mcp_solo_no_reviewer(&server, &person).await;
+    server.stop().await;
+}
+
+async fn assert_mcp_late_review_and_refusals(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    (scout, bob_id): (&Value, &str),
+) {
+    let delivered_task = tasks::create(server, agent, SPACE, "MCP late review").await;
+    let delivered = call(
+        server,
+        agent,
+        "update_task",
+        json!({
+            "task_id": delivered_task["task_id"],
+            "state": "done",
+            "result": {"headline": "Delivered first"}
+        }),
+    )
+    .await;
+    assert_eq!(delivered["review"], "unreviewed");
+    assert_eq!(delivered["review_words"], "Delivered to alice");
+    assert!(
+        delivered["say"]
+            .as_str()
+            .unwrap()
+            .contains("is delivered to alice; no one outside alice's party will review it.")
+    );
+    let non_uuid = call_error(
+        server,
+        agent,
+        "review_task",
+        json!({"task_id": delivered_task["task_id"], "reviewer": "bob"}),
+    )
+    .await;
+    assert_eq!(non_uuid["code"], "validation.failed");
+
+    let key = "019b0200-0000-7000-8000-000000000088";
+    let asked = call(
+        server,
+        agent,
+        "review_task",
+        json!({"task_id": delivered_task["task_id"], "reviewer": bob_id, "idempotency_key": key}),
+    )
+    .await;
+    let repeat = call(
+        server,
+        agent,
+        "review_task",
+        json!({"task_id": delivered_task["task_id"], "reviewer": bob_id, "idempotency_key": key}),
+    )
+    .await;
+    assert_eq!(asked["review"], "unreviewed");
+    assert_eq!(asked["review_words"], "to review");
+    assert_eq!(asked["request"]["waits_on"]["name"], "bob");
+    assert!(asked["say"].is_string());
+    assert_eq!(repeat["request"]["id"], asked["request"]["id"]);
+    assert_eq!(repeat["review"], asked["review"]);
+    assert_eq!(repeat["review_words"], asked["review_words"]);
+
+    assert_mcp_review_role_and_state_refusals(server, person, agent, (scout, bob_id)).await;
+}
+
+async fn assert_mcp_review_role_and_state_refusals(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    (scout, bob_id): (&Value, &str),
+) {
+    let working = tasks::create(server, agent, SPACE, "MCP still working").await;
+    let state_err = call_error(
+        server,
+        agent,
+        "review_task",
+        json!({"task_id": working["task_id"], "reviewer": bob_id}),
+    )
+    .await;
+    assert_eq!(state_err["code"], "task.state_invalid");
+
+    let other_agent = call_error(
+        server,
+        scout,
+        "review_task",
+        json!({"task_id": working["task_id"], "reviewer": bob_id}),
+    )
+    .await;
+    assert_eq!(other_agent["code"], "access.role_not_allowed");
+    tasks::space_member(server, person, Method::PATCH, "viewer").await;
+    let viewer = call_error(
+        server,
+        scout,
+        "review_task",
+        json!({"task_id": working["task_id"], "reviewer": bob_id}),
+    )
+    .await;
+    assert_eq!(viewer["code"], "access.role_not_allowed");
+}
+
+async fn assert_mcp_solo_no_reviewer(server: &Server, person: &Value) {
+    let solo = create_space(server, person, "MCP Solo").await;
+    let solo_id = solo["id"].as_str().unwrap();
+    let solo_slug = solo["slug"].as_str().unwrap();
+    let solo_agent = authorize_for(server, person, "Solo agent").await;
+    join_agent_in_space(server, person, &solo_agent, solo_id, "Solo agent").await;
+    let task = tasks::create(server, &solo_agent, solo_slug, "MCP solo finish").await;
+    let result = call(
+        server,
+        &solo_agent,
+        "update_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "done",
+            "review": true,
+            "result": {"headline": "Solo result"}
+        }),
+    )
+    .await;
+    assert_eq!(result["review"], "unreviewed");
+    assert_eq!(result["review_words"], "No reviewer yet");
+    assert_eq!(
+        result["review_reason"],
+        "No reviewer besides alice · ask an owner or admin of MCP Solo"
+    );
 }

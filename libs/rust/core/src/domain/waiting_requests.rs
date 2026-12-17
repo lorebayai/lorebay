@@ -455,7 +455,7 @@ impl WaitingRequestsHead {
             by_verb: WaitingVerbCounts {
                 answer: count("question"),
                 approve: count("approval") + count("agent_join"),
-                review: count("knowledge"),
+                review: count("knowledge") + count("result"),
                 decide: 0,
             },
         }
@@ -468,7 +468,10 @@ impl WaitingRequestFilters {
             super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
         }
         if self.kind.as_deref().is_some_and(|kind| {
-            !matches!(kind, "proposal" | "agent_join" | "question" | "approval")
+            !matches!(
+                kind,
+                "proposal" | "agent_join" | "question" | "approval" | "result"
+            )
         }) || self
             .agent
             .as_ref()
