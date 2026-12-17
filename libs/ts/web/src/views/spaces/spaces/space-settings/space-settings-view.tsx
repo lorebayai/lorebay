@@ -518,7 +518,6 @@ function Section({
           section.reset?.onReset && (
             <Reset
               {...section.reset}
-              size="sm"
               disabled={
                 section.rows.every(atDefault) ||
                 section.rows.some(({ id }) => id === edit)

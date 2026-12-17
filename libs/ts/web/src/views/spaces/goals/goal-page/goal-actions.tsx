@@ -63,7 +63,7 @@ export function OfferOwnership({
       {phone ? (
         <Select presentation="sheet" value={picked} onValueChange={setPicked}>
           <SelectLabel>New owner</SelectLabel>
-          <SelectTrigger>
+          <SelectTrigger size="lg">
             <SelectValue>{next?.name ?? "Pick an owner"}</SelectValue>
           </SelectTrigger>
           <SelectContent sheetTitle="New owner">

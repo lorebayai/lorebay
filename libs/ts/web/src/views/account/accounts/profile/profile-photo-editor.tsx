@@ -152,6 +152,7 @@ export function ProfilePhotoEditor({
               value={selected}
               disabled={saving}
               size={compact ? "phone" : "desktop"}
+              error={message}
               onValueChange={setSelected}
               renderAdjust={(preview) => (
                 <Button
@@ -171,7 +172,7 @@ export function ProfilePhotoEditor({
               Saving photo…
             </p>
           )}
-          {message && (
+          {crop && message && (
             <Notice role="alert" tone="danger">
               {message}
             </Notice>
