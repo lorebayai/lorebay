@@ -62,9 +62,10 @@
 }
 
 .drawer .drawerTitle {
-  padding-inline-start: var(--nav-item-padding);
-  color: var(--color-on-surface-muted);
+  margin-block-end: calc(-1 * var(--space-2xs));
+  color: var(--color-on-surface);
   font: var(--type-label-md);
+  font-weight: 600;
   font-variation-settings: normal;
 }
 
@@ -120,6 +121,7 @@
 
 :where([data-site-header-links="drawer"]) .link {
   min-height: var(--nav-item-height);
+  margin-inline: calc(-1 * var(--nav-item-padding));
   border-radius: var(--nav-item-rounded);
   padding: var(--space-xs) var(--nav-item-padding);
 }
