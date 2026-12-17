@@ -30,7 +30,9 @@ use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, res
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_results::result_page;
 use super::task_state::change_state;
-use super::task_verified::load_verified_for_results;
+use super::task_verified::{
+    delete_for_task as delete_verified_for_task, load_verified_for_results,
+};
 use super::{
     AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody, CheckpointHeadline,
     CheckpointSteps, NewCheckpoint, TaskCancelCode, TaskCancellation, TaskFailure,
@@ -46,7 +48,6 @@ use crate::operation::{object_ref, object_refs};
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, NamespaceTaskAfter, NamespaceTaskQuery,
     PersonRequestRepository, SpaceRepository, TaskListFilter, TaskRepository, TaskResultRepository,
-    TaskVerifiedRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
@@ -749,11 +750,7 @@ pub async fn delete_task(
         .build()
         .delete_task_agent_files(&task.id.to_string())
         .await?;
-    TaskVerifiedRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_for_task(task.id)
-        .await?;
+    delete_verified_for_task(transaction, task.id).await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()

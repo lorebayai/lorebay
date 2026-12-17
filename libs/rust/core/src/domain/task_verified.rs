@@ -27,7 +27,9 @@ use crate::entity::{
     space_task_verified_outcome as outcome,
 };
 use crate::operation::object_refs;
-use crate::repository::{TaskResultRepository, TaskVerifiedRepository};
+use crate::repository::{
+    TaskResultRepository, TaskVerifiedItemRepository, TaskVerifiedOutcomeRepository,
+};
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
 };
@@ -199,10 +201,10 @@ pub async fn read_verified_item(
             async |handle| {
                 let task = readable_task(handle, caller, task_id).await?;
                 let tx = handle.transaction();
-                let item_row = TaskVerifiedRepository::builder()
+                let item_row = TaskVerifiedItemRepository::builder()
                     .connection(tx)
                     .build()
-                    .item_by_id(item_id)
+                    .by_id(item_id)
                     .await?
                     .ok_or(TaskError::VerifiedItemNotFound)?;
                 let result_row = TaskResultRepository::builder()
@@ -302,11 +304,36 @@ pub(super) async fn insert_verified_items(
             created_at: Set(created_at),
         })
         .collect();
-    TaskVerifiedRepository::builder()
+    TaskVerifiedItemRepository::builder()
         .connection(transaction)
         .build()
-        .insert_items(models)
+        .insert_many(models)
         .await?;
+    Ok(())
+}
+
+pub(super) async fn delete_for_task(
+    transaction: &DatabaseTransaction,
+    task_id: Uuid,
+) -> Result<(), TaskError> {
+    let result_ids = TaskResultRepository::builder()
+        .connection(transaction)
+        .build()
+        .ids_for_task(task_id)
+        .await?;
+    if result_ids.is_empty() {
+        return Ok(());
+    }
+    let item_repo = TaskVerifiedItemRepository::builder()
+        .connection(transaction)
+        .build();
+    let item_ids = item_repo.ids_for_results(&result_ids).await?;
+    TaskVerifiedOutcomeRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_items(&item_ids)
+        .await?;
+    item_repo.delete_for_results(&result_ids).await?;
     Ok(())
 }
 
@@ -320,13 +347,18 @@ pub(super) async fn load_verified_for_results<C: ConnectionTrait>(
     if results.is_empty() {
         return Ok(HashMap::new());
     }
-    let repo = TaskVerifiedRepository::builder()
-        .connection(connection)
-        .build();
     let result_ids: Vec<Uuid> = results.iter().map(|row| row.id).collect();
-    let item_rows = repo.items_for_results(&result_ids).await?;
+    let item_rows = TaskVerifiedItemRepository::builder()
+        .connection(connection)
+        .build()
+        .for_results(&result_ids)
+        .await?;
     let item_ids: Vec<Uuid> = item_rows.iter().map(|row| row.id).collect();
-    let outcome_rows = repo.outcomes_for_items(&item_ids).await?;
+    let outcome_rows = TaskVerifiedOutcomeRepository::builder()
+        .connection(connection)
+        .build()
+        .for_items(&item_ids)
+        .await?;
     let owned_agents;
     let agents = match preloaded_agents {
         Some(map) => map,
@@ -559,17 +591,22 @@ async fn load_target_item(
         .by_task_version(task.id, task.result_version)
         .await?
         .ok_or(TaskError::VerifiedItemNotFound)?;
-    let repo = TaskVerifiedRepository::builder()
+    let all_items = TaskVerifiedItemRepository::builder()
         .connection(transaction)
-        .build();
-    let all_items = repo.items_for_results(from_ref(&result_row.id)).await?;
+        .build()
+        .for_results(from_ref(&result_row.id))
+        .await?;
     let item_row = all_items
         .iter()
         .find(|row| row.number == number)
         .cloned()
         .ok_or(TaskError::VerifiedItemNotFound)?;
     let item_ids: Vec<Uuid> = all_items.iter().map(|row| row.id).collect();
-    let outcomes = repo.outcomes_for_items(&item_ids).await?;
+    let outcomes = TaskVerifiedOutcomeRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_items(&item_ids)
+        .await?;
     Ok((result_row, item_row, all_items, outcomes))
 }
 
@@ -607,10 +644,10 @@ async fn insert_outcome(
     ),
 ) -> Result<outcome::Model, TaskError> {
     let agent_id = caller.agent_id().filter(|_| caller.is_agent());
-    Ok(TaskVerifiedRepository::builder()
+    Ok(TaskVerifiedOutcomeRepository::builder()
         .connection(transaction)
         .build()
-        .insert_outcome(outcome::ActiveModel {
+        .insert(outcome::ActiveModel {
             id: Set(primary_key()),
             verified_item_id: Set(item_row.id),
             sequence: Set(sequence),

@@ -35,6 +35,16 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         model.insert(self.connection).await
     }
 
+    pub async fn ids_for_task(&self, task_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TaskId.eq(task_id))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn list(
         &self,
         task_id: &str,
