@@ -92,13 +92,17 @@ export class TaskPage {
     await expect(row).toContainText(summary);
   }
 
-  /** Expects the Files tab's Links to list a link with its host. */
-  async expectLink(title: string, host: string): Promise<void> {
+  /** Expects the Files tab's Links to list a link with its host, and its preview to open the address. */
+  async expectLink(title: string, address: string): Promise<void> {
     const row = this.page
       .getByRole("region", { name: "Links", exact: true })
       .getByRole("listitem")
       .filter({ hasText: title });
-    await expect(row).toContainText(host);
+    await expect(row).toContainText(new URL(address).host);
+    await row.getByRole("button", { name: title }).first().click();
+    const source = this.page.getByRole("link", { name: "Open source" });
+    await expect(source).toHaveAttribute("href", address);
+    await expect(source).toHaveAttribute("target", "_blank");
   }
 
   private async openMenu(title: string): Promise<void> {
@@ -160,6 +164,15 @@ export class TaskPage {
         { exact: true },
       ),
     ).toBeFocused();
+  }
+
+  /** Closes a refused cancel, which offers no second try. */
+  async leaveRefusedCancel(dialog: Locator): Promise<void> {
+    await expect(this.sendReason(dialog)).toBeDisabled();
+    await dialog
+      .getByRole("button", { name: "Keep the task", exact: true })
+      .click();
+    await expect(dialog).toBeHidden();
   }
 
   async confirmCancel(dialog: Locator): Promise<void> {

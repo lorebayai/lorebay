@@ -48,6 +48,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
   const person = personAt(org, 0);
   const session = await signIn(org, person);
   const space = await spaceWith(session, `Results ${person.username}`);
+  const survey = "https://survey.example.com/results/october";
   const agent = await connect(org, person, "Writer");
   await joinSpace(session, agent, space, "Writer");
   const result: TaskResultRecord = {
@@ -90,7 +91,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       toolRecord(
         await toolWrite(agent, "link_file", {
           task_id: task.task_id,
-          address: "https://survey.example.com/results/october",
+          address: survey,
           title: "October survey results",
         }),
       );
@@ -132,7 +133,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       await taskPage.expectText(result);
       await taskPage.openFiles();
       await taskPage.expectFile("themes.md", "Survey answers by theme");
-      await taskPage.expectLink("October survey results", "survey.example.com");
+      await taskPage.expectLink("October survey results", survey);
     });
   }
 

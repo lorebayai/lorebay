@@ -278,7 +278,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     expect(task.state_reason).toBe(reason);
   });
 
-  await test.step("a confirm is refused and keeps the reason when the agent came back after the preview", async () => {
+  await test.step("a confirm is refused, keeps the reason and ends the offer when the agent came back after the preview", async () => {
     const reason = "No longer needed";
     await taskPage.open(org.slug, space.slug, resumed.key);
     const dialog = await taskPage.openCancel("Rebuild the search index");
@@ -295,6 +295,8 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       `${resumed.key} isn’t abandoned, so only its agent ends it.`,
     );
     await expect(taskPage.cancelReason(dialog)).toHaveValue(reason);
+    await taskPage.leaveRefusedCancel(dialog);
     await taskPage.expectState("Working");
+    await taskPage.expectNoCancel("Rebuild the search index");
   });
 });
