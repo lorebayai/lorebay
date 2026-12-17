@@ -1,22 +1,23 @@
 use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
-    ApprovePersonRequestOutcome, Caller, CreatedTask, DeclineReason, DisplayNameChange, Event,
-    KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
-    NewCheckpoint, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges,
-    PersonRequest, PersonRequestAction, PersonRequestContent, PersonRequestError,
-    PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, Position, RevisedPersonRequest, SpaceAccessError, SpaceMemberError,
-    SpaceRole, SubmittedPersonRequest, TaskChanges, TaskState, TaskTimers, TenantKind,
+    ApprovePersonRequestOutcome, Caller, CancelTaskInput, CreatedTask, DeclineReason,
+    DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
+    KnowledgeWriteOutcome, LibraryState, NewCheckpoint, NewKnowledgeEntry, NewSpace, PageOptions,
+    PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction, PersonRequestContent,
+    PersonRequestError, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
+    PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest, SpaceAccessError,
+    SpaceMemberError, SpaceRole, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFinishInput, TaskResult, TaskTimers, TenantKind,
     VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
-    approve_person_request, ask_question, change_knowledge_entry, change_lapsed_claims,
-    change_person, change_person_grants, change_space_member_role, change_task, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_task, delete_knowledge_entry,
-    list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
-    read_knowledge_entry, read_person_request, read_role, reject_person_request, remove_person,
-    remove_person_as, remove_space_member, request_arrivals, revise_person_request,
-    roll_back_knowledge_entry, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    approve_person_request, ask_question, cancel_task, change_knowledge_entry,
+    change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
+    change_task, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
+    delete_knowledge_entry, finish_task, list_knowledge_versions, move_knowledge_entry,
+    person_by_id, plan_task, read_events, read_knowledge_entry, read_person_request, read_role,
+    reject_person_request, remove_person, remove_person_as, remove_space_member, request_arrivals,
+    revise_person_request, roll_back_knowledge_entry, submit_person_request,
+    submit_person_requests, withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -3071,23 +3072,7 @@ async fn assert_lapsed_and_ended_task_arrivals(
     (task_1, task_2, planned): (&CreatedTask, &CreatedTask, &CreatedTask),
     (req_1, req_2, erin): (&str, &str, &Caller),
 ) -> anyhow::Result<()> {
-    let done = TaskChanges::builder()
-        .title(None)
-        .state(Some(TaskState::Done))
-        .result(None)
-        .build();
-    let canceled = TaskChanges::builder()
-        .title(None)
-        .state(Some(TaskState::Canceled))
-        .state_reason(Some("Ended elsewhere".to_owned()))
-        .result(None)
-        .build();
-    state
-        .run_write(async |write| change_task(write, sess_1, target(task_1), done).await)
-        .await?;
-    state
-        .run_write(async |write| change_task(write, sess_2, target(task_2), canceled).await)
-        .await?;
+    end_session_tasks(state, (sess_1, sess_2), (task_1, task_2)).await?;
     for caller in [sess_1, sess_2] {
         let ids = arrival_request_ids(state, caller).await?;
         assert!(ids.contains(req_1), "{ids:?}");
@@ -3131,6 +3116,34 @@ async fn assert_lapsed_and_ended_task_arrivals(
             .await?
             .contains(&lapsed_req)
     );
+    Ok(())
+}
+
+async fn end_session_tasks(
+    state: &LibraryState,
+    (sess_1, sess_2): (&Caller, &Caller),
+    (task_1, task_2): (&CreatedTask, &CreatedTask),
+) -> anyhow::Result<()> {
+    let done = TaskFinishInput {
+        title: None,
+        result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
+        ending: TaskEnding::Done,
+    };
+    let canceled = CancelTaskInput {
+        reason: TaskCancelReason::Agent {
+            code: TaskCancelCode::Stopped,
+            words: "Ended elsewhere".to_owned().try_into()?,
+            of: None,
+        },
+        side_effects: None,
+        confirm: false,
+    };
+    state
+        .run_write(async |write| finish_task(write, sess_1, target(task_1), done).await)
+        .await?;
+    state
+        .run_write(async |write| cancel_task(write, sess_2, target(task_2), canceled).await)
+        .await?;
     Ok(())
 }
 
