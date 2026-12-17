@@ -148,6 +148,7 @@
 
 .panel[data-result]:not([hidden]) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
   align-content: start;
 }
