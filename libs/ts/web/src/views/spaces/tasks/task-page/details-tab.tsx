@@ -155,7 +155,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
       <div className={css.detailPeople}>
         <Who
           name={view.scene.sponsor}
-          words={<>Sponsored by {forWhom(view.scene)}</>}
+          words={<>Works for {forWhom(view.scene)}</>}
           size="md"
         />
       </div>

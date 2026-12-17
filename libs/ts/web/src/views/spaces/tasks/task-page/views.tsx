@@ -226,7 +226,7 @@ function Agent({ view }: { view: TaskView }) {
     <>
       <TaskRecordFacts view={view} />
       <Detail label="Works for">
-        <Who name={scene.sponsor} words={sponsor === "you" ? "You" : sponsor} />
+        <Who name={scene.sponsor} words={sponsor} />
       </Detail>
     </>
   );
