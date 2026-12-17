@@ -1389,7 +1389,10 @@ pub(crate) async fn claim<S: WebApiState>(
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim",
         ids,
     );
-    let digest = request.renew.then_some(ClaimRenewDigest { renew: true });
+    let digest = request.renew.then(|| ClaimRenewDigest {
+        renew: true,
+        session: caller.holding_session(),
+    });
     let keyed = keyed_write(&caller, key, call, digest.as_ref())?;
     let call = WriteCall {
         caller: &caller,
@@ -2049,8 +2052,9 @@ pub(crate) async fn resolve_task_write<S: WebApiState>(
 }
 
 #[derive(Clone, Debug, Serialize)]
-struct ClaimRenewDigest {
+struct ClaimRenewDigest<'a> {
     renew: bool,
+    session: Option<(Uuid, &'a str)>,
 }
 
 async fn prepare_claim_caller<S: WebApiState>(
