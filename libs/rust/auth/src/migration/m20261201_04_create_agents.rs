@@ -89,7 +89,8 @@ fn oauth_client() -> TableCreateStatement {
 }
 
 fn agent_sign_in() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create();
+    table
         .table(AgentSignIn::Table)
         .col(uuid(AgentSignIn::Id).primary_key())
         .col(uuid(AgentSignIn::AccountId))
@@ -133,19 +134,45 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(text_uniq(AgentSignIn::RefreshTokenHash))
         .col(timestamp_with_time_zone(AgentSignIn::RefreshExpiresAt))
         .col(timestamp_with_time_zone(AgentSignIn::CreatedAt))
+        .index(
+            Index::create()
+                .name("agent_sign_in_tenant_id_id_key")
+                .unique()
+                .col(AgentSignIn::TenantId)
+                .col(AgentSignIn::Id),
+        );
+    add_agent_sign_in_foreign_keys(&mut table);
+    table
+}
+
+fn add_agent_sign_in_foreign_keys(table: &mut TableCreateStatement) {
+    table
         .foreign_key(
             ForeignKey::create()
-                .name("agent_sign_in_tenant_id_fkey")
-                .from(AgentSignIn::Table, AgentSignIn::TenantId)
-                .to(SpaceTenant::Table, SpaceTenant::Id),
+                .name("agent_sign_in_tenant_id_sponsor_person_id_fkey")
+                .from(
+                    AgentSignIn::Table,
+                    (AgentSignIn::TenantId, AgentSignIn::SponsorPersonId),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_sign_in_tenant_id_end_actor_id_fkey")
+                .from(
+                    AgentSignIn::Table,
+                    (AgentSignIn::TenantId, AgentSignIn::EndActorId),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .foreign_key(
             ForeignKey::create()
                 .name("agent_sign_in_oauth_client_id_fkey")
                 .from(AgentSignIn::Table, AgentSignIn::OauthClientId)
                 .to(OauthClient::Table, OauthClient::Id),
-        )
-        .to_owned()
+        );
 }
 
 fn agent_sign_in_ending() -> Cond {
@@ -195,12 +222,17 @@ fn oauth_code() -> TableCreateStatement {
         .col(uuid_null(OauthCode::AgentSignInId))
         .foreign_key(
             ForeignKey::create()
-                .from(OauthCode::Table, OauthCode::AgentSignInId)
-                .to(AgentSignIn::Table, AgentSignIn::Id)
-                .on_delete(ForeignKeyAction::SetNull),
+                .name("oauth_code_tenant_id_agent_sign_in_id_fkey")
+                .from(
+                    OauthCode::Table,
+                    (OauthCode::TenantId, OauthCode::AgentSignInId),
+                )
+                .to(AgentSignIn::Table, (AgentSignIn::TenantId, AgentSignIn::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .foreign_key(
             ForeignKey::create()
+                .name("oauth_code_account_id_fkey")
                 .from(OauthCode::Table, OauthCode::AccountId)
                 .to(Account::Table, Account::Id),
         )
@@ -334,6 +366,13 @@ fn agent() -> TableCreateStatement {
         .col(timestamp_with_time_zone(Agent::UpdatedAt))
         .index(
             Index::create()
+                .name("agent_tenant_id_id_key")
+                .unique()
+                .col(Agent::TenantId)
+                .col(Agent::Id),
+        )
+        .index(
+            Index::create()
                 .name("agent_tenant_id_sponsor_person_id_name_key_key")
                 .unique()
                 .col(Agent::TenantId)
@@ -341,6 +380,20 @@ fn agent() -> TableCreateStatement {
                 .col(Agent::NameKey),
         )
         .check(("agent_name_check", length(Agent::Name).between(1, 100)))
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_tenant_id_sponsor_person_id_fkey")
+                .from(Agent::Table, (Agent::TenantId, Agent::SponsorPersonId))
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_tenant_id_disconnected_by_fkey")
+                .from(Agent::Table, (Agent::TenantId, Agent::DisconnectedBy))
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
         .to_owned()
 }
 
@@ -393,15 +446,33 @@ fn agent_sign_in_agent() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
-                .name("agent_sign_in_agent_agent_sign_in_id_fkey")
-                .from(AgentSignInAgent::Table, AgentSignInAgent::AgentSignInId)
-                .to(AgentSignIn::Table, AgentSignIn::Id),
+                .name("agent_sign_in_agent_tenant_id_agent_sign_in_id_fkey")
+                .from(
+                    AgentSignInAgent::Table,
+                    (AgentSignInAgent::TenantId, AgentSignInAgent::AgentSignInId),
+                )
+                .to(AgentSignIn::Table, (AgentSignIn::TenantId, AgentSignIn::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .foreign_key(
             ForeignKey::create()
-                .name("agent_sign_in_agent_agent_id_fkey")
-                .from(AgentSignInAgent::Table, AgentSignInAgent::AgentId)
-                .to(Agent::Table, Agent::Id),
+                .name("agent_sign_in_agent_tenant_id_agent_id_fkey")
+                .from(
+                    AgentSignInAgent::Table,
+                    (AgentSignInAgent::TenantId, AgentSignInAgent::AgentId),
+                )
+                .to(Agent::Table, (Agent::TenantId, Agent::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_sign_in_agent_tenant_id_ended_by_fkey")
+                .from(
+                    AgentSignInAgent::Table,
+                    (AgentSignInAgent::TenantId, AgentSignInAgent::EndedBy),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
 }
@@ -430,15 +501,23 @@ fn agent_session() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
-                .name("agent_session_agent_sign_in_id_fkey")
-                .from(AgentSession::Table, AgentSession::AgentSignInId)
-                .to(AgentSignIn::Table, AgentSignIn::Id),
+                .name("agent_session_tenant_id_agent_sign_in_id_fkey")
+                .from(
+                    AgentSession::Table,
+                    (AgentSession::TenantId, AgentSession::AgentSignInId),
+                )
+                .to(AgentSignIn::Table, (AgentSignIn::TenantId, AgentSignIn::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .foreign_key(
             ForeignKey::create()
-                .name("agent_session_agent_id_fkey")
-                .from(AgentSession::Table, AgentSession::AgentId)
-                .to(Agent::Table, Agent::Id),
+                .name("agent_session_tenant_id_agent_id_fkey")
+                .from(
+                    AgentSession::Table,
+                    (AgentSession::TenantId, AgentSession::AgentId),
+                )
+                .to(Agent::Table, (Agent::TenantId, Agent::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
 }
@@ -474,9 +553,33 @@ fn consent_hand_off() -> TableCreateStatement {
         ))
         .foreign_key(
             ForeignKey::create()
-                .name("consent_hand_off_agent_sign_in_id_fkey")
-                .from(ConsentHandOff::Table, ConsentHandOff::AgentSignInId)
-                .to(AgentSignIn::Table, AgentSignIn::Id),
+                .name("consent_hand_off_tenant_id_agent_sign_in_id_fkey")
+                .from(
+                    ConsentHandOff::Table,
+                    (ConsentHandOff::TenantId, ConsentHandOff::AgentSignInId),
+                )
+                .to(AgentSignIn::Table, (AgentSignIn::TenantId, AgentSignIn::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("consent_hand_off_tenant_id_agent_id_fkey")
+                .from(
+                    ConsentHandOff::Table,
+                    (ConsentHandOff::TenantId, ConsentHandOff::AgentId),
+                )
+                .to(Agent::Table, (Agent::TenantId, Agent::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("consent_hand_off_tenant_id_space_id_fkey")
+                .from(
+                    ConsentHandOff::Table,
+                    (ConsentHandOff::TenantId, ConsentHandOff::SpaceId),
+                )
+                .to(Space::Table, (Space::TenantId, Space::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
 }

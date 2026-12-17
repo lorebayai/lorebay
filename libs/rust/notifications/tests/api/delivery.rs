@@ -35,7 +35,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::helpers::{
     InboxHarness, TestClock, TestDatabase, append_positioned, released, render_context, run_worker,
-    until, with_database, worker_settings,
+    seed_tenant, until, with_database, worker_settings,
 };
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, account_event, commit_part, run};
@@ -109,6 +109,7 @@ async fn addressed_moment_captures_record_address_without_inbox() -> Result<()> 
         let database = &db.database;
         let account = Uuid::from_u128(1);
         let (event, record_id) = addressed_event()?;
+        seed_tenant(db, event.tenant_id.context("missing tenant")?).await?;
         let address = Arc::new(Confirmation);
         let mut notice = declaration(
             CONFIRM,
@@ -458,7 +459,7 @@ async fn assert_confirmation_action(address: &dyn AddressRead, record_id: Uuid) 
     Ok(())
 }
 
-fn addressed_event() -> Result<(Event, Uuid)> {
+pub(super) fn addressed_event() -> Result<(Event, Uuid)> {
     let mut event = account_event(1)?;
     let record_id = Uuid::now_v7();
     event.kind = CONFIRM.into();

@@ -23,6 +23,21 @@ pub struct Model {
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::space::Entity",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    Space,
+}
+
+impl Related<super::space::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Space.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}

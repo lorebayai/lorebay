@@ -150,9 +150,13 @@ fn person_sign_in() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
-                .name("person_sign_in_tenant_id_fkey")
-                .from(PersonSignIn::Table, PersonSignIn::TenantId)
-                .to(SpaceTenant::Table, SpaceTenant::Id),
+                .name("person_sign_in_tenant_id_person_id_fkey")
+                .from(
+                    PersonSignIn::Table,
+                    (PersonSignIn::TenantId, PersonSignIn::PersonId),
+                )
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .foreign_key(
             ForeignKey::create()

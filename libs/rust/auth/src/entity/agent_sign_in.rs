@@ -5,9 +5,14 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "agent_sign_in")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "agent_sign_in_tenant_id_id_key"
+    )]
     pub id: Uuid,
     pub account_id: Uuid,
+    #[sea_orm(unique_key = "agent_sign_in_tenant_id_id_key")]
     pub tenant_id: Uuid,
     pub oauth_client_id: Uuid,
     pub sponsor_person_id: Uuid,

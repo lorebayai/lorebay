@@ -6,6 +6,7 @@ mod named_agents;
 mod notification_reads;
 mod org_creation;
 mod org_people;
+mod tenant_foreign_keys;
 mod tokens;
 
 mod profile_sessions;

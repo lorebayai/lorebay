@@ -31,7 +31,8 @@ use uuid::Uuid;
 use super::delivery::{declaration, email_consumer};
 use super::erasure::{counters, insert_updates, space_updates};
 use super::helpers::{
-    AT, TestClock, TestDatabase, WAIT, append, append_positioned, until, with_database,
+    AT, TestClock, TestDatabase, WAIT, append, append_positioned, seed_tenant_people, until,
+    with_database,
 };
 use super::pipeline::{Directory, account_event, commit_part, consumer, hints_for, run};
 
@@ -220,6 +221,7 @@ async fn retention_holds_late_update_code_from_disappearance() -> Result<()> {
 async fn retention_creates_no_code_counter_when_account_has_none() -> Result<()> {
     with_database(async |db| {
         let (account, tenant, space) = (Uuid::from_u128(1), Uuid::from_u128(42), Uuid::now_v7());
+        seed_tenant_people(db, tenant, &[Uuid::from_u128(10_000)]).await?;
         insert_updates(db, (account, tenant), space, 1).await?;
         let bus = Arc::new(InProcessLiveBus::default());
         let mut stream = bus.subscribe().await?;

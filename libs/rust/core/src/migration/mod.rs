@@ -2,7 +2,7 @@ use sea_orm_migration::prelude::*;
 
 mod identifiers;
 mod m20261201_01_create_tenancy;
-mod m20261201_04_create_spaces;
+mod m20261201_03_create_spaces;
 mod m20261201_05_create_tasks;
 mod m20261201_06_create_knowledge;
 mod m20261201_07_create_requests;
@@ -12,7 +12,7 @@ mod m20261201_09_create_events;
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20261201_01_create_tenancy::Migration),
-        Box::new(m20261201_04_create_spaces::Migration),
+        Box::new(m20261201_03_create_spaces::Migration),
         Box::new(m20261201_05_create_tasks::Migration),
         Box::new(m20261201_06_create_knowledge::Migration),
         Box::new(m20261201_07_create_requests::Migration),

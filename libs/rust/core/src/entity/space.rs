@@ -5,8 +5,13 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "space_tenant_id_id_key"
+    )]
     pub id: Uuid,
+    #[sea_orm(unique_key = "space_tenant_id_id_key")]
     pub tenant_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub name: String,
@@ -27,6 +32,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::agent_departure_notice::Entity")]
+    AgentDepartureNotice,
     #[sea_orm(has_many = "super::member::Entity")]
     Member,
     #[sea_orm(has_many = "super::space_agent_file::Entity")]
@@ -51,6 +58,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTenant,
+}
+
+impl Related<super::agent_departure_notice::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentDepartureNotice.def()
+    }
 }
 
 impl Related<super::member::Entity> for Entity {
@@ -103,10 +116,7 @@ impl Related<super::space_task::Entity> for Entity {
 
 impl Related<super::space_tenant::Entity> for Entity {
     fn to() -> RelationDef {
-        super::space_slug::Relation::SpaceTenant.def()
-    }
-    fn via() -> Option<RelationDef> {
-        Some(super::space_slug::Relation::Space.def().rev())
+        Relation::SpaceTenant.def()
     }
 }
 

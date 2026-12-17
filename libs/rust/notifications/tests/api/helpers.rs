@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::env;
 use std::fs;
 use std::mem::take;
@@ -23,8 +23,9 @@ use lorebay_auth::{
 use lorebay_core::{
     AllowAll, Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog,
     EventWake, FactName, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage,
-    NewSpace, NewTenant, TenantDetails, TenantKind, WriteRecord, create_space, create_tenant,
-    keep_moment_facts, people_in_tenant, register_positions,
+    NewSpace, NewTenant, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteRecord,
+    add_person, create_space, create_tenant, keep_moment_facts, people_in_tenant,
+    register_positions, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
@@ -50,6 +51,8 @@ use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
+
+use crate::pipeline::Directory;
 
 pub(super) const AT: &str = "2026-12-04T09:02:00Z";
 pub(super) const WAIT: Duration = Duration::from_secs(30);
@@ -95,6 +98,112 @@ impl TestDatabase {
             .roles(vec![ProcessRole::Work])
             .build()
     }
+}
+
+pub(super) async fn seed_tenant(db: &TestDatabase, tenant: Uuid) -> Result<()> {
+    seed_tenant_people(db, tenant, &[]).await
+}
+
+pub(super) async fn seed_tenant_people(
+    db: &TestDatabase,
+    tenant: Uuid,
+    people: &[Uuid],
+) -> Result<()> {
+    let tenant_key = tenant.to_string();
+    let tx = begin_read(db.database.connection()).await?;
+    let existing_tenant = tenants_by_id(&tx, from_ref(&tenant_key))
+        .await?
+        .contains_key(&tenant_key);
+    let existing_people: BTreeSet<String> = if existing_tenant {
+        people_in_tenant(&tx, &tenant_key)
+            .await?
+            .into_iter()
+            .map(|person| person.id)
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    tx.commit().await?;
+
+    let missing: Vec<Uuid> = people
+        .iter()
+        .copied()
+        .filter(|person| !existing_people.contains(&person.to_string()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if existing_tenant && missing.is_empty() {
+        return Ok(());
+    }
+    if !existing_tenant {
+        create_seeded_tenant(db, &tenant_key).await?;
+    }
+    add_missing_people(db, &tenant_key, &missing).await
+}
+
+async fn create_seeded_tenant(db: &TestDatabase, tenant_key: &str) -> Result<()> {
+    let tenant_id: Uuid = tenant_key.parse()?;
+    let slug = TenantSlug::try_from(format!("t-{}", tenant_id.simple()))?;
+    let details = TenantDetails::new("Team".to_owned(), slug)?;
+    db.library
+        .run_write(async |write| {
+            let input = NewTenant::builder()
+                .id(tenant_key.to_owned())
+                .kind(TenantKind::Org)
+                .creator_account_id(None)
+                .creator_person_id(None)
+                .details(details)
+                .build();
+            create_tenant(write, None, input).await?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+}
+
+async fn add_missing_people(db: &TestDatabase, tenant_key: &str, missing: &[Uuid]) -> Result<()> {
+    for person in missing {
+        db.library
+            .run_write(async |write| {
+                let username = format!("p-{}", person.simple());
+                add_person(
+                    write,
+                    tenant_key,
+                    TenantKind::Org,
+                    &person.to_string(),
+                    PersonDetails::new(username.clone(), username)?,
+                )
+                .await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn seed_directory(
+    db: &TestDatabase,
+    tenant: Option<Uuid>,
+    directory: &Directory,
+) -> Result<()> {
+    let mut by_tenant: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+    if let Some(tenant) = tenant {
+        by_tenant
+            .entry(tenant)
+            .or_default()
+            .extend(directory.accounts.keys().copied());
+    }
+    for &(tenant, person) in directory
+        .memberships
+        .values()
+        .flatten()
+        .chain(directory.personal.values())
+    {
+        by_tenant.entry(tenant).or_default().push(person);
+    }
+    for (tenant, people) in by_tenant {
+        seed_tenant_people(db, tenant, &people).await?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

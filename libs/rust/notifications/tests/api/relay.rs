@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::slice::from_ref;
 use std::sync::Arc;
 
@@ -17,8 +18,8 @@ use uuid::Uuid;
 
 use super::delivery::{TEST_ADDRESS, declaration, delivery_when, email_consumer};
 use super::helpers::{
-    CapturingNotifier, TestClock, TestDatabase, append_positioned, run_worker, until,
-    with_database, worker_settings,
+    CapturingNotifier, TestClock, TestDatabase, append_positioned, run_worker, seed_tenant_people,
+    until, with_database, worker_settings,
 };
 use super::pipeline::{Directory, commit_part, fan_out};
 use super::retention::{sweep, sweep_ages};
@@ -332,7 +333,7 @@ impl RelayScenario {
         })
     }
 
-    fn person(&self, account: Uuid) -> Uuid {
+    pub(super) fn person(&self, account: Uuid) -> Uuid {
         let index = 10_002 - account.as_u128();
         Uuid::from_u128(index)
     }
@@ -356,6 +357,18 @@ impl RelayScenario {
     }
 
     pub(super) async fn apply(&self, db: &TestDatabase, events: &[Event]) -> Result<()> {
+        let mut by_tenant: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        for event in events {
+            if let Some(tenant) = event.tenant_id {
+                by_tenant
+                    .entry(tenant)
+                    .or_default()
+                    .extend(event.recipients.iter().copied());
+            }
+        }
+        for (tenant, people) in by_tenant {
+            seed_tenant_people(db, tenant, &people).await?;
+        }
         let events = append_positioned(&db.database, events).await?;
         let parts = self.consumer.read(&db.database, &events).await?;
         for event in &events {

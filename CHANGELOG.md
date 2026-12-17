@@ -8,6 +8,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (schema):** Reorders `create_spaces` (`03`) before `create_agents`
+  (`04`), enforces tenant-scoped composite foreign keys and parent `UNIQUE`
+  keys across `space`, `space_slug`, `agent_departure_notice`,
+  `person_sign_in`, `agent`, `agent_sign_in`, `agent_sign_in_agent`,
+  `agent_session`, `consent_hand_off` (including `space_id`), `oauth_code`,
+  `setup_link`, `notification_batch_window`, `notification_relay_item`,
+  `notification`, and `notification_delivery`, adds
+  `notification_delivery_person_id_tenant_id_check`
+  (`person_id IS NULL OR tenant_id IS NOT NULL`), and changes
+  `oauth_code.agent_sign_in_id` from `ON DELETE SET NULL` to
+  `ON DELETE NO ACTION`. Recreate development databases.
 - Claude Code and Codex plugins ship `SessionStart` (`startup|resume|compact`)
   and `PostToolUse` hooks that deliver fresh `get_session_start` briefings,
   isolate live sessions by `session_id`, save per-repository, worktree and

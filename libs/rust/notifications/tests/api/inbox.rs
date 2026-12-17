@@ -22,12 +22,13 @@ use lorebay_notifications::{
     parse_update_code, unread_count, with_moment_facts,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, DeriveIden};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, DeriveIden};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::helpers::{
-    InboxHarness, TestDatabase, append, append_positioned, render_context, with_database,
+    InboxHarness, TestDatabase, append, append_positioned, render_context, seed_directory,
+    seed_tenant_people, with_database,
 };
 use super::pipeline::{Directory, account_event, commit_part, consumer, fan_out, hints_for, run};
 
@@ -90,6 +91,7 @@ async fn registered_type_fills_the_inbox_without_a_notifier() -> Result<()> {
         let visible = HashSet::new();
         let (event, directory) = fan_out(3)?;
         let tenant = event.tenant_id.context("missing tenant")?;
+        seed_directory(db, Some(tenant), &directory).await?;
         let bus = Arc::new(InProcessLiveBus::default());
         let consumer = consumer(core_types(), directory, bus.clone(), 0)?;
         db.register(consumer.clone()).await?;
@@ -175,6 +177,7 @@ async fn removal_reaches_the_personal_namespace() -> Result<()> {
         *directory.names.write().unwrap() =
             HashMap::from([(tenant, "Former org".into()), (actor, "Former name".into())]);
         let bus = Arc::new(InProcessLiveBus::default());
+        seed_directory(db, Some(tenant), &directory).await?;
         let consumer = consumer(core_types(), directory.clone(), bus.clone(), 0)?;
         db.register(consumer.clone()).await?;
         append(&db.database, &[event.clone(), voluntary.clone()]).await?;
@@ -252,17 +255,22 @@ async fn list_inbox_pages_namespace_candidates_after_host_type_disappears() -> R
     with_database(async |db| {
         let database = &db.database;
         let conn = database.connection();
-        let (event, directory) = fan_out(1)?;
+        let (event, mut directory) = fan_out(1)?;
         let account = Uuid::from_u128(1);
         let tenant = event.tenant_id.context("missing tenant")?;
         let other = Uuid::now_v7();
+        let other_person = Uuid::now_v7();
         let recent = host_event(event.clone(), tenant);
         let mut elsewhere = host_event(event, other);
         elsewhere.id = Uuid::now_v7();
         elsewhere.occurred_at += TimeDelta::seconds(1);
+        elsewhere.recipients = vec![other_person];
         let mut older = account_event(1)?;
         older.occurred_at -= TimeDelta::seconds(1);
         let bus = Arc::new(InProcessLiveBus::default());
+        seed_directory(db, Some(tenant), &directory).await?;
+        directory.accounts.insert(other_person, account);
+        seed_tenant_people(db, other, &[other_person]).await?;
         let producer = consumer(host_types(&recent.kind)?, directory, bus.clone(), 0)?;
         let visible = [recent.refs.space_id, elsewhere.refs.space_id]
             .into_iter()
@@ -277,19 +285,7 @@ async fn list_inbox_pages_namespace_candidates_after_host_type_disappears() -> R
             [recent.id]
         );
         let host = &page[0];
-        assert_eq!(host.kind.as_deref(), Some("example.news"));
-        assert_eq!(host.tenant_id, Some(tenant));
-        assert_eq!(host.person_id, recent.recipients.first().copied());
-        assert_eq!(host.occurred_at, recent.occurred_at);
-        assert_eq!(
-            host.fields.0.get("tenant_id"),
-            Some(&serde_json::json!(tenant))
-        );
-        let lookup = find_update(conn, account, &host.code)
-            .await?
-            .context("missing update")?;
-        assert_eq!((lookup.id, lookup.kind), (host.id, host.kind.clone()));
-
+        assert_host_update_fields(conn, account, tenant, host, &recent).await?;
         query.before = Some(host.id);
         let page = list_inbox(conn, &query).await?;
         assert_eq!(
@@ -310,6 +306,28 @@ async fn list_inbox_pages_namespace_candidates_after_host_type_disappears() -> R
         Ok(())
     })
     .await
+}
+
+async fn assert_host_update_fields(
+    conn: &DatabaseConnection,
+    account: Uuid,
+    tenant: Uuid,
+    host: &InboxUpdate,
+    recent: &Event,
+) -> Result<()> {
+    assert_eq!(host.kind.as_deref(), Some("example.news"));
+    assert_eq!(host.tenant_id, Some(tenant));
+    assert_eq!(host.person_id, recent.recipients.first().copied());
+    assert_eq!(host.occurred_at, recent.occurred_at);
+    assert_eq!(
+        host.fields.0.get("tenant_id"),
+        Some(&serde_json::json!(tenant))
+    );
+    let lookup = find_update(conn, account, &host.code)
+        .await?
+        .context("missing update")?;
+    assert_eq!((lookup.id, lookup.kind), (host.id, host.kind.clone()));
+    Ok(())
 }
 
 #[tokio::test]

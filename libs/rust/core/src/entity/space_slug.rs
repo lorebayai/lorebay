@@ -19,31 +19,17 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space::Entity",
-        from = "Column::SpaceId",
-        to = "super::space::Column::Id",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     Space,
-    #[sea_orm(
-        belongs_to = "super::space_tenant::Entity",
-        from = "Column::TenantId",
-        to = "super::space_tenant::Column::Id",
-        on_update = "NoAction",
-        on_delete = "NoAction"
-    )]
-    SpaceTenant,
 }
 
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
-    }
-}
-
-impl Related<super::space_tenant::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpaceTenant.def()
     }
 }
 

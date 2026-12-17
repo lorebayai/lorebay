@@ -25,8 +25,8 @@ use super::{
     queue_mail,
 };
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, WAIT, run_worker, until, with_database,
-    worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, WAIT, run_worker, seed_directory, seed_tenant,
+    until, with_database, worker_settings,
 };
 use crate::pipeline::{Directory, fan_out, set_unavailable_kept_reader};
 use crate::unsubscribe::keys;
@@ -195,6 +195,7 @@ async fn recheck_isolates_unavailable_denied_missing_and_resolved_recipient_fact
         set_recheck_facts(&mut directory, event.id);
         set_unavailable_reader(&directory, Some(Uuid::from_u128(RECOVERING_READER)));
         set_unavailable_kept_reader(&directory, Some(Uuid::from_u128(KEPT_UNREADABLE_READER)));
+        seed_directory(db, event.tenant_id, &directory).await?;
         queue_mail(
             db,
             vec![released.clone()],
@@ -394,6 +395,7 @@ async fn worker_fails_without_sending_when_captured_address_is_invalid() -> Resu
         notice.address = Some(authority.clone());
         let mut types = core_types();
         types.push(notice);
+        seed_tenant(db, addressed.tenant_id.context("missing tenant")?).await?;
         queue_mail(db, types.clone(), &directory, &clock, &[changed, addressed]).await?;
 
         let notifier = Arc::new(CapturingNotifier::default());
@@ -433,17 +435,11 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
             owed: record_id,
             address: CONFIRM_ADDRESS,
         });
-        let mut notice = declaration(
-            CONFIRM,
-            NotificationClass::Activity { category: None },
-            EmailRule::Always {
-                phrase: "confirmation emails".into(),
-                pace: EmailPace::AtOnce,
-            },
-        );
-        notice.address = Some(authority.clone());
+        let notice = confirm_record_notice(authority.clone());
         let (mut ended, ended_id) = addressed_event()?;
         ended.occurred_at = start;
+        seed_tenant(db, event.tenant_id.context("missing tenant")?).await?;
+        seed_tenant(db, ended.tenant_id.context("missing tenant")?).await?;
         queue_mail(
             db,
             vec![notice.clone()],
@@ -482,6 +478,19 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+fn confirm_record_notice(authority: Arc<RecordAuthority>) -> NotificationType {
+    let mut notice = declaration(
+        CONFIRM,
+        NotificationClass::Activity { category: None },
+        EmailRule::Always {
+            phrase: "confirmation emails".into(),
+            pace: EmailPace::AtOnce,
+        },
+    );
+    notice.address = Some(authority);
+    notice
 }
 
 fn assert_record_mail(emails: &[RenderedEmail]) {
@@ -545,6 +554,7 @@ async fn extra_policies_deliver_individual_and_batched_summary_emails() -> Resul
         let start = AT.parse::<DateTime<Utc>>()?;
         let clock = Arc::new(TestClock::new(start));
         let (notice, account, mut directory, events) = extra_policy_fixture(start)?;
+        seed_directory(db, events[0].tenant_id, &directory).await?;
         queue_mail(db, vec![notice.clone()], &directory, &clock, &events).await?;
         let queued = list_deliveries(db.database.connection(), account).await?;
         assert_extra_policy_intents(&queued, &events[0]);
