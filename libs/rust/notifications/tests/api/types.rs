@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::delivery::{delivery_when, email_consumer, queue_mail};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
-    request_facts, run_worker, with_database, worker_settings,
+    request_facts, run_worker, until, with_database, worker_settings,
 };
 use crate::inbox::{inbox_query, only_update, project};
 use crate::pipeline::{Directory, account_event, commit_part};
@@ -253,13 +253,25 @@ async fn finish_task_delivers_result_update_and_silences_unreviewed_planned_done
         let (direct, planned, failed) =
             finish_task_scenarios(&harness, &agent, &space_id.to_string()).await?;
 
-        let events = read_events(db.database.connection(), Position::default(), 1000).await?;
-        let finished: Vec<_> = events
-            .into_iter()
-            .filter(|event| {
-                event.tenant_id == Some(harness.tenant) && event.kind == "task.finished"
-            })
-            .collect();
+        let finished = until(async || {
+            let events = read_events(db.database.connection(), Position::START, 1_000)
+                .await?
+                .into_iter()
+                .filter(|event| {
+                    event.tenant_id == Some(harness.tenant) && event.kind == "task.finished"
+                })
+                .collect::<Vec<_>>();
+            let ready = events.iter().any(|event| {
+                event
+                    .refs
+                    .record
+                    .as_ref()
+                    .and_then(|record| record.key.as_deref())
+                    == Some(failed.key.as_str())
+            });
+            Ok(ready.then_some(events))
+        })
+        .await?;
         assert_eq!(
             finished.len(),
             3,
