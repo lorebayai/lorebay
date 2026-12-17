@@ -9,7 +9,7 @@ use crate::helpers::{
     invoke, knowledge_key, list_page, login, named_agent_id, request,
 };
 use crate::idempotency;
-use crate::tasks::helpers::{create as create_task, space_member};
+use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
 
 use super::helpers::{body, by_key, creation, knowledge_path, read, setup, submit_path};
 
@@ -348,6 +348,7 @@ async fn assert_claim_moves_mcp_arrivals(
     task_1: &Value,
     (req_1, req_2, req_3): (&Value, &Value, &Value),
 ) {
+    assert_claim_renew_preserves_arrivals(server, agent, task_1, (req_1, req_2)).await;
     let moved = invoke(
         server,
         agent,
@@ -376,6 +377,52 @@ async fn assert_claim_moves_mcp_arrivals(
     .await;
     assert_arrived_ids(&default_moved, &[&req_1["id"], &req_3["id"]]);
     assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
+}
+
+async fn assert_claim_renew_preserves_arrivals(
+    server: &Server,
+    agent: &Value,
+    task_1: &Value,
+    (req_1, req_2): (&Value, &Value),
+) {
+    let task_id = task_1["task_id"].as_str().unwrap();
+    let claim_path = format!("{}/{task_id}/claim", tasks_path());
+    for session_id in ["sess-a", "sess-b"] {
+        let args = json!({"task_id":task_id,"renew":true,"session_id":session_id});
+        let renewed = invoke(server, agent, "claim_task", args, NEWEST_VERSION).await;
+        assert_eq!(renewed["isError"], false, "{renewed}");
+        assert!(renewed["structuredContent"].get("arrived").is_none());
+        let blocks = renewed["content"].as_array().unwrap();
+        assert!(blocks.iter().all(|block| {
+            !block["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("Arrived\n"))
+        }));
+        assert_mcp_arrivals(server, agent, Some("sess-a"), &[&req_1["id"]]).await;
+        assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
+        let body = json!({"renew":true,"session_id":session_id});
+        let response = request(server, agent, Method::POST, &claim_path, body).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let parsed = response.json::<Value>().await.unwrap();
+        assert_eq!(parsed["outcome"], "done", "{parsed}");
+        assert!(parsed.get("arrived").is_none(), "{parsed}");
+        assert_mcp_arrivals(server, agent, Some("sess-a"), &[&req_1["id"]]).await;
+        assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
+    }
+    let problem = assert_problem(
+        request(
+            server,
+            agent,
+            Method::POST,
+            &claim_path,
+            json!({"session_id":"sess-a"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "session_id", "{problem}");
 }
 
 async fn create_mcp_task(

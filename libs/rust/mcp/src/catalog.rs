@@ -112,8 +112,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         ),
         tool(
             ToolName::ClaimTask,
-            "Claim a planned task, moving it to your party. Repeating your own claim changes nothing. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. Returns state, holder and planner.",
-            json!({"task_id":{"type":"string"}}),
+            "Claim a planned task, moving it to your party. Repeating your own claim changes nothing. Set renew to true for a tool-use renewal: it renews only a lease the calling session holds, moves no lease, records no task.claimed, returns no arrivals, and changes nothing for any other task. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. Returns state, holder and planner.",
+            json!({"task_id":{"type":"string"}, "renew":{"type":"boolean", "default":false}}),
             &["task_id"],
             false,
         ),
