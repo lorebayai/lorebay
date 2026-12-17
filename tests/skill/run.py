@@ -237,6 +237,17 @@ def _clear_circuit_entry(home, target_url):
                 os.close(fd)
 
 
+def _entry_updated_since(entry, since):
+    if not isinstance(entry, dict):
+        return False
+    updated_at = entry.get("updated_at")
+    return (
+        isinstance(updated_at, (int, float))
+        and not isinstance(updated_at, bool)
+        and float(updated_at) >= since
+    )
+
+
 def _session_updated_since(home, session_id, since):
     for sessions_path in _state_files(home, "sessions"):
         try:
@@ -244,11 +255,8 @@ def _session_updated_since(home, session_id, since):
         except (OSError, ValueError):
             continue
         entry = (doc.get("sessions") or {}).get(session_id)
-        if isinstance(entry, dict):
-            updated_at = entry.get("updated_at")
-            if isinstance(updated_at, (int, float)) and not isinstance(updated_at, bool):
-                if float(updated_at) >= since:
-                    return True
+        if _entry_updated_since(entry, since):
+            return True
     return False
 
 
@@ -275,13 +283,16 @@ def _wait_circuit_trip(home, target_url, turn_start, session_id=None, backdated_
                 entry = (doc.get("sessions") or {}).get(session_id)
                 if (
                     isinstance(entry, dict)
+                    and _entry_updated_since(entry, turn_start)
                     and entry.get("last_renewed_at") == backdated_at
                     and "renewal_in_flight_until" not in entry
                 ):
                     return
         time.sleep(0.1)
     if tripped:
-        raise RuntimeError("Unreachable renewal did not preserve last_renewed_at and clear in-flight lock")
+        raise RuntimeError(
+            "Unreachable renewal did not record resumed turn, preserve last_renewed_at, and clear in-flight lock"
+        )
     raise RuntimeError("Unreachable turn did not record 60s circuit skip window")
 
 

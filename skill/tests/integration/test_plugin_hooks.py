@@ -1557,7 +1557,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
 
-                        # (g) HTTP 401/403 and agent.disconnected advance last_renewed_at without tripping circuit.
+                        # (g) HTTP 401/403 and agent_sign_in.ended advance last_renewed_at without tripping circuit.
                         circuit_path = _state_file(harness_name, state_dir, "circuit")
                         delay_state["outcomes"]["t-1"] = (401, {"detail": "Unauthorized"})
                         backdated5 = time.time() - 301.0
@@ -1586,7 +1586,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "jsonrpc": "2.0",
                                 "id": 1,
-                                "result": {"isError": True, "structuredContent": {"code": "agent.disconnected"}},
+                                "result": {"isError": True, "structuredContent": {"code": "agent_sign_in.ended"}},
                             },
                         )
                         backdated6 = time.time() - 301.0
@@ -1689,7 +1689,24 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             ("codex", _setup_codex_env, "shell_command"),
         ):
             with self.subTest(harness=harness_name):
-                server = _start_fake_server(lambda _q, _a, _n: (200, {}))
+                refused_agents: dict[str, str] = {}
+
+                def mcp_responder(body, _headers, _auth, _count):
+                    args = body.get("params", {}).get("arguments", {})
+                    code = refused_agents.get(args.get("agent_id"))
+                    if code:
+                        return 200, {
+                            "jsonrpc": "2.0",
+                            "id": body.get("id", 1),
+                            "result": {"isError": True, "structuredContent": {"code": code}},
+                        }
+                    return 200, {
+                        "jsonrpc": "2.0",
+                        "id": body.get("id", 1),
+                        "result": {"structuredContent": {"state": "working"}},
+                    }
+
+                server = _start_fake_server(lambda _q, _a, _n: (200, {}), mcp_responder=mcp_responder)
                 server2 = _start_fake_server(lambda _q, _a, _n: (200, {}))
                 try:
                     mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
@@ -1833,9 +1850,74 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             self.assertEqual(args["session_id"], "sess-a")
                             self.assertTrue(args["renew"])
 
-                        # Switching servers clears tasks, last_renewed_at, and renewal_in_flight_until.
+                        # An agent-scoped refusal on agent-1 skips/prunes agent-1 tasks and continues renewing agent-2.
+                        refused_agents["agent-1"] = "agent.disconnected"
+                        backdated3 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated3
+                        doc["sessions"]["sess-a"]["renewal_cursor"] = "t-1"
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        req_before_refusal = len(server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
+                                        "last_renewed_at", 0
+                                    )
+                                    > backdated3
+                                    and "renewal_in_flight_until"
+                                    not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                                )
+                            )
+                        )
+                        first_refusal_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in server.state["mcp_requests"][req_before_refusal:]
+                        ]
+                        self.assertEqual(first_refusal_tids, ["t-1", "t-3", "t-4"])
+                        after_refusal = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(set(after_refusal.get("tasks", {})), {"t-3", "t-4"})
+                        self.assertNotIn("renewal_cursor", after_refusal)
+                        self.assertFalse(_state_file(harness_name, state_dir, "circuit").exists())
+
+                        # Subsequent renewal pass does not repeat the disconnected-agent refusal.
+                        backdated4 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated4
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        req_before_next = len(server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
+                                        "last_renewed_at", 0
+                                    )
+                                    > backdated4
+                                    and "renewal_in_flight_until"
+                                    not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                                )
+                            )
+                        )
+                        next_pass_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in server.state["mcp_requests"][req_before_next:]
+                        ]
+                        self.assertEqual(next_pass_tids, ["t-3", "t-4"])
+
+                        # Switching servers clears tasks, last_renewed_at, renewal_in_flight_until, and renewal_cursor.
                         doc = json.loads(sessions_path.read_text(encoding="utf-8"))
                         doc["sessions"]["sess-a"]["renewal_in_flight_until"] = time.time() + 10.0
+                        doc["sessions"]["sess-a"]["renewal_cursor"] = "t-3"
                         sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                         env2, _ = setup_fn(root / "home", mcp_url2)
                         _run_hook(
@@ -1851,7 +1933,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         )
                         switched = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
                         self.assertEqual(switched["server"], mcp_url2)
-                        for cleared in ("tasks", "last_renewed_at", "renewal_in_flight_until"):
+                        for cleared in ("tasks", "last_renewed_at", "renewal_in_flight_until", "renewal_cursor"):
                             self.assertNotIn(cleared, switched)
 
                         # A stale renew-session worker for the old server must leave the new server's lock untouched.

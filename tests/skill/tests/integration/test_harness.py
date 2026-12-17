@@ -68,6 +68,23 @@ class _DummyHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        state = self.server.state
+        length = int(self.headers.get("Content-Length", "0"))
+        if length:
+            self.rfile.read(length)
+        state["post_requests"].append(self.path)
+        body = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"structuredContent": {"state": "working"}},
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def log_message(self, format, *args):
         return
 
@@ -142,9 +159,9 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
 
     def test_unreachable_home_preserves_server_identity_and_records_circuit(self):
         live = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
-        live.state = {"requests": []}
+        live.state = {"requests": [], "post_requests": []}
         other = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
-        other.state = {"requests": []}
+        other.state = {"requests": [], "post_requests": []}
         live_thread = threading.Thread(target=live.serve_forever, daemon=True)
         other_thread = threading.Thread(target=other.serve_forever, daemon=True)
         live_thread.start()
@@ -287,6 +304,7 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                 sess_after_resume = json.loads((codex_dir / "lorebay-sessions.json").read_text(encoding="utf-8"))[
                     "sessions"
                 ]["s-resume"]
+                self.assertEqual(live.state["post_requests"], [])
                 self.assertEqual(sess_after_resume["last_renewed_at"], backdated)
                 self.assertNotIn("renewal_in_flight_until", sess_after_resume)
 
