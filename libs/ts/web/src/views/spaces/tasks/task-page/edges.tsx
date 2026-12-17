@@ -24,10 +24,13 @@ export function useServerMarkup() {
 export function LoadingTask({
   phone,
   tight = false,
+  decision = true,
   pageRef,
 }: {
   phone: boolean;
   tight?: boolean;
+  /** Reserves room for a decision card. */
+  decision?: boolean;
   pageRef?: RefObject<HTMLElement | null>;
 }) {
   const serverMarkup = useServerMarkup();
@@ -43,6 +46,7 @@ export function LoadingTask({
       data-server-markup={serverMarkup || undefined}
       data-phone={phone || undefined}
       data-tight={tight || undefined}
+      data-decision={decision || undefined}
     >
       <VisuallyHidden render={<h1 />}>Loading the task…</VisuallyHidden>
       <div className={pageCss.header} aria-hidden="true">
@@ -82,16 +86,18 @@ export function LoadingTask({
         className={[pageCss.side, css.loadingRail].join(" ")}
         aria-hidden="true"
       >
-        <div className={css.loadingDecision}>
-          <div className={css.loadingDecisionText}>
-            <Skeleton className={css.loadingLine} />
-            <Skeleton />
+        {decision && (
+          <div className={css.loadingDecision}>
+            <div className={css.loadingDecisionText}>
+              <Skeleton className={css.loadingLine} />
+              <Skeleton />
+            </div>
+            <Skeleton className={css.loadingAction} />
           </div>
-          <Skeleton className={css.loadingAction} />
-        </div>
+        )}
         {!phone && (
           <div className={css.loadingFacts}>
-            {[1, 2, 3, 4].map((row) => (
+            {(decision ? [1, 2, 3, 4] : [1]).map((row) => (
               <div key={row}>
                 <Skeleton className={css.loadingPill} />
                 <Skeleton className={css.loadingLine} />

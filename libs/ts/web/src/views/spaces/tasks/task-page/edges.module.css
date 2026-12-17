@@ -125,5 +125,9 @@
 }
 
 .loading[data-phone] .loadingReader {
+  min-block-size: 0;
+}
+
+.loading[data-phone][data-decision] .loadingReader {
   min-block-size: 90dvh;
 }
