@@ -104,6 +104,7 @@ import {
   ownAgentViewer,
   requests,
   resolvedActivity,
+  serverUpdates,
   spaceHref,
   spaceNames,
   stateRequests,
@@ -327,6 +328,7 @@ function initialOutcomes(
 
 function sourceUpdates(state: InboxStoryState) {
   if (["all-empty", "first-run", "no-access"].includes(state)) return [];
+  if (state === "all-server") return serverUpdates;
   if (state === "lost-space")
     return [
       accessLost,
@@ -769,7 +771,7 @@ export function InboxStory({
   const records = (
     !fixtureHistory
       ? []
-      : older === "done"
+      : older === "done" && state !== "all-server"
         ? [...sourceUpdates(state), ...updates.filter(({ earlier }) => earlier)]
         : sourceUpdates(state)
   ).filter(({ space }) => visibleSpace(space));
@@ -1307,10 +1309,12 @@ export function InboxStory({
             [
               ...records,
               ...resolved,
-              ...updates.filter(
-                ({ earlier, space }) =>
-                  earlier && fixtureHistory && visibleSpace(space),
-              ),
+              ...(state === "all-server"
+                ? []
+                : updates.filter(
+                    ({ earlier, space }) =>
+                      earlier && fixtureHistory && visibleSpace(space),
+                  )),
             ]
               .filter(
                 ({ minutes, updateId }) =>

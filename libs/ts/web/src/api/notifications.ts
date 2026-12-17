@@ -30,6 +30,9 @@ const settings = z.object({
   always_sent: z.string(),
 });
 
+const inboxUpdate = update.extend({ position: z.string(), read: z.boolean() });
+export type InboxUpdate = z.output<typeof inboxUpdate>;
+
 export const listInbox = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/inbox",
@@ -53,7 +56,7 @@ export const listInbox = {
     unread: z.boolean().optional(),
   }),
   answer: z.object({
-    items: z.array(update.extend({ position: z.string(), read: z.boolean() })),
+    items: z.array(inboxUpdate),
     next_cursor: z.string().nullable(),
     total: z.number().int().nonnegative(),
     namespace: scoped,

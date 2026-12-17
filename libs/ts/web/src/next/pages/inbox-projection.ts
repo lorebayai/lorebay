@@ -7,11 +7,13 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
+import type { InboxUpdate } from "../../api/notifications";
 import { routePath, type RouteId } from "../../routes";
 import type { NotificationGroup } from "../../slots";
 import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
 import {
   type Activity,
+  listUpdateActivity,
   requestActivity,
 } from "../../views/catch-up/notifications/inbox/activity";
 import type {
@@ -386,17 +388,6 @@ export function requestRowActivity(
   };
 }
 
-const updateKinds = {
-  result: ["Result", "Results and tasks"],
-  task: ["Task", "Results and tasks"],
-  knowledge: ["Knowledge", "Results and tasks"],
-  goal: ["Goal", "Goals"],
-  space: ["Space", "People and spaces"],
-  org: ["Org", "People and spaces"],
-  comment: ["Reply", "People and spaces"],
-  security: ["Security", "Security"],
-} as const;
-
 export function canReverseUpdate({
   update,
   navigation,
@@ -410,14 +401,11 @@ export function canReverseUpdate({
 }
 
 export function updateActivity(
-  update: Extract<InboxItem, { update: unknown }>["update"],
+  update: InboxUpdate,
   now: number,
   base: string,
   detail?: Extract<InboxDetail, { kind: "update" }>,
 ): Activity {
-  const known = Object.hasOwn(updateKinds, update.kind)
-    ? updateKinds[update.kind as keyof typeof updateKinds]
-    : undefined;
   const show = detail?.update;
   const nav = detail?.navigation;
   const scope = { spaceId: update.space?.id };
@@ -437,21 +425,10 @@ export function updateActivity(
   };
   const action = show?.action;
   const href = action && link(action.url);
+  const baseActivity = listUpdateActivity(update, now);
   return {
-    id: update.id,
-    updateId: update.id,
-    actor: update.agent?.name,
-    text: show?.text ?? update.text,
-    note: update.space?.name ?? "",
-    kind: known?.[0],
-    group:
-      known?.[1] ??
-      (update.kind === "relayed" || update.kind === "answer"
-        ? "Requests"
-        : undefined),
-    space: update.space?.id,
-    minutes: (now - Date.parse(update.occurred_at)) / minute,
-    unread: !update.read,
+    ...baseActivity,
+    text: show?.text ?? baseActivity.text,
     href: link(show?.short_link, [
       "request_link",
       "goal_link",

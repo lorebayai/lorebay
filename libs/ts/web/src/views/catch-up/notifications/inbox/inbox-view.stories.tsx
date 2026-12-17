@@ -59,6 +59,16 @@ export const AllReadPhone = {
   name: "All · after Mark all read · phone",
 };
 
+export const AllServerUpdates = {
+  ...scenario("all-server"),
+  name: "All · server updates",
+};
+
+export const AllServerUpdatesPhone = {
+  ...scenario("all-server", true),
+  name: "All · server updates · phone",
+};
+
 export const InYourName = {
   ...scenario("in-your-name"),
   name: "All · In your name",

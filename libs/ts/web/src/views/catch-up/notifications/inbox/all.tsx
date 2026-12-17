@@ -103,7 +103,12 @@ export function AllList({
               const time = readTime(item.minutes);
               const error = errors?.[item.id];
               const spaceName = item.space && spaces[item.space]?.name;
-              const otherSpace = spaceName !== item.object && spaceName;
+              const otherSpace =
+                !item.spaceInText && spaceName !== item.object && spaceName;
+              const subline = [item.note, otherSpace]
+                .filter(Boolean)
+                .join(" · ");
+              const hasContext = Boolean(subline || item.state);
               return (
                 <li
                   key={item.id}
@@ -133,19 +138,23 @@ export function AllList({
                       </span>
                     </span>
                   ) : (
-                    <span className={css.activityContext} aria-hidden="true">
-                      <span className={css.activitySpace}>
-                        {[item.note, otherSpace].filter(Boolean).join(" · ")}
+                    hasContext && (
+                      <span className={css.activityContext} aria-hidden="true">
+                        {subline && (
+                          <span className={css.activitySpace}>{subline}</span>
+                        )}
+                        {item.state && (
+                          <span
+                            className={css.activityState}
+                            data-waiting={
+                              item.state === "Waiting on you" || undefined
+                            }
+                          >
+                            {item.state}
+                          </span>
+                        )}
                       </span>
-                      <span
-                        className={css.activityState}
-                        data-waiting={
-                          item.state === "Waiting on you" || undefined
-                        }
-                      >
-                        {item.state}
-                      </span>
-                    </span>
+                    )
                   )}
                   <time
                     className={css.activityWhen}
@@ -318,36 +327,36 @@ export function ActivityDetail({
           <Sentence item={item} />
         </h2>
       </div>
-      {item.kind === "Result" ? (
-        <ResultCard
-          name={capital(item.object ?? "")}
-          {...item.result}
-          href={href}
-          onNavigate={navigation.onNavigate}
-          after={spaceLabel}
-        />
-      ) : (
-        (item.object || open) && (
-          <div className={css.objectCard}>
-            {item.kind && (
-              <span className={css.objectIcon} aria-hidden="true">
-                <Icon icon={kindIcons[item.kind]} />
-              </span>
-            )}
-            <span className={css.objectWords}>
-              <strong>{capital(item.object ?? "")}</strong>
-              {(item.fact || space) && (
-                <span>
-                  {item.fact}
-                  {item.fact && space && space !== item.object && " · "}
-                  {spaceLabel}
+      {item.kind === "Result"
+        ? (item.object || item.result || href) && (
+            <ResultCard
+              name={capital(item.object ?? "")}
+              {...item.result}
+              href={href}
+              onNavigate={navigation.onNavigate}
+              after={spaceLabel}
+            />
+          )
+        : (item.object || open) && (
+            <div className={css.objectCard}>
+              {item.kind && (
+                <span className={css.objectIcon} aria-hidden="true">
+                  <Icon icon={kindIcons[item.kind]} />
                 </span>
               )}
-            </span>
-            {!phone && open}
-          </div>
-        )
-      )}
+              <span className={css.objectWords}>
+                <strong>{capital(item.object ?? "")}</strong>
+                {(item.fact || space) && (
+                  <span>
+                    {item.fact}
+                    {item.fact && space && space !== item.object && " · "}
+                    {spaceLabel}
+                  </span>
+                )}
+              </span>
+              {!phone && open}
+            </div>
+          )}
       {!!item.records?.length && (
         <ul>
           {item.records.map((record, index) => {

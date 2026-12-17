@@ -185,7 +185,10 @@
   block-size: max(60px, 2.5rem);
 }
 
-.activityList :is(.activityDot, .activityMark) {
+.activityList :is(.activityDot, .activityMark),
+.activityList
+  .activityRow:not(:has(.activityContext))
+  :is(.activitySentence, .activityWhen) {
   grid-row: 1 / -1;
   align-self: center;
 }
