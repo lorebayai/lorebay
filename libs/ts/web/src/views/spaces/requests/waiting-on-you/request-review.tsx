@@ -9,6 +9,7 @@ import {
   type Settled,
 } from "../request";
 import { DecisionActions, DecisionEvidence } from "./decision-view";
+import css from "./decision-view.module.css";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
 
 export type RequestReviewDecisions = {
@@ -63,19 +64,26 @@ export function RequestReview({
       title: request.question,
       evidence: <DecisionEvidence request={request} navigation={navigation} />,
       actions: (
-        <DecisionActions
-          request={request}
-          phone={phone}
-          stacked
-          decide={decide}
-          navigation={navigation}
-          isDecisionAllowed={isDecisionAllowed}
-          presentation={
-            request.target.section === "knowledge" && request.kind === "Review"
-              ? "proposal"
-              : undefined
-          }
-        />
+        <div
+          className={css.actionRegion}
+          data-footer=""
+          data-phone={phone || undefined}
+        >
+          <DecisionActions
+            request={request}
+            phone={phone}
+            stacked
+            decide={decide}
+            navigation={navigation}
+            isDecisionAllowed={isDecisionAllowed}
+            presentation={
+              request.target.section === "knowledge" &&
+              request.kind === "Review"
+                ? "proposal"
+                : undefined
+            }
+          />
+        </div>
       ),
     });
   return render({

@@ -304,6 +304,32 @@
   min-inline-size: min(100%, 8rem);
 }
 
+.actionRegion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+}
+
+.actionRegion[data-footer] {
+  flex: 1 1 0;
+}
+
+.actionRegion:not([data-phone]) {
+  container: decision / inline-size;
+}
+
+@container decision (width >= 30rem) {
+  .actions[data-stacked] {
+    display: flex;
+    align-items: center;
+  }
+
+  .actions[data-fill] > * {
+    flex: none;
+    min-inline-size: 0;
+  }
+}
+
 .actions[data-sticky] {
   position: sticky;
   z-index: 1;

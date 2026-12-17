@@ -16,6 +16,7 @@ import {
   type Request,
 } from "../request";
 import { DecisionActions, DecisionEvidence } from "./decision-view";
+import css from "./decision-view.module.css";
 
 const ownAnswer = { id: "own", label: "Write my own answer" };
 
@@ -111,14 +112,16 @@ function RequestDecision({
         }}
       />
     ) : (
-      <DecisionActions
-        request={request}
-        phone={phone}
-        stacked
-        initialForm={initialForm}
-        navigation={navigation}
-        decide={decide}
-      />
+      <div className={css.actionRegion} data-phone={phone || undefined}>
+        <DecisionActions
+          request={request}
+          phone={phone}
+          stacked
+          initialForm={initialForm}
+          navigation={navigation}
+          decide={decide}
+        />
+      </div>
     );
   return (
     <>
