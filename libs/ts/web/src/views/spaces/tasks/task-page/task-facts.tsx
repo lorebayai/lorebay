@@ -126,11 +126,11 @@ export function Facts({
             version && detail
               ? `· ${detail}`
               : fact.keepSub && detail?.includes(" · ")
-                ? detail.split(" · ").map((part, index) => (
+                ? detail.split(" · ").map((part, index, parts) => (
                     <Fragment key={index}>
                       {index > 0 && " "}
                       <span className={css.factSubPart}>
-                        {index > 0 ? `·\u00a0${part}` : part}
+                        {index < parts.length - 1 ? `${part}\u00a0·` : part}
                       </span>
                     </Fragment>
                   ))

@@ -322,6 +322,11 @@
   font: var(--type-body-sm);
 }
 
+.page[data-phone] .goalStatus {
+  justify-self: start;
+  margin-inline-start: 0;
+}
+
 .goalStatus i {
   flex: none;
   inline-size: 8px;

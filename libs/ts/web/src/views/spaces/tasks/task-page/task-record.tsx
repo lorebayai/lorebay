@@ -50,7 +50,7 @@ export function TaskRecordFacts({ view }: { view: TaskView }) {
       )}
       <RecordRow
         label="Works for"
-        value={<Who name={scene.sponsor} words={forWhom(scene)} />}
+        value={<Who name={scene.sponsor} words={forWhom(scene)} size="xs" />}
       />
     </>
   );
@@ -97,7 +97,7 @@ export function ResultRecord({ view }: { view: TaskView }) {
               <ul>
                 {steps.map(({ who, words }) => (
                   <li key={words}>
-                    <Who name={who} /> <q>{words}</q>
+                    <Who name={who} size="xs" /> <q>{words}</q>
                   </li>
                 ))}
               </ul>

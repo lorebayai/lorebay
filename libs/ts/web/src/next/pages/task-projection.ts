@@ -124,17 +124,20 @@ function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
   );
 }
 
+function extraWaitingRequests(task: TaskDetail) {
+  const oldest = oldestWaitingRequest(task.waiting_requests);
+  return task.waiting_requests.length > 1 && oldest
+    ? task.waiting_requests.filter(({ id }) => id !== oldest.id)
+    : [];
+}
+
 function taskFacts(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
 ): Fact[] {
   const agent = agentName(task);
-  const oldest = oldestWaitingRequest(task.waiting_requests);
-  const extraWaits =
-    task.waiting_requests.length > 1 && oldest
-      ? task.waiting_requests.filter(({ id }) => id !== oldest.id)
-      : [];
+  const extraWaits = extraWaitingRequests(task);
   return [
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent }]
@@ -187,7 +190,7 @@ function waitingStatus(
       ...status,
       why: `Updated ${age(task.last_activity_at, clock)} ago`,
     };
-  const more = task.waiting_requests.length - 1;
+  const more = extraWaitingRequests(task).length;
   const why = [
     `Asked ${age(oldest.asked_at, clock)} ago`,
     more > 0 &&
@@ -242,7 +245,7 @@ function taskStatus(
         "Finished",
       );
     case "failed":
-      return settledStatus(task, clock, "failed", "off", "reported", "Failed");
+      return settledStatus(task, clock, "failed", "off", "reported", "Ended");
     case "canceled":
       return settledStatus(
         task,

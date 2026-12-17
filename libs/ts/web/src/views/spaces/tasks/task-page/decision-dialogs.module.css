@@ -62,7 +62,7 @@
 .cancelDescription {
   display: grid;
   gap: var(--space-sm);
-  text-wrap: wrap;
+  text-wrap: pretty;
 }
 
 .preview:focus {

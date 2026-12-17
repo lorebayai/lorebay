@@ -13,8 +13,22 @@
   display: grid;
   grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr);
   gap: var(--space-md);
+  align-items: baseline;
   padding-block: var(--space-sm);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.record > div:not(:has(ul)) {
+  align-items: center;
+}
+
+.record > div:not(:has(ul)) dd:has([data-size="xs"]) {
+  display: flex;
+  align-items: center;
+}
+
+.record [data-size="xs"] {
+  margin-block: -2px;
 }
 
 .record:first-child > div:first-child {

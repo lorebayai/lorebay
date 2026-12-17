@@ -399,6 +399,11 @@
   justify-items: start;
 }
 
+.replacement a {
+  font: inherit;
+  font-weight: 500;
+}
+
 .replacement small {
   display: flex;
   flex-wrap: wrap;
