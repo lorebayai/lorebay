@@ -813,6 +813,7 @@ pub async fn delete_task(
         .await??;
     caller.person()?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Delete)).await?;
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
     let transaction = write.transaction();
     let files_repo = AgentFileRepository::builder()
         .connection(transaction)
@@ -831,13 +832,14 @@ pub async fn delete_task(
     AgentArrivalRepository::builder()
         .connection(transaction)
         .build()
-        .clear_or_delete_for_task(require_stored_id(&caller.tenant_id)?, task.id)
+        .clear_or_delete_for_task(tenant_id, task.id)
         .await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()
         .delete(task.id)
         .await?;
+    write.clear_pending_arrivals_for_task(tenant_id, task.id);
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);

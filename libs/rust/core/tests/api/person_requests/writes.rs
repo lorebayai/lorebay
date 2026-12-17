@@ -12,11 +12,12 @@ use lorebay_core::{
     TaskTimers, TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person,
     add_space_member, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
     change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
-    change_task, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
-    decode_task_id, delete_knowledge_entry, deliver_ordinary_arrivals, finish_task, list_arrivals,
-    list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
-    read_knowledge_entry, read_person_request, read_role, read_space, reject_person_request,
-    remove_person, remove_person_as, remove_space_member, renew_task_claim, revise_person_request,
+    change_task, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
+    deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
+    move_knowledge_entry, person_by_id, plan_task, read_events, read_knowledge_entry,
+    read_person_request, read_role, read_space, reject_person_request, remove_person,
+    remove_person_as, remove_space_member, renew_task_claim, revise_person_request,
     roll_back_knowledge_entry, rule_knowledge, submit_person_request, submit_person_requests,
     withdraw_person_request,
 };
@@ -31,7 +32,7 @@ use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, complete, page, put, register, target,
+    Fixture, Gates, Pause, Records, SPACE, admit_agent, complete, page, put, register, target,
     wait_for_database_lock_waiters, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
@@ -3928,6 +3929,131 @@ async fn assert_claim_task_restamp_settlement_lock_order(fixture: &Fixture) -> a
     let claimed = timeout(Duration::from_secs(5), claiming).await???;
     assert_eq!(claimed.task.task_id.expose(), task.task_id.expose());
     Ok(())
+}
+
+#[tokio::test]
+async fn delete_task_clears_pending_arrivals_from_same_transaction() {
+    with_postgres(async |fixture| {
+        assert_delete_task_clears_same_tx_pending_arrivals(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_delete_task_clears_same_tx_pending_arrivals(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+async fn assert_delete_task_clears_same_tx_pending_arrivals(
+    fixture: &Fixture,
+) -> anyhow::Result<()> {
+    assert_cancel_then_delete_discards_arrival(fixture).await?;
+    assert_answer_then_delete_clears_task_id(fixture).await
+}
+
+async fn assert_cancel_then_delete_discards_arrival(fixture: &Fixture) -> anyhow::Result<()> {
+    let timers = TaskTimers {
+        claim_lease: Duration::ZERO,
+        ..Default::default()
+    };
+    let state = fixture.state_with(Gates {
+        task_timers: Some(timers),
+        ..Default::default()
+    });
+    let cancel_input = CancelTaskInput {
+        reason: TaskCancelReason::Person("No longer needed".to_owned().try_into()?),
+        side_effects: None,
+        confirm: true,
+    };
+    let cancel_tx = fixture.database.begin().await?;
+    state
+        .run_write_in_transaction(&cancel_tx, async |write| {
+            let space = create_space_as_owner_in(
+                write,
+                &fixture.person,
+                NewSpace::new("Cancel delete space".into(), None)?,
+            )
+            .await?;
+            admit_agent(write, &fixture.agent, &space.slug).await?;
+            let canceled_task = create_task(
+                write,
+                &fixture.agent,
+                &space.slug,
+                "Canceled then deleted".to_owned().try_into()?,
+            )
+            .await?;
+            cancel_task(write, &fixture.person, target(&canceled_task), cancel_input).await?;
+            delete_task(write, &fixture.person, target(&canceled_task)).await?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await?;
+    cancel_tx.commit().await?;
+    assert!(
+        list_arrivals(&state, &fixture.agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn assert_answer_then_delete_clears_task_id(fixture: &Fixture) -> anyhow::Result<()> {
+    let sess_a = session_caller(fixture, &Uuid::now_v7().to_string(), "sess-answer-delete");
+    let empty = list_arrivals(&fixture.state, &sess_a, None).await?;
+    assert!(empty.items.is_empty(), "{empty:?}");
+    let answer_tx = fixture.database.begin().await?;
+    let request_id = fixture
+        .state
+        .run_write_in_transaction(&answer_tx, async |write| {
+            answer_then_delete_in_tx(write, &fixture.person, &sess_a).await
+        })
+        .await?;
+    answer_tx.commit().await?;
+    let answers = list_arrivals(&fixture.state, &sess_a, None).await?;
+    assert_eq!(answers.items.len(), 1, "{answers:?}");
+    assert_eq!(answers.items[0].kind, "answer");
+    assert_eq!(
+        answers.items[0].request_id.as_deref(),
+        Some(request_id.value.as_str())
+    );
+    assert_eq!(answers.items[0].task_id, None);
+    Ok(())
+}
+
+async fn answer_then_delete_in_tx(
+    write: &mut lorebay_core::Write<'_>,
+    owner: &Caller,
+    sess_a: &Caller,
+) -> anyhow::Result<String> {
+    let space = create_space_as_owner_in(
+        write,
+        owner,
+        NewSpace::new("Answer delete space".into(), None)?,
+    )
+    .await?;
+    admit_agent(write, sess_a, &space.slug).await?;
+    let req_task = create_task(
+        write,
+        sess_a,
+        &space.slug,
+        "Answered then deleted".to_owned().try_into()?,
+    )
+    .await?;
+    let question = serde_json::from_value(json!({
+        "to": owner.person_id,
+        "task_id": req_task.task_id,
+        "question": "Clear task id on delete?",
+        "wait": false
+    }))?;
+    let asked = ask_question(write, sess_a, &space.slug, question).await?;
+    let answer = serde_json::from_value(json!({"text": "Yes"}))?;
+    lorebay_core::answer_request(write, owner, &space.slug, &asked.request.details.id, answer)
+        .await?;
+    delete_task(write, owner, target(&req_task)).await?;
+    Ok(asked.request.details.id)
 }
 
 async fn assert_rule_knowledge_submission_lock_order(fixture: &Fixture) -> anyhow::Result<()> {

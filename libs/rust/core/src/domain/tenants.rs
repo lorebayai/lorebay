@@ -347,6 +347,7 @@ async fn delete_tenant_agent_state(
         .build()
         .delete_for_tenant(tenant_id)
         .await?;
+    write.clear_pending_arrivals_for_tenant(tenant_id);
     delete_agent_activity(write, tenant_id).await
 }
 

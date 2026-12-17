@@ -1616,6 +1616,27 @@ impl Write<'_> {
         self.pending_arrival_restamps.insert((tenant_id, task_id));
     }
 
+    pub(crate) fn clear_pending_arrivals_for_task(&mut self, tenant_id: Uuid, task_id: Uuid) {
+        self.pending_arrival_restamps.remove(&(tenant_id, task_id));
+        self.pending_arrivals.retain_mut(|(pending_tenant, item)| {
+            if *pending_tenant != tenant_id || item.task_id != Some(task_id) {
+                return true;
+            }
+            if item.request_id.is_some() {
+                item.task_id = None;
+                return true;
+            }
+            false
+        });
+    }
+
+    pub(crate) fn clear_pending_arrivals_for_tenant(&mut self, tenant_id: Uuid) {
+        self.pending_arrival_restamps
+            .retain(|(pending_tenant, _)| *pending_tenant != tenant_id);
+        self.pending_arrivals
+            .retain(|(pending_tenant, _)| *pending_tenant != tenant_id);
+    }
+
     pub(crate) fn handle(&self) -> OperationHandle<'_> {
         OperationHandle::Write(self.transaction)
     }
