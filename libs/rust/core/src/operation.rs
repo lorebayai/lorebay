@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -215,6 +216,8 @@ pub trait DatabaseTransactions: Send + Sync {
 pub struct LibrarySettings {
     #[builder(default = crate::TaskTimers::default())]
     pub task_timers: crate::TaskTimers,
+    #[builder(default = Duration::from_secs(14_400))]
+    pub request_reminder: Duration,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -855,6 +858,9 @@ impl Write<'_> {
     pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
         &self.state.settings.task_timers
     }
+    pub(crate) fn request_reminder_floor(&self) -> Duration {
+        self.state.settings.request_reminder
+    }
     pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
         self.task_operation
             .or_else(|| self.records.last().map(|record| record.operation))
@@ -1344,6 +1350,20 @@ impl Write<'_> {
         }
     }
 
+    pub(crate) fn record_reminder_due(
+        &mut self,
+        tenant: &str,
+        occurred_at: DateTime<Utc>,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+        fact_names: BTreeMap<Uuid, FactName>,
+    ) {
+        self.record_metadata(WriteOperation::AddRequestReminders, tenant, refs, metadata);
+        if let Some(record) = self.records.last_mut() {
+            record.occurred_at = Some(occurred_at);
+            record.fact_names = fact_names;
+        }
+    }
+
     pub(crate) fn begin_person_grants(
         &mut self,
         tenant: &str,
@@ -1491,6 +1511,7 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddMember,
     AddPerson,
+    AddRequestReminders,
     AnswerRequest,
     ApprovePersonRequest,
     ApproveRequest,

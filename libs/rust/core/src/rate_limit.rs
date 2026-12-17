@@ -34,6 +34,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RecordRequestPickup
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
+        | WriteOperation::AddRequestReminders
         | WriteOperation::ApprovePersonRequest
         | WriteOperation::BindAgentSession
         | WriteOperation::ChangeKnowledgeEntry

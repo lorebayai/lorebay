@@ -412,6 +412,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
+        | WriteOperation::AddRequestReminders
         | WriteOperation::ApprovePersonRequest
         | WriteOperation::ChangeKnowledgeEntry
         | WriteOperation::ChangeMember

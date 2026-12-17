@@ -1260,7 +1260,7 @@ async fn projection_history(
     Ok((children, assignments, approvals, versions, duplicates))
 }
 
-fn request_wire_kind(row: &space_person_request::Model) -> &str {
+pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
     if row.kind == "agent_join" {
         "agent_join"
     } else if row.kind == "knowledge" {

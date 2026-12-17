@@ -533,6 +533,9 @@ fn request_columns(table: &mut TableCreateStatement) {
         .col(uuid_null(SpacePersonRequest::ResolutionOptionId))
         .col(timestamp_with_time_zone_null(
             SpacePersonRequest::PickedUpAt,
+        ))
+        .col(timestamp_with_time_zone_null(
+            SpacePersonRequest::RemindedAt,
         ));
     request_text_columns(table);
     table
@@ -696,6 +699,16 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 SpacePersonRequest::RequesterAgentId,
             ],
         ),
+        Index::create()
+            .name("space_person_request_status_reminded_at_idx")
+            .table(SpacePersonRequest::Table)
+            .col(SpacePersonRequest::Id)
+            .and_where(
+                Expr::col(SpacePersonRequest::Status)
+                    .eq("pending")
+                    .and(Expr::col(SpacePersonRequest::RemindedAt).is_null()),
+            )
+            .to_owned(),
     ] {
         manager.create_index(definition).await?;
     }

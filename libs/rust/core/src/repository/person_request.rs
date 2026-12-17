@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, LockType, Query, SelectStatement};
+use sea_orm::sea_query::{
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
+    SelectStatement, WindowStatement,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -18,7 +21,7 @@ use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
     member, space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_person,
+    space_person, space_tenant,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -451,6 +454,139 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .into_tuple::<Uuid>()
             .one(self.connection)
             .await
+    }
+
+    pub async fn next_reminder_candidate(
+        &self,
+        after: Option<Uuid>,
+        now: DateTime<Utc>,
+        cutoff: DateTime<Utc>,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::RemindedAt.is_null())
+            .filter(Column::WaitsOn.is_not_null())
+            .filter(Column::CreatedAt.lte(cutoff))
+            .filter(Column::TenantId.in_subquery(live_tenants()))
+            .filter(Expr::expr(effective_request_status(now)).eq("pending"))
+            .order_by_asc(Column::Id);
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn typical_wait_ms(
+        &self,
+        row: &Model,
+        since: DateTime<Utc>,
+        min_samples: i64,
+    ) -> Result<Option<f64>, DbErr> {
+        let wait = Alias::new("wait");
+        let rank = Alias::new("rank");
+        let count = Alias::new("count");
+        let waits = resolved_waits(
+            self.connection.get_database_backend(),
+            row,
+            since,
+            wait.clone(),
+        );
+        let ranked = Query::select()
+            .column(wait.clone())
+            .expr_window_as(
+                Func::cust(Alias::new("row_number")),
+                WindowStatement::new()
+                    .order_by(wait.clone(), Order::Asc)
+                    .take(),
+                rank.clone(),
+            )
+            .expr_window_as(
+                Expr::col(Asterisk).count(),
+                WindowStatement::default(),
+                count.clone(),
+            )
+            .from_subquery(waits, Alias::new("waits"))
+            .to_owned();
+        let query = Query::select()
+            .expr_as(Expr::col(wait).avg(), Alias::new("median"))
+            .from_subquery(ranked, Alias::new("ranked"))
+            .and_where(Expr::col(count.clone()).gte(min_samples))
+            .and_where(
+                Expr::col(rank.clone())
+                    .eq(Expr::col(count.clone()).add(1).div(2))
+                    .or(Expr::col(rank).eq(Expr::col(count).add(2).div(2))),
+            )
+            .to_owned();
+        let Some(found) = self.connection.query_one(&query).await? else {
+            return Ok(None);
+        };
+        found.try_get_by_index(0)
+    }
+}
+
+fn live_tenants() -> SelectStatement {
+    Query::select()
+        .column(space_tenant::Column::Id)
+        .from(space_tenant::Entity)
+        .and_where(space_tenant::Column::DeletedAt.is_null())
+        .to_owned()
+}
+
+fn resolved_waits(
+    backend: DbBackend,
+    row: &Model,
+    since: DateTime<Utc>,
+    wait_alias: Alias,
+) -> SelectStatement {
+    let raw_wait = if backend == DbBackend::Postgres {
+        Expr::expr(Func::cust(Alias::new("date_part")).args([
+            Expr::val("epoch"),
+            Expr::col(Column::DecidedAt).sub(Expr::col(Column::CreatedAt)),
+        ]))
+        .mul(1000)
+    } else {
+        Expr::expr(Func::cust(Alias::new("julianday")).arg(Expr::col(Column::DecidedAt)))
+            .sub(Func::cust(Alias::new("julianday")).arg(Expr::col(Column::CreatedAt)))
+            .mul(86_400_000)
+    };
+    let clamp_fn = if backend == DbBackend::Postgres {
+        "GREATEST"
+    } else {
+        "MAX"
+    };
+    let wait = Func::cust(Alias::new(clamp_fn)).args([raw_wait, Expr::val(0.0_f64)]);
+    let mut query = Query::select();
+    query
+        .expr_as(wait, wait_alias)
+        .from(Entity)
+        .and_where(Expr::col(Column::Status).eq("resolved"))
+        .and_where(Expr::col(Column::DecidedAt).is_not_null())
+        .and_where(Expr::col(Column::DecidedAt).gte(since));
+    if let Some(space_id) = row.space_id {
+        query.and_where(Expr::col(Column::SpaceId).eq(space_id));
+    } else {
+        query
+            .and_where(Expr::col(Column::TenantId).eq(row.tenant_id))
+            .and_where(Expr::col(Column::SpaceId).is_null());
+    }
+    apply_kind_bucket(&mut query, row);
+    query
+}
+
+fn apply_kind_bucket(query: &mut SelectStatement, row: &Model) {
+    if let Some(host_kind) = row.host_kind.as_deref() {
+        query.and_where(Expr::col(Column::HostKind).eq(host_kind));
+    } else if matches!(row.kind.as_str(), "approval" | "agent_join") {
+        query
+            .and_where(Expr::col(Column::HostKind).is_null())
+            .and_where(Expr::col(Column::Kind).is_in(["approval", "agent_join"]));
+    } else {
+        query
+            .and_where(Expr::col(Column::HostKind).is_null())
+            .and_where(Expr::col(Column::Kind).eq(row.kind.as_str()));
     }
 }
 

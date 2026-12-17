@@ -163,6 +163,11 @@ pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
     version: 1,
 };
+/// `AddRequestReminders`: a moment for the person an open request waits on once due.
+pub const REQUEST_REMINDER_DUE: EventKind = EventKind {
+    name: "request.reminder_due",
+    version: 1,
+};
 /// A request's resolution: a moment for its personal asker, naming the recorded decision when present.
 pub const REQUEST_RESOLVED: EventKind = EventKind {
     name: "request.resolved",
@@ -290,6 +295,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_REMOVED,
     REQUEST_CREATED,
     REQUEST_PASSED_ON,
+    REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
     REQUEST_REVISED,
     REQUEST_STALE,
@@ -332,6 +338,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddMember => "AddMember",
         WriteOperation::AddPerson => "AddPerson",
+        WriteOperation::AddRequestReminders => "AddRequestReminders",
         WriteOperation::ApprovePersonRequest => "ApprovePersonRequest",
         WriteOperation::BindAgentSession => "BindAgentSession",
         WriteOperation::CancelTask => "CancelTask",
@@ -409,6 +416,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddMember => Some(MEMBER_ADDED),
         WriteOperation::AddPerson => Some(PERSON_ADDED),
+        WriteOperation::AddRequestReminders => Some(REQUEST_REMINDER_DUE),
         WriteOperation::ApprovePersonRequest => Some(REQUEST_RESOLVED),
         WriteOperation::BindAgentSession => None,
         WriteOperation::CancelTask => Some(crate::TASK_CANCELED),
@@ -1032,6 +1040,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if !matches!(
         kind,
         REQUEST_CREATED
+            | REQUEST_REMINDER_DUE
             | REQUEST_RESOLVED
             | REQUEST_WITHDRAWN
             | REQUEST_STALE
@@ -1048,7 +1057,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
             .extend(serde_json::from_value::<Vec<Uuid>>(value)?);
     }
     let recipient = match kind {
-        REQUEST_CREATED => event.metadata.get(REQUEST_WAITS_ON_AFTER),
+        REQUEST_CREATED | REQUEST_REMINDER_DUE => event.metadata.get(REQUEST_WAITS_ON_AFTER),
         REQUEST_RESOLVED
             if event
                 .metadata

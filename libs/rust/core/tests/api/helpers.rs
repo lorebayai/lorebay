@@ -486,6 +486,7 @@ pub struct Gates {
     pub request_kinds: lorebay_core::RequestKinds,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub task_timers: Option<lorebay_core::TaskTimers>,
+    pub request_reminder: Option<Duration>,
     pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
     pub begin_finished: Option<Arc<Notify>>,
@@ -1051,6 +1052,10 @@ fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
         .take()
         .unwrap_or_else(|| Arc::new(lorebay_types::SystemClock));
     let task_timers = gates.task_timers.take().unwrap_or_default();
+    let request_reminder = gates
+        .request_reminder
+        .take()
+        .unwrap_or_else(|| Duration::from_secs(14_400));
     let interfaces = LibraryInterfaces::builder()
         .clock(clock)
         .caller(Arc::new(NoIdentity))
@@ -1066,6 +1071,7 @@ fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
         LibrarySettings::builder()
             .request_kinds(request_kinds)
             .task_timers(task_timers)
+            .request_reminder(request_reminder)
             .web_base("http://localhost")
             .public_url("http://localhost".to_owned())
             .mcp_path("/mcp".to_owned())

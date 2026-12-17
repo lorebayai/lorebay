@@ -166,6 +166,7 @@ macro_rules! isolation_sweep {
             AddCheckpoint => $crate::IsolationWriteDriver::Tool("add_checkpoint"),
             AddMember => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
             AddPerson => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/people"),
+            AddRequestReminders => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             ApprovePersonRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve"),
             BindAgentSession => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             ChangeKnowledgeEntry => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),

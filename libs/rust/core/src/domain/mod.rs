@@ -36,10 +36,12 @@ pub use person_requests::*;
 mod request_ask;
 mod request_decide;
 mod request_hold_job;
+mod request_reminders;
 pub use request_arrivals::*;
 pub use request_ask::*;
 pub use request_decide::*;
 pub use request_hold_job::*;
+pub use request_reminders::*;
 pub use space_access::{
     Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
     resolve_caller_namespace, resolve_space,

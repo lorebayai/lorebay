@@ -122,6 +122,7 @@ pub(super) enum SpacePersonRequest {
     PickedUpAt,
     Prompt,
     Reason,
+    RemindedAt,
     RequestedBy,
     RequesterAgentId,
     ResolutionDecision,
