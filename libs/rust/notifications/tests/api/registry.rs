@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use lorebay_core::Event;
 use lorebay_notifications::{
     AddressRead, AddressedSend, Category, Channel, DIGEST_TYPE_KEY, EmailClass, EmailPace,
-    EmailRule, Fields, HostKind, KindGroup, NotificationClass, NotificationType,
+    EmailRule, EventPolicy, Fields, HostKind, KindGroup, NotificationClass, NotificationType,
     NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RenderContext, RenderedText, TypeHandler,
     TypeRegistry, TypeRegistryError, UpdateKind, always_sent, core_types,
 };
@@ -188,6 +188,23 @@ fn registry_rejects_inbox_kind_for_addressed_type() {
         TypeRegistryError::AddressedInbox { key: key.into() },
         "An addressed email has no account whose Inbox could show it"
     );
+
+    let mut extra_inbox = declaration(key, &[]);
+    extra_inbox.class = NotificationClass::Activity { category: None };
+    extra_inbox.email = always();
+    extra_inbox.address = Some(Arc::new(AddressedNotice));
+    extra_inbox.extra_policies = vec![
+        EventPolicy::builder()
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(UpdateKind::Answer))
+            .email(always())
+            .build(),
+    ];
+    assert_eq!(
+        TypeRegistry::new(vec![extra_inbox]).unwrap_err(),
+        TypeRegistryError::AddressedInbox { key: key.into() },
+        "Extra policies on an addressed email cannot claim an Inbox kind"
+    );
 }
 
 #[test]
@@ -228,21 +245,47 @@ fn registry_enforces_class_and_email_matrix() {
     ] {
         for (address, outcomes) in [(None, plain), (Some(address_read.clone()), addressed)] {
             for (email, accepted) in rules.iter().zip(outcomes) {
-                let mut notice = declaration(key, &[]);
-                notice.class = class;
-                notice.email = email.clone();
-                notice.address = address.clone();
-                notice.update_kind = None;
-                let expected_error =
-                    (!accepted).then(|| TypeRegistryError::ClassAndEmail { key: key.into() });
-                assert_eq!(
-                    TypeRegistry::new(vec![notice]).err(),
-                    expected_error,
-                    "A notification declaration must match the email policy for its class and address read"
-                );
+                assert_matrix_case(key, class, email, &address, accepted);
             }
         }
     }
+}
+
+fn assert_matrix_case(
+    key: &str,
+    class: NotificationClass,
+    email: &EmailRule,
+    address: &Option<Arc<dyn AddressRead>>,
+    accepted: bool,
+) {
+    let expected_error = (!accepted).then(|| TypeRegistryError::ClassAndEmail { key: key.into() });
+    let mut notice = declaration(key, &[]);
+    notice.class = class;
+    notice.email = email.clone();
+    notice.address = address.clone();
+    notice.update_kind = None;
+    assert_eq!(
+        TypeRegistry::new(vec![notice]).err(),
+        expected_error,
+        "A notification declaration must match the email policy for its class and address read"
+    );
+    let mut extra = declaration(key, &[]);
+    if address.is_some() {
+        extra.class = NotificationClass::Activity { category: None };
+        extra.email = always();
+    }
+    extra.address = address.clone();
+    extra.extra_policies = vec![
+        EventPolicy::builder()
+            .class(class)
+            .email(email.clone())
+            .build(),
+    ];
+    assert_eq!(
+        TypeRegistry::new(vec![extra]).err(),
+        expected_error,
+        "Every extra policy must obey the same class and email matrix"
+    );
 }
 
 fn matrix_rules() -> [EmailRule; 5] {
@@ -308,6 +351,19 @@ fn registry_rejects_malformed_host_kind() {
             TypeRegistryError::MalformedHostKind { key: key.into() },
             "a Host kind needs a namespaced key and display words"
         );
+        let mut extra = declaration("example.reviewed", &[]);
+        extra.extra_policies = vec![
+            EventPolicy::builder()
+                .class(NotificationClass::Transactional)
+                .update_kind(Some(host_kind(key, label, KindGroup::ResultsAndTasks)))
+                .email(EmailRule::Never)
+                .build(),
+        ];
+        assert_eq!(
+            TypeRegistry::new(vec![extra]).unwrap_err(),
+            TypeRegistryError::MalformedHostKind { key: key.into() },
+            "a Host kind inside an extra policy also needs a valid key and label"
+        );
     }
 }
 
@@ -326,6 +382,20 @@ fn registry_rejects_conflicting_host_kind() {
             TypeRegistry::new(vec![first, second]).unwrap_err(),
             TypeRegistryError::ConflictingHostKind { key: key.into() },
             "A saved kind must have one label and group"
+        );
+        let mut combined = declaration("example.reviewed", &[]);
+        combined.update_kind = Some(host_kind(key, "Review", KindGroup::ResultsAndTasks));
+        combined.extra_policies = vec![
+            EventPolicy::builder()
+                .class(NotificationClass::Transactional)
+                .update_kind(Some(host_kind(key, label, group)))
+                .email(EmailRule::Never)
+                .build(),
+        ];
+        assert_eq!(
+            TypeRegistry::new(vec![combined]).unwrap_err(),
+            TypeRegistryError::ConflictingHostKind { key: key.into() },
+            "An extra policy cannot redefine a Host kind with another label or group"
         );
     }
 }
@@ -444,7 +514,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
     for key in [
         "spaces.added",
         "spaces.removed",
-        "tasks.failed",
+        "tasks.finished",
         "tasks.canceled",
         "knowledge.out_of_date",
         "agents.new_sign_in",

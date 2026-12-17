@@ -19,6 +19,8 @@ pub(super) const REQUEST_RECORD: &str = "request";
 pub(super) const TASK_RECORD: &str = "task";
 pub(super) const TOKEN_RECORD: &str = "token";
 
+/// A task's state after a successful finish.
+pub(super) const DONE: &str = "done";
 /// A task's state after a failed finish.
 pub(super) const FAILED: &str = "failed";
 

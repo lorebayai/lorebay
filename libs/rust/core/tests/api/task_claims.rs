@@ -5,9 +5,10 @@ use std::time::{Duration, SystemTime};
 use lorebay_core::{
     Caller, CancelTaskInput, CreatedTask, NewSpace, PersonDetails, SpaceRole, TaskAccessError,
     TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure,
-    TaskFailureSource, TaskFinishInput, TaskResult, TaskState, TenantKind, Write, add_person,
-    add_space_member, cancel_task, change_task, claim_task, create_space_as_owner, delete_task,
-    finish_task, plan_task, read_task_results, renew_task_claim,
+    TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskReason, TaskResult, TaskState,
+    TenantKind, Write, add_person, add_space_member, cancel_task, change_task, claim_task,
+    create_space_as_owner, delete_task, finish_task, plan_task, read_task_results,
+    renew_task_claim,
 };
 use tokio::sync::mpsc;
 
@@ -457,6 +458,19 @@ async fn lease_lifecycle(
         })
         .await
         .unwrap();
+    let planned_failed = state
+        .run_write(async |w| {
+            plan_task(
+                w,
+                &fixture.agent,
+                SPACE,
+                task.task_id.expose(),
+                "Failed plan".to_owned().try_into().unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
     state
         .run_write(async |w| claim_task(w, other, target(&planned)).await)
         .await
@@ -548,8 +562,20 @@ async fn lease_lifecycle(
         .unwrap();
     assert!(event.actor.is_none());
     assert_eq!(
+        event.states.as_ref().unwrap().before.as_deref(),
+        Some("working")
+    );
+    assert_eq!(
         event.states.as_ref().unwrap().after.as_deref(),
         Some("failed")
+    );
+    assert_eq!(
+        event.metadata["agent"],
+        serde_json::json!(fixture.agent.agent.as_ref().unwrap().id)
+    );
+    assert_eq!(
+        event.recipients,
+        vec![uuid::Uuid::parse_str(fixture.person.person_id()).unwrap()]
     );
     assert_eq!(failed.result, Some(draft_result));
     assert_eq!(failed.result_version, 0);
@@ -598,6 +624,77 @@ async fn lease_lifecycle(
         .run_write(async |w| claim_task(w, &fixture.agent, target(&planned)).await)
         .await
         .unwrap();
+    assert_planned_finish_recipients(fixture, (&planned, &planned_failed, other)).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify planned finish recipient filtering"
+)]
+async fn assert_planned_finish_recipients(
+    fixture: &Fixture,
+    (planned, planned_failed, other): (&CreatedTask, &CreatedTask, &Caller),
+) {
+    let state = &fixture.state;
+    let done_input = TaskFinishInput::builder()
+        .ending(TaskEnding::Done)
+        .result(Some(
+            TaskResult::try_new(Some("Planned done".to_owned()), None).unwrap(),
+        ))
+        .build();
+    state
+        .run_write(async |w| finish_task(w, &fixture.agent, target(planned), done_input).await)
+        .await
+        .unwrap();
+    let done_event = wait_task_event(fixture, "task.finished", &planned.key).await;
+    assert_eq!(
+        done_event.states.as_ref().unwrap().after.as_deref(),
+        Some("done")
+    );
+    assert!(done_event.recipients.is_empty());
+
+    state
+        .run_write(async |w| claim_task(w, other, target(planned_failed)).await)
+        .await
+        .unwrap();
+    let failed_input = TaskFinishInput::builder()
+        .ending(TaskEnding::Failed(
+            TaskFailureInput::builder()
+                .reason(TaskReason::try_from("Blocked".to_owned()).unwrap())
+                .build(),
+        ))
+        .build();
+    state
+        .run_write(async |w| finish_task(w, other, target(planned_failed), failed_input).await)
+        .await
+        .unwrap();
+    let failed_event = wait_task_event(fixture, "task.finished", &planned_failed.key).await;
+    assert_eq!(
+        failed_event.states.as_ref().unwrap().after.as_deref(),
+        Some("failed")
+    );
+    assert_eq!(
+        failed_event.recipients,
+        vec![uuid::Uuid::parse_str(&other.person_id).unwrap()]
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions fail when the expected task event is absent"
+)]
+async fn wait_task_event(fixture: &Fixture, kind: &str, key: &str) -> lorebay_core::Event {
+    let events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
+        e.kind == kind && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(key)
+    })
+    .await
+    .unwrap();
+    events
+        .into_iter()
+        .find(|e| {
+            e.kind == kind && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(key)
+        })
+        .unwrap()
 }
 
 #[expect(
@@ -813,6 +910,8 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
         ..Default::default()
     });
     let task = super::helpers::new_task(&state, &fixture.agent, "Quiet confirmation").await;
+    let self_abandoned =
+        super::helpers::new_task(&state, &fixture.agent, "Self-canceled abandoned").await;
     assert!(task.claim.is_some());
     clock.advance(70);
     quiet_steps(&state).await;
@@ -878,6 +977,40 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
             .is_empty()
     );
     clock.advance(3601);
+    state
+        .run_write(async |w| {
+            lorebay_core::cancel_task(
+                w,
+                &fixture.person,
+                target(&self_abandoned),
+                CancelTaskInput {
+                    reason: TaskCancelReason::Person(
+                        "Sponsor stopped".to_owned().try_into().unwrap(),
+                    ),
+                    side_effects: None,
+                    confirm: true,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let self_cancel_events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
+        e.kind == "task.canceled"
+            && e.refs.record.as_ref().and_then(|r| r.key.as_deref())
+                == Some(self_abandoned.key.as_str())
+    })
+    .await
+    .unwrap();
+    let self_cancel_event = self_cancel_events
+        .iter()
+        .find(|e| {
+            e.kind == "task.canceled"
+                && e.refs.record.as_ref().and_then(|r| r.key.as_deref())
+                    == Some(self_abandoned.key.as_str())
+        })
+        .unwrap();
+    assert!(self_cancel_event.recipients.is_empty());
     lorebay_core::change_space_member_role(&state, &fixture.person, SPACE, "bob", SpaceRole::Admin)
         .await
         .unwrap();
@@ -1051,6 +1184,22 @@ async fn assert_duplicate_cancel_success(
         .run_write(async |w| cancel_task(w, &fixture.agent, target(dup_cancel), valid).await)
         .await
         .unwrap();
+    let cancel_events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
+        e.kind == "task.canceled"
+            && e.refs.record.as_ref().and_then(|r| r.key.as_deref())
+                == Some(dup_cancel.key.as_str())
+    })
+    .await
+    .unwrap();
+    let cancel_event = cancel_events
+        .iter()
+        .find(|e| {
+            e.kind == "task.canceled"
+                && e.refs.record.as_ref().and_then(|r| r.key.as_deref())
+                    == Some(dup_cancel.key.as_str())
+        })
+        .unwrap();
+    assert!(cancel_event.recipients.is_empty());
     let read = read_at(state, &fixture.person, dup_cancel).await;
     assert_eq!(read.state, TaskState::Canceled);
     let phrase = format!("duplicate of {}", dup_target.key);

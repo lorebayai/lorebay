@@ -7,41 +7,58 @@ use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID};
 use super::{
-    Action, EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
-    TypeHandler, UpdateKind, moments,
+    Action, EmailRule, EventPolicy, Fields, NotificationClass, NotificationType, RenderContext,
+    RenderedText, TypeHandler, UpdateKind, moments,
 };
 
+const STATE: &str = "state";
 const TASK_KEY: &str = "task_key";
 
 pub(super) fn types() -> [NotificationType; 2] {
     [
-        ("tasks.failed", "task.finished", TaskNotice::Failed),
-        ("tasks.canceled", "task.canceled", TaskNotice::Canceled),
-    ]
-    .map(|(key, moment, notice)| {
         NotificationType::builder()
-            .key(key)
+            .key("tasks.finished")
             .class(NotificationClass::Activity { category: None })
             .update_kind(Some(UpdateKind::Task))
             .email(EmailRule::Never)
-            .moments(BTreeMap::from([(moment.into(), vec![1])]))
-            .handler(Arc::new(notice))
-            .build()
-    })
+            .extra_policies(vec![finished_policy(UpdateKind::Result)])
+            .moments(BTreeMap::from([("task.finished".into(), vec![1])]))
+            .handler(Arc::new(TaskNotice::Finished))
+            .build(),
+        NotificationType::builder()
+            .key("tasks.canceled")
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(UpdateKind::Task))
+            .email(EmailRule::Never)
+            .moments(BTreeMap::from([("task.canceled".into(), vec![1])]))
+            .handler(Arc::new(TaskNotice::Canceled))
+            .build(),
+    ]
+}
+
+fn finished_policy(update_kind: UpdateKind) -> EventPolicy {
+    EventPolicy::builder()
+        .class(NotificationClass::Activity { category: None })
+        .update_kind(Some(update_kind))
+        .email(EmailRule::Never)
+        .build()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TaskNotice {
     Canceled,
-    Failed,
+    Finished,
 }
 
 impl TypeHandler for TaskNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        if *self == Self::Failed && event.states.as_ref()?.after.as_deref() != Some(moments::FAILED)
-        {
-            return None;
-        }
+        let state = match self {
+            Self::Finished => match event.states.as_ref()?.after.as_deref() {
+                Some(state @ (moments::DONE | moments::FAILED)) => Some(state),
+                _ => return None,
+            },
+            Self::Canceled => None,
+        };
         let mut fields = BTreeMap::from([
             (SPACE_ID.into(), json!(event.refs.space_id?)),
             (AGENT_ID.into(), json!(moments::agent(event)?)),
@@ -50,6 +67,9 @@ impl TypeHandler for TaskNotice {
                 json!(moments::record_key(event, moments::TASK_RECORD)?),
             ),
         ]);
+        if let Some(state) = state {
+            fields.insert(STATE.into(), json!(state));
+        }
         if *self == Self::Canceled {
             fields.insert(ACTOR_PERSON_ID.into(), json!(moments::actor_person(event)));
         }
@@ -58,6 +78,17 @@ impl TypeHandler for TaskNotice {
 
     fn agent(&self, event: &Event) -> Option<Uuid> {
         moments::agent(event)
+    }
+
+    fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
+        match self {
+            Self::Finished => match fields.text(STATE) {
+                Some(moments::DONE) => Some(finished_policy(UpdateKind::Result)),
+                Some(moments::FAILED) => Some(finished_policy(UpdateKind::Task)),
+                _ => None,
+            },
+            Self::Canceled => None,
+        }
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
@@ -69,7 +100,11 @@ impl TypeHandler for TaskNotice {
             .name(Some(fields.uuid(AGENT_ID)?))
             .unwrap_or("your agent");
         let words = match self {
-            Self::Failed => format!("{agent}'s {task} failed · {space}"),
+            Self::Finished => match fields.text(STATE)? {
+                moments::DONE => format!("{agent} delivered a result on {task} · {space}"),
+                moments::FAILED => format!("{agent}'s {task} failed · {space}"),
+                _ => return None,
+            },
             Self::Canceled => {
                 let actor = context
                     .name(fields.optional_uuid(ACTOR_PERSON_ID)?)

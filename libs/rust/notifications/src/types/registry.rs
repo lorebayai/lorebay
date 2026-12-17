@@ -7,8 +7,8 @@ use tracing::error;
 use super::EmailRule::{Always, ByCategory, Never};
 use super::NotificationClass::{Activity, Security, Transactional};
 use super::{
-    Category, EmailPace, Fields, HostKind, NotificationType, RenderContext, RenderedText,
-    UpdateKind,
+    Category, EmailPace, EventPolicy, Fields, HostKind, NotificationType, RenderContext,
+    RenderedText, UpdateKind,
 };
 
 /// A checked catalog of notification types and the event schemas they read.
@@ -178,34 +178,56 @@ fn validate_type<'a>(
         });
     }
 
-    check_class_and_email(notice)?;
-    if notice.address.is_some() && notice.update_kind.is_some() {
-        return Err(TypeRegistryError::AddressedInbox {
-            key: notice.key.clone(),
-        });
-    }
-
-    if let Some(UpdateKind::Host(kind)) = &notice.update_kind {
-        if !valid_prefixed_key(&kind.key) || kind.label.trim().is_empty() {
-            return Err(TypeRegistryError::MalformedHostKind {
-                key: kind.key.clone(),
+    let addressed = notice.address.is_some();
+    for policy in notice.all_policies() {
+        check_class_and_email(&notice.key, addressed, &policy)?;
+        if addressed && policy.update_kind.is_some() {
+            return Err(TypeRegistryError::AddressedInbox {
+                key: notice.key.clone(),
             });
         }
-        if host_kinds
-            .insert(&kind.key, kind)
-            .is_some_and(|previous| previous != kind)
-        {
-            return Err(TypeRegistryError::ConflictingHostKind {
-                key: kind.key.clone(),
-            });
+    }
+
+    for update_kind in notice.update_kind.iter().chain(
+        notice
+            .extra_policies
+            .iter()
+            .filter_map(|p| p.update_kind.as_ref()),
+    ) {
+        if let UpdateKind::Host(kind) = update_kind {
+            check_host_kind(kind, host_kinds)?;
         }
     }
     Ok(())
 }
 
-fn check_class_and_email(notice: &NotificationType) -> Result<(), TypeRegistryError> {
+fn check_host_kind<'a>(
+    kind: &'a HostKind,
+    host_kinds: &mut BTreeMap<&'a str, &'a HostKind>,
+) -> Result<(), TypeRegistryError> {
+    if !valid_prefixed_key(&kind.key) || kind.label.trim().is_empty() {
+        return Err(TypeRegistryError::MalformedHostKind {
+            key: kind.key.clone(),
+        });
+    }
+    if host_kinds
+        .insert(&kind.key, kind)
+        .is_some_and(|previous| previous != kind)
+    {
+        return Err(TypeRegistryError::ConflictingHostKind {
+            key: kind.key.clone(),
+        });
+    }
+    Ok(())
+}
+
+fn check_class_and_email(
+    key: &str,
+    addressed: bool,
+    policy: &EventPolicy,
+) -> Result<(), TypeRegistryError> {
     let reminds = matches!(
-        notice.email,
+        policy.email,
         Always {
             pace: EmailPace::Reminder,
             ..
@@ -215,7 +237,7 @@ fn check_class_and_email(notice: &NotificationType) -> Result<(), TypeRegistryEr
     );
     if reminds
         && !matches!(
-            (notice.class, &notice.email),
+            (policy.class, &policy.email),
             (
                 Activity {
                     category: Some(Category::WaitingOnYou)
@@ -225,11 +247,11 @@ fn check_class_and_email(notice: &NotificationType) -> Result<(), TypeRegistryEr
         )
     {
         return Err(TypeRegistryError::ClassAndEmail {
-            key: notice.key.clone(),
+            key: key.to_owned(),
         });
     }
     if !matches!(
-        (notice.class, &notice.email, notice.address.is_some()),
+        (policy.class, &policy.email, addressed),
         (Activity { category: None }, Always { .. }, true)
             | (Activity { category: None }, Never, false)
             | (Activity { category: Some(_) }, ByCategory { .. }, false)
@@ -237,7 +259,7 @@ fn check_class_and_email(notice: &NotificationType) -> Result<(), TypeRegistryEr
             | (Transactional, Always { .. } | Never, false)
     ) {
         return Err(TypeRegistryError::ClassAndEmail {
-            key: notice.key.clone(),
+            key: key.to_owned(),
         });
     }
     Ok(())

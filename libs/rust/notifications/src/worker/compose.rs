@@ -17,7 +17,7 @@ use crate::entity::notification_delivery::Model;
 use crate::repository::notification_relay_item::{RelayItemRows, RelayPartition};
 use crate::{
     Action, AddressedSend, Category, CurrentNotification, DeliveryWorker, EmailClass, EmailPace,
-    EmailRule, Fields, NotificationCandidate, NotificationClass, NotificationFacts,
+    EmailRule, EventPolicy, Fields, NotificationCandidate, NotificationClass, NotificationFacts,
     NotificationObject, NotificationReadKind, NotificationRefs, NotificationSource,
     NotificationType, RenderContext, RenderedEmail, RenderedText, is_request_type,
     one_click_unsubscribe, stored_kind_word, unsubscribe_page, unsubscribe_token,
@@ -81,8 +81,8 @@ impl DeliveryWorker {
             BTreeMap::new()
         };
         let context = self.render_context(zone, base, facts, slugs);
-        let mut content = match policy {
-            Policy::Declared(notice) => self.notice(row, notice, &context).await?,
+        let mut content = match &policy {
+            Policy::Declared(notice, _) => self.notice(row, notice, &context).await?,
             Policy::Digest => self.compose_digest(database, row, &context).await?,
             Policy::Relay => self.compose_relay(database, row).await?,
         };
@@ -92,13 +92,13 @@ impl DeliveryWorker {
             ));
         }
         content.retain_local_links(base);
-        self.envelope(row, policy, &content, to)
+        self.envelope(row, &policy, &content, to)
     }
 
     fn envelope(
         &self,
         row: &Model,
-        policy: Policy<'_>,
+        policy: &Policy<'_>,
         content: &Content,
         to: String,
     ) -> Result<RenderedEmail, Resolution> {
@@ -180,14 +180,21 @@ impl DeliveryWorker {
             (RELAY_PURPOSE, RELAY_COPY_TYPE_KEY) => Ok(Policy::Relay),
             (NOTICE_PURPOSE | REQUEST_PURPOSE | REMINDER_PURPOSE | BATCHED_PURPOSE, key) => {
                 let notice = self.registry.get(key).ok_or_else(unrenderable)?;
+                let event_policy = if row.purpose == BATCHED_PURPOSE {
+                    notice.default_policy()
+                } else {
+                    let fields = serde_json::from_value::<Fields>(row.fields.clone())
+                        .map_err(|_| unrenderable())?;
+                    notice.policy_for(&fields).ok_or_else(unrenderable)?
+                };
                 if notice
                     .surface
                     .is_some_and(|feature| !(self.settings.released)(feature))
-                    || notice.email == EmailRule::Never
+                    || event_policy.email == EmailRule::Never
                 {
                     return Err(Resolution::Skipped(Reason::NoAccess));
                 }
-                Ok(Policy::Declared(notice))
+                Ok(Policy::Declared(notice, event_policy))
             }
             _ => Err(unrenderable()),
         }
@@ -326,17 +333,17 @@ impl From<RenderedText> for Content {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Policy<'a> {
-    Declared(&'a NotificationType),
+    Declared(&'a NotificationType, EventPolicy),
     Digest,
     Relay,
 }
 
 impl<'a> Policy<'a> {
-    fn class(self) -> NotificationClass {
+    fn class(&self) -> NotificationClass {
         match self {
-            Self::Declared(notice) => notice.class,
+            Self::Declared(_, policy) => policy.class,
             Self::Digest => NotificationClass::Activity {
                 category: Some(Category::Digest),
             },
@@ -344,22 +351,22 @@ impl<'a> Policy<'a> {
         }
     }
 
-    fn category(self) -> Option<Category> {
+    fn category(&self) -> Option<Category> {
         match self.class() {
             NotificationClass::Activity { category } => category,
             _ => None,
         }
     }
 
-    fn footer(self) -> EmailFooter<'a> {
+    fn footer(&self) -> EmailFooter<'_> {
         const DIGEST_RULE: EmailRule = EmailRule::ByCategory {
             pace: EmailPace::Gathered,
         };
         let class = self.class();
         match self {
-            Self::Declared(notice) => EmailFooter::Notification {
+            Self::Declared(_, policy) => EmailFooter::Notification {
                 class,
-                rule: &notice.email,
+                rule: &policy.email,
             },
             Self::Digest => EmailFooter::Notification {
                 class,
