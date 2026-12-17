@@ -1,7 +1,6 @@
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
-use super::request_arrivals::restamp_task_arrivals;
 use super::task_access::{TaskAction, check_task, claim_state_error};
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, full_task};
@@ -22,7 +21,7 @@ pub async fn claim_task(
     let time = write.now_millis()?;
     prepare_claim(&mut task, caller, agent, time)?;
     let unchanged = task == original;
-    let _ = super::task_leases::renew(write, caller, &mut task).await?;
+    super::task_leases::renew(write, caller, &mut task).await?;
     if original.state == "planned" {
         super::task_leases::flag_event(
             write,
@@ -51,12 +50,7 @@ pub async fn claim_task(
     }
     let result = save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await?;
     if session_moved {
-        restamp_task_arrivals(
-            write.transaction(),
-            require_stored_id(&caller.tenant_id)?,
-            task_id,
-        )
-        .await?;
+        write.queue_arrival_restamp(require_stored_id(&caller.tenant_id)?, task_id);
     }
     Ok(result)
 }

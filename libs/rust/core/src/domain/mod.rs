@@ -38,6 +38,7 @@ mod request_decide;
 mod request_hold_job;
 mod request_reminders;
 pub use request_arrivals::*;
+pub(crate) use request_arrivals::{NewArrival, arrival_active_model, restamp_active_model};
 pub use request_ask::*;
 pub use request_decide::*;
 pub use request_hold_job::*;

@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::request_arrivals::{NewArrival, record_arrival};
+use super::request_arrivals::NewArrival;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
@@ -200,8 +200,7 @@ async fn record_cancel_arrival(
         return Ok(());
     };
     let created_at = row.ended_at.unwrap_or(stored_time(now)?);
-    record_arrival(
-        write.transaction(),
+    write.queue_arrival(
         require_stored_id(&caller.tenant_id)?,
         NewArrival::cancellation(
             (row.space_id, agent_id),
@@ -210,8 +209,7 @@ async fn record_cancel_arrival(
             target_session,
             created_at,
         ),
-    )
-    .await?;
+    );
     Ok(())
 }
 
@@ -305,7 +303,7 @@ pub(super) async fn renew(
     write: &mut Write<'_>,
     caller: &Caller,
     row: &mut task::Model,
-) -> Result<bool, super::TaskAccessError> {
+) -> Result<(), super::TaskAccessError> {
     renew_with(write, caller, row, LeaseRenewal::HolderWrite).await
 }
 
@@ -314,8 +312,7 @@ pub(super) async fn renew_lease_only(
     caller: &Caller,
     row: &mut task::Model,
 ) -> Result<(), super::TaskAccessError> {
-    let _ = renew_with(write, caller, row, LeaseRenewal::LeaseOnly).await?;
-    Ok(())
+    renew_with(write, caller, row, LeaseRenewal::LeaseOnly).await
 }
 
 async fn renew_with(
@@ -323,14 +320,14 @@ async fn renew_with(
     caller: &Caller,
     row: &mut task::Model,
     mode: LeaseRenewal,
-) -> Result<bool, super::TaskAccessError> {
+) -> Result<(), super::TaskAccessError> {
     if row.holder != caller.agent_id() || row.holder.is_none() {
-        return Ok(false);
+        return Ok(());
     }
     let now = write.now_millis()?;
     reconcile_wait(write, row, now).await?;
     if matches!(mode, LeaseRenewal::LeaseOnly) && row.state != "working" {
-        return Ok(false);
+        return Ok(());
     }
     require_live_claim(write, caller, row, now)?;
     let before = flags(row, now);
@@ -354,7 +351,10 @@ async fn renew_with(
         .reset_all()
         .update(write.transaction())
         .await?;
-    Ok(session_moved)
+    if session_moved {
+        write.queue_arrival_restamp(require_stored_id(&caller.tenant_id)?, row.id);
+    }
+    Ok(())
 }
 
 pub(super) async fn reconcile_wait(

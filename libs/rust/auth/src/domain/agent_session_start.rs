@@ -281,7 +281,7 @@ async fn named_start(
     let part5 = match selected_part5 {
         Some(part5) => Some(part5),
         None if spaces.items.len() == 1 && spaces.next_cursor.is_none() => {
-            Some(read_space_knowledge_part5(&state.library, caller, &spaces.items[0].id).await?)
+            Some(read_space_knowledge_part5(&state.library, &caller, &spaces.items[0].id).await?)
         }
         None => None,
     };

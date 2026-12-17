@@ -17,7 +17,7 @@ use crate::repository::{
 use crate::{Caller, Refs, Write, WriteOperation};
 
 use super::id::primary_key;
-use super::request_arrivals::{NewArrival, record_arrivals};
+use super::request_arrivals::NewArrival;
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space, tenant_space,
 };
@@ -247,7 +247,7 @@ async fn commit_handoffs(
             metadata,
         );
     }
-    record_arrivals(write.transaction(), require_stored_id(tenant)?, arrivals).await?;
+    write.queue_arrivals(require_stored_id(tenant)?, arrivals);
     Ok(())
 }
 

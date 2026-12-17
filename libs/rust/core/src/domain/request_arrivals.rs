@@ -79,7 +79,7 @@ pub struct ArrivalsList {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct NewArrival {
+pub(crate) struct NewArrival {
     pub space_id: Option<Uuid>,
     pub agent_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
@@ -242,61 +242,6 @@ pub async fn record_session_start_floor(
             Ok::<_, PersonRequestError>(())
         })
         .await
-}
-
-pub(super) async fn record_arrival(
-    transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
-    item: NewArrival,
-) -> Result<(), DbErr> {
-    record_arrivals(transaction, tenant_id, vec![item]).await
-}
-
-pub(super) async fn record_arrivals(
-    transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
-    items: Vec<NewArrival>,
-) -> Result<(), DbErr> {
-    if items.is_empty() {
-        return Ok(());
-    }
-    let repo = AgentArrivalRepository::builder()
-        .connection(transaction)
-        .build();
-    let mut seq = repo.allocate_seq(tenant_id, items.len() as i64).await?;
-    let models = items
-        .into_iter()
-        .map(|item| {
-            let current = seq;
-            seq += 1;
-            into_active_model(tenant_id, current, item)
-        })
-        .collect();
-    repo.insert_many(models).await
-}
-
-pub(super) async fn restamp_task_arrivals(
-    transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
-    task_id: Uuid,
-) -> Result<(), DbErr> {
-    AgentArrivalRepository::builder()
-        .connection(transaction)
-        .build()
-        .restamp_unacked_for_task(tenant_id, task_id)
-        .await
-}
-
-pub(super) async fn restamp_if_moved(
-    transaction: &DatabaseTransaction,
-    tenant_id: &str,
-    task_id: Uuid,
-    session_moved: bool,
-) -> Result<(), DbErr> {
-    if session_moved {
-        restamp_task_arrivals(transaction, require_stored_id(tenant_id)?, task_id).await?;
-    }
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -477,7 +422,7 @@ async fn render_rows(
         });
     }
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
-    let mut lookups = load_lookups(state, handle, caller, &context, &rows).await?;
+    let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
     let filtered = filter_rows(caller, &context, &lookups, rows);
     if filtered.is_empty() {
         return Ok(RenderedArrivals {
@@ -579,7 +524,6 @@ async fn load_agent_arrival_spaces(
 }
 
 async fn load_lookups(
-    _state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     context: &ArrivalContext,
@@ -1123,7 +1067,11 @@ fn ack_session_pair<'a>(caller: &'a Caller, agent_id: Uuid, agent_str: &'a str) 
     })
 }
 
-fn into_active_model(tenant_id: Uuid, seq: i64, item: NewArrival) -> agent_arrival::ActiveModel {
+pub(crate) fn arrival_active_model(
+    tenant_id: Uuid,
+    seq: i64,
+    item: NewArrival,
+) -> agent_arrival::ActiveModel {
     agent_arrival::ActiveModel {
         id: Set(Uuid::now_v7()),
         tenant_id: Set(tenant_id),
@@ -1141,5 +1089,29 @@ fn into_active_model(tenant_id: Uuid, seq: i64, item: NewArrival) -> agent_arriv
         target_session_key: Set(item.target_session_key),
         acknowledged: Set(false),
         created_at: Set(item.created_at),
+    }
+}
+
+pub(crate) fn restamp_active_model(
+    row: agent_arrival::Model,
+    seq: i64,
+) -> agent_arrival::ActiveModel {
+    agent_arrival::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        tenant_id: Set(row.tenant_id),
+        seq: Set(seq),
+        space_id: Set(row.space_id),
+        agent_id: Set(row.agent_id),
+        person_id: Set(row.person_id),
+        kind: Set(row.kind),
+        request_id: Set(row.request_id),
+        task_id: Set(row.task_id),
+        source_id: Set(row.source_id),
+        actor_person_id: Set(row.actor_person_id),
+        version: Set(row.version),
+        target_sign_in_id: Set(row.target_sign_in_id),
+        target_session_key: Set(row.target_session_key),
+        acknowledged: Set(false),
+        created_at: Set(row.created_at),
     }
 }

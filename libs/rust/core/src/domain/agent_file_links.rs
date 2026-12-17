@@ -13,7 +13,6 @@ use super::agent_file_stores::unknown_file;
 use super::agent_files::{agent_file_refs, link_person_names, record_file_work};
 use super::agent_names::{agent_name, agent_names};
 use super::key::{KeyKind, format_key};
-use super::request_arrivals::restamp_if_moved;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_access::{TaskAction, check_task};
@@ -231,7 +230,7 @@ pub async fn link_agent_file(
         target.check(TaskAction::RegisterAgentFile),
     )
     .await?;
-    let session_moved = super::task_leases::renew(write, caller, &mut task).await?;
+    super::task_leases::renew(write, caller, &mut task).await?;
     let repo = AgentFileRepository::builder()
         .connection(write.transaction())
         .build();
@@ -265,13 +264,6 @@ pub async fn link_agent_file(
         &caller.tenant_id,
         vec![agent_file_refs(&row)],
     );
-    restamp_if_moved(
-        write.transaction(),
-        &caller.tenant_id,
-        task_id,
-        session_moved,
-    )
-    .await?;
     let outcome = LinkOutcomeContext {
         task_title,
         removed: cleaned.removed,

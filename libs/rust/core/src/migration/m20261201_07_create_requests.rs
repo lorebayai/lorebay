@@ -751,6 +751,14 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                     .and(Expr::col(SpacePersonRequest::RemindedAt).is_null()),
             )
             .to_owned(),
+    ] {
+        manager.create_index(definition).await?;
+    }
+    arrival_indexes(manager).await
+}
+
+async fn arrival_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
         index(
             "agent_arrival_tenant_agent_seq_idx",
             AgentArrival::Table,

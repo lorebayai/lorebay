@@ -204,8 +204,7 @@ async fn finish_decision(
     }
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     if let Some(agent_id) = parent.requester_agent_id {
-        super::request_arrivals::record_arrival(
-            write.transaction(),
+        write.queue_arrival(
             parent.tenant_id,
             super::request_arrivals::NewArrival::answer(
                 (parent.space_id, agent_id),
@@ -214,8 +213,7 @@ async fn finish_decision(
                 stored_id(caller.person_id()),
                 decision_at,
             ),
-        )
-        .await?;
+        );
     }
     Ok(result)
 }

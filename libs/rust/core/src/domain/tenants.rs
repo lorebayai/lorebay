@@ -329,18 +329,26 @@ async fn delete_tenant_with_target(
         DeletionTarget::Guarded(_) => PurgeClass::Day,
         DeletionTarget::PersonalNamespace => PurgeClass::Hour,
     };
+    delete_tenant_agent_state(write, tenant.id).await?;
+    erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
+}
+
+async fn delete_tenant_agent_state(
+    write: &mut Write<'_>,
+    tenant_id: Uuid,
+) -> Result<(), TenantError> {
     AgentDepartureNoticeRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_for_tenant(tenant.id)
+        .delete_for_tenant(tenant_id)
         .await?;
     AgentArrivalRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_for_tenant(tenant.id)
+        .delete_for_tenant(tenant_id)
         .await?;
-    delete_agent_activity(write, tenant.id).await?;
-    erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
+    write.mark_deleted_tenant(tenant_id);
+    delete_agent_activity(write, tenant_id).await
 }
 
 async fn erase_deleted_tenant(

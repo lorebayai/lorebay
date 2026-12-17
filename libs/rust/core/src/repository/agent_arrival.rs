@@ -1,5 +1,5 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, LockType, OnConflict, Query, SelectStatement};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict, Query, SelectStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -8,7 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::agent_arrival::{ActiveModel, Column, Entity, Model};
-use crate::entity::{agent_arrival_ack, agent_arrival_counter, space_task};
+use crate::entity::{agent_arrival_ack, agent_arrival_counter, space, space_task};
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -73,14 +73,24 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn restamp_unacked_for_task(
+    pub async fn lock_and_ack_unacked_for_tasks(
         &self,
-        tenant_id: Uuid,
-        task_id: Uuid,
-    ) -> Result<(), DbErr> {
+        targets: &[(Uuid, Uuid)],
+    ) -> Result<Vec<Model>, DbErr> {
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut scope = Condition::any();
+        for &(tenant_id, task_id) in targets {
+            scope = scope.add(
+                Condition::all()
+                    .add(Column::TenantId.eq(tenant_id))
+                    .add(Column::TaskId.eq(task_id)),
+            );
+        }
         let mut query = Entity::find()
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::TaskId.eq(task_id))
+            .filter(scope)
+            .filter(Column::AgentId.is_not_null())
             .filter(Column::Acknowledged.eq(false))
             .order_by_asc(Column::Seq);
         if self.connection.get_database_backend() == DbBackend::Postgres {
@@ -88,42 +98,15 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         }
         let rows = query.all(self.connection).await?;
         if rows.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let old_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
         Entity::update_many()
             .col_expr(Column::Acknowledged, Expr::value(true))
-            .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::Id.is_in(old_ids))
             .exec(self.connection)
             .await?;
-        let mut seq = self.allocate_seq(tenant_id, rows.len() as i64).await?;
-        let replacements = rows
-            .into_iter()
-            .map(|row| {
-                let current = seq;
-                seq += 1;
-                ActiveModel {
-                    id: Set(Uuid::now_v7()),
-                    tenant_id: Set(row.tenant_id),
-                    seq: Set(current),
-                    space_id: Set(row.space_id),
-                    agent_id: Set(row.agent_id),
-                    person_id: Set(row.person_id),
-                    kind: Set(row.kind),
-                    request_id: Set(row.request_id),
-                    task_id: Set(row.task_id),
-                    source_id: Set(row.source_id),
-                    actor_person_id: Set(row.actor_person_id),
-                    version: Set(row.version),
-                    target_sign_in_id: Set(row.target_sign_in_id),
-                    target_session_key: Set(row.target_session_key),
-                    acknowledged: Set(false),
-                    created_at: Set(row.created_at),
-                }
-            })
-            .collect();
-        self.insert_many(replacements).await
+        Ok(rows)
     }
 
     pub async fn mark_acknowledged_for_tasks(
@@ -133,18 +116,32 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         (sign_in_id, session_key): (Uuid, &str),
         max_seq: i64,
     ) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::Acknowledged, Expr::value(true))
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::AgentId.eq(agent_id))
             .filter(Column::TaskId.is_not_null())
             .filter(Column::Acknowledged.eq(false))
             .filter(Column::Seq.lte(max_seq))
             .filter(Column::TaskId.in_subquery(held_tasks_subquery(
+                tenant_id,
                 agent_id,
                 sign_in_id,
                 session_key,
             )))
+            .order_by_asc(Column::Seq);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        let ids: Vec<Uuid> = query.into_tuple().all(self.connection).await?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(Column::Acknowledged, Expr::value(true))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Id.is_in(ids))
             .exec(self.connection)
             .await?;
         Ok(())
@@ -174,6 +171,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             .filter(Column::TaskId.is_not_null())
             .filter(Column::Acknowledged.eq(false))
             .filter(Column::TaskId.in_subquery(held_tasks_subquery(
+                tenant_id,
                 agent_id,
                 sign_in_id,
                 session_key,
@@ -383,12 +381,27 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
     }
 }
 
-fn held_tasks_subquery(agent_id: Uuid, sign_in_id: Uuid, session_key: &str) -> SelectStatement {
+fn held_tasks_subquery(
+    tenant_id: Uuid,
+    agent_id: Uuid,
+    sign_in_id: Uuid,
+    session_key: &str,
+) -> SelectStatement {
     Query::select()
-        .column(space_task::Column::Id)
+        .column((space_task::Entity, space_task::Column::Id))
         .from(space_task::Entity)
-        .and_where(space_task::Column::Holder.eq(agent_id))
-        .and_where(space_task::Column::HoldingSignInId.eq(sign_in_id))
-        .and_where(space_task::Column::HoldingSessionKey.eq(session_key))
+        .inner_join(
+            space::Entity,
+            Expr::col((space_task::Entity, space_task::Column::SpaceId))
+                .equals((space::Entity, space::Column::Id)),
+        )
+        .and_where(Expr::col((space::Entity, space::Column::TenantId)).eq(tenant_id))
+        .and_where(Expr::col((space_task::Entity, space_task::Column::Holder)).eq(agent_id))
+        .and_where(
+            Expr::col((space_task::Entity, space_task::Column::HoldingSignInId)).eq(sign_in_id),
+        )
+        .and_where(
+            Expr::col((space_task::Entity, space_task::Column::HoldingSessionKey)).eq(session_key),
+        )
         .to_owned()
 }

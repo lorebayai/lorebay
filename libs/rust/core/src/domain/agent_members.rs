@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
-use super::request_arrivals::{NewArrival, record_arrival};
+use super::request_arrivals::NewArrival;
 use super::space_access::tenant_space;
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -1408,14 +1408,7 @@ async fn open_pending_join_requests(
     held_join: Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>,
 ) -> Result<(), AgentMembershipError> {
     if let Some(lead_waiter) = lead_waiter {
-        Box::pin(open_join_request(
-            write.transaction(),
-            caller,
-            member,
-            lead_waiter,
-            now,
-        ))
-        .await?;
+        Box::pin(open_join_request(write, caller, member, lead_waiter, now)).await?;
     }
     if let Some((held, host_waiter, existing_r)) = held_join {
         Box::pin(attach_or_open_host_request(
@@ -1506,12 +1499,10 @@ async fn open_host_request(
         .build()
         .insert_many(vec![r.clone().into_active_model()])
         .await?;
-    record_arrival(
-        write.transaction(),
+    write.queue_arrival(
         r_tenant,
         NewArrival::request(r_space, host_waiter, r_id, r_task, r_created),
-    )
-    .await?;
+    );
     let (refs, mut metadata) = super::request_decide::event_parts(&r, "");
     let recipients: Vec<_> = r
         .waits_on
@@ -1651,12 +1642,13 @@ async fn validate_join_waiters(
 }
 
 async fn open_join_request(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     caller: &Caller,
     membership: &member::Model,
     lead_waiter: Uuid,
     now: i64,
 ) -> Result<(), AgentMembershipError> {
+    let transaction = write.transaction();
     let id = Uuid::now_v7();
     let number = SpaceRepository::builder()
         .connection(transaction)
@@ -1696,12 +1688,10 @@ async fn open_join_request(
         .build()
         .insert_many(vec![model])
         .await?;
-    record_arrival(
-        transaction,
+    write.queue_arrival(
         require_stored_id(&caller.tenant_id)?,
         NewArrival::request(Some(membership.space_id), lead_waiter, id, None, time),
-    )
-    .await?;
+    );
     Ok(())
 }
 
@@ -1946,25 +1936,23 @@ async fn apply_join_decision(
         .update(updated_parent)
         .await?;
     record_join_decision_arrival(
-        write.transaction(),
+        write,
         parent,
         (terminal, decision_id, decider, next_waiter),
         now,
-    )
-    .await?;
+    );
     Ok(())
 }
 
-async fn record_join_decision_arrival(
-    transaction: &DatabaseTransaction,
+fn record_join_decision_arrival(
+    write: &mut Write<'_>,
     parent: &space_person_request::Model,
     (terminal, decision_id, decider, next_waiter): (bool, Option<Uuid>, Uuid, Option<Uuid>),
     now: DateTimeWithTimeZone,
-) -> Result<(), DbErr> {
+) {
     if terminal {
         if let Some(agent_id) = parent.requester_agent_id {
-            record_arrival(
-                transaction,
+            write.queue_arrival(
                 parent.tenant_id,
                 NewArrival::answer(
                     (parent.space_id, agent_id),
@@ -1973,14 +1961,12 @@ async fn record_join_decision_arrival(
                     Some(decider),
                     now,
                 ),
-            )
-            .await?;
+            );
         }
     } else if next_waiter != parent.waits_on
         && let Some(person_id) = next_waiter
     {
-        record_arrival(
-            transaction,
+        write.queue_arrival(
             parent.tenant_id,
             NewArrival::request(
                 parent.space_id,
@@ -1989,10 +1975,8 @@ async fn record_join_decision_arrival(
                 parent.from_task_id,
                 now,
             ),
-        )
-        .await?;
+        );
     }
-    Ok(())
 }
 
 async fn update_member_join_outcome(

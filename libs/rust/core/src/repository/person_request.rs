@@ -22,8 +22,8 @@ use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
-    member, space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_person, space_tenant,
+    space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_tenant,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]

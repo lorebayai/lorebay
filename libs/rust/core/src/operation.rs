@@ -1,7 +1,6 @@
-use std::collections::BTreeMap;
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::mem::take;
 use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
@@ -30,8 +29,10 @@ use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::stored::require_stored_id;
 use crate::domain::validate_agent_session_key;
+use crate::domain::{NewArrival, arrival_active_model, restamp_active_model};
+use crate::entity::agent_arrival;
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
-use crate::repository::AgentDepartureNoticeRepository;
+use crate::repository::{AgentArrivalRepository, AgentDepartureNoticeRepository};
 use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
 use crate::{RequestKinds, ServerWords};
 
@@ -530,12 +531,17 @@ impl LibraryState {
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
+            pending_arrival_restamps: BTreeSet::new(),
+            pending_arrivals: Vec::new(),
+            deleted_arrival_tasks: HashSet::new(),
+            deleted_arrival_tenants: HashSet::new(),
         };
         // Domain callbacks must not inflate every enclosing transaction future.
         let value = Box::pin(write(&mut context)).await?;
         if !matches!(context.progress, WriteProgress::Completed) {
             return Err(anyhow::anyhow!("A write must complete every library operation").into());
         }
+        flush_pending_arrivals(&mut context).await?;
         Ok(WriteOutcome {
             value,
             records: context.records,
@@ -875,6 +881,72 @@ pub struct Write<'a> {
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
+    pending_arrival_restamps: BTreeSet<(Uuid, Uuid)>,
+    pending_arrivals: Vec<(Uuid, NewArrival)>,
+    deleted_arrival_tasks: HashSet<Uuid>,
+    deleted_arrival_tenants: HashSet<Uuid>,
+}
+
+enum QueuedArrival {
+    New(NewArrival),
+    Restamp(agent_arrival::Model),
+}
+
+async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
+    let restamps: Vec<(Uuid, Uuid)> = write
+        .pending_arrival_restamps
+        .iter()
+        .copied()
+        .filter(|(tenant_id, task_id)| {
+            !write.deleted_arrival_tenants.contains(tenant_id)
+                && !write.deleted_arrival_tasks.contains(task_id)
+        })
+        .collect();
+    let repo = AgentArrivalRepository::builder()
+        .connection(write.transaction)
+        .build();
+    let restamped = repo.lock_and_ack_unacked_for_tasks(&restamps).await?;
+    let mut by_tenant: BTreeMap<Uuid, Vec<QueuedArrival>> = BTreeMap::new();
+    for (tenant_id, mut item) in take(&mut write.pending_arrivals) {
+        if write.deleted_arrival_tenants.contains(&tenant_id) {
+            continue;
+        }
+        if let Some(task_id) = item.task_id
+            && write.deleted_arrival_tasks.contains(&task_id)
+        {
+            if item.request_id.is_some() {
+                item.task_id = None;
+            } else {
+                continue;
+            }
+        }
+        by_tenant
+            .entry(tenant_id)
+            .or_default()
+            .push(QueuedArrival::New(item));
+    }
+    for row in restamped {
+        by_tenant
+            .entry(row.tenant_id)
+            .or_default()
+            .push(QueuedArrival::Restamp(row));
+    }
+    for (tenant_id, items) in by_tenant {
+        let mut seq = repo.allocate_seq(tenant_id, items.len() as i64).await?;
+        let models = items
+            .into_iter()
+            .map(|queued| {
+                let current = seq;
+                seq += 1;
+                match queued {
+                    QueuedArrival::New(item) => arrival_active_model(tenant_id, current, item),
+                    QueuedArrival::Restamp(row) => restamp_active_model(row, current),
+                }
+            })
+            .collect();
+        repo.insert_many(models).await?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -1508,6 +1580,31 @@ impl Write<'_> {
             "A later library operation must target a tenant created by this transaction"
         );
         Ok(())
+    }
+
+    pub(crate) fn queue_arrival(&mut self, tenant_id: Uuid, item: NewArrival) {
+        self.pending_arrivals.push((tenant_id, item));
+    }
+
+    pub(crate) fn queue_arrivals(
+        &mut self,
+        tenant_id: Uuid,
+        items: impl IntoIterator<Item = NewArrival>,
+    ) {
+        self.pending_arrivals
+            .extend(items.into_iter().map(|item| (tenant_id, item)));
+    }
+
+    pub(crate) fn queue_arrival_restamp(&mut self, tenant_id: Uuid, task_id: Uuid) {
+        self.pending_arrival_restamps.insert((tenant_id, task_id));
+    }
+
+    pub(crate) fn mark_deleted_task(&mut self, task_id: Uuid) {
+        self.deleted_arrival_tasks.insert(task_id);
+    }
+
+    pub(crate) fn mark_deleted_tenant(&mut self, tenant_id: Uuid) {
+        self.deleted_arrival_tenants.insert(tenant_id);
     }
 
     pub(crate) fn handle(&self) -> OperationHandle<'_> {

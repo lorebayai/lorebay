@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::person_requests::person_request_result;
-use super::request_arrivals::restamp_task_arrivals;
 use super::request_decide::{is_task_holding_caller, request_event};
 use super::request_routing::lock_request_space;
 use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
@@ -167,7 +166,7 @@ pub async fn ask_request(
         .as_deref()
         .map_or(CallTarget::None, CallTarget::Space);
     write.begin_operation(caller, operation, target).await??;
-    let (mut row, task, session_moved) = match input.space.as_deref() {
+    let (mut row, task) = match input.space.as_deref() {
         Some(space) => {
             opening(
                 write,
@@ -202,7 +201,7 @@ pub async fn ask_request(
         row.host_target_kind = Some(target.kind.clone());
         row.host_target = Some(serde_json::to_value(target).map_err(anyhow::Error::from)?);
     }
-    persist_ask(write, caller, row, operation, (cleaner, session_moved)).await
+    persist_ask(write, caller, row, operation, cleaner).await
 }
 
 pub async fn ask_question(
@@ -218,7 +217,7 @@ pub async fn ask_question(
             CallTarget::Space(space),
         )
         .await??;
-    let (mut row, task, session_moved) = opening(
+    let (mut row, task) = opening(
         write,
         caller,
         space,
@@ -230,14 +229,7 @@ pub async fn ask_question(
     row.blocking &= task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
-    persist_ask(
-        write,
-        caller,
-        row,
-        WriteOperation::AskQuestion,
-        (cleaner, session_moved),
-    )
-    .await
+    persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
 }
 
 pub async fn ask_approval(
@@ -254,7 +246,7 @@ pub async fn ask_approval(
             CallTarget::Space(space),
         )
         .await??;
-    let (mut row, task, session_moved) = opening(
+    let (mut row, task) = opening(
         write,
         caller,
         space,
@@ -266,14 +258,7 @@ pub async fn ask_approval(
     row.blocking = task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
-    persist_ask(
-        write,
-        caller,
-        row,
-        WriteOperation::AskApproval,
-        (cleaner, session_moved),
-    )
-    .await
+    persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
 /// Returns the canonical Inbox destination for a namespace.
@@ -455,7 +440,7 @@ async fn opening(
     space: &str,
     (to, task): (&str, Option<&Secret<String>>),
     kind: &str,
-) -> Result<(space_person_request::Model, Option<space_task::Model>, bool), PersonRequestError> {
+) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
     let members = MemberRepository::builder()
@@ -493,11 +478,9 @@ async fn opening(
         None
     };
     let mut task = task;
-    let session_moved = if let Some(task) = task.as_mut() {
-        super::task_leases::renew(write, caller, task).await?
-    } else {
-        false
-    };
+    if let Some(task) = task.as_mut() {
+        super::task_leases::renew(write, caller, task).await?;
+    }
     let number = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -510,7 +493,7 @@ async fn opening(
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
-    Ok((row, task, session_moved))
+    Ok((row, task))
 }
 
 async fn opening_in_tenant(
@@ -518,7 +501,7 @@ async fn opening_in_tenant(
     caller: &Caller,
     (to, task): (&str, Option<&Secret<String>>),
     kind: &str,
-) -> Result<(space_person_request::Model, Option<space_task::Model>, bool), PersonRequestError> {
+) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
@@ -548,7 +531,7 @@ async fn opening_in_tenant(
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
-    Ok((row, None, false))
+    Ok((row, None))
 }
 
 fn new_request(
@@ -603,7 +586,7 @@ async fn persist_ask(
     caller: &Caller,
     row: space_person_request::Model,
     operation: WriteOperation,
-    (cleaner, session_moved): (TextSanitizer, bool),
+    cleaner: TextSanitizer,
 ) -> Result<AskedRequest, PersonRequestError> {
     PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -611,8 +594,7 @@ async fn persist_ask(
         .insert_many(vec![row.clone().into_active_model()])
         .await?;
     if let Some(person_id) = row.waits_on {
-        super::request_arrivals::record_arrival(
-            write.transaction(),
+        write.queue_arrival(
             row.tenant_id,
             super::request_arrivals::NewArrival::request(
                 row.space_id,
@@ -621,11 +603,7 @@ async fn persist_ask(
                 row.from_task_id,
                 row.created_at,
             ),
-        )
-        .await?;
-    }
-    if session_moved && let Some(task_id) = row.from_task_id {
-        restamp_task_arrivals(write.transaction(), row.tenant_id, task_id).await?;
+        );
     }
     request_event(write, caller, &row, operation, None).await?;
     let (say, inbox) = match row.space_id {

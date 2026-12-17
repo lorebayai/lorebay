@@ -410,7 +410,7 @@ async fn assert_claim_moves_mcp_arrivals(
     (task_1, owner_id): (&Value, &str),
     (req_1, q_x): (&Value, &Value),
 ) {
-    assert_claim_renew_preserves_arrivals(server, agent, task_1, (req_1, req_2)).await;
+    assert_claim_renew_preserves_arrivals(server, agent, task_1, q_x).await;
     let moved = invoke(
         server,
         agent,
@@ -457,49 +457,34 @@ async fn assert_claim_renew_preserves_arrivals(
     server: &Server,
     agent: &Value,
     task_1: &Value,
-    (req_1, req_2): (&Value, &Value),
+    q_x: &Value,
 ) {
     let task_id = task_1["task_id"].as_str().unwrap();
     let claim_path = format!("{}/{task_id}/claim", tasks_path());
+    let initial_a = call(
+        server,
+        agent,
+        "list_arrivals",
+        json!({"session_id":"sess-a"}),
+    )
+    .await;
+    assert_eq!(
+        initial_a["items"][0]["request_id"], q_x["id"],
+        "{initial_a}"
+    );
+    let qx_arrival_id = initial_a["items"][0]["id"].clone();
+    assert_unmoved_arrival_for_renew(server, agent, &qx_arrival_id).await;
     let mut prev_lapses_at: Option<i64> = None;
     for session_id in ["sess-b", "sess-a"] {
-        if prev_lapses_at.is_some() {
-            sleep(Duration::from_millis(5)).await;
-        }
-        let args = json!({"task_id":task_id,"renew":true,"session_id":session_id});
-        let renewed = invoke(server, agent, "claim_task", args, NEWEST_VERSION).await;
-        assert_eq!(renewed["isError"], false, "{renewed}");
-        assert!(renewed["structuredContent"].get("arrived").is_none());
-        let blocks = renewed["content"].as_array().unwrap();
-        assert!(blocks.iter().all(|block| {
-            !block["text"]
-                .as_str()
-                .is_some_and(|text| text.starts_with("Arrived\n"))
-        }));
-        let mcp_lapses = renewed["structuredContent"]["claim"]["lapses_at"]
-            .as_i64()
-            .unwrap();
-        if let Some(before) = prev_lapses_at {
-            assert!(mcp_lapses > before, "{mcp_lapses} <= {before}");
-            sleep(Duration::from_millis(5)).await;
-        }
-        assert_mcp_arrivals(server, agent, Some("sess-a"), &[&req_1["id"]]).await;
-        assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
-        let body = json!({"renew":true,"session_id":session_id});
-        let response = request(server, agent, Method::POST, &claim_path, body).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let parsed = response.json::<Value>().await.unwrap();
-        assert_eq!(parsed["outcome"], "done", "{parsed}");
-        assert!(parsed.get("arrived").is_none(), "{parsed}");
-        let web_lapses = millis(&parsed["claim"]["lapses_at"]).as_i64().unwrap();
-        if prev_lapses_at.is_some() {
-            assert!(web_lapses > mcp_lapses, "{web_lapses} <= {mcp_lapses}");
-        } else {
-            assert_eq!(web_lapses, mcp_lapses);
-            prev_lapses_at = Some(mcp_lapses);
-        }
-        assert_mcp_arrivals(server, agent, Some("sess-a"), &[&req_1["id"]]).await;
-        assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
+        prev_lapses_at = Some(
+            assert_one_session_renew(
+                server,
+                agent,
+                (task_id, &claim_path, session_id, &qx_arrival_id),
+                prev_lapses_at,
+            )
+            .await,
+        );
     }
     let problem = assert_problem(
         request(
@@ -517,6 +502,69 @@ async fn assert_claim_renew_preserves_arrivals(
     assert_eq!(problem["errors"][0]["field"], "session_id", "{problem}");
     assert_web_claim_renew_idempotency(server, agent, &claim_path).await;
     assert_mcp_claim_renew_idempotency(server, agent, task_id).await;
+}
+
+async fn assert_one_session_renew(
+    server: &Server,
+    agent: &Value,
+    (task_id, claim_path, session_id, qx_arrival_id): (&str, &str, &str, &Value),
+    prev_lapses_at: Option<i64>,
+) -> i64 {
+    if prev_lapses_at.is_some() {
+        sleep(Duration::from_millis(5)).await;
+    }
+    let args = json!({"task_id":task_id,"renew":true,"session_id":session_id});
+    let renewed = invoke(server, agent, "claim_task", args, NEWEST_VERSION).await;
+    assert_eq!(renewed["isError"], false, "{renewed}");
+    assert!(renewed["structuredContent"].get("arrived").is_none());
+    let blocks = renewed["content"].as_array().unwrap();
+    assert!(blocks.iter().all(|block| {
+        !block["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Arrived\n"))
+    }));
+    let mcp_lapses = renewed["structuredContent"]["claim"]["lapses_at"]
+        .as_i64()
+        .unwrap();
+    if let Some(before) = prev_lapses_at {
+        assert!(mcp_lapses > before, "{mcp_lapses} <= {before}");
+        sleep(Duration::from_millis(5)).await;
+    }
+    assert_unmoved_arrival_for_renew(server, agent, qx_arrival_id).await;
+    let body = json!({"renew":true,"session_id":session_id});
+    let response = request(server, agent, Method::POST, claim_path, body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let parsed = response.json::<Value>().await.unwrap();
+    assert_eq!(parsed["outcome"], "done", "{parsed}");
+    assert!(parsed.get("arrived").is_none(), "{parsed}");
+    let web_lapses = millis(&parsed["claim"]["lapses_at"]).as_i64().unwrap();
+    if prev_lapses_at.is_some() {
+        assert!(web_lapses > mcp_lapses, "{web_lapses} <= {mcp_lapses}");
+    } else {
+        assert_eq!(web_lapses, mcp_lapses);
+    }
+    assert_unmoved_arrival_for_renew(server, agent, qx_arrival_id).await;
+    mcp_lapses
+}
+
+async fn assert_unmoved_arrival_for_renew(server: &Server, agent: &Value, qx_arrival_id: &Value) {
+    let listed_a = call(
+        server,
+        agent,
+        "list_arrivals",
+        json!({"session_id":"sess-a"}),
+    )
+    .await;
+    assert_eq!(listed_a["items"].as_array().unwrap().len(), 1, "{listed_a}");
+    assert_eq!(listed_a["items"][0]["id"], *qx_arrival_id, "{listed_a}");
+    let listed_b = call(
+        server,
+        agent,
+        "list_arrivals",
+        json!({"session_id":"sess-b"}),
+    )
+    .await;
+    assert_eq!(listed_b["items"], json!([]), "{listed_b}");
 }
 
 async fn assert_web_claim_renew_idempotency(server: &Server, agent: &Value, claim_path: &str) {

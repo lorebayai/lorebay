@@ -14,7 +14,6 @@ use super::knowledge::{clean_changes, clean_new_entry, ensure_path_available, in
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
-use super::request_arrivals::restamp_if_moved;
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
 use super::spaces::{SpaceIdentity, space_identity};
@@ -388,15 +387,8 @@ pub async fn submit_person_requests(
     if contents.is_empty() {
         return Err(PersonRequestError::EmptyBatch);
     }
-    let (space, task, session_moved) = submission_space(write, caller, source).await?;
-    submit_batches(
-        write,
-        caller,
-        operation,
-        (&space, task.as_ref(), session_moved),
-        contents,
-    )
-    .await
+    let (space, task) = submission_space(write, caller, source).await?;
+    submit_batches(write, caller, operation, (&space, task.as_ref()), contents).await
 }
 
 pub(super) async fn submit_in_space(
@@ -406,29 +398,23 @@ pub(super) async fn submit_in_space(
     space: &str,
     content: PersonRequestContent,
 ) -> Result<SubmittedPersonRequest, KnowledgeError> {
-    submit_batches(
-        write,
-        caller,
-        operation,
-        (space, None, false),
-        vec![content],
-    )
-    .await
-    .map_err(knowledge_error)?
-    .pop()
-    .ok_or_else(|| anyhow::anyhow!("Submitted proposal missing").into())
+    submit_batches(write, caller, operation, (space, None), vec![content])
+        .await
+        .map_err(knowledge_error)?
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("Submitted proposal missing").into())
 }
 
 async fn submit_batches(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    (space, task, session_moved): (&str, Option<&space_task::Model>, bool),
+    (space, task): (&str, Option<&space_task::Model>),
     contents: Vec<PersonRequestContent>,
 ) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
     let task_id = task.map(|task| task.id);
     let batches = prepare_batches(write, caller, space, task_id, contents).await?;
-    persist_batches(write.transaction(), &batches).await?;
+    persist_batches(write, &batches).await?;
     let mut rows = Vec::new();
     let mut selected = Vec::new();
     let mut removals = Vec::new();
@@ -458,15 +444,6 @@ async fn submit_batches(
         selected.push(ids);
     }
     pass_reopened_rule_parents(write, &caller.tenant_id, &mut rows, &recheck_rule).await?;
-    if let Some(task_id) = task_id {
-        restamp_if_moved(
-            write.transaction(),
-            &caller.tenant_id,
-            task_id,
-            session_moved,
-        )
-        .await?;
-    }
     let mut results = project_submissions(write.handle(), caller, &rows, selected, task).await?;
     for ((result, row), removed) in results.iter_mut().zip(&rows).zip(removals) {
         result.say =
@@ -581,7 +558,7 @@ async fn prepare_batches(
 }
 
 async fn persist_batches(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     batches: &[PreparedBatch],
 ) -> Result<(), PersonRequestError> {
     let mut arrivals = Vec::new();
@@ -612,17 +589,17 @@ async fn persist_batches(
         .map(IntoActiveModel::into_active_model)
         .collect();
     PersonRequestRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .insert_many(parents)
         .await?;
     KnowledgeProposalRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .insert_many(proposals)
         .await?;
     if let Some(tenant_id) = tenant_id {
-        super::request_arrivals::record_arrivals(transaction, tenant_id, arrivals).await?;
+        write.queue_arrivals(tenant_id, arrivals);
     }
     Ok(())
 }
@@ -836,11 +813,11 @@ async fn submission_space(
     write: &mut Write<'_>,
     caller: &Caller,
     source: PersonRequestSource<'_>,
-) -> Result<(String, Option<space_task::Model>, bool), PersonRequestError> {
+) -> Result<(String, Option<space_task::Model>), PersonRequestError> {
     match source {
         PersonRequestSource::Space(key) => {
             let space = lock_request_space(write, caller, key, WRITE_ROLES).await?;
-            Ok((space.space.id.to_string(), None, false))
+            Ok((space.space.id.to_string(), None))
         }
         PersonRequestSource::Task(target) => {
             let path = if let Some(path) = target.path_space {
@@ -859,8 +836,8 @@ async fn submission_space(
                 target.check(TaskAction::SubmitPersonRequest),
             )
             .await?;
-            let session_moved = super::task_leases::renew(write, caller, &mut task).await?;
-            Ok((task.space_id.to_string(), Some(task), session_moved))
+            super::task_leases::renew(write, caller, &mut task).await?;
+            Ok((task.space_id.to_string(), Some(task)))
         }
     }
 }

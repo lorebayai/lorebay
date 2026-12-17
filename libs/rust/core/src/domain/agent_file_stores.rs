@@ -31,7 +31,6 @@ use super::agent_files::{
 use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::request_arrivals::restamp_if_moved;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
 use super::space_files::{AgentFileDetail, file_detail};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -272,17 +271,10 @@ pub async fn start_agent_file_store(
         )),
         ..Default::default()
     };
-    let (row, task_title, removed, session_moved) =
+    let (row, task_title, removed) =
         insert_registration(write, caller, target, input.file, store).await?;
     check_scopes(write.transaction(), caller, &row).await?;
     record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
-    restamp_if_moved(
-        write.transaction(),
-        &caller.tenant_id,
-        row.task_id,
-        session_moved,
-    )
-    .await?;
     let mut answer = store_answer(
         write.handle(),
         caller,
@@ -475,9 +467,8 @@ pub async fn complete_agent_file(
     if !take_bytes(write.transaction(), &location).await? {
         return Err(AgentFileError::StoreEnded);
     }
-    let session_moved = super::task_leases::renew(write, caller, &mut task).await?;
+    super::task_leases::renew(write, caller, &mut task).await?;
     let id = row.id;
-    let task_id = task.id;
     let size = row.received;
     let refs = agent_file_refs(&row);
     let time = reported_at.max(wire_time(task.last_activity_at));
@@ -490,13 +481,6 @@ pub async fn complete_agent_file(
         &caller.tenant_id,
         vec![refs],
     );
-    restamp_if_moved(
-        write.transaction(),
-        &caller.tenant_id,
-        task_id,
-        session_moved,
-    )
-    .await?;
     completed(write.transaction(), row, title).await
 }
 
