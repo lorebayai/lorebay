@@ -464,9 +464,6 @@ function Editor({
       {error && field.kind !== "text" && <p role="alert">{error}</p>}
       {field.initial === "Open" && value === "Private" && confirmNotice}
       <div className={css.actions}>
-        <Button variant="ghost" size="page-action" onClick={cancel}>
-          Cancel
-        </Button>
         <Button
           variant="primary"
           size="page-action"
@@ -474,6 +471,9 @@ function Editor({
           disabled={!canSave}
         >
           {verb}
+        </Button>
+        <Button variant="ghost" size="page-action" onClick={cancel}>
+          Cancel
         </Button>
       </div>
     </form>
