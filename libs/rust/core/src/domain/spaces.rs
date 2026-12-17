@@ -428,6 +428,7 @@ pub(crate) async fn create_begun_space(
             space,
             slug: input.slug,
             role: SpaceRole::Owner.for_caller(caller),
+            admitted_at: None,
         },
         caller_person,
         reference,
@@ -723,6 +724,7 @@ async fn persist_space_change(
         space,
         slug: new_slug.unwrap_or(locked.slug),
         role: locked.role,
+        admitted_at: None,
     })
 }
 
@@ -843,6 +845,7 @@ async fn lock_space(
         space,
         slug,
         role: authorized.role,
+        admitted_at: None,
     })
 }
 
@@ -951,6 +954,7 @@ async fn membership_spaces(
                 space,
                 slug,
                 role: membership.role.for_caller(caller),
+                admitted_at: None,
             })
         })
         .collect())

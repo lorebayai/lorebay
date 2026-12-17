@@ -20,6 +20,7 @@ use lorebay_http::{
 use lorebay_types::{Clock, HashKey, SystemClock};
 
 use sea_orm::DatabaseTransaction;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::SelectStatement;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -226,6 +227,26 @@ pub trait CallerResolver: Send + Sync {
         caller: &'a Caller,
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
         Box::pin(async move { Ok(Some(caller.clone())) })
+    }
+    /// Checks whether the session has received the space's current admission Part 5 inside an open transaction.
+    fn has_session_space_received_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _session: Option<&'a str>,
+        (_space_id, _admitted_at): (&'a str, DateTimeWithTimeZone),
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    /// Records receipt of the space's current admission Part 5 for the session inside an open write transaction.
+    fn record_session_space_received_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _session: Option<&'a str>,
+        (_space_id, _admitted_at): (&'a str, DateTimeWithTimeZone),
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(false) })
     }
 }
 
@@ -618,6 +639,69 @@ impl LibraryState {
             }
             Ok(()) => result,
         }
+    }
+
+    pub(crate) async fn has_session_space_received_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+        session: Option<&str>,
+        space_admission: (&str, DateTimeWithTimeZone),
+    ) -> InterfaceResult<bool> {
+        self.caller
+            .has_session_space_received_in_transaction(
+                transaction,
+                caller,
+                session,
+                space_admission,
+            )
+            .await
+    }
+
+    /// Checks in a lock-free read transaction whether the session already received this space admission's Part 5.
+    pub async fn has_session_space_received(
+        &self,
+        caller: &Caller,
+        session: Option<&str>,
+        space_id: &str,
+        admitted_at: DateTimeWithTimeZone,
+    ) -> InterfaceResult<bool> {
+        self.run_server_read(async |handle| {
+            self.caller
+                .has_session_space_received_in_transaction(
+                    handle.transaction(),
+                    caller,
+                    session,
+                    (space_id, admitted_at),
+                )
+                .await
+        })
+        .await
+    }
+
+    /// Records receipt of this space admission's Part 5 for the session in its own write transaction.
+    pub async fn mark_session_space_received(
+        &self,
+        caller: &Caller,
+        session: Option<&str>,
+        space_id: &str,
+        admitted_at: DateTimeWithTimeZone,
+    ) -> InterfaceResult<bool> {
+        self.run_write(async |write| {
+            write.begin_server_operation()?;
+            let recorded = self
+                .caller
+                .record_session_space_received_in_transaction(
+                    write.transaction(),
+                    caller,
+                    session,
+                    (space_id, admitted_at),
+                )
+                .await?;
+            write.finish_without_record();
+            Ok::<_, anyhow::Error>(recorded)
+        })
+        .await
     }
 
     pub(crate) async fn take_agent_departure(

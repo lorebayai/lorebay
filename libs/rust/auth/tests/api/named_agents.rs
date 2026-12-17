@@ -157,6 +157,16 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
             &harness,
         )
         .await?;
+        let purge_caller = agent_caller(&auth, token(&second)?).await?;
+        let receipt_start = lorebay_auth::get_session_start(
+            &auth,
+            &VerifiedCaller::Agent(purge_caller).library_caller(),
+            Some(alpha),
+            Some("s-purge"),
+            Some(&prompt.space.id),
+        )
+        .await?;
+        assert!(receipt_start.get("rules").is_some());
         assert_multiple_agents(
             &auth,
             (&person, &browser),
@@ -229,6 +239,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
                 target_space: Some(prompt.space.id),
                 rename_of: None,
                 new_agent: false,
+                session: None,
             },
             None,
         )
@@ -2091,11 +2102,13 @@ async fn assert_agent_space_creation_and_locks(
     assert_eq!(created.space.name, "Refreshed role space");
     lorebay_core::record_agent_call(&auth.library, &fresh_caller).await?;
     lorebay_core::consume_departure_notice(&auth.library, &fresh_caller).await?;
-    let before_response = harness
+    let before_records = harness
         .records
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .len();
+        .iter()
+        .flatten()
+        .count();
     let response =
         lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None)
             .await?;
@@ -2108,8 +2121,24 @@ async fn assert_agent_space_creation_and_locks(
             .records
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .flatten()
+            .count(),
+        before_records
+    );
+    let after_first_commits = harness
+        .records
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .len();
+    lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None).await?;
+    assert_eq!(
+        harness
+            .records
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .len(),
-        before_response
+        after_first_commits
     );
 
     assert_eq!(fresh_caller.org_role, Some(lorebay_core::OrgRole::Member));
@@ -2150,6 +2179,7 @@ async fn assert_agent_space_creation_and_locks(
                 target_space: Some(prompt.space.id.clone()),
                 rename_of: Some(bob_agent_id.clone()),
                 new_agent: false,
+                session: None,
             },
             None,
         )
@@ -4170,6 +4200,7 @@ async fn rename_avoids_person_locks(
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
         new_agent: false,
+        session: None,
     };
     let worker =
         tokio::spawn(
@@ -4221,6 +4252,7 @@ async fn rename_avoids_person_locks(
             target_space: Some(prompt.space.id.clone()),
             rename_of: Some(agent.into()),
             new_agent: false,
+            session: None,
         },
         None,
     )
@@ -4246,6 +4278,7 @@ async fn removed_membership_refuses_rename(
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
         new_agent: false,
+        session: None,
     };
     let result = if let Some(observer) = &db.observer {
         let held = super::helpers::hold_row(
@@ -4377,6 +4410,7 @@ async fn host_departure_serializes_join(
                 target_space: None,
                 rename_of: None,
                 new_agent: false,
+                session: None,
             },
             None,
         )
@@ -4720,6 +4754,7 @@ async fn raced_joins(
         target_space: None,
         rename_of: None,
         new_agent: false,
+        session: None,
     };
     let other = input.clone();
     super::tokens::race_with_parent_lock(
@@ -8321,7 +8356,8 @@ async fn waiting_activity(
                 join_code: "invalid".into(),
                 target_space: Some("team".into()),
                 rename_of: None,
-                new_agent: false
+                new_agent: false,
+                session: None,
             },
             None
         )

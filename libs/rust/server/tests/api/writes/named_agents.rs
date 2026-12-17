@@ -75,6 +75,7 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
         .unwrap();
     promote_admin(&fixture, alice_id).await;
     assert_spaceless_host_joins_in_resolved_requests(internal, &alice).await;
+    assert_mcp_part5_fail_open(addresses, &alice, &policy).await;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -1297,6 +1298,62 @@ async fn approval_disconnect_race(
     )
     .await;
     assert_eq!(ended["code"], "agent_sign_in.ended");
+}
+
+async fn assert_mcp_part5_fail_open(
+    addresses: (SocketAddr, SocketAddr),
+    person: &str,
+    policy: &TestCallerPolicy,
+) {
+    let space = json_call(
+        addresses.0,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        person,
+        json!({"name": "Part5 policy"}),
+        201,
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap();
+    let slug = space["slug"].as_str().unwrap();
+    let prompt = json_call(
+        addresses.1,
+        (
+            "GET",
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=other"),
+        ),
+        person,
+        Value::Null,
+        200,
+    )
+    .await;
+    let token = connection(addresses, person, &prompt, "Part5 policy tool").await;
+    join(addresses.0, &token, &prompt, "Part5 policy worker", 200).await;
+    policy.fail_session_spaces.store(true, Ordering::SeqCst);
+    let refused = mcp_list_tasks_content(addresses.0, &token, space_id).await;
+    policy.fail_session_spaces.store(false, Ordering::SeqCst);
+    assert!(refused.get("rules").is_none(), "{refused}");
+    assert!(refused.get("map").is_none(), "{refused}");
+
+    let recovered = mcp_list_tasks_content(addresses.0, &token, space_id).await;
+    assert!(recovered["rules"].is_array(), "{recovered}");
+    assert!(recovered["map"].is_object(), "{recovered}");
+
+    let repeat = mcp_list_tasks_content(addresses.0, &token, space_id).await;
+    assert!(repeat.get("rules").is_none(), "{repeat}");
+    assert!(repeat.get("map").is_none(), "{repeat}");
+}
+
+async fn mcp_list_tasks_content(public: SocketAddr, token: &str, space_id: &str) -> Value {
+    let res = mcp_tool_call(
+        public,
+        token,
+        "list_tasks",
+        json!({"space_id": space_id, "session_id": "s-pol"}),
+    )
+    .await;
+    let body = mounted_body(&res, 200);
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    body["result"]["structuredContent"].clone()
 }
 
 async fn join(public: SocketAddr, token: &str, prompt: &Value, name: &str, status: u16) -> Value {

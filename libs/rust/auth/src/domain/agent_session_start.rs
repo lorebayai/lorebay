@@ -52,7 +52,8 @@ pub async fn read_space_session_start(
     let (row, mut connection) = connection_caller(state, caller).await?;
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
     connection.agent = Some(agent.clone());
-    let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    let mut caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    caller.agent_session_key = session.map(str::to_owned);
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
@@ -63,6 +64,7 @@ pub async fn read_space_session_start(
     let part2 = read_agent_session_start_tasks(&state.library, &caller).await?;
     let waiting = read_agent_waiting(&state.library, &caller, row.posts).await?;
     let part5 = read_space_knowledge_part5(&state.library, &caller, &space.id).await?;
+    record_session_space_receipt(state, &caller, session, &part5).await;
     let text = compose_session_text(&part2.text, Some(&part5.text));
     Ok(json!({
         "agent": agent,
@@ -200,6 +202,36 @@ async fn connection_caller(
     Ok((row, agent_caller))
 }
 
+pub(super) async fn record_session_space_receipt(
+    state: &AuthState,
+    caller: &Caller,
+    session: Option<&str>,
+    part5: &SpacePart5,
+) {
+    let Some(admitted_at) = part5.admitted_at else {
+        return;
+    };
+    match state
+        .library
+        .has_session_space_received(caller, session, &part5.space.id, admitted_at)
+        .await
+    {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => {
+            tracing::warn!(%error, space_id = %part5.space.id, "Could not check session space receipt");
+            return;
+        }
+    }
+    if let Err(error) = state
+        .library
+        .mark_session_space_received(caller, session, &part5.space.id, admitted_at)
+        .await
+    {
+        tracing::warn!(%error, space_id = %part5.space.id, "Could not record session space receipt");
+    }
+}
+
 async fn named_start(
     state: &AuthState,
     connection: &AgentCaller,
@@ -207,7 +239,8 @@ async fn named_start(
     (session, space): (Option<&str>, Option<&str>),
     generic: bool,
 ) -> Result<Value, NamedAgentError> {
-    let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    let mut caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    caller.agent_session_key = session.map(str::to_owned);
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &caller, &agent.id).await?;
@@ -253,6 +286,9 @@ async fn named_start(
         }
         None => None,
     };
+    if let Some(part5) = part5.as_ref() {
+        record_session_space_receipt(state, &caller, session, part5).await;
+    }
     attach_part5_or_prompt(
         &mut response,
         part5,

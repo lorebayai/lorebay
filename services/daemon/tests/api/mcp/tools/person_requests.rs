@@ -463,6 +463,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     assert_eq!(changed["proposals"][0]["outdated"], true);
     person_requests::reject(&server, &person, &request_key(1)).await;
     let rejected = call(&server, &agent, "get_request", arguments).await;
+    assert_get_request_part5_once(&server, &agent, submitted["id"].as_str().unwrap()).await;
     let mut read = person_requests::read(&server, &person, &request_key(1)).await;
     read["space"] = space;
     read["from_task_id"] = Value::Null;
@@ -473,10 +474,15 @@ async fn call_get_person_request_returns_rejection_reason() {
     assert_eq!(rejected["decided_by"], "alice");
     assert!(rejected["decided_at"].as_i64().unwrap() > 0);
     assert!(rejected["proposals"][0].get("outdated").is_none());
+    assert_get_request_refusals(&server, &agent, submitted["id"].as_str().unwrap()).await;
+    server.stop().await;
+}
+
+async fn assert_get_request_refusals(server: &Server, agent: &Value, request_id: &str) {
     assert_eq!(
         call_error(
-            &server,
-            &agent,
+            server,
+            agent,
             "get_request",
             json!({"request_id":request_key(1)})
         )
@@ -485,15 +491,33 @@ async fn call_get_person_request_returns_rejection_reason() {
     );
     assert_eq!(
         call_error(
-            &server,
-            &agent,
+            server,
+            agent,
             "get_request",
-            json!({"request_id":submitted["id"], "unknown":"refused"})
+            json!({"request_id":request_id, "unknown":"refused"})
         )
         .await["code"],
         "validation.failed"
     );
-    server.stop().await;
+}
+
+async fn assert_get_request_part5_once(server: &Server, agent: &Value, request_id: &str) {
+    let first = call(
+        server,
+        agent,
+        "get_request",
+        json!({"request_id": request_id, "session_id": "s-req"}),
+    )
+    .await;
+    assert!(first["rules"].is_array() && first["map"].is_object());
+    let second = call(
+        server,
+        agent,
+        "get_request",
+        json!({"request_id": request_id, "session_id": "s-req"}),
+    )
+    .await;
+    assert!(second.get("rules").is_none() && second.get("map").is_none());
 }
 
 const MCP_BODY_LIMIT: usize = 6 * 1024 * 1024 + 64 * 1024;

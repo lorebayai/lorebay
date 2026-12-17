@@ -16,8 +16,8 @@ use lorebay_core::{
     add_person, add_space_member, cancel_task, change_space, change_task, create_space,
     create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
     list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
-    read_space, read_task, read_task_by_id, read_task_results, remove_person, resolve_space,
-    review_task, start_agent_file_store, verify_task,
+    read_space, read_space_knowledge_part5, read_task, read_task_by_id, read_task_results,
+    remove_person, resolve_space, review_task, start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -749,6 +749,32 @@ async fn assert_session_start_policy(fixture: &helpers::Fixture, space: &str) {
         } else {
             assert_eq!(session.unwrap_err().code(), "test.read_refused");
         }
+
+        let part5_list_refused = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "list_knowledge",
+                space_id: space_id.clone(),
+            })),
+            ..Gates::default()
+        });
+        let part5 = read_space_knowledge_part5(&part5_list_refused, &fixture.agent, space)
+            .await
+            .unwrap();
+        assert_eq!(part5.space.id, space);
+        let part5_start_refused = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_session_start",
+                space_id,
+            })),
+            ..Gates::default()
+        });
+        assert_eq!(
+            read_space_knowledge_part5(&part5_start_refused, &fixture.agent, space)
+                .await
+                .unwrap_err()
+                .code(),
+            "test.read_refused"
+        );
     }
 }
 

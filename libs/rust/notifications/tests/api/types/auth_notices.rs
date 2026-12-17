@@ -202,6 +202,7 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
             target_space: None,
             rename_of: None,
             new_agent: false,
+            session: None,
         },
         None,
     )
@@ -236,6 +237,7 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
             target_space: None,
             rename_of: Some(joined.agent.context("created identity")?.id),
             new_agent: false,
+            session: None,
         },
         None,
     )

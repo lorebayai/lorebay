@@ -914,6 +914,7 @@ async fn earlier_task(auth: &AuthState, owner: &Caller, author: &Caller) -> Resu
             target_space: None,
             rename_of: None,
             new_agent: false,
+            session: None,
         },
         None,
     )

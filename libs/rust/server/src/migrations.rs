@@ -19,6 +19,7 @@ pub const OSS_TABLES: &[&str] = &[
     "agent_activity",
     "agent_departure_notice",
     "agent_session",
+    "agent_session_space",
     "agent_sign_in",
     "agent_sign_in_agent",
     "audit_event",

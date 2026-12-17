@@ -8,6 +8,27 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Delivering a space's Rules and Knowledge map (Part 5) is now tracked per
+  session, agent, space, and admission epoch across stateless MCP and HTTP
+  requests: the first space-targeted Core MCP tool response after a pending
+  join's last OK or when a session first works in an unreceived space attaches
+  `rules`, `map`, and Part 5 text once (excluding `claim_task` with `renew`,
+  `list_spaces`, `list_people`, third-party Host extension tools, and error
+  responses), while `get_session_start`, `create_space`, and admitted
+  `join_space` record receipts for their session.
+- **Breaking (schema):** The agents create migration adds `agent_session_space`
+  with composite tenant-scoped `ON DELETE NO ACTION` foreign keys to
+  `agent_sign_in`, `agent`, and `space`, keeping receipts for the newest 128
+  distinct `session_key` values per sign-in and sweeping ended sign-in
+  receipts with sign-in retention and tenant purge. Recreate development
+  databases.
+- **Breaking (Library):** `lorebay_core::CallerResolver` adds
+  `has_session_space_received_in_transaction` and
+  `record_session_space_received_in_transaction`, `lorebay_core::LibraryState`
+  adds `has_session_space_received` and `mark_session_space_received`,
+  `lorebay_core` adds `check_unreceived_agent_target_space`,
+  `lorebay_core::SpacePart5` adds `admitted_at`, and
+  `lorebay_auth::JoinSpaceInput` adds `session`.
 - Agent sign-ins answer `receives_personal_context` to their sponsor, on
   `GET /v1/namespaces/{namespace}/sign-ins`, `.../sign-ins/{sign_in}` and
   each agent's `sign_ins`: `true` for a live sign-in that posts only to its

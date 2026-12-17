@@ -19,11 +19,14 @@ use rmcp::transport::streamable_http_server::session::never::NeverSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde::Serialize;
-use serde_json::{Value, to_value};
+use serde_json::{Value, json, to_value};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use lorebay_core::{Caller, FileStreams, INLINE_STORE_LIMIT, LibraryState, request_arrivals};
+use lorebay_core::{
+    CallTarget, Caller, FileStreams, INLINE_STORE_LIMIT, LibraryState,
+    check_unreceived_agent_target_space, read_space_knowledge_part5, request_arrivals,
+};
 use lorebay_problem::InvalidField;
 use lorebay_types::Released;
 
@@ -127,43 +130,29 @@ impl ServerHandler for McpServer {
             tool.definition.name.as_ref(),
             "join_space" | "get_session_start"
         ) || is_claim_renew(&request);
-        let result = match self.run(tool, &mut caller, request).await {
-            Ok(result) => result,
-            Err(error) => {
-                let timed_out = error.is_timeout();
-                if timed_out
-                    && let Some(timeout) = context
-                        .extensions
-                        .get::<Parts>()
-                        .and_then(|parts| parts.extensions.get::<PoolTimeout>())
-                {
-                    if let Some(n) = error.timeout_notice() {
-                        *timeout.1.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(n.to_owned());
-                    }
-                    timeout.0.store(true, Ordering::Relaxed);
-                }
-                if timed_out {
-                    return Ok(error.into_result().into());
-                }
-                error.into_result()
-            }
-        };
-        let mut result = if caller.agent.is_some() && !skip_arrivals {
-            self.with_arrivals(&caller, result).await?
+        let skip_part5 = matches!(
+            tool.definition.name.as_ref(),
+            "join_space" | "get_session_start" | "create_space"
+        ) || is_claim_renew(&request);
+        let target = if skip_part5 {
+            None
         } else {
-            result
+            catalog::tool_target(tool, request.arguments.as_ref())
         };
-        if tool.definition.name.as_ref() == "get_session_start"
-            && result.is_error != Some(true)
-            && context
-                .protocol_version()
-                .is_some_and(|version| !version.has_initialize())
+        let result = match self
+            .run_with_timeout(tool, &mut caller, request, &context)
+            .await
         {
-            result
-                .content
-                .insert(0, ContentBlock::text(LOREBAY_INTRODUCTION));
-        }
+            Ok(result) => result,
+            Err(result) => return Ok(result.into()),
+        };
+        let result = self
+            .attach_tool_extras(
+                (tool, &caller, &context),
+                (target.as_ref(), skip_arrivals),
+                result,
+            )
+            .await?;
         Ok(result.into())
     }
 
@@ -212,6 +201,118 @@ impl ServerHandler for McpServer {
 }
 
 impl McpServer {
+    async fn attach_tool_extras(
+        &self,
+        (tool, caller, context): (&RegisteredTool, &Caller, &RequestContext<RoleServer>),
+        (target, skip_arrivals): (Option<&catalog::OwnedCallTarget>, bool),
+        mut result: CallToolResult,
+    ) -> Result<CallToolResult, ErrorData> {
+        if caller.agent.is_some()
+            && result.is_error != Some(true)
+            && let Some(target) = target
+        {
+            result = self.with_space_part5(caller, target.as_ref(), result).await;
+        }
+        if caller.agent.is_some() && !skip_arrivals {
+            result = self.with_arrivals(caller, result).await?;
+        }
+        if tool.definition.name.as_ref() == "get_session_start"
+            && result.is_error != Some(true)
+            && context
+                .protocol_version()
+                .is_some_and(|version| !version.has_initialize())
+        {
+            result
+                .content
+                .insert(0, ContentBlock::text(LOREBAY_INTRODUCTION));
+        }
+        Ok(result)
+    }
+
+    async fn run_with_timeout(
+        &self,
+        tool: &RegisteredTool,
+        caller: &mut Caller,
+        request: CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, CallToolResult> {
+        match self.run(tool, caller, request).await {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                let timed_out = error.is_timeout();
+                if timed_out
+                    && let Some(timeout) = context
+                        .extensions
+                        .get::<Parts>()
+                        .and_then(|parts| parts.extensions.get::<PoolTimeout>())
+                {
+                    if let Some(n) = error.timeout_notice() {
+                        *timeout.1.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(n.to_owned());
+                    }
+                    timeout.0.store(true, Ordering::Relaxed);
+                }
+                if timed_out {
+                    Err(error.into_result())
+                } else {
+                    Ok(error.into_result())
+                }
+            }
+        }
+    }
+
+    async fn with_space_part5(
+        &self,
+        caller: &Caller,
+        target: CallTarget<'_>,
+        mut result: CallToolResult,
+    ) -> CallToolResult {
+        let session = caller.agent_session_key.as_deref();
+        let found =
+            match check_unreceived_agent_target_space(&self.state, caller, session, target).await {
+                Ok(found) => found,
+                Err(error) => {
+                    tracing::warn!(%error, "Could not check session space delivery");
+                    return result;
+                }
+            };
+        let Some((space_id, admitted_at)) = found else {
+            return result;
+        };
+        let part5 = match read_space_knowledge_part5(&self.state, caller, &space_id).await {
+            Ok(part5) => part5,
+            Err(error) => {
+                tracing::warn!(%error, space_id = %space_id, "Could not read space part 5");
+                return result;
+            }
+        };
+        let marked = match self
+            .state
+            .mark_session_space_received(
+                caller,
+                session,
+                &space_id,
+                part5.admitted_at.unwrap_or(admitted_at),
+            )
+            .await
+        {
+            Ok(marked) => marked,
+            Err(error) => {
+                tracing::warn!(%error, space_id = %space_id, "Could not record session space receipt");
+                return result;
+            }
+        };
+        if !marked {
+            return result;
+        }
+        attach_field(&mut result, "rules", json!(part5.rules));
+        attach_field(&mut result, "map", json!(part5.map));
+        if !part5.text.is_empty() {
+            result.content.push(ContentBlock::text(part5.text));
+        }
+        result
+    }
+
     async fn with_arrivals(
         &self,
         caller: &Caller,
@@ -332,7 +433,7 @@ impl McpServer {
                 let mut values = request.arguments.unwrap_or_default();
                 if request.name.as_ref() != "get_session_start" {
                     values.remove("agent_id");
-                    if request.name.as_ref() != "create_space" {
+                    if !matches!(request.name.as_ref(), "create_space" | "join_space") {
                         values.remove("session_id");
                     }
                 }

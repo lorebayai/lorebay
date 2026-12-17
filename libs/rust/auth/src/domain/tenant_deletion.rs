@@ -233,6 +233,11 @@ async fn finish_agent_scope(
 ) -> Result<(), DbErr> {
     match agent_ending {
         AgentTenantEnding::Purge => {
+            crate::repository::agent_session_space::AgentSessionSpaceRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_tenant(tenant_id)
+                .await?;
             crate::repository::agent_session::AgentSessionRepository::builder()
                 .connection(transaction)
                 .build()

@@ -14,6 +14,7 @@ use lorebay_http::{
     RecordedOutcome, RequestDigest, RouteCall, claim_write,
 };
 use lorebay_types::unix_millis;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
     TransactionTrait,
@@ -34,9 +35,12 @@ use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
-use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
+use crate::entity::{
+    agent, agent_session, agent_session_space, agent_sign_in, agent_sign_in_agent, consent_hand_off,
+};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
+use crate::repository::agent_session_space::{AgentSessionSpaceRepository, SessionSpaceKey};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 use crate::repository::consent_hand_off::ConsentHandOffRepository;
@@ -166,6 +170,9 @@ pub struct JoinSpaceInput {
     #[builder(default = false)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub new_agent: bool,
+    #[serde(skip_serializing)]
+    #[builder(default = None)]
+    pub session: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -297,7 +304,9 @@ pub async fn join_space(
         target_space,
         rename_of,
         new_agent,
+        session,
     } = input;
+    validate_session_key(session.as_deref())?;
     let (name, inferred) = match name {
         Some(name) => (name, None),
         None if rename_of.is_some() => {
@@ -340,13 +349,14 @@ pub async fn join_space(
         record_named_call(state, caller, agent).await?;
     }
     answer.notice = notice.map(|notice| notice.sentence);
-    attach_join_part5(state, caller, &mut answer).await?;
+    attach_join_part5(state, caller, session.as_deref(), &mut answer).await?;
     Ok(answer)
 }
 
 async fn attach_join_part5(
     state: &AuthState,
     caller: &AgentCaller,
+    session: Option<&str>,
     answer: &mut NamedJoin,
 ) -> Result<(), NamedAgentError> {
     if answer.join.as_deref() == Some("joined")
@@ -354,13 +364,21 @@ async fn attach_join_part5(
     {
         let mut part5_caller = caller.clone();
         part5_caller.agent = Some(agent.clone());
-        let library_caller = VerifiedCaller::Agent(part5_caller).library_caller();
+        let mut library_caller = VerifiedCaller::Agent(part5_caller).library_caller();
+        library_caller.agent_session_key = session.map(str::to_owned);
         let part5 = lorebay_core::read_space_knowledge_part5(
             &state.library,
             &library_caller,
             &admission.space_id,
         )
         .await?;
+        super::agent_session_start::record_session_space_receipt(
+            state,
+            &library_caller,
+            session,
+            &part5,
+        )
+        .await;
         answer.text = Some(part5.text);
         answer.rules = Some(part5.rules);
         answer.map = Some(part5.map);
@@ -2083,8 +2101,147 @@ async fn disconnected_refusal(
     Ok(CallerError::AgentDisconnected(sentence))
 }
 
+#[derive(Clone, Copy, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SignInLockContext<'a> {
+    pub agent_timers: &'a crate::AgentSignInTimers,
+    pub server_words: &'a lorebay_core::ServerWords,
+    pub clock: &'a dyn lorebay_types::Clock,
+}
+
+pub(crate) async fn has_session_space_received_in_transaction(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    session: Option<&str>,
+    (space_id, admitted_at): (&str, DateTimeWithTimeZone),
+) -> Result<bool, NamedAgentError> {
+    let session = session.or(caller.agent_session_key.as_deref());
+    validate_session_key(session)?;
+    let Some(key) = session_space_key(caller, session, space_id) else {
+        return Ok(false);
+    };
+    let existing = AgentSessionSpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .find(key)
+        .await?;
+    Ok(existing.is_some_and(|row| row.delivered_for_admitted_at == admitted_at))
+}
+
+pub(crate) async fn record_session_space_received_in_transaction(
+    context: SignInLockContext<'_>,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    session: Option<&str>,
+    (space_id, admitted_at): (&str, DateTimeWithTimeZone),
+) -> Result<bool, NamedAgentError> {
+    let session = session.or(caller.agent_session_key.as_deref());
+    validate_session_key(session)?;
+    let Some(account_id) = caller.account_id.as_deref() else {
+        return Ok(false);
+    };
+    let Some(key) = session_space_key(caller, session, space_id) else {
+        return Ok(false);
+    };
+    let agent_caller = AgentCaller::builder()
+        .tenant_id(caller.tenant_id.clone())
+        .account_id(account_id)
+        .person_id(caller.person_id.clone())
+        .tenant_kind(caller.tenant_kind)
+        .org_role(caller.org_role)
+        .agent_sign_in_id(key.agent_sign_in_id.to_string())
+        .agent(caller.agent.clone())
+        .channel(caller.channel)
+        .build();
+    locked_graph_with_context(context, transaction, &agent_caller, AgentTenantLock::Write).await?;
+    live_agent_in_connection(
+        transaction,
+        key.tenant_id,
+        key.agent_sign_in_id,
+        key.agent_id,
+    )
+    .await?;
+    let now = stored_time(unix_millis(context.clock.now()).map_err(anyhow::Error::from)?)?;
+    upsert_session_space_receipt(transaction, key, admitted_at, now).await
+}
+
+fn session_space_key<'a>(
+    caller: &'a Caller,
+    session: Option<&'a str>,
+    space_id: &'a str,
+) -> Option<SessionSpaceKey<'a>> {
+    let sign_in = caller.agent_sign_in_id.as_deref()?;
+    let agent = caller.agent.as_ref().map(|agent| agent.id.as_str())?;
+    let tenant_id = stored_id(&caller.tenant_id)?;
+    let agent_sign_in_id = stored_id(sign_in)?;
+    let agent_id = stored_id(agent)?;
+    let space_id = stored_id(space_id)?;
+    Some(SessionSpaceKey {
+        tenant_id,
+        agent_sign_in_id,
+        session_key: session.unwrap_or(sign_in),
+        agent_id,
+        space_id,
+    })
+}
+
+async fn upsert_session_space_receipt(
+    transaction: &DatabaseTransaction,
+    key: SessionSpaceKey<'_>,
+    admitted_at: DateTimeWithTimeZone,
+    now: DateTimeWithTimeZone,
+) -> Result<bool, NamedAgentError> {
+    let repo = AgentSessionSpaceRepository::builder()
+        .connection(transaction)
+        .build();
+    if let Some(existing) = repo.find(key).await? {
+        if existing.delivered_for_admitted_at == admitted_at {
+            return Ok(false);
+        }
+        let mut model = existing.into_active_model();
+        model.delivered_for_admitted_at = Set(admitted_at);
+        model.updated_at = Set(now);
+        repo.update(model).await?;
+        return Ok(true);
+    }
+    let model = agent_session_space::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        tenant_id: Set(key.tenant_id),
+        agent_sign_in_id: Set(key.agent_sign_in_id),
+        session_key: Set(key.session_key.to_owned()),
+        agent_id: Set(key.agent_id),
+        space_id: Set(key.space_id),
+        delivered_for_admitted_at: Set(admitted_at),
+        created_at: Set(now),
+        updated_at: Set(now),
+    };
+    repo.insert(model).await?;
+    repo.prune_excess_sessions(key.tenant_id, key.agent_sign_in_id)
+        .await?;
+    Ok(true)
+}
+
 async fn locked_graph(
     state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    tenant_lock: AgentTenantLock,
+) -> Result<(Vec<agent_sign_in::Model>, Option<lorebay_core::OrgRole>), NamedAgentError> {
+    locked_graph_with_context(
+        SignInLockContext::builder()
+            .agent_timers(&state.agent_timers)
+            .server_words(&state.library.settings().server_words)
+            .clock(state.clock.as_ref())
+            .build(),
+        transaction,
+        caller,
+        tenant_lock,
+    )
+    .await
+}
+
+async fn locked_graph_with_context(
+    context: SignInLockContext<'_>,
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
     tenant_lock: AgentTenantLock,
@@ -2107,9 +2264,9 @@ async fn locked_graph(
             return Err(ended_sign_in_error(
                 transaction,
                 requested,
-                &state.agent_timers,
-                &state.library.settings().server_words,
-                state.clock.as_ref(),
+                context.agent_timers,
+                context.server_words,
+                context.clock,
             )
             .await?
             .into());

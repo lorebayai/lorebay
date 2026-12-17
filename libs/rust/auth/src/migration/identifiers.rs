@@ -308,6 +308,20 @@ pub(super) enum AgentSession {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum AgentSessionSpace {
+    AgentId,
+    AgentSignInId,
+    CreatedAt,
+    DeliveredForAdmittedAt,
+    Id,
+    SessionKey,
+    SpaceId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum ConsentHandOff {
     AccountId,
     AgentId,

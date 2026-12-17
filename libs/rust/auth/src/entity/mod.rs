@@ -8,6 +8,7 @@ pub mod account_person;
 pub mod account_previous_email;
 pub mod agent;
 pub mod agent_session;
+pub mod agent_session_space;
 pub mod agent_sign_in;
 pub mod agent_sign_in_agent;
 pub mod consent_hand_off;

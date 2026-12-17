@@ -605,6 +605,15 @@ async fn seed_sign_in_with_dependents(
         &format!("/namespaces/team/agents/{agent_id}/session-start"),
     )
     .await?;
+    team_get(
+        auth,
+        agent_bearer,
+        &format!(
+            "/namespaces/team/session-start?agent_id={agent_id}&session_id=s-retention&space={}",
+            prompt.space.id
+        ),
+    )
+    .await?;
     join_team_space_body(
         auth,
         agent_bearer,

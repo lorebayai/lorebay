@@ -99,21 +99,51 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
         assert_eq!(file["size"], 8);
         assert!(file["completed_at"].as_i64().unwrap() >= file["created_at"].as_i64().unwrap());
         assert_completed(&server, &person, &agent, &task, (&file, true)).await;
+        assert_store_id_part5_once(&server, &agent, &store, version).await;
         let inline = call_version(&server, &agent, "upload_file", json!({"task_id":task["task_id"],"name":"inline.txt","description":"password=secret12","text":format!("Bearer {}", "abcdefghijklmnop"),"content":"Clean inline file content","encoding":"utf-8","size":25}), version).await;
-        let inline_key = inline["key"].as_str().unwrap();
-        assert_eq!(
-            inline["removed"],
-            json!([
-                format!("1 secret removed from {inline_key}'s description; rotate it."),
-                format!("1 secret removed from {inline_key}'s image text; rotate it.")
-            ])
-        );
-        assert_eq!(inline["scanned"], true);
-        assert_eq!(inline["summary"], "password=[secret removed by Lorebay]");
-        assert_eq!(inline["text"], "Bearer [secret removed by Lorebay]");
+        assert_inline_secret_scan(&inline);
     }
     assert_mcp_scan_refusals(&server, &agent).await;
     server.stop().await;
+}
+
+async fn assert_store_id_part5_once(server: &Server, agent: &Value, store: &Value, version: &str) {
+    if version != NEWEST_VERSION {
+        return;
+    }
+    let store_id = store["id"].as_str().unwrap();
+    let first = call_version(
+        server,
+        agent,
+        "upload_file",
+        json!({"store_id": store_id, "sent": 8, "session_id": "s-store"}),
+        version,
+    )
+    .await;
+    assert!(first["rules"].is_array() && first["map"].is_object());
+    let second = call_version(
+        server,
+        agent,
+        "upload_file",
+        json!({"store_id": store_id, "sent": 8, "session_id": "s-store"}),
+        version,
+    )
+    .await;
+    assert!(second.get("rules").is_none() && second.get("map").is_none());
+}
+
+fn assert_inline_secret_scan(inline: &Value) {
+    let inline_key = inline["key"].as_str().unwrap();
+    assert_eq!(
+        inline["removed"],
+        json!([
+            format!("1 secret removed from {inline_key}'s description; rotate it."),
+            format!("1 secret removed from {inline_key}'s image text; rotate it.")
+        ])
+    );
+    assert_eq!(inline["scanned"], true);
+    assert_eq!(inline["summary"], "password=[secret removed by Lorebay]");
+    assert_eq!(inline["text"], "Bearer [secret removed by Lorebay]");
 }
 
 #[tokio::test]
@@ -543,6 +573,22 @@ async fn call_get_file_returns_text_or_metadata_and_enforces_versions_and_access
     tasks::space_member(&server, &person, Method::POST, "viewer").await;
     let viewer = authorize_for(&server, &bob, "Viewer reader").await;
     assert_get_file_versions(&server, &viewer, &text_file, raw_md).await;
+    let first_file = call(
+        &server,
+        &viewer,
+        "get_file",
+        json!({"file_id": text_file["id"], "session_id": "s-file"}),
+    )
+    .await;
+    assert!(first_file["rules"].is_array() && first_file["map"].is_object());
+    let second_file = call(
+        &server,
+        &viewer,
+        "get_file",
+        json!({"file_id": text_file["id"], "session_id": "s-file"}),
+    )
+    .await;
+    assert!(second_file.get("rules").is_none() && second_file.get("map").is_none());
     assert_get_file_nontext(&server, &viewer, &image_file, &bin_file).await;
     assert_get_file_refusals(&server, &person, &viewer, (&text_file, &incomplete)).await;
     server.stop().await;
