@@ -200,9 +200,28 @@
 }
 
 .actions {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-xs);
   min-inline-size: 0;
+}
+
+.actions > :is(p, .actions, .questionOptions) {
+  flex-basis: 100%;
+}
+
+/* A quiet button that starts a row lines its label up with the text above it. */
+.actions:not([data-phone])
+  > [data-variant="ghost"]:is(
+    :first-child,
+    .actions + *,
+    .questionOptions + *
+  ) {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
+.actions[data-phone] {
+  display: grid;
 }
 
 .next {

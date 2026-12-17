@@ -547,7 +547,7 @@ function DecisionScreen({
       {receipt ? (
         <>
           <Receipt receipt={receipt} />
-          <div className={css.actions}>
+          <div className={css.actions} data-phone={phone || undefined}>
             <InboxLink
               href={inboxHref}
               phone={phone}
@@ -570,7 +570,7 @@ function DecisionScreen({
             <ResultVerdictActions
               asker={request.asker.name}
               phone={phone}
-              stacked
+              stacked={phone}
               focused={{
                 disabled,
                 currentTaskKey: request.target.objectKey,
@@ -599,7 +599,8 @@ function DecisionScreen({
             <ReasonForm
               form={reasonFor(request)}
               phone={phone}
-              stacked
+              stacked={phone}
+              actionSize={size}
               focused={{ disabled, focusOnOpen: editor?.focusOnOpen }}
               send={(reason, choice) => {
                 decide(
@@ -619,7 +620,7 @@ function DecisionScreen({
               }}
             />
           ) : (
-            <div className={css.actions}>
+            <div className={css.actions} data-phone={phone || undefined}>
               {mayConfirm && (
                 <Button
                   variant="primary"
@@ -651,14 +652,16 @@ function DecisionScreen({
         </>
       )}
       {onBackToTask && (
-        <Button
-          variant="ghost"
-          size={size}
-          leadingIcon={ArrowLeft}
-          onClick={onBackToTask}
-        >
-          Back to task
-        </Button>
+        <div className={css.actions} data-phone={phone || undefined}>
+          <Button
+            variant="ghost"
+            size={size}
+            leadingIcon={ArrowLeft}
+            onClick={onBackToTask}
+          >
+            Back to task
+          </Button>
+        </div>
       )}
     </Frame>
   );
@@ -881,7 +884,7 @@ function RelayScreen({
           )}
         </section>
       )}
-      <div className={css.actions}>
+      <div className={css.actions} data-phone={phone || undefined}>
         {canDecide && state === "relayed" && (
           <Button
             ref={action}
@@ -987,7 +990,7 @@ function OpenQuestionActions({
 
   if (picked)
     return (
-      <div className={css.actions}>
+      <div className={css.actions} data-phone={size === "touch" || undefined}>
         <p>Send “{picked.label}”?</p>
         <Button
           ref={confirm}
@@ -1336,7 +1339,7 @@ export function CapturedStepUpView({
             navigation={navigation}
           />
           <Notice tone="stale">{view.detail}</Notice>
-          <div className={css.actions}>
+          <div className={css.actions} data-phone={phone || undefined}>
             <InboxLink
               href={inboxHref}
               phone={phone}
