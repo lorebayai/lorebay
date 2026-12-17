@@ -685,17 +685,22 @@ async fn read_task_returns_outline_page_when_requested() {
     let read = list_page(&server, &other, &path, &[("include_outline", "true")]).await;
     let newest: Vec<_> = expected.iter().rev().collect();
     assert_eq!(read["outline"], json!({"items":newest,"omitted":0}));
-    for tokens in [&bob, &other] {
+    for (tokens, includes) in [
+        (&bob, "`include_outline` or `include_results`"),
+        (&other, "`include_results`"),
+    ] {
         assert_eq!(
             walk(&server, tokens, &format!("{path}/outline"), "2", 5).await,
             expected
         );
-        assert_problem(
+        let refused = assert_problem(
             list_response(&path, &server, tokens, &[("cursor", "invalid")]).await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         )
         .await;
+        let detail = format!("Send a cursor with {includes}.");
+        assert_eq!(refused["errors"][0]["detail"], detail);
     }
     assert!(
         expected

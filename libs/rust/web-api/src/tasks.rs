@@ -1056,7 +1056,11 @@ impl ReadTaskQuery {
         (self.include_outline, self.include_results)
     }
 
-    fn include(&self, page: &PageQuery) -> Result<Option<TaskInclude>, ApiProblem> {
+    fn include(
+        &self,
+        caller: &Caller,
+        page: &PageQuery,
+    ) -> Result<Option<TaskInclude>, ApiProblem> {
         match self.included() {
             (true, true) => Err(ApiProblem::invalid(
                 "include_results",
@@ -1068,7 +1072,11 @@ impl ReadTaskQuery {
             (false, false) if page.cursor().is_some() => Err(ApiProblem::invalid(
                 "cursor",
                 "invalid",
-                "Send a cursor with `include_outline` or `include_results`.",
+                if caller.is_agent() {
+                    "Send a cursor with `include_results`."
+                } else {
+                    "Send a cursor with `include_outline` or `include_results`."
+                },
             )),
             (false, false) => Ok(None),
         }
@@ -1579,7 +1587,7 @@ pub(crate) async fn read<S: WebApiState>(
         }
         query => {
             let page = page?;
-            query?.0.include(&page)?
+            query?.0.include(&caller, &page)?
         }
     };
     let task = read_task(
