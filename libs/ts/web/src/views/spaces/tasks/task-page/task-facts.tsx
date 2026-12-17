@@ -65,6 +65,7 @@ export function Facts({
         { id: "elapsed", label: "Working for", value: elapsed },
       ]
     : view.scene.facts;
+  if (!facts.length) return null;
   const list = (
     <FactList
       phone={view.phone}

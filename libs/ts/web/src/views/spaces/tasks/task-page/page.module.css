@@ -221,6 +221,10 @@
   padding-block: var(--space-sm) var(--space-md);
 }
 
+.phoneFacts:empty {
+  display: none;
+}
+
 .page[data-phone] .titleRow > span {
   float: inline-end;
   margin-block-end: -12px;

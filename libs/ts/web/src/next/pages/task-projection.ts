@@ -103,36 +103,13 @@ function waitFact(request: WaitingRequest, clock: TaskClock): Fact {
   };
 }
 
-function dayFact(
-  id: string,
-  label: string,
-  at: string | null,
-  clock: TaskClock,
-): Fact[] {
-  return at ? [{ id, label, value: day(at, clock), figure: "day" }] : [];
-}
-
 function taskFacts(task: TaskDetail, clock: TaskClock): Fact[] {
   const agent = agentName(task);
   return [
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent }]
       : []),
-    { id: "sponsor", label: "For", value: task.person, who: task.person },
     ...task.waiting_requests.map((request) => waitFact(request, clock)),
-    ...dayFact("created", "Created", task.created_at, clock),
-    ...dayFact("started", "Started", task.started_at, clock),
-    ...dayFact("ended", "Ended", task.ended_at, clock),
-    ...(task.result_version > 0
-      ? [
-          {
-            id: "version",
-            label: "Version",
-            value: String(task.result_version),
-            figure: "versions" as const,
-          },
-        ]
-      : []),
   ];
 }
 
@@ -399,6 +376,7 @@ export function projectTask(
     },
     files: task.files.map((file) => taskFile(file, task)),
     taskRecord: {
+      created: day(task.created_at, clock),
       started: task.started_at ? day(task.started_at, clock) : undefined,
       ended: task.ended_at ? day(task.ended_at, clock) : undefined,
     },

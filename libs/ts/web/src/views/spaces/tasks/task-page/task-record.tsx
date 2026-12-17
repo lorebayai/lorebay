@@ -6,6 +6,7 @@ import type { TaskView } from "./use-task";
 import css from "./task-record.module.css";
 
 export interface TaskRecord {
+  created?: string;
   started?: string;
   ended?: string;
   attempt?: number;
@@ -38,6 +39,9 @@ export function TaskRecordFacts({ view }: { view: TaskView }) {
       {showGoal && <RecordRow label="Goal" value={goalValue} />}
       {taskRecord?.attempt !== undefined && taskRecord.attempt > 1 && (
         <RecordRow label="Attempt" value={taskRecord.attempt} />
+      )}
+      {taskRecord?.created && (
+        <RecordRow label="Created" value={taskRecord.created} />
       )}
       {taskRecord?.started && (
         <RecordRow label="Started" value={taskRecord.started} />
