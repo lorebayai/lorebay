@@ -553,6 +553,12 @@ export const CancelRefused: Story = {
     await expect(
       await page.findByRole("alert", undefined, { timeout: 3_000 }),
     ).toHaveTextContent("T-62 isn’t abandoned, so only its agent ends it.");
+    const refusedConfirm = page.getByRole("button", {
+      name: "Yes, cancel task",
+    });
+    await expect(refusedConfirm).toBeVisible();
+    await expect(refusedConfirm).toHaveAttribute("aria-disabled", "true");
+    await expect(refusedConfirm).toHaveAttribute("data-disabled", "");
     await expect(
       page.getByRole("textbox", { name: "Reason (required)" }),
     ).toHaveValue(cancelReason);

@@ -173,7 +173,9 @@ export class TaskPage {
 
   /** Closes a refused cancel, which offers no second try. */
   async leaveRefusedCancel(dialog: Locator): Promise<void> {
-    await expect(this.sendReason(dialog)).toBeDisabled();
+    await expect(
+      dialog.getByRole("button", { name: "Yes, cancel task", exact: true }),
+    ).toBeDisabled();
     await dialog
       .getByRole("button", { name: "Keep the task", exact: true })
       .click();
