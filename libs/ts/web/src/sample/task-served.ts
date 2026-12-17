@@ -532,7 +532,7 @@ export const servedContent: Partial<
     failed: {
       failure:
         "The shared launch deck needs a password, and none was given with the task.",
-      tried: "Tried the workspace default deck password twice without access.",
+      tried: "Used the workspace default deck password twice without access.",
       needs: "The shared deck password from the launch lead.",
       next: "Run the preview export once the password is shared.",
     },

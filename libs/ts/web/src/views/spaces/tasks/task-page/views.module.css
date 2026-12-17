@@ -444,11 +444,11 @@
 }
 
 .markdownWrap [data-table-scroll][data-fade-start] {
-  --table-edge-start: var(--space-xl);
+  --table-edge-start: var(--space-control-lg);
 }
 
 .markdownWrap [data-table-scroll][data-fade-end] {
-  --table-edge-end: var(--space-xl);
+  --table-edge-end: var(--space-control-lg);
 }
 
 @container page (width >= 44rem) {
@@ -544,6 +544,11 @@
   .details > div {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3xs);
+  }
+
+  .reasons dd,
+  .details dd {
+    text-wrap: wrap;
   }
 
   .path {

@@ -121,7 +121,14 @@ export function CancelTaskDialog({
   const consequence = (
     <>
       Closes the task. <Name name={agent} /> can keep working.{" "}
-      {sponsorIsViewer ? "You are told why." : `${sponsor} is told why.`}
+      {sponsorIsViewer ? (
+        "You are told\u00a0why."
+      ) : (
+        <>
+          <span className={css.personName}>{sponsor}</span>
+          {" is told\u00a0why."}
+        </>
+      )}
     </>
   );
   return (
