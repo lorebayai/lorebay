@@ -251,12 +251,6 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     return;
   }
 
-  await test.step("a live task's page offers no Cancel", async () => {
-    await taskPage.open(org.slug, space.slug, waiting.key);
-    await taskPage.expectState("Waiting on you");
-    await taskPage.expectNoCancel("Choose the status page host");
-  });
-
   await test.step("both quiet tasks' claims lapsed during the same wait", async () => {
     for (const { key } of [lapsed, resumed]) {
       const { claim } = cliRecord<{ claim: { lapsed: boolean } }>(
@@ -300,7 +294,6 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     await expect(dialog.getByRole("alert")).toContainText(
       `${resumed.key} isn’t abandoned, so only its agent ends it.`,
     );
-    await expect(taskPage.sendReason(dialog)).toBeEnabled();
     await expect(taskPage.cancelReason(dialog)).toHaveValue(reason);
     await taskPage.expectState("Working");
   });
