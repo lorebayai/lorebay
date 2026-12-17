@@ -19,8 +19,10 @@ use lorebay_core::{
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
 
+use crate::catalog::ToolName;
 use crate::error::ToolError;
 use crate::idempotency::{WriteCall, keyed_write, take_key};
+use crate::registry::{RegisteredTool, ToolHandler};
 
 mod files;
 mod knowledge;
@@ -28,6 +30,7 @@ mod knowledge;
 const MAX_UNKNOWN_FIELDS: usize = 16;
 const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
 const NESTED_FIELDS: &[&str] = &["reason", "result"];
+const PAGING_FIELDS: &[&str] = &["limit", "cursor"];
 const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
 
 #[derive(Debug)]
@@ -136,6 +139,9 @@ impl Arguments {
     }
 
     pub fn include(&self, caller: &Caller) -> Result<Option<TaskInclude>, ToolError> {
+        if previews(caller, &self.values) {
+            return Ok(Some(TaskInclude::Preview(checkpoint_size)));
+        }
         if self.enabled("include_results") {
             if self.enabled("include_outline") {
                 return Err(ToolError::validation_field(
@@ -147,26 +153,21 @@ impl Arguments {
             return self.page().map(TaskInclude::Results).map(Some);
         }
         if self.enabled("include_outline") {
-            if caller.is_agent() {
-                return Ok(Some(TaskInclude::Preview(checkpoint_size)));
-            }
             return self.page().map(TaskInclude::Outline).map(Some);
         }
-        if self.values.contains_key("limit") {
-            return Err(ToolError::validation_field(
-                "limit",
-                "invalid",
-                "`limit` requires `include_outline` or `include_results`.",
-            ));
-        }
-        if self.values.contains_key("cursor") {
-            return Err(ToolError::validation_field(
-                "cursor",
-                "invalid",
-                "`cursor` requires `include_outline` or `include_results`.",
-            ));
-        }
-        Ok(None)
+        let Some(name) = PAGING_FIELDS.iter().find(|name| self.contains(name)) else {
+            return Ok(None);
+        };
+        let includes = if caller.is_agent() {
+            "`include_results`"
+        } else {
+            "`include_outline` or `include_results`"
+        };
+        Err(ToolError::validation_field(
+            name,
+            "invalid",
+            &format!("`{name}` requires {includes}."),
+        ))
     }
 
     pub fn checkpoint(&self) -> Result<NewCheckpoint, ToolError> {
@@ -595,22 +596,35 @@ impl Arguments {
     }
 }
 
-pub(crate) fn validate_schema(tool: &Tool, values: Option<&JsonObject>) -> Result<(), ToolError> {
+pub(crate) fn validate_schema(
+    tool: &RegisteredTool,
+    caller: &Caller,
+    values: Option<&JsonObject>,
+) -> Result<(), ToolError> {
     let empty = JsonObject::new();
     let values = values.unwrap_or(&empty);
-    if !tool
-        .input_schema
-        .get("properties")
-        .is_some_and(Value::is_object)
-    {
+    let schema = &tool.definition.input_schema;
+    if !schema.get("properties").is_some_and(Value::is_object) {
         return Err(ToolError::internal());
     }
-    let schema = Value::Object((*tool.input_schema).clone());
-    let errors = schema_errors("", values, &schema);
+    let mut errors = schema_errors("", values, &Value::Object((**schema).clone()));
+    if ignores_paging(tool, caller, values) {
+        errors.retain(|error| !PAGING_FIELDS.contains(&error.field.as_ref()));
+    }
     if !errors.is_empty() {
         return Err(ToolError::validation_fields(errors));
     }
     Ok(())
+}
+
+fn ignores_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> bool {
+    matches!(tool.handler, ToolHandler::Core(ToolName::GetTask)) && previews(caller, values)
+}
+
+/// Whether the read answers an agent's checkpoint preview, which takes no paging.
+fn previews(caller: &Caller, values: &JsonObject) -> bool {
+    let enabled = |name| values.get(name) == Some(&Value::Bool(true));
+    caller.is_agent() && enabled("include_outline") && !enabled("include_results")
 }
 
 fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {

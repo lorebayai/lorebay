@@ -1157,6 +1157,8 @@ async fn call_get_task_returns_outline_page_when_requested() {
         let error = call_error(&server, &agent, "get_task", arguments).await;
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
+        let detail = format!("`{field}` requires `include_results`.");
+        assert_eq!(error["detail"], detail);
     }
     server.stop().await;
 }
@@ -1182,22 +1184,25 @@ async fn read_previews(
 }
 
 async fn assert_preview_boundary(server: &Server, agent: &Value) {
-    for (excess, expected) in [(0, 20_000), (1, 24)] {
+    for (older, excess, kept) in [(2, 0, 2), (2, 1, 1), (1, 1, 0)] {
         let task = tasks::create(server, agent, SPACE, "Large checkpoint").await;
-        tasks::append(server, agent, &task, "Older").await;
+        let mut expected = Vec::new();
+        for _ in 0..older {
+            let added = tasks::append(server, agent, &task, "Older").await;
+            expected.insert(0, with_millis(added["checkpoint"].clone()));
+        }
         let (_, web) = read_previews(server, agent, &task, None).await;
         let others = web["outline"].to_string().chars().count() - "null".len() + "\"\"".len();
         let body = "é".repeat(20_000 - others + excess);
         let newest = json!({"task_id":task["task_id"],"headline":"Newer","body":body});
         let newest = call(server, agent, "add_checkpoint", newest).await;
+        expected.insert(0, newest["checkpoint"].clone());
         let (read, web) = read_previews(server, agent, &task, None).await;
-        let preview = json!({"items":[newest["checkpoint"]],"omitted":1});
-        assert_eq!(read["outline"], preview);
-        assert_eq!(web["outline"].to_string().chars().count(), expected);
+        let preview = |kept| json!({"items":expected[..kept],"omitted":older + 1 - kept});
+        assert_eq!(read["outline"], preview(older));
+        assert_eq!(with_millis(web["outline"].clone()), preview(kept));
         if excess == 0 {
-            assert_eq!(with_millis(web["outline"].clone()), preview);
-        } else {
-            assert_eq!(web["outline"], json!({"items":[],"omitted":2}));
+            assert_eq!(web["outline"].to_string().chars().count(), 20_000);
         }
     }
 }

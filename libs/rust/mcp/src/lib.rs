@@ -28,7 +28,6 @@ use lorebay_problem::InvalidField;
 use lorebay_types::Released;
 
 use arguments::Arguments;
-use catalog::ToolName;
 use error::{ToolError, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
@@ -245,10 +244,9 @@ impl McpServer {
         &self,
         tool: &RegisteredTool,
         caller: &mut Caller,
-        mut request: CallToolRequestParams,
+        request: CallToolRequestParams,
     ) -> Result<CallToolResult, ToolError> {
-        drop_preview_paging(tool, caller, request.arguments.as_mut());
-        let (agent, session) = selectors(tool, request.arguments.as_ref())?;
+        let (agent, session) = selectors(tool, caller, request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
         if caller.is_agent() && request.name.as_ref() != "join_space" {
@@ -383,22 +381,9 @@ fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {
     }
 }
 
-/// Drops the paging an agent's checkpoint preview ignores, so no value of it is refused.
-fn drop_preview_paging(tool: &RegisteredTool, caller: &Caller, values: Option<&mut JsonObject>) {
-    let Some(values) = values else { return };
-    let enabled = |name| values.get(name) == Some(&Value::Bool(true));
-    if matches!(tool.handler, ToolHandler::Core(ToolName::GetTask))
-        && caller.is_agent()
-        && enabled("include_outline")
-        && !enabled("include_results")
-    {
-        values.remove("limit");
-        values.remove("cursor");
-    }
-}
-
 fn selectors<'a>(
     tool: &RegisteredTool,
+    caller: &Caller,
     arguments: Option<&'a JsonObject>,
 ) -> Result<(Option<&'a str>, Option<&'a str>), ToolError> {
     let origin = match &tool.handler {
@@ -406,7 +391,7 @@ fn selectors<'a>(
         ToolHandler::Host(tool) => tool.origin,
     };
     if origin != crate::ToolOrigin::HostExtension {
-        arguments::validate_schema(&tool.definition, arguments)?;
+        arguments::validate_schema(tool, caller, arguments)?;
     } else {
         let errors = ["agent_id", "session_id"]
             .into_iter()
