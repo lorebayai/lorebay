@@ -2216,7 +2216,7 @@ async fn upsert_session_space_receipt(
         updated_at: Set(now),
     };
     repo.insert(model).await?;
-    repo.prune_excess_sessions(key.tenant_id, key.agent_sign_in_id)
+    repo.prune_excess_sessions(key.tenant_id, key.agent_sign_in_id, key.session_key)
         .await?;
     Ok(true)
 }

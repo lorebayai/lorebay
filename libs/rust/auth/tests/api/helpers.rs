@@ -129,6 +129,10 @@ impl SettableClock {
     pub fn set(&self, now: SystemTime) {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
     }
+
+    pub fn reset(&self) {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 impl Clock for SettableClock {

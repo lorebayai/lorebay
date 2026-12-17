@@ -44,6 +44,20 @@ enum AgentSession {
 }
 
 #[derive(DeriveIden)]
+enum AgentSessionSpace {
+    AgentId,
+    AgentSignInId,
+    CreatedAt,
+    DeliveredForAdmittedAt,
+    Id,
+    SessionKey,
+    SpaceId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 enum AgentSignIn {
     AccountId,
     CreatedAt,
@@ -196,6 +210,7 @@ async fn auth_composite_foreign_keys_refuse_cross_tenant_links() -> Result<()> {
         verify_agent_sign_in(database, &ctx).await?;
         verify_agent_sign_in_agent(database, &ctx).await?;
         verify_agent_session(database, &ctx).await?;
+        verify_agent_session_space(database, &ctx).await?;
         verify_consent_hand_off(database, &ctx).await?;
         verify_oauth_code(database, &ctx).await?;
         verify_setup_link(database, &ctx).await?;
@@ -658,6 +673,101 @@ async fn verify_agent_session(db: &Database, ctx: &Fixtures) -> Result<()> {
     Ok(())
 }
 
+async fn verify_agent_session_space(db: &Database, ctx: &Fixtures) -> Result<()> {
+    assert_fk_error(
+        insert_agent_session_space(
+            db,
+            (ctx.org_a, ctx.sign_in_b, ctx.agent_a, ctx.space_a),
+            ctx,
+        )
+        .await,
+        "agent_session_space cross-tenant sign_in insert",
+    );
+    assert_fk_error(
+        insert_agent_session_space(
+            db,
+            (ctx.org_a, ctx.sign_in_a, ctx.agent_b, ctx.space_a),
+            ctx,
+        )
+        .await,
+        "agent_session_space cross-tenant agent insert",
+    );
+    assert_fk_error(
+        insert_agent_session_space(
+            db,
+            (ctx.org_a, ctx.sign_in_a, ctx.agent_a, ctx.space_b),
+            ctx,
+        )
+        .await,
+        "agent_session_space cross-tenant space_id insert",
+    );
+    let valid_id = Uuid::now_v7();
+    insert_agent_session_space_with_id(
+        db,
+        valid_id,
+        (ctx.org_a, ctx.sign_in_a, ctx.agent_a, ctx.space_a),
+        ctx,
+    )
+    .await?;
+    verify_agent_session_space_updates(db, valid_id, ctx).await
+}
+
+async fn verify_agent_session_space_updates(
+    db: &Database,
+    valid_id: Uuid,
+    ctx: &Fixtures,
+) -> Result<()> {
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(AgentSessionSpace::Table)
+                .value(AgentSessionSpace::AgentSignInId, ctx.sign_in_b)
+                .and_where(Expr::col(AgentSessionSpace::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "agent_session_space cross-tenant sign_in update",
+    );
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(AgentSessionSpace::Table)
+                .value(AgentSessionSpace::AgentId, ctx.agent_b)
+                .and_where(Expr::col(AgentSessionSpace::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "agent_session_space cross-tenant agent update",
+    );
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(AgentSessionSpace::Table)
+                .value(AgentSessionSpace::SpaceId, ctx.space_b)
+                .and_where(Expr::col(AgentSessionSpace::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "agent_session_space cross-tenant space_id update",
+    );
+    assert_fk_error(
+        exec_write(
+            db,
+            &Query::update()
+                .table(AgentSessionSpace::Table)
+                .value(AgentSessionSpace::TenantId, ctx.org_b)
+                .and_where(Expr::col(AgentSessionSpace::Id).eq(valid_id))
+                .to_owned(),
+        )
+        .await,
+        "agent_session_space cross-tenant tenant_id update",
+    );
+    Ok(())
+}
+
 async fn verify_consent_hand_off(db: &Database, ctx: &Fixtures) -> Result<()> {
     assert_fk_error(
         insert_hand_off(db, (ctx.org_a, ctx.sign_in_b, None, ctx.space_a), ctx).await,
@@ -1105,6 +1215,51 @@ async fn insert_agent_session_with_id(
                 agent_sign_in_id.into(),
                 id.simple().to_string().into(),
                 agent_id.into(),
+                ctx.now.into(),
+                ctx.now.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+}
+
+async fn insert_agent_session_space(
+    db: &Database,
+    ids: (Uuid, Uuid, Uuid, Uuid),
+    ctx: &Fixtures,
+) -> Result<ExecResult, DbErr> {
+    insert_agent_session_space_with_id(db, Uuid::now_v7(), ids, ctx).await
+}
+
+async fn insert_agent_session_space_with_id(
+    db: &Database,
+    id: Uuid,
+    (tenant_id, agent_sign_in_id, agent_id, space_id): (Uuid, Uuid, Uuid, Uuid),
+    ctx: &Fixtures,
+) -> Result<ExecResult, DbErr> {
+    exec_write(
+        db,
+        &Query::insert()
+            .into_table(AgentSessionSpace::Table)
+            .columns([
+                AgentSessionSpace::Id,
+                AgentSessionSpace::TenantId,
+                AgentSessionSpace::AgentSignInId,
+                AgentSessionSpace::SessionKey,
+                AgentSessionSpace::AgentId,
+                AgentSessionSpace::SpaceId,
+                AgentSessionSpace::DeliveredForAdmittedAt,
+                AgentSessionSpace::CreatedAt,
+                AgentSessionSpace::UpdatedAt,
+            ])
+            .values_panic([
+                id.into(),
+                tenant_id.into(),
+                agent_sign_in_id.into(),
+                id.simple().to_string().into(),
+                agent_id.into(),
+                space_id.into(),
+                ctx.now.into(),
                 ctx.now.into(),
                 ctx.now.into(),
             ])

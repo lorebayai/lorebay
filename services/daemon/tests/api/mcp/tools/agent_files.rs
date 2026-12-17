@@ -108,15 +108,13 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
 }
 
 async fn assert_store_id_part5_once(server: &Server, agent: &Value, store: &Value, version: &str) {
-    if version != NEWEST_VERSION {
-        return;
-    }
     let store_id = store["id"].as_str().unwrap();
+    let session_id = format!("s-store-{version}");
     let first = call_version(
         server,
         agent,
         "upload_file",
-        json!({"store_id": store_id, "sent": 8, "session_id": "s-store"}),
+        json!({"store_id": store_id, "sent": 8, "session_id": session_id}),
         version,
     )
     .await;
@@ -125,7 +123,7 @@ async fn assert_store_id_part5_once(server: &Server, agent: &Value, store: &Valu
         server,
         agent,
         "upload_file",
-        json!({"store_id": store_id, "sent": 8, "session_id": "s-store"}),
+        json!({"store_id": store_id, "sent": 8, "session_id": session_id}),
         version,
     )
     .await;

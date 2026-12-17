@@ -43,16 +43,23 @@ impl<C: ConnectionTrait> AgentSessionSpaceRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn prune_excess_sessions(&self, tenant: Uuid, sign_in: Uuid) -> Result<(), DbErr> {
+    pub async fn prune_excess_sessions(
+        &self,
+        tenant: Uuid,
+        sign_in: Uuid,
+        keep_session_key: &str,
+    ) -> Result<(), DbErr> {
         let excess = Entity::find()
             .select_only()
             .column(Column::SessionKey)
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentSignInId.eq(sign_in))
+            .filter(Column::SessionKey.ne(keep_session_key))
             .group_by(Column::SessionKey)
             .order_by_desc(Column::UpdatedAt.max())
+            .order_by_desc(Column::CreatedAt.max())
             .order_by_desc(Column::SessionKey)
-            .offset(MAX_TRACKED_SESSIONS)
+            .offset(MAX_TRACKED_SESSIONS - 1)
             .limit(u64::from(u32::MAX))
             .into_tuple::<String>()
             .all(self.connection)
