@@ -1079,6 +1079,7 @@ function TaskState({
               : sample.content.now.drafts?.map((draft) => ({
                   ...draft,
                   href: draftAddress,
+                  url: undefined,
                 })),
           suggestions,
         },

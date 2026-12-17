@@ -120,7 +120,11 @@ export function TaskPageView(props: TaskPageViewProps) {
                   drafts: props.content.now.drafts?.flatMap((draft) => {
                     if (draft.url !== undefined)
                       return [
-                        { ...draft, url: taskSourceHref(scope, draft.url) },
+                        {
+                          ...draft,
+                          href: undefined,
+                          url: taskSourceHref(scope, draft.url),
+                        },
                       ];
                     if (draft.href === undefined) return [draft];
                     const address = allowedRouteHref(

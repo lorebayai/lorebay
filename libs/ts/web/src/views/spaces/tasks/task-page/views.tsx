@@ -53,15 +53,19 @@ type Reference = {
 type Draft = {
   id: string;
   label: string;
-  href?: string;
   kind?: FileKind;
   /** Bytes. */
   size?: number;
   unscanned?: boolean;
   host?: string;
-  /** A recorded link's address, opened in a new tab. */
-  url?: string;
-};
+} & (
+  | { href?: string; url?: never }
+  | {
+      href?: never;
+      /** A recorded link's address, opened in a new tab. */
+      url?: string;
+    }
+);
 
 type TaskReference = Reference & { agent: string; state: string };
 
