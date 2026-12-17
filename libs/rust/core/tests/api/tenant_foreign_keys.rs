@@ -9,7 +9,7 @@ use lorebay_core::{
     VerifyTaskInput, change_task, create_space, finish_task, link_agent_file, plan_task,
     put_agent_file_part, read_space, verify_task,
 };
-use sea_orm::sea_query::{Expr, ExprTrait, Query, SimpleExpr};
+use sea_orm::sea_query::{Expr, ExprTrait, InsertStatement, Query, SimpleExpr};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, SqlErr, StatementBuilder};
 use uuid::Uuid;
 
@@ -18,6 +18,39 @@ use super::helpers::{
     Fixture, SPACE, append, complete, new_task, register, target, title, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
+
+#[derive(DeriveIden)]
+enum AgentArrival {
+    Acknowledged,
+    ActorPersonId,
+    AgentId,
+    CreatedAt,
+    Id,
+    Kind,
+    PersonId,
+    RequestId,
+    Seq,
+    SpaceId,
+    Table,
+    TargetSessionKey,
+    TargetSignInId,
+    TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum AgentArrivalAck {
+    AgentId,
+    CreatedAt,
+    Id,
+    RequestFloorSeq,
+    SeenSeq,
+    SessionKey,
+    SignInId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
 
 #[derive(DeriveIden)]
 enum AgentDepartureNotice {
@@ -247,6 +280,16 @@ async fn task_and_file_composite_foreign_keys_refuse_cross_tenant_links() {
     }
     if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
         with_postgres(verify_task_and_file_foreign_keys).await;
+    }
+}
+
+#[tokio::test]
+async fn agent_arrival_composite_foreign_keys_refuse_cross_tenant_links() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("postgres") {
+        with_sqlite(async |fixture, _| verify_agent_arrival_foreign_keys(fixture).await).await;
+    }
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
+        with_postgres(verify_agent_arrival_foreign_keys).await;
     }
 }
 
@@ -1641,4 +1684,285 @@ fn assert_fk_error<T: Debug>(result: Result<T, DbErr>, label: &str) {
         ),
         "{label}: expected foreign key violation, got {result:?}"
     );
+}
+
+async fn verify_agent_arrival_foreign_keys(fixture: &Fixture) {
+    let refs = seed_task_and_file_refs(fixture).await;
+    verify_agent_arrival_updates(fixture, &refs).await;
+    verify_agent_arrival_inserts(fixture, &refs).await;
+}
+
+async fn verify_agent_arrival_updates(fixture: &Fixture, refs: &TaskFileRefs) {
+    let (cancel_id, request_id) = seed_valid_agent_arrivals(fixture, refs).await;
+    let task_b = task_id_expr(refs.space_b, 1);
+    for (label, id, col, val) in [
+        (
+            "agent_arrival cross-tenant space_id update",
+            cancel_id,
+            AgentArrival::SpaceId,
+            SimpleExpr::from(refs.space_b),
+        ),
+        (
+            "agent_arrival cross-tenant task_id update",
+            cancel_id,
+            AgentArrival::TaskId,
+            task_b,
+        ),
+        (
+            "agent_arrival cross-tenant actor_person_id update",
+            cancel_id,
+            AgentArrival::ActorPersonId,
+            SimpleExpr::from(refs.person_b),
+        ),
+        (
+            "agent_arrival cross-tenant person_id update",
+            request_id,
+            AgentArrival::PersonId,
+            SimpleExpr::from(refs.person_b),
+        ),
+        (
+            "agent_arrival cross-tenant tenant_id update",
+            cancel_id,
+            AgentArrival::TenantId,
+            SimpleExpr::from(refs.tenant_b),
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(AgentArrival::Table)
+                .value(col, val)
+                .and_where(Expr::col(AgentArrival::Id).eq(id)),
+            label,
+        )
+        .await;
+    }
+}
+
+async fn seed_valid_agent_arrivals(fixture: &Fixture, refs: &TaskFileRefs) -> (Uuid, Uuid) {
+    let cancel_id = Uuid::now_v7();
+    insert_agent_arrival_row(
+        fixture,
+        refs,
+        (cancel_id, refs.tenant_a, 1, "cancellation"),
+        (
+            Some(refs.space_a),
+            Some(task_id_expr(refs.space_a, 1)),
+            None,
+            Some(refs.person_a),
+        ),
+        (Some(refs.agent_a), None),
+    )
+    .await
+    .unwrap();
+    let request_id = Uuid::now_v7();
+    insert_agent_arrival_row(
+        fixture,
+        refs,
+        (request_id, refs.tenant_a, 2, "request"),
+        (Some(refs.space_a), None, Some(refs.person_a), None),
+        (None, None),
+    )
+    .await
+    .unwrap();
+    (cancel_id, request_id)
+}
+
+async fn verify_agent_arrival_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
+    for (label, tenant_id, seq, kind, refs_tuple, agent_pair) in agent_arrival_insert_cases(refs) {
+        exec_fk_error(
+            fixture,
+            &agent_arrival_insert_query(
+                refs,
+                (Uuid::now_v7(), tenant_id, seq, kind),
+                refs_tuple,
+                agent_pair,
+            ),
+            label,
+        )
+        .await;
+    }
+    insert_agent_arrival_row(
+        fixture,
+        refs,
+        (Uuid::now_v7(), refs.tenant_a, 15, "cancellation"),
+        (None, None, None, None),
+        (
+            Some(Uuid::now_v7()),
+            Some((Uuid::now_v7(), "unconstrained-sess")),
+        ),
+    )
+    .await
+    .unwrap();
+    verify_agent_arrival_ack_tenant_fk(fixture, refs).await;
+}
+
+type AgentArrivalInsertCase = (
+    &'static str,
+    Uuid,
+    i64,
+    &'static str,
+    (Option<Uuid>, Option<SimpleExpr>, Option<Uuid>, Option<Uuid>),
+    (Option<Uuid>, Option<(Uuid, &'static str)>),
+);
+
+fn agent_arrival_insert_cases(refs: &TaskFileRefs) -> [AgentArrivalInsertCase; 5] {
+    let task_b = task_id_expr(refs.space_b, 1);
+    [
+        (
+            "agent_arrival cross-tenant space_id insert",
+            refs.tenant_a,
+            10,
+            "cancellation",
+            (Some(refs.space_b), None, None, None),
+            (Some(refs.agent_a), None),
+        ),
+        (
+            "agent_arrival cross-tenant task_id insert",
+            refs.tenant_a,
+            11,
+            "cancellation",
+            (Some(refs.space_a), Some(task_b), None, None),
+            (Some(refs.agent_a), None),
+        ),
+        (
+            "agent_arrival cross-tenant actor_person_id insert",
+            refs.tenant_a,
+            12,
+            "cancellation",
+            (Some(refs.space_a), None, None, Some(refs.person_b)),
+            (Some(refs.agent_a), None),
+        ),
+        (
+            "agent_arrival cross-tenant person_id insert",
+            refs.tenant_a,
+            13,
+            "request",
+            (Some(refs.space_a), None, Some(refs.person_b), None),
+            (None, None),
+        ),
+        (
+            "agent_arrival nonexistent tenant_id insert",
+            Uuid::now_v7(),
+            14,
+            "cancellation",
+            (None, None, None, None),
+            (Some(refs.agent_a), None),
+        ),
+    ]
+}
+
+async fn verify_agent_arrival_ack_tenant_fk(fixture: &Fixture, refs: &TaskFileRefs) {
+    for (label, tenant_id, ok) in [
+        (
+            "agent_arrival_ack same-tenant unconstrained agent insert",
+            refs.tenant_a,
+            true,
+        ),
+        (
+            "agent_arrival_ack nonexistent tenant_id insert",
+            Uuid::now_v7(),
+            false,
+        ),
+    ] {
+        let res = fixture
+            .database
+            .execute(
+                Query::insert()
+                    .into_table(AgentArrivalAck::Table)
+                    .columns([
+                        AgentArrivalAck::Id,
+                        AgentArrivalAck::TenantId,
+                        AgentArrivalAck::AgentId,
+                        AgentArrivalAck::SignInId,
+                        AgentArrivalAck::SessionKey,
+                        AgentArrivalAck::SeenSeq,
+                        AgentArrivalAck::RequestFloorSeq,
+                        AgentArrivalAck::UpdatedAt,
+                        AgentArrivalAck::CreatedAt,
+                    ])
+                    .values_panic([
+                        Uuid::now_v7().into(),
+                        tenant_id.into(),
+                        Uuid::now_v7().into(),
+                        Uuid::now_v7().into(),
+                        "unconstrained-ack".into(),
+                        0_i64.into(),
+                        0_i64.into(),
+                        refs.now.into(),
+                        refs.now.into(),
+                    ]),
+            )
+            .await;
+        if ok {
+            res.unwrap();
+        } else {
+            assert_fk_error(res, label);
+        }
+    }
+}
+
+async fn insert_agent_arrival_row(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    meta: (Uuid, Uuid, i64, &str),
+    links: (Option<Uuid>, Option<SimpleExpr>, Option<Uuid>, Option<Uuid>),
+    agent_target: (Option<Uuid>, Option<(Uuid, &str)>),
+) -> Result<sea_orm::ExecResult, DbErr> {
+    fixture
+        .database
+        .execute(&agent_arrival_insert_query(refs, meta, links, agent_target))
+        .await
+}
+
+fn agent_arrival_insert_query(
+    refs: &TaskFileRefs,
+    (id, tenant_id, seq, kind): (Uuid, Uuid, i64, &str),
+    (space_id, task_id, person_id, actor_person_id): (
+        Option<Uuid>,
+        Option<SimpleExpr>,
+        Option<Uuid>,
+        Option<Uuid>,
+    ),
+    (agent_id, target_session): (Option<Uuid>, Option<(Uuid, &str)>),
+) -> InsertStatement {
+    let (target_sign_in_id, target_session_key) = match target_session {
+        Some((sign_in, key)) => (Some(sign_in), Some(key)),
+        None => (None, None),
+    };
+    Query::insert()
+        .into_table(AgentArrival::Table)
+        .columns([
+            AgentArrival::Id,
+            AgentArrival::TenantId,
+            AgentArrival::Seq,
+            AgentArrival::SpaceId,
+            AgentArrival::AgentId,
+            AgentArrival::PersonId,
+            AgentArrival::Kind,
+            AgentArrival::RequestId,
+            AgentArrival::TaskId,
+            AgentArrival::ActorPersonId,
+            AgentArrival::TargetSignInId,
+            AgentArrival::TargetSessionKey,
+            AgentArrival::Acknowledged,
+            AgentArrival::CreatedAt,
+        ])
+        .values_panic([
+            id.into(),
+            tenant_id.into(),
+            seq.into(),
+            space_id.into(),
+            agent_id.into(),
+            person_id.into(),
+            kind.into(),
+            Option::<Uuid>::None.into(),
+            task_id.unwrap_or_else(|| Option::<Uuid>::None.into()),
+            actor_person_id.into(),
+            target_sign_in_id.into(),
+            target_session_key.into(),
+            false.into(),
+            refs.now.into(),
+        ])
+        .to_owned()
 }

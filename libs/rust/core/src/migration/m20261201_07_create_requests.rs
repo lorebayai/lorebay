@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::{index, length};
+use super::{composite_fk, index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -908,13 +908,13 @@ fn arrival_foreign_keys(table: &mut TableCreateStatement) {
                 .to(SpaceTenant::Table, SpaceTenant::Id)
                 .on_delete(ForeignKeyAction::NoAction),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("agent_arrival_space_id_fkey")
-                .from(AgentArrival::Table, AgentArrival::SpaceId)
-                .to(Space::Table, Space::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_space_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
         .foreign_key(
             ForeignKey::create()
                 .name("agent_arrival_request_id_fkey")
@@ -922,13 +922,27 @@ fn arrival_foreign_keys(table: &mut TableCreateStatement) {
                 .to(SpacePersonRequest::Table, SpacePersonRequest::Id)
                 .on_delete(ForeignKeyAction::NoAction),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("agent_arrival_task_id_fkey")
-                .from(AgentArrival::Table, AgentArrival::TaskId)
-                .to(SpaceTask::Table, SpaceTask::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        );
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_task_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_person_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_actor_person_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::ActorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn arrival_ack() -> TableCreateStatement {

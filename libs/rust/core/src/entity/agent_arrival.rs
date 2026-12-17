@@ -32,12 +32,28 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space::Entity",
-        from = "Column::SpaceId",
-        to = "super::space::Column::Id",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::ActorPersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson2,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::PersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson1,
     #[sea_orm(
         belongs_to = "super::space_person_request::Entity",
         from = "Column::RequestId",
@@ -48,8 +64,8 @@ pub enum Relation {
     SpacePersonRequest,
     #[sea_orm(
         belongs_to = "super::space_task::Entity",
-        from = "Column::TaskId",
-        to = "super::space_task::Column::Id",
+        from = "(Column::TenantId, Column::TaskId)",
+        to = "(super::space_task::Column::TenantId, super::space_task::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
