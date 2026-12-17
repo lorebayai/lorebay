@@ -1368,7 +1368,7 @@ async fn assert_admin_resolved_requests(server: &Server, alice: &Value, bob: &Va
     assert_resolved_private_and_pagination(
         server,
         (alice, &alice_web, bob),
-        (&alice_id, space_id, &join_code, &approved_id, &client_id),
+        (space_id, &join_code, &client_id),
         &page["resolved_requests"]["items"],
     )
     .await;
@@ -1740,7 +1740,7 @@ fn assert_resolved_join_item(
 async fn assert_resolved_private_and_pagination(
     server: &Server,
     (alice, alice_web, bob): (&Value, &Value, &Value),
-    (alice_id, space_id, join_code, approved_id, client_id): (&str, &str, &str, &str, &str),
+    (space_id, join_code, client_id): (&str, &str, &str),
     initial_items: &Value,
 ) {
     let bob_web_resp = server
@@ -1778,7 +1778,7 @@ async fn assert_resolved_private_and_pagination(
     assert_resolved_pagination(
         server,
         (alice, alice_web, bob),
-        (alice_id, space_id, join_code, approved_id, client_id),
+        (space_id, join_code, client_id),
     )
     .await;
 }
@@ -1786,19 +1786,10 @@ async fn assert_resolved_private_and_pagination(
 async fn assert_resolved_pagination(
     server: &Server,
     (alice, alice_web, bob): (&Value, &Value, &Value),
-    (alice_id, space_id, join_code, approved_id, client_id): (&str, &str, &str, &str, &str),
+    (space_id, join_code, client_id): (&str, &str, &str),
 ) {
-    let team_ns: Value = server
-        .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
-        .bearer_auth(alice["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let team_id = team_ns["id"].as_str().unwrap();
-    seed_resolved_agent_joins(server, (team_id, space_id), (alice_id, approved_id), 100).await;
+    let space_obj = json!({"id": space_id, "slug": "resolved-joins"});
+    seed_resolved_agent_joins(server, alice, (&space_obj, join_code, client_id), 100).await;
     let page1 = list_page(
         server,
         alice,
@@ -1821,7 +1812,6 @@ async fn assert_resolved_pagination(
     .await;
     assert!(agent_page2.get("resolved_requests").is_none());
     sleep(Duration::from_millis(15)).await;
-    let space_obj = json!({"id": space_id, "slug": "resolved-joins"});
     let _ = open_and_decide_join(
         server,
         (alice_web, alice),
@@ -1858,6 +1848,16 @@ async fn assert_resolved_page_two(
     for item in page2_items {
         assert!(!page1_ids.contains(item["id"].as_str().unwrap()));
     }
+    let ordered: Vec<i64> = page1_req_items
+        .iter()
+        .chain(page2_items.iter())
+        .map(|item| {
+            DateTime::parse_from_rfc3339(item["resolution"]["resolved_at"].as_str().unwrap())
+                .unwrap()
+                .timestamp_millis()
+        })
+        .collect();
+    assert!(ordered.windows(2).all(|pair| pair[0] >= pair[1]));
 }
 
 async fn assert_resolved_cursor_isolation(
@@ -1940,59 +1940,40 @@ async fn assert_resolved_cross_tenant(server: &Server, alice_web: &Value, req_cu
 
 async fn seed_resolved_agent_joins(
     server: &Server,
-    (tenant_id, space_id): (&str, &str),
-    (actor_id, agent_id): (&str, &str),
-    count: u32,
+    alice: &Value,
+    (space, join_code, client_id): (&Value, &str, &str),
+    count: usize,
 ) {
-    let database = server.directory.open_database().await;
-    let tenant_uuid = Uuid::parse_str(tenant_id).unwrap();
-    let space_uuid = Uuid::parse_str(space_id).unwrap();
-    let actor_uuid = Uuid::parse_str(actor_id).unwrap();
-    let agent_uuid = Uuid::parse_str(agent_id).unwrap();
-    let base_at = Utc::now() - TimeDelta::hours(1);
-    let mut insert = Query::insert()
-        .into_table(Alias::new("space_person_request"))
-        .columns(
-            [
-                "id",
-                "tenant_id",
-                "space_id",
-                "number",
-                "requested_by",
-                "requester_agent_id",
-                "status",
-                "kind",
-                "decided_by",
-                "decided_at",
-                "created_at",
-                "decided_channel",
-                "resolution_decision",
-            ]
-            .map(Alias::new),
-        )
-        .to_owned();
+    let space_id = space["id"].as_str().unwrap();
+    let space_slug = space["slug"].as_str().unwrap();
+    let alice_token = alice["access_token"].as_str().unwrap();
+    let workers = [
+        (
+            "Seed Page A",
+            exchange_client_with(server, client_id, alice, REDIRECT_URI, Some(false)).await,
+        ),
+        (
+            "Seed Page B",
+            exchange_client_with(server, client_id, alice, REDIRECT_URI, Some(false)).await,
+        ),
+    ];
     for idx in 0..count {
-        let offset = TimeDelta::seconds(i64::from(idx) + 1);
-        insert.values_panic([
-            Uuid::now_v7().into(),
-            tenant_uuid.into(),
-            space_uuid.into(),
-            i64::from(1000 + idx).into(),
-            actor_uuid.into(),
-            agent_uuid.into(),
-            "resolved".into(),
-            "agent_join".into(),
-            actor_uuid.into(),
-            (base_at - offset).fixed_offset().into(),
-            (base_at - offset - TimeDelta::seconds(1))
-                .fixed_offset()
-                .into(),
-            "web".into(),
-            "ok_agent".into(),
-        ]);
+        let (name, tok) = &workers[idx % workers.len()];
+        let pending = submit_pending_join(server, tok, space_slug, name, join_code).await;
+        let agent_id = pending["agent"]["id"].as_str().unwrap();
+        let decided = server
+            .internal(
+                Method::POST,
+                &format!("{}/{agent_id}/decline", agents_path()),
+                "127.0.0.1",
+            )
+            .bearer_auth(alice_token)
+            .json(&json!({"space": space_id}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(decided.status(), StatusCode::OK);
     }
-    database.execute(&insert).await.unwrap();
-    database.close().await.unwrap();
 }
 
 async fn assert_invalid_sponsor_queries(server: &Server, alice: &Value) {
