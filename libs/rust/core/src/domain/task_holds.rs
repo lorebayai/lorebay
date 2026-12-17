@@ -8,8 +8,9 @@ use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, full_task};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
+use crate::events::REQUEST_STALE;
 use crate::operation::object_refs;
-use crate::repository::{TaskRepository, TaskResultRepository};
+use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
 use crate::{Caller, Write, WriteOperation};
 
 pub async fn claim_task(
@@ -142,7 +143,7 @@ async fn save_hold(
 }
 
 async fn claim_returned_task(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     task: &mut space_task::Model,
 ) -> Result<(), TaskError> {
@@ -174,6 +175,7 @@ async fn claim_returned_task(
         )));
     }
     let time = write.now_millis()?;
+    stale_open_result_request(write, caller, task, time).await?;
     record_state_change(task, caller, time)?;
     task.state = "working".to_owned();
     task.state_reason = None;
@@ -181,5 +183,38 @@ async fn claim_returned_task(
     task.result_headline = None;
     task.result_changed_at = None;
     task.claimed_at = Some(stored_time(time)?);
+    Ok(())
+}
+
+async fn stale_open_result_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+    time: i64,
+) -> Result<(), TaskError> {
+    let Some(mut req) = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_open_result_for_task(task.id)
+        .await?
+    else {
+        return Ok(());
+    };
+    req.status = "stale".into();
+    req.decided_at = Some(stored_time(time)?);
+    req.open_task_id = None;
+    let saved = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(req.into_active_model().reset_all())
+        .await?;
+    let (refs, mut metadata) = super::request_decide::event_parts(&saved, "pending");
+    metadata.insert("version".into(), serde_json::json!(task.result_version));
+    write.record_kind_metadata(
+        WriteOperation::ClaimTask,
+        REQUEST_STALE,
+        &caller.tenant_id,
+        (refs, metadata),
+    );
     Ok(())
 }

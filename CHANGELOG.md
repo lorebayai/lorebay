@@ -29,15 +29,23 @@ that depends on a crate under `libs/rust/` can observe.
   `review_revision`, `verdicts`, `return_reason`, and `return_tag`;
   `TaskGroup::ORDER`, `list_tasks`, and `@lorebay/web`'s `taskGroupNames` insert
   `returned` after `failed_or_quiet`; `requests.ts` widens `bound.task` to
-  `z.string()`.
-- **Breaking (Library):** `lorebay-core` adds `WriteOperation::{AcceptTask,
-  DeclineTask, ReturnTask}`, `TASK_ACCEPTED`, `TASK_DECLINED`, `TASK_RETURNED`,
-  `TaskAction::{Accept, Decline, Return}`, `TaskGroup::Returned`,
-  `TaskError::{AlreadyDecided, OtherSponsor, OwnPartyAccept, VersionChanged}`,
-  `TaskReturnTag`, `TaskDeclineReason`, `TaskVerdict`, `TaskVerdictOutcome`,
-  `AcceptTaskInput`, `ReturnTaskInput`, `DeclineTaskInput`, `accept_task`,
-  `return_task`, `decline_task`, and `read_task_verdict`; `lorebay-web-api` adds
-  `TASK_OTHER_SPONSOR` (`403 task.other_sponsor`).
+  `z.string()`; `claim_task` adds `403 task.other_sponsor`; `review_task` adds
+  `409 request.already_decided`.
+- **Breaking (Library):** `lorebay-core` changes `DecisionRequiredParts` from
+  struct `{ one_of: Vec<String> }` to enum `{ Name(String), OneOf { one_of:
+  Vec<String> } }`, extends `DecisionBound` with `Task { task: String, version:
+  i64 }`, extends `TaskReviewState` with `Accepted`, `ChangesRequested`, and
+  `Declined`, extends `TaskGroup` with `Returned` (`TaskGroup::ORDER` changes
+  from `[Self; 7]` to `[Self; 8]`), adds public fields on `Task`, `TaskSummary`,
+  and `TaskResultVersion` (`attempt`, `review_revision`, `verdicts`,
+  `return_reason`, `return_tag`; plus `review`, `review_words`,
+  `review_revision`, and `verdicts` on `TaskResultVersion`), and adds
+  `WriteOperation::{AcceptTask, DeclineTask, ReturnTask}`, `TASK_ACCEPTED`,
+  `TASK_DECLINED`, `TASK_RETURNED`, `TaskError::{AlreadyDecided, OtherSponsor,
+  OwnPartyAccept, VersionChanged}`, `TaskReturnTag`, `TaskDeclineReason`,
+  `TaskVerdictPerson`, `TaskVerdict`, `TaskVerdictOutcome`, `AcceptTaskInput`,
+  `ReturnTaskInput`, `DeclineTaskInput`, `accept_task`, `return_task`,
+  `decline_task`, and `read_task_verdict`.
 - Delivering a space's Rules and Knowledge map (Part 5) is now tracked per
   session, agent, space, and admission epoch across stateless MCP and HTTP
   requests: the first space-targeted Core MCP tool response after a pending

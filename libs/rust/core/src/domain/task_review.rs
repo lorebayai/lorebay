@@ -18,6 +18,7 @@ use super::space_access::{SpaceAccessError, tenant_space};
 use super::spaces::space_identity;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
+use super::task_verdicts::already_decided_error;
 use super::tasks::{Task, TaskError, TaskTarget, readable_task};
 use crate::entity::{
     member, space, space_person_request, space_task, space_task_result, space_task_verdict,
@@ -26,6 +27,7 @@ use crate::events::REQUEST_CREATED;
 use crate::operation::object_refs;
 use crate::repository::{
     MemberRepository, PersonRequestRepository, SpaceRepository, TaskResultRepository,
+    TaskVerdictRepository,
 };
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, RequestWordClass, TargetKind, Write,
@@ -153,6 +155,7 @@ pub async fn review_task(
     prelock_review_space(write, caller, target).await?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Review)).await?;
     ensure_no_open_result(write.transaction(), caller, &task).await?;
+    ensure_result_unreviewed(write.transaction(), &caller.tenant_id, &task).await?;
     let now = write.now_millis()?;
     let outcome = ask_task_review(
         write,
@@ -197,13 +200,14 @@ pub async fn read_review_outcome(
                     )
                     .await
                     .map_err(anyhow::Error::from)?;
+                    let review_words = open_review_words(handle.transaction(), &task).await?;
                     return Ok(ReviewTaskResult::builder()
                         .task_id(Secret::from(encode_task_id(task.random_id)))
                         .key(format_key(KeyKind::Task, task.number))
                         .title(task.title)
                         .version(task.result_version)
                         .review(TaskReviewState::Unreviewed)
-                        .review_words("to review")
+                        .review_words(review_words)
                         .review_reason(None)
                         .request(Some(request))
                         .task_random_id(task.random_id)
@@ -469,6 +473,34 @@ async fn ensure_no_open_result(
     )))
 }
 
+async fn ensure_result_unreviewed(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    task: &space_task::Model,
+) -> Result<(), TaskError> {
+    let result_row = TaskResultRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_task_version(task.id, task.result_version)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Done task missing latest result"))?;
+    if result_row.review_state == "unreviewed" {
+        return Ok(());
+    }
+    let latest_verdict = TaskVerdictRepository::builder()
+        .connection(transaction)
+        .build()
+        .latest_for_result(result_row.id)
+        .await?;
+    Err(already_decided_error(
+        transaction,
+        tenant,
+        (task, &result_row),
+        (None, latest_verdict.as_ref()),
+    )
+    .await?)
+}
+
 async fn resolve_review_target(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -637,13 +669,14 @@ async fn build_review_result(
             )
             .await
             .map_err(anyhow::Error::from)?;
+            let review_words = open_review_words(write.transaction(), task).await?;
             Ok(ReviewTaskResult::builder()
                 .task_id(Secret::from(encode_task_id(task.random_id)))
                 .key(key)
                 .title(task.title.clone())
                 .version(task.result_version)
                 .review(TaskReviewState::Unreviewed)
-                .review_words("to review")
+                .review_words(review_words)
                 .review_reason(None)
                 .request(Some(projected))
                 .say(say)
@@ -688,6 +721,26 @@ async fn review_reason_context(
         .ok_or_else(|| anyhow::anyhow!("Missing task person name"))?;
     let space = space_identity(transaction, &space_id.to_string()).await?;
     Ok((person, space.name))
+}
+
+async fn open_review_words(
+    transaction: &DatabaseTransaction,
+    task: &space_task::Model,
+) -> Result<String, TaskError> {
+    let last_accepted = if task.result_version > 1 {
+        TaskResultRepository::builder()
+            .connection(transaction)
+            .build()
+            .last_accepted_versions(&[task.id])
+            .await?
+            .remove(&task.id)
+    } else {
+        None
+    };
+    Ok(unreviewed_to_review_words(
+        task.result_version,
+        last_accepted,
+    ))
 }
 
 fn no_reviewer_yet_reason(person: &str, space: &str) -> String {

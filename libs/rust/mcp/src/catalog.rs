@@ -459,7 +459,7 @@ fn verify_task() -> (ToolName, Tool) {
 fn review_task() -> (ToolName, Tool) {
     tool(
         ToolName::ReviewTask,
-        "Ask for review on a Done task using task_id and a required reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid and tasks with an open Result request with task.review_open. Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; returns No reviewer yet when none is eligible.",
+        "Ask for review on a Done task using task_id and a required reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid, tasks with an open Result request with task.review_open, and already-decided results with request.already_decided. Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; returns No reviewer yet when none is eligible.",
         json!({
             "task_id":{"type":"string"},
             "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer."}

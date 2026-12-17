@@ -1399,6 +1399,12 @@ async fn assert_cli_stale_and_non_done_refusals(
     assert_eq!(stale.status.code(), Some(1));
     let stale_err: Value = serde_json::from_slice(&stale.stderr).unwrap();
     assert_eq!(stale_err["code"], "request.already_decided");
+    assert!(
+        stale_err["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("already returned by {}", server.username))
+    );
 
     let non_done = server
         .run(&[

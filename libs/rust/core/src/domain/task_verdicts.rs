@@ -658,7 +658,7 @@ async fn ensure_transition_allowed(
     .await?)
 }
 
-async fn already_decided_error(
+pub(super) async fn already_decided_error(
     transaction: &DatabaseTransaction,
     tenant: &str,
     (task, result_row): (&space_task::Model, &space_task_result::Model),

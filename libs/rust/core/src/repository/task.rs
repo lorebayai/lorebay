@@ -405,7 +405,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 Condition::all()
                     .add(Column::State.eq(TaskGroup::Done.state().as_str()))
                     .add(Column::StateChangedAt.lt(stored_time(done_after)?))
-                    .add(Expr::expr(open_result_request()).not())
+                    .add(Expr::expr(unreviewed_result().and(open_result_request())).not())
                     .add(Expr::expr(returned_result()).not())
                     .not(),
             )
@@ -1024,7 +1024,7 @@ fn open_result_request() -> SimpleExpr {
     Expr::exists(subquery)
 }
 
-fn returned_result() -> SimpleExpr {
+fn result_state_exists(condition: SimpleExpr) -> SimpleExpr {
     let subquery = Query::select()
         .expr(Expr::val(1))
         .from(task_result::Entity)
@@ -1036,9 +1036,17 @@ fn returned_result() -> SimpleExpr {
             Expr::col((task_result::Entity, task_result::Column::Version))
                 .equals((Entity, Column::ResultVersion)),
         )
-        .and_where(task_result::Column::ReviewState.eq("changes_requested"))
+        .and_where(condition)
         .take();
     Expr::exists(subquery)
+}
+
+fn returned_result() -> SimpleExpr {
+    result_state_exists(task_result::Column::ReviewState.eq("changes_requested"))
+}
+
+fn unreviewed_result() -> SimpleExpr {
+    result_state_exists(task_result::Column::ReviewState.ne("unreviewed")).not()
 }
 
 fn group_expression() -> SimpleExpr {
@@ -1050,7 +1058,10 @@ fn group_expression() -> SimpleExpr {
     .case(Column::State.eq("waiting"), "waiting_on_people")
     .case(Column::State.eq("done").and(returned_result()), "returned")
     .case(
-        Column::State.eq("done").and(open_result_request()),
+        Column::State
+            .eq("done")
+            .and(unreviewed_result())
+            .and(open_result_request()),
         "to_review",
     )
     .finally(Expr::col(Column::State))
