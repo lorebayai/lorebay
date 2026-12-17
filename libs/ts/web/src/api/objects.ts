@@ -76,11 +76,17 @@ export const getGoal = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const taskFlag = z.object({ kind: z.string(), words: z.string() });
+
 export const getTask = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
   input: scope.extend({ task: z.string(), attempt: version }),
-  answer: taskRef.extend({ title: z.string(), space: namedSpace }),
+  answer: taskRef.extend({
+    title: z.string(),
+    space: namedSpace,
+    flags: z.array(taskFlag),
+  }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

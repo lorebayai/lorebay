@@ -527,7 +527,7 @@ impl From<Task> for TaskSummary {
             flags: task
                 .flags
                 .into_iter()
-                .filter(|flag| flag.kind != "not_started")
+                .filter(|flag| flag.kind.shown_in_list())
                 .collect(),
             parent: task.parent,
             agent_name: task.agent_name,
@@ -1298,33 +1298,44 @@ pub(super) async fn full_task(
     .await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), tenant, &task.id.to_string()).await?;
+    let silent_flag =
+        super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
     let task_id = task.id;
     let task_space = task.space_id;
     let mut task = named_task(task, &names, now, true, &parents)?;
+    if let Some(flag) = silent_flag {
+        task.flags.push(flag);
+    }
+    attach_verified_result(handle.transaction(), tenant, task_id, task_space, &mut task).await?;
+    let mut read = task_record(task, &names, space, checkpoints, files)?;
+    read.waiting_requests = waiting_request_records(holding, &names)?;
+    Ok(read)
+}
+
+async fn attach_verified_result(
+    connection: &DatabaseTransaction,
+    tenant: &str,
+    task_id: Uuid,
+    task_space: Uuid,
+    task: &mut Task,
+) -> Result<(), TaskError> {
     if task.result_version > 0
         && let Some(result_row) = TaskResultRepository::builder()
-            .connection(handle.transaction())
+            .connection(connection)
             .build()
             .by_task_version(task_id, task.result_version)
             .await?
     {
-        let mut verified = load_verified_for_results(
-            handle.transaction(),
-            tenant,
-            task_space,
-            from_ref(&result_row),
-            None,
-        )
-        .await?;
+        let mut verified =
+            load_verified_for_results(connection, tenant, task_space, from_ref(&result_row), None)
+                .await?;
         if let (Some(result), Some((items, count))) =
             (task.result.as_mut(), verified.remove(&result_row.id))
         {
             result.set_verified(items, count);
         }
     }
-    let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.waiting_requests = waiting_request_records(holding, &names)?;
-    Ok(read)
+    Ok(())
 }
 
 fn waiting_request_records(

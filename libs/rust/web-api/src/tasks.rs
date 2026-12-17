@@ -500,6 +500,7 @@ impl TryFrom<TaskClaim> for TaskClaimResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskSummaryResponse {
     claim: Option<TaskClaimResponse>,
+    /// Derived task flags; single-task flags such as `not_started` and `agent_silent` never appear in lists.
     flags: Vec<TaskFlag>,
     #[schema(required = true)]
     parent: Option<ParentTaskResponse>,

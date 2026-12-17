@@ -3,7 +3,8 @@ use std::mem::replace;
 use std::time::Duration;
 
 use anyhow::Context;
-use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -53,10 +54,36 @@ pub struct TaskClaim {
     pub lapses_at: i64,
     pub lapsed: bool,
 }
-#[derive(Clone, Debug, Serialize, TypedBuilder, ToSchema)]
+/// Derived warning or status flag kind on a task.
+///
+/// `not_started` and `agent_silent` appear only on single-task reads, never in lists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskFlagKind {
+    /// Waiting task whose holding agent has made no recorded call for at least 24 hours.
+    AgentSilent,
+    /// Working task whose claim lease has lapsed.
+    ClaimLapsed,
+    /// Planned task unstarted for at least 24 hours.
+    NotStarted,
+    /// Working task with no recent writes beyond its quiet threshold.
+    Quiet,
+}
+
+impl TaskFlagKind {
+    /// Returns whether this flag kind is included in task list summaries.
+    pub const fn shown_in_list(self) -> bool {
+        match self {
+            Self::AgentSilent | Self::NotStarted => false,
+            Self::ClaimLapsed | Self::Quiet => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder, ToSchema)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskFlag {
-    pub kind: &'static str,
+    pub kind: TaskFlagKind,
     pub words: String,
 }
 #[derive(Clone, Debug, TypedBuilder)]
@@ -160,7 +187,7 @@ pub(super) fn flags(row: &task::Model, now: i64) -> Vec<TaskFlag> {
     [
         (
             working && row.quiet,
-            "quiet",
+            TaskFlagKind::Quiet,
             format!(
                 "Quiet for {}",
                 age(now - wire_time(row.last_holder_write_at))
@@ -168,12 +195,12 @@ pub(super) fn flags(row: &task::Model, now: i64) -> Vec<TaskFlag> {
         ),
         (
             working && row.claim_lapses_at.is_some_and(|at| wire_time(at) <= now),
-            "claim_lapsed",
+            TaskFlagKind::ClaimLapsed,
             "claim lapsed".into(),
         ),
         (
             row.state == "planned" && now - wire_time(row.state_changed_at) >= DAY_MS,
-            "not_started",
+            TaskFlagKind::NotStarted,
             format!(
                 "planned {} · not started",
                 age(now - wire_time(row.state_changed_at))
@@ -183,6 +210,31 @@ pub(super) fn flags(row: &task::Model, now: i64) -> Vec<TaskFlag> {
     .into_iter()
     .filter_map(|(on, kind, words)| on.then_some(TaskFlag { kind, words }))
     .collect()
+}
+
+pub(super) async fn waiting_silent_flag<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    row: &task::Model,
+    now: i64,
+) -> anyhow::Result<Option<TaskFlag>> {
+    if row.state != "waiting" {
+        return Ok(None);
+    }
+    let Some(holder) = row.holder else {
+        return Ok(None);
+    };
+    let last_call = AgentActivityRepository::builder()
+        .connection(connection)
+        .build()
+        .last_call(require_stored_id(tenant)?, holder)
+        .await?;
+    Ok(last_call
+        .and_then(|at| silent_elapsed(at, now))
+        .map(|elapsed| TaskFlag {
+            kind: TaskFlagKind::AgentSilent,
+            words: format!("agent silent for {}", age(elapsed)),
+        }))
 }
 
 fn require_live_claim(
@@ -537,6 +589,11 @@ fn age(millis: i64) -> String {
     }
 }
 
+fn silent_elapsed(last_call: DateTimeWithTimeZone, now: i64) -> Option<i64> {
+    let elapsed = now - wire_time(last_call);
+    (elapsed >= DAY_MS).then_some(elapsed)
+}
+
 async fn confirm_abandoned(
     write: &Write<'_>,
     caller: &Caller,
@@ -568,12 +625,13 @@ async fn confirm_abandoned(
         "waiting" => AgentActivityRepository::builder()
             .connection(write.transaction())
             .build()
-            .last_call(
+            .lock_last_call(
                 require_stored_id(&caller.tenant_id)?,
                 row.holder.context("Waiting task has no holder")?,
             )
             .await?
-            .is_some_and(|at| now - wire_time(at) >= DAY_MS),
+            .and_then(|at| silent_elapsed(at, now))
+            .is_some(),
         _ => false,
     };
     if !abandoned {
