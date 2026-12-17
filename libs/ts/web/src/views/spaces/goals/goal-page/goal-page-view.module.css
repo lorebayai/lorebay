@@ -96,17 +96,6 @@
     gap: var(--space-md);
   }
 }
-@container goal (inline-size < 28rem) {
-  .page:not([data-phone]) .titleRow {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2xs);
-  }
-  .page:not([data-phone]) .tools {
-    flex-wrap: wrap;
-    max-inline-size: 100%;
-  }
-}
 @container goal (inline-size < 20rem) {
   .page[data-phone] .tools {
     flex-wrap: wrap;
