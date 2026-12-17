@@ -2,6 +2,7 @@
 
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
+import { DialogFooter } from "@lorebay/ui/dialog";
 import { Link } from "@lorebay/ui/link";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useId, useRef, useState } from "react";
@@ -19,6 +20,7 @@ import {
   type Request,
 } from "../request";
 import { requestTargetHref } from "../request-target";
+import { ActionRow, type DialogPlacement } from "./action-row";
 import { ReasonForm, type DecisionReason } from "./decision-reason";
 import { ResultCard } from "./result-card";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
@@ -316,7 +318,9 @@ function ProvideAnswer({
   stacked,
   size,
   density,
-}: {
+  dialog,
+  dialogCancel,
+}: DialogPlacement & {
   request: Request;
   decide: (...details: Parameters<Decide>) => void;
   stacked?: boolean;
@@ -354,7 +358,11 @@ function ProvideAnswer({
           event.currentTarget.form?.requestSubmit();
         }}
       />
-      <div className={css.actions} data-stacked={stacked || undefined}>
+      <ActionRow
+        dialog={dialog}
+        dialogCancel={dialogCancel}
+        data-stacked={stacked || undefined}
+      >
         <Button
           variant="primary"
           type="submit"
@@ -364,7 +372,7 @@ function ProvideAnswer({
         >
           Send to {request.asker}
         </Button>
-      </div>
+      </ActionRow>
     </form>
   );
 }
@@ -379,7 +387,9 @@ export function DecisionActions({
   navigation,
   isDecisionAllowed = () => true,
   editorKeys,
-}: {
+  dialog,
+  dialogCancel,
+}: DialogPlacement & {
   request: Request;
   phone: boolean;
   initialForm?: number;
@@ -423,11 +433,21 @@ export function DecisionActions({
         followRouteLink(event, href, navigation.onNavigate);
       }}
       variant="primary"
-      size={presentation ? "page-action" : "md"}
+      size={size}
     >
       Continue to approval
     </Button>
   );
+  if (
+    dialog &&
+    ((stepUp && !scope) || (handoff && request.goalAction === "provide"))
+  )
+    return (
+      <DialogFooter>
+        {handoff}
+        {dialogCancel}
+      </DialogFooter>
+    );
   if (stepUp && !scope)
     return handoff && presentation ? (
       <span className={css.recordHandoff}>{handoff}</span>
@@ -445,6 +465,8 @@ export function DecisionActions({
           stacked={presentation ? phone : stacked}
           size={size}
           density={density}
+          dialog={dialog}
+          dialogCancel={dialogCancel}
         />
       ) : null)
     );
@@ -467,7 +489,6 @@ export function DecisionActions({
       : 0;
     return (
       <>
-        {handoff}
         {review && (
           <p className={css.evidence}>Tested · {review.verified_count}</p>
         )}
@@ -484,6 +505,7 @@ export function DecisionActions({
             }
           }
           canAccept={!stepUp && isDecisionAllowed(verbs.accepted)}
+          handoff={handoff}
           acceptLabel={
             request.review?.kind === "result"
               ? `Accept version ${String(request.review.task.result.version)}`
@@ -502,6 +524,8 @@ export function DecisionActions({
           actionSize={presentation ? size : undefined}
           actionDensity={presentation && !phone ? "compact" : undefined}
           stickyFooter={stickyFooter}
+          dialog={dialog}
+          dialogCancel={dialogCancel}
           initialMode={
             initialForm === 0
               ? "changes"
@@ -534,6 +558,7 @@ export function DecisionActions({
         actionSize={presentation ? size : undefined}
         actionDensity={density}
         stickyFooter={stickyFooter}
+        dialog={dialog}
         send={(reason) => {
           decide(form.verb, answer, false, {
             reason: reason || undefined,
@@ -554,9 +579,10 @@ export function DecisionActions({
     );
 
   return (
-    <div
-      className={css.actions}
+    <ActionRow
       ref={buttons}
+      dialog={dialog}
+      dialogCancel={dialogCancel}
       data-stacked={stacked || undefined}
     >
       {handoff}
@@ -593,6 +619,6 @@ export function DecisionActions({
             </Button>
           ),
       )}
-    </div>
+    </ActionRow>
   );
 }

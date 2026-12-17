@@ -1,7 +1,8 @@
 "use client";
 
 import { Button, type ButtonProps } from "@lorebay/ui/button";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { ActionRow, type DialogPlacement } from "./action-row";
 import {
   changeTags,
   declineResult,
@@ -9,12 +10,11 @@ import {
   type FocusedReason,
 } from "./decision-reason";
 import type { DecisionDetails } from "../request";
-import css from "./decision-view.module.css";
 
 export type ResultVerdict = "accepted" | "changes" | "declined";
 export type ResultVerdictForm = "changes" | "decline";
 
-interface ResultVerdictProps {
+interface ResultVerdictProps extends DialogPlacement {
   asker: string;
   phone: boolean;
   stacked?: boolean;
@@ -28,6 +28,8 @@ interface ResultVerdictProps {
   alternate?: boolean;
   focused?: FocusedReason;
   canAccept?: boolean;
+  /** Takes Accept’s place when accepting needs a fresh sign-in. */
+  handoff?: ReactNode;
   acceptLabel?: string;
   canRequestChanges?: boolean;
   canDecline?: boolean;
@@ -58,6 +60,7 @@ export function ResultVerdictActions({
   alternate,
   focused,
   canAccept = true,
+  handoff,
   acceptLabel = "Accept result",
   canRequestChanges = true,
   canDecline = true,
@@ -65,6 +68,8 @@ export function ResultVerdictActions({
   mode: modeProp,
   onModeChange,
   initialMode,
+  dialog,
+  dialogCancel,
   onCancel,
   onDecide,
 }: ResultVerdictProps) {
@@ -117,6 +122,7 @@ export function ResultVerdictActions({
             ? { blockedLabel: "Write what should change" }
             : undefined
         }
+        dialog={dialog}
         send={(reason, choice) => {
           onDecide("changes", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -158,6 +164,7 @@ export function ResultVerdictActions({
             ? { blockedLabel: "Add a reason to decline", tone: "danger" }
             : undefined
         }
+        dialog={dialog}
         send={(reason, choice) => {
           onDecide("declined", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -174,12 +181,14 @@ export function ResultVerdictActions({
     );
 
   return (
-    <div
-      className={css.actions}
+    <ActionRow
       ref={actions}
+      dialog={dialog}
+      dialogCancel={dialogCancel}
       data-stacked={stacked || undefined}
       data-fill={fill || undefined}
     >
+      {handoff}
       {canAccept && (
         <Button
           variant={alternate ? "secondary" : "primary"}
@@ -221,6 +230,6 @@ export function ResultVerdictActions({
           Decline…
         </Button>
       )}
-    </div>
+    </ActionRow>
   );
 }

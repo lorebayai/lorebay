@@ -200,6 +200,7 @@ export function ReasonForm({
   submitVariant,
   actionClassName,
   confirmation,
+  dialog,
   focused,
   compactTaskKey,
   currentTaskKey,
@@ -217,6 +218,7 @@ export function ReasonForm({
   submitVariant?: "primary" | "secondary";
   actionClassName?: string;
   confirmation?: { blockedLabel: string; tone?: "danger" };
+  dialog?: boolean;
   focused?: FocusedReason;
   compactTaskKey?: string;
   currentTaskKey?: string;
@@ -403,9 +405,9 @@ export function ReasonForm({
           onValueChange={setValue}
         />
       )}
-      {confirmation ? (
+      {confirmation || dialog ? (
         <DialogFooter
-          className={css.confirmationActions}
+          className={confirmation ? css.confirmationActions : css.dialogActions}
           data-phone={phone || undefined}
         >
           {submit}

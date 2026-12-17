@@ -15,7 +15,8 @@
 .indexMeta,
 .indexTarget,
 .subdued,
-.evidence {
+.evidence,
+.dialogProgress {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
@@ -72,6 +73,15 @@
   width: min(100%, var(--space-reading-max));
   gap: var(--space-xs);
   font: var(--type-body-sm);
+}
+
+.dialogActions {
+  margin-block-start: var(--space-sm);
+}
+
+.dialogProgress {
+  align-self: center;
+  text-align: center;
 }
 
 .confirmationActions {

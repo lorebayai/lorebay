@@ -495,7 +495,8 @@ export function GoalDecisionStory({
         onCopy={copyText}
       />
     );
-  if (request && request.id !== proposedChange.id)
+  if (request && request.id !== proposedChange.id) {
+    const cancel = <Cancel phone={phone} onClick={onClose} />;
     return (
       <RequestReview
         navigation={scope.navigation}
@@ -505,6 +506,7 @@ export function GoalDecisionStory({
         decide={(...args) => {
           void onRequest(...args);
         }}
+        dialogCancel={cancel}
         render={({ title, evidence, actions }) => (
           <DecisionShell
             title={title}
@@ -518,18 +520,14 @@ export function GoalDecisionStory({
             phone={phone}
             onClose={onClose}
             actionHint={actions ? chatHint : undefined}
-            actions={
-              <>
-                {actions}
-                <Cancel phone={phone} onClick={onClose} />
-              </>
-            }
+            actions={actions || cancel}
           >
             {evidence}
           </DecisionShell>
         )}
       />
     );
+  }
   const check = sample.checks[1];
   if (!check) return null;
   const change = {

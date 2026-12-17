@@ -1393,6 +1393,7 @@ function TasksListScenario({
                 canAccept={false}
                 canRequestChanges={false}
                 initialMode="decline"
+                dialog
                 onCancel={() => {
                   setDecision(undefined);
                 }}

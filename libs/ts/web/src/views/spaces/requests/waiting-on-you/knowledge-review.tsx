@@ -18,6 +18,7 @@ import {
   type Ref,
 } from "react";
 import type { Changes, Request, Settled } from "../request";
+import { ActionRow, type DialogPlacement } from "./action-row";
 import { ReasonForm, declineKnowledge } from "./decision-reason";
 import css from "./decision-view.module.css";
 
@@ -217,7 +218,9 @@ export function ChangeActions({
   actionRef,
   className,
   progressClassName,
-}: {
+  dialog,
+  dialogCancel,
+}: DialogPlacement & {
   changes: Changes;
   viewed: readonly string[];
   settled: Settled;
@@ -245,12 +248,27 @@ export function ChangeActions({
     onReviewReady();
   }, [onReviewReady, ready]);
 
-  if (!open.length) return null;
+  if (!open.length) return dialogCancel;
+  const progress = (
+    <span
+      className={
+        dialog ? css.dialogProgress : (progressClassName ?? css.evidence)
+      }
+      id={progressId}
+      aria-live="polite"
+      data-progress
+    >
+      {seen} of {changes.length} viewed
+    </span>
+  );
   return (
-    <div
-      className={className ?? css.actions}
+    <ActionRow
+      className={className}
+      dialog={dialog}
+      dialogCancel={dialogCancel}
       data-stacked={actionSize === "touch" || undefined}
     >
+      {dialog && progress}
       {(ready || !viewedAll || canReviewMore) && (
         <Button
           ref={actionRef}
@@ -277,14 +295,7 @@ export function ChangeActions({
             : "Next change"}
         </Button>
       )}
-      <span
-        className={progressClassName ?? css.evidence}
-        id={progressId}
-        aria-live="polite"
-        data-progress
-      >
-        {seen} of {changes.length} viewed
-      </span>
-    </div>
+      {!dialog && progress}
+    </ActionRow>
   );
 }

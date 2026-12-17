@@ -34,6 +34,7 @@ interface InlineDecisionProps {
   askerTint?: 1 | 2 | 3;
   answerLayout?: AnswerOptionsProps["layout"];
   chatHint?: string;
+  dialog?: boolean;
   navigation: RouteNavigation;
 }
 
@@ -55,6 +56,7 @@ function RequestDecision({
   answerLayout,
   chatHint,
   holdKeyboardPicks = false,
+  dialog,
   navigation,
 }: InlineDecisionProps) {
   const [refusal, setRefusal] = useState(false);
@@ -118,6 +120,7 @@ function RequestDecision({
           phone={phone}
           stacked
           initialForm={initialForm}
+          dialog={dialog}
           navigation={navigation}
           decide={decide}
         />

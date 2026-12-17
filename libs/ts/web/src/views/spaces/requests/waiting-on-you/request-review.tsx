@@ -26,6 +26,8 @@ export interface RequestReviewProps {
   navigation: RouteNavigation;
   decisions?: RequestReviewDecisions;
   settled?: Settled;
+  /** The Cancel of the dialog that shows this review; the actions then end that dialog. */
+  dialogCancel?: ReactNode;
   render: (regions: {
     title: string;
     evidence: ReactNode;
@@ -41,9 +43,11 @@ export function RequestReview({
   navigation,
   decisions,
   settled = {},
+  dialogCancel,
   render,
 }: RequestReviewProps) {
   const changes = request.changes;
+  const dialog = dialogCancel !== undefined;
   const [open, setOpen] = useState(changes?.[0]?.id ?? "");
   const [viewed, setViewed] = useState<readonly string[]>([]);
   const [declining, setDeclining] = useState("");
@@ -76,6 +80,8 @@ export function RequestReview({
             decide={decide}
             navigation={navigation}
             isDecisionAllowed={isDecisionAllowed}
+            dialog={dialog}
+            dialogCancel={dialogCancel}
             presentation={
               request.target.section === "knowledge" &&
               request.kind === "Review"
@@ -127,6 +133,8 @@ export function RequestReview({
         }}
         onReviewReady={focusChange}
         approveRemaining={decisions?.approveRemaining}
+        dialog={dialog}
+        dialogCancel={dialogCancel}
       />
     ),
   });

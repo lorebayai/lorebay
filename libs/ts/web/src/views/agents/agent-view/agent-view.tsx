@@ -408,6 +408,7 @@ export function AgentView({
             request={inline}
             phone={phone}
             shortcuts={false}
+            dialog
             onDecision={waiting.decide}
             navigation={navigation}
             held={waiting.outcome}
