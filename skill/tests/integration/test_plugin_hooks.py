@@ -1557,6 +1557,49 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
 
+                        # (f2) Renewal refreshes updated_at so prune_sessions keeps live sessions past 128 newer ones.
+                        old_ts = time.time() - 600.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["updated_at"] = old_ts
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = old_ts
+                        for idx in range(128):
+                            doc["sessions"][f"sess-seed-{idx:03d}"] = {
+                                "server": mcp_url,
+                                "updated_at": time.time() - 10.0,
+                            }
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    "sess-1" not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]
+                                    or (
+                                        json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get(
+                                            "last_renewed_at", 0
+                                        )
+                                        > old_ts
+                                        and "renewal_in_flight_until"
+                                        not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][
+                                            "sess-1"
+                                        ]
+                                    )
+                                )
+                            )
+                        )
+                        _run_hook(
+                            "session-start",
+                            {"session_id": "sess-extra", "cwd": str(workdir), "source": "startup"},
+                            env,
+                        )
+                        sessions_after_prune = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]
+                        self.assertIn("sess-1", sessions_after_prune)
+                        self.assertEqual(set(sessions_after_prune["sess-1"].get("tasks", {})), {"t-1"})
+                        self.assertGreater(sessions_after_prune["sess-1"].get("updated_at", 0), old_ts)
+
                         # (g) HTTP 401/403 and agent_sign_in.ended advance last_renewed_at without tripping circuit.
                         circuit_path = _state_file(harness_name, state_dir, "circuit")
                         delay_state["outcomes"]["t-1"] = (401, {"detail": "Unauthorized"})
@@ -1689,11 +1732,11 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             ("codex", _setup_codex_env, "shell_command"),
         ):
             with self.subTest(harness=harness_name):
-                refused_agents: dict[str, str] = {}
+                refused_tasks: dict[str, str] = {}
 
                 def mcp_responder(body, _headers, _auth, _count):
                     args = body.get("params", {}).get("arguments", {})
-                    code = refused_agents.get(args.get("agent_id"))
+                    code = refused_tasks.get(args.get("task_id"))
                     if code:
                         return 200, {
                             "jsonrpc": "2.0",
@@ -1718,7 +1761,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         env, state_dir = setup_fn(root / "home", mcp_url)
                         sessions_path = _state_file(harness_name, state_dir, "sessions")
 
-                        # Session A creates T-1, Session B creates T-2.
+                        # Session A creates T-1 (space s1), Session B creates T-2 (space s2).
                         _run_hook(
                             "post-tool-use",
                             {
@@ -1736,7 +1779,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 "session_id": "sess-b",
                                 "cwd": str(workdir),
                                 "tool_name": "mcp__lorebay__create_task",
-                                "tool_input": {"space_id": "s1", "title": "Task 2", "agent_id": "agent-1"},
+                                "tool_input": {"space_id": "s2", "title": "Task 2", "agent_id": "agent-1"},
                                 "tool_response": {"structuredContent": {"task_id": "t-2"}},
                             },
                             env,
@@ -1850,8 +1893,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             self.assertEqual(args["session_id"], "sess-a")
                             self.assertTrue(args["renew"])
 
-                        # An agent-scoped refusal on agent-1 skips/prunes agent-1 tasks and continues renewing agent-2.
-                        refused_agents["agent-1"] = "agent.disconnected"
+                        # A space-scoped agent.disconnected refusal on t-1 prunes only t-1; t-2 (same agent, another space) succeeds and stays tracked.
+                        refused_tasks["t-1"] = "agent.disconnected"
                         backdated3 = time.time() - 301.0
                         doc = json.loads(sessions_path.read_text(encoding="utf-8"))
                         doc["sessions"]["sess-a"]["last_renewed_at"] = backdated3
@@ -1879,13 +1922,15 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             r["body"]["params"]["arguments"]["task_id"]
                             for r in server.state["mcp_requests"][req_before_refusal:]
                         ]
-                        self.assertEqual(first_refusal_tids, ["t-1", "t-3", "t-4"])
+                        self.assertEqual(first_refusal_tids, ["t-1", "t-2", "t-3", "t-4"])
                         after_refusal = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
-                        self.assertEqual(set(after_refusal.get("tasks", {})), {"t-3", "t-4"})
+                        self.assertEqual(set(after_refusal.get("tasks", {})), {"t-2", "t-3", "t-4"})
                         self.assertNotIn("renewal_cursor", after_refusal)
                         self.assertFalse(_state_file(harness_name, state_dir, "circuit").exists())
 
-                        # Subsequent renewal pass does not repeat the disconnected-agent refusal.
+                        # Subsequent renewal pass does not repeat t-1, and space.sponsor_removed prunes only t-2.
+                        refused_tasks.clear()
+                        refused_tasks["t-2"] = "space.sponsor_removed"
                         backdated4 = time.time() - 301.0
                         doc = json.loads(sessions_path.read_text(encoding="utf-8"))
                         doc["sessions"]["sess-a"]["last_renewed_at"] = backdated4
@@ -1912,7 +1957,71 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             r["body"]["params"]["arguments"]["task_id"]
                             for r in server.state["mcp_requests"][req_before_next:]
                         ]
-                        self.assertEqual(next_pass_tids, ["t-3", "t-4"])
+                        self.assertEqual(next_pass_tids, ["t-2", "t-3", "t-4"])
+                        after_sponsor = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(set(after_sponsor.get("tasks", {})), {"t-3", "t-4"})
+
+                        # agent.too_many_writes skips the agent's remaining tasks without pruning them.
+                        refused_tasks.clear()
+                        refused_tasks["t-3"] = "agent.too_many_writes"
+                        backdated5 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated5
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        req_before_rl = len(server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
+                                        "last_renewed_at", 0
+                                    )
+                                    > backdated5
+                                    and "renewal_in_flight_until"
+                                    not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                                )
+                            )
+                        )
+                        rl_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in server.state["mcp_requests"][req_before_rl:]
+                        ]
+                        self.assertEqual(rl_tids, ["t-3"])
+                        after_rl = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(set(after_rl.get("tasks", {})), {"t-3", "t-4"})
+
+                        refused_tasks.clear()
+                        backdated6 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated6
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        req_before_retry = len(server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
+                                        "last_renewed_at", 0
+                                    )
+                                    > backdated6
+                                    and "renewal_in_flight_until"
+                                    not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                                )
+                            )
+                        )
+                        retry_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in server.state["mcp_requests"][req_before_retry:]
+                        ]
+                        self.assertEqual(retry_tids, ["t-3", "t-4"])
 
                         # Switching servers clears tasks, last_renewed_at, renewal_in_flight_until, and renewal_cursor.
                         doc = json.loads(sessions_path.read_text(encoding="utf-8"))
@@ -2112,7 +2221,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             )
                         )
 
-                        # (e) Three held tasks with slow 1.4s MCP responses must reach all tasks across successive workers.
+                        # (e) Three held tasks with slow 1.4s MCP responses complete in one pass without tripping the circuit.
                         for tid in ("t-0", "t-1", "t-2"):
                             _run_hook(
                                 "post-tool-use",
@@ -2128,53 +2237,120 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
                         doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated
                         live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
+                        if live_circuit.exists():
+                            live_circuit.unlink()
                         mcp_delay["seconds"] = 1.4
                         req_start = len(live_server.state["mcp_requests"])
-
-                        for _worker_idx in range(2):
-                            live_circuit.write_text(
-                                json.dumps({"version": 1, "servers": {live_url: {"skip_until": time.time() - 1}}}),
-                                encoding="utf-8",
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-progress", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_live,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    (
+                                        live_circuit.exists()
+                                        and json.loads(live_circuit.read_text(encoding="utf-8"))
+                                        .get("servers", {})
+                                        .get(live_url, {})
+                                        .get("skip_until", 0)
+                                        > time.time() + 40
+                                    )
+                                    or (
+                                        json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
+                                            "s-progress"
+                                        ].get("last_renewed_at", 0)
+                                        > backdated
+                                        and "renewal_in_flight_until"
+                                        not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
+                                            "s-progress"
+                                        ]
+                                    )
+                                ),
+                                timeout=7.5,
                             )
+                        )
+                        self.assertFalse(live_circuit.exists())
+                        slow_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in live_server.state["mcp_requests"][req_start:]
+                        ]
+                        self.assertEqual(slow_tids, ["t-0", "t-1", "t-2"])
+                        sess_slow = json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"]["s-progress"]
+                        self.assertGreater(sess_slow.get("last_renewed_at", 0), backdated)
+                        self.assertNotIn("renewal_cursor", sess_slow)
+
+                        # (f) When the in-flight pass budget ends between slow calls, save cursor and advance last_renewed_at without tripping.
+                        for tid in ("t-3", "t-4"):
                             _run_hook(
                                 "post-tool-use",
                                 {
                                     "session_id": "s-progress",
                                     "cwd": str(workdir),
-                                    "tool_name": local_tool,
-                                    "tool_input": {},
+                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_input": {"space_id": "s1", "title": tid, "agent_id": "a1"},
+                                    "tool_response": {"structuredContent": {"task_id": tid, "state": "working"}},
                                 },
                                 env_live,
                             )
-                            self.assertTrue(
-                                _wait_until(
-                                    lambda: (
-                                        json.loads(live_circuit.read_text(encoding="utf-8"))
+                        backdated_budget = time.time() - 301.0
+                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated_budget
+                        live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
+                        mcp_delay["seconds"] = 1.9
+                        req_budget = len(live_server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-progress", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_live,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    (
+                                        live_circuit.exists()
+                                        and json.loads(live_circuit.read_text(encoding="utf-8"))
                                         .get("servers", {})
                                         .get(live_url, {})
                                         .get("skip_until", 0)
                                         > time.time() + 40
+                                    )
+                                    or (
+                                        json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
+                                            "s-progress"
+                                        ].get("last_renewed_at", 0)
+                                        > backdated_budget
                                         and "renewal_in_flight_until"
                                         not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
                                             "s-progress"
                                         ]
-                                    ),
-                                    timeout=4.5,
-                                )
+                                    )
+                                ),
+                                timeout=11.0,
                             )
-
-                        requested_tids = [
-                            r["body"]["params"]["arguments"]["task_id"]
-                            for r in live_server.state["mcp_requests"][req_start:]
-                        ]
-                        self.assertIn("t-2", requested_tids)
-
-                        # A fast pass after circuit expiry finishes all remaining tasks and clears renewal_cursor.
-                        mcp_delay["seconds"] = 0.0
-                        live_circuit.write_text(
-                            json.dumps({"version": 1, "servers": {live_url: {"skip_until": time.time() - 1}}}),
-                            encoding="utf-8",
                         )
+                        self.assertFalse(live_circuit.exists())
+                        budget_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in live_server.state["mcp_requests"][req_budget:]
+                        ]
+                        all_tids = ["t-0", "t-1", "t-2", "t-3", "t-4"]
+                        self.assertGreaterEqual(len(budget_tids), 1)
+                        self.assertLess(len(budget_tids), len(all_tids))
+                        self.assertEqual(budget_tids, all_tids[: len(budget_tids)])
+                        sess_budget = json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"]["s-progress"]
+                        self.assertGreater(sess_budget.get("last_renewed_at", 0), backdated_budget)
+                        expected_cursor = all_tids[len(budget_tids)]
+                        self.assertEqual(sess_budget.get("renewal_cursor"), expected_cursor)
+
+                        # A fast pass resumes at the saved cursor and clears renewal_cursor.
+                        mcp_delay["seconds"] = 0.0
+                        backdated_resume = time.time() - 301.0
+                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated_resume
+                        live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
+                        req_resume = len(live_server.state["mcp_requests"])
                         _run_hook(
                             "post-tool-use",
                             {"session_id": "s-progress", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
@@ -2186,13 +2362,21 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                     json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
                                         "s-progress"
                                     ].get("last_renewed_at", 0)
-                                    > backdated
+                                    > backdated_resume
                                     and "renewal_cursor"
                                     not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
                                         "s-progress"
                                     ]
                                 )
                             )
+                        )
+                        resumed_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in live_server.state["mcp_requests"][req_resume:]
+                        ]
+                        self.assertEqual(
+                            resumed_tids,
+                            all_tids[len(budget_tids) :] + all_tids[: len(budget_tids)],
                         )
                 finally:
                     stop_flag.set()

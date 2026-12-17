@@ -58,13 +58,17 @@ WORK_TOOLS = frozenset({
 TASK_LEASE_TOOLS = WORK_TOOLS | frozenset({"upload_file", "link_file"})
 ENDED_TASK_STATES = frozenset({"done", "failed", "canceled"})
 HELD_TASK_STATES = frozenset({"working", "waiting"})
-PRUNE_ERROR_CODES = frozenset({"task.state_invalid", "task.not_found", "not_found.generic", "task.held"})
+PRUNE_ERROR_CODES = frozenset({
+    "task.state_invalid",
+    "task.not_found",
+    "not_found.generic",
+    "task.held",
+    "space.sponsor_removed",
+})
 SIGN_IN_STOP_ERROR_CODES = frozenset({
     "agent_sign_in.ended",
     "auth.unauthorized",
     "caller.account_deleted",
-    "cli_sign_in.ended",
-    "session.ended",
 })
 AGENT_TRANSIENT_REFUSAL_CODES = frozenset({"agent.too_many_writes"})
 SERVER_SCOPED_FIELDS = (
@@ -1150,7 +1154,9 @@ def _finish_renewal(
             else:
                 updated.pop("renewal_cursor", None)
         if advance_last_renewed:
-            updated["last_renewed_at"] = time.time()
+            now = time.time()
+            updated["last_renewed_at"] = now
+            updated["updated_at"] = now
         current[session_id] = updated
         return {"version": 1, "sessions": prune_sessions(current)}
 
@@ -1175,6 +1181,7 @@ def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, 
             return doc
         updated = dict(entry)
         updated["renewal_in_flight_until"] = now + RENEWAL_IN_FLIGHT_SECONDS
+        updated["updated_at"] = now
         current[session_id] = updated
         claimed["ok"] = True
         return {"version": 1, "sessions": prune_sessions(current)}
@@ -1245,13 +1252,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
         return 0
 
-    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
-    remaining = deadline - time.monotonic()
-    if remaining <= 0.05:
-        _trip_circuit(paths["circuit"], mcp_url)
-        _finish_renewal(paths["sessions"], session_id, mcp_url)
-        return 0
-
+    pass_deadline = _PROCESS_START + RENEWAL_IN_FLIGHT_SECONDS
     ssl_ctx = build_ssl_context()
     headers = {
         "Authorization": f"Bearer {token}",
@@ -1263,107 +1264,94 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     }
     pruned: set[str] = set()
     skipped_agents: set[str | None] = set()
-    pruned_agents: set[str | None] = set()
     network_failed = False
     current_idx = 0
     failed_idx: int | None = None
+    budget_idx: int | None = None
 
     try:
-        with _alarm_budget(remaining):
-            for current_idx, (task_id, task_agent_id) in enumerate(task_items):
-                if task_agent_id in skipped_agents:
-                    if task_agent_id in pruned_agents:
-                        pruned.add(task_id)
-                    continue
-                remaining = deadline - time.monotonic()
-                if remaining <= 0.05:
-                    raise _DeadlineExceeded()
-                arguments: dict[str, Any] = {
-                    "task_id": task_id,
-                    "renew": True,
-                    "session_id": session_id,
-                }
-                if task_agent_id:
-                    arguments["agent_id"] = task_agent_id
-                rpc_body = {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "claim_task",
-                        "arguments": arguments,
-                        "_meta": {
-                            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-                            "io.modelcontextprotocol/clientInfo": {"name": "lorebay-plugin", "version": "1"},
-                            "io.modelcontextprotocol/clientCapabilities": {},
-                        },
+        for current_idx, (task_id, task_agent_id) in enumerate(task_items):
+            if task_agent_id in skipped_agents:
+                continue
+            pass_remaining = pass_deadline - time.monotonic()
+            if pass_remaining < REQUEST_DEADLINE_SECONDS + 0.05:
+                budget_idx = current_idx
+                break
+            arguments: dict[str, Any] = {
+                "task_id": task_id,
+                "renew": True,
+                "session_id": session_id,
+            }
+            if task_agent_id:
+                arguments["agent_id"] = task_agent_id
+            rpc_body = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "claim_task",
+                    "arguments": arguments,
+                    "_meta": {
+                        "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+                        "io.modelcontextprotocol/clientInfo": {"name": "lorebay-plugin", "version": "1"},
+                        "io.modelcontextprotocol/clientCapabilities": {},
                     },
-                }
-                status, body = http_post_json(mcp_url, rpc_body, remaining, headers, ssl_ctx)
-                if status >= 500:
-                    network_failed = True
-                    failed_idx = current_idx
+                },
+            }
+            with _alarm_budget(REQUEST_DEADLINE_SECONDS):
+                status, body = http_post_json(mcp_url, rpc_body, REQUEST_DEADLINE_SECONDS, headers, ssl_ctx)
+            if status >= 500:
+                network_failed = True
+                failed_idx = current_idx
+                break
+            if status in (401, 403):
+                break
+            if status != 200 or not isinstance(body, dict):
+                continue
+            res = body.get("result")
+            if not isinstance(res, dict):
+                continue
+            sc = res.get("structuredContent") or res.get("structured_content")
+            if not isinstance(sc, dict):
+                sc = {}
+            if res.get("isError") is True:
+                code = sc.get("code")
+                if code in PRUNE_ERROR_CODES:
+                    pruned.add(task_id)
+                elif code in SIGN_IN_STOP_ERROR_CODES:
                     break
-                if status in (401, 403):
-                    break
-                if status != 200 or not isinstance(body, dict):
-                    continue
-                res = body.get("result")
-                if not isinstance(res, dict):
-                    continue
-                sc = res.get("structuredContent") or res.get("structured_content")
-                if not isinstance(sc, dict):
-                    sc = {}
-                if res.get("isError") is True:
-                    code = sc.get("code")
-                    if code in PRUNE_ERROR_CODES:
-                        pruned.add(task_id)
-                    elif code in SIGN_IN_STOP_ERROR_CODES:
-                        break
-                    elif isinstance(code, str) and code.startswith("agent."):
-                        skipped_agents.add(task_agent_id)
-                        if code not in AGENT_TRANSIENT_REFUSAL_CODES:
-                            pruned_agents.add(task_agent_id)
-                            pruned.add(task_id)
-                else:
-                    state = sc.get("state")
-                    if isinstance(state, str) and state not in HELD_TASK_STATES:
-                        pruned.add(task_id)
+                elif code in AGENT_TRANSIENT_REFUSAL_CODES:
+                    skipped_agents.add(task_agent_id)
+                elif isinstance(code, str) and code.startswith("agent."):
+                    pruned.add(task_id)
+            else:
+                state = sc.get("state")
+                if isinstance(state, str) and state not in HELD_TASK_STATES:
+                    pruned.add(task_id)
     except (_DeadlineExceeded, OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
         network_failed = True
         failed_idx = current_idx
 
-    if pruned_agents:
-        for tid, tid_agent in task_items:
-            if tid_agent in pruned_agents:
-                pruned.add(tid)
-
+    resume_idx = (
+        (1 if failed_idx == 0 and len(task_items) > 1 else failed_idx)
+        if failed_idx is not None
+        else budget_idx
+    )
+    next_cursor = None
+    if resume_idx is not None:
+        # Advance past a first-item timeout so one slow task cannot starve later tasks.
+        ordered = task_items[resume_idx:] + task_items[:resume_idx]
+        next_cursor = next((tid for tid, _agent in ordered if tid not in pruned), None)
     if network_failed:
-        next_cursor = None
-        if failed_idx is not None:
-            # Advance past a first-item timeout so one slow task cannot starve later tasks.
-            start_idx = 1 if failed_idx == 0 and len(task_items) > 1 else failed_idx
-            ordered = task_items[start_idx:] + task_items[:start_idx]
-            next_cursor = next((tid for tid, _agent in ordered if tid not in pruned), None)
         _trip_circuit(paths["circuit"], mcp_url)
-        _finish_renewal(
-            paths["sessions"],
-            session_id,
-            mcp_url,
-            pruned=pruned,
-            worker_started_at=worker_started_at,
-            renewal_cursor=next_cursor,
-            update_cursor=True,
-        )
-        return 0
-
     _finish_renewal(
         paths["sessions"],
         session_id,
         mcp_url,
-        advance_last_renewed=True,
+        advance_last_renewed=not network_failed,
         pruned=pruned,
         worker_started_at=worker_started_at,
+        renewal_cursor=next_cursor,
         update_cursor=True,
     )
     return 0
