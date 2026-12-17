@@ -36,10 +36,15 @@
   min-block-size: var(--space-target-touch);
 }
 
-.actions {
+.actions,
+.rowActions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
+}
+
+.rowActions {
+  justify-content: end;
 }
 
 .placeholderGroup {

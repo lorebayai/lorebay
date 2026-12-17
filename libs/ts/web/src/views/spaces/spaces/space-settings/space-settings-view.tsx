@@ -538,7 +538,7 @@ function Section({
               saveState={row.saved ? "saved" : undefined}
               action={
                 editable && (row.action || row.edit || row.reset) ? (
-                  <div className={css.actions}>
+                  <div className={css.rowActions}>
                     {row.action}
                     {!row.action && row.edit && edit !== row.id && (
                       <Button
