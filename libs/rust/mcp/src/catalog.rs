@@ -345,7 +345,7 @@ fn verify_task() -> (ToolName, Tool) {
             "task_id":{"type":"string"},
             "item":{"type":"string", "minLength":1, "description":"Verified item key, such as V-1."},
             "pass":{"type":"boolean"},
-            "evidence":{"type":"string", "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
+            "evidence":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
             "note":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version; defaults to the latest version."}
         }),

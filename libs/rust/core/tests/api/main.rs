@@ -4,15 +4,15 @@ use std::sync::Arc;
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LatestCheckpoint,
-    LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, PersonDetails, Position,
-    Space, SpaceChanges, SpaceIdentity, SpaceRole, States, TASK_FINISHED, TASK_ITEM_VERIFIED,
-    TaskChanges, TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroupQuery,
-    TaskInclude, TaskKeyword, TaskNote, TaskResult, TaskState, TaskTextError, TaskTitle,
-    TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput,
-    WriteOperation, add_checkpoint, add_person, add_space_member, change_space, change_task,
+    LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, PersonDetails, Space,
+    SpaceChanges, SpaceIdentity, SpaceRole, States, TASK_FINISHED, TASK_ITEM_VERIFIED, TaskChanges,
+    TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroupQuery, TaskInclude,
+    TaskKeyword, TaskNote, TaskResult, TaskState, TaskTextError, TaskTitle, TenantKind,
+    VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
+    add_checkpoint, add_person, add_space_member, change_space, change_task,
     create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
     list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
-    read_events, read_space, read_task, read_task_by_id, read_task_results, resolve_space,
+    read_space, read_task, read_task_by_id, read_task_results, resolve_space,
     start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -1398,12 +1398,14 @@ async fn finish_with_verified_item(fixture: &helpers::Fixture, task: &CreatedTas
     reason = "scenario verifies task.item_verified payload and explicit delete"
 )]
 async fn assert_verified_events_and_delete(fixture: &helpers::Fixture, task: &CreatedTask) {
-    let events: Vec<_> = read_events(&fixture.database, Position::START, 1_000)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|event| event.kind == TASK_ITEM_VERIFIED.name)
-        .collect();
+    let events: Vec<_> = helpers::wait_for_events(&fixture.database, 2, |event| {
+        event.kind == TASK_ITEM_VERIFIED.name
+    })
+    .await
+    .unwrap()
+    .into_iter()
+    .filter(|event| event.kind == TASK_ITEM_VERIFIED.name)
+    .collect();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].refs.version, Some(1));
     assert_eq!(events[0].refs.record.as_ref().unwrap().kind, "task");
@@ -1443,4 +1445,70 @@ async fn assert_verified_events_and_delete(fixture: &helpers::Fixture, task: &Cr
         .await
         .unwrap_err();
     assert_eq!(deleted.code(), "task.not_found");
+}
+
+#[tokio::test]
+async fn finish_task_persists_many_short_verified_items_postgres() {
+    with_postgres(async |fixture| finish_many_short_verified_items(fixture).await).await;
+}
+
+#[tokio::test]
+async fn finish_task_persists_many_short_verified_items_sqlite() {
+    helpers::with_sqlite(async |fixture, _| finish_many_short_verified_items(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies batch persistence, readback and delete for many short verified items"
+)]
+async fn finish_many_short_verified_items(fixture: &helpers::Fixture) {
+    const COUNT: usize = 10_000;
+    fixture.space().await;
+    let task = fixture.task("Many verified items").await;
+    let items: Vec<_> = (0..COUNT)
+        .map(|_| {
+            VerifiedItemInput::builder()
+                .what("a")
+                .outcome(VerifiedAgentOutcome::NotRun)
+                .build()
+        })
+        .collect();
+    let finish = TaskFinishInput::builder()
+        .result(TaskResult::try_new(Some("Done".to_owned()), None).unwrap())
+        .verified(Some(items))
+        .ending(TaskEnding::Done)
+        .build();
+    let finished = fixture
+        .state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(&task), finish).await)
+        .await
+        .unwrap();
+    let result = finished.read.task.result.as_ref().unwrap();
+    let verified = result.verified().unwrap();
+    assert_eq!(verified.len(), COUNT);
+    assert_eq!(verified[0].key, "V-1");
+    assert_eq!(verified[COUNT - 1].key, "V-10000");
+    assert_eq!(result.verified_count(), Some("0 of 10000 checked"));
+    let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        read.task.result.as_ref().unwrap().verified().unwrap().len(),
+        COUNT
+    );
+    let results = read_task_results(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        PageOptions::new(None, None).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(results.items[0].result.verified().unwrap().len(), COUNT);
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
+        .await
+        .unwrap();
 }

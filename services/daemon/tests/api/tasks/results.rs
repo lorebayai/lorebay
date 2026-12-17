@@ -404,7 +404,7 @@ async fn finish_with_four_verified_items(server: &Server, agent: &Value, task: &
                 "verified": [
                     {"what": "CI build passes", "outcome": "pass", "evidence": "https://ci.example.com/runs/41"},
                     {"what": "Local command", "outcome": "not_run", "evidence": "cargo test --locked"},
-                    {"what": "Manual review", "outcome": "not_run"},
+                    {"what": "Manual review", "outcome": "fail"},
                     {"what": "Smoke suite", "outcome": "pass", "evidence": "https://ci.example.com/runs/42"}
                 ]
             }
@@ -415,6 +415,11 @@ async fn finish_with_four_verified_items(server: &Server, agent: &Value, task: &
     assert_eq!(finished["result"]["verified"][0]["key"], "V-1");
     assert_eq!(finished["result"]["verified"][0]["state"], "claimed_pass");
     assert_eq!(finished["result"]["verified"][1]["state"], "not_run");
+    assert_eq!(finished["result"]["verified"][2]["state"], "failed");
+    assert_eq!(
+        finished["result"]["verified"][2]["state_line"],
+        "failure reported by Research agent"
+    );
     finished
 }
 

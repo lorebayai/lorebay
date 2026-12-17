@@ -24,8 +24,7 @@ that depends on a crate under `libs/rust/` can observe.
   least one Verified item exists); `update_task` accepts `result.verified` when
   `state` is `done`.
 - **Breaking (Library):** `lorebay-core` adds `WriteOperation::VerifyTask`,
-  `KeyKind::VerifiedItem`, `TASK_ITEM_VERIFIED`,
-  `VERIFIED_SECTION_MAX_CHARACTERS`,
+  `TASK_ITEM_VERIFIED`, `VERIFIED_SECTION_MAX_CHARACTERS`,
   `TaskError::{ResultChanged, VerifiedItemNotFound, VerifiedSectionTooLong}`,
   `TaskFinishInput.verified`, `verify_task`, `read_verified_item`, and Verified
   item/outcome types.
