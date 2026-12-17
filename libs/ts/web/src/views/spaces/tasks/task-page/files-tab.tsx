@@ -4,7 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import { FileListRow, FileStatus } from "@lorebay/ui/file-list-row";
 import { FilePreview } from "@lorebay/ui/file-preview";
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
 import { fileDownload } from "./file-download";
 import {
   fileKindName,
@@ -62,7 +62,6 @@ function deletedText(version: number | undefined) {
 
 function fileLine(file: FileRecord, groupVersion: number | undefined) {
   return [
-    file.host,
     file.preview === "none" ? "No preview" : undefined,
     file.draft || (file.version !== undefined && file.version !== groupVersion)
       ? versionText(file)
@@ -72,6 +71,26 @@ function fileLine(file: FileRecord, groupVersion: number | undefined) {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** A host breaks at its dots, so each label stays whole. */
+function LinkLine({ host, line }: { host?: string; line: string }) {
+  return (
+    <span className={css.linkLine}>
+      {host?.split(".").map((label, index) => (
+        <Fragment key={index}>
+          {index > 0 && (
+            <>
+              <wbr />.
+            </>
+          )}
+          {label}
+        </Fragment>
+      ))}
+      {host && line && " · "}
+      {line}
+    </span>
+  );
 }
 
 function Group({
@@ -119,9 +138,10 @@ function Group({
             title={file.title}
             description={
               file.kind === "link" ? (
-                <span className={css.linkLine}>
-                  {fileLine(file, groupVersion)}
-                </span>
+                <LinkLine
+                  host={file.host}
+                  line={fileLine(file, groupVersion)}
+                />
               ) : (
                 fileLine(file, groupVersion)
               )
