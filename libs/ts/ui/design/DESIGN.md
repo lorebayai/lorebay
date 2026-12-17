@@ -3561,7 +3561,11 @@ motion and illustration below, which apply nowhere else.
   most once per screen, and only in a pose it has.
 - On phones, the site header keeps the logo, a menu button and the main
   action; its links and other actions open in a drawer from the start
-  edge, as the app shell's navigation does.
+  edge, as the app shell's navigation does. The drawer opens with the
+  logo, the menu's name and a close button, and its links and full-width
+  actions share one edge.
+- On wider screens, the site header's logo and actions sit on the content
+  column while its background and border span the viewport.
 
 | Token | Value | Use |
 | --- | --- | --- |
