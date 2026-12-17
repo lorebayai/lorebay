@@ -40,7 +40,85 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
             read(&space, &task).await
         }
+        TaskCommand::Verify {
+            space,
+            task,
+            item,
+            pass,
+            fail: _,
+            evidence,
+            note,
+            version,
+        } => {
+            let (space, task) = Space::task(store, space.as_deref(), &task)?;
+            verify(
+                &space,
+                &task,
+                VerifyOptions {
+                    item,
+                    pass,
+                    evidence,
+                    note,
+                    version,
+                },
+            )
+            .await
+        }
     }
+}
+
+struct VerifyOptions {
+    item: String,
+    pass: bool,
+    evidence: Option<String>,
+    note: Option<String>,
+    version: Option<i64>,
+}
+
+async fn verify(space: &Space, task: &str, options: VerifyOptions) -> Result<Outcome> {
+    let mut payload = json!({"pass": options.pass});
+    if let Some(evidence) = options.evidence {
+        payload["evidence"] = json!(evidence);
+    }
+    if let Some(note) = options.note {
+        payload["note"] = json!(note);
+    }
+    if let Some(version) = options.version {
+        payload["version"] = json!(version);
+    }
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS, task, "verified", &options.item, "verify"])?,
+            Some(&payload),
+        )
+        .await?;
+    Ok(verify_output(body))
+}
+
+fn verify_output(body: Value) -> Outcome {
+    let item = &body["item"];
+    let mut fields = vec![
+        Field::SingleLine("Task", display_field(&body, "key")),
+        Field::SingleLine("Version", display_field(&body, "version")),
+        Field::SingleLine("Item", display_field(item, "key")),
+        Field::SingleLine("State", display_field(item, "state_line")),
+        Field::Multiline("What", display_field(item, "what").replace('\n', "\n  ")),
+    ];
+    if let Some(latest) = item["outcomes"].as_array().and_then(|list| list.last()) {
+        if let Some(evidence) = latest["evidence"].as_str() {
+            fields.push(Field::SingleLine("Evidence", evidence.to_owned()));
+        }
+        if let Some(note) = latest["note"].as_str() {
+            fields.push(Field::Multiline("Note", note.replace('\n', "\n  ")));
+        }
+    }
+    fields.push(Field::SingleLine(
+        "Verified",
+        display_field(&body, "verified_count"),
+    ));
+    Outcome::new(body, Fields::builder().values(fields).build())
 }
 
 pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {

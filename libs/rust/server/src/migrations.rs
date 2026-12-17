@@ -75,6 +75,8 @@ pub const OSS_TABLES: &[&str] = &[
     "space_slug",
     "space_task",
     "space_task_result",
+    "space_task_verified_item",
+    "space_task_verified_outcome",
     "space_tenant",
     "space_tenant_slug",
     "token_signing_key",

@@ -30,11 +30,19 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     SpaceTask,
+    #[sea_orm(has_many = "super::space_task_verified_item::Entity")]
+    SpaceTaskVerifiedItem,
 }
 
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
+    }
+}
+
+impl Related<super::space_task_verified_item::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskVerifiedItem.def()
     }
 }
 

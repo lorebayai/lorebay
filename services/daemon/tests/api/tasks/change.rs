@@ -36,7 +36,7 @@ async fn change_task_sets_end_time_and_persists_done() {
     assert_eq!(done["title"], "Revised #K-999");
     assert_eq!(
         done["result"],
-        json!({"headline":"Finished","body":"Findings"})
+        json!({"headline":"Finished","body":"Findings","verified":[]})
     );
     assert_eq!(done["result_version"], 1);
     assert!(done["holder"].is_null());
@@ -918,7 +918,7 @@ async fn assert_task_text_limits(server: &Server, agent: &Value, task: &Value) {
     assert_eq!(changed["title"], title);
     assert_eq!(
         changed["result"],
-        json!({"headline":headline,"body":result})
+        json!({"headline":headline,"body":result,"verified":[]})
     );
     assert_eq!(changed["state"], "done");
     assert!(millis(&changed["ended_at"]).as_i64().unwrap() > 0);

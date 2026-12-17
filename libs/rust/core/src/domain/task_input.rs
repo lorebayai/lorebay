@@ -2,7 +2,7 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use super::TaskError;
+use super::{TaskError, VerifiedItem};
 
 pub const KEYWORD_MAX_CHARACTERS: usize = 200;
 pub const CHECKPOINT_HEADLINE_MAX_CHARACTERS: usize = 200;
@@ -12,6 +12,7 @@ pub const RESULT_MAX_CHARACTERS: usize = 100_000;
 pub const TASK_NOTE_MAX_CHARACTERS: usize = 20_000;
 pub const TASK_REASON_MAX_CHARACTERS: usize = 2_000;
 pub const TITLE_MAX_CHARACTERS: usize = 200;
+pub const VERIFIED_SECTION_MAX_CHARACTERS: usize = 20_000;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -35,6 +36,10 @@ pub struct TaskTitle {
 pub struct TaskResult {
     headline: Option<String>,
     body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified: Option<Vec<VerifiedItem>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified_count: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -124,7 +129,12 @@ impl TaskResult {
                 error: TaskTextError::TooLong(RESULT_MAX_CHARACTERS),
             });
         }
-        Ok(Self { headline, body })
+        Ok(Self {
+            headline,
+            body,
+            verified: None,
+            verified_count: None,
+        })
     }
 
     pub fn headline(&self) -> Option<&str> {
@@ -135,8 +145,30 @@ impl TaskResult {
         &self.body
     }
 
+    pub fn verified(&self) -> Option<&[VerifiedItem]> {
+        self.verified.as_deref()
+    }
+
+    pub fn verified_count(&self) -> Option<&str> {
+        self.verified_count.as_deref()
+    }
+
     pub(super) fn from_stored(headline: Option<String>, body: String) -> Self {
-        Self { headline, body }
+        Self {
+            headline,
+            body,
+            verified: None,
+            verified_count: None,
+        }
+    }
+
+    pub(super) fn set_verified(
+        &mut self,
+        verified: Vec<VerifiedItem>,
+        verified_count: Option<String>,
+    ) {
+        self.verified = Some(verified);
+        self.verified_count = verified_count;
     }
 
     pub(super) fn into_parts(self) -> (Option<String>, String) {

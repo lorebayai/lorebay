@@ -61,6 +61,7 @@ async fn claim_while_task_changes(
                 TaskFinishInput {
                     title: None,
                     result: Some(TaskResult::try_new(Some("Done".to_owned()), None).unwrap()),
+                    verified: None,
                     ending: TaskEnding::Done,
                 },
             )

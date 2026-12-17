@@ -27,7 +27,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::WithdrawRequest
         | WriteOperation::RevisePersonRequest
         | WriteOperation::StartTask
-        | WriteOperation::SubmitPersonRequest => true,
+        | WriteOperation::SubmitPersonRequest
+        | WriteOperation::VerifyTask => true,
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest

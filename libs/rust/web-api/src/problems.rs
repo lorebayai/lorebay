@@ -122,6 +122,12 @@ pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     title: "Wrong task state",
     exit_code: 1,
 };
+pub(crate) const TASK_RESULT_CHANGED: ErrorCode = ErrorCode {
+    code: "task.result_changed",
+    status: 409,
+    title: "Result changed",
+    exit_code: 1,
+};
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",
     status: 409,
@@ -375,9 +381,15 @@ impl From<TaskError> for ApiProblem {
                 problem.preview = Some(vec![PreviewItem::Line(preview)]);
                 problem.into()
             }
-            TaskError::CheckpointNotFound | TaskError::NotFound => Self::not_found(),
+            TaskError::CheckpointNotFound
+            | TaskError::NotFound
+            | TaskError::VerifiedItemNotFound => Self::not_found(),
+            TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.to_string()),
             TaskError::CheckpointTooLong { .. } => {
                 Self::invalid("body", "too_long", error.to_string())
+            }
+            TaskError::VerifiedSectionTooLong { .. } => {
+                Self::invalid("result.verified", "too_long", error.to_string())
             }
             TaskError::Filter(error) => error.into(),
             TaskError::InvalidCursor => invalid_cursor().into(),

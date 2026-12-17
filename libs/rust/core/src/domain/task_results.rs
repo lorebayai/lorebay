@@ -7,6 +7,7 @@ use super::agent_names::{agent_name, agent_names};
 use super::id::primary_key;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
+use super::task_verified::{VerifiedItemInput, insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
 use super::{Page, PageOptions, TaskError, TaskResult};
 use crate::domain::stored::{require_stored_id, wire_time};
@@ -49,6 +50,7 @@ pub(super) async fn record_result(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
+    verified: Vec<VerifiedItemInput>,
 ) -> Result<(), TaskError> {
     let headline = task
         .result_headline
@@ -57,7 +59,7 @@ pub(super) async fn record_result(
     let created_at = task
         .ended_at
         .ok_or_else(|| anyhow::anyhow!("Done task missing finish time"))?;
-    TaskResultRepository::builder()
+    let inserted = TaskResultRepository::builder()
         .connection(transaction)
         .build()
         .insert(space_task_result::ActiveModel {
@@ -71,6 +73,7 @@ pub(super) async fn record_result(
             created_at: Set(created_at),
         })
         .await?;
+    insert_verified_items(transaction, inserted.id, verified, created_at).await?;
     Ok(())
 }
 
@@ -108,17 +111,38 @@ pub(super) async fn result_page(
         .last()
         .filter(|_| has_more)
         .map(|row| encode_keyset(&binding, SortKey::Integer(row.version), row.id));
+    let items = build_result_versions(handle, caller, task, rows).await?;
+    Ok(Page { items, next_cursor })
+}
+
+async fn build_result_versions(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+    rows: Vec<space_task_result::Model>,
+) -> Result<Vec<TaskResultVersion>, TaskError> {
     let mut ids: Vec<_> = rows.iter().map(|row| row.person_id.to_string()).collect();
     ids.sort_unstable();
     ids.dedup();
     let names = people_names(handle.transaction(), &caller.tenant_id, &ids).await?;
     let agents = agent_names(handle.transaction(), &[task.space_id]).await?;
-    let items = rows
-        .into_iter()
+    let mut verified = load_verified_for_results(
+        handle.transaction(),
+        &caller.tenant_id,
+        task.space_id,
+        &rows,
+        Some(&agents),
+    )
+    .await?;
+    rows.into_iter()
         .map(|row| {
+            let mut result = TaskResult::from_stored(Some(row.headline), row.result);
+            if let Some((items, count)) = verified.remove(&row.id) {
+                result.set_verified(items, count);
+            }
             Ok(TaskResultVersion {
                 version: row.version,
-                result: TaskResult::from_stored(Some(row.headline), row.result),
+                result,
                 person: names
                     .get(&row.person_id.to_string())
                     .cloned()
@@ -128,6 +152,5 @@ pub(super) async fn result_page(
                 created_at: wire_time(row.created_at),
             })
         })
-        .collect::<Result<_, TaskError>>()?;
-    Ok(Page { items, next_cursor })
+        .collect()
 }

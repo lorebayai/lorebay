@@ -4,7 +4,7 @@ use lorebay_core::{
     Write, WriteOperation, add_checkpoint, cancel_task, change_task, claim_task, create_task,
     decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_directory_people,
     list_space_members, list_spaces, list_task_groups, plan_task, read_checkpoint, read_space,
-    read_task_by_id, renew_task_claim,
+    read_task_by_id, read_verified_item, renew_task_claim, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -38,6 +38,7 @@ pub(super) async fn call(
         }
         ToolName::CreateTask => create(state, caller, &arguments).await,
         ToolName::ClaimTask => hold(state, caller, &arguments).await,
+        ToolName::VerifyTask => verify(state, caller, &arguments).await,
         ToolName::UpdateTask => update(state, caller, &arguments).await,
         ToolName::ListTasks => {
             let query = arguments.tasks()?;
@@ -279,6 +280,28 @@ async fn append(
     let mut response = value(checkpoint)?;
     response["outcome"] = json!("done");
     Ok(response)
+}
+
+async fn verify(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let (task_id, item, input) = arguments.verify_task()?;
+    let call = arguments.write_call(caller, WriteOperation::VerifyTask, target(&task_id));
+    let written = write_once(state, call, async |write| {
+        let verified = verify_task(write, caller, target(&task_id), &item, input).await?;
+        let id = verified.item_id;
+        Ok::<_, ToolError>((verified, recorded(id)))
+    })
+    .await?;
+    let verified = match written {
+        Written::First(verified) => verified,
+        Written::Repeated(outcome) => {
+            read_verified_item(state, caller, &task_id, first_id(&outcome)?).await?
+        }
+    };
+    value(WriteResult::done(verified))
 }
 
 fn target(task_id: &str) -> TaskTarget<'_> {

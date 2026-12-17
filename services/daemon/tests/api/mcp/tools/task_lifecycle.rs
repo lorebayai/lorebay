@@ -380,7 +380,7 @@ fn assert_ending_record(task: &Value, state: &str) {
         "done" => {
             assert_eq!(
                 task["result"],
-                json!({"headline":"Work done","body":"Findings"})
+                json!({"headline":"Work done","body":"Findings","verified":[]})
             );
             assert_eq!(task["result_version"], 1);
             assert!(task["failure"].is_null());
@@ -749,4 +749,192 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
     for future in ["goals", "bearings"] {
         assert!(start.get(future).is_none());
     }
+}
+
+#[tokio::test]
+async fn verify_task_over_mcp_enforces_independence_and_refusals() {
+    let (server, person, agent) = tasks::setup().await;
+    let task = tasks::create(&server, &agent, SPACE, "MCP verify task").await;
+    finish_mcp_verified_task(&server, &agent, &task).await;
+
+    let same_party_peer = authorize_for(&server, &person, "Peer agent").await;
+    join_agent_in_space(
+        &server,
+        &person,
+        &same_party_peer,
+        server.space_id(),
+        "Peer agent",
+    )
+    .await;
+    let claimed = call(
+        &server,
+        &same_party_peer,
+        "verify_task",
+        json!({
+            "task_id": task["task_id"],
+            "item": "V-1",
+            "pass": true,
+            "evidence": "https://ci.example.com/2"
+        }),
+    )
+    .await;
+    assert_eq!(claimed["outcome"], "done");
+    assert_eq!(claimed["item"]["state"], "claimed_pass");
+    assert_eq!(claimed["verified_count"], "0 of 1 checked");
+
+    let bob = login(&server, "bob").await;
+    let scout = authorize_for(&server, &bob, "Scout").await;
+    tasks::space_member(&server, &person, Method::POST, "viewer").await;
+    join_agent_in_space(&server, &bob, &scout, server.space_id(), "Scout").await;
+    assert_mcp_verify_viewer_and_refusals(&server, &person, &scout, &task).await;
+    assert_mcp_verify_failure_and_idempotency(&server, &scout, &task).await;
+    server.stop().await;
+}
+
+async fn finish_mcp_verified_task(server: &Server, agent: &Value, task: &Value) {
+    let working_verified = call_error(
+        server,
+        agent,
+        "update_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "working",
+            "result": {"headline": "Draft", "verified": [{"what": "Tests", "outcome": "pass"}]}
+        }),
+    )
+    .await;
+    assert_eq!(working_verified["code"], "validation.failed");
+    assert_eq!(working_verified["errors"][0]["field"], "result.verified");
+
+    let finished = call(
+        server,
+        agent,
+        "update_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "done",
+            "result": {
+                "headline": "Done",
+                "verified": [{"what": "Unit tests", "outcome": "not_run", "evidence": "https://ci.example.com/1"}]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(finished["result"]["verified_count"], "0 of 1 checked");
+    assert_eq!(finished["result"]["verified"][0]["key"], "V-1");
+    assert_eq!(finished["result"]["verified"][0]["state"], "not_run");
+
+    let read = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    assert_eq!(read["result"]["verified_count"], "0 of 1 checked");
+}
+
+async fn assert_mcp_verify_viewer_and_refusals(
+    server: &Server,
+    person: &Value,
+    scout: &Value,
+    task: &Value,
+) {
+    let viewer_err = call_error(
+        server,
+        scout,
+        "verify_task",
+        json!({
+            "task_id": task["task_id"],
+            "item": "V-1",
+            "pass": true,
+            "evidence": "https://ci.example.com/3"
+        }),
+    )
+    .await;
+    assert_eq!(viewer_err["code"], "access.role_not_allowed");
+
+    tasks::space_member(server, person, Method::PATCH, "contributor").await;
+    let stale = call_error(
+        server,
+        scout,
+        "verify_task",
+        json!({
+            "task_id": task["task_id"],
+            "item": "V-1",
+            "pass": true,
+            "evidence": "https://ci.example.com/5",
+            "version": 2
+        }),
+    )
+    .await;
+    assert_eq!(stale["code"], "task.result_changed");
+    assert!(
+        stale["detail"]
+            .as_str()
+            .unwrap()
+            .contains("is at v1; the answer was for v2")
+    );
+
+    let unknown = call_error(
+        server,
+        scout,
+        "verify_task",
+        json!({
+            "task_id": task["task_id"],
+            "item": "V-99",
+            "pass": true,
+            "evidence": "https://ci.example.com/5"
+        }),
+    )
+    .await;
+    assert_eq!(unknown["code"], "not_found.generic");
+}
+
+async fn assert_mcp_verify_failure_and_idempotency(server: &Server, scout: &Value, task: &Value) {
+    let failed = call(
+        server,
+        scout,
+        "verify_task",
+        json!({
+            "task_id": task["task_id"],
+            "item": "V-1",
+            "pass": false,
+            "evidence": "https://ci.example.com/4"
+        }),
+    )
+    .await;
+    assert_eq!(failed["item"]["state"], "failed");
+
+    let key = "019b0200-0000-7000-8000-000000000077";
+    let first = call(
+        server,
+        scout,
+        "verify_task",
+        json!({
+            "task_id": task["task_id"],
+            "item": "V-1",
+            "pass": true,
+            "evidence": "https://ci.example.com/5",
+            "idempotency_key": key
+        }),
+    )
+    .await;
+    let repeat = call(
+        server,
+        scout,
+        "verify_task",
+        json!({
+            "task_id": task["task_id"],
+            "item": "V-1",
+            "pass": true,
+            "evidence": "https://ci.example.com/5",
+            "idempotency_key": key
+        }),
+    )
+    .await;
+    assert_eq!(first["item"]["state"], "checked");
+    assert_eq!(first["verified_count"], "1 of 1 checked");
+    assert_eq!(first, repeat);
+    assert_eq!(first["item"]["outcomes"].as_array().unwrap().len(), 3);
 }

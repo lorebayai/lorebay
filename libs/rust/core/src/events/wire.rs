@@ -25,7 +25,7 @@ use crate::entity::{
 use crate::repository::MemberRepository;
 use crate::{
     Caller, LibraryState, OperationWriteRecord, SpaceRole, TASK_FINISHED, TASK_FLAGS_CHANGED,
-    WriteOperation, WriteScope, read_role,
+    TASK_ITEM_VERIFIED, WriteOperation, WriteScope, read_role,
 };
 
 /// A lead's decline of a pending agent join.
@@ -308,6 +308,7 @@ const CORE_KINDS: &[EventKind] = &[
     TASK_CHECKPOINT_ADDED,
     TASK_FINISHED,
     TASK_FLAGS_CHANGED,
+    TASK_ITEM_VERIFIED,
     TASK_CLAIMED,
     TASK_PLANNED,
     TASK_STARTED,
@@ -399,6 +400,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RuleKnowledge => "RuleKnowledge",
         WriteOperation::StartTask => "StartTask",
         WriteOperation::SubmitPersonRequest => "SubmitPersonRequest",
+        WriteOperation::VerifyTask => "VerifyTask",
     }
 }
 
@@ -476,6 +478,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RuleKnowledge => Some(KNOWLEDGE_RULE_CHANGED),
         WriteOperation::StartTask => Some(TASK_STARTED),
         WriteOperation::SubmitPersonRequest => Some(REQUEST_CREATED),
+        WriteOperation::VerifyTask => Some(TASK_ITEM_VERIFIED),
     }
 }
 
@@ -1046,6 +1049,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
             | REQUEST_STALE
             | TASK_CANCELED
             | TASK_FINISHED
+            | TASK_ITEM_VERIFIED
             | TASK_UNCLAIMED
             | TASK_CHANGED
     ) {

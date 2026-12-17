@@ -8,6 +8,26 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Tasks finished as `done` store structured `result.verified` items (`V-1`
+  onward, with `what`, agent `outcome`, and optional plain-text `evidence`,
+  subject to a 20,000-character section cap), return `verified` and
+  `verified_count` on Done task and result-history reads, and support
+  `verify_task` across the Web API (`POST .../verified/{item}/verify` under a
+  space task), MCP (`verify_task`), and CLI (`lorebay task verify`), recording
+  `task.item_verified` events and per-version independence and state precedence
+  (`failed` > `checked` > `claimed_pass` > `not_run`).
+- **Breaking (schema):** The task create migration adds
+  `space_task_verified_item` and `space_task_verified_outcome` with
+  `ON DELETE NO ACTION` foreign keys. Recreate development databases.
+- **Breaking (Web API, OpenAPI, MCP):** Done task `result` objects include
+  `verified` (always an array on Done results) and `verified_count` (when at
+  least one Verified item exists); `update_task` accepts `result.verified` when
+  `state` is `done`.
+- **Breaking (Library):** `lorebay-core` adds `WriteOperation::VerifyTask`,
+  `TASK_ITEM_VERIFIED`, `VERIFIED_SECTION_MAX_CHARACTERS`,
+  `TaskError::{ResultChanged, VerifiedItemNotFound, VerifiedSectionTooLong}`,
+  `TaskFinishInput.verified`, `verify_task`, `read_verified_item`, and Verified
+  item/outcome types.
 - `claim_task` (`POST .../tasks/{task}/claim` with optional
   `{renew, session_id}` and MCP `claim_task` with optional `renew`) renews only
   a Working lease held by the calling session, leaves `quiet` and

@@ -13,10 +13,11 @@ use lorebay_core::{
     TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
     TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword, TaskNote, TaskRead, TaskReason,
     TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle,
-    TaskWrite, add_checkpoint, cancel_task, change_task, claim_task, create_task, decode_task_id,
-    encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
-    read_checkpoint, read_outline, read_task, read_task_by_id, renew_task_claim,
-    validate_agent_session_key,
+    TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput,
+    VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, add_checkpoint,
+    cancel_task, change_task, claim_task, create_task, decode_task_id, encode_task_id, finish_task,
+    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_outline, read_task,
+    read_task_by_id, read_verified_item, renew_task_claim, validate_agent_session_key, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -114,6 +115,68 @@ pub(crate) struct TaskResultRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     body: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    verified: Option<Vec<VerifiedItemRequest>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiVerifiedAgentOutcome {
+    Fail,
+    NotRun,
+    Pass,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiVerifiedItemState {
+    Checked,
+    ClaimedPass,
+    Failed,
+    NotRun,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiVerifiedActorKind {
+    Agent,
+    Person,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedItemRequest {
+    what: String,
+    outcome: ApiVerifiedAgentOutcome,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    evidence: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifyTaskRequest {
+    pass: bool,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    evidence: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    note: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false, minimum = 1)]
+    version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct VerifyTaskPath {
+    pub(crate) space: String,
+    pub(crate) task: Secret<String>,
+    pub(crate) item: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -300,6 +363,62 @@ pub(crate) struct TaskResultResponse {
     #[schema(required = true)]
     headline: Option<String>,
     body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    verified: Option<Vec<VerifiedItemResponse>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    verified_count: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct VerifiedActorResponse {
+    kind: ApiVerifiedActorKind,
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct VerifiedOutcomeResponse {
+    id: String,
+    pass: bool,
+    by: VerifiedActorResponse,
+    #[schema(required = true)]
+    evidence: Option<String>,
+    #[schema(required = true)]
+    note: Option<String>,
+    at: ApiTime,
+    independent: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct VerifiedItemResponse {
+    key: String,
+    what: String,
+    outcome: ApiVerifiedAgentOutcome,
+    #[schema(required = true)]
+    evidence: Option<String>,
+    state: ApiVerifiedItemState,
+    state_line: String,
+    outcomes: Vec<VerifiedOutcomeResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct VerifyTaskResponse {
+    outcome: WriteOutcome,
+    #[schema(value_type = String)]
+    task_id: Secret<String>,
+    key: String,
+    title: String,
+    version: i64,
+    verified_count: String,
+    item: VerifiedItemResponse,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -642,12 +761,134 @@ impl From<TaskFailureSource> for ApiTaskFailureSource {
     }
 }
 
-impl From<TaskResult> for TaskResultResponse {
-    fn from(result: TaskResult) -> Self {
+impl From<ApiVerifiedAgentOutcome> for VerifiedAgentOutcome {
+    fn from(outcome: ApiVerifiedAgentOutcome) -> Self {
+        match outcome {
+            ApiVerifiedAgentOutcome::Fail => Self::Fail,
+            ApiVerifiedAgentOutcome::NotRun => Self::NotRun,
+            ApiVerifiedAgentOutcome::Pass => Self::Pass,
+        }
+    }
+}
+
+impl From<VerifiedAgentOutcome> for ApiVerifiedAgentOutcome {
+    fn from(outcome: VerifiedAgentOutcome) -> Self {
+        match outcome {
+            VerifiedAgentOutcome::Fail => Self::Fail,
+            VerifiedAgentOutcome::NotRun => Self::NotRun,
+            VerifiedAgentOutcome::Pass => Self::Pass,
+        }
+    }
+}
+
+impl From<VerifiedItemState> for ApiVerifiedItemState {
+    fn from(state: VerifiedItemState) -> Self {
+        match state {
+            VerifiedItemState::Checked => Self::Checked,
+            VerifiedItemState::ClaimedPass => Self::ClaimedPass,
+            VerifiedItemState::Failed => Self::Failed,
+            VerifiedItemState::NotRun => Self::NotRun,
+        }
+    }
+}
+
+impl From<VerifiedActorKind> for ApiVerifiedActorKind {
+    fn from(kind: VerifiedActorKind) -> Self {
+        match kind {
+            VerifiedActorKind::Agent => Self::Agent,
+            VerifiedActorKind::Person => Self::Person,
+        }
+    }
+}
+
+impl From<VerifiedItemRequest> for VerifiedItemInput {
+    fn from(item: VerifiedItemRequest) -> Self {
         Self::builder()
+            .what(item.what)
+            .outcome(VerifiedAgentOutcome::from(item.outcome))
+            .evidence(item.evidence)
+            .build()
+    }
+}
+
+impl TryFrom<VerifiedOutcome> for VerifiedOutcomeResponse {
+    type Error = ApiProblem;
+
+    fn try_from(outcome: VerifiedOutcome) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .id(outcome.id)
+            .pass(outcome.pass)
+            .by(VerifiedActorResponse::builder()
+                .kind(outcome.by.kind)
+                .id(outcome.by.id)
+                .name(outcome.by.name)
+                .build())
+            .evidence(outcome.evidence)
+            .note(outcome.note)
+            .at(api_time(outcome.at)?)
+            .independent(outcome.independent)
+            .build())
+    }
+}
+
+impl TryFrom<VerifiedItem> for VerifiedItemResponse {
+    type Error = ApiProblem;
+
+    fn try_from(item: VerifiedItem) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .key(item.key)
+            .what(item.what)
+            .outcome(item.outcome)
+            .evidence(item.evidence)
+            .state(item.state)
+            .state_line(item.state_line)
+            .outcomes(
+                item.outcomes
+                    .into_iter()
+                    .map(VerifiedOutcomeResponse::try_from)
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+            .build())
+    }
+}
+
+impl TryFrom<VerifyTaskResult> for VerifyTaskResponse {
+    type Error = ApiProblem;
+
+    fn try_from(result: VerifyTaskResult) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .outcome(WriteOutcome::Done)
+            .task_id(result.task_id)
+            .key(result.key)
+            .title(result.title)
+            .version(result.version)
+            .verified_count(result.verified_count)
+            .item(VerifiedItemResponse::try_from(result.item)?)
+            .removed(result.removed)
+            .build())
+    }
+}
+
+impl TryFrom<TaskResult> for TaskResultResponse {
+    type Error = ApiProblem;
+
+    fn try_from(result: TaskResult) -> Result<Self, Self::Error> {
+        let verified = result
+            .verified()
+            .map(|items| {
+                items
+                    .iter()
+                    .cloned()
+                    .map(VerifiedItemResponse::try_from)
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        Ok(Self::builder()
             .headline(result.headline().map(str::to_owned))
             .body(result.body().to_owned())
-            .build()
+            .verified(verified)
+            .verified_count(result.verified_count().map(str::to_owned))
+            .build())
     }
 }
 
@@ -677,6 +918,13 @@ impl TryFrom<TaskResultRequest> for TaskResult {
     type Error = ApiProblem;
 
     fn try_from(request: TaskResultRequest) -> Result<Self, Self::Error> {
+        if request.verified.is_some() {
+            return Err(ApiProblem::invalid(
+                "result.verified",
+                "invalid",
+                "Send result.verified only when finishing a task as done.",
+            ));
+        }
         Self::try_new(request.headline, request.body).map_err(ApiProblem::from)
     }
 }
@@ -949,7 +1197,12 @@ impl TryFrom<TaskRead> for TaskResponse {
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
-            .result(task.result.clone().map(TaskResultResponse::from))
+            .result(
+                task.result
+                    .clone()
+                    .map(TaskResultResponse::try_from)
+                    .transpose()?,
+            )
             .result_version(task.result_version)
             .failure(task.failure.clone().map(TaskFailureResponse::from))
             .cancel_reason(
@@ -1016,7 +1269,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
     fn try_from(version: TaskResultVersion) -> Result<Self, Self::Error> {
         Ok(Self::builder()
             .version(version.version)
-            .result(TaskResultResponse::from(version.result))
+            .result(TaskResultResponse::try_from(version.result)?)
             .person(version.person)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
@@ -1748,6 +2001,112 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
             post(cancel::<S>),
         )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
+            post(verify::<S>),
+        )
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
+    operation_id = "verify_task",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("task" = String, Path, description = "The task's key or ID"),
+        ("item" = String, Path, description = "The Verified item's key, such as V-1"),
+    ),
+    request_body = VerifyTaskRequest,
+    responses(
+        (status = 200, body = VerifyTaskResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.result_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn verify<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<VerifyTaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<VerifyTaskRequest>,
+) -> Result<Json<VerifyTaskResponse>, ApiProblem> {
+    let input = VerifyTaskInput::try_from(request.clone())?;
+    let task_path = TaskPath {
+        space: path.space,
+        task: path.task,
+    };
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &task_path, key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&(&path.item, &request)))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::VerifyTask,
+        target: CallTarget::Object(TargetKind::Task, &task_id),
+    };
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let verified = verify_task(write, &caller, target, &path.item, input).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![verified.item_id],
+        };
+        Ok::<_, ApiProblem>((verified, outcome))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            read_verified_item(state.library(), &caller, &task_id, outcome.result_ids[0]).await?
+        }
+    };
+    Ok(Json(result.try_into()?))
+}
+
+impl TryFrom<VerifyTaskRequest> for VerifyTaskInput {
+    type Error = ApiProblem;
+
+    fn try_from(request: VerifyTaskRequest) -> Result<Self, Self::Error> {
+        if request.version.is_some_and(|version| version < 1) {
+            return Err(ApiProblem::invalid(
+                "version",
+                "invalid",
+                "Provide a positive version.",
+            ));
+        }
+        let note = request
+            .note
+            .map(TaskNote::try_from)
+            .transpose()
+            .map_err(|error| text_problem("note", error))?;
+        Ok(Self::builder()
+            .pass(request.pass)
+            .evidence(request.evidence)
+            .note(note)
+            .version(request.version)
+            .build())
+    }
 }
 
 fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
@@ -1770,9 +2129,29 @@ fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiPr
     if !errors.is_empty() {
         return Err(validation_failed(errors).into());
     }
-    let result = request.result.map(TaskResult::try_from).transpose()?;
+    let (result, verified) = match request.result {
+        Some(result_req) => {
+            if result_req.headline.is_none()
+                && result_req.body.is_none()
+                && result_req.verified.is_none()
+            {
+                TaskResult::try_new(None, None)?;
+            }
+            let result = if result_req.headline.is_some() || result_req.body.is_some() {
+                Some(TaskResult::try_new(result_req.headline, result_req.body)?)
+            } else {
+                None
+            };
+            let verified = result_req
+                .verified
+                .map(|items| items.into_iter().map(Into::into).collect::<Vec<_>>());
+            (result, verified)
+        }
+        None => (None, None),
+    };
     Ok(TaskFinishInput::builder()
         .result(result)
+        .verified(verified)
         .ending(TaskEnding::Done)
         .build())
 }

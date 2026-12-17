@@ -629,6 +629,30 @@ pub(crate) enum TaskCommand {
         #[arg(help = "Task key, ID or text reference")]
         task: String,
     },
+    /// Record a verification pass or failure on one Verified item of a finished task.
+    #[command(group(ArgGroup::new("verdict").required(true).args(["pass", "fail"])))]
+    Verify {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID or text reference")]
+        task: String,
+        #[arg(help = "Verified item key, such as V-1")]
+        item: String,
+        #[arg(long, help = "Mark the item as passing")]
+        pass: bool,
+        #[arg(long, help = "Mark the item as failing")]
+        fail: bool,
+        #[arg(long, help = "Link to verification evidence")]
+        evidence: Option<String>,
+        #[arg(long, help = "Verification note")]
+        note: Option<String>,
+        #[arg(
+            long,
+            allow_negative_numbers = true,
+            help = "Result version; defaults to the latest version"
+        )]
+        version: Option<i64>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

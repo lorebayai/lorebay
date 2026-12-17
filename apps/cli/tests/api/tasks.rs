@@ -717,3 +717,168 @@ async fn assert_cancel_confirmation(server: &Server, space: &str, key: &str) {
     assert_eq!(refused.status.code(), Some(2));
     assert_eq!(read_task(server, space, key).await, expected);
 }
+
+#[tokio::test]
+async fn task_verify_records_pass_fail_and_refuses_stale_version() {
+    let server = team().await;
+    let space = super::helpers::create(&server, "Team").await;
+    let agent = server.agent("Task agent").await;
+    let task = create_task(&server, &space, &agent, "Verify CLI work").await;
+    finish_task_with_verified(&server, &space, &task, &agent).await;
+    assert_cli_verify_pass_and_fail(&server, &space).await;
+    assert_cli_verify_refusals(&server, &space).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper finishes task with verified items"
+)]
+async fn finish_task_with_verified(server: &Server, space: &str, task: &Value, agent: &Value) {
+    let id = task["task_id"].as_str().unwrap();
+    let finished = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/finish", space_path(space)),
+            json!({
+                "state": "done",
+                "result": {
+                    "headline": "Checks run",
+                    "verified": [
+                        {"what": "Unit tests", "outcome": "pass", "evidence": "https://ci.example.com/1"},
+                        {"what": "Lint pass", "outcome": "not_run", "evidence": "https://ci.example.com/2"}
+                    ]
+                }
+            }),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(finished["outcome"], "done");
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts CLI task verify pass and fail outputs"
+)]
+async fn assert_cli_verify_pass_and_fail(server: &Server, space: &str) {
+    let human = server
+        .run(&[
+            "task",
+            "verify",
+            "T-1",
+            "V-1",
+            "--space",
+            space,
+            "--pass",
+            "--evidence",
+            "https://ci.example.com/checked",
+        ])
+        .await;
+    assert_success(&human);
+    let human_text = String::from_utf8(human.stdout).unwrap();
+    assert!(human_text.contains("Task: T-1\n"), "{human_text}");
+    assert!(human_text.contains("Item: V-1\n"), "{human_text}");
+    assert!(
+        human_text.contains(&format!("State: {} checked this\n", server.username)),
+        "{human_text}"
+    );
+    assert!(
+        human_text.contains("Verified: 1 of 2 checked\n"),
+        "{human_text}"
+    );
+
+    let json_pass = server
+        .run(&[
+            "task", "verify", "T-1", "V-2", "--space", space, "--pass", "--json",
+        ])
+        .await;
+    assert_success(&json_pass);
+    let pass_body = body(&json_pass);
+    assert_eq!(pass_body["outcome"], "done");
+    assert_eq!(pass_body["item"]["state"], "checked");
+    assert_eq!(
+        pass_body["item"]["outcomes"][0]["evidence"],
+        "https://ci.example.com/2"
+    );
+    assert_eq!(pass_body["verified_count"], "2 of 2 checked");
+
+    let failed = server
+        .run(&[
+            "task",
+            "verify",
+            "T-1",
+            "V-1",
+            "--space",
+            space,
+            "--fail",
+            "--note",
+            "Flaky check",
+            "--json",
+        ])
+        .await;
+    assert_success(&failed);
+    let failed_body = body(&failed);
+    assert_eq!(failed_body["item"]["state"], "failed");
+    assert_eq!(failed_body["verified_count"], "1 of 2 checked");
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts CLI task verify refusal exit codes"
+)]
+async fn assert_cli_verify_refusals(server: &Server, space: &str) {
+    let stale = server
+        .run(&[
+            "task",
+            "verify",
+            "T-1",
+            "V-1",
+            "--space",
+            space,
+            "--pass",
+            "--version",
+            "2",
+            "--json",
+        ])
+        .await;
+    assert_eq!(stale.status.code(), Some(1));
+    let stale_err: Value = serde_json::from_slice(&stale.stderr).unwrap();
+    assert_eq!(stale_err["code"], "task.result_changed");
+    assert!(
+        stale_err["detail"]
+            .as_str()
+            .unwrap()
+            .contains("is at v1; the answer was for v2")
+    );
+
+    let unknown = server
+        .run(&[
+            "task", "verify", "T-1", "V-99", "--space", space, "--pass", "--json",
+        ])
+        .await;
+    assert_task_error(&unknown, "json", "not_found.generic");
+
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                space,
+                "--role",
+                "viewer",
+            ])
+            .await,
+    );
+    let viewer = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "task", "verify", "T-1", "V-2", "--space", space, "--pass", "--json",
+            ],
+        )
+        .await;
+    assert_eq!(viewer.status.code(), Some(1));
+    let viewer_err: Value = serde_json::from_slice(&viewer.stderr).unwrap();
+    assert_eq!(viewer_err["code"], "access.role_not_allowed");
+}

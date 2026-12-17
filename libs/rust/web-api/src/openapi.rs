@@ -36,6 +36,7 @@ use crate::{files, knowledge, namespaces, person_requests, space_members, spaces
     tasks::outline,
     tasks::finish,
     tasks::cancel,
+    tasks::verify,
     person_requests::list_namespace,
     person_requests::read_namespace,
     person_requests::list,

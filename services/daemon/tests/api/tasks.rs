@@ -1057,7 +1057,7 @@ async fn assert_keyed_task_writes(
     );
     assert_eq!(
         finished["result"],
-        json!({"headline":"password=[secret removed by Lorebay]","body":"Done body"})
+        json!({"headline":"password=[secret removed by Lorebay]","body":"Done body","verified":[]})
     );
     let with_results = list_page(server, agent, &path, &[("include_results", "true")]).await;
     assert_eq!(

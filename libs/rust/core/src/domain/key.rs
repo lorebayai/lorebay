@@ -15,6 +15,7 @@ pub(crate) enum KeyKind {
     Knowledge,
     Request,
     Task,
+    VerifiedItem,
 }
 
 impl<'a> ItemRef<'a> {
@@ -38,6 +39,7 @@ impl KeyKind {
             Self::Knowledge => "K",
             Self::Request => "R",
             Self::Task => "T",
+            Self::VerifiedItem => "V",
         }
     }
 }
