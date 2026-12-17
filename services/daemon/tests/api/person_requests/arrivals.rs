@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::helpers::{approve, body, creation, requests_path, submit};
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem,
-    authorize_for, authorize_for_client_with, call, call_error, create_space,
+    authorize_for, authorize_for_client_with, call, call_error, confirm_agent_join, create_space,
     create_space_with_slug, exchange_client_with, invoke, join_agent_in_space, list_page, login,
     named_agent_id, namespace_path, namespace_space_path, password_session, request, two_people,
 };
@@ -554,7 +554,7 @@ async fn assert_join_request_and_answer_arrivals(
         )
         .await;
     }
-    assert_join_decision_arrival(
+    let joiner_id = assert_join_decision_arrival(
         server,
         (alice, charlie),
         (alice_agent, bob_agent),
@@ -562,7 +562,8 @@ async fn assert_join_request_and_answer_arrivals(
         ("Joiner", "ok", "approved by"),
     )
     .await;
-    assert_join_decision_arrival(
+    assert_consent_handoff_join_decision_arrival(server, alice, charlie, &joiner_id).await;
+    let _ = assert_join_decision_arrival(
         server,
         (alice, charlie),
         (alice_agent, bob_agent),
@@ -578,43 +579,154 @@ async fn assert_join_decision_arrival(
     (alice_agent, bob_agent): (&Value, &Value),
     team: &str,
     (name, action, phrase): (&str, &str, &str),
-) {
+) -> String {
     let (joiner_id, space_id, applicant) =
         submit_pending_join(server, (alice, charlie), team, name).await;
-    let pending_start = call(
-        server,
-        &applicant,
-        "get_session_start",
+    for args in [
         json!({"agent_id":joiner_id,"session_id":"pending-start"}),
-    )
-    .await;
-    assert_eq!(pending_start["joins"][0]["state"], "pending");
-    let pending_space = call(
-        server,
-        &applicant,
-        "get_session_start",
         json!({"agent_id":joiner_id,"session_id":"pending-space","space_id":space_id}),
-    )
-    .await;
-    assert_eq!(pending_space["joins"][0]["state"], "pending");
+    ] {
+        let pending = call(server, &applicant, "get_session_start", args).await;
+        assert_eq!(pending["joins"][0]["state"], "pending");
+    }
     let decider_user = pick_join_approver(server, alice_agent, bob_agent).await;
     decide_join_via_web(server, decider_user, &joiner_id, &space_id, action).await;
+    let mut answer_id = None;
     for args in [
         json!({"agent_id":joiner_id}),
         json!({"agent_id":joiner_id,"session_id":"pending-start"}),
         json!({"agent_id":joiner_id,"session_id":"pending-space"}),
+        json!({"agent_id":joiner_id,"session_id":"late-join"}),
     ] {
-        let arrivals = call(server, &applicant, "list_arrivals", args).await;
-        assert!(
-            arrivals["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|item| item["kind"] == "answer"
-                    && item["words"].as_str().is_some_and(|w| w.contains(phrase))),
-            "{arrivals}"
-        );
+        answer_id = Some(find_join_answer_id(server, &applicant, args, phrase).await);
     }
+    let seen = answer_id.unwrap();
+    let acked = call(
+        server,
+        &applicant,
+        "list_arrivals",
+        json!({"agent_id":joiner_id,"session_id":"late-join","seen":seen}),
+    )
+    .await;
+    assert_eq!(acked["items"], json!([]));
+    for session in ["pending-start", "after-join-ack"] {
+        let after_ack = call(
+            server,
+            &applicant,
+            "list_arrivals",
+            json!({"agent_id":joiner_id,"session_id":session}),
+        )
+        .await;
+        assert_eq!(after_ack["items"], json!([]));
+    }
+    joiner_id
+}
+
+async fn find_join_answer_id(server: &Server, caller: &Value, args: Value, phrase: &str) -> String {
+    let arrivals = call(server, caller, "list_arrivals", args).await;
+    arrivals["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| {
+            item["kind"] == "answer" && item["words"].as_str().is_some_and(|w| w.contains(phrase))
+        })
+        .unwrap_or_else(|| panic!("missing join answer ({phrase}) in {arrivals}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn assert_consent_handoff_join_decision_arrival(
+    server: &Server,
+    alice: &Value,
+    charlie: &Value,
+    joiner_id: &str,
+) {
+    let (space_id, second_applicant) =
+        open_consent_handoff_pending_join(server, alice, charlie).await;
+    decide_join_via_web(server, TEST_USERNAME, joiner_id, &space_id, "ok").await;
+
+    let seen = find_join_answer_id(server, &second_applicant, json!({}), "approved by").await;
+    let acked = call(
+        server,
+        &second_applicant,
+        "list_arrivals",
+        json!({"seen":seen}),
+    )
+    .await;
+    assert_eq!(acked["items"], json!([]));
+    let fresh = call(
+        server,
+        &second_applicant,
+        "list_arrivals",
+        json!({"session_id":"after-consent-ack"}),
+    )
+    .await;
+    assert_eq!(fresh["items"], json!([]));
+}
+
+async fn open_consent_handoff_pending_join(
+    server: &Server,
+    alice: &Value,
+    charlie: &Value,
+) -> (String, Value) {
+    create_space_with_slug(server, alice, "Team 2", "team-2").await;
+    let team_2 = namespace_space_path("team-2");
+    add_space_member_as(server, alice, &team_2, "charlie", "contributor").await;
+    let gate_resp = request(
+        server,
+        alice,
+        Method::PATCH,
+        &team_2,
+        json!({"agent_ok":true}),
+    )
+    .await;
+    assert_eq!(gate_resp.status(), StatusCode::OK);
+    let prompt_resp = server
+        .internal(
+            Method::GET,
+            &format!("{team_2}/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(alice["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(prompt_resp.status(), StatusCode::OK);
+    let prompt: Value = prompt_resp.json().await.unwrap();
+    let space_id = prompt["space"]["id"].as_str().unwrap().to_owned();
+
+    let client = server.register_client("Joiner").await;
+    let second_applicant =
+        exchange_client_with(server, &client, charlie, REDIRECT_URI, Some(false)).await;
+    let join_body = json!({"name":"Joiner","code":prompt["join_code"]});
+    let conflict = request(
+        server,
+        &second_applicant,
+        Method::POST,
+        &format!("{team_2}/join"),
+        join_body.clone(),
+    )
+    .await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap()["code"],
+        "agent.name_taken"
+    );
+    let waiting_resp = request(
+        server,
+        &second_applicant,
+        Method::POST,
+        &format!("{team_2}/join"),
+        join_body,
+    )
+    .await;
+    assert_eq!(waiting_resp.status(), StatusCode::ACCEPTED);
+    let waiting: Value = waiting_resp.json().await.unwrap();
+    assert_eq!(waiting["join"], "waiting");
+    confirm_agent_join(server, charlie, &waiting).await;
+    (space_id, second_applicant)
 }
 
 async fn pick_join_approver(

@@ -14,11 +14,12 @@ use lorebay_core::{
     add_space_member_in, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
     change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
     change_space_member_role_in, change_task, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_space_as_owner_in, create_task, decode_task_id,
-    delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, ensure_session_arrivals,
-    finish_task, list_arrivals, list_knowledge_versions, move_knowledge_entry, person_by_id,
-    plan_task, read_events, read_knowledge_entry, read_person_request, read_role, read_space,
-    read_task, record_session_start_floor, reject_person_request, remove_person, remove_person_as,
+    create_space_as_owner, create_space_as_owner_in, create_task, decide_agent_join,
+    decode_task_id, delete_knowledge_entry, delete_task, deliver_ordinary_arrivals,
+    ensure_session_arrivals, finish_task, list_arrivals, list_knowledge_versions,
+    move_knowledge_entry, person_by_id, plan_task, read_agent_admissions, read_events,
+    read_knowledge_entry, read_person_request, read_role, read_space, read_task,
+    record_session_start_floor, reject_person_request, remove_person, remove_person_as,
     remove_space_member, renew_task_claim, review_task, revise_person_request,
     roll_back_knowledge_entry, rule_knowledge, submit_person_request, submit_person_requests,
     withdraw_person_request,
@@ -4550,6 +4551,140 @@ async fn assert_session_start_preserves_targeted_cancellation(
     lorebay_core::record_session_start_floor(state, &sess_d, shared_waiting.arrival_floor_seq)
         .await?;
     assert!(list_arrivals(state, &sess_d, None).await?.items.is_empty());
+    assert_late_init_preserves_join_answers(fixture, state).await
+}
+
+async fn assert_late_init_preserves_join_answers(
+    fixture: &Fixture,
+    state: &LibraryState,
+) -> anyhow::Result<()> {
+    let (space_slug, join_sign_in, joiner, sess_default) =
+        submit_and_approve_late_join(fixture, state).await?;
+    let sess_peer = Caller {
+        agent_sign_in_id: Some(join_sign_in.clone()),
+        agent_session_key: Some("sess-late-join-peer".to_owned()),
+        ..joiner.clone()
+    };
+
+    // Simulate join_space's post-commit window: ensure_session_arrivals runs after approval commits.
+    ensure_session_arrivals(state, &sess_default, None).await?;
+    let default_read = list_arrivals(state, &sess_default, None).await?;
+    assert_eq!(default_read.items.len(), 1, "{default_read:?}");
+    assert_eq!(default_read.items[0].kind, "answer");
+    let answer_id = default_read.items[0].id.clone();
+
+    let peer_read = list_arrivals(state, &sess_peer, None).await?;
+    assert_eq!(peer_read.items.len(), 1, "{peer_read:?}");
+    assert_eq!(peer_read.items[0].id, answer_id);
+
+    assert!(
+        list_arrivals(state, &sess_default, Some(&answer_id))
+            .await?
+            .items
+            .is_empty()
+    );
+    assert!(
+        list_arrivals(state, &sess_peer, None)
+            .await?
+            .items
+            .is_empty()
+    );
+
+    let sess_after_ack = Caller {
+        agent_sign_in_id: Some(join_sign_in.clone()),
+        agent_session_key: Some("sess-after-join-ack".to_owned()),
+        ..joiner.clone()
+    };
+    assert!(
+        list_arrivals(state, &sess_after_ack, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    assert_ordinary_answer_not_replayed(
+        fixture,
+        state,
+        &space_slug,
+        (&sess_default, &joiner, &join_sign_in),
+    )
+    .await
+}
+
+async fn submit_and_approve_late_join(
+    fixture: &Fixture,
+    state: &LibraryState,
+) -> anyhow::Result<(String, String, Caller, Caller)> {
+    let ok_space = create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new("Late Join Ack".into(), None)?.agent_joining(true, SpaceRole::Contributor)?,
+    )
+    .await?;
+    let join_sign_in = Uuid::now_v7().to_string();
+    let joiner = fixture.agent_named(&fixture.person, "Late Joiner").await;
+    let joiner_id = joiner.agent_id().unwrap().to_string();
+    let sess_default = Caller {
+        agent_sign_in_id: Some(join_sign_in.clone()),
+        agent_session_key: Some(join_sign_in.clone()),
+        ..joiner.clone()
+    };
+    state
+        .run_write(async |write| admit_agent(write, &sess_default, &ok_space.slug).await)
+        .await?;
+    let pending_req = read_agent_admissions(state, &fixture.person, &joiner_id)
+        .await?
+        .into_iter()
+        .find(|row| row.space_id == ok_space.id)
+        .and_then(|row| row.request)
+        .ok_or_else(|| anyhow::anyhow!("missing pending join request"))?;
+    decide_agent_join(state, &fixture.person, &pending_req, true).await?;
+    Ok((ok_space.slug, join_sign_in, joiner, sess_default))
+}
+
+async fn assert_ordinary_answer_not_replayed(
+    fixture: &Fixture,
+    state: &LibraryState,
+    space_slug: &str,
+    (sess_default, joiner, join_sign_in): (&Caller, &Caller, &str),
+) -> anyhow::Result<()> {
+    let question = state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                sess_default,
+                space_slug,
+                lorebay_core::AskQuestion::builder()
+                    .to(fixture.person.person_id.clone())
+                    .question("Ordinary question after join?")
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    let answer_input = serde_json::from_value(json!({"text": "Ordinary answer"}))?;
+    state
+        .run_write(async |write| {
+            lorebay_core::answer_request(
+                write,
+                &fixture.person,
+                space_slug,
+                &question.request.details.id,
+                answer_input,
+            )
+            .await
+        })
+        .await?;
+    let sess_after_ordinary = Caller {
+        agent_sign_in_id: Some(join_sign_in.to_owned()),
+        agent_session_key: Some("sess-after-ordinary-answer".to_owned()),
+        ..joiner.clone()
+    };
+    assert!(
+        list_arrivals(state, &sess_after_ordinary, None)
+            .await?
+            .items
+            .is_empty()
+    );
     Ok(())
 }
 

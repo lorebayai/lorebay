@@ -10,7 +10,10 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::agent_arrival::{ActiveModel, Column, Entity, Model};
-use crate::entity::{agent_arrival_ack, agent_arrival_counter, space, space_task};
+use crate::entity::{
+    agent_arrival_ack, agent_arrival_counter, space, space_agent_approval, space_person_request,
+    space_task,
+};
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -111,7 +114,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(rows)
     }
 
-    pub async fn mark_acknowledged_for_tasks(
+    pub async fn mark_acknowledged_for_session(
         &self,
         tenant_id: Uuid,
         agent_id: Uuid,
@@ -490,6 +493,32 @@ fn session_arrival_scope(
                 .add(Column::TargetSignInId.eq(sign_in_id))
                 .add(Column::TargetSessionKey.eq(session_key)),
         )
+        .add(
+            Condition::all()
+                .add(Column::Kind.eq("answer"))
+                .add(Column::RequestId.is_not_null())
+                .add(Column::RequestId.in_subquery(join_answer_requests_subquery(tenant_id))),
+        )
+}
+
+fn join_answer_requests_subquery(tenant_id: Uuid) -> SelectStatement {
+    Query::select()
+        .column(space_person_request::Column::Id)
+        .from(space_person_request::Entity)
+        .and_where(space_person_request::Column::TenantId.eq(tenant_id))
+        .cond_where(
+            Condition::any()
+                .add(space_person_request::Column::Kind.eq("agent_join"))
+                .add(
+                    space_person_request::Column::Id.in_subquery(
+                        Query::select()
+                            .column(space_agent_approval::Column::RequestId)
+                            .from(space_agent_approval::Entity)
+                            .to_owned(),
+                    ),
+                ),
+        )
+        .to_owned()
 }
 
 fn held_tasks_subquery(

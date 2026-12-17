@@ -323,7 +323,7 @@ async fn read_arrivals_session(
             if let ArrivalDelivery::SeenOnly(Some(seen_id)) = delivery {
                 ack = apply_seen_ack(
                     (&repo, caller),
-                    (tenant_id, agent_id, person_id),
+                    (&agent_str, tenant_id, agent_id, person_id),
                     seen_id,
                     ack,
                     now_tz,
@@ -345,7 +345,13 @@ async fn read_arrivals_session(
                 && max_seq > ack.seen_seq
             {
                 let ack = repo.advance_ack(ack, max_seq, now_tz).await?;
-                acknowledge_held_tasks(&repo, caller, (tenant_id, agent_id), ack.seen_seq).await?;
+                acknowledge_session_arrivals(
+                    &repo,
+                    caller,
+                    (&agent_str, tenant_id, agent_id),
+                    ack.seen_seq,
+                )
+                .await?;
             }
             write.finish_without_record();
             Ok(ArrivalsList {
@@ -393,7 +399,7 @@ async fn allow_arrivals_call(
 
 async fn apply_seen_ack(
     (repo, caller): (&AgentArrivalRepository<'_, DatabaseTransaction>, &Caller),
-    (tenant_id, agent_id, person_id): (Uuid, Uuid, Uuid),
+    (agent_str, tenant_id, agent_id, person_id): (&str, Uuid, Uuid, Uuid),
     seen_id: Uuid,
     ack: AckModel,
     now_tz: DateTimeWithTimeZone,
@@ -408,20 +414,25 @@ async fn apply_seen_ack(
         return Ok(ack);
     }
     let updated = repo.advance_ack(ack, seen_row.seq, now_tz).await?;
-    acknowledge_held_tasks(repo, caller, (tenant_id, agent_id), updated.seen_seq).await?;
+    acknowledge_session_arrivals(
+        repo,
+        caller,
+        (agent_str, tenant_id, agent_id),
+        updated.seen_seq,
+    )
+    .await?;
     Ok(updated)
 }
 
-async fn acknowledge_held_tasks(
+async fn acknowledge_session_arrivals(
     repo: &AgentArrivalRepository<'_, DatabaseTransaction>,
     caller: &Caller,
-    (tenant_id, agent_id): (Uuid, Uuid),
+    (agent_str, tenant_id, agent_id): (&str, Uuid, Uuid),
     max_seq: i64,
 ) -> Result<(), DbErr> {
-    if let Some((sign_in_id, session_key)) = caller.holding_session() {
-        repo.mark_acknowledged_for_tasks(tenant_id, agent_id, (sign_in_id, session_key), max_seq)
-            .await?;
-    }
+    let session = ack_session_pair(caller, agent_id, agent_str);
+    repo.mark_acknowledged_for_session(tenant_id, agent_id, session, max_seq)
+        .await?;
     Ok(())
 }
 
