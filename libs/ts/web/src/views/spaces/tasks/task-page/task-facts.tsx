@@ -104,7 +104,7 @@ export function Facts({
               {fact.value}
             </Link>
           ) : fact.who ? (
-            compact ? (
+            compact || view.phone ? (
               <span
                 className={css.compactFactActor}
                 data-sponsor={fact.id === "sponsor" || undefined}
@@ -124,7 +124,7 @@ export function Facts({
           detail: version && detail ? `· ${detail}` : detail,
           keepDetail: fact.keepSub,
           figure:
-            (fact.who && !compact) || fact.figure ? (
+            (fact.who && !compact && !view.phone) || fact.figure ? (
               <FactFigure fact={fact} view={view} />
             ) : undefined,
         };

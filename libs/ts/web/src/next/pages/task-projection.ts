@@ -92,12 +92,17 @@ function requestKind(kind: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function waitFact(request: WaitingRequest, clock: TaskClock): Fact {
+function waitFact(
+  request: WaitingRequest,
+  reader: string | undefined,
+  clock: TaskClock,
+): Fact {
+  const waitsOnYou = Boolean(reader && request.waits_on?.id === reader);
   const person = request.waits_on?.name;
   return {
     id: `wait-${request.id}`,
     label: "Waiting on",
-    value: person ?? "Not assigned yet",
+    value: waitsOnYou ? "you" : (person ?? "Not assigned yet"),
     sub: [
       request.key,
       requestKind(request.kind),
@@ -108,13 +113,32 @@ function waitFact(request: WaitingRequest, clock: TaskClock): Fact {
   };
 }
 
-function taskFacts(task: TaskDetail, clock: TaskClock): Fact[] {
+function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
+  return requests.reduce<WaitingRequest | undefined>(
+    (first, request) =>
+      first && Date.parse(first.asked_at) <= Date.parse(request.asked_at)
+        ? first
+        : request,
+    undefined,
+  );
+}
+
+function taskFacts(
+  task: TaskDetail,
+  reader: string | undefined,
+  clock: TaskClock,
+): Fact[] {
   const agent = agentName(task);
+  const oldest = oldestWaitingRequest(task.waiting_requests);
+  const extraWaits =
+    task.waiting_requests.length > 1 && oldest
+      ? task.waiting_requests.filter(({ id }) => id !== oldest.id)
+      : [];
   return [
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent }]
       : []),
-    ...task.waiting_requests.map((request) => waitFact(request, clock)),
+    ...extraWaits.map((request) => waitFact(request, reader, clock)),
   ];
 }
 
@@ -123,23 +147,26 @@ type Status = Pick<
   "kind" | "tone" | "word" | "why" | "face" | "statusBy"
 >;
 
-/** A state with the person or agent who set it, and the day. */
+/** A state with the person who set it when applicable, and the day. */
 function settledStatus(
   task: TaskDetail,
   clock: TaskClock,
   kind: Scene["kind"],
   tone: Scene["tone"],
   verb: string,
+  label: string,
 ): Status {
   const { word } = stylesFor[task.state];
-  const actor = stateActor(task) ?? undefined;
+  const person = task.state_changed_agent_name
+    ? undefined
+    : (task.state_changed_by ?? undefined);
   const on = day(task.state_changed_at, clock);
   return {
     kind,
     tone,
     word,
-    why: actor ? `${actor} ${verb} it on ${on}` : `Since ${on}`,
-    statusBy: actor,
+    why: person ? `${person} ${verb} it on ${on}` : `${label} on ${on}`,
+    statusBy: person,
   };
 }
 
@@ -148,13 +175,7 @@ function waitingStatus(
   reader: string | undefined,
   clock: TaskClock,
 ): Status {
-  const oldest = task.waiting_requests.reduce<WaitingRequest | undefined>(
-    (first, request) =>
-      first && Date.parse(first.asked_at) <= Date.parse(request.asked_at)
-        ? first
-        : request,
-    undefined,
-  );
+  const oldest = oldestWaitingRequest(task.waiting_requests);
   const status = {
     kind: "now",
     tone: "wait",
@@ -191,14 +212,14 @@ function taskStatus(
 ): Status {
   switch (task.state) {
     case "planned": {
-      const planned = settledStatus(task, clock, "planned", "quiet", "planned");
-      const reason = task.state_reason;
-      if (!reason) return planned;
+      const { word } = stylesFor[task.state];
       const on = day(task.state_changed_at, clock);
+      const reason = task.state_reason;
       return {
-        ...planned,
-        why: `Returned to Planned on ${on}: ${reason}`,
-        statusBy: undefined,
+        kind: "planned",
+        tone: "quiet",
+        word,
+        why: reason ? `Returned to Planned on ${on}: ${reason}` : `Since ${on}`,
       };
     }
     case "working":
@@ -211,11 +232,25 @@ function taskStatus(
     case "waiting":
       return waitingStatus(task, reader, clock);
     case "done":
-      return settledStatus(task, clock, "delivered", "ok", "finished");
+      return settledStatus(
+        task,
+        clock,
+        "delivered",
+        "ok",
+        "finished",
+        "Finished",
+      );
     case "failed":
-      return settledStatus(task, clock, "failed", "off", "reported");
+      return settledStatus(task, clock, "failed", "off", "reported", "Failed");
     case "canceled":
-      return settledStatus(task, clock, "canceled", "quiet", "canceled");
+      return settledStatus(
+        task,
+        clock,
+        "canceled",
+        "quiet",
+        "canceled",
+        "Canceled",
+      );
   }
 }
 
@@ -368,7 +403,7 @@ export function projectTask(
     agent,
     status: task.state,
     ...taskStatus(task, reader, clock),
-    facts: taskFacts(task, clock),
+    facts: taskFacts(task, reader, clock),
     headline: result?.headline ?? undefined,
     comments: 0,
   };
