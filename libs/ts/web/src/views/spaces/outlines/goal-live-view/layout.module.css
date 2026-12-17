@@ -154,3 +154,17 @@
   display: grid;
   gap: var(--space-xs);
 }
+
+.confirmationVerdicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.confirmationVerdicts > p {
+  flex-basis: 100%;
+}
+
+.confirmationVerdicts[data-phone] {
+  display: grid;
+}

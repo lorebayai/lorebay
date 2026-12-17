@@ -195,7 +195,7 @@ function ScopedConfirmation({
                 phone={phone}
                 actionSize="page-action"
                 actionDensity={density}
-                stacked
+                stacked={phone}
                 focused={{ disabled, focusOnOpen: reason.focusOnOpen }}
                 send={(words) => {
                   submit("declined", words);
@@ -206,7 +206,10 @@ function ScopedConfirmation({
                 }}
               />
             ) : (
-              <div className={panel.confirmationVerdicts}>
+              <div
+                className={styles.confirmationVerdicts}
+                data-phone={phone || undefined}
+              >
                 {left > 0 && (
                   <p className={panel.context} role="status">
                     {left} to check
