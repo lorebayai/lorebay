@@ -71,6 +71,10 @@
   min-inline-size: 0;
 }
 
+.latestVersion {
+  justify-self: start;
+}
+
 .side {
   position: sticky;
   inset-block-start: var(--space-lg);

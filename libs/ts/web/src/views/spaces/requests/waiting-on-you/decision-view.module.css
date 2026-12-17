@@ -345,6 +345,11 @@
     flex: none;
     min-inline-size: 0;
   }
+
+  .actionRegion > :is(a, button),
+  .recordHandoff > :is(a, button) {
+    justify-self: start;
+  }
 }
 
 .actions[data-sticky] {
