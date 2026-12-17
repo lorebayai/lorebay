@@ -250,16 +250,19 @@
 }
 
 @container page (width < 19rem) {
-  .page[data-phone] .titleRow:has([data-result-comments]) {
+  .page[data-phone]
+    .titleRow:has([data-result-comments], [data-result-version]) {
     display: grid;
     gap: 0;
     justify-content: stretch;
   }
 
-  .page[data-phone] .titleRow > [data-result-comments] {
+  .page[data-phone] .titleRow > [data-result-comments],
+  .page[data-phone] .titleRow > span:has([data-result-version]) {
     grid-row: 2;
     justify-self: start;
     margin-block-end: 0;
+    margin-inline-start: 0;
     float: none;
   }
 }
