@@ -32,7 +32,6 @@ pub struct Process {
     pub public: String,
     address: watch::Sender<SocketAddr>,
     child: Child,
-    peer: Option<(Child, JoinHandle<()>)>,
     forwarding: JoinHandle<Result<()>>,
     logs: JoinHandle<()>,
     postgres: Option<PostgresDatabase>,
@@ -78,7 +77,6 @@ impl Process {
             public,
             address,
             child,
-            peer: None,
             forwarding,
             logs,
             postgres,
@@ -89,18 +87,6 @@ impl Process {
     }
 
     pub async fn finish(mut self) -> Result<()> {
-        if let Some((mut peer, logs)) = self.peer.take() {
-            let pid = peer.id().context("work child pid")?;
-            Command::new("kill")
-                .args(["-TERM", &pid.to_string()])
-                .status()
-                .await?;
-            ensure!(
-                timeout(TIMEOUT, peer.wait()).await??.success(),
-                "work child failed"
-            );
-            logs.abort();
-        }
         self.stop().await?;
         self.forwarding.abort();
         self.logs.abort();
@@ -131,70 +117,6 @@ impl Process {
         self.logs = logs;
         self.internal = internal;
         self.ready().await
-    }
-
-    pub async fn split_roles(&mut self) -> Result<()> {
-        ensure!(self.postgres.is_some(), "split roles require Postgres");
-        self.stop().await?;
-        self.logs.abort();
-        let config = self.directory.path().join("server.json");
-        let mut settings: Value = serde_json::from_slice(&fs::read(&config)?)?;
-        settings["jobs"]["leases"] = json!("postgres");
-        self.refuse_in_process(&mut settings).await?;
-        settings["live"]["bus"] = json!("postgres");
-        settings["roles"] = json!(["serve"]);
-        fs::write(&config, serde_json::to_vec(&settings)?)?;
-        let executable = ensure_example_built()?;
-        let (child, logs, address, internal) = spawn_child(&executable, &config).await?;
-        self.address.send_replace(address);
-        self.child = child;
-        self.logs = logs;
-        self.internal = internal;
-        settings["roles"] = json!(["work"]);
-        let work_config = self.directory.path().join("work.json");
-        fs::write(&work_config, serde_json::to_vec(&settings)?)?;
-        let mut child = child_command(&executable, &work_config).spawn()?;
-        let mut lines = BufReader::new(child.stdout.take().context("work stdout")?).lines();
-        timeout(STARTUP_TIMEOUT, async {
-            while let Some(line) = lines.next_line().await? {
-                if serde_json::from_str::<Value>(&line)
-                    .is_ok_and(|value| value["fields"]["message"] == "ready")
-                {
-                    return Ok::<_, anyhow::Error>(());
-                }
-            }
-            anyhow::bail!("work process exited before ready")
-        })
-        .await??;
-        let logs = tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
-        self.peer = Some((child, logs));
-        self.ready().await
-    }
-
-    async fn refuse_in_process(&self, settings: &mut Value) -> Result<()> {
-        let config = self.directory.path().join("refused.json");
-        for role in ["serve", "work"] {
-            settings["roles"] = json!([role]);
-            settings["live"]["bus"] = json!("in_process");
-            fs::write(&config, serde_json::to_vec(settings)?)?;
-            let output = timeout(
-                TIMEOUT,
-                child_command(&ensure_example_built()?, &config)
-                    .stderr(Stdio::piped())
-                    .output(),
-            )
-            .await??;
-            ensure!(
-                !output.status.success(),
-                "single-role process accepted in-process bus"
-            );
-            ensure!(
-                String::from_utf8_lossy(&output.stderr).contains("live.bus")
-                    || String::from_utf8_lossy(&output.stdout).contains("live.bus"),
-                "refusal did not name live.bus"
-            );
-        }
-        Ok(())
     }
 
     async fn stop(&mut self) -> Result<()> {
@@ -238,9 +160,6 @@ impl Drop for Process {
     fn drop(&mut self) {
         self.forwarding.abort();
         self.logs.abort();
-        if let Some((_, logs)) = &self.peer {
-            logs.abort();
-        }
     }
 }
 
