@@ -107,5 +107,4 @@ Story: Phone, Home.
 
 ## Home's Pinned widget
 
-- Home already has 100 pins
 - Home already has 100 pins on a phone
