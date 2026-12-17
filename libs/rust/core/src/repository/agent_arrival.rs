@@ -121,15 +121,14 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             .column(Column::Id)
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::AgentId.eq(agent_id))
-            .filter(Column::TaskId.is_not_null())
             .filter(Column::Acknowledged.eq(false))
             .filter(Column::Seq.lte(max_seq))
-            .filter(Column::TaskId.in_subquery(held_tasks_subquery(
+            .filter(session_arrival_scope(
                 tenant_id,
                 agent_id,
                 sign_in_id,
                 session_key,
-            )))
+            ))
             .order_by_asc(Column::Seq);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::Update);
@@ -159,7 +158,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             .unwrap_or(0))
     }
 
-    pub async fn min_unacked_seq_for_tasks(
+    pub async fn min_unacked_seq_for_session(
         &self,
         tenant_id: Uuid,
         agent_id: Uuid,
@@ -168,14 +167,13 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::AgentId.eq(agent_id))
-            .filter(Column::TaskId.is_not_null())
             .filter(Column::Acknowledged.eq(false))
-            .filter(Column::TaskId.in_subquery(held_tasks_subquery(
+            .filter(session_arrival_scope(
                 tenant_id,
                 agent_id,
                 sign_in_id,
                 session_key,
-            )))
+            ))
             .select_only()
             .column_as(Column::Seq.min(), "min_seq")
             .into_tuple::<Option<i64>>()
@@ -273,15 +271,15 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         floor_seq: i64,
         now: DateTimeWithTimeZone,
     ) -> Result<agent_arrival_ack::Model, DbErr> {
-        let min_held = self
-            .min_unacked_seq_for_tasks(
+        let min_session = self
+            .min_unacked_seq_for_session(
                 key.tenant_id,
                 key.agent_id,
                 (key.sign_in_id, key.session_key),
             )
             .await?;
         let initial_seen =
-            min_held.map_or(floor_seq, |seq| Ord::min(seq.saturating_sub(1), floor_seq));
+            min_session.map_or(floor_seq, |seq| Ord::min(seq.saturating_sub(1), floor_seq));
         self.insert_ack_if_absent(key, (initial_seen, floor_seq), now)
             .await?;
         self.lock_ack(key)
@@ -387,6 +385,30 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         .await?;
         Ok(())
     }
+}
+
+fn session_arrival_scope(
+    tenant_id: Uuid,
+    agent_id: Uuid,
+    sign_in_id: Uuid,
+    session_key: &str,
+) -> Condition {
+    Condition::any()
+        .add(
+            Condition::all()
+                .add(Column::TaskId.is_not_null())
+                .add(Column::TaskId.in_subquery(held_tasks_subquery(
+                    tenant_id,
+                    agent_id,
+                    sign_in_id,
+                    session_key,
+                ))),
+        )
+        .add(
+            Condition::all()
+                .add(Column::TargetSignInId.eq(sign_in_id))
+                .add(Column::TargetSessionKey.eq(session_key)),
+        )
 }
 
 fn held_tasks_subquery(

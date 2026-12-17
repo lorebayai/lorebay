@@ -4056,6 +4056,125 @@ async fn answer_then_delete_in_tx(
     Ok(asked.request.details.id)
 }
 
+#[tokio::test]
+async fn first_session_reads_preserve_targeted_cancellations() {
+    with_postgres(async |fixture| {
+        assert_first_session_reads_preserve_targeted_cancellations(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_first_session_reads_preserve_targeted_cancellations(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+async fn assert_first_session_reads_preserve_targeted_cancellations(
+    fixture: &Fixture,
+) -> anyhow::Result<()> {
+    fixture.space().await;
+    let state = fixture.state_with(Gates {
+        task_timers: Some(TaskTimers {
+            claim_lease: Duration::ZERO,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let sign_in = Uuid::now_v7().to_string();
+    let sess_a = session_caller(fixture, &sign_in, "sess-cancel-list");
+    let sess_b = session_caller(fixture, &sign_in, "sess-cancel-other");
+    let task_a = start_session_task(&state, &sess_a, "Created then canceled").await?;
+    cancel_task_as_person(&state, &fixture.person, &task_a).await?;
+
+    let other_items = list_arrivals(&state, &sess_b, None).await?;
+    assert!(other_items.items.is_empty(), "{other_items:?}");
+
+    let first_read = list_arrivals(&state, &sess_a, None).await?;
+    assert_eq!(first_read.items.len(), 1, "{first_read:?}");
+    assert_eq!(first_read.items[0].kind, "cancellation");
+    assert_eq!(
+        first_read.items[0].task_id.as_deref(),
+        Some(task_a.task_id.expose().as_str())
+    );
+    let delivered = deliver_ordinary_arrivals(&state, &sess_a).await?;
+    assert_eq!(delivered.items.len(), 1, "{delivered:?}");
+    assert!(list_arrivals(&state, &sess_a, None).await?.items.is_empty());
+
+    assert_session_start_preserves_targeted_cancellation(fixture, &state, &sign_in, &sess_b).await
+}
+
+async fn assert_session_start_preserves_targeted_cancellation(
+    fixture: &Fixture,
+    state: &LibraryState,
+    sign_in: &str,
+    peer_session: &Caller,
+) -> anyhow::Result<()> {
+    let sess_c = session_caller(fixture, sign_in, "sess-cancel-start");
+    let sess_d = session_caller(fixture, sign_in, "sess-cancel-unseen");
+    let peer_task = start_session_task(state, peer_session, "Peer question task").await?;
+    ask_task_question(
+        state,
+        peer_session,
+        &peer_task,
+        &fixture.person.person_id,
+        "Waiting before session start?",
+    )
+    .await?;
+
+    let planned_title = "Planned then claimed".to_owned().try_into()?;
+    let planned = state
+        .run_write(async |write| {
+            plan_task(
+                write,
+                peer_session,
+                SPACE,
+                peer_task.task_id.expose(),
+                planned_title,
+            )
+            .await
+        })
+        .await?;
+    state
+        .run_write(async |write| claim_task(write, &sess_c, target(&planned)).await)
+        .await?;
+    cancel_task_as_person(state, &fixture.person, &planned).await?;
+
+    let waiting = lorebay_core::read_agent_waiting(state, &sess_c, false).await?;
+    lorebay_core::record_session_start_floor(state, &sess_c, waiting.arrival_floor_seq).await?;
+    let started_read = list_arrivals(state, &sess_c, None).await?;
+    assert_eq!(started_read.items.len(), 1, "{started_read:?}");
+    assert_eq!(started_read.items[0].kind, "cancellation");
+    assert_eq!(
+        started_read.items[0].task_id.as_deref(),
+        Some(planned.task_id.expose().as_str())
+    );
+
+    let shared_waiting = lorebay_core::read_agent_waiting(state, &sess_d, true).await?;
+    lorebay_core::record_session_start_floor(state, &sess_d, shared_waiting.arrival_floor_seq)
+        .await?;
+    assert!(list_arrivals(state, &sess_d, None).await?.items.is_empty());
+    Ok(())
+}
+
+async fn cancel_task_as_person(
+    state: &LibraryState,
+    person: &Caller,
+    task: &CreatedTask,
+) -> anyhow::Result<()> {
+    let cancel_input = CancelTaskInput {
+        reason: TaskCancelReason::Person("Canceled before first read".to_owned().try_into()?),
+        side_effects: None,
+        confirm: true,
+    };
+    state
+        .run_write(async |write| cancel_task(write, person, target(task), cancel_input).await)
+        .await?;
+    Ok(())
+}
+
 async fn assert_rule_knowledge_submission_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
     let (sess_a, task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
 
