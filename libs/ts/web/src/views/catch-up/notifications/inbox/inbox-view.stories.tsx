@@ -24,7 +24,7 @@ function scenario(state: InboxStoryState, phone = false, name?: string): Story {
   };
 }
 
-export const All = {
+export const All: Story = {
   ...scenario("all"),
   args: {
     state: "all",
@@ -33,6 +33,15 @@ export const All = {
     notificationGroups: { choice: "security", label: "‹notificationGroups›" },
   },
   name: "The All tab",
+  play: async ({ canvas }) => {
+    for (const name of [
+      "Space · Priya Nair added you to Customer research · Unread · 1 h",
+      "Result · Harbor delivered Crew FAQ and emails · Crew launch · Unread · 12 min",
+      "Goal · Crew launch is off track · 6 h",
+      "Space · Dana Brooks left: Q4 customer stories and 2 requests passed to you · Customer research · 1 d",
+    ])
+      await expect(canvas.getByRole("button", { name })).toBeInTheDocument();
+  },
 };
 
 export const AllPhone = {
