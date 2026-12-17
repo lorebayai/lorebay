@@ -1229,8 +1229,20 @@ async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoint
     let next = json!({"task_id":task_id,"cursor":cursor});
     let page = json!({"items":checkpoints[25..],"count":30,"next_cursor":null});
     assert_eq!(history(&[("cursor", cursor)], next).await, page);
-    let nanos = |time| (i128::from(time) * 1_000_000).to_string();
-    assert_invalid_cursor_times(server, agent, &path, cursor, nanos).await;
+    let outline_path = format!("{}/{key}/outline", tasks_path());
+    let outline_first = list_page(server, agent, &outline_path, &[("limit", "20")]).await;
+    let outline_cursor = outline_first["next_cursor"].as_str().unwrap();
+    assert_eq!(
+        call(
+            server,
+            agent,
+            "get_task_history",
+            json!({"task_id":task_id,"cursor":outline_cursor}),
+        )
+        .await["items"],
+        json!(&checkpoints[20..])
+    );
+    assert_invalid_cursor_times(server, agent, &path, cursor, |time| time.to_string()).await;
     let refuse = async |path: &str, query: &[(&str, &str)], status, code| {
         let response = list_response(path, server, agent, query).await;
         assert_problem(response, status, code).await["errors"][0]["field"].clone()

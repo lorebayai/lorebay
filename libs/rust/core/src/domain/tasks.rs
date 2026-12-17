@@ -859,7 +859,7 @@ pub async fn read_task(
                 task_with(
                     handle,
                     caller,
-                    (task, space),
+                    task,
                     include,
                     (
                         state.now_millis()?,
@@ -886,11 +886,10 @@ pub async fn read_task_by_id(
             CallTarget::Object(TargetKind::Task, task_id),
             async |handle| {
                 let task = readable_task(handle, caller, task_id).await?;
-                let space = task.space_id.to_string();
                 task_with(
                     handle,
                     caller,
-                    (task, &space),
+                    task,
                     include,
                     (
                         state.now_millis()?,
@@ -943,7 +942,7 @@ pub async fn read_outline(
             CallTarget::Space(space),
             async |handle| {
                 let task = task_in_space(handle, caller, space, key).await?;
-                checkpoint_page(handle.transaction(), caller, &task, space, options).await
+                checkpoint_page(handle.transaction(), caller, &task, options).await
             },
         )
         .await
@@ -1481,15 +1480,14 @@ async fn checkpoint_added(
     })
 }
 
-async fn checkpoint_page(
+pub(super) async fn checkpoint_page(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &task::Model,
-    space: &str,
     options: PageOptions,
 ) -> Result<Page<Checkpoint>, TaskError> {
     options.validate()?;
-    let binding = checkpoint_binding(space, task.number, caller);
+    let binding = checkpoint_binding(task.space_id, task.number, caller);
     let after = match decode_keyset(
         &binding,
         options.cursor.as_deref(),
@@ -1510,8 +1508,8 @@ async fn checkpoint_page(
     checkpoint_records(records, options.page_size, &binding, &names)
 }
 
-fn checkpoint_binding(space: &str, number: i64, caller: &Caller) -> CursorBinding {
-    cursor_binding(format!("checkpoints:{space}:{number}"), 1, caller)
+fn checkpoint_binding(space_id: Uuid, number: i64, caller: &Caller) -> CursorBinding {
+    cursor_binding(format!("checkpoints:{space_id}:{number}"), 1, caller)
 }
 
 fn checkpoint_records(
@@ -1573,7 +1571,7 @@ pub(super) fn listing_filter<'a>(
 async fn task_with(
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (task, space): (task::Model, &str),
+    task: task::Model,
     include: Option<TaskInclude>,
     (now, lease): (i64, Duration),
 ) -> Result<TaskRead, TaskError> {
@@ -1581,7 +1579,7 @@ async fn task_with(
     let (mut outline, mut preview, mut results) = (None, None, None);
     match include {
         Some(TaskInclude::Outline(options)) => {
-            outline = Some(checkpoint_page(transaction, caller, &task, space, options).await?);
+            outline = Some(checkpoint_page(transaction, caller, &task, options).await?);
         }
         Some(TaskInclude::Preview(size)) => {
             preview = Some(checkpoint_preview(transaction, &task, size).await?);

@@ -1,16 +1,12 @@
-use lorebay_database::cursor_timestamp;
 use lorebay_http::DEFAULT_PAGE_LIMIT;
-use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 
 use super::agent_names::agent_names;
-use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::tasks::{named_checkpoint, readable_task, task_in_space};
+use super::tasks::{checkpoint_page, named_checkpoint, readable_task, task_in_space};
 use super::{Checkpoint, PageOptions, PageSizeError, TaskError, TaskTarget};
-use crate::domain::stored::valid_wire_time;
 use crate::entity::space_task;
 use crate::repository::CheckpointRepository;
 use crate::{Caller, LibraryState};
@@ -102,38 +98,17 @@ async fn history_page(
     task: &space_task::Model,
     page: &HistoryPageInput,
 ) -> Result<TaskHistory, TaskError> {
-    let limit = page.limit()?;
-    let binding = cursor_binding(format!("get_task_history:{}", task.id), 1, caller);
-    let after = decode_keyset(&binding, page.cursor()?, TaskError::InvalidCursor)?;
-    if after.as_ref().is_some_and(|after| !is_stored_time(after)) {
-        return Err(TaskError::InvalidCursor);
-    }
-    let checkpoints = CheckpointRepository::builder()
-        .connection(transaction)
+    let options = PageOptions::builder()
+        .page_size(page.limit()?)
+        .cursor(page.cursor()?.map(str::to_owned))
         .build();
     let count = u64::try_from(task.checkpoint_count).map_err(anyhow::Error::from)?;
-    let rows = checkpoints.oldest(task.id, after.as_ref(), limit).await?;
-    let names = agent_names(transaction, &[task.space_id]).await?;
-    let items = rows
-        .items
-        .into_iter()
-        .map(|row| named_checkpoint(&names, row))
-        .collect::<Result<Vec<_>, _>>()?;
-    let next_cursor = rows
-        .next
-        .map(|next| encode_keyset(&binding, next.sort_key, next.id));
+    let page = checkpoint_page(transaction, caller, task, options).await?;
     Ok(TaskHistory {
-        items,
+        items: page.items,
         count,
-        next_cursor,
+        next_cursor: page.next_cursor,
     })
-}
-
-fn is_stored_time(position: &KeysetPosition) -> bool {
-    let SortKey::Time(time) = position.sort_key else {
-        return false;
-    };
-    cursor_timestamp(time).is_some_and(|time| valid_wire_time(time.timestamp_millis()))
 }
 
 pub(super) async fn checkpoint_preview(

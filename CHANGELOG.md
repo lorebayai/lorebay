@@ -143,10 +143,8 @@ that depends on a crate under `libs/rust/` can observe.
   API's `GET .../tasks/{task}`, answers `outline` as `{items, omitted}`: the
   task's newest checkpoints first, as many whole ones as fit in 20,000
   characters, and how many it left out; `items` is empty when the newest alone
-  is larger. `limit` and `cursor` no longer apply to that read. The checkpoint
-  `next_cursor` from `get_session_start` no longer continues on MCP;
-  `get_task_history` reads the rest from its own first page. A person's read and
-  `GET .../tasks/{task}/outline` keep their pages, oldest first.
+  is larger. `limit` and `cursor` no longer apply to that read. A person's read
+  and `GET .../tasks/{task}/outline` keep their pages, oldest first.
 - MCP `get_task_history` and Web API
   `GET /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/history` return a
   task's checkpoints, oldest first, to anyone who may read the task: pages of
