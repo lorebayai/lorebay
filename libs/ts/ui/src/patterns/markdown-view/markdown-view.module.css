@@ -69,6 +69,12 @@
   text-wrap: pretty;
 }
 
+@media (width <= 640px) {
+  .body :is(p, li) {
+    text-wrap: wrap;
+  }
+}
+
 .body strong {
   font-weight: 600;
 }

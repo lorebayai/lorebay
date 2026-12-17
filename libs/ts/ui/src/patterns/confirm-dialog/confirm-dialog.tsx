@@ -426,10 +426,17 @@ function ConfirmDialogBody(
       .filter(Boolean)
       .join(" ") || undefined;
 
+  const cancelDisabled = confirmLoading === true;
   const cancelAction = (
     <Close
       key="cancel"
       data-confirm-cancel=""
+      {...(cancelDisabled
+        ? { "aria-disabled": true, "data-disabled": "" }
+        : undefined)}
+      onClick={(event) => {
+        if (cancelDisabled) event.preventDefault();
+      }}
       render={
         <Button
           size="page-action"
@@ -445,8 +452,7 @@ function ConfirmDialogBody(
   const confirmAction = (
     <Close
       key="confirm"
-      aria-disabled={blocked || undefined}
-      data-blocked={blocked ? "" : undefined}
+      {...(blocked ? { "aria-disabled": true, "data-blocked": "" } : undefined)}
       value="confirm"
       action={onConfirm}
       onClick={(event) => {

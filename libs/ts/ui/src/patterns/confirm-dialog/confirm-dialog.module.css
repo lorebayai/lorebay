@@ -109,12 +109,15 @@
   --dialog-close-min-height: var(--button-height);
 }
 
-.actions > [data-blocked] {
+.actions > button[data-slot="button"][data-blocked][data-variant],
+.actions > button[data-slot="button"][data-blocked][data-variant]:hover,
+.actions > button[data-slot="button"][data-blocked][data-variant]:active {
   border-color: transparent;
   background: var(--button-disabled-background-color);
   color: var(--color-on-surface-muted);
   box-shadow: none;
   cursor: not-allowed;
+  transform: none;
 }
 
 .actions > [data-blocked]:is(:hover, :active) {
