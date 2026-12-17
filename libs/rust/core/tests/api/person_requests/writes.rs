@@ -3763,6 +3763,73 @@ async fn rule_knowledge_does_not_deadlock_with_task_submission_on_postgres() {
     .await;
 }
 
+#[tokio::test]
+async fn rule_knowledge_does_not_deadlock_with_task_lock_and_arrival_counter_on_postgres() {
+    with_postgres(async |fixture| {
+        assert_rule_knowledge_task_counter_lock_order(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+async fn assert_rule_knowledge_task_counter_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    let (_sess_a, _task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
+    let task_uuid: Uuid = fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("from_task_id"))
+                .from(Alias::new("space_person_request"))
+                .and_where(Expr::col(Alias::new("id")).eq(parent_uuid)),
+        )
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("missing seeded parent request"))?
+        .try_get_by_index(0)?;
+    let tenant_uuid = Uuid::parse_str(&fixture.person.tenant_id)?;
+
+    let held = fixture.database.begin().await?;
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("space_task"))
+            .and_where(Expr::col(Alias::new("id")).eq(task_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+
+    let marking = tokio::spawn({
+        let state = fixture.state.clone();
+        let owner = fixture.person.clone();
+        let key = key.clone();
+        async move {
+            state
+                .run_write(async |write| {
+                    rule_knowledge(write, &owner, SPACE, versioned_target(&key, 1)?, true).await
+                })
+                .await
+        }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("space_task") || queries[0].contains("agent_arrival")
+    })
+    .await?;
+
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("agent_arrival_counter"))
+            .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+
+    held.rollback().await?;
+    let mark_outcome = timeout(Duration::from_secs(5), marking).await???;
+    assert!(matches!(mark_outcome, KnowledgeWriteOutcome::Direct(_)));
+    Ok(())
+}
+
 async fn assert_rule_knowledge_submission_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
     let (sess_a, task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
 

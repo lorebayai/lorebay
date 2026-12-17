@@ -32,7 +32,7 @@ use crate::domain::validate_agent_session_key;
 use crate::domain::{NewArrival, arrival_active_model, restamp_active_model};
 use crate::entity::agent_arrival;
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
-use crate::repository::{AgentArrivalRepository, AgentDepartureNoticeRepository};
+use crate::repository::{AgentArrivalRepository, AgentDepartureNoticeRepository, TaskRepository};
 use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
 use crate::{RequestKinds, ServerWords};
 
@@ -533,8 +533,6 @@ impl LibraryState {
             join_new_agent: false,
             pending_arrival_restamps: BTreeSet::new(),
             pending_arrivals: Vec::new(),
-            deleted_arrival_tasks: HashSet::new(),
-            deleted_arrival_tenants: HashSet::new(),
         };
         // Domain callbacks must not inflate every enclosing transaction future.
         let value = Box::pin(write(&mut context)).await?;
@@ -883,8 +881,6 @@ pub struct Write<'a> {
     pub(crate) join_new_agent: bool,
     pending_arrival_restamps: BTreeSet<(Uuid, Uuid)>,
     pending_arrivals: Vec<(Uuid, NewArrival)>,
-    deleted_arrival_tasks: HashSet<Uuid>,
-    deleted_arrival_tenants: HashSet<Uuid>,
 }
 
 enum QueuedArrival {
@@ -893,43 +889,35 @@ enum QueuedArrival {
 }
 
 async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
-    let restamps: Vec<(Uuid, Uuid)> = write
-        .pending_arrival_restamps
+    let task_ids: Vec<Uuid> = write
+        .pending_arrivals
         .iter()
-        .copied()
-        .filter(|(tenant_id, task_id)| {
-            !write.deleted_arrival_tenants.contains(tenant_id)
-                && !write.deleted_arrival_tasks.contains(task_id)
-        })
+        .filter_map(|(_, item)| item.task_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
+    TaskRepository::builder()
+        .connection(write.transaction)
+        .build()
+        .share_ids(&task_ids)
+        .await?;
+    let restamps: Vec<(Uuid, Uuid)> = write.pending_arrival_restamps.iter().copied().collect();
     let repo = AgentArrivalRepository::builder()
         .connection(write.transaction)
         .build();
     let restamped = repo.lock_and_ack_unacked_for_tasks(&restamps).await?;
     let mut by_tenant: BTreeMap<Uuid, Vec<QueuedArrival>> = BTreeMap::new();
-    for (tenant_id, mut item) in take(&mut write.pending_arrivals) {
-        if write.deleted_arrival_tenants.contains(&tenant_id) {
-            continue;
-        }
-        if let Some(task_id) = item.task_id
-            && write.deleted_arrival_tasks.contains(&task_id)
-        {
-            if item.request_id.is_some() {
-                item.task_id = None;
-            } else {
-                continue;
-            }
-        }
-        by_tenant
-            .entry(tenant_id)
-            .or_default()
-            .push(QueuedArrival::New(item));
-    }
     for row in restamped {
         by_tenant
             .entry(row.tenant_id)
             .or_default()
             .push(QueuedArrival::Restamp(row));
+    }
+    for (tenant_id, item) in take(&mut write.pending_arrivals) {
+        by_tenant
+            .entry(tenant_id)
+            .or_default()
+            .push(QueuedArrival::New(item));
     }
     for (tenant_id, items) in by_tenant {
         let mut seq = repo.allocate_seq(tenant_id, items.len() as i64).await?;
@@ -1597,14 +1585,6 @@ impl Write<'_> {
 
     pub(crate) fn queue_arrival_restamp(&mut self, tenant_id: Uuid, task_id: Uuid) {
         self.pending_arrival_restamps.insert((tenant_id, task_id));
-    }
-
-    pub(crate) fn mark_deleted_task(&mut self, task_id: Uuid) {
-        self.deleted_arrival_tasks.insert(task_id);
-    }
-
-    pub(crate) fn mark_deleted_tenant(&mut self, tenant_id: Uuid) {
-        self.deleted_arrival_tenants.insert(tenant_id);
     }
 
     pub(crate) fn handle(&self) -> OperationHandle<'_> {

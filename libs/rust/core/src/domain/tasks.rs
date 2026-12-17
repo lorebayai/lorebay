@@ -838,7 +838,6 @@ pub async fn delete_task(
         .build()
         .delete(task.id)
         .await?;
-    write.mark_deleted_task(task.id);
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
