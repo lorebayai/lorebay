@@ -11,10 +11,6 @@ use super::{NamespaceTaskSummary, TaskError, TaskState, TaskSummary};
 use crate::repository::{NamespaceTaskQuery, TaskRepository};
 use crate::{CallTarget, Caller, LibraryState};
 
-const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
-// Shortest task line exceeds 20 chars, so 200 candidates always fills < 2,000 characters.
-const SESSION_START_TASKS_CANDIDATE_LIMIT: u64 = 200;
-
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SessionStartMore {
@@ -76,6 +72,10 @@ pub async fn read_agent_session_start_tasks(
         )
         .await
 }
+
+const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
+// Shortest task line exceeds 20 chars, so 200 candidates always fills < 2,000 characters.
+const SESSION_START_TASKS_CANDIDATE_LIMIT: u64 = 200;
 
 fn pack_session_start_tasks(items: Vec<NamespaceTaskSummary>, total: u64) -> AgentSessionTasks {
     let mut lines = Vec::new();

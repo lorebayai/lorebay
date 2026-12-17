@@ -1665,7 +1665,12 @@ async fn assert_person_tasks(
         .map(|task| (task.key.as_str(), task.person.as_str()))
         .collect();
     assert_eq!(actual, expected);
-    assert!(page.next_cursor.is_none());
+    let groups = page.groups.as_deref().context("task groups")?;
+    assert!(groups.iter().all(|group| group.next_cursor.is_none()));
+    assert_eq!(
+        groups.iter().map(|group| group.count).sum::<u64>(),
+        expected.len() as u64
+    );
     Ok(())
 }
 

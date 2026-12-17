@@ -297,7 +297,7 @@ fn assert_sponsor_not_member(body: &Value) -> Result<()> {
     Ok(())
 }
 
-// Arc shares the mutable policy log and refusal across every call in this scenario.
+// Arc shares the policy holds and refusals across every call in this scenario.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct TaskReadPolicy {
@@ -8595,9 +8595,15 @@ async fn session_start_lists_working_and_lapsed_tasks_without_cursor() -> Result
                 "{} · Quiet lapsed · Annual plans · Working · claim lapsed",
                 quiet_lapsed.key
             );
-            for line in [&waiting_line, &active_line, &lapsed_line, &quiet_line] {
-                assert!(text.contains(line), "missing `{line}` in `{text}`");
-            }
+            assert_eq!(
+                text.lines().take(4).collect::<Vec<_>>(),
+                vec![
+                    waiting_line.as_str(),
+                    active_line.as_str(),
+                    lapsed_line.as_str(),
+                    quiet_line.as_str(),
+                ]
+            );
             let part2_end = text.find(&quiet_line).context("quiet line")?;
             let part5_start = text
                 .find("Keep the ledger balanced.")
