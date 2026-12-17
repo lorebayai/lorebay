@@ -69,10 +69,6 @@
   inline-size: auto;
 }
 
-.dialog .footer > .actions[data-align="start"] {
-  justify-content: flex-start;
-}
-
 .actions[data-phone] {
   --button-touch-height: var(--space-2xl);
   --button-touch-typography: var(--type-label-button);

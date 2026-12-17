@@ -112,9 +112,7 @@ export function DecisionShell({
           {phone ? (
             actionBar
           ) : (
-            <DialogFooter align="start" className={css.actions}>
-              {actions}
-            </DialogFooter>
+            <DialogFooter className={css.actions}>{actions}</DialogFooter>
           )}
           <WaitingHint>{actionHint}</WaitingHint>
         </footer>

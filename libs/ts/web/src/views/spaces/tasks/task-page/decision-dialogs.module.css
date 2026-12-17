@@ -91,7 +91,7 @@
 .actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: end;
   gap: var(--space-xs);
   padding: var(--space-sm) var(--space-lg);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);

@@ -178,7 +178,7 @@ export function ProfilePhotoEditor({
           )}
         </DialogBody>
         {!crop && (
-          <DialogFooter align="start">
+          <DialogFooter>
             {photo && (
               <Button
                 data-dialog-submit=""
