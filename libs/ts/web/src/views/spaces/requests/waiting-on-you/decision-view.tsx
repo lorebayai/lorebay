@@ -420,7 +420,7 @@ export function DecisionActions({
 }) {
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
-  const buttons = useRef<HTMLDivElement>(null);
+  const buttons = useRef<HTMLElement>(null);
   const opened = useRef(initialForm ?? -1);
   const size = presentation
     ? "page-action"
@@ -484,25 +484,25 @@ export function DecisionActions({
         handoff
       ),
     );
-  if (request.goalAction === "provide")
-    return finish(
-      handoff ||
-        (isDecisionAllowed("Provided") ? (
-          <ProvideAnswer
-            key={editorKeys?.Provided}
-            request={request}
-            decide={decide}
-            stacked={presentation ? phone : stacked}
-            size={size}
-            density={density}
-            dialog={dialog}
-            dialogShell={dialogShell}
-            dialogCancel={dialogCancel}
-          >
-            {children}
-          </ProvideAnswer>
-        ) : null),
+  if (request.goalAction === "provide") {
+    if (handoff) return finish(handoff);
+    if (!isDecisionAllowed("Provided")) return finish(null);
+    return (
+      <ProvideAnswer
+        key={editorKeys?.Provided}
+        request={request}
+        decide={decide}
+        stacked={presentation ? phone : stacked}
+        size={size}
+        density={density}
+        dialog={dialog}
+        dialogShell={dialogShell}
+        dialogCancel={dialogCancel}
+      >
+        {children}
+      </ProvideAnswer>
     );
+  }
 
   const decisions = decisionsFor(request, presentation === "proposal");
   if (!decisions) {

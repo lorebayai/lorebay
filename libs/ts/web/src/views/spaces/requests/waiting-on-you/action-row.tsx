@@ -1,5 +1,5 @@
 import { DialogFooter } from "@lorebay/ui/dialog";
-import type { ReactNode, Ref } from "react";
+import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 import css from "./decision-view.module.css";
 
 export interface DialogPlacement {
@@ -17,7 +17,7 @@ export type SplitDecisionLayout = (parts: {
 }) => ReactNode;
 
 interface ActionRowProps extends DialogPlacement {
-  ref?: Ref<HTMLDivElement>;
+  ref?: Ref<HTMLElement | null>;
   className?: string;
   children: ReactNode;
   "data-stacked"?: true;
@@ -33,20 +33,32 @@ export function ActionRow({
   children,
   ...layout
 }: ActionRowProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
+  useImperativeHandle<HTMLElement | null, HTMLElement | null>(
+    ref,
+    () =>
+      dialog && dialogShell
+        ? (marker.current?.parentElement ?? null)
+        : box.current,
+    [dialog, dialogShell],
+  );
+
   if (dialog)
     return dialogShell ? (
       <>
+        {ref && <span ref={marker} hidden aria-hidden="true" />}
         {children}
         {dialogCancel}
       </>
     ) : (
-      <DialogFooter ref={ref}>
+      <DialogFooter ref={box}>
         {children}
         {dialogCancel}
       </DialogFooter>
     );
   return (
-    <div className={className} ref={ref} {...layout}>
+    <div className={className} ref={box} {...layout}>
       {children}
     </div>
   );

@@ -85,7 +85,7 @@ export function ResultVerdictActions({
   );
   const mode = modeProp === undefined ? draft : modeProp;
   const setMode = onModeChange ?? setDraft;
-  const actions = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLElement>(null);
   const size = actionSize ?? (phone ? "touch" : "lg");
   const boundDecline = editorKeys?.decline !== undefined;
 
