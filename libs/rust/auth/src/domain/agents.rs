@@ -29,6 +29,7 @@ use super::access::{AccessError, linked_caller_person};
 use super::authorization::{AuthorizationError, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::encode_random_id;
+use super::personal_context::is_personal_tool;
 use super::stored::{require_stored_id, stored_id, wire_time};
 use crate::AuthState;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
@@ -445,6 +446,10 @@ pub(crate) struct AgentSignIn {
     pub vendor: Vendor,
     pub posts: bool,
     pub posts_set_by: Option<String>,
+    /// Whether this sign-in receives Personal context; present only when its sponsor reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub receives_personal_context: Option<bool>,
     pub agents: Vec<CarriedAgent>,
     pub created_at: ApiTime,
     pub first_used_at: Option<ApiTime>,
@@ -480,6 +485,7 @@ pub(crate) struct Ending {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct AgentFacts {
+    reader: Uuid,
     agents: Vec<agent::Model>,
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
     links: Vec<agent_sign_in_agent::Model>,
@@ -489,7 +495,7 @@ const MAX_AGENT_PAGE_LIMIT: u64 = 100;
 
 async fn facts_for_connections(
     transaction: &DatabaseTransaction,
-    tenant: Uuid,
+    (tenant, reader): (Uuid, Uuid),
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
 ) -> Result<AgentFacts, DbErr> {
     let connection_ids = connections
@@ -510,6 +516,7 @@ async fn facts_for_connections(
         .by_ids_by_name(tenant, &agent_ids)
         .await?;
     Ok(AgentFacts {
+        reader,
         agents,
         connections,
         links,
@@ -518,7 +525,7 @@ async fn facts_for_connections(
 
 async fn facts_for_agents(
     transaction: &DatabaseTransaction,
-    tenant: Uuid,
+    (tenant, reader): (Uuid, Uuid),
     agents: &[agent::Model],
     cutoff: i64,
 ) -> Result<AgentFacts, DbErr> {
@@ -540,7 +547,7 @@ async fn facts_for_agents(
         .by_ids_with_client(tenant, &connection_ids)
         .await?;
     connections.retain(|(row, _)| row.ended_at.is_none_or(|at| wire_time(at) >= cutoff));
-    facts_for_connections(transaction, tenant, connections).await
+    facts_for_connections(transaction, (tenant, reader), connections).await
 }
 
 fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
@@ -845,14 +852,14 @@ fn invalid_filter(field: &'static str, detail: &str) -> AgentError {
 
 async fn load_auth_candidates(
     transaction: &DatabaseTransaction,
-    (tenant, sponsor): (Uuid, Uuid),
+    (tenant, reader): (Uuid, Uuid),
     (all, cutoff, sign_in_cutoff): (bool, i64, i64),
 ) -> Result<(Vec<agent::Model>, AgentFacts), AgentError> {
     let repo = AgentRepository::builder().connection(transaction).build();
     let rows = if all {
         repo.in_tenant(tenant).await?
     } else {
-        repo.in_sponsor(tenant, sponsor).await?
+        repo.in_sponsor(tenant, reader).await?
     };
     let candidates: Vec<agent::Model> = rows
         .into_iter()
@@ -862,7 +869,8 @@ async fn load_auth_candidates(
                 .is_none_or(|at| wire_time(at) >= cutoff)
         })
         .collect();
-    let facts = facts_for_agents(transaction, tenant, &candidates, sign_in_cutoff).await?;
+    let facts =
+        facts_for_agents(transaction, (tenant, reader), &candidates, sign_in_cutoff).await?;
     Ok((candidates, facts))
 }
 
@@ -1202,8 +1210,13 @@ async fn read_agent_inner(
         }
     };
     let sign_in_cutoff = retention_cutoff(state)?;
-    let facts =
-        facts_for_agents(&transaction, row.tenant_id, from_ref(&row), sign_in_cutoff).await?;
+    let facts = facts_for_agents(
+        &transaction,
+        (row.tenant_id, require_stored_id(&person.person_id)?),
+        from_ref(&row),
+        sign_in_cutoff,
+    )
+    .await?;
     let mut result = project_agent(row, &facts, projection_time(state)?)?;
     if !can_read_sign_ins {
         result.sign_ins.clear();
@@ -1246,7 +1259,13 @@ pub(crate) async fn read_agent_detail(
                 can_manage,
             )
             .await?;
-            let auth_facts = facts_for_agents(tx, tenant, from_ref(&row), sign_in_cutoff).await?;
+            let auth_facts = facts_for_agents(
+                tx,
+                (tenant, caller_person_id),
+                from_ref(&row),
+                sign_in_cutoff,
+            )
+            .await?;
             let agent_id = row.id;
             let sponsor_id = row.sponsor_person_id;
             Ok(((row, auth_facts), agent_id, sponsor_id))
@@ -1566,15 +1585,18 @@ pub(crate) async fn list_sign_ins(
                 .build(),
         )
     });
-    let facts = facts_for_connections(&transaction, tenant, rows).await?;
+    let facts = facts_for_connections(
+        &transaction,
+        (tenant, require_stored_id(&person.person_id)?),
+        rows,
+    )
+    .await?;
     let index = AgentFactsIndex::new(&facts);
     let time = projection_time(state)?;
     let items = facts
         .connections
         .iter()
-        .map(|(row, client)| {
-            project_connection(row, client.as_ref(), index.carried_names(row.id), time)
-        })
+        .map(|(row, client)| project_connection(row, client.as_ref(), &index, time))
         .collect::<Result<Vec<_>, DbErr>>()?;
     transaction.commit().await?;
     Ok(Page { items, next_cursor })
@@ -1599,15 +1621,15 @@ pub(crate) async fn read_sign_in(
         .find(|(row, _)| can_manage || row.account_id.to_string() == person.account_id)
         .filter(|(row, _)| row.ended_at.is_none_or(|at| wire_time(at) >= cutoff))
         .ok_or(AgentError::NotFound)?;
-    let facts = facts_for_connections(&transaction, tenant, vec![(row, client)]).await?;
+    let facts = facts_for_connections(
+        &transaction,
+        (tenant, require_stored_id(&person.person_id)?),
+        vec![(row, client)],
+    )
+    .await?;
     let index = AgentFactsIndex::new(&facts);
     let (row, client) = &facts.connections[0];
-    let result = project_connection(
-        row,
-        client.as_ref(),
-        index.carried_names(row.id),
-        projection_time(state)?,
-    )?;
+    let result = project_connection(row, client.as_ref(), &index, projection_time(state)?)?;
     transaction.commit().await?;
     Ok(result)
 }
@@ -1615,6 +1637,7 @@ pub(crate) async fn read_sign_in(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct AgentFactsIndex<'a> {
+    reader: Uuid,
     agent_order: HashMap<Uuid, usize>,
     agents_by_id: HashMap<Uuid, &'a agent::Model>,
     connections_by_id: HashMap<
@@ -1652,6 +1675,7 @@ impl<'a> AgentFactsIndex<'a> {
                 .push(link);
         }
         Self::builder()
+            .reader(facts.reader)
             .agent_order(agent_order)
             .agents_by_id(agents_by_id)
             .connections_by_id(connections_by_id)
@@ -1733,9 +1757,7 @@ impl<'a> AgentFactsIndex<'a> {
         conns.dedup_by_key(|(idx, _, _)| *idx);
         conns
             .into_iter()
-            .map(|(_, row, client)| {
-                project_connection(row, client, self.carried_names(row.id), time)
-            })
+            .map(|(_, row, client)| project_connection(row, client, self, time))
             .collect()
     }
 
@@ -2075,7 +2097,7 @@ fn sort_band(sort: AgentSort, disconnected: bool, status: AgentStatus) -> u8 {
 fn project_connection(
     row: &agent_sign_in::Model,
     client: Option<&oauth_client::Model>,
-    agents: Vec<CarriedAgent>,
+    index: &AgentFactsIndex<'_>,
     time: (i64, i64),
 ) -> Result<AgentSignIn, DbErr> {
     let client = client.ok_or_else(|| DbErr::Type("Missing retained OAuth client".into()))?;
@@ -2110,7 +2132,9 @@ fn project_connection(
         },
         posts: row.posts,
         posts_set_by: row.posts_source.clone(),
-        agents,
+        receives_personal_context: (row.sponsor_person_id == index.reader)
+            .then(|| is_live_connection(row, time.0) && is_personal_tool(row)),
+        agents: index.carried_names(row.id),
         created_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
         first_used_at: row
             .first_used_at

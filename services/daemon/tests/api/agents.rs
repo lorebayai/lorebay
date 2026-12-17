@@ -190,6 +190,7 @@ fn assert_listed_agent_metadata(
     assert_eq!(connection["vendor"], expected_vendor);
     assert_eq!(connection["posts"], expected_posts);
     assert_eq!(connection["posts_set_by"], expected_source);
+    assert_eq!(connection["receives_personal_context"], !expected_posts);
     assert!(connection["created_at"].is_string());
 }
 
@@ -470,6 +471,7 @@ async fn disconnect_agent_ends_agent_sign_in() {
     assert_eq!(listed["status"], "idle");
     assert_eq!(listed["disconnected"]["actor"], sponsor_id);
     assert_eq!(listed["disconnected"]["reason"], "disconnected");
+    assert_eq!(listed["sign_ins"][0]["receives_personal_context"], false);
     let ended_at = listed["sign_ins"][0]["ending"]["at"].as_str().unwrap();
     let ended_at = DateTime::parse_from_rfc3339(ended_at)
         .unwrap()
@@ -3386,7 +3388,35 @@ async fn assert_agent_detail_as_admin(server: &Server, alice: &Value) {
     )
     .await;
 
+    assert_personal_context_marks(server, alice, &all_items, bob_shared).await;
     assert_uuid_name_and_weakest_strength(server, alice).await;
+}
+
+async fn assert_personal_context_marks(
+    server: &Server,
+    alice: &Value,
+    agents: &[Value],
+    bob_agent: &Value,
+) {
+    for agent in agents {
+        for sign_in in agent["sign_ins"].as_array().unwrap() {
+            assert_eq!(
+                sign_in.get("receives_personal_context").is_some(),
+                agent["sponsor"] != bob_agent["sponsor"]
+            );
+        }
+    }
+    let id = bob_agent["id"].as_str().unwrap();
+    let detail = get_agent_detail(server, alice, &format!("/{id}")).await;
+    let detail: Value = detail.json().await.unwrap();
+    let embedded = &detail["sign_ins"][0];
+    let path = namespace_path(&format!("/sign-ins/{}", embedded["id"].as_str().unwrap()));
+    let read = request(server, alice, Method::GET, &path, Value::Null).await;
+    let read: Value = read.json().await.unwrap();
+    assert_eq!(read["id"], embedded["id"]);
+    for sign_in in [embedded, &read] {
+        assert!(sign_in.get("receives_personal_context").is_none());
+    }
 }
 
 async fn assert_admin_uuid_name_precedence(server: &Server, alice: &Value, all_items: &[Value]) {
