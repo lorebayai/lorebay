@@ -13,7 +13,7 @@ use lorebay_core::{
     add_space_member, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
     change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
     change_task, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
-    delete_knowledge_entry, deliver_ordinary_arrivals, finish_task, list_arrivals,
+    decode_task_id, delete_knowledge_entry, deliver_ordinary_arrivals, finish_task, list_arrivals,
     list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
     read_knowledge_entry, read_person_request, read_role, read_space, reject_person_request,
     remove_person, remove_person_as, remove_space_member, renew_task_claim, revise_person_request,
@@ -3766,26 +3766,45 @@ async fn rule_knowledge_does_not_deadlock_with_task_submission_on_postgres() {
 #[tokio::test]
 async fn rule_knowledge_does_not_deadlock_with_task_lock_and_arrival_counter_on_postgres() {
     with_postgres(async |fixture| {
-        assert_rule_knowledge_task_counter_lock_order(fixture)
+        assert_rule_knowledge_task_lock_order(fixture, RuleKnowledgeTaskLockTarget::ArrivalCounter)
             .await
             .unwrap();
     })
     .await;
 }
 
-async fn assert_rule_knowledge_task_counter_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
-    let (_sess_a, _task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
-    let task_uuid: Uuid = fixture
-        .database
-        .query_one(
-            Query::select()
-                .column(Alias::new("from_task_id"))
-                .from(Alias::new("space_person_request"))
-                .and_where(Expr::col(Alias::new("id")).eq(parent_uuid)),
-        )
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("missing seeded parent request"))?
-        .try_get_by_index(0)?;
+#[tokio::test]
+async fn rule_knowledge_does_not_deadlock_with_task_delete_cascade_on_postgres() {
+    with_postgres(async |fixture| {
+        assert_rule_knowledge_task_lock_order(fixture, RuleKnowledgeTaskLockTarget::ParentFromTask)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn claim_task_restamp_does_not_deadlock_with_request_settlement_on_postgres() {
+    with_postgres(async |fixture| {
+        assert_claim_task_restamp_settlement_lock_order(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+enum RuleKnowledgeTaskLockTarget {
+    ArrivalCounter,
+    ParentFromTask,
+}
+
+async fn assert_rule_knowledge_task_lock_order(
+    fixture: &Fixture,
+    second: RuleKnowledgeTaskLockTarget,
+) -> anyhow::Result<()> {
+    let (_sess_a, task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
+    let task_random_uuid =
+        decode_task_id(task.task_id.expose()).ok_or_else(|| anyhow::anyhow!("invalid task id"))?;
     let tenant_uuid = Uuid::parse_str(&fixture.person.tenant_id)?;
 
     let held = fixture.database.begin().await?;
@@ -3793,7 +3812,7 @@ async fn assert_rule_knowledge_task_counter_lock_order(fixture: &Fixture) -> any
         Query::select()
             .column(Asterisk)
             .from(Alias::new("space_task"))
-            .and_where(Expr::col(Alias::new("id")).eq(task_uuid))
+            .and_where(Expr::col(Alias::new("random_id")).eq(task_random_uuid))
             .lock_exclusive(),
     )
     .await?;
@@ -3815,6 +3834,87 @@ async fn assert_rule_knowledge_task_counter_lock_order(fixture: &Fixture) -> any
     })
     .await?;
 
+    take_rule_knowledge_second_lock(&held, second, tenant_uuid, parent_uuid).await?;
+    held.rollback().await?;
+    let mark_outcome = timeout(Duration::from_secs(5), marking).await???;
+    assert!(matches!(mark_outcome, KnowledgeWriteOutcome::Direct(_)));
+    Ok(())
+}
+
+async fn take_rule_knowledge_second_lock(
+    held: &sea_orm::DatabaseTransaction,
+    second: RuleKnowledgeTaskLockTarget,
+    tenant_uuid: Uuid,
+    parent_uuid: Uuid,
+) -> anyhow::Result<()> {
+    match second {
+        RuleKnowledgeTaskLockTarget::ArrivalCounter => {
+            held.query_one(
+                Query::select()
+                    .column(Asterisk)
+                    .from(Alias::new("agent_arrival_counter"))
+                    .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_uuid))
+                    .lock_exclusive(),
+            )
+            .await?;
+        }
+        RuleKnowledgeTaskLockTarget::ParentFromTask => {
+            held.execute(
+                Query::update()
+                    .table(Alias::new("space_person_request"))
+                    .value(Alias::new("from_task_id"), Option::<Uuid>::None)
+                    .and_where(Expr::col(Alias::new("id")).eq(parent_uuid)),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn assert_claim_task_restamp_settlement_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    let (sess_a, task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            rule_knowledge(
+                write,
+                &fixture.person,
+                SPACE,
+                versioned_target(&key, 1)?,
+                true,
+            )
+            .await
+        })
+        .await?;
+    let tenant_uuid = Uuid::parse_str(&fixture.person.tenant_id)?;
+    let sess_b = Caller {
+        agent_session_key: Some("sess-rule-b".into()),
+        ..sess_a
+    };
+
+    let held = fixture.database.begin().await?;
+    held.execute(
+        Query::update()
+            .table(Alias::new("space_person_request"))
+            .value(Alias::new("open_task_id"), Option::<Uuid>::None)
+            .and_where(Expr::col(Alias::new("id")).eq(parent_uuid)),
+    )
+    .await?;
+
+    let claiming = tokio::spawn({
+        let state = fixture.state.clone();
+        let claimed_target = task.clone();
+        async move {
+            state
+                .run_write(async |write| claim_task(write, &sess_b, target(&claimed_target)).await)
+                .await
+        }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("agent_arrival") || queries[0].contains("space_person_request")
+    })
+    .await?;
+
     held.query_one(
         Query::select()
             .column(Asterisk)
@@ -3825,8 +3925,8 @@ async fn assert_rule_knowledge_task_counter_lock_order(fixture: &Fixture) -> any
     .await?;
 
     held.rollback().await?;
-    let mark_outcome = timeout(Duration::from_secs(5), marking).await???;
-    assert!(matches!(mark_outcome, KnowledgeWriteOutcome::Direct(_)));
+    let claimed = timeout(Duration::from_secs(5), claiming).await???;
+    assert_eq!(claimed.task.task_id.expose(), task.task_id.expose());
     Ok(())
 }
 

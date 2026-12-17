@@ -32,7 +32,9 @@ use crate::domain::validate_agent_session_key;
 use crate::domain::{NewArrival, arrival_active_model, restamp_active_model};
 use crate::entity::agent_arrival;
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
-use crate::repository::{AgentArrivalRepository, AgentDepartureNoticeRepository, TaskRepository};
+use crate::repository::{
+    AgentArrivalRepository, AgentDepartureNoticeRepository, PersonRequestRepository, TaskRepository,
+};
 use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
 use crate::{RequestKinds, ServerWords};
 
@@ -906,6 +908,23 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
         .connection(write.transaction)
         .build();
     let restamped = repo.lock_and_ack_unacked_for_tasks(&restamps).await?;
+    let request_ids: Vec<Uuid> = restamped
+        .iter()
+        .filter_map(|row| row.request_id)
+        .chain(
+            write
+                .pending_arrivals
+                .iter()
+                .filter_map(|(_, item)| item.request_id),
+        )
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    PersonRequestRepository::builder()
+        .connection(write.transaction)
+        .build()
+        .share_ids(&request_ids)
+        .await?;
     let mut by_tenant: BTreeMap<Uuid, Vec<QueuedArrival>> = BTreeMap::new();
     for row in restamped {
         by_tenant
@@ -919,6 +938,13 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
             .or_default()
             .push(QueuedArrival::New(item));
     }
+    flush_tenant_arrivals(&repo, by_tenant).await
+}
+
+async fn flush_tenant_arrivals(
+    repo: &AgentArrivalRepository<'_, DatabaseTransaction>,
+    by_tenant: BTreeMap<Uuid, Vec<QueuedArrival>>,
+) -> InterfaceResult<()> {
     for (tenant_id, items) in by_tenant {
         let mut seq = repo.allocate_seq(tenant_id, items.len() as i64).await?;
         let models = items

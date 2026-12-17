@@ -1,8 +1,11 @@
+use std::collections::BTreeSet;
+
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals};
 use lorebay_types::SortKey;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{
@@ -18,7 +21,7 @@ use crate::entity::{space_knowledge, space_knowledge_proposal};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeRuleRow, KnowledgeVersionRepository,
-    PersonRequestRepository,
+    PersonRequestRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeTarget,
@@ -375,11 +378,23 @@ async fn pass_pending_rule_parents(
     if ids.is_empty() {
         return Ok(());
     }
-    let mut parents = PersonRequestRepository::builder()
+    let requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let task_ids: Vec<Uuid> = requests
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter_map(|row| row.from_task_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    TaskRepository::builder()
         .connection(write.transaction())
         .build()
-        .locked_ids(&ids)
+        .share_ids(&task_ids)
         .await?;
+    let mut parents = requests.locked_ids(&ids).await?;
     let mut targets: Vec<_> = parents.iter_mut().collect();
     super::request_routing::pass_rule_requests(write, tenant, entry.space_id, &mut targets).await?;
     Ok(())

@@ -332,11 +332,23 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     }
 
     pub async fn locked_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.lock_ids_with(ids, LockType::NoKeyUpdate).await
+    }
+
+    pub async fn share_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        self.lock_ids_with(ids, LockType::KeyShare).await?;
+        Ok(())
+    }
+
+    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut query = Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::NoKeyUpdate);
+            query = query.lock(lock);
         }
         query.all(self.connection).await
     }
