@@ -122,6 +122,12 @@ export function RelayedDecision({
       Take it back
     </Button>
   );
+  const confirmActions = (close: ReactNode, stacked: boolean) => (
+    <div className={styles.confirmActions} data-stacked={stacked || undefined}>
+      {stacked ? confirm : close}
+      {stacked ? close : confirm}
+    </div>
+  );
 
   return (
     <div className={cx(styles.decision, className)}>
@@ -188,25 +194,30 @@ export function RelayedDecision({
                   context={effect.description}
                   initialFocus="[data-cancel]"
                 >
-                  <div
-                    className={cx(styles.confirmActions, styles.sheetActions)}
-                  >
-                    <DrawerClose render={cancel}>Cancel</DrawerClose>
-                    {confirm}
-                  </div>
+                  {confirmActions(
+                    <DrawerClose render={cancel}>Cancel</DrawerClose>,
+                    true,
+                  )}
                 </PhoneSheetContent>
               </PhoneSheet>
             ) : (
               <Popover presentation={confirmationPresentation}>
                 <PopoverTrigger render={trigger} />
-                <PopoverContent initialFocus="[data-cancel]">
-                  <PopoverTitle>{effect.title}</PopoverTitle>
-                  <PopoverDescription>{effect.description}</PopoverDescription>
-                  <div className={styles.confirmActions}>
-                    <PopoverClose render={cancel}>Cancel</PopoverClose>
-                    {confirm}
-                  </div>
-                </PopoverContent>
+                <PopoverContent
+                  initialFocus="[data-cancel]"
+                  render={(part, { presentation }) => (
+                    <div {...part}>
+                      <PopoverTitle>{effect.title}</PopoverTitle>
+                      <PopoverDescription>
+                        {effect.description}
+                      </PopoverDescription>
+                      {confirmActions(
+                        <PopoverClose render={cancel}>Cancel</PopoverClose>,
+                        presentation === "sheet",
+                      )}
+                    </div>
+                  )}
+                />
               </Popover>
             )}
           </div>
