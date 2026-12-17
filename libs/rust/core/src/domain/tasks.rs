@@ -28,16 +28,17 @@ use super::space_access::{
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_endings::{apply_result, apply_title, clean_task_text};
+use super::task_history::checkpoint_preview;
 use super::task_results::result_page;
 use super::task_state::change_state;
 use super::task_verified::{
     delete_for_task as delete_verified_for_task, load_verified_for_results,
 };
 use super::{
-    AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody, CheckpointHeadline,
-    CheckpointSteps, NewCheckpoint, TaskCancelCode, TaskCancellation, TaskFailure,
-    TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup, TaskKeyword, TaskResult,
-    TaskResultVersion, TaskState, TaskTextError, TaskTitle,
+    AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
+    CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
+    TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup,
+    TaskKeyword, TaskResult, TaskResultVersion, TaskState, TaskTextError, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
@@ -238,6 +239,7 @@ pub struct TaskRead {
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
+    pub preview: Option<AgentCheckpointPreview>,
     pub files: Vec<AgentFile>,
     pub results: Option<Page<TaskResultVersion>>,
 }
@@ -268,6 +270,7 @@ pub struct TaskWrite {
 #[derive(Clone, Debug)]
 pub enum TaskInclude {
     Outline(PageOptions),
+    Preview(CheckpointSize),
     Results(PageOptions),
 }
 
@@ -1362,6 +1365,7 @@ fn task_record(
         space,
         task,
         outline: checkpoints,
+        preview: None,
         files,
         results: None,
     })
@@ -1562,19 +1566,22 @@ async fn task_with(
     include: Option<TaskInclude>,
     (now, lease): (i64, Duration),
 ) -> Result<TaskRead, TaskError> {
-    let checkpoints = match &include {
-        Some(TaskInclude::Outline(options)) => Some(
-            checkpoint_page(handle.transaction(), caller, &task, space, options.clone()).await?,
-        ),
-        _ => None,
-    };
-    let results = match include {
-        Some(TaskInclude::Results(options)) => {
-            Some(result_page(handle, caller, &task, options).await?)
+    let transaction = handle.transaction();
+    let (mut outline, mut preview, mut results) = (None, None, None);
+    match include {
+        Some(TaskInclude::Outline(options)) => {
+            outline = Some(checkpoint_page(transaction, caller, &task, space, options).await?);
         }
-        _ => None,
-    };
-    let mut read = full_task(&caller.tenant_id, handle, task, checkpoints, (now, lease)).await?;
+        Some(TaskInclude::Preview(size)) => {
+            preview = Some(checkpoint_preview(transaction, &task, size).await?);
+        }
+        Some(TaskInclude::Results(options)) => {
+            results = Some(result_page(handle, caller, &task, options).await?);
+        }
+        None => {}
+    }
+    let mut read = full_task(&caller.tenant_id, handle, task, outline, (now, lease)).await?;
+    read.preview = preview;
     read.results = results;
     Ok(read)
 }

@@ -52,7 +52,7 @@ pub(super) async fn call(
                 state,
                 caller,
                 &arguments.string("task_id")?,
-                arguments.include()?,
+                arguments.include(caller)?,
             )
             .await?,
         ),
@@ -317,6 +317,9 @@ fn task_response(read: TaskRead) -> Result<Value, ToolError> {
     result["files"] = value(read.files)?;
     if let Some(outline) = read.outline {
         result["outline"] = page_response(outline)?;
+    }
+    if let Some(preview) = read.preview {
+        result["outline"] = value(preview)?;
     }
     if let Some(results) = read.results {
         result["results"] = page_response(results)?;

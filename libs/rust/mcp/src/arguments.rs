@@ -8,12 +8,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, Caller, CancelTaskInput, CheckpointBody, CheckpointHeadline, CheckpointSteps,
-    MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageOptions, PeopleListOptions, PeopleSort,
-    SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError,
-    TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState,
-    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
+    CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody, CheckpointHeadline,
+    CheckpointSteps, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageOptions, PeopleListOptions,
+    PeopleSort, SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup,
+    TaskGroupError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskReason, TaskResult,
+    TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
     WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
@@ -135,7 +135,7 @@ impl Arguments {
         PageOptions::new(Some(limit), self.cursor()).map_err(|_| ToolError::invalid_limit())
     }
 
-    pub fn include(&self) -> Result<Option<TaskInclude>, ToolError> {
+    pub fn include(&self, caller: &Caller) -> Result<Option<TaskInclude>, ToolError> {
         if self.enabled("include_results") {
             if self.enabled("include_outline") {
                 return Err(ToolError::validation_field(
@@ -147,6 +147,9 @@ impl Arguments {
             return self.page().map(TaskInclude::Results).map(Some);
         }
         if self.enabled("include_outline") {
+            if caller.is_agent() {
+                return Ok(Some(TaskInclude::Preview(checkpoint_size)));
+            }
             return self.page().map(TaskInclude::Outline).map(Some);
         }
         if self.values.contains_key("limit") {
@@ -608,6 +611,10 @@ pub(crate) fn validate_schema(tool: &Tool, values: Option<&JsonObject>) -> Resul
         return Err(ToolError::validation_fields(errors));
     }
     Ok(())
+}
+
+fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
+    Ok(serde_json::to_string(checkpoint)?.chars().count())
 }
 
 fn schema_errors(prefix: &str, values: &JsonObject, schema: &Value) -> Vec<InvalidField> {

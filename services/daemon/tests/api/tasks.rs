@@ -680,27 +680,18 @@ async fn read_task_returns_outline_page_when_requested() {
         assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
         expected.push(checkpoint["checkpoint"].clone());
     }
+    read_checkpoint_pages(&server, &bob, &task_key(1), &expected).await;
+    let path = format!("{}/{}", tasks_path(), task_key(1));
+    let read = list_page(&server, &other, &path, &[("include_outline", "true")]).await;
+    let newest: Vec<_> = expected.iter().rev().collect();
+    assert_eq!(read["outline"], json!({"items":newest,"omitted":0}));
     for tokens in [&bob, &other] {
-        read_checkpoint_pages(&server, tokens, &task_key(1), &expected).await;
         assert_eq!(
-            walk(
-                &server,
-                tokens,
-                &format!("{}/{}/outline", tasks_path(), task_key(1)),
-                "2",
-                5
-            )
-            .await,
+            walk(&server, tokens, &format!("{path}/outline"), "2", 5).await,
             expected
         );
         assert_problem(
-            list_response(
-                &format!("{}/{}", tasks_path(), task_key(1)),
-                &server,
-                tokens,
-                &[("cursor", "invalid")],
-            )
-            .await,
+            list_response(&path, &server, tokens, &[("cursor", "invalid")]).await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         )

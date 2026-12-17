@@ -139,6 +139,16 @@ that depends on a crate under `libs/rust/` can observe.
 - Manual Done or Failed task completion emits `task.finished` with the task's
   person as recipient, so an agent's Failed ending notifies the person it acts
   for.
+- **Breaking:** An agent's `include_outline` read, on MCP `get_task` and the Web
+  API's `GET .../tasks/{task}`, answers `outline` as `{items, omitted}`: the
+  task's newest checkpoints first, as many whole ones as fit in 20,000
+  characters, and how many older ones it left out. `limit` and `cursor` no
+  longer apply to that read. A person's read and `GET .../tasks/{task}/outline`
+  keep their pages, oldest first.
+- **Breaking (Library):** `lorebay-core` adds `TaskInclude::Preview` (exhaustive
+  matches on `TaskInclude` must add it), `TaskRead.preview`,
+  `AgentCheckpointPreview`, `CheckpointSize` and
+  `CHECKPOINT_PREVIEW_MAX_CHARACTERS`.
 - Agents holding a Working or Waiting task can record external links through
   MCP `link_file` and Web API
   `POST /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link`

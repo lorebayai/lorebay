@@ -5,8 +5,8 @@ use sea_orm::sea_query::{
     Alias, Asterisk, Expr, ExprTrait, Func, Order, Query, SelectStatement, WindowStatement,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -69,6 +69,36 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .await
     }
 
+    pub async fn count(&self, task_id: Uuid) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::TaskId.eq(task_id))
+            .count(self.connection)
+            .await
+    }
+
+    pub async fn newest(
+        &self,
+        task_id: Uuid,
+        before: Option<(DateTimeWithTimeZone, Uuid)>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find().filter(Column::TaskId.eq(task_id));
+        if let Some((created_at, id)) = before {
+            query = query.filter(
+                Condition::any().add(Column::CreatedAt.lt(created_at)).add(
+                    Condition::all()
+                        .add(Column::CreatedAt.eq(created_at))
+                        .add(Column::Id.lt(id)),
+                ),
+            );
+        }
+        query
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await
+    }
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }

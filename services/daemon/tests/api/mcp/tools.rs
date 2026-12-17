@@ -1132,40 +1132,22 @@ async fn call_get_task_returns_outline_page_when_requested() {
     let author_id = named_agent_id(&server, &agent).await;
     let task = tasks::create(&server, &agent, SPACE, "Paged checkpoints").await;
     let mut expected = Vec::new();
-    for content in ["First", "Second", "Third", "Fourth", "Fifth"] {
-        let added = tasks::append(&server, &agent, &task, content).await;
+    for number in 0..30 {
+        let added = tasks::append(&server, &agent, &task, &format!("Step {number}")).await;
         assert_eq!(added["checkpoint"]["agent"]["id"], author_id);
-        expected.push(with_millis(added["checkpoint"].clone()));
+        expected.insert(0, with_millis(added["checkpoint"].clone()));
     }
-    let mut arguments = json!({"task_id":task["task_id"], "include_outline":true, "limit":2});
-    let mut rows = Vec::new();
-    loop {
-        let page = call(&server, &agent, "get_task", arguments.clone()).await;
-        let mut query = vec![("include_outline", "true"), ("limit", "2")];
-        if let Some(cursor) = arguments["cursor"].as_str() {
-            query.push(("cursor", cursor));
-        }
-        let web = list_page(
-            &server,
-            &agent,
-            &format!(
-                "{}/tasks/{}",
-                namespace_space_path(server.space_id()),
-                task_key(1)
-            ),
-            &query,
-        )
-        .await;
-        assert_eq!(page, tasks::mcp_task(web));
-        rows.extend(page["outline"]["items"].as_array().unwrap().iter().cloned());
-        if let Some(cursor) = page["outline"]["next_cursor"].as_str() {
-            arguments["cursor"] = json!(cursor);
-        } else {
-            break;
-        }
-        assert!(rows.len() < 5);
+    for paging in [
+        None,
+        Some(("limit", json!(2))),
+        Some(("limit", json!(0))),
+        Some(("cursor", json!("invalid"))),
+    ] {
+        let (read, web) = read_previews(&server, &agent, &task, paging).await;
+        assert_eq!(read["outline"], json!({"items":expected,"omitted":0}));
+        assert_eq!(read, tasks::mcp_task(web));
     }
-    assert_eq!(rows, expected);
+    assert_preview_boundary(&server, &agent).await;
     for field in ["limit", "cursor"] {
         let mut arguments = json!({"task_id":task["task_id"]});
         arguments[field] = if field == "limit" {
@@ -1178,6 +1160,47 @@ async fn call_get_task_returns_outline_page_when_requested() {
         assert_eq!(error["errors"][0]["field"], field);
     }
     server.stop().await;
+}
+
+async fn read_previews(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    paging: Option<(&str, Value)>,
+) -> (Value, Value) {
+    let mut arguments = json!({"task_id":task["task_id"],"include_outline":true});
+    let mut query = vec![("include_outline", "true")];
+    let value = paging.as_ref().map(|(_, value)| value.to_string());
+    if let (Some((name, argument)), Some(value)) = (&paging, &value) {
+        arguments[*name] = argument.clone();
+        query.push((name, value));
+    }
+    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
+    (
+        call(server, agent, "get_task", arguments).await,
+        list_page(server, agent, &path, &query).await,
+    )
+}
+
+async fn assert_preview_boundary(server: &Server, agent: &Value) {
+    for (excess, expected) in [(0, 20_000), (1, 24)] {
+        let task = tasks::create(server, agent, SPACE, "Large checkpoint").await;
+        tasks::append(server, agent, &task, "Older").await;
+        let (_, web) = read_previews(server, agent, &task, None).await;
+        let others = web["outline"].to_string().chars().count() - "null".len() + "\"\"".len();
+        let body = "é".repeat(20_000 - others + excess);
+        let newest = json!({"task_id":task["task_id"],"headline":"Newer","body":body});
+        let newest = call(server, agent, "add_checkpoint", newest).await;
+        let (read, web) = read_previews(server, agent, &task, None).await;
+        let preview = json!({"items":[newest["checkpoint"]],"omitted":1});
+        assert_eq!(read["outline"], preview);
+        assert_eq!(web["outline"].to_string().chars().count(), expected);
+        if excess == 0 {
+            assert_eq!(with_millis(web["outline"].clone()), preview);
+        } else {
+            assert_eq!(web["outline"], json!({"items":[],"omitted":2}));
+        }
+    }
 }
 
 async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {

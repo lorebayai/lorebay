@@ -6,14 +6,14 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentFile, AgentFileRole, Caller, CancelTaskInput, Checkpoint, CheckpointAdded,
-    CheckpointSteps, CreatedTask, LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint,
-    PageOptions, ParentTask, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason,
-    TaskCancellation, TaskChanges, TaskClaim, TaskEnding, TaskFailure, TaskFailureInput,
-    TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup, TaskGroupPage,
-    TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword, TaskNote, TaskRead, TaskReason,
-    TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle,
-    TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput,
+    AgentCheckpointPreview, AgentFile, AgentFileRole, Caller, CancelTaskInput, Checkpoint,
+    CheckpointAdded, CheckpointSteps, CreatedTask, LatestCheckpoint, NamespaceTaskSummary,
+    NewCheckpoint, PageOptions, ParentTask, SpaceIdentity, TargetKind, TaskCancelCode,
+    TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskEnding, TaskFailure,
+    TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGroup,
+    TaskGroupPage, TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword, TaskNote, TaskRead,
+    TaskReason, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError,
+    TaskTitle, TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput,
     VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, add_checkpoint,
     cancel_task, change_task, claim_task, create_task, decode_task_id, encode_task_id, finish_task,
     list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_outline, read_task,
@@ -22,7 +22,7 @@ use lorebay_core::{
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, malformed, validation_failed};
+use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, malformed, validation_failed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
@@ -326,6 +326,8 @@ pub(crate) struct ListTasksQuery {
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ReadTaskQuery {
+    /// Adds `outline`. An agent gets the task's newest checkpoints that fit in 20,000 characters,
+    /// and `limit` and `cursor` don't apply; a person gets a page, oldest first.
     #[serde(default)]
     include_outline: bool,
     #[serde(default)]
@@ -598,10 +600,27 @@ pub(crate) struct TaskResponse {
     files: Vec<AgentFileResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    outline: Option<Page<CheckpointResponse>>,
+    outline: Option<TaskOutlineResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     results: Option<Page<TaskResultVersionResponse>>,
+}
+
+/// A person's page of checkpoints, oldest first, or an agent's preview, newest first.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum TaskOutlineResponse {
+    Page(Page<CheckpointResponse>),
+    Preview(AgentCheckpointPreviewResponse),
+}
+
+/// A task's newest checkpoints, newest first, as many whole ones as fit in 20,000 characters.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentCheckpointPreviewResponse {
+    items: Vec<CheckpointResponse>,
+    /// The number of older checkpoints left out.
+    omitted: u64,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1019,6 +1038,10 @@ impl TryFrom<ListTasksQuery> for TaskGroupQuery {
 }
 
 impl ReadTaskQuery {
+    fn previews(&self, caller: &Caller) -> bool {
+        caller.is_agent() && self.include_outline && !self.include_results
+    }
+
     fn include(&self, page: &PageQuery) -> Result<Option<TaskInclude>, ApiProblem> {
         match (self.include_outline, self.include_results) {
             (true, true) => Err(ApiProblem::invalid(
@@ -1186,6 +1209,8 @@ impl TryFrom<TaskRead> for TaskResponse {
         let flags = task.flags.clone();
         let mut summary = TaskSummary::from(task.clone());
         summary.flags = flags;
+        let page = read.outline.map(api_page).transpose()?;
+        let preview = read.preview.map(TryInto::try_into).transpose()?;
         Ok(Self::builder()
             .waiting_requests(
                 read.waiting_requests
@@ -1221,8 +1246,28 @@ impl TryFrom<TaskRead> for TaskResponse {
                     .map(AgentFileResponse::try_from)
                     .collect::<Result<Vec<_>, _>>()?,
             )
-            .outline(read.outline.map(api_page).transpose()?)
+            .outline(
+                page.map(TaskOutlineResponse::Page)
+                    .or(preview.map(TaskOutlineResponse::Preview)),
+            )
             .results(read.results.map(api_page).transpose()?)
+            .build())
+    }
+}
+
+impl TryFrom<AgentCheckpointPreview> for AgentCheckpointPreviewResponse {
+    type Error = ApiProblem;
+
+    fn try_from(preview: AgentCheckpointPreview) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .items(
+                preview
+                    .items
+                    .into_iter()
+                    .map(CheckpointResponse::try_from)
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+            .omitted(preview.omitted)
             .build())
     }
 }
@@ -1505,10 +1550,18 @@ pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
-    page: PageQuery,
-    ApiQuery(query): ApiQuery<ReadTaskQuery>,
+    page: Result<PageQuery, ProblemResponse>,
+    query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
-    let include = query.include(&page)?;
+    let include = match query {
+        Ok(ApiQuery(query)) if query.previews(&caller) => {
+            Some(TaskInclude::Preview(checkpoint_size))
+        }
+        query => {
+            let page = page?;
+            query?.0.include(&page)?
+        }
+    };
     let task = read_task(
         state.library(),
         &caller,
@@ -2107,6 +2160,12 @@ impl TryFrom<VerifyTaskRequest> for VerifyTaskInput {
             .version(request.version)
             .build())
     }
+}
+
+fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
+    let response = CheckpointResponse::try_from(checkpoint.clone())
+        .map_err(|_| anyhow::anyhow!("Checkpoint time is out of range"))?;
+    Ok(serde_json::to_string(&response)?.chars().count())
 }
 
 fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
