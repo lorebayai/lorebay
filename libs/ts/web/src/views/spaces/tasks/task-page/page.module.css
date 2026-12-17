@@ -211,6 +211,20 @@
   border-end-end-radius: var(--radius-xl);
 }
 
+.footBar[data-fade-above]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + var(--space-border));
+  block-size: var(--space-3xl);
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--color-surface) calc(100% - var(--space-xs))
+  );
+}
+
 @media (height < 600px) {
   .footBar {
     --pinned-review-size: none;

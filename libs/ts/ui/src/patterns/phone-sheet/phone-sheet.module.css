@@ -103,7 +103,9 @@
 
 .header[data-scrollable] {
   --fade-before: 0px;
+  --fade-before-edge: 0px;
   --fade-after: 0px;
+  --fade-after-edge: 0px;
 
   overflow: auto;
   overscroll-behavior: contain;
@@ -112,19 +114,21 @@
 .header[data-scrollable]:is([data-fade-before], [data-fade-after]) {
   mask-image: linear-gradient(
     to bottom,
-    transparent,
+    transparent var(--fade-before-edge),
     var(--color-on-surface) var(--fade-before),
     var(--color-on-surface) calc(100% - var(--fade-after)),
-    transparent
+    transparent calc(100% - var(--fade-after-edge))
   );
 }
 
 .header[data-scrollable][data-fade-before] {
-  --fade-before: var(--space-lg);
+  --fade-before: var(--space-xl);
+  --fade-before-edge: var(--space-2xs);
 }
 
 .header[data-scrollable][data-fade-after] {
-  --fade-after: var(--space-xl);
+  --fade-after: var(--space-3xl);
+  --fade-after-edge: var(--space-xs);
 }
 
 .content .title {

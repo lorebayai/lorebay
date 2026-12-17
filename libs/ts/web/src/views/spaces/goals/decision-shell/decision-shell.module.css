@@ -62,6 +62,10 @@
 .dialog:not([data-phone]) .hint {
   text-align: end;
 }
+
+.dialog[data-phone] .hint {
+  text-align: center;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;

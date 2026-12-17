@@ -175,7 +175,9 @@
 
 .reviewScroll {
   --fade-before: 0px;
+  --fade-before-edge: 0px;
   --fade-after: 0px;
+  --fade-after-edge: 0px;
 
   max-block-size: var(--pinned-review-size, 30dvh);
   overflow: auto;
@@ -192,19 +194,21 @@
 .reviewScroll:is([data-before], [data-after]) {
   mask-image: linear-gradient(
     to bottom,
-    transparent,
+    transparent var(--fade-before-edge),
     var(--color-on-surface) var(--fade-before),
     var(--color-on-surface) calc(100% - var(--fade-after)),
-    transparent
+    transparent calc(100% - var(--fade-after-edge))
   );
 }
 
 .reviewScroll[data-before] {
   --fade-before: var(--space-control-lg);
+  --fade-before-edge: var(--space-2xs);
 }
 
 .reviewScroll[data-after] {
   --fade-after: var(--space-2xl);
+  --fade-after-edge: var(--space-xs);
 }
 
 .foot:not([data-phone]) {
