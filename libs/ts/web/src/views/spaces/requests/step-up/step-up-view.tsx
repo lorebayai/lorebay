@@ -166,26 +166,27 @@ function Frame({
 function InboxLink({
   href,
   phone,
-  quiet = true,
   onNavigate,
 }: {
   href?: string;
   phone?: boolean;
-  quiet?: boolean;
   onNavigate?: (href: string) => void;
 }) {
   if (!href) return null;
   return (
-    <Button
-      render={<a href={href} />}
-      variant={quiet ? "ghost" : "secondary"}
-      size={phone ? "touch" : "lg"}
-      onClick={(event) => {
-        followRouteLink(event, href, onNavigate);
-      }}
-    >
-      Back to Inbox
-    </Button>
+    <div className={css.actions} data-phone={phone || undefined}>
+      <Button
+        render={<a href={href} />}
+        variant="ghost"
+        size={phone ? "touch" : "lg"}
+        leadingIcon={ArrowLeft}
+        onClick={(event) => {
+          followRouteLink(event, href, onNavigate);
+        }}
+      >
+        Back to Inbox
+      </Button>
+    </div>
   );
 }
 
@@ -547,13 +548,11 @@ function DecisionScreen({
       {receipt ? (
         <>
           <Receipt receipt={receipt} />
-          <div className={css.actions} data-phone={phone || undefined}>
-            <InboxLink
-              href={inboxHref}
-              phone={phone}
-              onNavigate={navigation.onNavigate}
-            />
-          </div>
+          <InboxLink
+            href={inboxHref}
+            phone={phone}
+            onNavigate={navigation.onNavigate}
+          />
         </>
       ) : !(canDecide && (mayConfirm || mayReturn || mayDecline)) ? (
         <p className={css.next}>This request is read-only.</p>
@@ -884,8 +883,8 @@ function RelayScreen({
           )}
         </section>
       )}
-      <div className={css.actions} data-phone={phone || undefined}>
-        {canDecide && state === "relayed" && (
+      {canDecide && state === "relayed" && (
+        <div className={css.actions} data-phone={phone || undefined}>
           <Button
             ref={action}
             size={size}
@@ -898,8 +897,10 @@ function RelayScreen({
           >
             Not me
           </Button>
-        )}
-        {canDecide && state === "taken-back" && (
+        </div>
+      )}
+      {canDecide && state === "taken-back" && (
+        <div className={css.actions} data-phone={phone || undefined}>
           <Button
             ref={action}
             size={size}
@@ -912,39 +913,37 @@ function RelayScreen({
           >
             Undo
           </Button>
-        )}
-        {canDecide && state === "reopened" && (
-          <OpenQuestionActions
-            key={viewStateKey(
-              ...question.options.map(({ id, label }) =>
-                viewStateKey(id, label),
-              ),
-            )}
-            question={question}
-            size={size}
-            disabled={disabled}
-            focusOnOpen={acted}
-            send={(answer) => {
-              submit(() => {
-                onDecide({
-                  requestId: question.id,
-                  action: "answered",
-                  version: question.version,
-                  answer,
-                  channel: stepUpChannel(question.openedFrom),
-                });
+        </div>
+      )}
+      {canDecide && state === "reopened" && (
+        <OpenQuestionActions
+          key={viewStateKey(
+            ...question.options.map(({ id, label }) => viewStateKey(id, label)),
+          )}
+          question={question}
+          size={size}
+          disabled={disabled}
+          focusOnOpen={acted}
+          send={(answer) => {
+            submit(() => {
+              onDecide({
+                requestId: question.id,
+                action: "answered",
+                version: question.version,
+                answer,
+                channel: stepUpChannel(question.openedFrom),
               });
-            }}
-          />
-        )}
-        {state !== "taken-back" && (
-          <InboxLink
-            href={inboxHref}
-            phone={phone}
-            onNavigate={navigation.onNavigate}
-          />
-        )}
-      </div>
+            });
+          }}
+        />
+      )}
+      {state !== "taken-back" && (
+        <InboxLink
+          href={inboxHref}
+          phone={phone}
+          onNavigate={navigation.onNavigate}
+        />
+      )}
     </Frame>
   );
 }
@@ -1339,14 +1338,11 @@ export function CapturedStepUpView({
             navigation={navigation}
           />
           <Notice tone="stale">{view.detail}</Notice>
-          <div className={css.actions} data-phone={phone || undefined}>
-            <InboxLink
-              href={inboxHref}
-              phone={phone}
-              quiet={false}
-              onNavigate={navigation.onNavigate}
-            />
-          </div>
+          <InboxLink
+            href={inboxHref}
+            phone={phone}
+            onNavigate={navigation.onNavigate}
+          />
         </Frame>
       );
     case "pending":

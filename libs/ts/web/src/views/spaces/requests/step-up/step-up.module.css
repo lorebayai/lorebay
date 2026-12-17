@@ -206,22 +206,21 @@
   min-inline-size: 0;
 }
 
-.actions > :is(p, .actions, .questionOptions) {
+.actions > p {
   flex-basis: 100%;
 }
 
 /* A quiet button that starts a row lines its label up with the text above it. */
-.actions:not([data-phone])
-  > [data-variant="ghost"]:is(
-    :first-child,
-    .actions + *,
-    .questionOptions + *
-  ) {
+.actions:not([data-phone]) > [data-variant="ghost"]:first-child {
   margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
 }
 
 .actions[data-phone] {
   display: grid;
+}
+
+.actions > a svg {
+  transform: scaleX(var(--inline-direction-sign));
 }
 
 .next {
