@@ -1313,6 +1313,12 @@ async fn require_active_sign_in(
     Ok(())
 }
 
+pub(super) fn cli_sign_in_is_live(row: &Model, now: i64) -> bool {
+    row.ended_at.is_none()
+        && wire_time(row.expires_at) > now
+        && wire_time(row.last_used_at) > now - CLI_INACTIVITY_MILLIS
+}
+
 pub(crate) fn cli_host(issuer: &str) -> String {
     let Ok(url) = Url::parse(issuer) else {
         return issuer.to_owned();
@@ -1464,11 +1470,7 @@ async fn missing_tenant_sign_in_account(
             .build()
             .read_by_refresh_hash(hash)
             .await?
-            .filter(|row| {
-                row.ended_at.is_none()
-                    && wire_time(row.expires_at) > context.now
-                    && wire_time(row.last_used_at) > context.now - CLI_INACTIVITY_MILLIS
-            })
+            .filter(|row| cli_sign_in_is_live(row, context.now))
             .map(|row| (row.account_id, row.tenant_id))
             .ok_or(LoginError::Unauthorized);
     }

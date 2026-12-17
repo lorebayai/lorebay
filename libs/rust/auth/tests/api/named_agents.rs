@@ -17,15 +17,15 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     AllowAll, Allowance, AskQuestion, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
-    ChangeConsumer, DecidedRequest, Event, HeldJoin, HostRequestKind, KindDecision,
-    KindDecisionAsk, KindOperation, KnowledgeTarget, NewKnowledgeEntry, NewSpace, PageOptions,
-    PersonDetails, PersonRequestContent, PersonRequestSource, RequestApproval, RequestForm,
-    RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, VersionedKnowledgeTarget,
-    WaitingRequestFilters, Write, WriteOperation, approve_request_in_namespace, ask_question,
-    change_person, create_knowledge_entry, create_space_as_owner, get_space_join_prompt,
-    list_agent_waiting_requests, list_knowledge_versions, list_waiting_requests,
-    read_person_request_by_id, read_space, remove_person, rotate_space_join_code, rule_knowledge,
-    submit_person_request,
+    ChangeConsumer, DecidedRequest, Event, HeldJoin, HostRequestKind, IneligibleReason,
+    KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget, NewKnowledgeEntry, NewSpace,
+    PageOptions, PersonDetails, PersonRequestContent, PersonRequestSource, PersonalContextAccess,
+    RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole,
+    VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation,
+    approve_request_in_namespace, ask_question, change_person, create_knowledge_entry,
+    create_space_as_owner, get_space_join_prompt, list_agent_waiting_requests,
+    list_knowledge_versions, list_waiting_requests, read_person_request_by_id, read_space,
+    remove_person, rotate_space_join_code, rule_knowledge, submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Secret;
@@ -38,8 +38,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, aligned_now, auth_json, auth_request, auth_request_with_headers, cli_sign_in,
-    create_browser_session, past_org_id, register_and_authorize, response_json, token, token_sid,
+    AuthHarness, OAUTH_REDIRECT, UNVERIFIED, aligned_now, assert_personal_access, auth_json,
+    auth_request, auth_request_with_headers, cli_sign_in, create_browser_session, past_org_id,
+    register_and_authorize, register_and_authorize_with, response_json, token, token_sid,
     wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
@@ -4814,7 +4815,7 @@ async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_prior_cons
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
-        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
         let person = cli_sign_in(&auth, "alice").await?;
         let browser = create_browser_session(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
@@ -4847,6 +4848,59 @@ async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_prior_cons
             StatusCode::ACCEPTED,
         )
         .await?;
+        // An earlier server recorded a self-declared `posts: false` as the tool's own.
+        let tx = auth.database.begin_write().await?;
+        let updated = tx
+            .execute(
+                Query::update()
+                    .table(Alias::new("agent_sign_in"))
+                    .value(Alias::new("posts_source"), "tool")
+                    .and_where(Expr::col(Alias::new("id")).eq(token_sid(&first)?)),
+            )
+            .await?;
+        auth.database.commit_write(tx).await?;
+        assert_eq!(updated.rows_affected(), 1);
+        let (client, shared_code) = register_and_authorize_with(
+            &auth,
+            token(&person)?,
+            json!({"client_name": "Team bot", "redirect_uris": [OAUTH_REDIRECT],
+                "token_endpoint_auth_method": "none", "posts": true}),
+        )
+        .await?;
+        let shared = response_json(
+            exchange_code_response(&auth, &client, &shared_code).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        let tool = token_caller(&auth, token(&first)?, "org-a").await?;
+        let named_tool = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: alpha.into(),
+                name: "Alpha".into(),
+            }),
+            ..tool.clone()
+        };
+        let uncarried = Caller {
+            agent: named_tool.agent.clone(),
+            ..token_caller(&auth, token(&second)?, "org-a").await?
+        };
+        let shared = token_caller(&auth, token(&shared)?, "org-a").await?;
+        let no_sign_in = Caller {
+            person_sign_in_id: None,
+            ..owner.clone()
+        };
+        for (caller, expected) in [
+            (&tool, PersonalContextAccess::PersonalTool),
+            (&named_tool, PersonalContextAccess::PersonalTool),
+            (&uncarried, UNVERIFIED),
+            (&no_sign_in, UNVERIFIED),
+            (
+                &shared,
+                PersonalContextAccess::Ineligible(IneligibleReason::AgentAudience),
+            ),
+        ] {
+            assert_personal_access((&auth, &parts), caller, expected).await?;
+        }
         let code = waiting["short_link"]
             .as_str()
             .context("link")?
@@ -4917,6 +4971,7 @@ async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_prior_cons
         )
         .await?;
         assert_eq!(row["state"], "disconnected");
+        assert_personal_access((&auth, &parts), &named_tool, UNVERIFIED).await?;
         response_json(
             auth_request(
                 &auth,

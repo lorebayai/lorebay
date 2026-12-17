@@ -7,7 +7,8 @@ use anyhow::{Context, Result, ensure};
 use axum::http::{Extensions, HeaderMap};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, Caller, CallerError, CallerResolver, RequestAudience, ServerWords,
+    ActorChannel, Caller, CallerError, CallerResolver, PersonalContextAccess, RequestAudience,
+    ServerWords,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -26,6 +27,7 @@ use crate::domain::access::{
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
+use crate::domain::personal_context::personal_context_access_in_transaction;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::repository::account_person::tenant_roles_select;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
@@ -375,6 +377,18 @@ impl CallerResolver for SignInResolver {
                     Err(error) => Err(error),
                 },
             }
+        })
+    }
+    fn personal_context_access_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<PersonalContextAccess>> {
+        Box::pin(async move {
+            Ok(
+                personal_context_access_in_transaction(transaction, caller, self.clock.as_ref())
+                    .await?,
+            )
         })
     }
     fn resolve<'a>(

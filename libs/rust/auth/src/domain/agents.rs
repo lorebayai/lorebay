@@ -1774,7 +1774,7 @@ struct ConnectionSummary {
     last_used_at: Option<ApiTime>,
 }
 
-fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
+pub(super) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
     row.ended_at.is_none() && wire_time(row.refresh_expires_at) > now
 }
 

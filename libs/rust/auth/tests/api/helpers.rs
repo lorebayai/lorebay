@@ -32,10 +32,11 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
-    DatabaseTransactions, Entitlements, EventLog, EventWake, LibraryInterfaces, LibrarySettings,
-    LibraryState, NewTenant, OperationWriteRecord, Person, RecordRef, Refs, RequestKinds, Tenant,
-    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant,
-    delete_tenant, people_in_tenant, resolve_tenant_slug, tenants_by_id,
+    DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason, LibraryInterfaces,
+    LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, Person, PersonalContextAccess,
+    RecordRef, Refs, RequestKinds, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
+    WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant, resolve_tenant_slug,
+    tenants_by_id,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -73,6 +74,8 @@ use url::{Url, form_urlencoded};
 use uuid::{NoContext, Timestamp, Uuid};
 
 pub(super) const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+pub(super) const UNVERIFIED: PersonalContextAccess =
+    PersonalContextAccess::Ineligible(IneligibleReason::Unverified);
 pub(super) const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 pub(super) const OAUTH_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 65_536;
@@ -1201,6 +1204,20 @@ pub(super) async fn resolve_agent(parts: &Parts, bearer: &str) -> Result<Option<
     }
 }
 
+pub(super) async fn assert_personal_access(
+    (state, parts): (&AuthState, &Parts),
+    caller: &Caller,
+    expected: PersonalContextAccess,
+) -> Result<()> {
+    let transaction = begin_read(state.database.connection()).await?;
+    let access = caller_resolver(parts, MCP_SURFACE)?
+        .personal_context_access_in_transaction(&transaction, caller)
+        .await?;
+    transaction.commit().await?;
+    assert_eq!(access, expected);
+    Ok(())
+}
+
 pub(super) async fn assert_agent_ended_detail(parts: &Parts, bearer: &str) -> Result<String> {
     let error = resolve_agent(parts, bearer)
         .await
@@ -1569,25 +1586,29 @@ pub(super) async fn authorize_registered_client(
     let details = read_sign_in_request(state, bearer, &input).await?;
     assert_eq!(details["kind"], "first_sign_in");
     assert_eq!(&details["tool"]["name"], agent_name);
-    assert_eq!(details["posts"], false);
-    assert_eq!(details["posts_set_by"], Value::Null);
+    let declared = details["posts_set_by"] == "tool";
+    assert_eq!(details["posts"], declared);
+    let mut decision = json!({"request": input, "decision": "connect"});
+    if !declared {
+        decision["posts"] = json!(false);
+    }
     let namespace = details["tenant"]["slug"]
         .as_str()
         .context("missing tenant slug")?;
-    let decision = response_json(
+    let response = response_json(
         auth_request(
             state,
             Method::POST,
             &format!("/namespaces/{namespace}/sign-ins"),
-            json!({"request": input, "decision": "connect", "posts": false}),
+            decision,
             Some(bearer),
         )
         .await?,
         StatusCode::CREATED,
     )
     .await?;
-    assert_eq!(decision["outcome"], "done");
-    let redirect = decision["redirect"].as_str().context("missing redirect")?;
+    assert_eq!(response["outcome"], "done");
+    let redirect = response["redirect"].as_str().context("missing redirect")?;
     let redirect = Url::parse(redirect)?;
     let code = redirect
         .query_pairs()

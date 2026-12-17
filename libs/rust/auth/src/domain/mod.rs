@@ -21,6 +21,7 @@ pub(crate) mod oauth_token;
 pub(crate) mod password;
 pub(crate) mod people_admin;
 pub(crate) mod person_sign_in;
+pub(crate) mod personal_context;
 pub(crate) mod profile;
 pub(crate) mod resource;
 pub(crate) mod session;

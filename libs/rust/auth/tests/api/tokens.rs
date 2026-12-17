@@ -27,10 +27,11 @@ use lorebay_auth::{
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
     CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, Person,
-    PersonRequestContent, PersonRequestSource, Refusal, RefusalKind, SpaceJoinPrompt, SpaceRole,
-    TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
-    add_space_member, create_space_as_owner, create_task, get_space_join_prompt, list_task_groups,
-    person_by_id, submit_person_request, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
+    SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind,
+    TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
+    get_space_join_prompt, list_task_groups, person_by_id, submit_person_request,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
 use lorebay_database::Backend;
 use lorebay_http::{
@@ -52,13 +53,14 @@ use crate::conformance::keys::CapturingKeys;
 
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
-    PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in, aligned_now, approved_device_code,
-    assert_agent_ended, assert_agent_ended_detail, assert_cli_ended, assert_cli_ended_http,
-    auth_json, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
-    decode_claims_payload, default_bases, future_org_id, hold_row, join_agent_setup,
-    load_users_into, past_org_id, person_id_in, read_sign_in_request, register_and_authorize,
-    resolve_agent, response_json, timers_with_retention, token, token_sid, token_sub, until,
-    verify_token, wait_for_database_lock_waiters, with_database,
+    PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, UNVERIFIED, agent_sign_in, aligned_now,
+    approved_device_code, assert_agent_ended, assert_agent_ended_detail, assert_cli_ended,
+    assert_cli_ended_http, assert_personal_access, auth_json, auth_request,
+    auth_request_with_headers, cli_sign_in, create_browser_session, decode_claims_payload,
+    default_bases, future_org_id, hold_row, join_agent_setup, load_users_into, past_org_id,
+    person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
+    timers_with_retention, token, token_sid, token_sub, until, verify_token,
+    wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -448,6 +450,9 @@ async fn verify_token_fails_when_browser_session_ended() -> Result<()> {
         assert_eq!(verified.method, "password");
         assert_eq!(verified.audiences, vec![API_BASE]);
         assert_eq!(verified.tenant, None);
+        let caller = token_caller(&auth_a, browser_token, "org-a").await?;
+        let on_a = (&auth_a, &parts_a);
+        assert_personal_access(on_a, &caller, PersonalContextAccess::Person).await?;
 
         let t1 = refresh_for_family(&auth_a, None, refresh_token, StatusCode::OK).await?;
         let grace = refresh_for_family(&auth_a, None, refresh_token, StatusCode::OK).await?;
@@ -467,6 +472,7 @@ async fn verify_token_fails_when_browser_session_ended() -> Result<()> {
             error.downcast_ref::<CallerError>(),
             Some(CallerError::SessionEnded)
         ));
+        assert_personal_access(on_a, &caller, UNVERIFIED).await?;
         Ok(())
     })
     .await
@@ -503,6 +509,9 @@ async fn verify_token_fails_with_cli_sign_in_ended_when_logged_out() -> Result<(
         let cli = cli_sign_in(&auth_a, "alice").await?;
         let cli_token = token(&cli)?;
         assert!(verify_token(&parts_a, cli_token).await?.is_some());
+        let caller = token_caller(&auth_a, cli_token, "org-a").await?;
+        let on_a = (&auth_a, &parts_a);
+        assert_personal_access(on_a, &caller, PersonalContextAccess::Person).await?;
         let logout = auth_request(
             &auth_a,
             Method::DELETE,
@@ -512,6 +521,7 @@ async fn verify_token_fails_with_cli_sign_in_ended_when_logged_out() -> Result<(
         )
         .await?;
         assert_eq!(logout.status(), StatusCode::OK);
+        assert_personal_access(on_a, &caller, UNVERIFIED).await?;
         assert_cli_ended(&parts_a, cli_token, CliSignInEndReason::SignedOut).await?;
         assert_cli_ended_http(
             &auth_a,
