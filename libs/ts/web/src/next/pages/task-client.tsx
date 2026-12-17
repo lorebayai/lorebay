@@ -64,12 +64,7 @@ export function TaskClient({
     space: scene.spaceSlug,
     task: task.task_id,
   };
-  const { checkpoints, historyPage } = useTaskOutline(
-    source,
-    task,
-    chapter,
-    setChapter,
-  );
+  const { checkpoints, historyPage } = useTaskOutline(source, task, setChapter);
   const { version, result, versionPage, onVersionChange } = useResultVersions(
     source,
     task,

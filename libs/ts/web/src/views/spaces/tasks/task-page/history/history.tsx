@@ -421,12 +421,12 @@ function ChapterStrip({
           {page.loading && "Loading more chapters"}
         </VisuallyHidden>
       )}
-      {page?.error && !page.loading && (
+      {more?.error && !more.loading && (
         <OutcomeLine
-          outcome={{ kind: "failed", message: page.error }}
+          outcome={{ kind: "failed", message: more.error }}
           onRetry={() => {
             nextButton.current?.focus({ preventScroll: true });
-            page.onMore();
+            more.onMore();
           }}
         />
       )}

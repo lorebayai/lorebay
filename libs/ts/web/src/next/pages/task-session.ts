@@ -77,7 +77,6 @@ function refreshedOutline(
 export function useTaskOutline(
   source: TaskSource,
   task: TaskDetail,
-  chapter: number | undefined,
   setChapter: Dispatch<SetStateAction<number | undefined>>,
 ) {
   const first = task.outline ?? { items: [], next_cursor: null };
@@ -99,6 +98,7 @@ export function useTaskOutline(
     if (read.cursor === null || pending.current) return;
     pending.current = true;
     setStatus("loading");
+    const last = read.rows.at(-1)?.chapter;
     try {
       let cursor: string | null = read.cursor;
       let added: readonly TaskCheckpoint[] = [];
@@ -118,8 +118,9 @@ export function useTaskOutline(
       });
       setStatus("idle");
       const next = added[0]?.chapter;
-      if (chapter !== undefined && next !== undefined)
-        setChapter((current) => (current === chapter ? next : current));
+      // Only a reader still on the last chapter read moves to the next one.
+      if (last !== undefined && next !== undefined)
+        setChapter((current) => (current === last ? next : current));
     } catch {
       setStatus("failed");
     } finally {
