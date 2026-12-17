@@ -680,31 +680,27 @@ async fn read_task_returns_outline_page_when_requested() {
         assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
         expected.push(checkpoint["checkpoint"].clone());
     }
-    for tokens in [&bob, &other] {
-        read_checkpoint_pages(&server, tokens, &task_key(1), &expected).await;
+    read_checkpoint_pages(&server, &bob, &task_key(1), &expected).await;
+    let path = format!("{}/{}", tasks_path(), task_key(1));
+    let read = list_page(&server, &other, &path, &[("include_outline", "true")]).await;
+    let newest: Vec<_> = expected.iter().rev().collect();
+    assert_eq!(read["outline"], json!({"items":newest,"omitted":0}));
+    for (tokens, includes) in [
+        (&bob, "`include_outline` or `include_results`"),
+        (&other, "`include_results`"),
+    ] {
         assert_eq!(
-            walk(
-                &server,
-                tokens,
-                &format!("{}/{}/outline", tasks_path(), task_key(1)),
-                "2",
-                5
-            )
-            .await,
+            walk(&server, tokens, &format!("{path}/outline"), "2", 5).await,
             expected
         );
-        assert_problem(
-            list_response(
-                &format!("{}/{}", tasks_path(), task_key(1)),
-                &server,
-                tokens,
-                &[("cursor", "invalid")],
-            )
-            .await,
+        let refused = assert_problem(
+            list_response(&path, &server, tokens, &[("cursor", "invalid")]).await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         )
         .await;
+        let detail = format!("Send a cursor with {includes}.");
+        assert_eq!(refused["errors"][0]["detail"], detail);
     }
     assert!(
         expected
@@ -726,7 +722,12 @@ async fn read_task_fails_when_task_is_in_another_space() {
         format!("{}/{}", tasks_path(), task_key(999)),
         format!("{}/T-01", tasks_path()),
     ] {
-        for suffix in ["", "/outline"] {
+        for suffix in [
+            "",
+            "/outline",
+            "/history",
+            "/history?limit=0&limit=1&cursor=invalid",
+        ] {
             let error = assert_problem(
                 request(
                     &server,

@@ -1,4 +1,5 @@
 use crate::helpers::done_body;
+use std::ops::Range;
 use std::process::{Output, Stdio};
 
 use reqwest::Method;
@@ -432,8 +433,8 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     let author_id =
         read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{200f}".to_owned()];
-    contents.extend((2..=26).map(|number| format!("Checkpoint {number}")));
-    let first = json!({"headline":"First","body":contents[0],"steps":{"done":1,"of":26}});
+    contents.extend((2..=30).map(|number| format!("Checkpoint {number}")));
+    let first = json!({"headline":"First","body":contents[0],"steps":{"done":1,"of":30}});
     let mut times = vec![append_checkpoint(&server, &space, &task, &agent, &first).await];
     for content in &contents[1..] {
         let checkpoint = json!({"headline":content,"body":content});
@@ -441,7 +442,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
-        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":26})} else {Value::Null},"chapter":index+2})).collect();
+        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":30})} else {Value::Null},"chapter":index+2})).collect();
     for mode in ["human", "json"] {
         let (first, last) = task_pages(
             &server,
@@ -453,7 +454,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
             assert_eq!(checkpoint_items(&first), expected[..25]);
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
-            assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 26\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{200f}}\n", times[0])));
+            assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 30\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{200f}}\n", times[0])));
             for index in 1..25 {
                 assert!(text.contains(&format!(
                     "{}\t{}\tTask agent\t{}\t\t{}\n",
@@ -467,15 +468,14 @@ async fn task_outline_prints_checkpoints_in_time_order() {
         if mode == "json" {
             assert_eq!(checkpoint_items(&last), expected[25..]);
         } else {
+            let rows = outline_rows(&times, &contents, 25..30);
             assert_eq!(
                 String::from_utf8_lossy(&last.stdout),
-                format!(
-                    "Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n27\t{}\tTask agent\t{}\t\t{}\n",
-                    times[25], contents[25], contents[25]
-                )
+                format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n{rows}")
             );
         }
     }
+    assert_history_pages(&server, &space, &expected).await;
     create_task(&server, &space, &agent, "Empty checkpoints").await;
     let empty = server
         .run(&["task", "outline", "T-2", "--space", &space, "--json"])
@@ -483,11 +483,52 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     assert_success(&empty);
     assert!(empty.stdout.is_empty());
     assert!(empty.stderr.is_empty());
+    assert_empty_history(&server, &space).await;
+}
+
+async fn assert_empty_history(server: &Server, space: &str) {
+    let empty = server
+        .run(&["task", "history", "T-2", "--space", space, "--json"])
+        .await;
+    assert_success(&empty);
+    assert_eq!(String::from_utf8_lossy(&empty.stdout), "{\"count\":0}\n");
+    assert!(empty.stderr.is_empty());
+}
+
+fn outline_rows(times: &[String], contents: &[String], range: Range<usize>) -> String {
+    range
+        .map(|index| {
+            format!(
+                "{}\t{}\tTask agent\t{}\t\t{}\n",
+                index + 2,
+                times[index],
+                contents[index],
+                contents[index]
+            )
+        })
+        .collect()
+}
+
+async fn assert_history_pages(server: &Server, space: &str, expected: &[Value]) {
+    for mode in ["human", "json"] {
+        let command = ["task", "history", "T-1", "--space", space];
+        let (first, last) = task_pages(server, &command, mode).await;
+        for (page, rows) in [(&first, 0..25), (&last, 25..30)] {
+            let text = String::from_utf8_lossy(&page.stdout);
+            if mode == "json" {
+                assert_eq!(text.lines().nth(rows.len()), Some("{\"count\":30}"));
+                assert_eq!(checkpoint_items(page), expected[rows]);
+            } else {
+                assert!(text.ends_with("\nCheckpoints: 30\n"));
+            }
+        }
+    }
 }
 
 fn checkpoint_items(output: &Output) -> Vec<Value> {
     list_items(output)
         .into_iter()
+        .filter(|row| row.get("count").is_none())
         .map(|mut row| {
             assert!(
                 row.as_object_mut()
@@ -522,16 +563,6 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
                 "not_found.generic",
             ),
             (
-                vec![
-                    "task",
-                    "outline",
-                    "T-1/../T-1?query%fragment",
-                    "--space",
-                    &space,
-                ],
-                "not_found.generic",
-            ),
-            (
                 vec!["task", "list", "--space", "team?query%fragment"],
                 "not_found.generic",
             ),
@@ -539,17 +570,12 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
                 vec!["task", "list", "--space", &space, "--after", "invalid"],
                 "validation.failed",
             ),
-            (
-                vec![
-                    "task", "outline", &key, "--space", &space, "--after", "invalid",
-                ],
-                "validation.failed",
-            ),
         ] {
             let mut arguments = arguments;
             arguments.extend(output_args(mode, &[]));
             assert_task_error(&server.run(&arguments).await, mode, code);
         }
+        assert_checkpoint_errors(&server, &space, &key, mode).await;
         assert_hidden_tasks(&server, &space, &key, mode).await;
         assert_unknown_links(&server, &space, mode).await;
     }
@@ -654,12 +680,32 @@ async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
     }
 }
 
+async fn assert_checkpoint_errors(server: &Server, space: &str, key: &str, mode: &str) {
+    for view in ["outline", "history"] {
+        for (arguments, code) in [
+            (
+                vec!["task", view, "T-1/../T-1?query%fragment", "--space", space],
+                "not_found.generic",
+            ),
+            (
+                vec!["task", view, key, "--space", space, "--after", "invalid"],
+                "validation.failed",
+            ),
+        ] {
+            let mut arguments = arguments;
+            arguments.extend(output_args(mode, &[]));
+            assert_task_error(&server.run(&arguments).await, mode, code);
+        }
+    }
+}
+
 async fn assert_hidden_tasks(server: &Server, space: &str, key: &str, mode: &str) {
     let address = format!("{}/team/{space}/tasks/{key}", server.url);
     for mut arguments in [
         vec!["task", "list", "--space", space],
         vec!["task", "show", key, "--space", space],
         vec!["task", "outline", key, "--space", space],
+        vec!["task", "history", key, "--space", space],
         vec!["open", &address],
     ] {
         arguments.extend(output_args(mode, &[]));

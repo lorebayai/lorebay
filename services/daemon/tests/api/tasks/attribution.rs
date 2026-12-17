@@ -51,7 +51,7 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     .await;
     assert_eq!(
         fetched["outline"]["items"],
-        with_millis(checkpoints.clone())
+        with_millis(json!([second["checkpoint"], first["checkpoint"]]))
     );
     assert_eq!(fetched["files"][0]["agent_name"], "Research agent");
     assert_eq!(fetched["files"][1]["agent_name"], "Research agent");

@@ -128,6 +128,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/history",
+    ),
+    (
+        "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline",
     ),
     ("PATCH", "/v1/namespaces/{namespace}/people/{person}"),

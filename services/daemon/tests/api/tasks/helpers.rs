@@ -476,7 +476,11 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
             .contains(&json!("latest_checkpoint"))
     );
     let schemas = &document["components"]["schemas"];
+    let shapes = ["Page_CheckpointResponse", "AgentCheckpointPreviewResponse"]
+        .map(|name| json!({"$ref":format!("#/components/schemas/{name}")}));
+    assert_eq!(schemas["TaskOutlineResponse"]["oneOf"], json!(shapes));
     for (name, fields) in [
+        ("AgentCheckpointPreviewResponse", vec!["items", "omitted"]),
         ("LatestCheckpointResponse", vec!["headline", "at"]),
         (
             "CheckpointResponse",

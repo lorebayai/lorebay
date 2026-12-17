@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
-    call_version, create_password_session_ok, create_space, create_space_with_slug, initialize,
-    invoke_at, list_page, list_response, login, millis, namespace_path, namespace_space_path,
-    request, task_key, two_people, with_millis,
+    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_invalid_cursor_times, assert_problem,
+    authorize_for, call, call_error, call_version, create_password_session_ok, create_space,
+    create_space_with_slug, initialize, invoke_at, list_page, list_response, login, millis,
+    namespace_path, namespace_space_path, request, task_key, two_people, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -866,10 +866,9 @@ async fn assert_mcp_checkpoint(
         server,
         peer,
         "get_task",
-        json!({"task_id":created["task_id"],"include_outline":true}),
+        json!({"task_id":created["task_id"]}),
     )
     .await;
-    assert_eq!(read["outline"]["items"], json!([result["checkpoint"]]));
     assert_eq!(
         read["latest_checkpoint"],
         json!({"headline":"Work recorded","at":result["checkpoint"]["at"]})
@@ -1132,40 +1131,24 @@ async fn call_get_task_returns_outline_page_when_requested() {
     let author_id = named_agent_id(&server, &agent).await;
     let task = tasks::create(&server, &agent, SPACE, "Paged checkpoints").await;
     let mut expected = Vec::new();
-    for content in ["First", "Second", "Third", "Fourth", "Fifth"] {
-        let added = tasks::append(&server, &agent, &task, content).await;
+    for number in 0..30 {
+        let added = tasks::append(&server, &agent, &task, &format!("Step {number}")).await;
         assert_eq!(added["checkpoint"]["agent"]["id"], author_id);
-        expected.push(with_millis(added["checkpoint"].clone()));
+        expected.insert(0, with_millis(added["checkpoint"].clone()));
     }
-    let mut arguments = json!({"task_id":task["task_id"], "include_outline":true, "limit":2});
-    let mut rows = Vec::new();
-    loop {
-        let page = call(&server, &agent, "get_task", arguments.clone()).await;
-        let mut query = vec![("include_outline", "true"), ("limit", "2")];
-        if let Some(cursor) = arguments["cursor"].as_str() {
-            query.push(("cursor", cursor));
-        }
-        let web = list_page(
-            &server,
-            &agent,
-            &format!(
-                "{}/tasks/{}",
-                namespace_space_path(server.space_id()),
-                task_key(1)
-            ),
-            &query,
-        )
-        .await;
-        assert_eq!(page, tasks::mcp_task(web));
-        rows.extend(page["outline"]["items"].as_array().unwrap().iter().cloned());
-        if let Some(cursor) = page["outline"]["next_cursor"].as_str() {
-            arguments["cursor"] = json!(cursor);
-        } else {
-            break;
-        }
-        assert!(rows.len() < 5);
+    for paging in [
+        None,
+        Some(("limit", json!(2))),
+        Some(("limit", json!(0))),
+        Some(("cursor", json!("invalid"))),
+    ] {
+        let (read, web) = read_previews(&server, &agent, &task, paging).await;
+        assert_eq!(read["outline"], json!({"items":expected,"omitted":0}));
+        assert_eq!(read, tasks::mcp_task(web));
     }
-    assert_eq!(rows, expected);
+    assert_preview_boundary(&server, &agent).await;
+    expected.reverse();
+    assert_history(&server, &agent, &task, &expected).await;
     for field in ["limit", "cursor"] {
         let mut arguments = json!({"task_id":task["task_id"]});
         arguments[field] = if field == "limit" {
@@ -1176,8 +1159,127 @@ async fn call_get_task_returns_outline_page_when_requested() {
         let error = call_error(&server, &agent, "get_task", arguments).await;
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
+        let detail = format!("`{field}` requires `include_results`.");
+        assert_eq!(error["detail"], detail);
     }
     server.stop().await;
+}
+
+async fn read_previews(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    paging: Option<(&str, Value)>,
+) -> (Value, Value) {
+    let mut arguments = json!({"task_id":task["task_id"],"include_outline":true});
+    let mut query = vec![("include_outline", "true")];
+    let value = paging.as_ref().map(|(_, value)| value.to_string());
+    if let (Some((name, argument)), Some(value)) = (&paging, &value) {
+        arguments[*name] = argument.clone();
+        query.push((name, value));
+    }
+    let path = format!("{}/{}", tasks_path(), task["key"].as_str().unwrap());
+    (
+        call(server, agent, "get_task", arguments).await,
+        list_page(server, agent, &path, &query).await,
+    )
+}
+
+async fn assert_preview_boundary(server: &Server, agent: &Value) {
+    for (older, excess, kept) in [(2, 0, 2), (2, 1, 1), (1, 1, 0)] {
+        let task = tasks::create(server, agent, SPACE, "Large checkpoint").await;
+        let mut expected = Vec::new();
+        for _ in 0..older {
+            let added = tasks::append(server, agent, &task, "Older").await;
+            expected.insert(0, with_millis(added["checkpoint"].clone()));
+        }
+        let (_, web) = read_previews(server, agent, &task, None).await;
+        let others = web["outline"].to_string().chars().count() - "null".len() + "\"\"".len();
+        let body = "é".repeat(20_000 - others + excess);
+        let newest = json!({"task_id":task["task_id"],"headline":"Newer","body":body});
+        let newest = call(server, agent, "add_checkpoint", newest).await;
+        expected.insert(0, newest["checkpoint"].clone());
+        let (read, web) = read_previews(server, agent, &task, None).await;
+        let preview = |kept| json!({"items":expected[..kept],"omitted":older + 1 - kept});
+        assert_eq!(read["outline"], preview(older));
+        assert_eq!(with_millis(web["outline"].clone()), preview(kept));
+        if excess == 0 {
+            assert_eq!(web["outline"].to_string().chars().count(), 20_000);
+        }
+    }
+}
+
+async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoints: &[Value]) {
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/{key}/history", tasks_path());
+    let history = async |query: &[(&str, &str)], arguments: Value| {
+        let web = with_millis(list_page(server, agent, &path, query).await);
+        assert_eq!(
+            call(server, agent, "get_task_history", arguments).await,
+            web
+        );
+        web
+    };
+    let task_id = &task["task_id"];
+    let first = history(&[], json!({"task_id":task_id})).await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let page = json!({"items":checkpoints[..25],"count":30,"next_cursor":cursor});
+    assert_eq!(first, page);
+    let next = json!({"task_id":task_id,"cursor":cursor});
+    let page = json!({"items":checkpoints[25..],"count":30,"next_cursor":null});
+    assert_eq!(history(&[("cursor", cursor)], next).await, page);
+    let outline_path = format!("{}/{key}/outline", tasks_path());
+    let outline_first = list_page(server, agent, &outline_path, &[("limit", "20")]).await;
+    let outline_cursor = outline_first["next_cursor"].as_str().unwrap();
+    let from_outline = json!({"task_id":task_id,"cursor":outline_cursor});
+    assert_eq!(
+        call(server, agent, "get_task_history", from_outline).await["items"],
+        json!(&checkpoints[20..])
+    );
+    assert_invalid_cursor_times(server, agent, &path, cursor, |time| time.to_string()).await;
+    assert_history_refusals(server, agent, task, cursor).await;
+}
+
+async fn assert_history_refusals(server: &Server, agent: &Value, task: &Value, cursor: &str) {
+    let key = task["key"].as_str().unwrap();
+    let task_id = &task["task_id"];
+    let [path, other, missing] =
+        [key, &task_key(2), &task_key(999)].map(|key| format!("{}/{key}/history", tasks_path()));
+    let refuse = async |path: &str, query: &[(&str, &str)], status, code| {
+        let response = list_response(path, server, agent, query).await;
+        assert_problem(response, status, code).await["errors"][0]["field"].clone()
+    };
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    let foreign = [("cursor", cursor)];
+    let refused = refuse(&other, &foreign, invalid, "validation.failed").await;
+    assert_eq!(refused, "cursor");
+    for (field, value) in [
+        ("limit", json!(0)),
+        ("limit", json!(101)),
+        ("limit", json!(-1)),
+        ("limit", json!("5")),
+        ("cursor", json!("invalid")),
+        ("cursor", json!([cursor, cursor])),
+    ] {
+        let sent = value.to_string();
+        let mut query = vec![(field, sent.as_str())];
+        if value.is_array() {
+            query = vec![(field, cursor); 2];
+        }
+        let refused = refuse(&path, &query, invalid, "validation.failed").await;
+        assert_eq!(refused, field);
+        refuse(&missing, &query, StatusCode::NOT_FOUND, "not_found.generic").await;
+        let mut arguments = json!({"task_id":task_id});
+        arguments[field] = value;
+        let error = call_error(server, agent, "get_task_history", arguments.clone()).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], field);
+        for task_id in [key, &"0".repeat(26)] {
+            arguments["task_id"] = json!(task_id);
+            let error = call_error(server, agent, "get_task_history", arguments.clone()).await;
+            assert_eq!(error["code"], "not_found.generic");
+        }
+    }
 }
 
 async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {

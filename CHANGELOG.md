@@ -158,6 +158,27 @@ that depends on a crate under `libs/rust/` can observe.
 - Manual Done or Failed task completion emits `task.finished` with the task's
   person as recipient, so an agent's Failed ending notifies the person it acts
   for.
+- **Breaking:** An agent's `include_outline` read, on MCP `get_task` and the Web
+  API's `GET .../tasks/{task}`, answers `outline` as `{items, omitted}`: the
+  task's newest checkpoints first, as many whole ones as fit in 20,000
+  characters, and how many it left out; `items` is empty when the newest alone
+  is larger. `limit` and `cursor` no longer apply to that read. A person's read
+  and `GET .../tasks/{task}/outline` keep their pages, oldest first.
+- MCP `get_task_history` and Web API
+  `GET /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/history` return a
+  task's checkpoints, oldest first, to anyone who may read the task: pages of
+  `items` with `count`, the task's total checkpoints, and `next_cursor`. `limit`
+  is 1 to 100 and defaults to 25.
+- `lorebay task history <task>` reads the same pages in the CLI; `--json` prints a
+  `{"count":n}` line after the items on every page.
+- **Breaking (Library):** `lorebay-core` adds `TaskInclude::Preview` (exhaustive
+  matches on `TaskInclude` must add it), `TaskInclude::previews`,
+  `TaskIncludeRequest`, `TaskRead.preview`, `AgentCheckpointPreview`, `CheckpointSize` and
+  `CHECKPOINT_PREVIEW_MAX_CHARACTERS`. It also adds `read_task_history`,
+  `HistoryPageInput`, `PageArgument` and `TaskHistory`. A Host's `CallerPolicy`
+  also receives `CallOperation::Read("get_task_history")`, with
+  `CallTarget::Space` when the target names a space and
+  `CallTarget::Object(TargetKind::Task, _)` when it holds only a task ID.
 - Agents holding a Working or Waiting task can record external links through
   MCP `link_file` and Web API
   `POST /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link`

@@ -246,7 +246,7 @@ impl McpServer {
         caller: &mut Caller,
         request: CallToolRequestParams,
     ) -> Result<CallToolResult, ToolError> {
-        let (agent, session) = selectors(tool, request.arguments.as_ref())?;
+        let (agent, session) = selectors(tool, caller, request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
         if caller.is_agent() && request.name.as_ref() != "join_space" {
@@ -383,6 +383,7 @@ fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {
 
 fn selectors<'a>(
     tool: &RegisteredTool,
+    caller: &Caller,
     arguments: Option<&'a JsonObject>,
 ) -> Result<(Option<&'a str>, Option<&'a str>), ToolError> {
     let origin = match &tool.handler {
@@ -390,7 +391,7 @@ fn selectors<'a>(
         ToolHandler::Host(tool) => tool.origin,
     };
     if origin != crate::ToolOrigin::HostExtension {
-        arguments::validate_schema(&tool.definition, arguments)?;
+        arguments::validate_schema(tool, caller, arguments)?;
     } else {
         let errors = ["agent_id", "session_id"]
             .into_iter()

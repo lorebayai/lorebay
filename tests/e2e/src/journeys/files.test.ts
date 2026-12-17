@@ -6,6 +6,7 @@ import {
   agentNeeds,
   cliItems,
   cliRecord,
+  expectAgentOutline,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -120,7 +121,10 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
     ).toEqual([["bugs.txt", "Recorder"]]);
     const [file] = shown.files;
     if (!file) throw new Error("The task shows no file");
-    // TODO(#658): Read the same checkpoints from MCP when it lists newest first.
+    await expectAgentOutline(agent, task_id, [
+      "Counted week 2",
+      "Counted week 1",
+    ]);
     const outline = cliItems<{ headline: string }>(
       await session.cli.run("task", "outline", key, "--space", space.slug),
     );

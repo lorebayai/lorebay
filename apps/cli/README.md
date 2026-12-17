@@ -31,6 +31,7 @@ cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team
 cargo run -p lorebay-cli -- task outline T-1 --space acme/team
+cargo run -p lorebay-cli -- task history T-1 --space acme/team
 cargo run -p lorebay-cli -- task list --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
@@ -62,13 +63,13 @@ cargo run -p lorebay-cli -- logout
 ```
 
 Sign-in uses a device code (`--device` has no effect), one per server and
-namespace (`--namespace`). `--json` prints JSON lines and a `next` line;
-multiple task continuations go to stderr. `member list` nests agents in its
-Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
+namespace (`--namespace`). `--json` prints JSON lines, `count` (`task history`)
+and `next`; multiple task continuations go to stderr. `member list` nests agents
+in its Agents column and JSON. `--space` takes a slug or `<namespace>/<space>`.
 `request approve` and `request decline` take Approval or single Knowledge
 proposal keys or IDs; `approve` also opens browser for `agent_join` (`--no-wait`
-exits 5). `request answer` takes text or `--option <id>`, reads Question,
-binds version, prints receipt; revision names parent and `--proposal-id`. Task,
+exits 5). `request answer` takes text or `--option <id>`, reads Question, binds
+version, prints receipt; revision names parent and `--proposal-id`. Task,
 Knowledge, request and file targets take `acme/team#T-1`; keys, IDs and `#T-1`
 need `--space` unless answering/approving/withdrawing by UUID in the namespace.
 `open` reads targets (requests first), refusing other servers; `remove` prompts.

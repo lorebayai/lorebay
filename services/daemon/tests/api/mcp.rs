@@ -570,6 +570,7 @@ async fn assert_tools(version: &str, response: Response) {
         ("update_task", false),
         ("list_tasks", true),
         ("get_task", true),
+        ("get_task_history", true),
         ("add_checkpoint", false),
         ("claim_task", false),
         ("verify_task", false),
@@ -692,6 +693,7 @@ fn assert_paged_tool(tool: &Value, name: &str) {
             | "list_knowledge"
             | "list_requests"
             | "get_task"
+            | "get_task_history"
     ) {
         return;
     }

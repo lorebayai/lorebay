@@ -8,19 +8,21 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, Caller, CancelTaskInput, CheckpointBody, CheckpointHeadline, CheckpointSteps,
-    MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageOptions, PeopleListOptions, PeopleSort,
-    SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError,
-    TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState,
-    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
-    WriteOperation,
+    CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody, CheckpointHeadline,
+    CheckpointSteps, HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageArgument,
+    PageOptions, PeopleListOptions, PeopleSort, SpaceMemberFilters, SpaceMemberKind, SpaceRole,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFilters,
+    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest,
+    TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState, TaskStateError, TaskTitle,
+    VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
 
+use crate::catalog::ToolName;
 use crate::error::ToolError;
 use crate::idempotency::{WriteCall, keyed_write, take_key};
+use crate::registry::{RegisteredTool, ToolHandler};
 
 mod files;
 mod knowledge;
@@ -28,6 +30,7 @@ mod knowledge;
 const MAX_UNKNOWN_FIELDS: usize = 16;
 const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
 const NESTED_FIELDS: &[&str] = &["reason", "result"];
+const PAGING_FIELDS: &[&str] = &["limit", "cursor"];
 const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
 
 #[derive(Debug)]
@@ -135,35 +138,43 @@ impl Arguments {
         PageOptions::new(Some(limit), self.cursor()).map_err(|_| ToolError::invalid_limit())
     }
 
-    pub fn include(&self) -> Result<Option<TaskInclude>, ToolError> {
-        if self.enabled("include_results") {
-            if self.enabled("include_outline") {
-                return Err(ToolError::validation_field(
-                    "include_outline",
+    pub fn history_page(&self) -> HistoryPageInput {
+        let sent = |name| self.values.get(name).cloned().map(PageArgument::Json);
+        HistoryPageInput::builder()
+            .limit(sent("limit"))
+            .cursor(sent("cursor"))
+            .build()
+    }
+
+    pub fn include(&self, caller: &Caller) -> Result<Option<TaskInclude>, ToolError> {
+        let requested = requested_include(&self.values);
+        if TaskInclude::previews(caller, requested) {
+            return Ok(Some(TaskInclude::Preview(checkpoint_size)));
+        }
+        match requested {
+            TaskIncludeRequest::Both => Err(ToolError::validation_field(
+                "include_outline",
+                "invalid",
+                "Choose only one of `include_outline` and `include_results`.",
+            )),
+            TaskIncludeRequest::Results => self.page().map(TaskInclude::Results).map(Some),
+            TaskIncludeRequest::Outline => self.page().map(TaskInclude::Outline).map(Some),
+            TaskIncludeRequest::None => {
+                let Some(name) = PAGING_FIELDS.iter().find(|name| self.contains(name)) else {
+                    return Ok(None);
+                };
+                let includes = if caller.is_agent() {
+                    "`include_results`"
+                } else {
+                    "`include_outline` or `include_results`"
+                };
+                Err(ToolError::validation_field(
+                    name,
                     "invalid",
-                    "Choose only one of `include_outline` and `include_results`.",
-                ));
+                    &format!("`{name}` requires {includes}."),
+                ))
             }
-            return self.page().map(TaskInclude::Results).map(Some);
         }
-        if self.enabled("include_outline") {
-            return self.page().map(TaskInclude::Outline).map(Some);
-        }
-        if self.values.contains_key("limit") {
-            return Err(ToolError::validation_field(
-                "limit",
-                "invalid",
-                "`limit` requires `include_outline` or `include_results`.",
-            ));
-        }
-        if self.values.contains_key("cursor") {
-            return Err(ToolError::validation_field(
-                "cursor",
-                "invalid",
-                "`cursor` requires `include_outline` or `include_results`.",
-            ));
-        }
-        Ok(None)
     }
 
     pub fn checkpoint(&self) -> Result<NewCheckpoint, ToolError> {
@@ -592,22 +603,54 @@ impl Arguments {
     }
 }
 
-pub(crate) fn validate_schema(tool: &Tool, values: Option<&JsonObject>) -> Result<(), ToolError> {
+pub(crate) fn validate_schema(
+    tool: &RegisteredTool,
+    caller: &Caller,
+    values: Option<&JsonObject>,
+) -> Result<(), ToolError> {
     let empty = JsonObject::new();
     let values = values.unwrap_or(&empty);
-    if !tool
-        .input_schema
-        .get("properties")
-        .is_some_and(Value::is_object)
-    {
+    let schema = &tool.definition.input_schema;
+    if !schema.get("properties").is_some_and(Value::is_object) {
         return Err(ToolError::internal());
     }
-    let schema = Value::Object((*tool.input_schema).clone());
-    let errors = schema_errors("", values, &schema);
+    let mut errors = schema_errors("", values, &Value::Object((**schema).clone()));
+    if skips_paging(tool, caller, values) {
+        errors.retain(|error| !PAGING_FIELDS.contains(&error.field.as_ref()));
+    }
     if !errors.is_empty() {
         return Err(ToolError::validation_fields(errors));
     }
     Ok(())
+}
+
+// A preview ignores paging, and Core checks a history's once the caller may read the task.
+fn skips_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> bool {
+    match tool.handler {
+        ToolHandler::Core(ToolName::GetTask) => previews(caller, values),
+        ToolHandler::Core(ToolName::GetTaskHistory) => true,
+        _ => false,
+    }
+}
+
+fn previews(caller: &Caller, values: &JsonObject) -> bool {
+    TaskInclude::previews(caller, requested_include(values))
+}
+
+fn requested_include(values: &JsonObject) -> TaskIncludeRequest {
+    match (
+        values.get("include_outline") == Some(&Value::Bool(true)),
+        values.get("include_results") == Some(&Value::Bool(true)),
+    ) {
+        (true, true) => TaskIncludeRequest::Both,
+        (false, false) => TaskIncludeRequest::None,
+        (true, false) => TaskIncludeRequest::Outline,
+        (false, true) => TaskIncludeRequest::Results,
+    }
+}
+
+fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
+    Ok(serde_json::to_string(checkpoint)?.chars().count())
 }
 
 fn schema_errors(prefix: &str, values: &JsonObject, schema: &Value) -> Vec<InvalidField> {

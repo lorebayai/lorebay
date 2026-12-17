@@ -248,6 +248,7 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["task", "cancel", "team"],
         vec!["task", "delete", "team"],
         vec!["task", "outline"],
+        vec!["task", "history"],
         vec!["open"],
         vec!["open", "T-1", "--json"],
     ] {
@@ -315,6 +316,7 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["space", "show", "--help"],
     &["task", "--help"],
     &["task", "cancel", "--help"],
+    &["task", "history", "--help"],
     &["task", "list", "--help"],
     &["task", "outline", "--help"],
     &["task", "show", "--help"],

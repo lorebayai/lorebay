@@ -84,7 +84,8 @@ person's other agents: call `list_tasks` with `person` set to the
 claimable tasks and claim the one the person means with `claim_task`, even
 when another person or agent planned it.
 If none matches, or several look alike, ask the person; don't guess. Before
-continuing any task, read its result and checkpoints with `get_task`.
+continuing any task, read its result and checkpoints with `get_task`, and older
+ones with `get_task_history`.
 
 - **A task you hold:** continue while it is `working` or `waiting`; resume
   from `waiting` when the person answers.
