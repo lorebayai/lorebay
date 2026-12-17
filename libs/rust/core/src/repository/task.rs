@@ -199,7 +199,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         &self,
         agents: &[Uuid],
         spaces: &[Uuid],
-    ) -> Result<Vec<(Uuid, String, DateTimeWithTimeZone)>, DbErr> {
+    ) -> Result<Vec<(Uuid, DateTimeWithTimeZone)>, DbErr> {
         if agents.is_empty() || spaces.is_empty() {
             return Ok(Vec::new());
         }
@@ -225,7 +225,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .to_owned();
         self.query()
             .select_only()
-            .columns([Column::AgentId, Column::State, Column::EndedAt])
+            .columns([Column::AgentId, Column::EndedAt])
             .filter(Column::Id.in_subquery(latest))
             .into_tuple()
             .all(self.connection)

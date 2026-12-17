@@ -100,8 +100,6 @@ impl From<AgentPromptError> for AgentError {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AgentStatus {
-    Blocked,
-    Failed,
     Idle,
     Quiet,
     WaitingOn,
@@ -112,8 +110,6 @@ pub(crate) enum AgentStatus {
 impl AgentStatus {
     const fn as_str(self) -> &'static str {
         match self {
-            Self::Blocked => "blocked",
-            Self::Failed => "failed",
             Self::Idle => "idle",
             Self::Quiet => "quiet",
             Self::WaitingOn => "waiting_on",
@@ -128,8 +124,6 @@ impl TryFrom<&str> for AgentStatus {
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value {
-            "blocked" => Ok(Self::Blocked),
-            "failed" => Ok(Self::Failed),
             "idle" => Ok(Self::Idle),
             "quiet" => Ok(Self::Quiet),
             "waiting_on" => Ok(Self::WaitingOn),
@@ -254,10 +248,8 @@ pub(crate) struct AgentCurrentTask {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentStatusCounts {
     pub waiting_on_you: u64,
-    pub failed: u64,
     pub quiet: u64,
     pub waiting_on: u64,
-    pub blocked: u64,
     pub working: u64,
     pub idle: u64,
 }
@@ -307,6 +299,15 @@ pub(crate) struct ListedAgent {
     pub name: String,
     pub state: String,
     pub status: AgentStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub last_write_at: Option<ApiTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub waiting_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub waiting_on_name: Option<String>,
     pub connection: AgentConnection,
     #[schema(required = true)]
     pub disconnected: Option<Ending>,
@@ -854,7 +855,7 @@ fn list_cursor_binding(
     Ok(CursorBinding::builder()
         .list(format!("agents:{tenant_id}:{}", sha256_hex(&scope)))
         .caller(account_id.to_owned())
-        .version(4_u16)
+        .version(5_u16)
         .build())
 }
 
@@ -893,10 +894,8 @@ fn compute_live_counts(projected: &[ProjectedCandidate], all: bool) -> (AgentCou
         total += 1;
         match entry.status {
             AgentStatus::WaitingOnYou => status.waiting_on_you += 1,
-            AgentStatus::Failed => status.failed += 1,
             AgentStatus::Quiet => status.quiet += 1,
             AgentStatus::WaitingOn => status.waiting_on += 1,
-            AgentStatus::Blocked => status.blocked += 1,
             AgentStatus::Working => status.working += 1,
             AgentStatus::Idle => status.idle += 1,
         }
@@ -1834,7 +1833,17 @@ fn build_listed_agent(
     ),
 ) -> Result<ListedAgent, DbErr> {
     let sign_ins = index.sign_ins(agent.id, time)?;
-    let last_task_at = map_last_task_at(core.tasks.last_ended_at)?;
+    let last_task_at = map_optional_time(core.tasks.last_ended_at)?;
+    let last_write_at = map_optional_time(
+        (status == AgentStatus::Quiet)
+            .then_some(core.tasks.last_write_at)
+            .flatten(),
+    )?;
+    let (waiting_on, waiting_on_name) = if status == AgentStatus::WaitingOn {
+        (core.waiting_on_id.clone(), core.waiting_on_name.clone())
+    } else {
+        (None, None)
+    };
     let spaces = map_agent_spaces(core);
     let current_task = map_current_task(core);
     let vendor = agent_vendor(&agent, index, time.0);
@@ -1843,6 +1852,9 @@ fn build_listed_agent(
         name: agent.name.clone(),
         state,
         status,
+        last_write_at,
+        waiting_on,
+        waiting_on_name,
         connection,
         disconnected: agent_ending(&agent),
         sponsor: agent.sponsor_person_id.to_string(),
@@ -1860,12 +1872,12 @@ fn build_listed_agent(
     })
 }
 
-fn map_last_task_at(last_ended_at: Option<i64>) -> Result<Option<ApiTime>, DbErr> {
-    last_ended_at
-        .map(|millis| {
-            DateTime::from_timestamp_millis(millis)
+fn map_optional_time(millis: Option<i64>) -> Result<Option<ApiTime>, DbErr> {
+    millis
+        .map(|value| {
+            DateTime::from_timestamp_millis(value)
                 .map(ApiTime)
-                .ok_or_else(|| DbErr::Type(format!("Invalid ended_at millis: {millis}")))
+                .ok_or_else(|| DbErr::Type(format!("Invalid timestamp millis: {value}")))
         })
         .transpose()
 }
@@ -1898,8 +1910,8 @@ fn map_current_task(core: &AgentListItemFacts) -> Option<AgentCurrentTask> {
 fn derive_status(core: &AgentListItemFacts) -> AgentStatus {
     if core.waiting_on_you {
         AgentStatus::WaitingOnYou
-    } else if core.tasks.latest_failed {
-        AgentStatus::Failed
+    } else if core.tasks.quiet {
+        AgentStatus::Quiet
     } else if core.waiting_on {
         AgentStatus::WaitingOn
     } else if core.tasks.active {
@@ -1937,8 +1949,8 @@ fn sort_band(sort: AgentSort, disconnected: bool, status: AgentStatus) -> u8 {
             } else {
                 match status {
                     AgentStatus::WaitingOnYou => 0,
-                    AgentStatus::Failed | AgentStatus::Quiet => 1,
-                    AgentStatus::Working | AgentStatus::WaitingOn | AgentStatus::Blocked => 2,
+                    AgentStatus::Quiet => 1,
+                    AgentStatus::Working | AgentStatus::WaitingOn => 2,
                     AgentStatus::Idle => 3,
                 }
             }

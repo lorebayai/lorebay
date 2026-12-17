@@ -57,6 +57,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         task_ids: &[Uuid],
         now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
         self.holding_query(task_ids)
             .filter(effective_request_status(now).eq("pending"))
             .all(self.connection)
@@ -130,18 +133,20 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
 
     pub async fn waiting_for_agent(
         &self,
-        tenant: Uuid,
-        reader: Uuid,
-        agent: Uuid,
-        sponsor: Uuid,
+        (tenant, reader): (Uuid, Uuid),
+        (agent, sponsor): (Uuid, Uuid),
+        now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
-            .filter(Column::Kind.eq("knowledge"))
-            .filter(Column::Status.eq("pending"))
+            .filter(effective_request_status(now).eq("pending"))
             .filter(Column::RequesterAgentId.eq(agent))
-            .filter(Column::WaitsOn.eq(sponsor))
+            .filter(
+                Condition::any()
+                    .add(Column::WaitsOn.eq(sponsor))
+                    .add(Column::Id.in_subquery(pending_approvals(sponsor))),
+            )
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .all(self.connection)
@@ -329,17 +334,36 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if spaces.is_empty() {
             return Ok(Vec::new());
         }
+        self.waiting_on_query(spaces, person)
+            .filter(Column::Status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn effective_waiting_on(
+        &self,
+        spaces: &[Uuid],
+        person: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.waiting_on_query(spaces, person)
+            .filter(effective_request_status(now).eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    fn waiting_on_query(&self, spaces: &[Uuid], person: Uuid) -> sea_orm::Select<Entity> {
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(Column::Status.eq("pending"))
             .filter(
                 Condition::any()
                     .add(Column::WaitsOn.eq(person))
                     .add(Column::Id.in_subquery(pending_approvals(person))),
             )
             .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
     }
 
     pub async fn pending_for_agents(
@@ -347,6 +371,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         spaces: &[Uuid],
         agents: &[Uuid],
         ids: &[Uuid],
+        now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
         if spaces.is_empty() || (agents.is_empty() && ids.is_empty()) {
             return Ok(Vec::new());
@@ -360,7 +385,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(Column::Status.eq("pending"))
+            .filter(effective_request_status(now).eq("pending"))
             .filter(condition)
             .order_by_asc(Column::Id)
             .all(self.connection)

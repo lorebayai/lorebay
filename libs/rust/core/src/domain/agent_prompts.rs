@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -8,13 +9,13 @@ use super::agent_list::{
     AgentListError, AgentListFactsRequest, AgentListItemFacts, load_facts_in_tx,
 };
 use super::key::{ItemRef, KeyKind, format_key};
-use super::stored::require_stored_id;
+use super::stored::{require_stored_id, stored_time};
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
 };
 use crate::{CallTarget, Caller, CallerError, LibraryState, TenantError};
 
-/// One pending Knowledge proposal waiting on the agent's sponsor in a readable space.
+/// One pending request waiting on the agent's sponsor in a readable space.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct WaitingProposal {
@@ -84,6 +85,8 @@ pub async fn read_agent_transaction<T, E>(
 where
     E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
 {
+    let now_ms = state.now_millis().map_err(AgentListError::from)?;
+    let claim_lease = state.settings().task_timers.claim_lease;
     state
         .run_read(caller, "get_agent", CallTarget::None, async |handle| {
             handle
@@ -91,12 +94,15 @@ where
                 .await
                 .map_err(AgentListError::from)?;
             let tx = handle.transaction();
+            let now = stored_time(now_ms)
+                .map_err(AgentListError::from)?
+                .with_timezone(&Utc);
             let (prepared, agent_id, sponsor_id) = prepare(tx).await?;
             let request = AgentListFactsRequest {
                 agent_ids: vec![agent_id],
                 ..Default::default()
             };
-            let list_facts = load_facts_in_tx(tx, caller, request).await?;
+            let list_facts = load_facts_in_tx(tx, caller, request, (now, claim_lease)).await?;
             let agent = list_facts
                 .agents
                 .get(&agent_id)
@@ -104,10 +110,9 @@ where
                 .unwrap_or_default();
             let waiting = load_agent_waiting_requests(
                 tx,
-                &caller.tenant_id,
-                caller.person_id(),
-                agent_id,
-                sponsor_id,
+                (&caller.tenant_id, caller.person_id()),
+                (agent_id, sponsor_id),
+                now,
             )
             .await?;
             Ok((prepared, AgentDetailFacts { agent, waiting }))
@@ -146,17 +151,16 @@ where
 
 async fn load_agent_waiting_requests(
     tx: &DatabaseTransaction,
-    tenant_id: &str,
-    reader_person_id: &str,
-    agent_id: Uuid,
-    sponsor_id: Uuid,
+    (tenant_id, reader_person_id): (&str, &str),
+    (agent_id, sponsor_id): (Uuid, Uuid),
+    now: DateTime<Utc>,
 ) -> Result<Vec<WaitingProposal>, AgentListError> {
     let tenant = require_stored_id(tenant_id)?;
     let reader = require_stored_id(reader_person_id)?;
     let rows = PersonRequestRepository::builder()
         .connection(tx)
         .build()
-        .waiting_for_agent(tenant, reader, agent_id, sponsor_id)
+        .waiting_for_agent((tenant, reader), (agent_id, sponsor_id), now)
         .await?;
     Ok(rows
         .into_iter()
@@ -164,11 +168,18 @@ async fn load_agent_waiting_requests(
             row.number.map(|number| WaitingProposal {
                 id: row.id.to_string(),
                 key: format_key(KeyKind::Request, number),
-                kind: "proposal".to_owned(),
+                kind: waiting_wire_kind(&row.kind).to_owned(),
                 short_link: None,
             })
         })
         .collect())
+}
+
+fn waiting_wire_kind(kind: &str) -> &str {
+    match kind {
+        "knowledge" => "proposal",
+        other => other,
+    }
 }
 
 async fn build_agent_prompt(
