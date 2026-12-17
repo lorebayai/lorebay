@@ -295,7 +295,7 @@
   transition: none;
 }
 
-.overlay[data-record][data-phone] .footer {
+:is(.overlay[data-record][data-phone] .footer, .overlay[data-phone] .actions) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   padding-block: var(--space-md)
