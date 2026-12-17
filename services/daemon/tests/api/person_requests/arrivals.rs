@@ -109,6 +109,43 @@ async fn web_api_and_mcp_list_arrivals_cover_answers_seen_cursor_and_refusals() 
     .await;
     assert_eq!(replayed, web_first);
 
+    let foreign_q = call(
+        &server,
+        &bob_agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":bob_id,"question":"Foreign?","wait":false}),
+    )
+    .await;
+    post_json(
+        &server,
+        &bob,
+        &format!(
+            "{}/{}/answer",
+            requests_path(),
+            foreign_q["id"].as_str().unwrap()
+        ),
+        json!({"text":"Foreign answer"}),
+        StatusCode::OK,
+    )
+    .await;
+    let foreign_arrivals = get_arrivals(&server, &bob_agent, &bob_agent_id, None, None).await;
+    let foreign_seen = foreign_arrivals["items"][0]["id"].as_str().unwrap();
+
+    let unknown_seen = Uuid::now_v7().to_string();
+    for ignored_seen in [unknown_seen.as_str(), foreign_seen] {
+        assert_eq!(
+            get_arrivals(
+                &server,
+                &alice_agent,
+                &alice_agent_id,
+                Some("sess-1"),
+                Some(ignored_seen),
+            )
+            .await,
+            web_first
+        );
+    }
+
     let last_id = items[2]["id"].as_str().unwrap();
     let older_id = items[0]["id"].as_str().unwrap();
     let cleared = get_arrivals(
@@ -345,9 +382,9 @@ async fn assert_cancel_counts(server: &Server, agent: &Value) {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "covers unreadable aggregation, resolved filtering, B5 snapshot floor, and B6 join rotation"
+    reason = "covers unreadable aggregation, resolved filtering, B5 snapshot floor, and join request/answer arrivals"
 )]
-async fn request_arrivals_count_unreadable_spaces_word_readable_and_rotate_on_join() {
+async fn request_arrivals_count_unreadable_spaces_and_deliver_join_arrivals() {
     let server = Server::restart_with_users(
         TempDir::new().unwrap(),
         &[
@@ -481,7 +518,7 @@ async fn request_arrivals_count_unreadable_spaces_word_readable_and_rotate_on_jo
             .is_some_and(|a| a.contains("/requests/R-"))
     );
 
-    assert_join_rotation_arrivals(
+    assert_join_request_and_answer_arrivals(
         &server,
         (&alice, &charlie),
         (&alice_agent, &bob_agent),
@@ -502,7 +539,7 @@ fn assert_unreadable_item(item: &Value, expected_count: u64) {
     assert!(item.get("title").is_none(), "{item}");
 }
 
-async fn assert_join_rotation_arrivals(
+async fn assert_join_request_and_answer_arrivals(
     server: &Server,
     (alice, charlie): (&Value, &Value),
     (alice_agent, bob_agent): (&Value, &Value),
@@ -517,8 +554,33 @@ async fn assert_join_rotation_arrivals(
         )
         .await;
     }
+    assert_join_decision_arrival(
+        server,
+        (alice, charlie),
+        (alice_agent, bob_agent),
+        team,
+        ("Joiner", "ok", "approved by"),
+    )
+    .await;
+    assert_join_decision_arrival(
+        server,
+        (alice, charlie),
+        (alice_agent, bob_agent),
+        team,
+        ("Declined joiner", "decline", "declined by"),
+    )
+    .await;
+}
+
+async fn assert_join_decision_arrival(
+    server: &Server,
+    (alice, charlie): (&Value, &Value),
+    (alice_agent, bob_agent): (&Value, &Value),
+    team: &str,
+    (name, action, phrase): (&str, &str, &str),
+) {
     let (joiner_id, space_id, applicant) =
-        submit_pending_join(server, (alice, charlie), team).await;
+        submit_pending_join(server, (alice, charlie), team, name).await;
     call(
         server,
         &applicant,
@@ -526,9 +588,9 @@ async fn assert_join_rotation_arrivals(
         json!({"agent_id":joiner_id}),
     )
     .await;
-    let approver_user = pick_join_approver(server, alice_agent, bob_agent).await;
-    approve_join_via_web(server, approver_user, &joiner_id, &space_id).await;
-    let applicant_arrivals = call(
+    let decider_user = pick_join_approver(server, alice_agent, bob_agent).await;
+    decide_join_via_web(server, decider_user, &joiner_id, &space_id, action).await;
+    let arrivals = call(
         server,
         &applicant,
         "list_arrivals",
@@ -536,12 +598,13 @@ async fn assert_join_rotation_arrivals(
     )
     .await;
     assert!(
-        applicant_arrivals["items"]
+        arrivals["items"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| item["kind"] == "answer"),
-        "{applicant_arrivals}"
+            .any(|item| item["kind"] == "answer"
+                && item["words"].as_str().is_some_and(|w| w.contains(phrase))),
+        "{arrivals}"
     );
 }
 
@@ -574,11 +637,12 @@ async fn pick_join_approver(
     "bob"
 }
 
-async fn approve_join_via_web(
+async fn decide_join_via_web(
     server: &Server,
     approver_user: &str,
     joiner_id: &str,
     space_id: &str,
+    action: &str,
 ) {
     let sess_resp = server
         .create_session(
@@ -590,10 +654,10 @@ async fn approve_join_via_web(
         .await;
     assert_eq!(sess_resp.status(), StatusCode::CREATED);
     let web_session: Value = sess_resp.json().await.unwrap();
-    let approve_resp = server
+    let decision_resp = server
         .internal(
             Method::POST,
-            &namespace_path(&format!("/agents/{joiner_id}/ok")),
+            &namespace_path(&format!("/agents/{joiner_id}/{action}")),
             "127.0.0.1",
         )
         .bearer_auth(web_session["access_token"].as_str().unwrap())
@@ -601,17 +665,18 @@ async fn approve_join_via_web(
         .send()
         .await
         .unwrap();
-    assert_eq!(approve_resp.status(), StatusCode::OK);
+    assert_eq!(decision_resp.status(), StatusCode::OK);
 }
 
 async fn submit_pending_join(
     server: &Server,
     (alice, charlie): (&Value, &Value),
     team: &str,
+    name: &str,
 ) -> (String, String, Value) {
     let gate_resp = request(server, alice, Method::PATCH, team, json!({"agent_ok":true})).await;
     assert_eq!(gate_resp.status(), StatusCode::OK);
-    let client = server.register_client("Joiner").await;
+    let client = server.register_client(name).await;
     let applicant = exchange_client_with(server, &client, charlie, REDIRECT_URI, Some(false)).await;
     let prompt_resp = server
         .internal(
@@ -631,7 +696,7 @@ async fn submit_pending_join(
         &applicant,
         Method::POST,
         &format!("{team}/join"),
-        json!({"name":"Joiner","code":prompt["join_code"]}),
+        json!({"name":name,"code":prompt["join_code"]}),
     )
     .await;
     assert_eq!(joined.status(), StatusCode::ACCEPTED);
@@ -949,7 +1014,7 @@ async fn disconnected_agent_is_refused_on_arrivals_routes_and_mcp() {
     )
     .await;
 
-    assert_problem(
+    let web_problem = assert_problem(
         request(
             &server,
             &agent,
@@ -962,6 +1027,7 @@ async fn disconnected_agent_is_refused_on_arrivals_routes_and_mcp() {
         "agent.disconnected",
     )
     .await;
+    assert_disconnect_sentence(&web_problem);
 
     let err = call_error(
         &server,
@@ -971,7 +1037,17 @@ async fn disconnected_agent_is_refused_on_arrivals_routes_and_mcp() {
     )
     .await;
     assert_eq!(err["code"], "agent.disconnected");
+    assert_disconnect_sentence(&err);
     server.stop().await;
+}
+
+fn assert_disconnect_sentence(problem: &Value) {
+    let detail = problem["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("disconnected Disconnected agent from")
+            && detail.contains("pastes a join prompt into this chat."),
+        "{problem}"
+    );
 }
 
 async fn add_second_carried_agent(server: &Server, alice: &Value, agent: &Value) {

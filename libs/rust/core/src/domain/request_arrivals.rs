@@ -18,14 +18,16 @@ use crate::entity::{
 use crate::operation::OperationHandle;
 use crate::repository::{
     AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, KnowledgeProposalRepository,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
+    MemberRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
     SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
 };
 
-use super::agent_waiting::{readable_waiting_spaces, waiting_words_input};
+use super::agent_waiting::{
+    allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
+};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
@@ -285,6 +287,18 @@ pub(super) async fn restamp_task_arrivals(
         .await
 }
 
+pub(super) async fn restamp_if_moved(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    task_id: Uuid,
+    session_moved: bool,
+) -> Result<(), DbErr> {
+    if session_moved {
+        restamp_task_arrivals(transaction, require_stored_id(tenant_id)?, task_id).await?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 enum ArrivalDelivery {
     Ordinary,
@@ -303,6 +317,7 @@ struct ArrivalContext {
     now: DateTime<Utc>,
     words_input: ServerWordsInput,
     allowed_agent_spaces: HashSet<Uuid>,
+    join_answer_spaces: HashSet<Uuid>,
     eligible_sponsor_spaces: HashSet<Uuid>,
     readable_waiting_spaces: HashSet<Uuid>,
 }
@@ -462,7 +477,7 @@ async fn render_rows(
         });
     }
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
-    let lookups = load_lookups(state, handle, caller, &context, &rows).await?;
+    let mut lookups = load_lookups(state, handle, caller, &context, &rows).await?;
     let filtered = filter_rows(caller, &context, &lookups, rows);
     if filtered.is_empty() {
         return Ok(RenderedArrivals {
@@ -470,6 +485,13 @@ async fn render_rows(
             max_seq: None,
         });
     }
+    lookups.projected_requests = load_projected_requests(
+        state,
+        handle,
+        caller,
+        (&context, &filtered, &lookups.requests),
+    )
+    .await?;
     assemble_items(&context, &lookups, filtered)
 }
 
@@ -494,11 +516,8 @@ async fn load_context(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let allowed_agent_spaces =
-        readable_waiting_spaces(state, tx, caller, "list_arrivals", &space_ids)
-            .await?
-            .into_iter()
-            .collect();
+    let (allowed_agent_spaces, join_answer_spaces) =
+        load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
     let eligible = WaitingRequestRepository::builder()
         .now(now)
         .connection(tx)
@@ -516,13 +535,51 @@ async fn load_context(
         now,
         words_input,
         allowed_agent_spaces,
+        join_answer_spaces,
         eligible_sponsor_spaces: eligible.into_iter().collect(),
         readable_waiting_spaces: readable.into_iter().collect(),
     })
 }
 
-async fn load_lookups(
+async fn load_agent_arrival_spaces(
     state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (agent_id, person_id): (Uuid, Uuid),
+    space_ids: &[Uuid],
+) -> Result<(HashSet<Uuid>, HashSet<Uuid>), PersonRequestError> {
+    if space_ids.is_empty() {
+        return Ok((HashSet::new(), HashSet::new()));
+    }
+    let memberships = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .agent_memberships(agent_id, space_ids)
+        .await?;
+    let mut allowed = HashSet::new();
+    let mut join_answer = HashSet::new();
+    for membership in memberships {
+        if membership.account_id != person_id {
+            continue;
+        }
+        let active = membership.state == "active";
+        let join_eligible = active || matches!(membership.state.as_str(), "pending" | "declined");
+        if !join_eligible
+            || !allow_waiting_space_policy(state, tx, caller, "list_arrivals", membership.space_id)
+                .await?
+        {
+            continue;
+        }
+        join_answer.insert(membership.space_id);
+        if active {
+            allowed.insert(membership.space_id);
+        }
+    }
+    Ok((allowed, join_answer))
+}
+
+async fn load_lookups(
+    _state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     context: &ArrivalContext,
@@ -556,8 +613,6 @@ async fn load_lookups(
         (&requests, &tasks, &assignments, &proposals),
     )
     .await?;
-    let projected_requests =
-        load_projected_requests(state, handle, caller, (context, rows, &requests)).await?;
     Ok(LoadedLookups {
         names,
         space_slugs,
@@ -567,7 +622,7 @@ async fn load_lookups(
         proposals,
         holds,
         pending_approvals,
-        projected_requests,
+        projected_requests: HashMap::new(),
     })
 }
 
@@ -830,7 +885,7 @@ fn row_reaches_caller(
     }
     if row
         .space_id
-        .is_some_and(|space| !context.allowed_agent_spaces.contains(&space))
+        .is_some_and(|space| !space_reaches_non_request(context, lookups, row, space))
     {
         return false;
     }
@@ -840,6 +895,24 @@ fn row_reaches_caller(
         "cancellation" => cancellation_reaches_caller(caller, lookups, row),
         _ => false,
     }
+}
+
+fn space_reaches_non_request(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    row: &agent_arrival::Model,
+    space: Uuid,
+) -> bool {
+    if context.allowed_agent_spaces.contains(&space) {
+        return true;
+    }
+    row.kind == "answer"
+        && row.agent_id == Some(context.agent_id)
+        && row
+            .request_id
+            .and_then(|id| lookups.requests.get(&id))
+            .is_some_and(|req| req.kind == "agent_join")
+        && context.join_answer_spaces.contains(&space)
 }
 
 fn handoff_reaches_caller(

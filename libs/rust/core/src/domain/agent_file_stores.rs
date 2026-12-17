@@ -31,6 +31,7 @@ use super::agent_files::{
 use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
+use super::request_arrivals::restamp_if_moved;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
 use super::space_files::{AgentFileDetail, file_detail};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -271,10 +272,17 @@ pub async fn start_agent_file_store(
         )),
         ..Default::default()
     };
-    let (row, task_title, removed) =
+    let (row, task_title, removed, session_moved) =
         insert_registration(write, caller, target, input.file, store).await?;
     check_scopes(write.transaction(), caller, &row).await?;
     record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
+    restamp_if_moved(
+        write.transaction(),
+        &caller.tenant_id,
+        row.task_id,
+        session_moved,
+    )
+    .await?;
     let mut answer = store_answer(
         write.handle(),
         caller,
@@ -467,29 +475,14 @@ pub async fn complete_agent_file(
     if !take_bytes(write.transaction(), &location).await? {
         return Err(AgentFileError::StoreEnded);
     }
-    super::task_leases::renew(write, caller, &mut task).await?;
+    let session_moved = super::task_leases::renew(write, caller, &mut task).await?;
     let id = row.id;
+    let task_id = task.id;
     let size = row.received;
     let refs = agent_file_refs(&row);
     let time = reported_at.max(wire_time(task.last_activity_at));
-    let mut row = row.into_active_model();
-    if let Some(extracted) = extracted {
-        if !take_bytes(write.transaction(), &extracted.location).await? {
-            return Err(AgentFileError::StoreEnded);
-        }
-        row.text_storage_key = Set(Some(extracted.location.as_str().to_owned()));
-        row.text_size = Set(Some(extracted.plain_size as i64));
-        row.hidden_runs = Set(Some(extracted.hidden_runs as i64));
-    }
-    row.size = Set(Some(size));
-    row.scanned = Set(scanned);
-    row.completed_at = Set(Some(stored_time(time)?));
-    row.multipart = Set(None);
-    let row = AgentFileRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(row)
-        .await?;
+    let row =
+        save_completed_file(write.transaction(), row, (size, scanned, time), extracted).await?;
     let title = record_file_work(write, task, time).await?;
     write.settle_store(id, Some(size as u64)).await?;
     write.record(
@@ -497,7 +490,50 @@ pub async fn complete_agent_file(
         &caller.tenant_id,
         vec![refs],
     );
+    restamp_if_moved(
+        write.transaction(),
+        &caller.tenant_id,
+        task_id,
+        session_moved,
+    )
+    .await?;
     completed(write.transaction(), row, title).await
+}
+
+async fn save_completed_file(
+    transaction: &DatabaseTransaction,
+    row: file::Model,
+    (size, scanned, time): (i64, bool, i64),
+    extracted: Option<PreparedText>,
+) -> Result<file::Model, AgentFileError> {
+    let mut row = row.into_active_model();
+    apply_extracted_text(transaction, &mut row, extracted).await?;
+    row.size = Set(Some(size));
+    row.scanned = Set(scanned);
+    row.completed_at = Set(Some(stored_time(time)?));
+    row.multipart = Set(None);
+    Ok(AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(row)
+        .await?)
+}
+
+async fn apply_extracted_text(
+    transaction: &DatabaseTransaction,
+    row: &mut file::ActiveModel,
+    extracted: Option<PreparedText>,
+) -> Result<(), AgentFileError> {
+    let Some(extracted) = extracted else {
+        return Ok(());
+    };
+    if !take_bytes(transaction, &extracted.location).await? {
+        return Err(AgentFileError::StoreEnded);
+    }
+    row.text_storage_key = Set(Some(extracted.location.as_str().to_owned()));
+    row.text_size = Set(Some(extracted.plain_size as i64));
+    row.hidden_runs = Set(Some(extracted.hidden_runs as i64));
+    Ok(())
 }
 
 /// Checks the caller and covering tombstones on every whole or range read.

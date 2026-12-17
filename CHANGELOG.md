@@ -194,12 +194,12 @@ that depends on a crate under `libs/rust/` can observe.
   `SessionStartMore`, and removes `lorebay_core::list_tasks` and
   `lorebay_core::read_tasks_by_id` (callers use `list_task_groups` and
   `read_task_by_id`).
-- `GET /v1/namespaces/{namespace}/agents/{agent}/arrivals` (`?session_id=&seen=`)
-  and MCP `list_arrivals` return what arrived for the session since its last
-  acknowledged item (`handoff`, `answer`, `cancellation`, and newly waiting
-  `request` items with `count`-only summaries for spaces the agent cannot read
-  and generic links for shared-channel sign-ins), oldest first, replaying items
-  after `seen` until a later call passes `seen`.
+- `GET /v1/namespaces/{namespace}/agents/{agent}/arrivals`
+  (`?session_id=&seen=`) and MCP `list_arrivals` return what arrived for the
+  session since its last acknowledged item (`handoff`, `answer`, `cancellation`,
+  and newly waiting `request` items with `count`-only summaries for spaces the
+  agent cannot read and generic links for shared-channel sign-ins), oldest
+  first, replaying items after `seen` until a later call passes `seen`.
 - **Breaking (MCP):** Ordinary MCP tool `arrived` responses draw from the same
   arrival stream, acknowledge delivered items on delivery, return RFC 3339 UTC
   `at` timestamps and arrival `id` values with optional `request_id`/`key`,

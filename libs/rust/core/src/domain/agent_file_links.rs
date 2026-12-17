@@ -13,6 +13,7 @@ use super::agent_file_stores::unknown_file;
 use super::agent_files::{agent_file_refs, link_person_names, record_file_work};
 use super::agent_names::{agent_name, agent_names};
 use super::key::{KeyKind, format_key};
+use super::request_arrivals::restamp_if_moved;
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_access::{TaskAction, check_task};
@@ -230,7 +231,7 @@ pub async fn link_agent_file(
         target.check(TaskAction::RegisterAgentFile),
     )
     .await?;
-    super::task_leases::renew(write, caller, &mut task).await?;
+    let session_moved = super::task_leases::renew(write, caller, &mut task).await?;
     let repo = AgentFileRepository::builder()
         .connection(write.transaction())
         .build();
@@ -242,13 +243,14 @@ pub async fn link_agent_file(
     let cleaned = clean_link_input(input, &format_key(KeyKind::File, number))?;
     let now = write.now_millis()?;
     let now_stored = stored_time(now)?;
+    let task_id = task.id;
     let (row, created) = persist_link(
         &repo,
         existing,
         LinkPersist {
             tenant_id: task.tenant_id,
             space_id: task.space_id,
-            task_id: task.id,
+            task_id,
             agent_id,
             sponsor_id,
             number,
@@ -263,17 +265,19 @@ pub async fn link_agent_file(
         &caller.tenant_id,
         vec![agent_file_refs(&row)],
     );
-    build_link_outcome(
+    restamp_if_moved(
         write.transaction(),
         &caller.tenant_id,
-        row,
-        LinkOutcomeContext {
-            task_title,
-            removed: cleaned.removed,
-            created,
-        },
+        task_id,
+        session_moved,
     )
-    .await
+    .await?;
+    let outcome = LinkOutcomeContext {
+        task_title,
+        removed: cleaned.removed,
+        created,
+    };
+    build_link_outcome(write.transaction(), &caller.tenant_id, row, outcome).await
 }
 
 /// Reads a committed link record for idempotent write replay.

@@ -373,14 +373,14 @@ pub(super) async fn insert_registration(
     target: TaskTarget<'_>,
     input: NewAgentFile,
     store: agent_file::ActiveModel,
-) -> Result<(agent_file::Model, String, Vec<String>), AgentFileError> {
+) -> Result<(agent_file::Model, String, Vec<String>, bool), AgentFileError> {
     let mut task = check_task(
         write.access(),
         caller,
         target.check(TaskAction::RegisterAgentFile),
     )
     .await?;
-    super::task_leases::renew(write, caller, &mut task).await?;
+    let session_moved = super::task_leases::renew(write, caller, &mut task).await?;
     let transaction = write.transaction();
     let title = task.title.clone();
     let tenant_id = task.tenant_id;
@@ -424,7 +424,7 @@ pub(super) async fn insert_registration(
         &caller.tenant_id,
         vec![agent_file_refs(&file)],
     );
-    Ok((file, title, sanitizer.into_removals()))
+    Ok((file, title, sanitizer.into_removals(), session_moved))
 }
 
 pub(super) async fn completed(

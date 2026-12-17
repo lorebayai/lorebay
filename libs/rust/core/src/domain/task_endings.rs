@@ -9,6 +9,7 @@ use super::agent_names::{agent_name, agent_names};
 use super::id::decode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
+use super::request_arrivals::restamp_if_moved;
 use super::stored::{require_stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::task_leases::{TASK_FINISHED, TaskFinishDelivery, renew, task_event_with_delivery};
@@ -148,7 +149,7 @@ pub async fn finish_task(
         prelock_review_space(write, caller, target).await?;
     }
     let mut task = check_task(write.access(), caller, target.check(TaskAction::Change)).await?;
-    renew(write, caller, &mut task).await?;
+    let session_moved = renew(write, caller, &mut task).await?;
     if task.state == "done"
         && matches!(input.ending, TaskEnding::Done)
         && input.title.is_none()
@@ -157,12 +158,28 @@ pub async fn finish_task(
         && input.reviewer.is_none()
     {
         write.finish_without_record();
+        restamp_if_moved(
+            write.transaction(),
+            &caller.tenant_id,
+            task.id,
+            session_moved,
+        )
+        .await?;
         return task_write_response(write, caller, task, Vec::new()).await;
     }
     if !matches!(task.state.as_str(), "working" | "waiting") {
         return Err(TaskAccessError::StateInvalid(task.state).into());
     }
-    finish_active_task(write, caller, task, input).await
+    let task_id = task.id;
+    let written = finish_active_task(write, caller, task, input).await?;
+    restamp_if_moved(
+        write.transaction(),
+        &caller.tenant_id,
+        task_id,
+        session_moved,
+    )
+    .await?;
+    Ok(written)
 }
 
 fn validate_finish_input(input: &TaskFinishInput) -> Result<(), TaskError> {

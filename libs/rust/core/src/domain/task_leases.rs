@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::request_arrivals::{NewArrival, record_arrival, restamp_task_arrivals};
+use super::request_arrivals::{NewArrival, record_arrival};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
@@ -305,7 +305,7 @@ pub(super) async fn renew(
     write: &mut Write<'_>,
     caller: &Caller,
     row: &mut task::Model,
-) -> Result<(), super::TaskAccessError> {
+) -> Result<bool, super::TaskAccessError> {
     renew_with(write, caller, row, LeaseRenewal::HolderWrite).await
 }
 
@@ -314,7 +314,8 @@ pub(super) async fn renew_lease_only(
     caller: &Caller,
     row: &mut task::Model,
 ) -> Result<(), super::TaskAccessError> {
-    renew_with(write, caller, row, LeaseRenewal::LeaseOnly).await
+    let _ = renew_with(write, caller, row, LeaseRenewal::LeaseOnly).await?;
+    Ok(())
 }
 
 async fn renew_with(
@@ -322,14 +323,14 @@ async fn renew_with(
     caller: &Caller,
     row: &mut task::Model,
     mode: LeaseRenewal,
-) -> Result<(), super::TaskAccessError> {
+) -> Result<bool, super::TaskAccessError> {
     if row.holder != caller.agent_id() || row.holder.is_none() {
-        return Ok(());
+        return Ok(false);
     }
     let now = write.now_millis()?;
     reconcile_wait(write, row, now).await?;
     if matches!(mode, LeaseRenewal::LeaseOnly) && row.state != "working" {
-        return Ok(());
+        return Ok(false);
     }
     require_live_claim(write, caller, row, now)?;
     let before = flags(row, now);
@@ -353,15 +354,7 @@ async fn renew_with(
         .reset_all()
         .update(write.transaction())
         .await?;
-    if session_moved {
-        restamp_task_arrivals(
-            write.transaction(),
-            require_stored_id(&caller.tenant_id)?,
-            row.id,
-        )
-        .await?;
-    }
-    Ok(())
+    Ok(session_moved)
 }
 
 pub(super) async fn reconcile_wait(

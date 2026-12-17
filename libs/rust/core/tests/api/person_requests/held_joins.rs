@@ -1,20 +1,22 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
     AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event, HeldJoin, HostReason,
     HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk, KindOperation, LibraryState,
     NewSpace, PageOptions, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
-    RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskState,
-    WaitingRequestFilters, Write, admit_named_agent, agent_join_code, approve_request_in_namespace,
-    ask_approval, ask_request, create_space_as_owner, decide_agent_join_in,
-    decline_request_in_namespace, list_arrivals, list_waiting_requests, read_agent_admissions,
-    read_agent_session_start_spaces, read_person_request_by_id, read_space, remove_agent,
-    withdraw_host_request, withdraw_person_request,
+    RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceChanges, SpaceRole,
+    TaskState, WaitingRequestFilters, Write, admit_named_agent, agent_join_code,
+    approve_request_in_namespace, ask_approval, ask_request, change_space, create_space_as_owner,
+    decide_agent_join_in, decline_request_in_namespace, list_arrivals, list_waiting_requests,
+    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
+    remove_agent, withdraw_host_request, withdraw_person_request,
 };
-use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -638,11 +640,12 @@ async fn waits_for_both(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| decide_agent_join_in(write, &fixture.person, &j_id, true).await)
         .await?;
     assert_eq!(after_lead.state, "pending");
+    assert_join_answer_arrival(&state, &applicant_caller, &j_id, "approved by").await?;
 
-    let rotated = list_arrivals(&state, &host_agent, None).await?;
-    assert_eq!(rotated.items.len(), 1, "{rotated:?}");
-    assert_eq!(rotated.items[0].kind, "request");
-    assert_eq!(rotated.items[0].count, Some(1));
+    let host_arrivals = list_arrivals(&state, &host_agent, None).await?;
+    assert_eq!(host_arrivals.items.len(), 1, "{host_arrivals:?}");
+    assert_eq!(host_arrivals.items[0].kind, "request");
+    assert_eq!(host_arrivals.items[0].count, Some(1));
 
     let inbox = list_waiting_requests(
         &state,
@@ -682,6 +685,163 @@ async fn approve_join_and_verify_answer(
             .any(|item| item.kind == "answer" && item.request_id.as_deref() == Some(j_id)),
         "{answered:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn join_approval_rotation_and_decline_deliver_arrivals() {
+    with_postgres(async |fixture| rotate_and_decline_join_arrivals(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| rotate_and_decline_join_arrivals(fixture).await.unwrap()).await;
+}
+
+async fn rotate_and_decline_join_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Owner).await?;
+    let owner_agent = fixture.agent_named(&fixture.person, "Owner watcher").await;
+    let bob_agent = fixture.agent_named(&bob, "Bob watcher").await;
+    let enable = SpaceChanges::new(None, None, None, Some(true), Some(SpaceRole::Viewer))?;
+    fixture
+        .state
+        .run_write(async |write| change_space(write, &fixture.person, &space.id, enable).await)
+        .await?;
+    for watcher in [&owner_agent, &bob_agent] {
+        assert!(
+            list_arrivals(&fixture.state, watcher, None)
+                .await?
+                .items
+                .is_empty()
+        );
+    }
+
+    let space_id = Uuid::parse_str(&space.id)?;
+    let applicant_id_str = Uuid::now_v7().to_string();
+    let applicant_id = Uuid::parse_str(&applicant_id_str)?;
+    let (applicant, pending) = join_held_agent(
+        &fixture.state,
+        &fixture.person,
+        &space.id,
+        (&applicant_id_str, "Rotating applicant", true),
+    )
+    .await?;
+    assert!(
+        list_arrivals(&fixture.state, &applicant, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    let j_id = Uuid::parse_str(pending.request.as_deref().unwrap())?;
+    let first_waiter = pending.waiting_on[0].clone();
+    let (first_caller, second_caller, second_watcher) = if first_waiter == fixture.person.person_id
+    {
+        (&fixture.person, &bob, &bob_agent)
+    } else {
+        (&bob, &fixture.person, &owner_agent)
+    };
+    let second_person_id = Uuid::parse_str(&second_caller.person_id)?;
+    // Seed a second pending lead approval row because no public API writes two rows on one agent_join.
+    seed_second_lead_approval(fixture, (space_id, applicant_id, j_id, second_person_id)).await?;
+    assert_join_rotation_and_decline(
+        &fixture.state,
+        (first_caller, second_caller, second_watcher, &applicant),
+        &j_id.to_string(),
+    )
+    .await
+}
+
+async fn assert_join_rotation_and_decline(
+    state: &LibraryState,
+    (first_caller, second_caller, second_watcher, applicant): (&Caller, &Caller, &Caller, &Caller),
+    j_id: &str,
+) -> anyhow::Result<()> {
+    let after_first = state
+        .run_write(async |write| decide_agent_join_in(write, first_caller, j_id, true).await)
+        .await?;
+    assert_eq!(after_first.state, "pending");
+
+    let rotated = list_arrivals(state, second_watcher, None).await?;
+    assert!(
+        rotated
+            .items
+            .iter()
+            .any(|item| item.kind == "request" && item.request_id.as_deref() == Some(j_id)),
+        "{rotated:?}"
+    );
+
+    let after_decline = state
+        .run_write(async |write| decide_agent_join_in(write, second_caller, j_id, false).await)
+        .await?;
+    assert_eq!(after_decline.state, "declined");
+    assert_join_answer_arrival(state, applicant, j_id, "declined by").await
+}
+
+async fn assert_join_answer_arrival(
+    state: &LibraryState,
+    applicant: &Caller,
+    j_id: &str,
+    phrase: &str,
+) -> anyhow::Result<()> {
+    let arrival = list_arrivals(state, applicant, None).await?;
+    assert!(
+        arrival.items.iter().any(|item| {
+            item.kind == "answer"
+                && item.request_id.as_deref() == Some(j_id)
+                && item
+                    .words
+                    .as_deref()
+                    .is_some_and(|words| words.contains(phrase))
+        }),
+        "{arrival:?}"
+    );
+    Ok(())
+}
+
+async fn seed_second_lead_approval(
+    fixture: &Fixture,
+    (space_id, agent_id, request_id, person_id): (Uuid, Uuid, Uuid, Uuid),
+) -> anyhow::Result<()> {
+    let member_row = fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("member"))
+                .and_where(Expr::col(Alias::new("space_id")).eq(space_id))
+                .and_where(Expr::col(Alias::new("agent_id")).eq(agent_id)),
+        )
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("missing agent space_member row"))?;
+    let member_id: Uuid = member_row.try_get("", "id")?;
+    let now = Utc::now().fixed_offset();
+    fixture
+        .database
+        .execute(
+            &Query::insert()
+                .into_table(Alias::new("space_agent_approval"))
+                .columns([
+                    Alias::new("id"),
+                    Alias::new("request_id"),
+                    Alias::new("member_id"),
+                    Alias::new("person_id"),
+                    Alias::new("state"),
+                    Alias::new("origin"),
+                    Alias::new("created_at"),
+                    Alias::new("updated_at"),
+                ])
+                .values_panic([
+                    Uuid::now_v7().into(),
+                    request_id.into(),
+                    member_id.into(),
+                    person_id.into(),
+                    "pending".into(),
+                    "lead".into(),
+                    now.into(),
+                    now.into(),
+                ])
+                .to_owned(),
+        )
+        .await?;
     Ok(())
 }
 

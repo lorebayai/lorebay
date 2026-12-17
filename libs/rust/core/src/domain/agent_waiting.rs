@@ -153,24 +153,33 @@ pub(super) async fn readable_waiting_spaces(
         .collect();
     let mut allowed = Vec::new();
     for id in active {
-        if state
-            .allow_caller_policy(
-                transaction,
-                &CallContext {
-                    caller,
-                    operation: operation.into(),
-                    target: CallTarget::Space(&id.to_string()),
-                    person_add: None,
-                    new_agent: false,
-                },
-            )
-            .await?
-            .is_ok()
-        {
+        if allow_waiting_space_policy(state, transaction, caller, operation, id).await? {
             allowed.push(id);
         }
     }
     Ok(allowed)
+}
+
+pub(super) async fn allow_waiting_space_policy(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    operation: &'static str,
+    space_id: Uuid,
+) -> Result<bool, PersonRequestError> {
+    Ok(state
+        .allow_caller_policy(
+            transaction,
+            &CallContext {
+                caller,
+                operation: operation.into(),
+                target: CallTarget::Space(&space_id.to_string()),
+                person_add: None,
+                new_agent: false,
+            },
+        )
+        .await?
+        .is_ok())
 }
 
 pub(super) async fn session_start_space_allowed(

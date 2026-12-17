@@ -15,15 +15,18 @@ use lorebay_core::{
     change_task, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
     delete_knowledge_entry, deliver_ordinary_arrivals, finish_task, list_arrivals,
     list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
-    read_knowledge_entry, read_person_request, read_role, reject_person_request, remove_person,
-    remove_person_as, remove_space_member, revise_person_request, roll_back_knowledge_entry,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    read_knowledge_entry, read_person_request, read_role, read_space, reject_person_request,
+    remove_person, remove_person_as, remove_space_member, revise_person_request,
+    roll_back_knowledge_entry, submit_person_request, submit_person_requests,
+    withdraw_person_request,
 };
-use sea_orm::TransactionTrait;
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
@@ -3019,7 +3022,50 @@ async fn task_session_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
         (&task_1, &task_2, &planned),
         (&req_1, &req_2, &erin),
     )
-    .await
+    .await?;
+    assert_restamp_preserves_sibling_seen_cursor(fixture, &state, &bob).await
+}
+
+async fn assert_restamp_preserves_sibling_seen_cursor(
+    fixture: &Fixture,
+    state: &LibraryState,
+    bob: &Caller,
+) -> anyhow::Result<()> {
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let sign_in = Uuid::now_v7().to_string();
+    let sess_a = session_caller(fixture, &sign_in, "sess-restamp-a");
+    let sess_b = session_caller(fixture, &sign_in, "sess-restamp-b");
+    for sess in [&sess_a, &sess_b] {
+        assert!(list_arrivals(state, sess, None).await?.items.is_empty());
+    }
+    let t1 = start_session_task(state, &sess_a, "Restamp T1").await?;
+    let t3 = start_session_task(state, &sess_a, "Restamp T3").await?;
+    let q1 = ask_task_question(state, &sess_a, &t1, &bob.person_id, "First on T1?").await?;
+    let q_mid = ask_task_question(state, &sess_a, &t3, &bob.person_id, "Mid on T3?").await?;
+
+    let _ = answer(state, bob, &q1, "A1").await?;
+    let first = list_arrivals(state, &sess_a, None).await?;
+    assert_eq!(first.items.len(), 1, "{first:?}");
+    let a1_id = first.items[0].id.clone();
+
+    let _ = answer(state, bob, &q_mid, "A_mid").await?;
+    state
+        .run_write(async |write| claim_task(write, &sess_b, target(&t1)).await)
+        .await?;
+
+    let after_restamp = list_arrivals(state, &sess_a, Some(&a1_id)).await?;
+    let mid_ids: Vec<_> = after_restamp
+        .items
+        .iter()
+        .filter_map(|item| item.request_id.as_deref())
+        .collect();
+    assert_eq!(mid_ids, vec![q_mid.as_str()], "{after_restamp:?}");
+
+    let moved = list_arrivals(state, &sess_b, None).await?;
+    assert_eq!(moved.items.len(), 1, "{moved:?}");
+    assert_eq!(moved.items[0].request_id.as_deref(), Some(q1.as_str()));
+    assert_ne!(moved.items[0].id, a1_id);
+    Ok(())
 }
 
 async fn assert_holder_writes_move_session(
@@ -3418,6 +3464,141 @@ async fn assert_counter_commit_order(fixture: &Fixture, observe_lock: bool) -> a
         .collect();
     assert_eq!(ids, vec![q1.as_str(), q2.as_str()]);
     Ok(())
+}
+
+#[tokio::test]
+async fn plan_task_does_not_hold_arrival_counter_while_waiting_on_space() {
+    with_postgres(async |fixture| {
+        assert_plan_task_lock_order(fixture).await.unwrap();
+    })
+    .await;
+}
+
+async fn assert_plan_task_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    let (space_a_id, other_space_id, bob, sess_b, parent, q_parent, q_other) =
+        seed_plan_task_lock_race(fixture).await?;
+    let space_uuid = Uuid::parse_str(&space_a_id)?;
+    let held = fixture.database.begin().await?;
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("space"))
+            .and_where(Expr::col(Alias::new("id")).eq(space_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+
+    let child_title = "Child under lock".to_owned().try_into()?;
+    let planner = tokio::spawn({
+        let state = fixture.state.clone();
+        let sess_b = sess_b.clone();
+        let parent_id = parent.task_id.expose().to_owned();
+        async move {
+            state
+                .run_write(async |write| {
+                    plan_task(write, &sess_b, SPACE, &parent_id, child_title).await
+                })
+                .await
+        }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("next_task_number")
+    })
+    .await?;
+
+    timeout(Duration::from_secs(5), async {
+        let input = serde_json::from_value(json!({"text": "Unblocked"}))?;
+        fixture
+            .state
+            .run_write(async |write| {
+                lorebay_core::answer_request(write, &bob, &other_space_id, &q_other, input).await
+            })
+            .await?;
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+
+    held.rollback().await?;
+    planner.await??;
+
+    let arrived = list_arrivals(&fixture.state, &sess_b, None).await?;
+    assert_eq!(arrived.items.len(), 1, "{arrived:?}");
+    assert_eq!(
+        arrived.items[0].request_id.as_deref(),
+        Some(q_parent.as_str())
+    );
+    Ok(())
+}
+
+type PlanTaskRaceSeed = (String, String, Caller, Caller, CreatedTask, String, String);
+
+async fn seed_plan_task_lock_race(fixture: &Fixture) -> anyhow::Result<PlanTaskRaceSeed> {
+    fixture.space().await;
+    let space_a = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let other_space = create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Other space".into(), None)?,
+    )
+    .await?;
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        &other_space.id,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+
+    let sign_in = Uuid::now_v7().to_string();
+    let sess_a = session_caller(fixture, &sign_in, "sess-lock-a");
+    let sess_b = session_caller(fixture, &sign_in, "sess-lock-b");
+    for sess in [&sess_a, &sess_b] {
+        assert!(
+            list_arrivals(&fixture.state, sess, None)
+                .await?
+                .items
+                .is_empty()
+        );
+    }
+    let parent = start_session_task(&fixture.state, &sess_a, "Locked parent").await?;
+    let q_parent =
+        ask_task_question(&fixture.state, &sess_a, &parent, &bob.person_id, "Parent?").await?;
+    let _ = answer(&fixture.state, &bob, &q_parent, "Parent answered").await?;
+
+    let q_other = ask_question_in_space(
+        &fixture.state,
+        &fixture.agent,
+        &other_space.id,
+        &bob.person_id,
+    )
+    .await?;
+    Ok((
+        space_a.id,
+        other_space.id,
+        bob,
+        sess_b,
+        parent,
+        q_parent,
+        q_other,
+    ))
+}
+
+async fn ask_question_in_space(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    to: &str,
+) -> anyhow::Result<String> {
+    let input = serde_json::from_value(json!({"to": to, "question": "Other?", "wait": false}))?;
+    Ok(state
+        .run_write(async |write| ask_question(write, caller, space, input).await)
+        .await?
+        .request
+        .details
+        .id)
 }
 
 async fn race_counter_writers(

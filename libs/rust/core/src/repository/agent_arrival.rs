@@ -78,24 +78,52 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         tenant_id: Uuid,
         task_id: Uuid,
     ) -> Result<(), DbErr> {
-        let rows = Entity::find()
+        let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::TaskId.eq(task_id))
             .filter(Column::Acknowledged.eq(false))
-            .order_by_asc(Column::Seq)
-            .all(self.connection)
-            .await?;
+            .order_by_asc(Column::Seq);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        let rows = query.all(self.connection).await?;
         if rows.is_empty() {
             return Ok(());
         }
+        let old_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+        Entity::update_many()
+            .col_expr(Column::Acknowledged, Expr::value(true))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Id.is_in(old_ids))
+            .exec(self.connection)
+            .await?;
         let mut seq = self.allocate_seq(tenant_id, rows.len() as i64).await?;
-        for row in rows {
-            let mut active = row.into_active_model();
-            active.seq = Set(seq);
-            active.update(self.connection).await?;
-            seq += 1;
-        }
-        Ok(())
+        let replacements = rows
+            .into_iter()
+            .map(|row| {
+                let current = seq;
+                seq += 1;
+                ActiveModel {
+                    id: Set(Uuid::now_v7()),
+                    tenant_id: Set(row.tenant_id),
+                    seq: Set(current),
+                    space_id: Set(row.space_id),
+                    agent_id: Set(row.agent_id),
+                    person_id: Set(row.person_id),
+                    kind: Set(row.kind),
+                    request_id: Set(row.request_id),
+                    task_id: Set(row.task_id),
+                    source_id: Set(row.source_id),
+                    actor_person_id: Set(row.actor_person_id),
+                    version: Set(row.version),
+                    target_sign_in_id: Set(row.target_sign_in_id),
+                    target_session_key: Set(row.target_session_key),
+                    acknowledged: Set(false),
+                    created_at: Set(row.created_at),
+                }
+            })
+            .collect();
+        self.insert_many(replacements).await
     }
 
     pub async fn mark_acknowledged_for_tasks(

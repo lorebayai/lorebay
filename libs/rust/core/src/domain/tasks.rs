@@ -22,6 +22,7 @@ use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
 use super::people::{people_names, person_by_username};
+use super::request_arrivals::restamp_if_moved;
 use super::space_access::{
     READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
@@ -643,7 +644,7 @@ pub async fn plan_task(
         },
     )
     .await?;
-    super::task_leases::renew(write, caller, &mut parent).await?;
+    let session_moved = super::task_leases::renew(write, caller, &mut parent).await?;
     if parent.state != "working" {
         return Err(super::task_access::display_error(
             write.transaction(),
@@ -655,7 +656,16 @@ pub async fn plan_task(
         .await?
         .into());
     }
-    create_new_task(write, caller, space, title, TaskCreation::Planned(&parent)).await
+    let created =
+        create_new_task(write, caller, space, title, TaskCreation::Planned(&parent)).await?;
+    restamp_if_moved(
+        write.transaction(),
+        &caller.tenant_id,
+        parent.id,
+        session_moved,
+    )
+    .await?;
+    Ok(created)
 }
 
 pub async fn add_checkpoint(
@@ -674,7 +684,7 @@ pub async fn add_checkpoint(
         target.check(TaskAction::AppendCheckpoint),
     )
     .await?;
-    super::task_leases::renew(write, caller, &mut task).await?;
+    let session_moved = super::task_leases::renew(write, caller, &mut task).await?;
     let key = format_key(KeyKind::Task, task.number);
     if let Some(body) = &input.body {
         check_checkpoint_body_length(&key, body.as_str())?;
@@ -710,15 +720,35 @@ pub async fn add_checkpoint(
     added.removed = removed;
     let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
     refs.outermost = Some(object_ref("task", task.id));
+    let task_id = task.id;
+    update_task_checkpoint(transaction, task, (headline, time, next_count)).await?;
+    write.record(WriteOperation::AddCheckpoint, &caller.tenant_id, vec![refs]);
+    restamp_if_moved(
+        write.transaction(),
+        &caller.tenant_id,
+        task_id,
+        session_moved,
+    )
+    .await?;
+    Ok(added)
+}
+
+async fn update_task_checkpoint(
+    transaction: &DatabaseTransaction,
+    task: task::Model,
+    (headline, time, next_count): (String, i64, i64),
+) -> Result<(), TaskError> {
     let mut task = task.into_active_model();
     task.last_activity_at = Set(stored_time(time)?);
     task.latest_checkpoint_headline = Set(Some(headline));
     task.latest_checkpoint_at = Set(Some(stored_time(time)?));
     task.checkpoint_count = Set(next_count);
-    let tasks = TaskRepository::builder().connection(transaction).build();
-    tasks.update(task).await?;
-    write.record(WriteOperation::AddCheckpoint, &caller.tenant_id, vec![refs]);
-    Ok(added)
+    TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(task)
+        .await?;
+    Ok(())
 }
 
 pub async fn change_task(
@@ -732,7 +762,7 @@ pub async fn change_task(
         .begin_operation(caller, WriteOperation::ChangeTask, target.into())
         .await??;
     let mut task = check_task(write.access(), caller, target.check(TaskAction::Change)).await?;
-    super::task_leases::renew(write, caller, &mut task).await?;
+    let session_moved = super::task_leases::renew(write, caller, &mut task).await?;
     let handle = write.handle();
     let has_result = changes.result.is_some();
     let (changed, removed) = match changed_task(
@@ -753,19 +783,28 @@ pub async fn change_task(
         }
         result => result?,
     };
-    if changed == task {
+    let task = if changed == task {
         write.finish_without_record();
-        return task_write_response(write, caller, task, removed).await;
-    }
-    let task = TaskRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .update(changed.into_active_model().reset_all())
-        .await?;
-    let task = settle_task_requests(write, caller, task, has_result).await?;
-    let mut refs = object_refs("task", task.id, Some(task.space_id));
-    refs.version = (task.result_version > 0).then_some(task.result_version);
-    write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
+        task
+    } else {
+        let task = TaskRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .update(changed.into_active_model().reset_all())
+            .await?;
+        let task = settle_task_requests(write, caller, task, has_result).await?;
+        let mut refs = object_refs("task", task.id, Some(task.space_id));
+        refs.version = (task.result_version > 0).then_some(task.result_version);
+        write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
+        task
+    };
+    restamp_if_moved(
+        write.transaction(),
+        &caller.tenant_id,
+        task.id,
+        session_moved,
+    )
+    .await?;
     task_write_response(write, caller, task, removed).await
 }
 

@@ -22,7 +22,7 @@ pub async fn claim_task(
     let time = write.now_millis()?;
     prepare_claim(&mut task, caller, agent, time)?;
     let unchanged = task == original;
-    super::task_leases::renew(write, caller, &mut task).await?;
+    let _ = super::task_leases::renew(write, caller, &mut task).await?;
     if original.state == "planned" {
         super::task_leases::flag_event(
             write,
