@@ -285,6 +285,8 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
         seed_completed_task(fixture, (&other, &other_agent), SPACE, false, "Task B").await;
     let _clean = fixture.task("Clean A").await;
     let file_cascade = seed_cascade_task(fixture).await;
+    let cascade_cp = fixture.task("Cascade CP A").await;
+    append(&fixture.state, &fixture.agent, &cascade_cp, "Cascade CP").await;
     TaskFileRefs {
         agent_a: fixture.agent.agent.as_ref().unwrap().id.parse().unwrap(),
         cp_a,
@@ -308,7 +310,6 @@ async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
 
 async fn seed_cascade_task(fixture: &Fixture) -> Uuid {
     let cascade = fixture.task("Cascade A").await;
-    let _cp_cascade = append(&fixture.state, &fixture.agent, &cascade, "Cascade CP").await;
     upload_and_complete(fixture, &fixture.agent, &cascade)
         .await
         .parse()
@@ -616,10 +617,7 @@ async fn verify_outcome_updates(fixture: &Fixture, refs: &TaskFileRefs) {
         fixture,
         Query::update()
             .table(SpaceTaskVerifiedOutcome::Table)
-            .value(
-                SpaceTaskVerifiedOutcome::VerifiedItemId,
-                item_id_expr(refs.space_b, 1, 1),
-            )
+            .value(SpaceTaskVerifiedOutcome::VerifiedItemId, refs.item_b)
             .value(SpaceTaskVerifiedOutcome::Sequence, 99_i64)
             .and_where(Expr::col(SpaceTaskVerifiedOutcome::VerifiedItemId).eq(refs.item_a)),
         "space_task_verified_outcome cross-tenant verified_item_id update",
@@ -726,15 +724,26 @@ async fn verify_file_updates(fixture: &Fixture, refs: &TaskFileRefs) {
 }
 
 async fn verify_no_action_delete(fixture: &Fixture, refs: &TaskFileRefs) {
-    exec_fk_error(
-        fixture,
-        Query::delete()
-            .from_table(SpaceTask::Table)
-            .and_where(Expr::col(SpaceTask::SpaceId).eq(refs.space_a))
-            .and_where(Expr::col(SpaceTask::Number).eq(4_i64)),
-        "raw DELETE FROM space_task refused by ON DELETE NO ACTION",
-    )
-    .await;
+    for (label, number) in [
+        (
+            "raw DELETE FROM space_task with space_agent_file refused by ON DELETE NO ACTION",
+            4_i64,
+        ),
+        (
+            "raw DELETE FROM space_task with space_checkpoint refused by ON DELETE NO ACTION",
+            5_i64,
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::delete()
+                .from_table(SpaceTask::Table)
+                .and_where(Expr::col(SpaceTask::SpaceId).eq(refs.space_a))
+                .and_where(Expr::col(SpaceTask::Number).eq(number)),
+            label,
+        )
+        .await;
+    }
 }
 
 async fn verify_task_and_file_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
@@ -761,7 +770,7 @@ type TaskInsertCase = (
     i64,
 );
 
-fn task_insert_cases(refs: &TaskFileRefs) -> [TaskInsertCase; 7] {
+fn task_insert_cases(refs: &TaskFileRefs) -> [TaskInsertCase; 8] {
     let task_b = task_id_expr(refs.space_b, 1);
     let task_a2 = task_id_expr(refs.space_a2, 1);
     [
@@ -798,7 +807,7 @@ fn task_insert_cases(refs: &TaskFileRefs) -> [TaskInsertCase; 7] {
         (
             "space_task same-tenant cross-space parent_id insert",
             (refs.tenant_a, refs.space_a, refs.person_a),
-            (None, None, Some(task_a2), None),
+            (None, None, Some(task_a2.clone()), None),
             106,
         ),
         (
@@ -806,6 +815,12 @@ fn task_insert_cases(refs: &TaskFileRefs) -> [TaskInsertCase; 7] {
             (refs.tenant_a, refs.space_a, refs.person_a),
             (None, None, None, Some(task_b)),
             107,
+        ),
+        (
+            "space_task same-tenant cross-space cancel_of insert",
+            (refs.tenant_a, refs.space_a, refs.person_a),
+            (None, None, None, Some(task_a2)),
+            109,
         ),
     ]
 }
@@ -1404,27 +1419,6 @@ fn result_id_expr(space_id: Uuid, task_number: i64, version: i64) -> SimpleExpr 
                     Expr::col(SpaceTaskResult::TaskId).eq(task_id_expr(space_id, task_number)),
                 )
                 .and_where(Expr::col(SpaceTaskResult::Version).eq(version))
-                .to_owned()
-                .into(),
-        ),
-    )
-}
-
-fn item_id_expr(space_id: Uuid, task_number: i64, item_number: i64) -> SimpleExpr {
-    SimpleExpr::SubQuery(
-        None,
-        Box::new(
-            Query::select()
-                .column(SpaceTaskVerifiedItem::Id)
-                .from(SpaceTaskVerifiedItem::Table)
-                .and_where(
-                    Expr::col(SpaceTaskVerifiedItem::TaskResultId).eq(result_id_expr(
-                        space_id,
-                        task_number,
-                        1,
-                    )),
-                )
-                .and_where(Expr::col(SpaceTaskVerifiedItem::Number).eq(item_number))
                 .to_owned()
                 .into(),
         ),
