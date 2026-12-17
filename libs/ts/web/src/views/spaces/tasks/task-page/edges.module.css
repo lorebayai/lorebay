@@ -100,7 +100,10 @@
   gap: var(--space-sm);
   align-items: center;
   min-block-size: var(--space-2xl);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.loadingFacts > div + div {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .loading[data-phone] .loadingTabs,
@@ -113,7 +116,27 @@
 }
 
 .loading[data-phone] .loadingFacts {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   order: 1;
+}
+
+.loading[data-phone] .loadingFacts > div {
+  display: grid;
+  gap: var(--space-xs);
+  align-content: center;
+  min-block-size: var(--space-target-touch);
+}
+
+.loading[data-phone] .loadingFacts > div + div {
+  padding-inline-start: var(--space-sm);
+  border-block-start: 0;
+  border-inline-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.loading[data-phone] .loadingPill {
+  inline-size: min(45%, 4rem);
 }
 
 .loading[data-phone] .loadingMain {
@@ -138,7 +161,27 @@
   }
 
   .loading[data-server-markup] .loadingFacts {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     order: 1;
+  }
+
+  .loading[data-server-markup] .loadingFacts > div {
+    display: grid;
+    gap: var(--space-xs);
+    align-content: center;
+    min-block-size: var(--space-target-touch);
+  }
+
+  .loading[data-server-markup] .loadingFacts > div + div {
+    padding-inline-start: var(--space-sm);
+    border-block-start: 0;
+    border-inline-start: var(--space-border) solid var(--color-outline-subtle);
+  }
+
+  .loading[data-server-markup] .loadingPill {
+    inline-size: min(45%, 4rem);
   }
 
   .loading[data-server-markup] .loadingMain {
