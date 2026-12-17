@@ -457,7 +457,7 @@ async function previewCancel(
     (_content, element) =>
       element?.tagName === "SPAN" &&
       element.hasAttribute("tabindex") &&
-      /^Cancel T-62\? Closes the task\. Atlas can keep working\. You are told why\.$/u.test(
+      /^Cancel T-62\? Closes the task\. Harbor can keep working\. Miles Carter is told why\.$/u.test(
         element.textContent.replace(/\s+/gu, " ").trim(),
       ),
     undefined,
