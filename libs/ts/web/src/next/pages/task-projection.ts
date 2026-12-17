@@ -186,13 +186,14 @@ function taskStatus(
 ): Status {
   switch (task.state) {
     case "planned": {
+      const planned = settledStatus(task, clock, "planned", "quiet", "planned");
       const reason = task.state_reason;
-      const verb = reason ? "returned" : "planned";
-      const planned = settledStatus(task, clock, "planned", "quiet", verb);
       if (!reason) return planned;
+      const on = day(task.state_changed_at, clock);
       return {
         ...planned,
-        why: planned.statusBy ? `${planned.why} · ${reason}` : reason,
+        why: `Returned to Planned on ${on}: ${reason}`,
+        statusBy: undefined,
       };
     }
     case "working":
