@@ -31,7 +31,7 @@ export function PinnedReview({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <div className={css.pinnedReview}>
+    <div className={css.pinnedReview} data-pinned-review="">
       <div
         ref={scroller}
         className={css.reviewScroll}

@@ -219,6 +219,15 @@
   }
 }
 
+/* Full review bars measure up to 538px; stay static until half the viewport stays for reading. */
+@media (height < 1100px) {
+  .footBar:has([data-pinned-review]) {
+    --pinned-review-size: none;
+
+    position: static;
+  }
+}
+
 .actionOrigin {
   display: block;
   color: var(--color-on-surface-muted);
