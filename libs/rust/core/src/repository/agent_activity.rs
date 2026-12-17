@@ -1,7 +1,7 @@
 use crate::entity::agent_activity::{ActiveModel, Column, Entity};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict};
-use sea_orm::{ConnectionTrait, EntityTrait, QuerySelect, Set};
+use sea_orm::{ConnectionTrait, DbBackend, EntityTrait, QuerySelect, Set};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -40,12 +40,30 @@ impl<C: ConnectionTrait> AgentActivityRepository<'_, C> {
         tenant: Uuid,
         agent: Uuid,
     ) -> anyhow::Result<Option<DateTimeWithTimeZone>> {
-        let query = Entity::find_by_id((tenant, agent));
-        let query = if self.connection.get_database_backend() == sea_orm::DbBackend::Postgres {
-            query.lock(LockType::NoKeyUpdate)
-        } else {
-            query
-        };
+        self.read_last_call(tenant, agent, None).await
+    }
+
+    pub async fn lock_last_call(
+        &self,
+        tenant: Uuid,
+        agent: Uuid,
+    ) -> anyhow::Result<Option<DateTimeWithTimeZone>> {
+        self.read_last_call(tenant, agent, Some(LockType::NoKeyUpdate))
+            .await
+    }
+
+    async fn read_last_call(
+        &self,
+        tenant: Uuid,
+        agent: Uuid,
+        lock: Option<LockType>,
+    ) -> anyhow::Result<Option<DateTimeWithTimeZone>> {
+        let mut query = Entity::find_by_id((tenant, agent));
+        if let Some(mode) = lock
+            && self.connection.get_database_backend() == DbBackend::Postgres
+        {
+            query = query.lock(mode);
+        }
         Ok(query
             .one(self.connection)
             .await?

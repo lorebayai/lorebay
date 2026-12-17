@@ -269,6 +269,7 @@ pub async fn assert_task_schema(server: &Server) {
         assert!(schema["properties"].get("id").is_none());
     }
     assert_checkpoint_schema(&document, summary, &space_summary["allOf"][1]);
+    assert_task_flag_schema(&document, summary);
     let space_ref = task["properties"]["space"]["$ref"].as_str().unwrap();
     assert_eq!(task["properties"]["space"], json!({"$ref":space_ref}));
     let space = document
@@ -285,6 +286,23 @@ pub async fn assert_task_schema(server: &Server) {
         assert_eq!(space["properties"][field]["type"], "string");
     }
     assert_namespace_task_schema(&document, summary_ref, &task["properties"]["space"]);
+}
+
+fn assert_task_flag_schema(document: &Value, summary: &Value) {
+    let flag_ref = summary["properties"]["flags"]["items"]["$ref"]
+        .as_str()
+        .unwrap();
+    let flag = document
+        .pointer(flag_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    let kind_ref = flag["properties"]["kind"]["$ref"].as_str().unwrap();
+    let kind = document
+        .pointer(kind_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    assert_eq!(
+        kind["enum"],
+        json!(["agent_silent", "claim_lapsed", "not_started", "quiet"])
+    );
 }
 
 fn assert_task_list_parameters(document: &Value) {

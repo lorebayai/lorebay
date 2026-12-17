@@ -8,6 +8,15 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Single-task reads
+  (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}` and MCP
+  `get_task`) derive an `agent_silent` flag (`"agent silent for <age>"`) at
+  read time for Waiting tasks whose holding agent's last recorded call was at
+  least 24 hours ago; task lists never include it, and OpenAPI documents the
+  flag kinds via `TaskFlagKind` (`agent_silent`, `claim_lapsed`, `not_started`,
+  `quiet`).
+- **Breaking (Library):** `lorebay_core::TaskFlag.kind` changes from
+  `&'static str` to `lorebay_core::TaskFlagKind` (`shown_in_list()`).
 - **Breaking (schema):** Reorders `create_spaces` (`03`) before `create_agents`
   (`04`), enforces tenant-scoped composite foreign keys and parent `UNIQUE`
   keys across `space`, `space_slug`, `agent_departure_notice`,
