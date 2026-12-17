@@ -58,15 +58,16 @@ registration keeps `software_id`, `software_version`, `software_statement` and
 `posts`, derives a vendor mark (`verified` by `redirect_origins`, `declared` by
 `software_id`, or `self_described`), exposes them on consent and connection
 history under `GET /v1/namespaces/{namespace}/sign-ins`, and snapshots them with
-`posts_source` (`tool` or `person`) onto `agent_sign_in` at exchange. Agent
-sign-ins keep their bindings on refresh. Browser session creation takes `FOR NO
-KEY UPDATE` on the account, writes the session and device as account-scoped
-`CreateSession`, keeping existing sessions live, and resets the address rate
-limit on password sign-in commit. Refresh tokens rotate: a 10 s retry on the
-token's own route returns the successor; later reuse on any refresh route ends
-the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record `last_used_at`
-hourly and retain `ended_at` and `end_reason` (erasures delete them); device
-decisions write via `CreateCliSignIn`.
+`posts_source` (`tool` or `person`) onto `agent_sign_in` at exchange. Consent asks
+for `posts` unless the tool declares `true`, or is `verified` and declares
+`false`. Agent sign-ins keep their bindings on refresh. Browser session creation
+takes `FOR NO KEY UPDATE` on the account, writes the session and device as
+account-scoped `CreateSession`, keeping existing sessions live, and resets the
+address rate limit on password sign-in commit. Refresh tokens rotate: a 10 s
+retry on the token's own route returns the successor; later reuse on any refresh
+route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record
+`last_used_at` hourly and retain `ended_at` and `end_reason` (erasures delete
+them); device decisions write via `CreateCliSignIn`.
 
 OAuth exchange creates an unnamed connection with live per-account/tenant and
 hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`:
