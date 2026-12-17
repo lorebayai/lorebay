@@ -91,9 +91,14 @@
   background: var(--color-surface-raised);
 }
 
-.confirmationActions[data-phone]:not([data-measuring]) {
+:is(.confirmationActions, .overlayActions)[data-phone]:not([data-measuring]) {
   flex-direction: column;
   align-items: stretch;
+}
+
+:is(.confirmationActions, .overlayActions)[data-phone]:not([data-measuring])
+  > * {
+  inline-size: 100%;
 }
 
 .confirmationActions[data-phone]:not([data-measuring]) > button {

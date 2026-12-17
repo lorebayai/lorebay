@@ -41,6 +41,7 @@ interface ResultVerdictProps extends DialogPlacement {
   mode?: ResultVerdictForm | null;
   onModeChange?: (mode: ResultVerdictForm | null) => void;
   initialMode?: ResultVerdictForm;
+  overlayReasons?: boolean;
   onCancel?: () => void;
   children?: SplitDecisionLayout;
   onDecide: (
@@ -76,6 +77,7 @@ export function ResultVerdictActions({
   dialog,
   dialogShell,
   dialogCancel,
+  overlayReasons,
   onCancel,
   children,
   onDecide,
@@ -132,6 +134,7 @@ export function ResultVerdictActions({
         }
         dialog={dialog}
         dialogShell={dialogShell}
+        overlay={overlayReasons}
         send={(reason, choice) => {
           onDecide("changes", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -178,6 +181,7 @@ export function ResultVerdictActions({
         }
         dialog={dialog}
         dialogShell={dialogShell}
+        overlay={overlayReasons}
         send={(reason, choice) => {
           onDecide("declined", reason, undefined, {
             reasonChoice: choice.selectedId,

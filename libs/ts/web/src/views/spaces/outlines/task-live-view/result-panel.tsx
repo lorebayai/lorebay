@@ -262,6 +262,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
         stacked
         fill
         stickyFooter={view.phone}
+        overlayReasons
         actionSize="page-action"
         actionDensity="compact"
         canAccept={canAccept}

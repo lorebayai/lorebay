@@ -204,6 +204,7 @@ export function ReasonForm({
   confirmation,
   dialog,
   dialogShell,
+  overlay,
   focused,
   compactTaskKey,
   currentTaskKey,
@@ -225,6 +226,7 @@ export function ReasonForm({
   confirmation?: { blockedLabel: string; tone?: "danger" };
   dialog?: boolean;
   dialogShell?: boolean;
+  overlay?: boolean;
   focused?: FocusedReason;
   compactTaskKey?: string;
   currentTaskKey?: string;
@@ -309,9 +311,15 @@ export function ReasonForm({
         {submit}
         {safe}
       </>
-    ) : confirmation || dialog ? (
+    ) : confirmation || dialog || overlay ? (
       <DialogFooter
-        className={confirmation ? css.confirmationActions : css.dialogActions}
+        className={
+          confirmation
+            ? css.confirmationActions
+            : overlay
+              ? css.overlayActions
+              : css.dialogActions
+        }
         data-phone={phone || undefined}
       >
         {submit}
