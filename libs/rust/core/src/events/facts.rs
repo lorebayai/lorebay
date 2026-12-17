@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, StorageError, covering_tombstones};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
@@ -346,7 +346,7 @@ async fn covered_tombstone_scopes<C: ConnectionTrait>(
     for chunk in scopes.chunks(READ_CHUNK) {
         let tombstones = covering_tombstones(db, chunk)
             .await
-            .map_err(|error| DbErr::Custom(format!("{error:#}")))?;
+            .map_err(storage_db_error)?;
         covered.extend(
             tombstones
                 .into_iter()
@@ -355,6 +355,16 @@ async fn covered_tombstone_scopes<C: ConnectionTrait>(
         );
     }
     Ok(covered)
+}
+
+/// Unwraps a `DbErr` carried by `StorageError::Other` so timeout classification keeps working.
+pub(crate) fn storage_db_error(error: StorageError) -> DbErr {
+    match error {
+        StorageError::Other(source) => source
+            .downcast::<DbErr>()
+            .unwrap_or_else(|source| DbErr::Custom(format!("{source:#}"))),
+        other => DbErr::Custom(other.to_string()),
+    }
 }
 
 fn permits(reader: &FactsReader, row: &Model) -> Result<bool, DbErr> {

@@ -891,6 +891,9 @@ enum QueuedArrival {
 }
 
 async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
+    if write.pending_arrivals.is_empty() && write.pending_arrival_restamps.is_empty() {
+        return Ok(());
+    }
     let task_ids: Vec<Uuid> = write
         .pending_arrivals
         .iter()

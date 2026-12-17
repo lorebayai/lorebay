@@ -148,6 +148,7 @@ impl From<lorebay_core::PersonRequestError> for NamedAgentError {
         match error {
             lorebay_core::PersonRequestError::Caller(error) => Self::Caller(error),
             lorebay_core::PersonRequestError::Access(error) => Self::Space(error),
+            lorebay_core::PersonRequestError::Database(error) => Self::Database(error),
             lorebay_core::PersonRequestError::NotFound => Self::NotFound,
             lorebay_core::PersonRequestError::Validation { field, detail } => {
                 Self::Validation { field, detail }
