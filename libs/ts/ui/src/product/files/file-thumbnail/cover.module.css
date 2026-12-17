@@ -264,18 +264,18 @@
 .site {
   display: grid;
   place-items: center;
-  inline-size: 34px;
+  inline-size: var(--cover-site-size, 34px);
   aspect-ratio: 1;
-  color: var(--paper);
+  color: var(--color-inverse-on-surface);
   font: var(--type-headline-md);
-  font-size: 19px;
-  background: var(--color-on-surface);
-  border-radius: 8px;
+  font-size: var(--cover-site-font-size, 19px);
+  background: var(--color-inverse-surface);
+  border-radius: var(--cover-site-radius, 8px);
 }
 
 .site svg {
-  inline-size: var(--space-md);
-  block-size: var(--space-md);
+  inline-size: var(--cover-site-icon-size, var(--space-md));
+  block-size: var(--cover-site-icon-size, var(--space-md));
 }
 
 .archive {

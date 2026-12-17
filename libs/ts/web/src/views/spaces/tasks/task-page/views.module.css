@@ -285,14 +285,11 @@
 }
 
 .drafts > ul {
+  /* Keep draft files and links aligned at a compact readable row width. */
+  max-inline-size: 620px;
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-/* A wider file tile cuts its kind off in a column, and a link's host must show in full. */
-.draftLink {
-  max-inline-size: 620px;
 }
 
 .outline {

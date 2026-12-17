@@ -39,7 +39,7 @@
   margin-block-start: calc(var(--prose-line) * 1.25);
   font-family: var(--font-instrument-sans);
   font-weight: 600;
-  letter-spacing: -0.005em;
+  word-spacing: 0.04em;
   text-wrap: balance;
 }
 

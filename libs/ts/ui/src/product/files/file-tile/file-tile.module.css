@@ -102,6 +102,7 @@
 }
 
 .root[data-variant="row"] .open {
+  --thumbnail-cover-zoom: 0.5;
   grid-template-columns:
     var(--space-target-touch) minmax(0, 1fr) 96px 72px
     minmax(0, 150px) 60px;

@@ -438,7 +438,7 @@ function Drafts({
             ({ id, label, href, kind, size, unscanned, host, url }) => {
               const draft = kind !== "link";
               return (
-                <li key={id} className={draft ? undefined : css.draftLink}>
+                <li key={id}>
                   <FileTile
                     draft={draft}
                     variant="row"

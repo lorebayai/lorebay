@@ -588,7 +588,11 @@
 }
 
 .coverFrame[data-size="xs"] {
-  zoom: 0.36;
+  --cover-site-size: 46px;
+  --cover-site-font-size: 26px;
+  --cover-site-icon-size: 24px;
+  --cover-site-radius: 10px;
+  zoom: var(--thumbnail-cover-zoom, 0.36);
 }
 
 .thumbnail[data-fit="wide"],
