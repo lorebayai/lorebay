@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use axum::Json;
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::StatusCode;
@@ -18,6 +19,10 @@ use crate::{ApiCaller, WebApiState};
 #[derive(Clone, Debug)]
 pub(crate) struct NamespaceCaller(pub Caller);
 
+/// The caller, once `{namespace}` resolves to its own tenant, without consuming any departure notice.
+#[derive(Clone, Debug)]
+pub(crate) struct NamespaceScopeCaller(pub Caller);
+
 /// A path whose segments don't parse is 404 `not_found.generic`.
 #[derive(Clone, Debug)]
 pub(crate) struct ApiPath<T>(pub T);
@@ -30,7 +35,24 @@ pub(crate) struct ApiQuery<T>(pub T);
 #[derive(Clone, Debug)]
 pub(crate) struct ApiJson<T, const LIMIT: usize = DEFAULT_BODY_LIMIT>(pub T);
 
+/// An optional JSON body of at most `LIMIT` bytes; empty bodies and JSON `null` decode as `T::default()`.
+#[derive(Clone, Debug)]
+pub(crate) struct OptionalApiJson<T, const LIMIT: usize = DEFAULT_BODY_LIMIT>(pub T);
+
 impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let NamespaceScopeCaller(caller) =
+            NamespaceScopeCaller::from_request_parts(parts, state).await?;
+        check_departure_notice(state, &caller)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        Ok(Self(caller))
+    }
+}
+
+impl<S: WebApiState> FromRequestParts<S> for NamespaceScopeCaller {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
@@ -48,12 +70,6 @@ impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
         read_namespace(state.library(), &caller, slug)
             .await
             .map_err(|error| ApiProblem::from(error).into_response())?;
-        if let Some(notice) = lorebay_core::consume_departure_notice(state.library(), &caller)
-            .await
-            .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
-        {
-            return Err(ApiProblem::from(notice.into_refusal()).into_response());
-        }
         Ok(Self(caller))
     }
 }
@@ -111,4 +127,42 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
             Err(_) => Err(malformed().into()),
         }
     }
+}
+
+impl<S: Send + Sync, T: DeserializeOwned + Default, const LIMIT: usize> FromRequest<S>
+    for OptionalApiJson<T, LIMIT>
+{
+    type Rejection = ApiProblem;
+
+    async fn from_request(mut request: Request, state: &S) -> Result<Self, ApiProblem> {
+        let headers = request.headers().clone();
+        DefaultBodyLimit::max(LIMIT).apply(&mut request);
+        let bytes = Bytes::from_request(request, state).await.map_err(|error| {
+            if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiProblem::from(payload_too_large(LIMIT))
+            } else {
+                ApiProblem::from(malformed())
+            }
+        })?;
+        if bytes.is_empty() {
+            return Ok(Self(T::default()));
+        }
+        let mut inner = Request::new(Body::from(bytes));
+        *inner.headers_mut() = headers;
+        let ApiJson(value) = ApiJson::<Option<T>, LIMIT>::from_request(inner, state).await?;
+        Ok(Self(value.unwrap_or_default()))
+    }
+}
+
+pub(crate) async fn check_departure_notice<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+) -> Result<(), ApiProblem> {
+    if let Some(notice) = lorebay_core::consume_departure_notice(state.library(), caller)
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))?
+    {
+        return Err(ApiProblem::from(notice.into_refusal()));
+    }
+    Ok(())
 }

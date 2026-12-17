@@ -1760,6 +1760,21 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
         fixture.read(&task).await.task.state,
         lorebay_core::TaskState::Waiting
     );
+    let waiting_reads = super::super::helpers::Records::default();
+    let waiting_state = fixture.state_with(Gates {
+        records: Some(waiting_reads.clone()),
+        ..Default::default()
+    });
+    let waiting_renew = waiting_state
+        .run_write(async |w| lorebay_core::renew_task_claim(w, &fixture.agent, target(&task)).await)
+        .await?;
+    assert_eq!(waiting_renew.task.state, lorebay_core::TaskState::Waiting);
+    assert!(waiting_renew.task.claim.is_none());
+    {
+        let committed = waiting_reads.lock().unwrap();
+        assert_eq!(committed.len(), 1);
+        assert!(committed[0].is_empty());
+    }
     let deadline = held.request.details.hold.context("held answer")?.deadline.0;
     let reads = super::super::helpers::Records::default();
     let delayed = fixture.state_with(Gates {
@@ -1780,6 +1795,22 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(
         resumed.claim.unwrap().lapses_at,
         deadline.timestamp_millis() + 1_800_000
+    );
+    let renewed = delayed
+        .run_write(async |w| lorebay_core::renew_task_claim(w, &fixture.agent, target(&task)).await)
+        .await?;
+    assert_eq!(renewed.task.state, lorebay_core::TaskState::Working);
+    assert!(
+        renewed.task.claim.context("renewed claim")?.lapses_at
+            > deadline.timestamp_millis() + 1_800_000
+    );
+    assert!(
+        reads
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .all(|fact| fact.event_kind != Some(lorebay_core::TASK_CLAIMED))
     );
     let jobs = settlement_job_with(fixture, delayed).await?;
     resolved_request_events(fixture, id).await?;

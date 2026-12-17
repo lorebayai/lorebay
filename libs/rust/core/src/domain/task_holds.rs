@@ -1,4 +1,5 @@
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
+use uuid::Uuid;
 
 use super::task_access::{TaskAction, check_task, claim_state_error};
 use super::task_state::record_state_change;
@@ -14,11 +15,7 @@ pub async fn claim_task(
     caller: &Caller,
     target: TaskTarget<'_>,
 ) -> Result<TaskRead, TaskError> {
-    write
-        .begin_operation(caller, WriteOperation::ClaimTask, target.into())
-        .await??;
-    let agent = require_stored_id(caller.agent()?)?;
-    let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    let (agent, task) = begin_claim(write, caller, target).await?;
     let original = task.clone();
     let mut task = task;
     match task.state.as_str() {
@@ -67,10 +64,50 @@ pub async fn claim_task(
     save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
 }
 
+/// Renews the task's claim lease only when the calling session holds it, leaving other tasks and `quiet` untouched.
+pub async fn renew_task_claim(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+) -> Result<TaskRead, TaskError> {
+    let (agent, mut task) = begin_claim(write, caller, target).await?;
+    let same_session = task.holder == Some(agent)
+        && task
+            .holding_sign_in_id
+            .zip(task.holding_session_key.as_deref())
+            == caller.holding_session();
+    if matches!(task.state.as_str(), "working" | "waiting") && same_session {
+        super::task_leases::renew_lease_only(write, caller, &mut task).await?;
+    }
+    let result = full_task(
+        &caller.tenant_id,
+        write.handle(),
+        task,
+        None,
+        (write.now_millis()?, write.task_timers().claim_lease),
+    )
+    .await?;
+    write.finish_without_record();
+    Ok(result)
+}
+
 pub(super) fn set_holding_session(task: &mut space_task::Model, caller: &Caller) {
     let held = caller.holding_session();
     task.holding_sign_in_id = held.map(|(id, _)| id);
     task.holding_session_key = held.map(|(_, key)| key.to_owned());
+}
+
+async fn begin_claim(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+) -> Result<(Uuid, space_task::Model), TaskError> {
+    write
+        .begin_operation(caller, WriteOperation::ClaimTask, target.into())
+        .await??;
+    let agent = require_stored_id(caller.agent()?)?;
+    let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    Ok((agent, task))
 }
 
 async fn save_hold(

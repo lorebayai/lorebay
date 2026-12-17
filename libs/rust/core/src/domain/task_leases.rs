@@ -221,22 +221,45 @@ pub(super) async fn renew(
     caller: &Caller,
     row: &mut task::Model,
 ) -> Result<(), super::TaskAccessError> {
+    renew_with(write, caller, row, LeaseRenewal::HolderWrite).await
+}
+
+pub(super) async fn renew_lease_only(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut task::Model,
+) -> Result<(), super::TaskAccessError> {
+    renew_with(write, caller, row, LeaseRenewal::LeaseOnly).await
+}
+
+async fn renew_with(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut task::Model,
+    mode: LeaseRenewal,
+) -> Result<(), super::TaskAccessError> {
     if row.holder != caller.agent_id() || row.holder.is_none() {
         return Ok(());
     }
     let now = write.now_millis()?;
     reconcile_wait(write, row, now).await?;
+    if matches!(mode, LeaseRenewal::LeaseOnly) && row.state != "working" {
+        return Ok(());
+    }
     require_live_claim(write, caller, row, now)?;
-    super::task_holds::set_holding_session(row, caller);
     let before = flags(row, now);
-    row.last_holder_write_at = stored_time(write.now_millis()?)?;
+    if matches!(mode, LeaseRenewal::HolderWrite) {
+        super::task_holds::set_holding_session(row, caller);
+        row.last_holder_write_at = stored_time(write.now_millis()?)?;
+        row.quiet = false;
+    }
     row.claim_lapsed_at = None;
     row.lapsed_holder = None;
-    row.quiet = false;
     let deadline = stored_time(now + millis(write.task_timers().claim_lease)?)?;
     row.claim_lapses_at = (row.state == "working").then_some(deadline);
     flag_event(write, &caller.tenant_id, row, &before, now)?;
-    row.clone()
+    *row = row
+        .clone()
         .into_active_model()
         .reset_all()
         .update(write.transaction())
@@ -618,4 +641,9 @@ pub(super) fn suspend_claim(row: &mut task::Model) {
     row.claim_lapses_at = None;
     row.claim_lapsed_at = None;
     row.quiet = false;
+}
+
+enum LeaseRenewal {
+    HolderWrite,
+    LeaseOnly,
 }

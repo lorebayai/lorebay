@@ -123,6 +123,10 @@ impl ServerHandler for McpServer {
         {
             return Ok(ToolError::feature_unsupported(surface).into_result().into());
         }
+        let skip_arrivals = matches!(
+            tool.definition.name.as_ref(),
+            "join_space" | "get_session_start"
+        ) || is_claim_renew(&request);
         let result = match self.run(tool, &mut caller, request).await {
             Ok(result) => result,
             Err(error) => {
@@ -145,11 +149,7 @@ impl ServerHandler for McpServer {
                 error.into_result()
             }
         };
-        let mut result = if caller.agent.is_some()
-            && !matches!(
-                tool.definition.name.as_ref(),
-                "join_space" | "get_session_start"
-            ) {
+        let mut result = if caller.agent.is_some() && !skip_arrivals {
             self.with_arrivals(&caller, result).await?
         } else {
             result
@@ -267,13 +267,38 @@ impl McpServer {
                 .await
                 .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
         }
-        let notice = lorebay_core::consume_departure_notice(&self.state, caller)
-            .await
-            .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
         let origin = match &tool.handler {
             ToolHandler::Core(_) => crate::ToolOrigin::Core,
             ToolHandler::Host(tool) => tool.origin,
         };
+        let notice = self.departure_notice(caller, &request, origin).await?;
+        let result = self.run_selected(tool, caller, request).await;
+        match result {
+            Ok(result) => match notice {
+                Some(notice) => Ok(with_departure_notice(result, notice)),
+                None => Ok(result),
+            },
+            Err(mut error) => match notice.or_else(|| error.take_notice()) {
+                Some(notice) if error.repeats_notice(&notice) => Err(error),
+                Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
+                Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
+                None => Err(error),
+            },
+        }
+    }
+
+    async fn departure_notice(
+        &self,
+        caller: &Caller,
+        request: &CallToolRequestParams,
+        origin: crate::ToolOrigin,
+    ) -> Result<Option<String>, ToolError> {
+        if is_claim_renew(request) {
+            return Ok(None);
+        }
+        let notice = lorebay_core::consume_departure_notice(&self.state, caller)
+            .await
+            .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
         if origin == crate::ToolOrigin::Core
             && let Some(ref notice) = notice
         {
@@ -289,20 +314,7 @@ impl McpServer {
                 .into(),
             ));
         }
-        let result = self.run_selected(tool, caller, request).await;
-        let notice = notice.map(|notice| notice.sentence);
-        match result {
-            Ok(result) => match notice {
-                Some(notice) => Ok(with_departure_notice(result, notice)),
-                None => Ok(result),
-            },
-            Err(mut error) => match notice.or_else(|| error.take_notice()) {
-                Some(notice) if error.repeats_notice(&notice) => Err(error),
-                Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
-                Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
-                None => Err(error),
-            },
-        }
+        Ok(notice.map(|notice| notice.sentence))
     }
 
     async fn run_selected(
@@ -332,6 +344,16 @@ impl McpServer {
             }
         }
     }
+}
+
+fn is_claim_renew(request: &CallToolRequestParams) -> bool {
+    request.name.as_ref() == "claim_task"
+        && request
+            .arguments
+            .as_ref()
+            .and_then(|arguments| arguments.get("renew"))
+            .and_then(Value::as_bool)
+            == Some(true)
 }
 
 fn with_departure_notice(mut result: CallToolResult, notice: String) -> CallToolResult {
