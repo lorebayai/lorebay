@@ -823,23 +823,8 @@ pub async fn delete_task(
     let files = files_repo
         .delete_task_agent_files(&task.id.to_string())
         .await?;
-    delete_result_requests(transaction, task.id).await?;
-    CheckpointRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_for_task(task.id)
-        .await?;
-    AgentArrivalRepository::builder()
-        .connection(transaction)
-        .build()
-        .clear_or_delete_for_task(tenant_id, task.id)
-        .await?;
-    TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete(task.id)
-        .await?;
-    write.clear_pending_arrivals_for_task(tenant_id, task.id);
+    let result_requests = delete_task_records(write.transaction(), tenant_id, task.id).await?;
+    write.clear_pending_arrivals_for_task(tenant_id, task.id, &result_requests);
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::DeleteTask, &caller.tenant_id, vec![refs]);
@@ -864,14 +849,25 @@ pub async fn delete_task(
     Ok(())
 }
 
-async fn delete_result_requests(
+async fn delete_task_records(
     transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
     task_id: Uuid,
-) -> Result<(), DbErr> {
+) -> Result<Vec<Uuid>, TaskError> {
+    CheckpointRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_task(task_id)
+        .await?;
     let result_requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
         .result_ids_for_task(task_id)
+        .await?;
+    AgentArrivalRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_requests(tenant_id, &result_requests)
         .await?;
     RequestAssignmentRepository::builder()
         .connection(transaction)
@@ -883,7 +879,17 @@ async fn delete_result_requests(
         .build()
         .delete_ids(&result_requests)
         .await?;
-    Ok(())
+    AgentArrivalRepository::builder()
+        .connection(transaction)
+        .build()
+        .clear_or_delete_for_task(tenant_id, task_id)
+        .await?;
+    TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete(task_id)
+        .await?;
+    Ok(result_requests)
 }
 
 /// Lists the party's working and waiting tasks across spaces the caller can open.

@@ -6,20 +6,21 @@ use lorebay_core::{
     KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewCheckpoint, NewKnowledgeEntry,
     NewSpace, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction,
     PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest,
-    SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    TaskTimers, TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person,
-    add_space_member, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, ReviewTaskInput,
+    ReviewerRef, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
+    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTimers, TenantKind,
+    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
+    add_space_member_in, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
     change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
-    change_task, claim_task, create_knowledge_entry, create_space_as_owner,
-    create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
-    deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
-    move_knowledge_entry, person_by_id, plan_task, read_events, read_knowledge_entry,
-    read_person_request, read_role, read_space, reject_person_request, remove_person,
-    remove_person_as, remove_space_member, renew_task_claim, revise_person_request,
-    roll_back_knowledge_entry, rule_knowledge, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    change_space_member_role_in, change_task, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_space_as_owner_in, create_task, decode_task_id,
+    delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, finish_task, list_arrivals,
+    list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
+    read_knowledge_entry, read_person_request, read_role, read_space, read_task,
+    reject_person_request, remove_person, remove_person_as, remove_space_member, renew_task_claim,
+    review_task, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -4054,6 +4055,205 @@ async fn answer_then_delete_in_tx(
         .await?;
     delete_task(write, owner, target(&req_task)).await?;
     Ok(asked.request.details.id)
+}
+
+#[tokio::test]
+async fn delete_task_with_result_request_arrival_clears_request_arrivals() {
+    with_postgres(async |fixture| {
+        assert_delete_task_with_result_request_arrival(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_delete_task_with_result_request_arrival(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+async fn assert_delete_task_with_result_request_arrival(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let carol = person(fixture, "carol").await?;
+    member(fixture, "carol", SpaceRole::Contributor).await?;
+    assert_committed_result_arrival_delete_task(fixture, &bob, &carol).await?;
+    assert_pending_result_arrival_delete_task(fixture, &bob, &carol).await
+}
+
+async fn assert_committed_result_arrival_delete_task(
+    fixture: &Fixture,
+    bob: &Caller,
+    carol: &Caller,
+) -> anyhow::Result<()> {
+    let carol_agent = fixture.agent_named(carol, "Carol review requester").await;
+    let initial = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    assert!(initial.items.is_empty(), "{initial:?}");
+
+    let delivered = finish_task_and_ask_review(
+        &fixture.state,
+        &carol_agent,
+        SPACE,
+        &bob.person_id,
+        "Result request task",
+    )
+    .await?;
+    demote_to_viewer(fixture, &["bob"]).await?;
+
+    let arrived = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    assert_eq!(arrived.items.len(), 1, "{arrived:?}");
+    assert_eq!(arrived.items[0].kind, "request");
+
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&delivered)).await)
+        .await?;
+    assert!(
+        list_arrivals(&fixture.state, &fixture.agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    let err = read_task(&fixture.state, &fixture.person, SPACE, &delivered.key, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "task.not_found");
+    Ok(())
+}
+
+async fn assert_pending_result_arrival_delete_task(
+    fixture: &Fixture,
+    bob: &Caller,
+    carol: &Caller,
+) -> anyhow::Result<()> {
+    let tx = fixture.database.begin().await?;
+    fixture
+        .state
+        .run_write_in_transaction(&tx, async |write| {
+            pending_result_arrival_delete_in_tx(write, &fixture.person, bob, carol).await
+        })
+        .await?;
+    tx.commit().await?;
+    assert!(
+        list_arrivals(&fixture.state, &fixture.agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn pending_result_arrival_delete_in_tx(
+    write: &mut lorebay_core::Write<'_>,
+    owner: &Caller,
+    bob: &Caller,
+    carol: &Caller,
+) -> anyhow::Result<()> {
+    let space = create_space_as_owner_in(
+        write,
+        owner,
+        NewSpace::new("Pending result delete".into(), None)?,
+    )
+    .await?;
+    add_space_member_in(write, owner, &space.slug, ("bob", None), SpaceRole::Admin).await?;
+    add_space_member_in(
+        write,
+        owner,
+        &space.slug,
+        ("carol", None),
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let carol_tx = Caller {
+        account_id: None,
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Carol tx agent".into(),
+        }),
+        ..carol.clone()
+    };
+    admit_agent(write, &carol_tx, &space.slug).await?;
+    let delivered = finish_task_and_ask_review_in(
+        write,
+        &carol_tx,
+        &space.slug,
+        &bob.person_id,
+        "Same tx result delete",
+    )
+    .await?;
+    change_space_member_role_in(write, owner, &space.slug, ("bob", None), SpaceRole::Viewer)
+        .await?;
+    delete_task(write, owner, target(&delivered)).await?;
+    Ok(())
+}
+
+async fn finish_task_and_ask_review(
+    state: &LibraryState,
+    agent: &Caller,
+    space: &str,
+    reviewer_id: &str,
+    title: &str,
+) -> anyhow::Result<CreatedTask> {
+    let task_title: lorebay_core::TaskTitle = title.to_owned().try_into()?;
+    let created = state
+        .run_write(async |write| create_task(write, agent, space, task_title).await)
+        .await?;
+    let done = TaskFinishInput::builder()
+        .result(Some(TaskResult::try_new(
+            Some("Result headline".to_owned()),
+            None,
+        )?))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| finish_task(write, agent, target(&created), done).await)
+        .await?;
+    let asked = state
+        .run_write(async |write| {
+            review_task(
+                write,
+                agent,
+                target(&created),
+                ReviewTaskInput {
+                    reviewer: ReviewerRef::IdOrUsername(reviewer_id.to_owned()),
+                },
+            )
+            .await
+        })
+        .await?;
+    assert!(asked.request.is_some());
+    Ok(created)
+}
+
+async fn finish_task_and_ask_review_in(
+    write: &mut lorebay_core::Write<'_>,
+    agent: &Caller,
+    space: &str,
+    reviewer_id: &str,
+    title: &str,
+) -> anyhow::Result<CreatedTask> {
+    let created = create_task(write, agent, space, title.to_owned().try_into()?).await?;
+    let done = TaskFinishInput::builder()
+        .result(Some(TaskResult::try_new(
+            Some("Result headline".to_owned()),
+            None,
+        )?))
+        .ending(TaskEnding::Done)
+        .build();
+    finish_task(write, agent, target(&created), done).await?;
+    let asked = review_task(
+        write,
+        agent,
+        target(&created),
+        ReviewTaskInput {
+            reviewer: ReviewerRef::IdOrUsername(reviewer_id.to_owned()),
+        },
+    )
+    .await?;
+    anyhow::ensure!(asked.request.is_some(), "expected review request");
+    Ok(created)
 }
 
 #[tokio::test]

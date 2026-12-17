@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict, Query, SelectStatement};
 use sea_orm::{
@@ -320,6 +322,27 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             .filter(Column::RequestId.is_not_null())
             .exec(self.connection)
             .await?;
+        Ok(())
+    }
+
+    pub async fn delete_for_requests(
+        &self,
+        tenant_id: Uuid,
+        request_ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        let ids: Vec<_> = request_ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for chunk in ids.chunks(500) {
+            Entity::delete_many()
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::RequestId.is_in(chunk.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 
