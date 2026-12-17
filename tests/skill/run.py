@@ -350,6 +350,29 @@ def _unreachable_home(home, default_mcp_url):
             worker.join(timeout=1)
 
 
+def _agent_admitted(members, username, agent_name):
+    for member in members:
+        if not isinstance(member, dict) or member.get("kind") != "person" or member.get("former"):
+            continue
+        person = member.get("person")
+        if not isinstance(person, dict) or person.get("username") != username:
+            continue
+        agents = member.get("agents")
+        if not isinstance(agents, list):
+            continue
+        for entry in agents:
+            if (
+                isinstance(entry, dict)
+                and entry.get("kind") == "agent"
+                and not entry.get("former")
+                and entry.get("state") == "active"
+                and isinstance(entry.get("agent"), dict)
+                and entry["agent"].get("name") == agent_name
+            ):
+                return True
+    return False
+
+
 def admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions):
     clients, agents = callers.clients, callers.agents
     join_code = clients.cli("space", "join-prompt", space, "--tool", "other")["join_code"]
@@ -370,8 +393,7 @@ def admit_agents(config, callers, space, needed_homes, directory, clean, setup_s
     for home_name in needed_homes:
         home = config["homes"][home_name]
         username = config["people"][home["person"]]["username"]
-        require(any(member.get("type") == "agent" and member.get("agent_name") == home["agent"]
-                    and member.get("username") == username for member in members),
+        require(_agent_admitted(members, username, home["agent"]),
                 "Harness agent did not join the scenario space: " + home_name)
     require(clients.cli("task", "list", "--space", space) == [], "Admission setup created a task")
 

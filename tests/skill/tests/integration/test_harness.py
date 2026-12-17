@@ -11,6 +11,7 @@ import threading
 import time
 import types
 import unittest
+from unittest import mock
 
 TESTS_SKILL_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = TESTS_SKILL_DIR.parent.parent
@@ -24,10 +25,10 @@ from harness import _CodexAppSession
 from leases import HomeInUse, HomeLock
 
 
-def _import_unreachable_home():
+def _import_run():
     if importlib.util.find_spec("playwright") is not None:
-        from run import _unreachable_home
-        return _unreachable_home
+        import run
+        return run
     pw = types.ModuleType("playwright")
     pw_sync = types.ModuleType("playwright.sync_api")
     pw_sync.expect = None
@@ -37,8 +38,8 @@ def _import_unreachable_home():
     sys.modules["playwright"] = pw
     sys.modules["playwright.sync_api"] = pw_sync
     try:
-        from run import _unreachable_home
-        return _unreachable_home
+        import run
+        return run
     finally:
         for name, mod in saved.items():
             if mod is None:
@@ -47,7 +48,8 @@ def _import_unreachable_home():
                 sys.modules[name] = mod
 
 
-_unreachable_home = _import_unreachable_home()
+_run = _import_run()
+_unreachable_home = _run._unreachable_home
 
 
 class _DummyHandler(BaseHTTPRequestHandler):
@@ -268,6 +270,190 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
             live.server_close()
             other.shutdown()
             other.server_close()
+
+    def test_admit_agents_checks_nested_member_list_format(self):
+        class _FakeClients:
+            def __init__(self, members):
+                self._members = members
+
+            def cli(self, *args):
+                if args[:2] == ("space", "join-prompt"):
+                    return {"join_code": "JOIN-123"}
+                if args[:2] == ("member", "list"):
+                    return self._members
+                if args[:2] == ("task", "list"):
+                    return []
+                raise AssertionError(f"Unexpected cli call: {args}")
+
+        class _FakeAgent:
+            def call(self, tool, **_kwargs):
+                if tool == "join_space":
+                    return {"join": "joined"}
+                raise AssertionError(f"Unexpected agent call: {tool}")
+
+        class _FakeHarness:
+            def __init__(self, _home, _setup, _timeout, _clean, _lock):
+                self.turns = []
+
+            def turn(self, prompt):
+                self.turns.append(prompt)
+
+        config = {
+            "people": {
+                "owner": {"username": "member-1"},
+                "other": {"username": "member-2"},
+            },
+            "script_agents": {
+                "owner": {"agent": "test-home member-1 script"},
+            },
+            "homes": {
+                "claude": {
+                    "person": "owner",
+                    "agent": "test-home member-1 Claude Code",
+                    "lock": "claude-lock",
+                },
+            },
+        }
+
+        def run_admit(members):
+            callers = types.SimpleNamespace(
+                clients=_FakeClients(members),
+                agents={"owner": _FakeAgent()},
+                locks={},
+            )
+            setup_sessions = {}
+            with tempfile.TemporaryDirectory() as tmp:
+                with mock.patch.object(_run, "Harness", _FakeHarness):
+                    _run.admit_agents(
+                        config, callers, "space-1", ["claude"], Path(tmp), lambda text: text, setup_sessions
+                    )
+            self.assertIn("setup-claude", setup_sessions)
+
+        valid_members = [
+            {
+                "kind": "person",
+                "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                "role": "owner",
+                "agents": [
+                    {
+                        "kind": "agent",
+                        "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                        "role": "contributor",
+                        "state": "active",
+                    },
+                    {
+                        "kind": "agent",
+                        "agent": {"id": "a2", "name": "test-home member-1 script"},
+                        "role": "contributor",
+                        "state": "active",
+                    },
+                ],
+            },
+            {
+                "kind": "person",
+                "person": {"id": "p2", "name": "member-2", "username": "member-2"},
+                "role": "contributor",
+                "agents": [],
+            },
+        ]
+        run_admit(valid_members)
+
+        negative_cases = [
+            (
+                "wrong username",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p2", "name": "member-2", "username": "member-2"},
+                        "role": "contributor",
+                        "agents": [
+                            {
+                                "kind": "agent",
+                                "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                                "role": "contributor",
+                                "state": "active",
+                            }
+                        ],
+                    }
+                ],
+            ),
+            (
+                "wrong agent name",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                        "role": "owner",
+                        "agents": [
+                            {
+                                "kind": "agent",
+                                "agent": {"id": "a2", "name": "test-home member-1 script"},
+                                "role": "contributor",
+                                "state": "active",
+                            }
+                        ],
+                    }
+                ],
+            ),
+            (
+                "non-agent entry",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                        "role": "owner",
+                        "agents": [
+                            {
+                                "kind": "person",
+                                "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                                "role": "contributor",
+                                "state": "active",
+                            }
+                        ],
+                    }
+                ],
+            ),
+            (
+                "pending agent entry",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                        "role": "owner",
+                        "agents": [
+                            {
+                                "kind": "agent",
+                                "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                                "role": "contributor",
+                                "state": "pending",
+                            }
+                        ],
+                    }
+                ],
+            ),
+            (
+                "former agent entry",
+                [
+                    {
+                        "kind": "person",
+                        "person": {"id": "p1", "name": "member-1", "username": "member-1"},
+                        "role": "owner",
+                        "agents": [
+                            {
+                                "kind": "agent",
+                                "agent": {"id": "a1", "name": "test-home member-1 Claude Code"},
+                                "role": "contributor",
+                                "former": {"joined_at": "2026-12-17T08:00:00Z", "left_at": "2026-12-17T08:05:00Z"},
+                            }
+                        ],
+                    }
+                ],
+            ),
+        ]
+        for label, members in negative_cases:
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(RuntimeError, "Harness agent did not join the scenario space: claude"):
+                    run_admit(members)
 
 
 if __name__ == "__main__":
