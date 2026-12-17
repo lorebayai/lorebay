@@ -122,6 +122,17 @@ def _wait_until(predicate, timeout: float = 4.0) -> bool:
     return bool(predicate())
 
 
+def _renewal_settled(sessions_path: Path, session_id: str, min_last_renewed: float | None = None) -> bool:
+    if not sessions_path.is_file():
+        return False
+    sess = json.loads(sessions_path.read_text(encoding="utf-8")).get("sessions", {}).get(session_id)
+    if not isinstance(sess, dict) or "renewal_in_flight_until" in sess:
+        return False
+    if min_last_renewed is not None and sess.get("last_renewed_at", 0) <= min_last_renewed:
+        return False
+    return True
+
+
 def _run_hook(mode: str, payload: dict, env: dict[str, str], timeout: float = 5.0) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(RUN_SH), mode],
@@ -1340,10 +1351,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             _wait_until(
                                 lambda: (
                                     len(server.state["mcp_requests"]) == 1
-                                    and json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated
+                                    and _renewal_settled(sessions_path, "sess-1", backdated)
                                 ),
                                 timeout=4.0,
                             ),
@@ -1409,14 +1417,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             self.assertEqual(r.returncode, 0)
                             self.assertEqual(r.stdout, "")
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated2
-                                )
-                            )
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated2))
                         )
                         time.sleep(0.3)
                         self.assertEqual(len(server.state["mcp_requests"]), 2)
@@ -1443,10 +1444,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             _wait_until(
                                 lambda: (
                                     len(server.state["mcp_requests"]) == 3
-                                    and json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated3
+                                    and _renewal_settled(sessions_path, "sess-1", backdated3)
                                 )
                             )
                         )
@@ -1532,14 +1530,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated4
-                                )
-                            )
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated4))
                         )
                         remaining_tasks = set(
                             json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get("tasks", {})
@@ -1577,16 +1568,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             _wait_until(
                                 lambda: (
                                     "sess-1" not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]
-                                    or (
-                                        json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get(
-                                            "last_renewed_at", 0
-                                        )
-                                        > old_ts
-                                        and "renewal_in_flight_until"
-                                        not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][
-                                            "sess-1"
-                                        ]
-                                    )
+                                    or _renewal_settled(sessions_path, "sess-1", old_ts)
                                 )
                             )
                         )
@@ -1613,14 +1595,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated5
-                                )
-                            )
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated5))
                         )
                         self.assertFalse(circuit_path.exists())
 
@@ -1642,14 +1617,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated6
-                                )
-                            )
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated6))
                         )
                         self.assertFalse(circuit_path.exists())
 
@@ -1702,18 +1670,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env_notok,
                         )
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(notok_sessions.read_text(encoding="utf-8"))["sessions"][
-                                        "sess-notok"
-                                    ].get("last_renewed_at", 0)
-                                    > backdated_notok
-                                    and "renewal_in_flight_until"
-                                    not in json.loads(notok_sessions.read_text(encoding="utf-8"))["sessions"][
-                                        "sess-notok"
-                                    ]
-                                )
-                            ),
+                            _wait_until(lambda: _renewal_settled(notok_sessions, "sess-notok", backdated_notok)),
                             "Missing-token renewal did not advance last_renewed_at for 5m backoff",
                         )
                         self.assertFalse(notok_circuit.exists())
@@ -1797,7 +1754,14 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
                             env,
                         )
-                        self.assertTrue(_wait_until(lambda: len(server.state["mcp_requests"]) == 1))
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    len(server.state["mcp_requests"]) == 1
+                                    and _renewal_settled(sessions_path, "sess-a", backdated)
+                                )
+                            )
+                        )
                         self.assertEqual(
                             server.state["mcp_requests"][0]["body"]["params"]["arguments"],
                             {"task_id": "t-1", "renew": True, "session_id": "sess-a", "agent_id": "agent-1"},
@@ -1808,7 +1772,14 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {"session_id": "sess-b", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
                             env,
                         )
-                        self.assertTrue(_wait_until(lambda: len(server.state["mcp_requests"]) == 2))
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    len(server.state["mcp_requests"]) == 2
+                                    and _renewal_settled(sessions_path, "sess-b", backdated)
+                                )
+                            )
+                        )
                         self.assertEqual(
                             server.state["mcp_requests"][1]["body"]["params"]["arguments"],
                             {"task_id": "t-2", "renew": True, "session_id": "sess-b", "agent_id": "agent-1"},
@@ -1874,10 +1845,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             _wait_until(
                                 lambda: (
                                     len(server.state["mcp_requests"]) == 6
-                                    and json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated2
+                                    and _renewal_settled(sessions_path, "sess-a", backdated2)
                                 )
                             )
                         )
@@ -1907,16 +1875,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated3
-                                    and "renewal_in_flight_until"
-                                    not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
-                                )
-                            )
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-a", backdated3))
                         )
                         first_refusal_tids = [
                             r["body"]["params"]["arguments"]["task_id"]
@@ -1942,16 +1901,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated4
-                                    and "renewal_in_flight_until"
-                                    not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
-                                )
-                            )
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-a", backdated4))
                         )
                         next_pass_tids = [
                             r["body"]["params"]["arguments"]["task_id"]
@@ -1975,16 +1925,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated5
-                                    and "renewal_in_flight_until"
-                                    not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
-                                )
-                            )
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-a", backdated5))
                         )
                         rl_tids = [
                             r["body"]["params"]["arguments"]["task_id"]
@@ -2006,16 +1947,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             env,
                         )
                         self.assertTrue(
-                            _wait_until(
-                                lambda: (
-                                    json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated6
-                                    and "renewal_in_flight_until"
-                                    not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
-                                )
-                            )
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-a", backdated6))
                         )
                         retry_tids = [
                             r["body"]["params"]["arguments"]["task_id"]
@@ -2155,6 +2087,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                     .get(stall_url, {})
                                     .get("skip_until", 0)
                                     > time.time() + 40
+                                    and _renewal_settled(sessions_path, "s-stall")
                                 ),
                                 timeout=4.5,
                             ),
@@ -2213,10 +2146,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             _wait_until(
                                 lambda: (
                                     len(live_server.state["mcp_requests"]) == 1
-                                    and json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"]["s-live"].get(
-                                        "last_renewed_at", 0
-                                    )
-                                    > backdated
+                                    and _renewal_settled(live_sessions, "s-live", backdated)
                                 )
                             )
                         )
@@ -2256,17 +2186,9 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                         .get(live_url, {})
                                         .get("skip_until", 0)
                                         > time.time() + 40
+                                        and _renewal_settled(live_sessions, "s-progress")
                                     )
-                                    or (
-                                        json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
-                                            "s-progress"
-                                        ].get("last_renewed_at", 0)
-                                        > backdated
-                                        and "renewal_in_flight_until"
-                                        not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
-                                            "s-progress"
-                                        ]
-                                    )
+                                    or _renewal_settled(live_sessions, "s-progress", backdated)
                                 ),
                                 timeout=7.5,
                             )
@@ -2315,17 +2237,9 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                         .get(live_url, {})
                                         .get("skip_until", 0)
                                         > time.time() + 40
+                                        and _renewal_settled(live_sessions, "s-progress")
                                     )
-                                    or (
-                                        json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
-                                            "s-progress"
-                                        ].get("last_renewed_at", 0)
-                                        > backdated_budget
-                                        and "renewal_in_flight_until"
-                                        not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
-                                            "s-progress"
-                                        ]
-                                    )
+                                    or _renewal_settled(live_sessions, "s-progress", backdated_budget)
                                 ),
                                 timeout=11.0,
                             )
@@ -2359,10 +2273,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         self.assertTrue(
                             _wait_until(
                                 lambda: (
-                                    json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
-                                        "s-progress"
-                                    ].get("last_renewed_at", 0)
-                                    > backdated_resume
+                                    _renewal_settled(live_sessions, "s-progress", backdated_resume)
                                     and "renewal_cursor"
                                     not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
                                         "s-progress"
