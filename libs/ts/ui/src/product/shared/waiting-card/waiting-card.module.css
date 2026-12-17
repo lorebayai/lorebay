@@ -68,6 +68,7 @@
 }
 
 .body {
+  container: waiting-card / inline-size;
   gap: var(--space-md);
 }
 
@@ -130,6 +131,17 @@
 
 .actions[data-phone] > :is(button, a) {
   min-block-size: var(--space-2xl);
+}
+
+@container waiting-card (width >= 30rem) {
+  .actions:has(> :is(button, a)) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .actions > :is(button, a) {
+    inline-size: auto;
+  }
 }
 
 .hint {
