@@ -1,14 +1,19 @@
 "use client";
 
-import { Button } from "@lorebay/ui/button";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { Dock } from "@lorebay/ui/dock";
 import { FactList, FactMeter, type Fact } from "@lorebay/ui/fact-list";
 import { Link } from "@lorebay/ui/link";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
-import { PinMoreSheet, type RecordPinControls } from "@lorebay/ui/pin-button";
+import {
+  PinIconButton,
+  PinMoreSheet,
+  type RecordPinControls,
+  readerPin,
+} from "@lorebay/ui/pin-button";
 import { StatusLine, type StatusLineProps } from "@lorebay/ui/status-line";
 import {
   Tabs,
@@ -244,10 +249,10 @@ function GoalPage(input: GoalPageViewProps) {
           ? isReleased("copy_done_condition", navigation.released)
           : canWrite),
     ),
-    pin:
-      isReleased("pins", navigation.released) && canWrite
-        ? input.pin
-        : undefined,
+    pin: readerPin(
+      isReleased("pins", navigation.released) ? input.pin : undefined,
+      Boolean(canWrite),
+    ),
     onComments: comments ? input.onComments : undefined,
     commentCount: comments ? input.commentCount : undefined,
     working: input.working && {
@@ -329,8 +334,7 @@ function GoalPage(input: GoalPageViewProps) {
     onNavigate,
   } = props;
   const pin = props.pin;
-  const pinMore = phone ? pin?.more : undefined;
-  const pinHeader = pin?.header;
+  const pinMore = phone ? pin : undefined;
   const moreTrigger = (
     <IconButton icon={Ellipsis} label="Goal actions" size="md" />
   );
@@ -396,42 +400,50 @@ function GoalPage(input: GoalPageViewProps) {
       <div className={css.layout}>
         <header className={css.header}>
           <div className={css.titleRow}>
-            {(Boolean(commentCount && onComments) ||
-              Boolean(menu?.length) ||
-              pinHeader ||
-              pinMore) && (
+            {(onComments || Boolean(menu?.length) || Boolean(pin)) && (
               <div className={css.tools}>
-                {!!commentCount && onComments && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leadingIcon={MessageSquare}
-                    aria-label={`Open ${String(commentCount)} comments`}
+                {onComments && (
+                  <IconButton
+                    className={css.comments}
+                    icon={MessageSquare}
+                    size="md"
+                    data-count={commentCount || undefined}
+                    label={
+                      commentCount
+                        ? `Open ${String(commentCount)} ${commentCount === 1 ? "comment" : "comments"}`
+                        : "Open comments"
+                    }
                     onClick={onComments}
                   >
-                    {commentCount}
-                  </Button>
+                    <Icon icon={MessageSquare} />
+                    {!!commentCount && <span>{commentCount}</span>}
+                  </IconButton>
                 )}
-                {pinHeader}
+                {!phone && pin && <PinIconButton {...pin} />}
                 {pinMore ? (
                   <PinMoreSheet
                     {...pinMore}
                     trigger={moreTrigger}
                     actions={
-                      <>
-                        {copyLink && (
-                          <PhoneSheetAction icon={Copy} onClick={copyLink.run}>
-                            {copyLink.label}
-                          </PhoneSheetAction>
-                        )}
-                        {menu?.map(({ label, run }) =>
-                          label === copyLink?.label ? null : (
-                            <PhoneSheetAction key={label} onClick={run}>
-                              {label}
+                      menu?.length ? (
+                        <>
+                          {copyLink && (
+                            <PhoneSheetAction
+                              icon={Copy}
+                              onClick={copyLink.run}
+                            >
+                              {copyLink.label}
                             </PhoneSheetAction>
-                          ),
-                        )}
-                      </>
+                          )}
+                          {menu.map(({ label, run }) =>
+                            label === copyLink?.label ? null : (
+                              <PhoneSheetAction key={label} onClick={run}>
+                                {label}
+                              </PhoneSheetAction>
+                            ),
+                          )}
+                        </>
+                      ) : null
                     }
                   />
                 ) : (

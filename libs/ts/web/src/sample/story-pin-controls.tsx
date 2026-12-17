@@ -8,11 +8,7 @@ import {
   ToastRegion,
   ToastTitle,
 } from "@lorebay/ui/toast";
-import {
-  PinButton,
-  PinTargetMenu,
-  type RecordPinControls,
-} from "@lorebay/ui/pin-button";
+import type { RecordPinControls } from "@lorebay/ui/pin-button";
 import {
   createContext,
   useContext,
@@ -220,6 +216,13 @@ export function pinMutation(
   return mutate;
 }
 
+const colleague =
+  world.people.find(({ id }) => id === "miles")?.name ?? "Miles Carter";
+
+export function colleaguePin(record: PinRecord): SavedPin[] {
+  return [{ ...record, by: colleague, order: 0 }];
+}
+
 export function recordPinControls({
   pins,
   record,
@@ -227,7 +230,6 @@ export function recordPinControls({
   access,
   fallback,
   saved,
-  phone = false,
 }: {
   pins: StoryPins;
   record: PinRecord;
@@ -235,7 +237,6 @@ export function recordPinControls({
   access: PinAccess;
   fallback?: readonly SavedPin[];
   saved?: () => void;
-  phone?: boolean;
 }): RecordPinControls | undefined {
   if (!access.readable) return;
   const space = { kind: "space", space: record.space } as const;
@@ -245,19 +246,27 @@ export function recordPinControls({
     .find(({ id, kind }) => id === record.id && kind === record.kind);
   const direct =
     existing && existing.version === record.version ? existing : undefined;
-  const attribution = direct && `Pinned by ${direct.by}`;
   const canShare = access.lead && access.writable;
   const canPersonalize = belongsOnHome(record);
   const spaceAction = pinMutation(pins, space, record, reader, {
     saved,
-    target: phone || canPersonalize ? "Overview" : undefined,
+    target: "Overview",
   });
   const homeAction = pinMutation(pins, home, record, reader, {
     target: "Home",
   });
   const targets = [
-    ...(canShare
-      ? [{ id: "space", label: "Overview", pinned: Boolean(direct) }]
+    ...(canShare || Boolean(direct)
+      ? [
+          {
+            id: "space",
+            label: "Overview",
+            pinned: Boolean(direct),
+            disabled: !canShare,
+            pinnedBy:
+              direct && direct.by !== reader.name ? direct.by : undefined,
+          },
+        ]
       : []),
     ...(canPersonalize
       ? [
@@ -276,48 +285,19 @@ export function recordPinControls({
         ]
       : []),
   ];
+  if (!targets.length) return;
   const onTargetChange = (id: string, pinned: boolean, intent?: "undo") =>
     id === "space" ? spaceAction(pinned, intent) : homeAction(pinned, intent);
-  const more = targets.length
-    ? { objectName: record.title, targets, onTargetChange }
-    : undefined;
-  if (phone)
-    return {
-      header: attribution ? (
-        <PinButton viewer attribution={attribution} />
-      ) : undefined,
-      more,
-    };
-  if (canShare && !canPersonalize)
-    return {
-      header: (
-        <PinButton
-          objectName={record.title}
-          pinned={Boolean(direct)}
-          attribution={attribution}
-          onPinnedChange={spaceAction}
-        />
-      ),
-      more,
-    };
-  return {
-    header: (
-      <>
-        {more && <PinTargetMenu {...more} />}
-        {attribution && <PinButton viewer attribution={attribution} />}
-      </>
-    ),
-    more,
-  };
+  return { objectName: record.title, targets, onTargetChange };
 }
 
 export function useStoryRecordPin(
   record: PinRecord,
   reader: PinReader,
   access: PinAccess,
-  phone: boolean,
+  fallback?: readonly SavedPin[],
 ) {
   const pins = useStoryPins();
   usePinAccess(pins, record.space, reader, access);
-  return recordPinControls({ pins, record, reader, access, phone });
+  return recordPinControls({ pins, record, reader, access, fallback });
 }

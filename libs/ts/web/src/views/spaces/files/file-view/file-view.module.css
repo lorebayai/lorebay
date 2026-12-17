@@ -207,6 +207,12 @@
   align-items: center;
   gap: var(--space-2xs);
 }
+
+@media (hover: hover) and (pointer: fine) {
+  .note[data-in-header] {
+    display: none;
+  }
+}
 .mobileRail {
   container: file-details / inline-size;
   display: grid;

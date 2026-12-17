@@ -14,6 +14,7 @@ import type { FileActionResult } from "../views/spaces/files/file-view/file-view
 
 import type { LinkCardRecord } from "../views/spaces/files/link-card/link-card-view";
 import {
+  colleaguePin,
   recordPinControls,
   storyPinReader,
   usePinAccess,
@@ -464,7 +465,20 @@ function FileRecordStory({
     lead,
   };
   usePinAccess(pins, pinSpace, pinReader, pinAccess);
-  const storedPins = pins.pins({ kind: "space", space: pinSpace });
+  const fallbackFile = sourceFiles.find(({ id }) => id === address.record);
+  const fallbackCopy =
+    address.version === undefined
+      ? fallbackFile?.versions[0]
+      : fallbackFile?.versions.find(({ number }) => number === address.version);
+  const pinFallback =
+    state === "read-only"
+      ? link
+        ? colleaguePin(linkPin(link, linkId, crewAddress, pinSpace))
+        : fallbackFile && fallbackCopy
+          ? colleaguePin(physicalFilePin(fallbackFile, fallbackCopy, pinSpace))
+          : undefined
+      : undefined;
+  const storedPins = pins.pins({ kind: "space", space: pinSpace }, pinFallback);
   useLayoutEffect(() => {
     if (context?.knowledgeAttachmentHref && routedPinReader) return;
     for (const file of sourceFiles) {
@@ -1178,7 +1192,6 @@ function FileRecordStory({
           onAction={act}
           pinFor={(target) =>
             recordPinControls({
-              phone,
               pins,
               record:
                 target.kind === "file"
@@ -1189,6 +1202,7 @@ function FileRecordStory({
                   : linkPin(target.link, linkId, crewAddress, pinSpace),
               reader: pinReader,
               access: pinAccess,
+              fallback: pinFallback,
               saved: () => {
                 if (target.kind === "file") {
                   const source = sourceFiles.find(

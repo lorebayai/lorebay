@@ -36,7 +36,12 @@ import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
-import { PinMoreSheet, type RecordPinControls } from "@lorebay/ui/pin-button";
+import {
+  PinIconButton,
+  PinMoreSheet,
+  type RecordPinControls,
+  readerPin,
+} from "@lorebay/ui/pin-button";
 import { Agent, Dock, Face, Header, Modal } from "@lorebay/ui/space-list";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -182,10 +187,10 @@ function LinkCard({
     navigation.permissions?.has("write_content") === true && !offline;
   const canLead =
     navigation.spaces?.some(({ id, lead }) => id === spaceId && lead) === true;
-  const pin =
-    canWrite && canLead && isReleased("pins", navigation.released)
-      ? offeredPin
-      : undefined;
+  const pin = readerPin(
+    isReleased("pins", navigation.released) ? offeredPin : undefined,
+    canWrite && canLead,
+  );
   const taskHref = allowedRouteHref(
     webBase,
     navigation,
@@ -238,7 +243,7 @@ function LinkCard({
   const reported = record.reporters.includes(viewer);
   const size = phone ? "touch" : "lg";
   const actionSize = phone ? "page-action" : size;
-  const pinMore = phone ? pin?.more : undefined;
+  const pinMore = phone ? pin : undefined;
   const moreButton = useRef<HTMLButtonElement>(null);
   const withPinOrigin = usePinUndoOrigin(moreButton);
   const moreTrigger = (
@@ -304,6 +309,35 @@ function LinkCard({
       {reported ? "Withdraw my report" : "I can't open this"}
     </Button>
   );
+  const changePin = pinMore?.onTargetChange;
+  const more = pinMore ? (
+    <PinMoreSheet
+      key={record.href}
+      {...pinMore}
+      onTargetChange={
+        changePin
+          ? (...change) => withPinOrigin(() => changePin(...change))
+          : undefined
+      }
+      trigger={moreTrigger}
+      actions={
+        href ? (
+          <PhoneSheetAction icon={Copy} onClick={copyLink}>
+            Copy link
+          </PhoneSheetAction>
+        ) : null
+      }
+    />
+  ) : href ? (
+    <Menu presentation={phone ? "sheet" : "popover"}>
+      <MenuTrigger render={moreTrigger} />
+      <MenuContent aria-label="Link actions">
+        <MenuItem value="copy" onSelect={copyLink}>
+          Copy link
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  ) : null;
   return (
     <article
       className={[css.root, fileContext && fileStyles.record]
@@ -311,61 +345,43 @@ function LinkCard({
         .join(" ")}
       data-phone={phone || undefined}
     >
-      {!hideTitle && <Header title={record.title} />}
+      {!hideTitle && (
+        <Header
+          title={record.title}
+          actions={!phone && pin ? <PinIconButton {...pin} /> : undefined}
+          menu={more}
+        />
+      )}
       {!hideTitle && spaceBanner}
       {offline && <OfflineNotice onRetry={onRetry} />}
       {fileContext && <p>{fileContext.metadata}</p>}
-      <div className={css.toolbar}>
-        {(fileContext || taskHref) && (
-          <Button
-            size={size}
-            variant="ghost"
-            leadingIcon={ArrowLeft}
-            render={
-              !fileContext && taskHref ? (
-                <a
-                  href={taskHref}
-                  onClick={(event) => {
-                    followRouteLink(event, taskHref, onNavigate);
-                  }}
-                />
-              ) : undefined
-            }
-            onClick={fileContext?.onBack}
-          >
-            {fileContext ? "Back to Files" : record.task.title}
-          </Button>
-        )}
-        <div className={css.toolbarActions}>
-          {pin?.header}
-          {pinMore ? (
-            <PinMoreSheet
-              key={record.href}
-              {...pinMore}
-              onTargetChange={(...change) =>
-                withPinOrigin(() => pinMore.onTargetChange(...change))
+      {(fileContext || taskHref || (hideTitle && more)) && (
+        <div className={css.toolbar}>
+          {(fileContext || taskHref) && (
+            <Button
+              size={size}
+              variant="ghost"
+              leadingIcon={ArrowLeft}
+              render={
+                !fileContext && taskHref ? (
+                  <a
+                    href={taskHref}
+                    onClick={(event) => {
+                      followRouteLink(event, taskHref, onNavigate);
+                    }}
+                  />
+                ) : undefined
               }
-              trigger={moreTrigger}
-              actions={
-                href && (
-                  <PhoneSheetAction icon={Copy} onClick={copyLink}>
-                    Copy link
-                  </PhoneSheetAction>
-                )
-              }
-            />
-          ) : href ? (
-            <Menu presentation={phone ? "sheet" : "popover"}>
-              <MenuTrigger render={moreTrigger} />
-              <MenuContent aria-label="Link actions">
-                <MenuItem value="copy" onSelect={copyLink}>
-                  Copy link
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-          ) : null}
+              onClick={fileContext?.onBack}
+            >
+              {fileContext ? "Back to Files" : record.task.title}
+            </Button>
+          )}
+          {hideTitle && more && (
+            <div className={css.toolbarActions}>{more}</div>
+          )}
         </div>
-      </div>
+      )}
       <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
       {href && manualCopy && (
         <ManualCopy

@@ -677,9 +677,25 @@ export const StandingDetailsPhone: Story = {
 
 export const Pins: Story = { name: "Pin a goal", args: { state: "pins" } };
 
+export const NoComments: Story = {
+  name: "No comments yet",
+  args: { state: "default", commentCount: 0 },
+};
+
+export const TwelveComments: Story = {
+  name: "Twelve comments",
+  args: { state: "default", commentCount: 12 },
+};
+
 export const PinsPhone: Story = {
   name: "Pin a goal on a phone",
   args: { state: "pins", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const TwelveCommentsPhone: Story = {
+  name: "Twelve comments on a phone",
+  args: { state: "default", commentCount: 12, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

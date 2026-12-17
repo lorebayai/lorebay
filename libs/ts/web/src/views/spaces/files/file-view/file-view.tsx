@@ -30,7 +30,12 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
-import { PinMoreSheet, type RecordPinControls } from "@lorebay/ui/pin-button";
+import {
+  PinIconButton,
+  PinMoreSheet,
+  type RecordPinControls,
+  readerPin,
+} from "@lorebay/ui/pin-button";
 import {
   Paper,
   ink,
@@ -858,11 +863,10 @@ function FileRecordView({
         {...scope}
         key={address.record}
         record={link}
-        pin={
-          pinsReleased && !inactive && canLead
-            ? pinFor?.({ kind: "link", link })
-            : undefined
-        }
+        pin={readerPin(
+          pinsReleased ? pinFor?.({ kind: "link", link }) : undefined,
+          !inactive && canLead,
+        )}
         hideTitle={paneHeader}
         spaceBanner={spaceBanner}
         fileContext={
@@ -942,11 +946,13 @@ function FileRecordView({
     );
 
   const checks = backingChecks(file, copy);
-  const pin =
-    pinsReleased && opening && !comparing && !inactive && canLead
+  const pin = readerPin(
+    pinsReleased && opening && !comparing
       ? pinFor?.({ kind: "file", file, copy })
-      : undefined;
-  const pinMore = phone ? pin?.more : undefined;
+      : undefined,
+    !inactive && canLead,
+  );
+  const pinMore = phone ? pin : undefined;
   const offeredComments =
     commentsReleased && permissions.comment && !file.attached;
   const attachedComments =
@@ -1188,8 +1194,8 @@ function FileRecordView({
           </FoldRow>
         )}
       </section>
-      {pinned && !pin?.header && (
-        <p className={css.note}>
+      {pinned && (
+        <p className={css.note} data-in-header={!phone && pin ? "" : undefined}>
           Pinned to {pinned.place} by {pinned.by} · File v{copy.number}
         </p>
       )}
@@ -1565,6 +1571,48 @@ function FileRecordView({
       reason={file.scanReason}
     />
   );
+  const changePin = pinMore?.onTargetChange;
+  const more = pinMore ? (
+    <PinMoreSheet
+      key={`${file.id}:${String(copy.number)}`}
+      {...pinMore}
+      onTargetChange={
+        changePin
+          ? (...change) => withPinOrigin(() => changePin(...change))
+          : undefined
+      }
+      trigger={moreTrigger}
+      actions={
+        <>
+          <PhoneSheetAction icon={Copy} onClick={copyLink}>
+            Copy link
+          </PhoneSheetAction>
+          {[...previewActions, ...fileActions].map(
+            ({ label, run, disabled }) => (
+              <PhoneSheetAction key={label} disabled={disabled} onClick={run}>
+                {label}
+              </PhoneSheetAction>
+            ),
+          )}
+        </>
+      }
+    />
+  ) : (
+    <Menu presentation={phone ? "sheet" : "popover"}>
+      <MenuTrigger render={moreTrigger} />
+      <MenuContent aria-label="File actions">
+        {[
+          ...previewActions,
+          { label: "Copy link", run: copyLink },
+          ...fileActions,
+        ].map(({ label, run, disabled }) => (
+          <MenuItem key={label} disabled={disabled} onSelect={run}>
+            {label}
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
   return (
     <article
       className={css.root}
@@ -1585,6 +1633,8 @@ function FileRecordView({
         <Header
           reflowTitle={phone}
           title={<span id={fileId}>{file.title}</span>}
+          actions={!phone && pin ? <PinIconButton {...pin} /> : undefined}
+          menu={more}
           detail={
             <span className={css.fileDetails}>
               <span className={css.filename}>{file.filename}</span>
@@ -1696,50 +1746,7 @@ function FileRecordView({
             }}
           />
           {!phone && primary}
-          {pin?.header}
-          {pinMore ? (
-            <PinMoreSheet
-              key={`${file.id}:${String(copy.number)}`}
-              {...pinMore}
-              onTargetChange={(...change) =>
-                withPinOrigin(() => pinMore.onTargetChange(...change))
-              }
-              trigger={moreTrigger}
-              actions={
-                <>
-                  <PhoneSheetAction icon={Copy} onClick={copyLink}>
-                    Copy link
-                  </PhoneSheetAction>
-                  {[...previewActions, ...fileActions].map(
-                    ({ label, run, disabled }) => (
-                      <PhoneSheetAction
-                        key={label}
-                        disabled={disabled}
-                        onClick={run}
-                      >
-                        {label}
-                      </PhoneSheetAction>
-                    ),
-                  )}
-                </>
-              }
-            />
-          ) : (
-            <Menu presentation={phone ? "sheet" : "popover"}>
-              <MenuTrigger render={moreTrigger} />
-              <MenuContent aria-label="File actions">
-                {[
-                  ...previewActions,
-                  { label: "Copy link", run: copyLink },
-                  ...fileActions,
-                ].map(({ label, run, disabled }) => (
-                  <MenuItem key={label} disabled={disabled} onSelect={run}>
-                    {label}
-                  </MenuItem>
-                ))}
-              </MenuContent>
-            </Menu>
-          )}
+          {paneHeader && more}
         </div>
       </div>
       {comparing && comparingImages && (

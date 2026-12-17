@@ -26,6 +26,7 @@ import { routePath } from "../../../../routes";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { readerPin } from "@lorebay/ui/pin-button";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
@@ -560,8 +561,8 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           projectScene={projectScene}
           projectStanding={projectStanding}
           pin={
-            writable && isReleased("pins", navigation.released)
-              ? props.pin
+            isReleased("pins", navigation.released)
+              ? readerPin(props.pin, writable)
               : undefined
           }
           catchUp={

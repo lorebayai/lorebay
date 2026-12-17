@@ -7,6 +7,7 @@ import {
   AvatarImage,
 } from "../../../primitives/avatar";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { joinNames } from "../../shared/join-names";
 import styles from "./link-card.module.css";
 
 export interface LinkReporter {
@@ -29,12 +30,6 @@ export interface LinkReportAction {
   date: string;
   /** Apply a successful change to `reported` and surface any failure. Pending Promises block repeat presses. */
   onChange: (reported: boolean) => void | Promise<void>;
-}
-
-function joinNames(names: readonly string[]) {
-  return names.length < 3
-    ? names.join(" and ")
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
 }
 
 export function LinkReports({

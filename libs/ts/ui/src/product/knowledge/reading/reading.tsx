@@ -17,7 +17,11 @@ import {
   MenuTrigger,
 } from "../../../primitives/menu";
 import { AttachmentRow, Face, Group, Row } from "../../spaces/space-list/rows";
-import { PinMoreSheet, type RecordPinControls } from "../../shared/pin-button";
+import {
+  PinIconButton,
+  PinMoreSheet,
+  type RecordPinControls,
+} from "../../shared/pin-button";
 import { Byline, type BylineProps } from "../byline";
 import { Contents, ReadingFold } from "./contents";
 import styles from "./reading.module.css";
@@ -67,40 +71,37 @@ export function EntryMenu({
     ...(actions ?? []).filter(({ id }) => !pin || id !== "/pin"),
   ];
 
-  if (phone && pin?.more) {
+  if (phone && pin) {
     return (
-      <div className={styles.entryTools} data-on-cover={cover || undefined}>
-        {pin.header}
-        <PinMoreSheet
-          {...pin.more}
-          trigger={trigger}
-          actions={
-            <>
-              <PhoneSheetAction
-                icon={Copy}
-                onClick={() => {
-                  onAction(copyLink.id);
-                }}
-              >
-                {copyLink.label}
-              </PhoneSheetAction>
-              {entryActions.map(({ id, label, disabled }) =>
-                id === copyLink.id ? null : (
-                  <PhoneSheetAction
-                    key={id}
-                    disabled={disabled}
-                    onClick={() => {
-                      onAction(id);
-                    }}
-                  >
-                    {label}
-                  </PhoneSheetAction>
-                ),
-              )}
-            </>
-          }
-        />
-      </div>
+      <PinMoreSheet
+        {...pin}
+        trigger={trigger}
+        actions={
+          <>
+            <PhoneSheetAction
+              icon={Copy}
+              onClick={() => {
+                onAction(copyLink.id);
+              }}
+            >
+              {copyLink.label}
+            </PhoneSheetAction>
+            {entryActions.map(({ id, label, disabled }) =>
+              id === copyLink.id ? null : (
+                <PhoneSheetAction
+                  key={id}
+                  disabled={disabled}
+                  onClick={() => {
+                    onAction(id);
+                  }}
+                >
+                  {label}
+                </PhoneSheetAction>
+              ),
+            )}
+          </>
+        }
+      />
     );
   }
 
@@ -123,9 +124,9 @@ export function EntryMenu({
       </MenuContent>
     </Menu>
   );
-  return pin?.header ? (
+  return pin ? (
     <div className={styles.entryTools} data-on-cover={cover || undefined}>
-      {pin.header}
+      <PinIconButton {...pin} />
       {menu}
     </div>
   ) : (

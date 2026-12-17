@@ -33,12 +33,27 @@
   letter-spacing: var(--type-headline-lg-tracking);
   text-wrap: balance;
 }
-.tools,
+.tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-xs);
+}
 .pager {
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--space-2xs);
+}
+.comments[data-count] {
+  inline-size: auto;
+  min-inline-size: var(--icon-button-size);
+  padding-inline: var(--space-xs);
+  grid-auto-flow: column;
+  gap: var(--space-2xs);
+  font: var(--type-label-button);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .side {
   display: grid;
@@ -120,7 +135,7 @@
 }
 .page[data-phone] .tools {
   float: inline-end;
-  gap: 0;
+  gap: var(--space-sm);
 }
 @container goal (inline-size < 10rem) {
   .page[data-phone] .titleRow {
