@@ -7,11 +7,11 @@ use crate::args::{Page, TaskCommand, TaskFilters};
 use crate::constants::{CLI_CONNECTION, TASK_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
-use crate::http::Http;
+use crate::http::{self, Http};
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
 use super::pages::Paging;
-use super::{Listing, display_field, display_value, list_page};
+use super::{Listing, display_field, display_value, list_page, page_outcome, read_page};
 
 pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> {
     match command {
@@ -26,7 +26,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
         }
         TaskCommand::History { space, task, page } => {
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
-            checkpoints(&space, &task, page, HISTORY).await
+            history(&space, &task, page).await
         }
         TaskCommand::List {
             space,
@@ -38,7 +38,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
         }
         TaskCommand::Outline { space, task, page } => {
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
-            checkpoints(&space, &task, page, OUTLINE).await
+            list_page(&space.session, page, checkpoints(&space, &task, OUTLINE)?).await
         }
         TaskCommand::Show { space, task } => {
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
@@ -274,32 +274,37 @@ fn task_field(item: &Value, field: &str) -> String {
     }
 }
 
-async fn checkpoints(space: &Space, task: &str, page: Page, view: &str) -> Result<Outcome> {
-    list_page(
-        &space.session,
-        page,
-        Listing::builder()
-            .path(space.path(&[TASKS, task, view])?)
-            .command(format!(
-                "task {view} {} --space {}",
-                output::shell_word(task),
-                space.argument()
-            ))
-            .columns(vec![
-                "Chapter",
-                "At",
-                "Agent name",
-                "Headline",
-                "Steps",
-                "Body",
-            ])
-            .fields(vec!["chapter", "at", "agent", "headline", "steps", "body"])
-            .multiline_columns(vec![5])
-            .counted(view == HISTORY)
-            .display_field(outline_field as fn(&Value, &str) -> String)
-            .build(),
-    )
-    .await
+async fn history(space: &Space, task: &str, page: Page) -> Result<Outcome> {
+    let listing = checkpoints(space, task, HISTORY)?;
+    let body = read_page(&space.session, &page, &listing).await?;
+    let mut outcome = page_outcome(&listing, &body)?;
+    let count = body["count"].as_u64().ok_or_else(http::invalid_response)?;
+    if let Value::Array(items) = &mut outcome.body {
+        items.push(json!({"count": count}));
+    }
+    Ok(outcome.with_human_footer(format!("Checkpoints: {count}")))
+}
+
+fn checkpoints(space: &Space, task: &str, view: &str) -> Result<Listing> {
+    Ok(Listing::builder()
+        .path(space.path(&[TASKS, task, view])?)
+        .command(format!(
+            "task {view} {} --space {}",
+            output::shell_word(task),
+            space.argument()
+        ))
+        .columns(vec![
+            "Chapter",
+            "At",
+            "Agent name",
+            "Headline",
+            "Steps",
+            "Body",
+        ])
+        .fields(vec!["chapter", "at", "agent", "headline", "steps", "body"])
+        .multiline_columns(vec![5])
+        .display_field(outline_field as fn(&Value, &str) -> String)
+        .build())
 }
 
 fn outline_field(item: &Value, field: &str) -> String {

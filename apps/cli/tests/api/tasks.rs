@@ -514,11 +514,12 @@ async fn assert_history_pages(server: &Server, space: &str, expected: &[Value]) 
         let command = ["task", "history", "T-1", "--space", space];
         let (first, last) = task_pages(server, &command, mode).await;
         for (page, rows) in [(&first, 0..25), (&last, 25..30)] {
+            let text = String::from_utf8_lossy(&page.stdout);
             if mode == "json" {
+                assert_eq!(text.lines().nth(rows.len()), Some("{\"count\":30}"));
                 assert_eq!(checkpoint_items(page), expected[rows]);
-                assert!(list_items(page).contains(&json!({"count":30})));
             } else {
-                assert!(String::from_utf8_lossy(&page.stdout).ends_with("\nCheckpoints: 30\n"));
+                assert!(text.ends_with("\nCheckpoints: 30\n"));
             }
         }
     }
