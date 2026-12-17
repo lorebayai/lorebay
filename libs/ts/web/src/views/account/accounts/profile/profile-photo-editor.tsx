@@ -194,7 +194,7 @@ export function ProfilePhotoEditor({
             )}
             <Button
               size={compact ? "touch" : "lg"}
-              variant="ghost"
+              variant="secondary"
               disabled={saving}
               onClick={onClose}
             >
