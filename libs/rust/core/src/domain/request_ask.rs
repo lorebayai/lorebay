@@ -574,6 +574,7 @@ fn new_request(
         resolution_option_id: None,
         resolution_text: None,
         picked_up_at: None,
+        reminded_at: None,
         host_kind: None,
         host_target: None,
     })

@@ -1532,6 +1532,7 @@ fn build_host_request_model(
         decision_id: None,
         resolution_option_id: None,
         picked_up_at: None,
+        reminded_at: None,
         prompt: Some(format!("Allow {} to join", identity.name)),
         why: None,
         meanwhile: None,

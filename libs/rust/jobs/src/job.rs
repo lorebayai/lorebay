@@ -63,6 +63,7 @@ pub enum RunMode {
 /// | 13 | `core.settle_held_decisions` | `SETTLE_HELD_DECISIONS_LEASE` | `lorebay-core` |
 /// | 14 | `core.change_lapsed_claims` | `LAPSED_CLAIMS_LEASE` | `lorebay-core` |
 /// | 15 | `core.change_quiet_flags` | `QUIET_FLAGS_LEASE` | `lorebay-core` |
+/// | 16 | `core.add_request_reminders` | `REQUEST_REMINDERS_LEASE` | `lorebay-core` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {
     class: i32,

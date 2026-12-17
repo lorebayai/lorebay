@@ -943,3 +943,9 @@ mod host_kinds;
     reason = "integration scenario assertions fail on unexpected responses"
 )]
 mod held_joins;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario assertions fail on unexpected responses"
+)]
+mod reminders;

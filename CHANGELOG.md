@@ -8,6 +8,19 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Periodic leased Core job `core.add_request_reminders` (`RequestRemindersJob`,
+  `add_request_reminders`, `REQUEST_REMINDERS_LEASE`) records at most one
+  `request.reminder_due` event (`REQUEST_REMINDER_DUE`) with its kept moment
+  facts for each open waiting request once elapsed time exceeds twice its
+  kind's 90-day median wait (or 2 hours while fewer than 10 resolved requests
+  exist in that space or org-wide space-less scope) and
+  `timers.request_reminder` (4 hours by default).
+- **Breaking (schema):** The requests create migration adds nullable
+  `reminded_at` and partial index `space_person_request_status_reminded_at_idx`
+  on `space_person_request`. Recreate development databases.
+- **Breaking (Library):** `lorebay_core::LibrarySettings` adds
+  `request_reminder: Duration`, and `WriteOperation` adds
+  `AddRequestReminders`.
 - **Breaking (Web API, MCP, OpenAPI):** `get_session_start`
   (`GET /v1/namespaces/{namespace}/session-start`,
   `GET /v1/namespaces/{namespace}/agents/{agent}/session-start`, MCP
