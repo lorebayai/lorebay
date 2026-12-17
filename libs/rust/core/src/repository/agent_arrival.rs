@@ -241,11 +241,23 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         key: AckSessionKey<'_>,
         now: DateTimeWithTimeZone,
     ) -> Result<agent_arrival_ack::Model, DbErr> {
+        self.ensure_and_lock_ack_at(key, None, now).await
+    }
+
+    pub async fn ensure_and_lock_ack_at(
+        &self,
+        key: AckSessionKey<'_>,
+        floor_seq: Option<i64>,
+        now: DateTimeWithTimeZone,
+    ) -> Result<agent_arrival_ack::Model, DbErr> {
         if let Some(existing) = self.lock_ack(key).await? {
             return Ok(existing);
         }
-        let max_seq = self.max_seq(key.tenant_id).await?;
-        self.insert_initial_ack(key, max_seq, now).await
+        let floor = match floor_seq {
+            Some(floor) => floor,
+            None => self.max_seq(key.tenant_id).await?,
+        };
+        self.insert_initial_ack(key, floor, now).await
     }
 
     pub async fn upsert_request_floor(
@@ -254,10 +266,9 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         floor_seq: i64,
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        let existing = match self.lock_ack(key).await? {
-            Some(existing) => existing,
-            None => self.insert_initial_ack(key, floor_seq, now).await?,
-        };
+        let existing = self
+            .ensure_and_lock_ack_at(key, Some(floor_seq), now)
+            .await?;
         if floor_seq > existing.request_floor_seq {
             let mut active = existing.into_active_model();
             active.request_floor_seq = Set(floor_seq);

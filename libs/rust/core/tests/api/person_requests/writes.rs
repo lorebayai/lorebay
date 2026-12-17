@@ -15,12 +15,13 @@ use lorebay_core::{
     change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
     change_space_member_role_in, change_task, claim_task, create_knowledge_entry,
     create_space_as_owner, create_space_as_owner_in, create_task, decode_task_id,
-    delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, finish_task, list_arrivals,
-    list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
-    read_knowledge_entry, read_person_request, read_role, read_space, read_task,
-    reject_person_request, remove_person, remove_person_as, remove_space_member, renew_task_claim,
-    review_task, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, ensure_session_arrivals,
+    finish_task, list_arrivals, list_knowledge_versions, move_knowledge_entry, person_by_id,
+    plan_task, read_events, read_knowledge_entry, read_person_request, read_role, read_space,
+    read_task, record_session_start_floor, reject_person_request, remove_person, remove_person_as,
+    remove_space_member, renew_task_claim, review_task, revise_person_request,
+    roll_back_knowledge_entry, rule_knowledge, submit_person_request, submit_person_requests,
+    withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -1581,6 +1582,14 @@ async fn assert_removed_sponsor_arrivals_refused(
     assert_eq!(list_err.code(), "not_found.generic");
     let deliver_err = deliver_ordinary_arrivals(state, agent).await.unwrap_err();
     assert_eq!(deliver_err.code(), "not_found.generic");
+    let floor_err = record_session_start_floor(state, agent, 0)
+        .await
+        .unwrap_err();
+    assert_eq!(floor_err.code(), "not_found.generic");
+    let ensure_err = ensure_session_arrivals(state, agent, None)
+        .await
+        .unwrap_err();
+    assert_eq!(ensure_err.code(), "not_found.generic");
     Ok(())
 }
 
@@ -4290,9 +4299,10 @@ async fn finish_task_opening_review(
         .run_write(async |write| create_task(write, agent, space, task_title).await)
         .await?;
     let done = TaskFinishInput::builder()
-        .result(Some(TaskResult::try_new(
-            Some("Direct review headline".to_owned()),
-            None,
+        .result(Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Direct review headline".to_owned()))
+                .build(),
         )?))
         .review(Some(true))
         .reviewer(Some(ReviewerRef::IdOrUsername(reviewer_id.to_owned())))
@@ -4383,9 +4393,10 @@ async fn finish_task_and_ask_review(
         .run_write(async |write| create_task(write, agent, space, task_title).await)
         .await?;
     let done = TaskFinishInput::builder()
-        .result(Some(TaskResult::try_new(
-            Some("Result headline".to_owned()),
-            None,
+        .result(Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Result headline".to_owned()))
+                .build(),
         )?))
         .ending(TaskEnding::Done)
         .build();
@@ -4418,9 +4429,10 @@ async fn finish_task_and_ask_review_in(
 ) -> anyhow::Result<CreatedTask> {
     let created = create_task(write, agent, space, title.to_owned().try_into()?).await?;
     let done = TaskFinishInput::builder()
-        .result(Some(TaskResult::try_new(
-            Some("Result headline".to_owned()),
-            None,
+        .result(Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Result headline".to_owned()))
+                .build(),
         )?))
         .ending(TaskEnding::Done)
         .build();

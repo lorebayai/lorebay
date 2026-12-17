@@ -341,10 +341,13 @@ pub async fn join_space(
     let mut answer = join_with_code(state, caller, (input, inferred), keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
-    if let Some(agent) = &answer.agent
-        && established.as_ref().map(|agent| &agent.id) != Some(&agent.id)
-    {
-        record_named_call(state, caller, agent).await?;
+    if let Some(agent) = &answer.agent {
+        if established.as_ref().map(|agent| &agent.id) != Some(&agent.id) {
+            record_named_call(state, caller, agent).await?;
+        }
+        if answer.join.as_deref() == Some("pending") {
+            ensure_named_arrivals(state, caller, agent).await?;
+        }
     }
     answer.notice = notice.map(|notice| notice.sentence);
     attach_join_part5(state, caller, &mut answer).await?;
@@ -3460,13 +3463,28 @@ async fn disconnection_reason(
     Ok(lorebay_core::agent_work_reason(&actor.name, None))
 }
 
+fn named_library_caller(caller: &AgentCaller, agent: &AgentIdentity) -> Caller {
+    let mut library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+    library_caller.agent = Some(agent.clone());
+    library_caller
+}
+
 async fn record_named_call(
     state: &AuthState,
     caller: &AgentCaller,
     agent: &AgentIdentity,
 ) -> Result<(), NamedAgentError> {
-    let mut caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    caller.agent = Some(agent.clone());
+    let caller = named_library_caller(caller, agent);
     lorebay_core::record_agent_call(&state.library, &caller).await?;
+    Ok(())
+}
+
+async fn ensure_named_arrivals(
+    state: &AuthState,
+    caller: &AgentCaller,
+    agent: &AgentIdentity,
+) -> Result<(), NamedAgentError> {
+    let caller = named_library_caller(caller, agent);
+    lorebay_core::ensure_session_arrivals(&state.library, &caller, None).await?;
     Ok(())
 }

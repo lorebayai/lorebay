@@ -35,7 +35,7 @@ use super::request_arrivals_format::{
     format_unreadable_request,
 };
 use super::request_decide::database_now;
-use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson, SpaceAccessError};
+use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -211,6 +211,28 @@ pub async fn record_session_start_floor(
     caller: &Caller,
     floor_seq: i64,
 ) -> Result<(), PersonRequestError> {
+    write_session_ack(state, caller, SessionAckInit::RequestFloor(floor_seq)).await
+}
+
+/// Initializes arrival tracking for a session if no watermark row exists yet, without advancing an existing row's floor.
+pub async fn ensure_session_arrivals(
+    state: &LibraryState,
+    caller: &Caller,
+    floor_seq: Option<i64>,
+) -> Result<(), PersonRequestError> {
+    write_session_ack(state, caller, SessionAckInit::Ensure(floor_seq)).await
+}
+
+enum SessionAckInit {
+    Ensure(Option<i64>),
+    RequestFloor(i64),
+}
+
+async fn write_session_ack(
+    state: &LibraryState,
+    caller: &Caller,
+    init: SessionAckInit,
+) -> Result<(), PersonRequestError> {
     let agent_str = caller.agent()?.to_owned();
     let agent_id = require_stored_id(&agent_str)?;
     let tenant_id = require_stored_id(&caller.tenant_id)?;
@@ -218,26 +240,25 @@ pub async fn record_session_start_floor(
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
-            write
-                .handle()
-                .check_live_tenant(&caller.tenant_id)
-                .await
-                .map_err(SpaceAccessError::from)?;
+            super::space_access::check_active_person(write.handle(), caller).await?;
             let (sign_in_id, session_key) = ack_session_pair(caller, agent_id, &agent_str);
-            AgentArrivalRepository::builder()
+            let key = AckSessionKey::builder()
+                .tenant_id(tenant_id)
+                .agent_id(agent_id)
+                .sign_in_id(sign_in_id)
+                .session_key(session_key)
+                .build();
+            let repo = AgentArrivalRepository::builder()
                 .connection(write.transaction())
-                .build()
-                .upsert_request_floor(
-                    AckSessionKey::builder()
-                        .tenant_id(tenant_id)
-                        .agent_id(agent_id)
-                        .sign_in_id(sign_in_id)
-                        .session_key(session_key)
-                        .build(),
-                    floor_seq,
-                    now,
-                )
-                .await?;
+                .build();
+            match init {
+                SessionAckInit::RequestFloor(floor_seq) => {
+                    repo.upsert_request_floor(key, floor_seq, now).await?;
+                }
+                SessionAckInit::Ensure(floor_seq) => {
+                    repo.ensure_and_lock_ack_at(key, floor_seq, now).await?;
+                }
+            }
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })

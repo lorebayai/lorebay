@@ -581,31 +581,40 @@ async fn assert_join_decision_arrival(
 ) {
     let (joiner_id, space_id, applicant) =
         submit_pending_join(server, (alice, charlie), team, name).await;
-    call(
+    let pending_start = call(
         server,
         &applicant,
-        "list_arrivals",
-        json!({"agent_id":joiner_id}),
+        "get_session_start",
+        json!({"agent_id":joiner_id,"session_id":"pending-start"}),
     )
     .await;
+    assert_eq!(pending_start["joins"][0]["state"], "pending");
+    let pending_space = call(
+        server,
+        &applicant,
+        "get_session_start",
+        json!({"agent_id":joiner_id,"session_id":"pending-space","space_id":space_id}),
+    )
+    .await;
+    assert_eq!(pending_space["joins"][0]["state"], "pending");
     let decider_user = pick_join_approver(server, alice_agent, bob_agent).await;
     decide_join_via_web(server, decider_user, &joiner_id, &space_id, action).await;
-    let arrivals = call(
-        server,
-        &applicant,
-        "list_arrivals",
+    for args in [
         json!({"agent_id":joiner_id}),
-    )
-    .await;
-    assert!(
-        arrivals["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["kind"] == "answer"
-                && item["words"].as_str().is_some_and(|w| w.contains(phrase))),
-        "{arrivals}"
-    );
+        json!({"agent_id":joiner_id,"session_id":"pending-start"}),
+        json!({"agent_id":joiner_id,"session_id":"pending-space"}),
+    ] {
+        let arrivals = call(server, &applicant, "list_arrivals", args).await;
+        assert!(
+            arrivals["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["kind"] == "answer"
+                    && item["words"].as_str().is_some_and(|w| w.contains(phrase))),
+            "{arrivals}"
+        );
+    }
 }
 
 async fn pick_join_approver(
