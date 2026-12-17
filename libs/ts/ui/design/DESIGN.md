@@ -693,7 +693,8 @@ here.
   Put its reason below the action by default, or name the missing step in the
   label when there is one. Loading retains the variant's colors and width.
   After `duration-loading-delay`, the visible label crossfades through a
-  slight blur into a centered Spinner. A success state can replace the
+  slight blur into a centered Spinner. A button can keep its label beside the
+  Spinner, as the one that cancels a task does. A success state can replace the
   Spinner with a check and a short confirmation, while the accessible action
   label stays in place. Only supplied icons take an icon slot. Stack request
   actions full width on phones. Use `page-action` for a 40px desktop target

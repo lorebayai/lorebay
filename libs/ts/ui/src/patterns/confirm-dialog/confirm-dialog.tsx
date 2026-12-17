@@ -103,6 +103,8 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   confirmDisabled?: boolean;
   /** Set only while the call is in flight. Passing it, even as false, keeps a disabled confirm button focusable. */
   confirmLoading?: boolean;
+  /** Kept beside the spinner while the call is in flight. */
+  confirmLoadingLabel?: string;
   cancelLabel: ReactNode;
   tone?: "default" | "danger";
   layout?: "sectioned" | "membership-departure";
@@ -383,6 +385,7 @@ function ConfirmDialogBody(
     confirmLabel,
     confirmDisabled,
     confirmLoading,
+    confirmLoadingLabel,
     cancelLabel,
     onConfirm,
   } = props;
@@ -455,6 +458,7 @@ function ConfirmDialogBody(
           size="page-action"
           disabled={confirmDisabled}
           loading={confirmLoading}
+          loadingLabel={confirmLoadingLabel}
           focusableWhenDisabled={confirmLoading !== undefined}
           variant={
             blocked ? "secondary" : tone === "danger" ? "danger" : "primary"
