@@ -593,6 +593,20 @@ async fn persist_ask(
         .build()
         .insert_many(vec![row.clone().into_active_model()])
         .await?;
+    if let Some(person_id) = row.waits_on {
+        super::request_arrivals::record_arrival(
+            write.transaction(),
+            row.tenant_id,
+            super::request_arrivals::NewArrival::request(
+                row.space_id,
+                person_id,
+                row.id,
+                row.from_task_id,
+                row.created_at,
+            ),
+        )
+        .await?;
+    }
     request_event(write, caller, &row, operation, None).await?;
     let (say, inbox) = match row.space_id {
         Some(_) => (

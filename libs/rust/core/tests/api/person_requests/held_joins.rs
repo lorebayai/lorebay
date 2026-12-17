@@ -10,7 +10,7 @@ use lorebay_core::{
     RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskState,
     WaitingRequestFilters, Write, admit_named_agent, agent_join_code, approve_request_in_namespace,
     ask_approval, ask_request, create_space_as_owner, decide_agent_join_in,
-    decline_request_in_namespace, list_waiting_requests, read_agent_admissions,
+    decline_request_in_namespace, list_arrivals, list_waiting_requests, read_agent_admissions,
     read_agent_session_start_spaces, read_person_request_by_id, read_space, remove_agent,
     withdraw_host_request, withdraw_person_request,
 };
@@ -598,7 +598,10 @@ async fn join_needing_a_lead_and_a_host_ok_waits_for_both() {
 }
 
 async fn waits_for_both(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
     let host = web_host(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let host_agent = fixture.agent_named(&host, "Host watcher").await;
     let host_id = Uuid::parse_str(&host.person_id)?;
     let (state, _, _) = held_state(fixture, host_id, false, None);
     let space = create_space_as_owner(
@@ -607,14 +610,26 @@ async fn waits_for_both(fixture: &Fixture) -> anyhow::Result<()> {
         NewSpace::new("Both".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
     )
     .await?;
+    assert!(
+        list_arrivals(&state, &host_agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
     let agent_id = Uuid::now_v7().to_string();
-    let (_, pending) = join_held_agent(
+    let (applicant_caller, pending) = join_held_agent(
         &state,
         &fixture.person,
         &space.id,
         (&agent_id, "Both T10", true),
     )
     .await?;
+    assert!(
+        list_arrivals(&state, &applicant_caller, None)
+            .await?
+            .items
+            .is_empty()
+    );
     assert!(pending.waiting_on.contains(&fixture.person.person_id));
     assert!(pending.waiting_on.contains(&host.person_id));
     let j_id = pending.request.unwrap();
@@ -624,6 +639,11 @@ async fn waits_for_both(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     assert_eq!(after_lead.state, "pending");
 
+    let rotated = list_arrivals(&state, &host_agent, None).await?;
+    assert_eq!(rotated.items.len(), 1, "{rotated:?}");
+    assert_eq!(rotated.items[0].kind, "request");
+    assert_eq!(rotated.items[0].count, Some(1));
+
     let inbox = list_waiting_requests(
         &state,
         &host,
@@ -632,15 +652,35 @@ async fn waits_for_both(fixture: &Fixture) -> anyhow::Result<()> {
         None,
     )
     .await?;
-    let r_id = inbox.items[0].id.clone();
+    approve_join_and_verify_answer(
+        &state,
+        (&fixture.person, &host, &applicant_caller),
+        (&agent_id, &j_id, &inbox.items[0].id),
+    )
+    .await
+}
+
+async fn approve_join_and_verify_answer(
+    state: &LibraryState,
+    (sponsor, host, applicant): (&Caller, &Caller, &Caller),
+    (agent_id, j_id, r_id): (&str, &str, &str),
+) -> anyhow::Result<()> {
     state
         .run_write(async |write| {
-            approve_request_in_namespace(write, &host, &r_id, RequestApproval::default()).await
+            approve_request_in_namespace(write, host, r_id, RequestApproval::default()).await
         })
         .await?;
     assert_eq!(
-        read_agent_admissions(&state, &fixture.person, &agent_id).await?[0].state,
+        read_agent_admissions(state, sponsor, agent_id).await?[0].state,
         "active"
+    );
+    let answered = list_arrivals(state, applicant, None).await?;
+    assert!(
+        answered
+            .items
+            .iter()
+            .any(|item| item.kind == "answer" && item.request_id.as_deref() == Some(j_id)),
+        "{answered:?}"
     );
     Ok(())
 }

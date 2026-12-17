@@ -13,7 +13,9 @@ use crate::helpers::{
 use crate::idempotency;
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
 
-use super::helpers::{body, by_key, creation, knowledge_path, read, setup, submit_path};
+use super::helpers::{
+    body, by_key, creation, knowledge_path, read, requests_path, setup, submit_path,
+};
 
 #[tokio::test]
 async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
@@ -329,26 +331,84 @@ async fn two_sessions_of_same_agent_receive_only_held_task_arrivals_and_claim_mo
     )
     .await;
 
+    let owner_id = initial["waits_on"]["id"].as_str().unwrap();
+    let (q_x, q_y) = ask_pre_claim_questions(&server, &agent, owner_id, (&task_1, &task_2)).await;
+
     space_member(&server, &owner, Method::PATCH, "viewer").await;
-    assert_mcp_arrivals(&server, &agent, Some("sess-a"), &[&req_1["id"]]).await;
-    assert_mcp_arrivals(&server, &agent, Some("sess-b"), &[&req_2["id"]]).await;
-    assert_mcp_arrivals(&server, &agent_two, None, &[&req_3["id"]]).await;
+    assert_initial_session_arrivals(&server, (&agent, &agent_two), (&req_1, &req_2, &req_3)).await;
+
+    answer_request(&server, &owner, q_x["id"].as_str().unwrap(), "Answer X").await;
+    answer_request(&server, &owner, q_y["id"].as_str().unwrap(), "Answer Y").await;
+    assert_mcp_arrivals(&server, &agent, Some("sess-b"), &[&q_y["id"]]).await;
 
     assert_claim_moves_mcp_arrivals(
         &server,
-        (&agent, &agent_two),
-        &task_1,
-        (&req_1, &req_2, &req_3),
+        (&owner, &agent, &agent_two),
+        (&task_1, owner_id),
+        (&req_1, &q_x),
     )
     .await;
+    let fresh = call(
+        &server,
+        &agent,
+        "list_arrivals",
+        json!({"session_id": "sess-fresh"}),
+    )
+    .await;
+    assert_eq!(fresh["items"], json!([]), "{fresh}");
     server.stop().await;
+}
+
+async fn ask_pre_claim_questions(
+    server: &Server,
+    agent: &Value,
+    owner_id: &str,
+    (task_1, task_2): (&Value, &Value),
+) -> (Value, Value) {
+    let q_x = call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":owner_id,"task_id":task_1["task_id"],"question":"X before claim?","wait":false,"session_id":"sess-a"}),
+    )
+    .await;
+    let q_y = call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":owner_id,"task_id":task_2["task_id"],"question":"Y before claim?","wait":false,"session_id":"sess-b"}),
+    )
+    .await;
+    (q_x, q_y)
+}
+
+async fn assert_initial_session_arrivals(
+    server: &Server,
+    (agent, agent_two): (&Value, &Value),
+    (req_1, req_2, req_3): (&Value, &Value, &Value),
+) {
+    assert_mcp_arrivals(server, agent, Some("sess-a"), &[&req_1["id"]]).await;
+    assert_mcp_arrivals(server, agent, Some("sess-a"), &[]).await;
+    assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
+    assert_mcp_arrivals(server, agent, Some("sess-b"), &[]).await;
+    assert_mcp_arrivals(server, agent_two, None, &[&req_3["id"]]).await;
+    assert_mcp_arrivals(server, agent_two, None, &[]).await;
+}
+
+async fn answer_request(server: &Server, owner: &Value, request_id: &str, text: &str) {
+    let path = format!("{}/{request_id}/answer", requests_path());
+    body(
+        request(server, owner, Method::POST, &path, json!({"text": text})).await,
+        StatusCode::OK,
+    )
+    .await;
 }
 
 async fn assert_claim_moves_mcp_arrivals(
     server: &Server,
-    (agent, agent_two): (&Value, &Value),
-    task_1: &Value,
-    (req_1, req_2, req_3): (&Value, &Value, &Value),
+    (owner, agent, agent_two): (&Value, &Value, &Value),
+    (task_1, owner_id): (&Value, &str),
+    (req_1, q_x): (&Value, &Value),
 ) {
     assert_claim_renew_preserves_arrivals(server, agent, task_1, (req_1, req_2)).await;
     let moved = invoke(
@@ -360,14 +420,26 @@ async fn assert_claim_moves_mcp_arrivals(
     )
     .await;
     assert_eq!(moved["isError"], false, "{moved}");
-    assert_arrived_ids(&moved, &[&req_1["id"], &req_2["id"]]);
+    assert_arrived_ids(&moved, &[&q_x["id"]]);
     assert!(moved["content"].as_array().unwrap().iter().any(|block| {
         block["text"]
             .as_str()
-            .is_some_and(|text| text.starts_with("Arrived\n") && text.contains("alice"))
+            .is_some_and(|text| text.starts_with("Arrived\n") && text.contains("Answer X"))
     }));
     assert_mcp_arrivals(server, agent, Some("sess-a"), &[]).await;
-    assert_mcp_arrivals(server, agent_two, None, &[&req_3["id"]]).await;
+
+    answer_request(server, owner, req_1["id"].as_str().unwrap(), "Next").await;
+    assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_1["id"]]).await;
+    assert_mcp_arrivals(server, agent, Some("sess-a"), &[]).await;
+
+    let q_z = call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":owner_id,"task_id":task_1["task_id"],"question":"Z for agent_two?","wait":false,"session_id":"sess-b"}),
+    )
+    .await;
+    answer_request(server, owner, q_z["id"].as_str().unwrap(), "Answer Z").await;
 
     let default_moved = invoke(
         server,
@@ -377,8 +449,8 @@ async fn assert_claim_moves_mcp_arrivals(
         NEWEST_VERSION,
     )
     .await;
-    assert_arrived_ids(&default_moved, &[&req_1["id"], &req_3["id"]]);
-    assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
+    assert_arrived_ids(&default_moved, &[&q_z["id"]]);
+    assert_mcp_arrivals(server, agent, Some("sess-b"), &[]).await;
 }
 
 async fn assert_claim_renew_preserves_arrivals(

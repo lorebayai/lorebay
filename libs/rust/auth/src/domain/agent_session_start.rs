@@ -1,9 +1,9 @@
 use std::slice::from_ref;
 
 use lorebay_core::{
-    AgentIdentity, Caller, CallerError, PageOptions, SpacePart5, and_list, person_by_id,
-    read_agent_session_start_spaces, read_agent_session_start_tasks, read_agent_waiting,
-    read_space, read_space_knowledge_part5, resolve_space,
+    AgentIdentity, ArrivalsList, Caller, CallerError, PageOptions, SpacePart5, and_list,
+    person_by_id, read_agent_session_start_spaces, read_agent_session_start_tasks,
+    read_agent_waiting, read_space, read_space_knowledge_part5, resolve_space,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -52,7 +52,8 @@ pub async fn read_space_session_start(
     let (row, mut connection) = connection_caller(state, caller).await?;
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
     connection.agent = Some(agent.clone());
-    let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    let mut caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    caller.agent_session_key = session.map(str::to_owned);
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
@@ -62,6 +63,8 @@ pub async fn read_space_session_start(
     let space = read_space(&state.library, &caller, space_id).await?;
     let part2 = read_agent_session_start_tasks(&state.library, &caller).await?;
     let waiting = read_agent_waiting(&state.library, &caller, row.posts).await?;
+    lorebay_core::record_session_start_floor(&state.library, &caller, waiting.arrival_floor_seq)
+        .await?;
     let part5 = read_space_knowledge_part5(&state.library, &caller, &space.id).await?;
     let text = compose_session_text(&part2.text, Some(&part5.text));
     Ok(json!({
@@ -104,7 +107,8 @@ pub async fn get_session_start(
     };
     if let Some(selected) = selected {
         connection.agent = Some(selected.clone());
-        let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+        let mut selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+        selected_caller.agent_session_key = session.map(str::to_owned);
         if agent.is_none() {
             lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
         }
@@ -200,6 +204,31 @@ async fn connection_caller(
     Ok((row, agent_caller))
 }
 
+pub async fn list_agent_arrivals(
+    state: &AuthState,
+    caller: &Caller,
+    agent: &str,
+    session: Option<&str>,
+    seen: Option<&str>,
+) -> Result<ArrivalsList, NamedAgentError> {
+    super::named_agents::validate_session_key(session)?;
+    let (_, mut connection) = connection_caller(state, caller).await?;
+    let selected = selected_agent(
+        state.database.connection(),
+        &connection.tenant_id,
+        &connection.agent_sign_in_id,
+        Some(agent),
+        session,
+    )
+    .await?
+    .ok_or(NamedAgentError::NotFound)?;
+    connection.agent = Some(selected);
+    let mut selected_caller = VerifiedCaller::Agent(connection).library_caller();
+    selected_caller.agent_session_key = session.map(str::to_owned);
+    lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
+    Ok(lorebay_core::list_arrivals(&state.library, &selected_caller, seen).await?)
+}
+
 async fn named_start(
     state: &AuthState,
     connection: &AgentCaller,
@@ -207,15 +236,16 @@ async fn named_start(
     (session, space): (Option<&str>, Option<&str>),
     generic: bool,
 ) -> Result<Value, NamedAgentError> {
-    let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    let mut caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    caller.agent_session_key = session.map(str::to_owned);
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &caller, &agent.id).await?;
     let has_active_memberships = admissions.iter().any(|row| row.state == "active");
-    let pending = admissions
+    let pending: Vec<_> = admissions
         .into_iter()
         .filter(|row| row.state == "pending")
-        .collect::<Vec<_>>();
+        .collect();
     let (sponsor, target_space) = read_sponsor_and_target(state, &caller, space).await?;
     let selected_part5 = match target_space {
         Some(target) => match resolve_target_part5(state, &caller, &pending, &target.id).await? {
@@ -230,6 +260,8 @@ async fn named_start(
         return Ok(pending_start_response(&pending));
     }
     let waiting = read_agent_waiting(&state.library, &caller, generic).await?;
+    lorebay_core::record_session_start_floor(&state.library, &caller, waiting.arrival_floor_seq)
+        .await?;
     if selected_part5.is_none() && without_active_memberships {
         return Ok(
             json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting.elsewhere,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, &caller).await?)}),
@@ -249,7 +281,7 @@ async fn named_start(
     let part5 = match selected_part5 {
         Some(part5) => Some(part5),
         None if spaces.items.len() == 1 && spaces.next_cursor.is_none() => {
-            Some(read_space_knowledge_part5(&state.library, &caller, &spaces.items[0].id).await?)
+            Some(read_space_knowledge_part5(&state.library, caller, &spaces.items[0].id).await?)
         }
         None => None,
     };

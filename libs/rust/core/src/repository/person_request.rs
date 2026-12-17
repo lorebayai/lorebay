@@ -563,35 +563,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .all(self.connection)
             .await
     }
-    pub async fn asked_by_agent(
-        &self,
-        tenant: &str,
-        person: &str,
-        agent: &str,
-    ) -> Result<Vec<Model>, DbErr> {
-        let accessible = Query::select()
-            .column(member::Column::SpaceId)
-            .from(member::Entity)
-            .and_where(Expr::col(member::Column::AccountId).eq(stored_id(person)))
-            .and_where(member::Column::AgentId.eq(stored_id(agent)))
-            .and_where(member::Column::State.eq("active"))
-            .to_owned();
-        let active = Query::select()
-            .column(space_person::Column::Id)
-            .from(space_person::Entity)
-            .and_where(Expr::col(space_person::Column::TenantId).eq(stored_id(tenant)))
-            .and_where(Expr::col(space_person::Column::RemovedAt).is_null())
-            .to_owned();
-        Entity::find()
-            .filter(Column::TenantId.eq(stored_id(tenant)))
-            .filter(Column::RequestedBy.eq(stored_id(person)))
-            .filter(Column::RequestedBy.in_subquery(active))
-            .filter(Column::RequesterAgentId.eq(stored_id(agent)))
-            .filter(Column::Status.eq("pending"))
-            .filter(Column::SpaceId.in_subquery(accessible))
-            .all(self.connection)
-            .await
-    }
 
     pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
         let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {

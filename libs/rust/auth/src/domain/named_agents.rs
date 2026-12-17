@@ -84,6 +84,8 @@ pub enum NamedAgentError {
     SpaceFailure(SpaceError),
     #[error("This operation needs the agent's sponsor.")]
     SponsorRequired,
+    #[error("{detail}")]
+    Validation { field: &'static str, detail: String },
     #[error("The tool's vendor does not match this agent's vendor.")]
     VendorMismatch,
 }
@@ -146,6 +148,10 @@ impl From<lorebay_core::PersonRequestError> for NamedAgentError {
         match error {
             lorebay_core::PersonRequestError::Caller(error) => Self::Caller(error),
             lorebay_core::PersonRequestError::Access(error) => Self::Space(error),
+            lorebay_core::PersonRequestError::NotFound => Self::NotFound,
+            lorebay_core::PersonRequestError::Validation { field, detail } => {
+                Self::Validation { field, detail }
+            }
             error => Self::Internal(error.into()),
         }
     }

@@ -2,10 +2,10 @@ use lorebay_core::{
     CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState,
     ListedDirectoryPerson, Page, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite,
     Write, WriteOperation, add_checkpoint, cancel_task, change_task, claim_task, create_task,
-    decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_directory_people,
-    list_space_members, list_spaces, list_task_groups, plan_task, read_checkpoint,
-    read_review_outcome, read_space, read_task_by_id, read_task_history, read_verified_item,
-    renew_task_claim, review_task, verify_task,
+    decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_arrivals,
+    list_directory_people, list_space_members, list_spaces, list_task_groups, plan_task,
+    read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
+    read_verified_item, renew_task_claim, review_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -62,6 +62,9 @@ pub(super) async fn call(
         ToolName::AddCheckpoint => append(state, caller, &arguments).await,
         ToolName::UploadAgentFile => files::upload(state, streams, caller, &arguments).await,
         ToolName::LinkFile => files::link(state, caller, &arguments).await,
+        ToolName::ListArrivals => {
+            value(list_arrivals(state, caller, arguments.optional_string("seen").as_deref()).await?)
+        }
         ToolName::ListFiles => files::list(state, caller, &arguments).await,
         ToolName::GetFile => files::read(state, streams, caller, &arguments).await,
         ToolName::GetAgentFileUrl => {

@@ -15,6 +15,7 @@ use task_helpers::{create as create_task, space_member, tasks_path};
 
 use helpers::*;
 
+mod arrivals;
 mod batches;
 pub(crate) mod helpers;
 mod revisions;

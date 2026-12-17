@@ -29,6 +29,7 @@ pub(crate) enum ToolName {
     GetTask,
     GetTaskHistory,
     LinkFile,
+    ListArrivals,
     ListFiles,
     ListKnowledge,
     ListMembers,
@@ -61,6 +62,7 @@ impl ToolName {
             Self::GetTask => "get_task",
             Self::GetTaskHistory => "get_task_history",
             Self::LinkFile => "link_file",
+            Self::ListArrivals => "list_arrivals",
             Self::ListFiles => "list_files",
             Self::ListKnowledge => "list_knowledge",
             Self::ListMembers => "list_members",
@@ -138,11 +140,22 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::get_person_request(),
         knowledge::revise_person_request(),
         knowledge::withdraw_request(),
+        list_arrivals(),
     ]
 }
 
 const KEY_DESCRIPTION: &str =
     " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
+
+fn list_arrivals() -> (ToolName, Tool) {
+    tool(
+        ToolName::ListArrivals,
+        "List what arrived for this session since its last call: handoffs, answers, cancellations and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
+        &[],
+        true,
+    )
+}
 
 fn get_space() -> (ToolName, Tool) {
     tool(

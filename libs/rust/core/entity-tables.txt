@@ -1,4 +1,7 @@
 agent_activity
+agent_arrival
+agent_arrival_ack
+agent_arrival_counter
 agent_departure_notice
 consumer_position
 event

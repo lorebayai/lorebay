@@ -561,6 +561,22 @@ async fn persist_batches(
     transaction: &DatabaseTransaction,
     batches: &[PreparedBatch],
 ) -> Result<(), PersonRequestError> {
+    let mut arrivals = Vec::new();
+    let mut tenant_id = None;
+    for batch in batches {
+        if batch.opened
+            && let Some(person_id) = batch.parent.waits_on
+        {
+            tenant_id = Some(batch.parent.tenant_id);
+            arrivals.push(super::request_arrivals::NewArrival::request(
+                batch.parent.space_id,
+                person_id,
+                batch.parent.id,
+                batch.parent.from_task_id,
+                batch.parent.created_at,
+            ));
+        }
+    }
     let parents = batches
         .iter()
         .filter(|batch| batch.opened)
@@ -582,6 +598,9 @@ async fn persist_batches(
         .build()
         .insert_many(proposals)
         .await?;
+    if let Some(tenant_id) = tenant_id {
+        super::request_arrivals::record_arrivals(transaction, tenant_id, arrivals).await?;
+    }
     Ok(())
 }
 

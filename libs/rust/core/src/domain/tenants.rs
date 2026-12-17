@@ -18,7 +18,9 @@ use uuid::Uuid;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{agent_activity, space_tenant};
 use crate::operation::object_refs;
-use crate::repository::{AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository};
+use crate::repository::{
+    AgentArrivalRepository, AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository,
+};
 use crate::{
     CREATOR_ACCOUNT_ID, CallTarget, Caller, CallerError, TENANT_KIND, TenantKind, Write,
     WriteOperation, WriteSubject,
@@ -328,6 +330,11 @@ async fn delete_tenant_with_target(
         DeletionTarget::PersonalNamespace => PurgeClass::Hour,
     };
     AgentDepartureNoticeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_for_tenant(tenant.id)
+        .await?;
+    AgentArrivalRepository::builder()
         .connection(write.transaction())
         .build()
         .delete_for_tenant(tenant.id)

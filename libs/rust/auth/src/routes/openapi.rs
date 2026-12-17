@@ -24,6 +24,7 @@ use crate::me::{self, namespaces};
     agents::disconnect_sign_in,
     agents::join,
     agents::session_start,
+    agents::agent_arrivals,
     agents::agent_session_start,
     agents::approve,
     agents::decline,

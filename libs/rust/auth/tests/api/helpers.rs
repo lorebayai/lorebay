@@ -925,6 +925,18 @@ impl AuthHarness {
             Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
         )
         .await?;
+        for table in [
+            "agent_arrival_ack",
+            "agent_arrival",
+            "agent_arrival_counter",
+        ] {
+            total += count_where(
+                conn,
+                table,
+                Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
+            )
+            .await?;
+        }
         total += count_where(
             conn,
             "account_deletion",

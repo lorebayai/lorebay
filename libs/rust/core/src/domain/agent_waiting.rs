@@ -9,8 +9,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::repository::{
-    MemberRepository, PersonRepository, SpaceReach, WaitingAccess, WaitingRequestRepository,
-    WaitingSelection,
+    AgentArrivalRepository, MemberRepository, PersonRepository, SpaceReach, WaitingAccess,
+    WaitingRequestRepository, WaitingSelection,
 };
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState, OperationHandle,
@@ -34,6 +34,9 @@ pub struct AgentWaiting {
     pub items: Vec<WaitingRequest>,
     pub more: u64,
     pub elsewhere: u64,
+    #[serde(skip)]
+    #[builder(default = 0)]
+    pub arrival_floor_seq: i64,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -84,28 +87,47 @@ pub async fn read_agent_waiting(
                     now,
                 )
                 .await?;
-                if readable == 0 && elsewhere == 0 {
-                    return Ok(AgentWaiting {
-                        text: String::new(),
-                        items: Vec::new(),
-                        more: 0,
-                        elsewhere: 0,
-                    });
-                }
-                let settings = state.settings();
-                let input =
-                    waiting_words_input(settings, handle.transaction(), caller, &agent.name)
-                        .await?;
-                let tail = settings
-                    .server_words
-                    .render(ServerWordPlace::InboxTail, &input);
-                let candidates = requests
-                    .into_iter()
-                    .map(|request| worded_request(request, &input, generic));
-                fill_waiting(candidates, readable, elsewhere, &agent.name, tail)
+                let arrival_floor_seq = AgentArrivalRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .max_seq(require_stored_id(&caller.tenant_id)?)
+                    .await?;
+                format_agent_waiting(
+                    (state, handle.transaction(), caller),
+                    (&agent.name, generic),
+                    (requests, readable, elsewhere, arrival_floor_seq),
+                )
+                .await
             },
         )
         .await
+}
+
+async fn format_agent_waiting(
+    (state, transaction, caller): (&LibraryState, &DatabaseTransaction, &Caller),
+    (agent_name, generic): (&str, bool),
+    (requests, readable, elsewhere, arrival_floor_seq): (Vec<PersonRequestListItem>, u64, u64, i64),
+) -> Result<AgentWaiting, PersonRequestError> {
+    if readable == 0 && elsewhere == 0 {
+        return Ok(AgentWaiting {
+            text: String::new(),
+            items: Vec::new(),
+            more: 0,
+            elsewhere: 0,
+            arrival_floor_seq,
+        });
+    }
+    let settings = state.settings();
+    let input = waiting_words_input(settings, transaction, caller, agent_name).await?;
+    let tail = settings
+        .server_words
+        .render(ServerWordPlace::InboxTail, &input);
+    let candidates = requests
+        .into_iter()
+        .map(|request| worded_request(request, &input, generic));
+    let mut waiting = fill_waiting(candidates, readable, elsewhere, agent_name, tail)?;
+    waiting.arrival_floor_seq = arrival_floor_seq;
+    Ok(waiting)
 }
 
 const WAITING_TEXT_LIMIT: usize = 2000;
@@ -345,6 +367,7 @@ fn fill_waiting(
         items,
         more,
         elsewhere,
+        arrival_floor_seq: 0,
     })
 }
 

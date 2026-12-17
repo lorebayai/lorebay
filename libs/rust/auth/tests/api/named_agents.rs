@@ -2091,11 +2091,13 @@ async fn assert_agent_space_creation_and_locks(
     assert_eq!(created.space.name, "Refreshed role space");
     lorebay_core::record_agent_call(&auth.library, &fresh_caller).await?;
     lorebay_core::consume_departure_notice(&auth.library, &fresh_caller).await?;
-    let before_response = harness
+    let before_records: usize = harness
         .records
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .len();
+        .iter()
+        .map(Vec::len)
+        .sum();
     let response =
         lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None)
             .await?;
@@ -2108,8 +2110,10 @@ async fn assert_agent_space_creation_and_locks(
             .records
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .len(),
-        before_response
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>(),
+        before_records
     );
 
     assert_eq!(fresh_caller.org_role, Some(lorebay_core::OrgRole::Member));
@@ -5264,6 +5268,14 @@ async fn move_history_id_after_current(
     tx.execute(
         &Query::update()
             .table(Alias::new("space_agent_approval"))
+            .value(Alias::new("request_id"), high)
+            .and_where(Expr::col(Alias::new("request_id")).eq(prior))
+            .to_owned(),
+    )
+    .await?;
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("agent_arrival"))
             .value(Alias::new("request_id"), high)
             .and_where(Expr::col(Alias::new("request_id")).eq(prior))
             .to_owned(),

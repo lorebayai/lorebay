@@ -47,9 +47,9 @@ use crate::entity::{
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
-    AgentFileRepository, CheckpointRepository, NamespaceTaskAfter, NamespaceTaskQuery,
-    PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskListFilter,
-    TaskRepository, TaskResultRepository,
+    AgentArrivalRepository, AgentFileRepository, CheckpointRepository, NamespaceTaskAfter,
+    NamespaceTaskQuery, PersonRequestRepository, RequestAssignmentRepository, SpaceRepository,
+    TaskListFilter, TaskRepository, TaskResultRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
@@ -813,6 +813,11 @@ pub async fn delete_task(
         .connection(transaction)
         .build()
         .delete_for_task(task.id)
+        .await?;
+    AgentArrivalRepository::builder()
+        .connection(transaction)
+        .build()
+        .clear_or_delete_for_task(require_stored_id(&caller.tenant_id)?, task.id)
         .await?;
     TaskRepository::builder()
         .connection(transaction)

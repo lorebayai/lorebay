@@ -952,6 +952,20 @@ async fn resolve_immediate(
     host_effect(write, row, &decider, (operation, &input)).await?;
     request_event(write, caller, row, operation, Some("pending")).await?;
     settle_attached_joins(write, caller, row, operation, now).await?;
+    if let Some(agent_id) = row.requester_agent_id {
+        super::request_arrivals::record_arrival(
+            write.transaction(),
+            row.tenant_id,
+            super::request_arrivals::NewArrival::answer(
+                (row.space_id, agent_id),
+                (row.id, row.from_task_id),
+                row.decision_id,
+                row.decided_by,
+                now.fixed_offset(),
+            ),
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -1263,7 +1277,7 @@ async fn settle_hold(
     write: &mut Write<'_>,
     row: &mut space_person_request::Model,
     hold: &space_request_hold::Model,
-    _now: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<bool, PersonRequestError> {
     let decider = KindDecider {
         tenant_id: hold.tenant_id,
@@ -1309,7 +1323,30 @@ async fn settle_hold(
         hold.deadline_at.with_timezone(&Utc),
         (refs, metadata),
     );
+    record_held_settlement_answer(write, row, now).await?;
     Ok(true)
+}
+
+async fn record_held_settlement_answer(
+    write: &mut Write<'_>,
+    row: &space_person_request::Model,
+    now: DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    if let Some(agent_id) = row.requester_agent_id {
+        super::request_arrivals::record_arrival(
+            write.transaction(),
+            row.tenant_id,
+            super::request_arrivals::NewArrival::answer(
+                (row.space_id, agent_id),
+                (row.id, row.from_task_id),
+                row.decision_id,
+                row.decided_by,
+                now.fixed_offset(),
+            ),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 fn request_label(row: &space_person_request::Model) -> String {

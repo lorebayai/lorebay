@@ -1,6 +1,7 @@
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
+use super::request_arrivals::restamp_task_arrivals;
 use super::task_access::{TaskAction, check_task, claim_state_error};
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, full_task};
@@ -18,27 +19,9 @@ pub async fn claim_task(
     let (agent, task) = begin_claim(write, caller, target).await?;
     let original = task.clone();
     let mut task = task;
-    match task.state.as_str() {
-        "planned" => {
-            let time = write.now_millis()?;
-            record_state_change(&mut task, caller, time)?;
-            task.state = "working".to_owned();
-            task.state_reason = None;
-            task.person_id = require_stored_id(&caller.person_id)?;
-            task.started_at = task.started_at.or(Some(stored_time(time)?));
-            task.claimed_at = Some(stored_time(time)?);
-        }
-        "working" | "waiting" => {}
-        _ => return Err(claim_state_error(&task, caller).into()),
-    }
-    task.holder = Some(agent);
-    task.agent_id = Some(agent);
-    set_holding_session(&mut task, caller);
+    let time = write.now_millis()?;
+    prepare_claim(&mut task, caller, agent, time)?;
     let unchanged = task == original;
-    if original.state == "planned" {
-        task.claim_lapsed_at = None;
-        task.lapsed_holder = None;
-    }
     super::task_leases::renew(write, caller, &mut task).await?;
     if original.state == "planned" {
         super::task_leases::flag_event(
@@ -49,6 +32,11 @@ pub async fn claim_task(
             write.now_millis()?,
         )?;
     }
+    let task_id = task.id;
+    let session_moved = original
+        .holding_sign_in_id
+        .zip(original.holding_session_key.as_deref())
+        != caller.holding_session();
     if unchanged {
         let result = full_task(
             &caller.tenant_id,
@@ -61,7 +49,42 @@ pub async fn claim_task(
         write.finish_without_record();
         return Ok(result);
     }
-    save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
+    let result = save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await?;
+    if session_moved {
+        restamp_task_arrivals(
+            write.transaction(),
+            require_stored_id(&caller.tenant_id)?,
+            task_id,
+        )
+        .await?;
+    }
+    Ok(result)
+}
+
+fn prepare_claim(
+    task: &mut space_task::Model,
+    caller: &Caller,
+    agent: uuid::Uuid,
+    time: i64,
+) -> Result<(), TaskError> {
+    match task.state.as_str() {
+        "planned" => {
+            record_state_change(task, caller, time)?;
+            task.state = "working".to_owned();
+            task.state_reason = None;
+            task.person_id = require_stored_id(&caller.person_id)?;
+            task.started_at = task.started_at.or(Some(stored_time(time)?));
+            task.claimed_at = Some(stored_time(time)?);
+            task.claim_lapsed_at = None;
+            task.lapsed_holder = None;
+        }
+        "working" | "waiting" => {}
+        _ => return Err(claim_state_error(task, caller).into()),
+    }
+    task.holder = Some(agent);
+    task.agent_id = Some(agent);
+    set_holding_session(task, caller);
+    Ok(())
 }
 
 /// Renews the task's claim lease only when the calling session holds it, leaving other tasks and `quiet` untouched.
