@@ -11,8 +11,12 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::stored::{require_stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
-use super::task_leases::{TASK_FINISHED, renew, task_event};
+use super::task_leases::{TASK_FINISHED, TaskFinishDelivery, renew, task_event_with_delivery};
 use super::task_results::record_result;
+use super::task_review::{
+    ReviewAskOutcome, ReviewerRef, ask_task_review, direct_delivery_say, prelock_review_space,
+    validate_reviewer_ref,
+};
 use super::task_state::change_state;
 use super::task_verified::{VerifiedItemInput, prepare_verified_items};
 use super::tasks::{settle_task_requests, task_write_response};
@@ -65,6 +69,10 @@ pub struct TaskFinishInput {
     pub result: Option<TaskResult>,
     #[builder(default = None)]
     pub verified: Option<Vec<VerifiedItemInput>>,
+    #[builder(default = None)]
+    pub review: Option<bool>,
+    #[builder(default = None)]
+    pub reviewer: Option<ReviewerRef>,
     pub ending: TaskEnding,
 }
 
@@ -134,16 +142,13 @@ pub async fn finish_task(
     target: TaskTarget<'_>,
     input: TaskFinishInput,
 ) -> Result<TaskWrite, TaskError> {
-    if input.verified.is_some() && !matches!(input.ending, TaskEnding::Done) {
-        return Err(TaskError::Validation {
-            field: "result.verified",
-            code: "invalid",
-            detail: "Send result.verified only when finishing a task as done.".into(),
-        });
-    }
+    validate_finish_input(&input)?;
     write
         .begin_operation(caller, WriteOperation::FinishTask, target.into())
         .await??;
+    if input.review == Some(true) || input.reviewer.is_some() {
+        prelock_review_space(write, caller, target).await?;
+    }
     let mut task = check_task(write.access(), caller, target.check(TaskAction::Change)).await?;
     renew(write, caller, &mut task).await?;
     if task.state == "done"
@@ -151,6 +156,8 @@ pub async fn finish_task(
         && input.title.is_none()
         && input.result.is_none()
         && input.verified.is_none()
+        && input.review.is_none()
+        && input.reviewer.is_none()
     {
         write.finish_without_record();
         return task_write_response(write, caller, task, Vec::new()).await;
@@ -159,6 +166,40 @@ pub async fn finish_task(
         return Err(TaskAccessError::StateInvalid(task.state).into());
     }
     finish_active_task(write, caller, task, input).await
+}
+
+fn validate_finish_input(input: &TaskFinishInput) -> Result<(), TaskError> {
+    if input.verified.is_some() && !matches!(input.ending, TaskEnding::Done) {
+        return Err(TaskError::Validation {
+            field: "result.verified",
+            code: "invalid",
+            detail: "Send result.verified only when finishing a task as done.".into(),
+        });
+    }
+    if (input.review.is_some() || input.reviewer.is_some())
+        && !matches!(input.ending, TaskEnding::Done)
+    {
+        return Err(TaskError::Validation {
+            field: if input.reviewer.is_some() {
+                "reviewer"
+            } else {
+                "review"
+            },
+            code: "invalid",
+            detail: "Ask for review only when finishing a task as done.".into(),
+        });
+    }
+    if input.review == Some(false) && input.reviewer.is_some() {
+        return Err(TaskError::Validation {
+            field: "review",
+            code: "invalid",
+            detail: "Do not set review to false when naming a reviewer.".into(),
+        });
+    }
+    if let Some(reviewer) = input.reviewer.as_ref() {
+        validate_reviewer_ref(reviewer, false)?;
+    }
+    Ok(())
 }
 
 async fn finish_active_task(
@@ -185,6 +226,8 @@ async fn finish_active_task(
         .map(|items| prepare_verified_items(&key, items, &mut sanitizer))
         .transpose()?
         .unwrap_or_default();
+    let review_asked = input.review == Some(true) || input.reviewer.is_some();
+    let is_done = matches!(input.ending, TaskEnding::Done);
     apply_ending(
         write,
         caller,
@@ -199,14 +242,61 @@ async fn finish_active_task(
         .update(task.into_active_model().reset_all())
         .await?;
     let task = settle_task_requests(write, caller, task, has_result).await?;
-    task_event(
+    finish_review_and_events(
+        write,
+        caller,
+        task,
+        (before_state, now, sanitizer),
+        (is_done, review_asked, input.reviewer),
+    )
+    .await
+}
+
+async fn finish_review_and_events(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: task::Model,
+    (before_state, now, sanitizer): (String, i64, TextSanitizer),
+    (is_done, review_asked, reviewer): (bool, bool, Option<ReviewerRef>),
+) -> Result<TaskWrite, TaskError> {
+    let (delivery, mut say) = if is_done && review_asked {
+        let outcome = ask_task_review(
+            write,
+            caller,
+            (&task, reviewer.as_ref()),
+            WriteOperation::FinishTask,
+            now,
+        )
+        .await?;
+        let delivery = match outcome {
+            ReviewAskOutcome::Opened { .. } => TaskFinishDelivery::OpenedResult,
+            ReviewAskOutcome::NoReviewerYet => TaskFinishDelivery::NoReviewerYet,
+        };
+        (delivery, outcome.into_say())
+    } else {
+        (TaskFinishDelivery::WithoutReview, None)
+    };
+    task_event_with_delivery(
         write,
         &caller.tenant_id,
         &task,
-        (TASK_FINISHED, &before_state),
+        (TASK_FINISHED, &before_state, delivery),
         now,
     )?;
-    task_write_response(write, caller, task, sanitizer.into_removals()).await
+    let mut written = task_write_response(write, caller, task, sanitizer.into_removals()).await?;
+    if say.is_none()
+        && is_done
+        && !review_asked
+        && written.read.task.planner.is_none()
+        && written.read.task.planner_agent_id.is_none()
+    {
+        say = Some(direct_delivery_say(
+            &written.read.task.key,
+            &written.read.task.person,
+        ));
+    }
+    written.say = say;
+    Ok(written)
 }
 
 async fn apply_ending(

@@ -634,6 +634,7 @@ fn request_checks(table: &mut TableCreateStatement) {
                 "agent_join",
                 "question",
                 "approval",
+                "result",
             ]),
         ))
         .check((
@@ -649,6 +650,17 @@ fn request_checks(table: &mut TableCreateStatement) {
                         .add(Expr::col(SpacePersonRequest::HostTargetKind).is_not_null())
                         .add(Expr::col(SpacePersonRequest::HostTarget).is_not_null())
                         .add(length(SpacePersonRequest::HostTargetKind).between(1, 64)),
+                ),
+        ))
+        .check((
+            "space_person_request_result_check",
+            Cond::any()
+                .add(Expr::col(SpacePersonRequest::Kind).ne("result"))
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::FromTaskId).is_not_null())
+                        .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
+                        .add(Expr::col(SpacePersonRequest::Blocking).eq(false)),
                 ),
         ));
 }
@@ -715,6 +727,17 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 SpacePersonRequest::RequesterAgentId,
             ],
         ),
+        Index::create()
+            .name("space_person_request_from_task_id_key")
+            .table(SpacePersonRequest::Table)
+            .col(SpacePersonRequest::FromTaskId)
+            .unique()
+            .and_where(
+                Expr::col(SpacePersonRequest::Kind)
+                    .eq("result")
+                    .and(Expr::col(SpacePersonRequest::Status).eq("pending")),
+            )
+            .to_owned(),
         Index::create()
             .name("space_person_request_status_reminded_at_idx")
             .table(SpacePersonRequest::Table)

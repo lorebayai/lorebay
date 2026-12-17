@@ -1088,7 +1088,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
     assert_eq!(first.get("next_cursor"), Some(&Value::Null));
     let first_rows = first["items"].as_array().unwrap();
     assert_eq!(first_rows.len(), 20);
-    let working = &first["groups"][2];
+    let working = &first["groups"][3];
     let cursor = working["next_cursor"].as_str().unwrap();
     assert_eq!(
         working,

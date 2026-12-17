@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::effective_request_status;
 use crate::domain::id::decode_task_id;
-use crate::domain::stored::{stored_id, stored_time};
+use crate::domain::stored::{stored_id, stored_time, wire_time};
 use crate::domain::{GroupPosition, GroupQuery, TaskGroup};
 use crate::entity::space;
 use crate::entity::space_person_request as request;
@@ -60,12 +60,27 @@ pub(crate) struct TaskListFilter<'a> {
     pub keyword: Option<&'a str>,
 }
 
-#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GroupTask {
-    #[sea_orm(nested)]
     pub task: Model,
     pub flag: i32,
+    pub time: Option<i64>,
+}
+
+#[derive(Clone, Debug, FromQueryResult)]
+struct WaitingGroupTask {
+    #[sea_orm(nested)]
+    task: Model,
+    flag: i32,
+}
+
+#[derive(Clone, Debug, FromQueryResult)]
+struct ReviewGroupTask {
+    #[sea_orm(nested)]
+    task: Model,
+    flag: i32,
+    asked_at: DateTimeWithTimeZone,
 }
 
 impl TaskListFilter<'_> {
@@ -377,6 +392,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 Condition::all()
                     .add(Column::State.eq(TaskGroup::Done.state().as_str()))
                     .add(Column::StateChangedAt.lt(stored_time(done_after)?))
+                    .add(Expr::expr(open_result_request()).not())
                     .not(),
             )
             .select_only()
@@ -399,16 +415,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     .condition(self.connection.get_database_backend()),
             )
             .limit(group.limit);
-        if group.group == TaskGroup::WaitingOnPeople {
-            return waiting_order(
-                query,
-                group.reader,
-                group.after,
-                group.done_after.saturating_add(crate::DONE_WINDOW_MS),
-            )?
-            .into_model()
-            .all(self.connection)
-            .await;
+        if matches!(
+            group.group,
+            TaskGroup::WaitingOnPeople | TaskGroup::ToReview
+        ) {
+            return self.list_special_group(query, group).await;
         }
         let query = match group.group {
             TaskGroup::Planned => planned_order(query, group.after),
@@ -426,7 +437,47 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .all(self.connection)
             .await?
             .into_iter()
-            .map(|task| GroupTask { task, flag: 0 })
+            .map(|task| GroupTask {
+                task,
+                flag: 0,
+                time: None,
+            })
+            .collect())
+    }
+
+    async fn list_special_group(
+        &self,
+        query: Select<Entity>,
+        group: GroupQuery<'_>,
+    ) -> Result<Vec<GroupTask>, DbErr> {
+        if group.group == TaskGroup::WaitingOnPeople {
+            return Ok(waiting_order(
+                query,
+                group.reader,
+                group.after,
+                group.done_after.saturating_add(crate::DONE_WINDOW_MS),
+            )?
+            .into_model::<WaitingGroupTask>()
+            .all(self.connection)
+            .await?
+            .into_iter()
+            .map(|row| GroupTask {
+                task: row.task,
+                flag: row.flag,
+                time: None,
+            })
+            .collect());
+        }
+        Ok(to_review_order(query, group.reader, group.after)?
+            .into_model::<ReviewGroupTask>()
+            .all(self.connection)
+            .await?
+            .into_iter()
+            .map(|row| GroupTask {
+                task: row.task,
+                flag: row.flag,
+                time: Some(wire_time(row.asked_at)),
+            })
             .collect())
     }
 
@@ -635,6 +686,68 @@ fn waiting_order(
         .order_by_asc(Column::Number))
 }
 
+fn to_review_order(
+    mut query: Select<Entity>,
+    reader: Uuid,
+    after: Option<&GroupPosition>,
+) -> Result<Select<Entity>, DbErr> {
+    let mine_subquery = Query::select()
+        .expr(Expr::val(1))
+        .from(request::Entity)
+        .and_where(
+            Expr::col((request::Entity, request::Column::FromTaskId)).equals((Entity, Column::Id)),
+        )
+        .and_where(request::Column::Kind.eq("result"))
+        .and_where(request::Column::Status.eq("pending"))
+        .and_where(request::Column::WaitsOn.eq(reader))
+        .take();
+    let mine: Expr = CaseStatement::new()
+        .case(Expr::exists(mine_subquery), 1)
+        .finally(0)
+        .into();
+    let asked_at: SimpleExpr = SimpleExpr::SubQuery(
+        None,
+        Box::new(
+            Query::select()
+                .column(request::Column::CreatedAt)
+                .from(request::Entity)
+                .and_where(
+                    Expr::col((request::Entity, request::Column::FromTaskId))
+                        .equals((Entity, Column::Id)),
+                )
+                .and_where(request::Column::Kind.eq("result"))
+                .and_where(request::Column::Status.eq("pending"))
+                .limit(1)
+                .take()
+                .into(),
+        ),
+    );
+    if let Some(after) = after
+        && let Some(time) = after.time
+    {
+        let time = stored_time(time)?;
+        query = query.filter(
+            Condition::any().add(mine.clone().lt(after.flag)).add(
+                Condition::all().add(mine.clone().eq(after.flag)).add(
+                    Condition::any()
+                        .add(Expr::expr(asked_at.clone()).gt(time))
+                        .add(
+                            Condition::all()
+                                .add(Expr::expr(asked_at.clone()).eq(time))
+                                .add(Column::Number.gt(after.number)),
+                        ),
+                ),
+            ),
+        );
+    }
+    Ok(query
+        .column_as(mine, "flag")
+        .column_as(asked_at, "asked_at")
+        .order_by_desc(Expr::col(Alias::new("flag")))
+        .order_by_asc(Expr::col(Alias::new("asked_at")))
+        .order_by_asc(Column::Number))
+}
+
 fn planned_order(mut query: Select<Entity>, after: Option<&GroupPosition>) -> Select<Entity> {
     if let Some(after) = after {
         let condition = match after.agent {
@@ -737,6 +850,19 @@ fn keyword_column(backend: DbBackend, column: Column) -> Expr {
     Expr::cust_with_expr("$1 COLLATE \"C\"", folded)
 }
 
+fn open_result_request() -> SimpleExpr {
+    let subquery = Query::select()
+        .expr(Expr::val(1))
+        .from(request::Entity)
+        .and_where(
+            Expr::col((request::Entity, request::Column::FromTaskId)).equals((Entity, Column::Id)),
+        )
+        .and_where(request::Column::Kind.eq("result"))
+        .and_where(request::Column::Status.eq("pending"))
+        .take();
+    Expr::exists(subquery)
+}
+
 fn group_expression() -> SimpleExpr {
     Expr::case(
         Column::State.eq("working").and(Column::Quiet.eq(true)),
@@ -744,6 +870,10 @@ fn group_expression() -> SimpleExpr {
     )
     .case(Column::State.eq("failed"), "failed_or_quiet")
     .case(Column::State.eq("waiting"), "waiting_on_people")
+    .case(
+        Column::State.eq("done").and(open_result_request()),
+        "to_review",
+    )
     .finally(Expr::col(Column::State))
     .into()
 }

@@ -501,6 +501,13 @@ pub async fn change_quiet_flags(
     Ok(Some(row.id))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum TaskFinishDelivery {
+    NoReviewerYet,
+    OpenedResult,
+    WithoutReview,
+}
+
 pub(super) fn task_event(
     write: &mut Write<'_>,
     tenant: &str,
@@ -508,14 +515,35 @@ pub(super) fn task_event(
     (kind, before): (EventKind, &str),
     at: i64,
 ) -> anyhow::Result<()> {
+    task_event_with_delivery(
+        write,
+        tenant,
+        row,
+        (kind, before, TaskFinishDelivery::WithoutReview),
+        at,
+    )
+}
+
+pub(super) fn task_event_with_delivery(
+    write: &mut Write<'_>,
+    tenant: &str,
+    row: &task::Model,
+    (kind, before, delivery): (EventKind, &str, TaskFinishDelivery),
+    at: i64,
+) -> anyhow::Result<()> {
     let mut reference = object_refs("task", row.id, Some(row.space_id));
     reference.version = (row.result_version > 0).then_some(row.result_version);
     if let Some(record) = reference.record.as_mut() {
         record.key = Some(format!("T-{}", row.number));
     }
+    let direct = row.planner_person_id.is_none() && row.planner_agent_id.is_none();
     let recipients = if (kind == TASK_FINISHED
         && (row.state != "done"
-            || (row.planner_person_id.is_none() && row.planner_agent_id.is_none())))
+            || match delivery {
+                TaskFinishDelivery::WithoutReview => direct,
+                TaskFinishDelivery::OpenedResult => true,
+                TaskFinishDelivery::NoReviewerYet => false,
+            }))
         || (kind == TASK_CANCELED
             && write
                 .task_fact_caller(at)

@@ -928,3 +928,195 @@ async fn assert_cli_verify_refusals(server: &Server, space: &str) {
     let viewer_err: Value = serde_json::from_slice(&viewer.stderr).unwrap();
     assert_eq!(viewer_err["code"], "access.role_not_allowed");
 }
+
+#[tokio::test]
+async fn task_review_opens_request_lists_to_review_and_refuses_open() {
+    let server = team().await;
+    let space = super::helpers::create(&server, "Team").await;
+    let agent = server.agent("Task agent").await;
+    let t1 = create_task(&server, &space, &agent, "CLI review 1").await;
+    let t2 = create_task(&server, &space, &agent, "CLI review 2").await;
+    let working = create_task(&server, &space, &agent, "CLI working").await;
+    for task in [&t1, &t2] {
+        finish_task_simple(&server, &space, task, &agent, false).await;
+    }
+
+    let delivered = server
+        .run(&["task", "show", "T-1", "--space", &space])
+        .await;
+    assert_success(&delivered);
+    assert!(
+        String::from_utf8_lossy(&delivered.stdout)
+            .contains(&format!("Delivered to {}", server.username))
+    );
+
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "admin",
+            ])
+            .await,
+    );
+    assert_cli_review_asks(&server, &space).await;
+    assert_cli_review_list_show_and_refusals(&server, &space, &working).await;
+    assert_cli_solo_no_reviewer(&server).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts human and json task review responses"
+)]
+async fn assert_cli_review_asks(server: &Server, space: &str) {
+    let human = server
+        .run(&[
+            "task",
+            "review",
+            "T-1",
+            "--reviewer",
+            SECOND_USERNAME,
+            "--space",
+            space,
+        ])
+        .await;
+    assert_success(&human);
+    let human_out = String::from_utf8_lossy(&human.stdout);
+    assert!(human_out.contains("to review"));
+    assert!(human_out.contains("R-1"));
+    assert!(human_out.contains(SECOND_USERNAME));
+
+    let json_ask = server
+        .run(&[
+            "task",
+            "review",
+            "T-2",
+            "--reviewer",
+            SECOND_USERNAME,
+            "--space",
+            space,
+            "--json",
+        ])
+        .await;
+    assert_success(&json_ask);
+    let parsed: Value = serde_json::from_slice(&json_ask.stdout).unwrap();
+    assert_eq!(parsed["review"], "unreviewed");
+    assert_eq!(parsed["request"]["kind"], "result");
+    assert_eq!(parsed["request"]["waits_on"]["name"], SECOND_USERNAME);
+}
+
+#[expect(clippy::unwrap_used, reason = "scenario helper finishes task")]
+async fn finish_task_simple(
+    server: &Server,
+    space: &str,
+    task: &Value,
+    agent: &Value,
+    review: bool,
+) {
+    let id = task["task_id"].as_str().unwrap();
+    let mut body = json!({
+        "state": "done",
+        "result": {"headline": "Checks run"}
+    });
+    if review {
+        body["review"] = json!(true);
+    }
+    let finished = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/finish", space_path(space)),
+            body,
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(finished["outcome"], "done");
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts list to_review group, show fields and refusal exit codes"
+)]
+async fn assert_cli_review_list_show_and_refusals(server: &Server, space: &str, working: &Value) {
+    let listed = server.run(&["task", "list", "--space", space]).await;
+    assert_success(&listed);
+    let table = String::from_utf8_lossy(&listed.stdout);
+    assert!(table.contains("to_review\tT-1\t"));
+
+    let listed_json = server
+        .run(&["task", "list", "--space", space, "--json"])
+        .await;
+    assert_success(&listed_json);
+    let listed_items = list_items(&listed_json);
+    let to_review_count = listed_items
+        .iter()
+        .filter(|item| item["group"] == "to_review")
+        .count();
+    assert_eq!(to_review_count, 2);
+
+    let shown = server.run(&["task", "show", "T-1", "--space", space]).await;
+    assert_success(&shown);
+    let shown_out = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown_out.contains("to review"));
+    assert!(shown_out.contains(&format!("R-1 ({SECOND_USERNAME})")));
+
+    let repeat = server
+        .run(&[
+            "task",
+            "review",
+            "T-1",
+            "--reviewer",
+            SECOND_USERNAME,
+            "--space",
+            space,
+            "--json",
+        ])
+        .await;
+    assert_eq!(repeat.status.code(), Some(1));
+    let repeat_err: Value = serde_json::from_slice(&repeat.stderr).unwrap();
+    assert_eq!(repeat_err["code"], "task.review_open");
+
+    let working_key = working["key"].as_str().unwrap();
+    let non_done = server
+        .run(&[
+            "task",
+            "review",
+            working_key,
+            "--reviewer",
+            SECOND_USERNAME,
+            "--space",
+            space,
+            "--json",
+        ])
+        .await;
+    assert_eq!(non_done.status.code(), Some(1));
+    let non_done_err: Value = serde_json::from_slice(&non_done.stderr).unwrap();
+    assert_eq!(non_done_err["code"], "task.state_invalid");
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts No reviewer yet output on CLI show"
+)]
+async fn assert_cli_solo_no_reviewer(server: &Server) {
+    let solo = super::helpers::create(server, "Solo").await;
+    let agent = server.agent("Solo agent").await;
+    let task = create_task(server, &solo, &agent, "Solo review task").await;
+    finish_task_simple(server, &solo, &task, &agent, true).await;
+    let shown = server
+        .run(&[
+            "task",
+            "show",
+            task["key"].as_str().unwrap(),
+            "--space",
+            &solo,
+        ])
+        .await;
+    assert_success(&shown);
+    let out = String::from_utf8_lossy(&shown.stdout);
+    assert!(out.contains("No reviewer yet"));
+    assert!(out.contains("No reviewer besides"));
+}

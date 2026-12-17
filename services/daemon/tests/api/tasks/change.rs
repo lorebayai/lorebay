@@ -24,13 +24,14 @@ async fn change_task_sets_end_time_and_persists_done() {
     assert_ending_reason_validation(&server, &person, &agent, &created, &original).await;
     assert_finish_validation(&server, &person, &agent, &created, &original).await;
     change(&server, &agent, &created, json!({"title":"Revised #K-999"})).await;
-    let done = change(
+    let mut done = change(
         &server,
         &agent,
         &created,
         json!({"state":"done","result":{"headline":"Finished","body":"Findings"}}),
     )
     .await;
+    done.as_object_mut().unwrap().remove("say");
     assert!(done["ended_at"].as_str().unwrap() >= original["started_at"].as_str().unwrap());
     assert_eq!(done["state"], "done");
     assert_eq!(done["title"], "Revised #K-999");
@@ -162,13 +163,14 @@ async fn add_checkpoint_refuses_when_task_is_done() {
     let task = create(&server, &agent, SPACE, "Paused work").await;
     append(&server, &agent, &task, "Before ending").await;
     let checkpoints = outline(&server, &person, &task_key(1)).await;
-    let ended = change(
+    let mut ended = change(
         &server,
         &agent,
         &task,
         json!({"state":"done","result":{"headline":"Done"}}),
     )
     .await;
+    ended.as_object_mut().unwrap().remove("say");
     let refusal = assert_problem(
         checkpoint_request(
             &server,
@@ -940,7 +942,9 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
     assert_eq!(response.status(), StatusCode::OK);
     let changed = done_result(response.json::<Value>().await.unwrap());
     let mut stored = changed.clone();
-    stored.as_object_mut().unwrap().remove("removed");
+    let object = stored.as_object_mut().unwrap();
+    object.remove("removed");
+    object.remove("say");
     assert_eq!(read(server, tokens, key).await, stored);
     changed
 }

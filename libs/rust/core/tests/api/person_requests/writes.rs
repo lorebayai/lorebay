@@ -3128,6 +3128,8 @@ async fn end_session_tasks(
         title: None,
         result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
         verified: None,
+        review: None,
+        reviewer: None,
         ending: TaskEnding::Done,
     };
     let canceled = CancelTaskInput {

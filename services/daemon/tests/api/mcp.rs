@@ -574,6 +574,7 @@ async fn assert_tools(version: &str, response: Response) {
         ("add_checkpoint", false),
         ("claim_task", false),
         ("verify_task", false),
+        ("review_task", false),
         ("upload_file", false),
         ("link_file", false),
         ("list_files", true),
@@ -713,6 +714,7 @@ fn assert_paged_tool(tool: &Value, name: &str) {
             properties["group"]["enum"],
             json!([
                 "waiting_on_people",
+                "to_review",
                 "failed_or_quiet",
                 "working",
                 "planned",

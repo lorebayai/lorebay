@@ -174,7 +174,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .filter(Expr::expr(effective_request_status(self.now)).eq("pending"));
         match view {
             WaitingRequestView::AlsoDecide => query
-                .filter(Column::Kind.eq("knowledge"))
+                .filter(Column::Kind.is_in(["knowledge", "result"]))
                 .filter(
                     Condition::any()
                         .add(Column::WaitsOn.is_null())
@@ -195,6 +195,14 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .and_where(member::Column::State.eq("active"))
             .and_where(member::Column::Role.is_in(["owner", "admin"]))
             .to_owned();
+        let write_spaces = Query::select()
+            .column(member::Column::SpaceId)
+            .from(member::Entity)
+            .and_where(member::Column::AccountId.eq(stored_id(self.person)))
+            .and_where(member::Column::AgentId.is_null())
+            .and_where(member::Column::State.eq("active"))
+            .and_where(member::Column::Role.is_in(["owner", "admin", "contributor"]))
+            .to_owned();
         let non_rule_child = Query::select()
             .expr(Expr::val(1))
             .from(proposal::Entity)
@@ -212,8 +220,18 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .and_where(knowledge::Column::Rule.eq(false))
             .to_owned();
         Condition::any()
-            .add(Column::SpaceId.in_subquery(lead_spaces))
-            .add(Expr::exists(non_rule_child))
+            .add(
+                Condition::all().add(Column::Kind.eq("knowledge")).add(
+                    Condition::any()
+                        .add(Column::SpaceId.in_subquery(lead_spaces))
+                        .add(Expr::exists(non_rule_child)),
+                ),
+            )
+            .add(
+                Condition::all()
+                    .add(Column::Kind.eq("result"))
+                    .add(Column::SpaceId.in_subquery(write_spaces)),
+            )
     }
 
     pub async fn counts(&self) -> Result<BTreeMap<Uuid, u64>, DbErr> {

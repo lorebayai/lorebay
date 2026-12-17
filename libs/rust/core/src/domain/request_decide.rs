@@ -720,6 +720,7 @@ fn clean_decision(
                     "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal."
                 }
                 "agent_join" => "Use ok_agent or decline_agent to decide an agent join.",
+                "result" => "Result requests cannot be decided with this operation.",
                 _ => "Use approve_request or decline_request to decide an Approval.",
             },
         ));

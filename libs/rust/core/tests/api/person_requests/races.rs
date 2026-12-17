@@ -349,6 +349,8 @@ fn qa_write(
                                 None,
                             )?),
                             verified: None,
+                            review: None,
+                            reviewer: None,
                             ending: lorebay_core::TaskEnding::Done,
                         },
                     )

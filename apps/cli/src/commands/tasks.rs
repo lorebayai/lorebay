@@ -40,35 +40,52 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
             list_page(&space.session, page, checkpoints(&space, &task, OUTLINE)?).await
         }
+        TaskCommand::Review {
+            space,
+            task,
+            reviewer,
+        } => {
+            let (space, task) = Space::task(store, space.as_deref(), &task)?;
+            review(&space, &task, &reviewer).await
+        }
         TaskCommand::Show { space, task } => {
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
             read(&space, &task).await
         }
-        TaskCommand::Verify {
-            space,
-            task,
+        command @ TaskCommand::Verify { .. } => run_verify(command, store).await,
+    }
+}
+
+async fn run_verify(command: TaskCommand, store: &Store) -> Result<Outcome> {
+    let TaskCommand::Verify {
+        space,
+        task,
+        item,
+        pass,
+        fail: _,
+        evidence,
+        note,
+        version,
+    } = command
+    else {
+        return Ok(Outcome::new(
+            Value::Null,
+            Fields::builder().values(Vec::new()).build(),
+        ));
+    };
+    let (space, task) = Space::task(store, space.as_deref(), &task)?;
+    verify(
+        &space,
+        &task,
+        VerifyOptions {
             item,
             pass,
-            fail: _,
             evidence,
             note,
             version,
-        } => {
-            let (space, task) = Space::task(store, space.as_deref(), &task)?;
-            verify(
-                &space,
-                &task,
-                VerifyOptions {
-                    item,
-                    pass,
-                    evidence,
-                    note,
-                    version,
-                },
-            )
-            .await
-        }
-    }
+        },
+    )
+    .await
 }
 
 struct VerifyOptions {
@@ -122,6 +139,36 @@ fn verify_output(body: Value) -> Outcome {
         "Verified",
         display_field(&body, "verified_count"),
     ));
+    Outcome::new(body, Fields::builder().values(fields).build())
+}
+
+async fn review(space: &Space, task: &str, reviewer: &str) -> Result<Outcome> {
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS, task, "review"])?,
+            Some(&json!({ "reviewer": reviewer })),
+        )
+        .await?;
+    Ok(review_output(body))
+}
+
+fn review_output(body: Value) -> Outcome {
+    let mut fields = vec![
+        Field::SingleLine("Task", display_field(&body, "key")),
+        Field::SingleLine("Version", display_field(&body, "version")),
+        Field::SingleLine("Review", display_field(&body, "review_words")),
+    ];
+    if let Some(reason) = body["review_reason"].as_str() {
+        fields.push(Field::SingleLine("Reason", reason.to_owned()));
+    }
+    if body["request"].is_object() {
+        fields.push(Field::SingleLine(
+            "Request",
+            format_waiting_request(&body["request"]),
+        ));
+    }
     Outcome::new(body, Fields::builder().values(fields).build())
 }
 
@@ -459,6 +506,18 @@ fn push_result_fields(body: &Value, fields: &mut Vec<Field>) {
             task_field(body, "result_version"),
         ));
     }
+    if let Some(words) = body["review_words"].as_str() {
+        fields.push(Field::SingleLine("Review", words.to_owned()));
+    }
+    if let Some(reason) = body["review_reason"].as_str() {
+        fields.push(Field::SingleLine("Review reason", reason.to_owned()));
+    }
+    if body["review_request"].is_object() {
+        fields.push(Field::SingleLine(
+            "Review request",
+            format_waiting_request(&body["review_request"]),
+        ));
+    }
 }
 
 fn task_files(files: &Value) -> String {
@@ -516,13 +575,15 @@ fn task_waiting_requests(requests: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|request| {
-            format!(
-                "{} ({})",
-                display_field(request, "key"),
-                display_field(&request["waits_on"], "name")
-            )
-        })
+        .map(format_waiting_request)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn format_waiting_request(request: &Value) -> String {
+    format!(
+        "{} ({})",
+        display_field(request, "key"),
+        display_field(&request["waits_on"], "name")
+    )
 }

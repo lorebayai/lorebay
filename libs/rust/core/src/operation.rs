@@ -1570,6 +1570,7 @@ pub enum WriteOperation {
     RemoveAgent,
     RemoveMember,
     RemovePerson,
+    ReviewTask,
     RevisePersonRequest,
     RollBackKnowledgeEntry,
     RotateJoinCode,

@@ -226,6 +226,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
     ),
     (
@@ -381,6 +385,8 @@ pub async fn namespace_routes(
                 request.json(&json!({"space":target.space["id"]}))
             } else if template.ends_with("/rule") {
                 request.json(&json!({"version":1,"rule":true}))
+            } else if template.ends_with("/review") {
+                request.json(&json!({"reviewer": target.person_id}))
             } else if template.ends_with("/verify") {
                 request.json(&json!({"pass":true,"note":"foreign verify"}))
             } else if matches!(method, Method::POST | Method::PATCH | Method::PUT) {

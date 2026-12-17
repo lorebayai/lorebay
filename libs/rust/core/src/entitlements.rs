@@ -454,6 +454,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RejectPersonRequest
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
+        | WriteOperation::ReviewTask
         | WriteOperation::WithdrawRequest
         | WriteOperation::RevisePersonRequest
         | WriteOperation::RollBackKnowledgeEntry

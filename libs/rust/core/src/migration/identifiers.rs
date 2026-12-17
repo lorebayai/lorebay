@@ -296,10 +296,12 @@ pub(super) enum SpaceTaskResult {
     CreatedAt,
     Headline,
     Id,
+    NoReviewerYet,
     PersonId,
     Result,
     Table,
     TaskId,
+    UpdatedAt,
     Version,
 }
 

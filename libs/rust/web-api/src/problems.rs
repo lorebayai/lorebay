@@ -128,6 +128,12 @@ pub(crate) const TASK_RESULT_CHANGED: ErrorCode = ErrorCode {
     title: "Result changed",
     exit_code: 1,
 };
+pub(crate) const TASK_REVIEW_OPEN: ErrorCode = ErrorCode {
+    code: "task.review_open",
+    status: 409,
+    title: "Review already open",
+    exit_code: 1,
+};
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",
     status: 409,
@@ -385,6 +391,7 @@ impl From<TaskError> for ApiProblem {
             | TaskError::NotFound
             | TaskError::VerifiedItemNotFound => Self::not_found(),
             TaskError::ResultChanged { .. } => Self::new(TASK_RESULT_CHANGED, error.to_string()),
+            TaskError::ReviewOpen(_) => Self::new(TASK_REVIEW_OPEN, error.to_string()),
             TaskError::CheckpointTooLong { .. } => {
                 Self::invalid("body", "too_long", error.to_string())
             }

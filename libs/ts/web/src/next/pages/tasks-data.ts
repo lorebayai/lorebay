@@ -45,6 +45,7 @@ export function apiInput({ q, agent, person, state, own }: TasksQuery) {
 
 export function viewGroup(group: ApiGroup | null): TaskGroup {
   if (group === "waiting_on_people") return "waiting";
+  if (group === "to_review") return "review";
   if (group === "failed_or_quiet") return "failed";
   return group ?? "done";
 }

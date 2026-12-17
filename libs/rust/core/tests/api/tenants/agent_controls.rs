@@ -1535,6 +1535,8 @@ async fn returned_assignment(fixture: &Fixture) -> Result<CreatedTask> {
                     title: None,
                     result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
                     verified: None,
+                    review: None,
+                    reviewer: None,
                     ending: TaskEnding::Done,
                 },
             )

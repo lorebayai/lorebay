@@ -77,6 +77,68 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .order_by_asc(Column::Id)
     }
 
+    pub async fn open_result_for_task(&self, task_id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::FromTaskId.eq(task_id))
+            .filter(Column::Kind.eq("result"))
+            .filter(Column::Status.eq("pending"))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn open_results_for_tasks(&self, task_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<_> = task_ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(500) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::FromTaskId.is_in(chunk.iter().copied()))
+                    .filter(Column::Kind.eq("result"))
+                    .filter(Column::Status.eq("pending"))
+                    .order_by_asc(Column::CreatedAt)
+                    .order_by_asc(Column::Id)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
+    pub async fn result_ids_for_task(&self, task_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::FromTaskId.eq(task_id))
+            .filter(Column::Kind.eq("result"))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn delete_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        let ids: Vec<_> = ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for chunk in ids.chunks(500) {
+            Entity::delete_many()
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn pending_task(
         &self,
         task: Uuid,

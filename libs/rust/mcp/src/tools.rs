@@ -3,8 +3,9 @@ use lorebay_core::{
     ListedDirectoryPerson, Page, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite,
     Write, WriteOperation, add_checkpoint, cancel_task, change_task, claim_task, create_task,
     decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_directory_people,
-    list_space_members, list_spaces, list_task_groups, plan_task, read_checkpoint, read_space,
-    read_task_by_id, read_task_history, read_verified_item, renew_task_claim, verify_task,
+    list_space_members, list_spaces, list_task_groups, plan_task, read_checkpoint,
+    read_review_outcome, read_space, read_task_by_id, read_task_history, read_verified_item,
+    renew_task_claim, review_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use super::arguments::{Arguments, TaskUpdate};
 use super::catalog::ToolName;
 use super::error::ToolError;
-use super::idempotency::{Written, first_id, record_id, recorded, write_once};
+use super::idempotency::{Written, first_id, record_id, recorded, recorded_ids, write_once};
 
 mod files;
 mod knowledge;
@@ -38,6 +39,7 @@ pub(super) async fn call(
         }
         ToolName::CreateTask => create(state, caller, &arguments).await,
         ToolName::ClaimTask => hold(state, caller, &arguments).await,
+        ToolName::ReviewTask => review(state, caller, &arguments).await,
         ToolName::VerifyTask => verify(state, caller, &arguments).await,
         ToolName::UpdateTask => update(state, caller, &arguments).await,
         ToolName::ListTasks => {
@@ -248,11 +250,14 @@ async fn update(
         },
     )
     .await?;
-    let TaskWrite { read, removed } = read;
+    let TaskWrite { read, removed, say } = read;
     let task_title = read.task.title.clone();
     let mut response = task_response(read)?;
     if !removed.is_empty() {
         response["removed"] = value(removed)?;
+    }
+    if let Some(say) = say {
+        response["say"] = json!(say);
     }
     response["task_title"] = json!(task_title);
     value(WriteResult::done(response))
@@ -313,6 +318,31 @@ async fn verify(
         }
     };
     value(WriteResult::done(verified))
+}
+
+async fn review(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let (task_id, input) = arguments.review_task()?;
+    let call = arguments.write_call(caller, WriteOperation::ReviewTask, target(&task_id));
+    let written = write_once(state, call, async |write| {
+        let reviewed = review_task(write, caller, target(&task_id), input).await?;
+        let mut ids = vec![reviewed.task_random_id];
+        if let Some(request_id) = reviewed.request_id {
+            ids.push(request_id);
+        }
+        Ok::<_, ToolError>((reviewed, recorded_ids(ids)))
+    })
+    .await?;
+    let reviewed = match written {
+        Written::First(reviewed) => reviewed,
+        Written::Repeated(outcome) => {
+            read_review_outcome(state, caller, &task_id, outcome.result_ids.get(1).copied()).await?
+        }
+    };
+    value(WriteResult::done(reviewed))
 }
 
 fn target(task_id: &str) -> TaskTarget<'_> {
@@ -385,6 +415,7 @@ async fn hold(
             .map(|read| TaskWrite {
                 read,
                 removed: Vec::new(),
+                say: None,
             })
         },
     )
@@ -412,6 +443,7 @@ async fn write_task(
         Written::Repeated(_) => Ok(TaskWrite {
             read: read_task_by_id(state, caller, &task_id, None).await?,
             removed: Vec::new(),
+            say: None,
         }),
     }
 }

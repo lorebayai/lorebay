@@ -5,9 +5,10 @@ use serde_json::{Value, json};
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, list_page, login, millis, request,
-    task_key, with_millis,
+    Server, assert_problem, authorize_for, call, call_error, create_space, list_page, login,
+    millis, namespace_path, namespace_space_path, request, task_key, with_millis,
 };
+use crate::space_members;
 
 use super::helpers::{SPACE, assert_task_space, create, read, setup, space_member, tasks_path};
 
@@ -97,7 +98,9 @@ async fn finish_task_serializes_concurrent_finishes() {
     let winner = done_result(success.json::<Value>().await.unwrap());
     assert_eq!(winner["result_version"], 1);
     assert_problem(conflict, StatusCode::CONFLICT, "task.state_invalid").await;
-    assert_eq!(read(&server, &person, &task_key(1)).await, winner);
+    let mut expected = winner.clone();
+    expected.as_object_mut().unwrap().remove("say");
+    assert_eq!(read(&server, &person, &task_key(1)).await, expected);
     let history = list_page(
         &server,
         &person,
@@ -570,6 +573,439 @@ async fn assert_failure_precedence_and_idempotency(
     assert_eq!(replayed["item"]["state"], "checked");
     assert_eq!(replayed["verified_count"], "3 of 4 checked");
     assert_eq!(replayed["item"]["outcomes"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn review_task_web_api_flow() {
+    let (server, alice, _) = space_members::helpers::setup_with_space().await;
+    let harbor = authorize_for(&server, &alice, "Harbor").await;
+    join_agent_in_space(&server, &alice, &harbor, server.space_id(), "Harbor").await;
+    for (username, role) in [
+        ("bob", "admin"),
+        ("carol", "contributor"),
+        ("dave", "viewer"),
+    ] {
+        let add = request(
+            &server,
+            &alice,
+            Method::POST,
+            &format!("{}/members", namespace_space_path("team")),
+            json!({"person": username, "role": role}),
+        )
+        .await;
+        assert_eq!(add.status(), StatusCode::CREATED);
+    }
+    let bob = login(&server, "bob").await;
+    let carol = login(&server, "carol").await;
+    let dave = login(&server, "dave").await;
+    let scout = authorize_for(&server, &bob, "Scout").await;
+    join_agent_in_space(&server, &bob, &scout, server.space_id(), "Scout").await;
+
+    assert_unreviewed_direct_and_planned(&server, &alice, &harbor).await;
+    assert_result_request_and_to_review_ordering(&server, (&alice, &bob, &carol), &harbor).await;
+    assert_review_refusals(&server, (&alice, &bob, &dave), (&harbor, &scout)).await;
+    assert_fallback_no_reviewer_withdraw_and_delete(&server, (&alice, &bob, &carol), &harbor).await;
+    server.stop().await;
+}
+
+async fn assert_unreviewed_direct_and_planned(server: &Server, alice: &Value, harbor: &Value) {
+    let direct = create(server, harbor, SPACE, "Direct unreviewed").await;
+    let planned =
+        create_planned_child(server, harbor, &direct["task_id"], "Planned unreviewed").await;
+    let done = finish_done(
+        server,
+        harbor,
+        &direct,
+        json!({"state": "done", "result": {"headline": "Direct done"}}),
+    )
+    .await;
+    assert_eq!(done["review"], "unreviewed");
+    assert_eq!(done["review_words"], "Delivered to alice");
+    assert_eq!(
+        done["say"],
+        "T-1 is delivered to alice; no one outside alice's party will review it. Name a reviewer to ask for review."
+    );
+    let requests = list_page(server, alice, &namespace_path("/requests"), &[]).await;
+    assert_eq!(requests["head"]["total"], 0);
+    assert!(requests["items"].as_array().unwrap().is_empty());
+    assert!(
+        list_page(server, alice, &tasks_path(), &[("group", "done")]).await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["key"] == "T-1")
+    );
+
+    let planned_done = finish_done(
+        server,
+        harbor,
+        &planned,
+        json!({"state": "done", "result": {"headline": "Planned done"}}),
+    )
+    .await;
+    assert_eq!(planned_done["review"], "unreviewed");
+    assert_eq!(planned_done["review_words"], "for Harbor");
+    assert!(planned_done["say"].is_null());
+}
+
+async fn assert_result_request_and_to_review_ordering(
+    server: &Server,
+    (alice, bob, carol): (&Value, &Value, &Value),
+    harbor: &Value,
+) {
+    let t3 = create(server, harbor, SPACE, "Review ask finish").await;
+    let finished = finish_done(
+        server,
+        harbor,
+        &t3,
+        json!({"state": "done", "review": true, "result": {"headline": "Ready for review"}}),
+    )
+    .await;
+    assert_eq!(finished["review"], "unreviewed");
+    assert_eq!(finished["review_words"], "to review");
+    assert_eq!(finished["review_request"]["kind"], "result");
+    assert_eq!(finished["review_request"]["waits_on"]["name"], "bob");
+
+    let t4 = create(server, harbor, SPACE, "Late review to carol").await;
+    finish_done(
+        server,
+        harbor,
+        &t4,
+        json!({"state": "done", "result": {"headline": "Late done"}}),
+    )
+    .await;
+    let asked = post_review(server, alice, &format!("{}/T-4", tasks_path()), "carol").await;
+    assert_eq!(asked["review"], "unreviewed");
+    assert_eq!(asked["review_words"], "to review");
+    assert_eq!(asked["request"]["kind"], "result");
+    assert_eq!(asked["request"]["waits_on"]["name"], "carol");
+
+    let reqs = list_page(
+        server,
+        bob,
+        &namespace_path("/requests"),
+        &[("kind", "result")],
+    )
+    .await;
+    assert_eq!(reqs["head"]["by_verb"]["review"], 1);
+    let r1 = &reqs["items"][0];
+    assert_eq!(r1["kind"], "result");
+    assert_eq!(r1["verb"], "review");
+    assert_eq!(r1["blocking"], false);
+    assert_eq!(r1["target"]["kind"], "task");
+    assert_eq!(r1["words"]["version"], 1);
+    assert_eq!(r1["words"]["headline"], "Ready for review");
+
+    let carol_also = list_page(server, carol, &namespace_path("/requests"), &[]).await;
+    assert!(
+        carol_also["also_decide"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == r1["id"])
+    );
+    assert_also_decide_excluded_and_to_review_order(server, (alice, carol), r1).await;
+}
+
+async fn assert_also_decide_excluded_and_to_review_order(
+    server: &Server,
+    (alice, carol): (&Value, &Value),
+    r1: &Value,
+) {
+    let alice_also = list_page(server, alice, &namespace_path("/requests"), &[]).await;
+    assert!(
+        !alice_also["also_decide"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == r1["id"])
+    );
+
+    let carol_review = list_page(server, carol, &tasks_path(), &[("group", "to_review")]).await;
+    let carol_keys: Vec<_> = carol_review["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(carol_keys, ["T-4", "T-3"]);
+    let alice_review = list_page(server, alice, &tasks_path(), &[("group", "to_review")]).await;
+    let alice_keys: Vec<_> = alice_review["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(alice_keys, ["T-3", "T-4"]);
+    assert!(
+        !list_page(server, alice, &tasks_path(), &[("group", "done")]).await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["key"] == "T-3")
+    );
+}
+
+async fn assert_review_refusals(
+    server: &Server,
+    (alice, bob, dave): (&Value, &Value, &Value),
+    (harbor, scout): (&Value, &Value),
+) {
+    let duplicate = assert_problem(
+        request(
+            server,
+            harbor,
+            Method::POST,
+            &format!("{}/T-3/review", tasks_path()),
+            json!({"reviewer": "bob"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "task.review_open",
+    )
+    .await;
+    assert_eq!(
+        duplicate["detail"],
+        "T-3's result already waits on bob (R-1)."
+    );
+
+    let working = create(server, harbor, SPACE, "Still working").await;
+    let working_review = format!(
+        "{}/{}/review",
+        tasks_path(),
+        working["key"].as_str().unwrap()
+    );
+    assert_problem(
+        request(
+            server,
+            harbor,
+            Method::POST,
+            &working_review,
+            json!({"reviewer": "bob"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "task.state_invalid",
+    )
+    .await;
+
+    let t3_review = format!("{}/T-3/review", tasks_path());
+    assert_review_caller_and_target_refusals(server, alice, (dave, bob, scout), &t3_review).await;
+}
+
+async fn assert_review_caller_and_target_refusals(
+    server: &Server,
+    alice: &Value,
+    (dave, bob, scout): (&Value, &Value, &Value),
+    t3_review: &str,
+) {
+    for caller in [dave, bob, scout] {
+        assert_problem(
+            request(
+                server,
+                caller,
+                Method::POST,
+                t3_review,
+                json!({"reviewer": "bob"}),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+    }
+
+    let t1_review = format!("{}/T-1/review", tasks_path());
+    for bad in ["dave", "unknown"] {
+        let invalid = assert_problem(
+            request(
+                server,
+                alice,
+                Method::POST,
+                &t1_review,
+                json!({"reviewer": bad}),
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(invalid["errors"][0]["field"], "reviewer");
+    }
+}
+
+async fn assert_fallback_no_reviewer_withdraw_and_delete(
+    server: &Server,
+    (alice, bob, _carol): (&Value, &Value, &Value),
+    harbor: &Value,
+) {
+    let bob_space = create_space(server, bob, "Bob Space").await;
+    let bob_slug = bob_space["slug"].as_str().unwrap();
+    let bob_id = bob_space["id"].as_str().unwrap();
+    let add = request(
+        server,
+        bob,
+        Method::POST,
+        &format!("{}/members", namespace_space_path(bob_slug)),
+        json!({"person": "alice", "role": "contributor"}),
+    )
+    .await;
+    assert_eq!(add.status(), StatusCode::CREATED);
+    join_agent_in_space(server, alice, harbor, bob_id, "Harbor").await;
+    let fallback_task = create(server, harbor, bob_slug, "Fallback ask").await;
+    let bob_tasks = format!("{}/tasks", namespace_space_path(bob_slug));
+    let bob_finished = request(
+        server,
+        harbor,
+        Method::POST,
+        &format!(
+            "{}/{}/finish",
+            bob_tasks,
+            fallback_task["key"].as_str().unwrap()
+        ),
+        json!({"state": "done", "result": {"headline": "Fallback done"}}),
+    )
+    .await;
+    assert_eq!(bob_finished.status(), StatusCode::OK);
+    let fallback = post_review(
+        server,
+        harbor,
+        &format!("{}/{}", bob_tasks, fallback_task["key"].as_str().unwrap()),
+        "alice",
+    )
+    .await;
+    assert_eq!(fallback["request"]["waits_on"]["name"], "bob");
+    assert_solo_no_reviewer_and_idempotency(server, alice, harbor).await;
+    assert_result_withdraw_refused_and_delete(server, alice, harbor).await;
+}
+
+async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value, harbor: &Value) {
+    let solo = create_space(server, alice, "Solo").await;
+    let solo_slug = solo["slug"].as_str().unwrap();
+    let solo_id = solo["id"].as_str().unwrap();
+    join_agent_in_space(server, alice, harbor, solo_id, "Harbor").await;
+    let solo_task = create(server, harbor, solo_slug, "Solo task").await;
+    let (replayed, _) = idempotency::replay(
+        server,
+        harbor,
+        (
+            Method::POST,
+            &format!(
+                "{}/tasks/{}/finish",
+                namespace_space_path(solo_slug),
+                solo_task["key"].as_str().unwrap()
+            ),
+        ),
+        (
+            json!({"state": "done", "review": true, "result": {"headline": "Solo done"}}),
+            None,
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replayed["review"], "unreviewed");
+    assert_eq!(replayed["review_words"], "No reviewer yet");
+    assert_eq!(
+        replayed["review_reason"],
+        "No reviewer besides alice · ask an owner or admin of Solo"
+    );
+    assert!(replayed["review_request"].is_null());
+    let readback = request(
+        server,
+        alice,
+        Method::GET,
+        &format!(
+            "{}/tasks/{}",
+            namespace_space_path(solo_slug),
+            solo_task["key"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(readback["review_words"], "No reviewer yet");
+}
+
+async fn assert_result_withdraw_refused_and_delete(server: &Server, alice: &Value, harbor: &Value) {
+    let t1_review = format!("{}/T-1/review", tasks_path());
+    let (idem_review, _) = idempotency::replay(
+        server,
+        alice,
+        (Method::POST, &t1_review),
+        (
+            json!({"reviewer": "bob"}),
+            Some(json!({"reviewer": "carol"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(idem_review["request"]["waits_on"]["name"], "bob");
+
+    let req_id = read(server, alice, "T-3").await["review_request"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let withdraw = assert_problem(
+        request(
+            server,
+            harbor,
+            Method::POST,
+            &format!("{}/{req_id}/withdraw", namespace_path("/requests")),
+            json!({}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(withdraw["errors"][0]["field"], "request");
+    assert_eq!(
+        withdraw["errors"][0]["detail"],
+        "Result requests cannot be withdrawn."
+    );
+}
+
+async fn post_review(server: &Server, caller: &Value, task_path: &str, reviewer: &str) -> Value {
+    let response = request(
+        server,
+        caller,
+        Method::POST,
+        &format!("{task_path}/review"),
+        json!({"reviewer": reviewer}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json::<Value>().await.unwrap()
+}
+
+async fn create_planned_child(
+    server: &Server,
+    harbor: &Value,
+    parent: &Value,
+    title: &str,
+) -> Value {
+    let response = request(
+        server,
+        harbor,
+        Method::POST,
+        &tasks_path(),
+        json!({"title": title, "parent": parent}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let child = response.json::<Value>().await.unwrap();
+    let claim = request(
+        server,
+        harbor,
+        Method::POST,
+        &format!("{}/{}/claim", tasks_path(), child["key"].as_str().unwrap()),
+        json!({}),
+    )
+    .await;
+    assert_eq!(claim.status(), StatusCode::OK);
+    child
 }
 
 async fn post_verify(

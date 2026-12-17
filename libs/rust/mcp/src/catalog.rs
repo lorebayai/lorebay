@@ -37,6 +37,7 @@ pub(crate) enum ToolName {
     ListSpaces,
     ListTasks,
     ProposeKnowledge,
+    ReviewTask,
     RevisePersonRequest,
     UpdateTask,
     UploadAgentFile,
@@ -68,6 +69,7 @@ impl ToolName {
             Self::ListSpaces => "list_spaces",
             Self::ListTasks => "list_tasks",
             Self::ProposeKnowledge => "propose_knowledge",
+            Self::ReviewTask => "review_task",
             Self::RevisePersonRequest => "revise_request",
             Self::UpdateTask => "update_task",
             Self::UploadAgentFile => "upload_file",
@@ -123,6 +125,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
             false,
         ),
         verify_task(),
+        review_task(),
         upload_agent_file(),
         link_file(),
         list_files(),
@@ -367,10 +370,23 @@ fn verify_task() -> (ToolName, Tool) {
     )
 }
 
+fn review_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::ReviewTask,
+        "Ask for review on a Done task using task_id and a required reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid and tasks with an open Result request with task.review_open. Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; returns No reviewer yet when none is eligible.",
+        json!({
+            "task_id":{"type":"string"},
+            "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer."}
+        }),
+        &["task_id", "reviewer"],
+        false,
+    )
+}
+
 fn update_task() -> (ToolName, Tool) {
     tool(
         ToolName::UpdateTask,
-        "Change or end a task using task_id, not a task key. While working or waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Done, failed and canceled are final (create a new task instead): any title, result or different-state write on a finished task, or finishing a planned task, returns task.state_invalid. For draft changes (state omitted, planned or working), pass title and/or result ({headline?, body?}); result replaces the whole result, {} is refused, and result.verified is refused. For done, pass title and/or result ({headline?, body?, verified?}); the supplied or stored result must have a one-line headline (1-200 chars; body up to 100,000; verified section up to 20,000 chars across all items), repeating bare done with no title or result is a no-op, and reason, tried, needs, next and side_effects are refused. For failed, pass a one-line string reason (1-2,000 chars) and optional title, result (without verified) and notes tried, needs and next (1-20,000 chars); side_effects is refused. For canceled, pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; one-line words 1-2,000 chars; of is another task_id in the same space, required only with duplicate) and optional side_effects (1-20,000 chars); title, result, tried, needs and next are refused. Returns the updated task and its task_title.",
+        "Change or end a task using task_id, not a task key. While working or waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Done, failed and canceled are final (create a new task instead): any title, result or different-state write on a finished task, or finishing a planned task, returns task.state_invalid. For draft changes (state omitted, planned or working), pass title and/or result ({headline?, body?}); result replaces the whole result, {} is refused, and result.verified, review and reviewer are refused. For done, pass title and/or result ({headline?, body?, verified?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID); the supplied or stored result must have a one-line headline (1-200 chars; body up to 100,000; verified section up to 20,000 chars across all items), repeating bare done with no title, result or review ask is a no-op, and reason, tried, needs, next and side_effects are refused. For failed, pass a one-line string reason (1-2,000 chars) and optional title, result (without verified) and notes tried, needs and next (1-20,000 chars); side_effects, review and reviewer are refused. For canceled, pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; one-line words 1-2,000 chars; of is another task_id in the same space, required only with duplicate) and optional side_effects (1-20,000 chars); title, result, tried, needs, next, review and reviewer are refused. Returns the updated task and its task_title.",
         json!({
             "task_id":{"type":"string"},
             "title":{"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS},
@@ -411,7 +427,9 @@ fn update_task() -> (ToolName, Tool) {
             "tried":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
             "needs":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
             "next":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
-            "side_effects":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS}
+            "side_effects":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
+            "review":{"type":"boolean"},
+            "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer when state is done."}
         }),
         &["task_id"],
         false,
@@ -421,7 +439,7 @@ fn update_task() -> (ToolName, Tool) {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks in their groups: waiting_on_people, failed_or_quiet, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool and parent (task_id and key, or null). To read past a group's first page, pass that group's cursor with the same filters.",
+        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool and parent (task_id and key, or null). To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &["space_id"],
         true,

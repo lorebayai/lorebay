@@ -82,8 +82,8 @@ fn state_changes(task: &Value, state: &str) -> Value {
 async fn assert_owned_pages(server: &Server, agent: &Value, owned: &[Value]) {
     let claimable = json!({"own":true,"claimable":true,"keyword":"Work"});
     for (mut arguments, ids, counts) in [
-        (json!({"own":true}), owned, [1, 0, 1, 0, 0, 0]),
-        (claimable, &[], [0; 6]),
+        (json!({"own":true}), owned, [1, 0, 0, 1, 0, 0, 0]),
+        (claimable, &[], [0; 7]),
     ] {
         arguments["space_id"] = json!(server.space_id());
         let page = call(server, agent, "list_tasks", arguments.clone()).await;

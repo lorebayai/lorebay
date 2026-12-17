@@ -1,18 +1,21 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LatestCheckpoint,
-    LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, PersonDetails, Space,
-    SpaceChanges, SpaceIdentity, SpaceRole, States, TASK_FINISHED, TASK_ITEM_VERIFIED, TaskChanges,
-    TaskEnding, TaskError, TaskFinishInput, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote,
-    TaskResult, TaskState, TaskTextError, TaskTitle, TenantKind, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation, add_checkpoint,
-    add_person, add_space_member, change_space, change_task, create_space_for_agent, create_task,
-    delete_task, finish_task, list_namespace_tasks, list_task_groups, plan_task,
-    read_agent_file_content, read_agent_session_start_tasks, read_space, read_task,
-    read_task_by_id, read_task_results, resolve_space, start_agent_file_store, verify_task,
+    LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, PersonDetails,
+    REQUEST_CREATED, ReviewTaskInput, ReviewerRef, Space, SpaceChanges, SpaceIdentity, SpaceRole,
+    States, TASK_FINISHED, TASK_ITEM_VERIFIED, TASK_REVIEW_ASKED, TaskChanges, TaskEnding,
+    TaskError, TaskFinishInput, TaskGroup, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote,
+    TaskResult, TaskReviewState, TaskState, TaskTextError, TaskTitle, TenantKind,
+    VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
+    add_checkpoint, add_person, add_space_member, change_space, change_task,
+    create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
+    list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
+    read_space, read_task, read_task_by_id, read_task_results, resolve_space, review_task,
+    start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -996,6 +999,8 @@ async fn assert_draft_reports(
         title: None,
         result: Some(TaskResult::try_new(None, Some("Body only".to_owned())).unwrap()),
         verified: None,
+        review: None,
+        reviewer: None,
         ending: TaskEnding::Done,
     };
     let error = state
@@ -1032,6 +1037,8 @@ async fn assert_done_finish_and_post_end(
         title: None,
         result: None,
         verified: None,
+        review: None,
+        reviewer: None,
         ending: TaskEnding::Done,
     };
     state
@@ -1118,6 +1125,8 @@ async fn assert_planned_finish_refused(
                     title: None,
                     result: None,
                     verified: None,
+                    review: None,
+                    reviewer: None,
                     ending: TaskEnding::Done,
                 },
             )
@@ -1206,6 +1215,8 @@ fn ended() -> TaskFinishInput {
         title: None,
         result: Some(TaskResult::try_new(Some("Done".to_owned()), None).unwrap()),
         verified: None,
+        review: None,
+        reviewer: None,
         ending: TaskEnding::Done,
     }
 }
@@ -1454,4 +1465,334 @@ async fn finish_many_short_verified_items(fixture: &helpers::Fixture) {
         .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn review_task_records_events_rotates_leads_and_holds_past_done_window_postgres() {
+    with_postgres(async |fixture| review_task_core_flow(fixture).await).await;
+}
+
+#[tokio::test]
+async fn review_task_records_events_rotates_leads_and_holds_past_done_window_sqlite() {
+    helpers::with_sqlite(async |fixture, _| review_task_core_flow(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts review_task events, lead rotation and >7d to_review retention"
+)]
+async fn review_task_core_flow(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let bob_id = add_space_admin(fixture, "bob", "Bob").await;
+    let carol_id = add_space_admin(fixture, "carol", "Carol").await;
+    let clock = Arc::new(task_claims::StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    let t1 = create_and_finish_review(&state, &fixture.agent, SPACE, "Lead rotate 1", true).await;
+    let lead_a = t1
+        .read
+        .task
+        .review_request
+        .as_ref()
+        .unwrap()
+        .waits_on
+        .as_ref()
+        .unwrap()
+        .id
+        .clone();
+    assert!(lead_a == bob_id || lead_a == carol_id);
+    let t2 = create_and_finish_review(&state, &fixture.agent, SPACE, "Lead rotate 2", true).await;
+    let lead_b = t2
+        .read
+        .task
+        .review_request
+        .as_ref()
+        .unwrap()
+        .waits_on
+        .as_ref()
+        .unwrap()
+        .id
+        .clone();
+    assert_ne!(lead_b, lead_a);
+    assert!(lead_b == bob_id || lead_b == carol_id);
+
+    let t3 = finish_and_ask_review_on_delivered(&state, fixture, &bob_id).await;
+    assert_solo_no_reviewer(fixture, &state).await;
+    assert_review_asked_and_finished_events(fixture, (&t1.read.task.key, &lead_a), &t3.key).await;
+    assert_to_review_survives_done_window(&state, fixture, &clock, &t1.read.task.key).await;
+    state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&t3)).await)
+        .await
+        .unwrap();
+    let deleted = read_task(&state, &fixture.person, SPACE, &t3.key, None)
+        .await
+        .unwrap_err();
+    assert_eq!(deleted.code(), "task.not_found");
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts No reviewer yet when no outside lead exists"
+)]
+async fn assert_solo_no_reviewer(fixture: &helpers::Fixture, state: &LibraryState) {
+    create_space_for_agent(
+        state,
+        &fixture.agent,
+        NewSpace::new("Solo".to_owned(), Some("solo".to_owned())).unwrap(),
+    )
+    .await
+    .unwrap();
+    let solo_done =
+        create_and_finish_review(state, &fixture.agent, "solo", "Solo task", true).await;
+    assert_eq!(
+        solo_done.read.task.review_words.as_deref(),
+        Some("No reviewer yet")
+    );
+    let solo_finished = helpers::wait_for_events(&fixture.database, 1, |event| {
+        event.kind == TASK_FINISHED.name
+            && event
+                .refs
+                .record
+                .as_ref()
+                .and_then(|record| record.key.as_deref())
+                == Some(solo_done.read.task.key.as_str())
+    })
+    .await
+    .unwrap();
+    assert!(solo_finished.last().unwrap().recipients.is_empty());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper adds an outside space admin"
+)]
+async fn add_space_admin(fixture: &helpers::Fixture, username: &str, name: &str) -> String {
+    let person_id = uuid::Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &person_id,
+                PersonDetails::new(username.to_owned(), name.to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        username,
+        SpaceRole::Admin,
+    )
+    .await
+    .unwrap();
+    person_id
+}
+
+#[expect(clippy::unwrap_used, reason = "scenario helper finishes a direct task")]
+async fn create_and_finish_review(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    title: &str,
+    review: bool,
+) -> lorebay_core::TaskWrite {
+    let created = state
+        .run_write(async |write| create_task(write, caller, space, helpers::title(title)).await)
+        .await
+        .unwrap();
+    let input = TaskFinishInput::builder()
+        .result(Some(
+            TaskResult::try_new(Some("Secret result headline".to_owned()), None).unwrap(),
+        ))
+        .review(review.then_some(true))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| finish_task(write, caller, target(&created), input).await)
+        .await
+        .unwrap()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper opens late review via review_task"
+)]
+async fn finish_and_ask_review_on_delivered(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    bob_id: &str,
+) -> CreatedTask {
+    let delivered = state
+        .run_write(async |write| {
+            create_task(
+                write,
+                &fixture.agent,
+                SPACE,
+                helpers::title("Secret review task"),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let input = TaskFinishInput::builder()
+        .result(Some(
+            TaskResult::try_new(Some("Secret headline".to_owned()), None).unwrap(),
+        ))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| {
+            finish_task(write, &fixture.agent, target(&delivered), input).await
+        })
+        .await
+        .unwrap();
+    let asked = state
+        .run_write(async |write| {
+            review_task(
+                write,
+                &fixture.agent,
+                target(&delivered),
+                ReviewTaskInput {
+                    reviewer: ReviewerRef::IdOrUsername(bob_id.to_owned()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(asked.review, TaskReviewState::Unreviewed);
+    assert!(asked.request.is_some());
+    delivered
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts recorded event payloads for task.finished, request.created and task.review_asked"
+)]
+async fn assert_review_asked_and_finished_events(
+    fixture: &helpers::Fixture,
+    (t1_key, lead_a): (&str, &str),
+    t3_key: &str,
+) {
+    let events = helpers::wait_for_events(&fixture.database, 7, |event| {
+        matches!(
+            event.kind.as_str(),
+            "task.finished" | "request.created" | "task.review_asked"
+        )
+    })
+    .await
+    .unwrap();
+    let t1_finished = events
+        .iter()
+        .find(|e| {
+            e.kind == TASK_FINISHED.name
+                && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(t1_key)
+        })
+        .unwrap();
+    assert_eq!(
+        t1_finished.recipients,
+        [uuid::Uuid::parse_str(&fixture.person.person_id).unwrap()]
+    );
+    let r1_created = events
+        .iter()
+        .find(|e| {
+            e.kind == REQUEST_CREATED.name
+                && e.metadata.get("waits_on_after").and_then(|v| v.as_str()) == Some(lead_a)
+        })
+        .unwrap();
+    assert_eq!(r1_created.metadata["kind"], "result");
+    assert_eq!(r1_created.metadata["blocking"], false);
+    assert_eq!(
+        r1_created.recipients,
+        [uuid::Uuid::parse_str(lead_a).unwrap()]
+    );
+    let review_event = events
+        .iter()
+        .find(|e| e.kind == TASK_REVIEW_ASKED.name)
+        .unwrap();
+    assert_eq!(review_event.operation, "ReviewTask");
+    assert_eq!(review_event.refs.version, Some(1));
+    assert_eq!(
+        review_event
+            .refs
+            .record
+            .as_ref()
+            .and_then(|r| r.key.as_deref()),
+        Some(t3_key)
+    );
+    assert!(review_event.recipients.is_empty());
+    assert_eq!(review_event.metadata["no_reviewer_yet"], false);
+    let serialized = serde_json::to_string(review_event).unwrap();
+    assert!(!serialized.contains("Secret review task"));
+    assert!(!serialized.contains("Secret headline"));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts to_review outlives the 7-day done window"
+)]
+async fn assert_to_review_survives_done_window(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    clock: &task_claims::StepClock,
+    t1_key: &str,
+) {
+    let delivered_done =
+        create_and_finish_review(state, &fixture.agent, SPACE, "Drops from done", false).await;
+    clock.advance(8 * 86_400);
+    let listed = list_task_groups(
+        state,
+        &fixture.person,
+        SPACE,
+        page(),
+        TaskGroupQuery {
+            filters: filters(None),
+            group: None,
+        },
+    )
+    .await
+    .unwrap();
+    let to_review = listed
+        .groups
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|group| group.group == TaskGroup::ToReview)
+        .unwrap();
+    assert!(to_review.count >= 3);
+    assert!(
+        listed
+            .items
+            .iter()
+            .any(|item| item.key == t1_key && item.group == Some(TaskGroup::ToReview))
+    );
+    let done = listed
+        .items
+        .iter()
+        .filter(|item| item.group == Some(TaskGroup::Done))
+        .count();
+    assert_eq!(done, 0);
+    let expired = read_task(
+        state,
+        &fixture.person,
+        SPACE,
+        &delivered_done.read.task.key,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(expired.task.group, None);
+    let still_waiting = read_task(state, &fixture.person, SPACE, t1_key, None)
+        .await
+        .unwrap();
+    assert_eq!(still_waiting.task.group, Some(TaskGroup::ToReview));
+    assert_eq!(still_waiting.task.review, Some(TaskReviewState::Unreviewed));
 }

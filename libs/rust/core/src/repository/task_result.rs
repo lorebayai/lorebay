@@ -1,3 +1,7 @@
+use std::collections::{BTreeSet, HashMap};
+
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect,
@@ -33,6 +37,55 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
+    }
+
+    pub async fn set_no_reviewer_yet(
+        &self,
+        task_id: Uuid,
+        version: i64,
+        value: bool,
+        updated_at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::NoReviewerYet, Expr::value(value))
+            .col_expr(Column::UpdatedAt, Expr::value(updated_at))
+            .filter(Column::TaskId.eq(task_id))
+            .filter(Column::Version.eq(version))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn latest_review_flags(
+        &self,
+        task_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, bool>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids: Vec<_> = task_ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut flags = HashMap::new();
+        for chunk in ids.chunks(500) {
+            let rows: Vec<(Uuid, bool)> = Entity::find()
+                .select_only()
+                .column(Column::TaskId)
+                .column(Column::NoReviewerYet)
+                .filter(Column::TaskId.is_in(chunk.iter().copied()))
+                .order_by_asc(Column::TaskId)
+                .order_by_desc(Column::Version)
+                .into_tuple()
+                .all(self.connection)
+                .await?;
+            for (task_id, no_reviewer_yet) in rows {
+                flags.entry(task_id).or_insert(no_reviewer_yet);
+            }
+        }
+        Ok(flags)
     }
 
     pub async fn ids_for_task(&self, task_id: Uuid) -> Result<Vec<Uuid>, DbErr> {

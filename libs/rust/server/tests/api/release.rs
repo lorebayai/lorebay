@@ -1617,6 +1617,7 @@ post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish web_api publi
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/history web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify web_api public
 get /v1/namespaces/{namespace}/tasks web_api public

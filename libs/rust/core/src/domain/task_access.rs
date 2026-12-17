@@ -80,6 +80,7 @@ pub(super) enum TaskAction {
     DeleteAgentFile,
     PlanChild,
     RegisterAgentFile,
+    Review,
     SubmitPersonRequest,
     Verify,
 }
@@ -273,6 +274,22 @@ fn check_party(
             Ok(())
         };
     }
+    if action == TaskAction::Review {
+        if role == SpaceRole::Viewer {
+            return Err(SpaceAccessError::PermissionRequired.into());
+        }
+        let allowed = if caller.is_agent() {
+            task.agent_id == caller.agent_id()
+                && Some(task.person_id) == stored_id(caller.person_id())
+        } else {
+            Some(task.person_id) == stored_id(caller.person_id())
+        };
+        return if allowed {
+            Ok(())
+        } else {
+            Err(SpaceAccessError::PermissionRequired.into())
+        };
+    }
     if role != SpaceRole::Viewer
         && action != TaskAction::Claim
         && task.state == "planned"
@@ -318,6 +335,9 @@ fn check_task_state(
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
     let held = matches!(task.state.as_str(), "working" | "waiting");
+    if action == TaskAction::Review && task.state != "done" {
+        return Err(TaskAccessError::StateInvalid(task.state.clone()));
+    }
     if action == TaskAction::Cancel && !held && (caller.is_agent() || task.state != "planned") {
         return Err(TaskAccessError::StateInvalid(task.state.clone()));
     }
