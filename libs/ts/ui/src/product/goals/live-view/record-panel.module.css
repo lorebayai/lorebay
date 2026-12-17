@@ -41,11 +41,47 @@
   outline: none;
 }
 
+.bodyFrame {
+  display: grid;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.bodyFrame:has(> .body:focus-visible) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
 .body {
+  --fade-before: 0px;
+  --fade-after: 0px;
+
   min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: var(--space-md);
+}
+
+.body:focus-visible {
+  outline: none;
+}
+
+.body:is([data-fade-before], [data-fade-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--color-on-surface) var(--fade-before),
+    var(--color-on-surface) calc(100% - var(--fade-after)),
+    transparent
+  );
+}
+
+.body[data-fade-before] {
+  --fade-before: var(--space-lg);
+}
+
+.body[data-fade-after] {
+  --fade-after: var(--space-xl);
 }
 
 .foot {

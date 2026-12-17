@@ -12,6 +12,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
+import { observeBlockScrollEdges } from "../../../styles/scroll-edges";
 import css from "./record-panel.module.css";
 
 export interface RecordPanelProps {
@@ -51,9 +52,14 @@ export function RecordPanel({
   onOpenChangeComplete,
 }: RecordPanelProps) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, [addressKey]);
+  useLayoutEffect(() => {
+    if (phone || !bodyRef.current) return;
+    return observeBlockScrollEdges(bodyRef.current);
+  }, [phone, addressKey]);
 
   if (phone) {
     return (
@@ -151,13 +157,16 @@ export function RecordPanel({
           onClick={close}
         />
       </header>
-      <div
-        className={css.body}
-        role="region"
-        aria-label={title + " details"}
-        tabIndex={0}
-      >
-        <div className={css.content}>{body}</div>
+      <div className={css.bodyFrame}>
+        <div
+          ref={bodyRef}
+          className={css.body}
+          role="region"
+          aria-label={title + " details"}
+          tabIndex={0}
+        >
+          <div className={css.content}>{body}</div>
+        </div>
       </div>
       {foot && <footer className={css.foot}>{foot}</footer>}
     </article>

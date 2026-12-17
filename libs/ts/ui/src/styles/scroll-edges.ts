@@ -6,6 +6,38 @@ export function showScrollEdges(viewport: HTMLElement): void {
   viewport.toggleAttribute("data-fade-end", position < max - 1);
 }
 
+/** Marks the block edges where a vertical scroll box clips content, for its fade. */
+export function showBlockScrollEdges(viewport: HTMLElement): void {
+  const max = viewport.scrollHeight - viewport.clientHeight;
+  const position = viewport.scrollTop;
+  viewport.toggleAttribute("data-fade-before", position > 2);
+  viewport.toggleAttribute("data-fade-after", position < max - 2);
+}
+
+/** Keeps vertical scroll-edge fade attributes synced across scroll and content resize. */
+export function observeBlockScrollEdges(viewport: HTMLElement): () => void {
+  const update = () => {
+    showBlockScrollEdges(viewport);
+  };
+  update();
+  viewport.addEventListener("scroll", update, { passive: true });
+  const observer = new ResizeObserver(update);
+  observer.observe(viewport);
+  for (const child of viewport.children) observer.observe(child);
+  const mutations = new MutationObserver(() => {
+    observer.disconnect();
+    observer.observe(viewport);
+    for (const child of viewport.children) observer.observe(child);
+    update();
+  });
+  mutations.observe(viewport, { childList: true });
+  return () => {
+    viewport.removeEventListener("scroll", update);
+    observer.disconnect();
+    mutations.disconnect();
+  };
+}
+
 /** Scrolls a row until the item clears its faded edges. */
 export function revealItem(
   viewport: HTMLElement,
