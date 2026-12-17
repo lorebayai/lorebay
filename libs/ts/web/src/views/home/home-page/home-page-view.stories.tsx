@@ -614,14 +614,11 @@ export const SinceYouLookedByGoalPhone: Story = {
   name: "Since you looked · By goal in a space on a phone",
 };
 
-async function attemptHomePin(
-  {
-    canvas,
-    canvasElement,
-    userEvent,
-  }: Parameters<NonNullable<Story["play"]>>[0],
-  phone = false,
-) {
+async function attemptHomePin({
+  canvas,
+  canvasElement,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
   const page = within(canvasElement.ownerDocument.body);
   const goal = requiredFixture(
     canvas
@@ -632,11 +629,11 @@ async function attemptHomePin(
   await userEvent.click(goal);
   await userEvent.click(
     await canvas.findByRole("button", {
-      name: phone ? "Goal actions" : /pin targets for/i,
+      name: "Goal actions",
     }),
   );
   await userEvent.click(
-    await page.findByRole(phone ? "button" : "menuitemcheckbox", {
+    await page.findByRole("button", {
       name: "Pin to Home",
     }),
   );
@@ -645,17 +642,10 @@ async function attemptHomePin(
   });
 }
 
-export const HomePinLimit: Story = {
-  ...story("default"),
-  name: "Home already has 100 pins",
-  play: attemptHomePin,
-  render: () => <SpaceOverviewStory state="home-pin-limit" />,
-};
-
 export const HomePinLimitPhone: Story = {
   ...story("default", true),
   name: "Home already has 100 pins on a phone",
-  play: async (context) => attemptHomePin(context, true),
+  play: attemptHomePin,
   render: () => <SpaceOverviewStory state="home-pin-limit" phone />,
 };
 

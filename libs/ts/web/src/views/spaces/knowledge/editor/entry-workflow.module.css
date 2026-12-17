@@ -22,17 +22,12 @@
 
 .actions {
   display: flex;
-  position: sticky;
-  inset-block-end: 0;
-  z-index: 1;
   box-sizing: border-box;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: end;
   gap: var(--space-xs);
-  padding-block: var(--space-sm);
+  padding-block-start: var(--space-md);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  background: var(--color-surface-raised);
 }
 
 .page[data-workflow="history"] {
@@ -157,6 +152,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
+  padding-inline: var(--space-md);
 }
 
 .historyTouchAction {

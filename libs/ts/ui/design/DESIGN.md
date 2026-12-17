@@ -285,8 +285,8 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `surface-raised` | Sheets and cards, inputs, table bodies. |
 | `surface-sunken` | The sidebar and icon rail, trays, code blocks, wells, chips and meter tracks. |
 | `surface-tray` | The window behind the app shell and standalone pages. |
-| `surface-hover` | Hovered and current items. |
-| `button-hover` | Hovered secondary, ghost and icon buttons and disabled text buttons. |
+| `surface-hover` | Hovered and current items, and disabled buttons and fields. |
+| `button-hover` | Hovered secondary, ghost and icon buttons and disabled secondary icon buttons. |
 | `surface-overlay` | Menus, popovers, dialogs. |
 | `outline-subtle` | Dividers and card borders. |
 | `outline` | Stronger dividers, table borders and secondary button borders. |
@@ -689,7 +689,7 @@ here.
 - **Buttons.** Primary, secondary, ghost and danger, with at most one primary
   per view. Secondary buttons have an `outline` border. Ghost labels start
   muted and take `on-surface` on hover. A disabled text button has
-  `button-hover` behind `on-surface-muted` text and a transparent border.
+  `surface-hover` behind `on-surface-muted` text and a transparent border.
   Put its reason below the action by default, or name the missing step in the
   label when there is one. Loading retains the variant's colors and width.
   After `duration-loading-delay`, the visible label crossfades through a
@@ -730,8 +730,7 @@ here.
 - **Own-agent Approvals.** Own-agent Approvals show the agent's wanted act,
   the full recipient set once, the destination and role, and its cost line
   in the same decision block on the card, in Inbox and on step-up. A phone
-  keeps the approving action first in a full-width stack pinned below the
-  scrolling facts.
+  pins the actions in a full-width stack below the scrolling facts.
 - **Inbox All.** Use the same list and pane. Put the actor and kind mark,
   subject, space, state and time in the same places on every row. Use a
   fixed gutter for the unread dot and keep Mark as read or unread in the
@@ -766,7 +765,8 @@ here.
   verification, show the original confirmation before changing the setting.
   Use one decision view with the facts before the approve and decline actions.
   It stands alone in the FocusedPage frame for step-up and opens over its
-  target in the app shell.
+  target in the app shell. It has a Close control and ends its actions like
+  a dialog in both.
 - **Icon buttons.** A ghost icon button has a transparent background and a
   muted icon. Hover uses `button-hover` and `on-surface`. A pressed toggle is
   `primary`. A disabled ghost icon button stays transparent and uses
@@ -808,12 +808,12 @@ here.
   size on Confirm and on its form. The wider card holds the connector
   values and instructions. Embedded prompts can use a leading title.
   On a phone the standalone card hugs its content. Stack full-width actions
-  beneath it, primary first, with a compact gap. For Step-up, center the
-  wordmark inside the decision card. On a phone the decision sits directly
-  on the page surface. A focused Goal confirmation uses the record
-  appearance with a content-height card up to 620px wide, including on a
-  phone. Put Back to goal with the brand and retain the checks, evidence
-  and consequences above the actions.
+  beneath it with a compact gap. For Step-up, center the wordmark inside
+  the decision card. On a phone the decision sits directly on the page
+  surface. A focused Goal confirmation uses the record appearance with a
+  content-height card up to 620px wide, including on a phone. Put Back to
+  goal with the brand and retain the checks, evidence and consequences
+  above the actions.
   Second step, authenticator recovery and Account deleted use the
   `outcome` appearance. Bring the desktop card up to the wordmark and leave
   24px between the phone card and its actions.
@@ -882,7 +882,7 @@ here.
   the visible selection to the profile photo or organization logo. Cancel
   restores the latest saved selection or the opening view.
 - **Textarea.** Use an `outline-strong` border on the raised surface and a
-  `button-hover` fill for disabled fields. Reason and
+  `surface-hover` fill for disabled fields. Reason and
   goal text grow from three to eight lines, then scroll. For a reason,
   count Unicode code points from 160, warn from 180, and show an error
   above 200. Until the reason is valid, Send names the needed change and
@@ -1580,8 +1580,8 @@ here.
   It sits beside the object, stretches into a bar on a wide page, or pins
   to the phone’s lower edge as a dock with one 44px button. In short
   landscape the dock ends the page instead of pinning. Show the
-  subject with its name and harness mark when it is an agent. Stack the
-  card’s buttons at 40px and the sheet’s at 48px. Omit the card when
+  subject with its name and harness mark when it is an agent. Give the
+  card’s buttons 40px targets and the sheet’s 48px. Omit the card when
   nothing waits on the reader. A workspace dock pins above phone navigation,
   or ends the page in short landscape, and pairs a medium label with a 44px
   action. A sole action fills the dock.
@@ -1807,11 +1807,11 @@ here.
   In personal setup, the action label stands on its own. When copying
   fails, select the value for manual copying.
 - **SecretOnceField.** Show a new token in a dialog with the token name in
-  the interface typeface and the secret in monospace. Put quiet Done before
-  filled Copy in the right-aligned desktop footer. On a phone, put Copy
-  first and stack both actions at full width and 48px or taller. Before a
-  successful copy, Done asks whether to close anyway or copy and close.
-  After dismissal, the token list shows the masked value.
+  the interface typeface and the secret in monospace. Pair quiet Done with
+  filled Copy, the main action. On a phone, stack both at full width and
+  48px or taller. Before a successful copy, Done asks whether to close
+  anyway or copy and close. After dismissal, the token list shows the
+  masked value.
   In the ordinary backup-code receipt, lay out ten codes in two rows on
   desktop and two columns in a phone sheet. Keep Copy and Download side by
   side until the available width would split a label, then stack them.
@@ -1896,21 +1896,30 @@ here.
   from its trigger at 97% scale over 150ms. Neighboring tips and keyboard
   focus open immediately. The hover exit takes 110ms. Use inverse Kbd caps
   for shortcuts and show a full name only when the visible name is cut off.
+- **Action placement.** Dialogs, popovers and sheets end with their actions,
+  and so do FocusedPage cards that confirm the reader's own step. On desktop
+  the other action comes first and the submitting action last. Dialogs align
+  them to the right, and FocusedPage cards give them equal widths.
+  Decision blocks and inline editors in a page align their actions to the
+  content's start edge, main action first. They include a request in chat,
+  in the Inbox, in a record pane or on step-up, and a settings row's field
+  editor. A decision block under 480px wide, as in a page's side column,
+  may stack its actions at full width. Headers, toolbars, rows and banners
+  keep their actions at the trailing end. Every stack in a decision block
+  or on a phone puts the main action first. A decision shown inside a dialog
+  follows the dialog.
 - **Dialogs.** A `headline-sm` title with its description 4px below it,
-  20px padding, buttons on the right 20px below the content, an
-  `outline-subtle` border and `shadow-float`. Alert dialogs use
-  `surface-raised`, with the description 6px below the title and the
-  buttons 16px below it. Opening by keyboard focuses the first control;
-  the dialog itself never shows a focus ring.
+  20px padding, buttons 20px below the content, an `outline-subtle`
+  border and `shadow-float`. Alert dialogs use `surface-raised`, with the
+  description 6px below the title and the buttons 16px below it. Opening
+  by keyboard focuses the first control; the dialog itself never shows a
+  focus ring.
   When a long form has a validation count needed to submit, keep it
   visible with the action as the form content scrolls. The divided 600px
   layout puts the close control on the title line, with rules below the
   header and above the pinned footer. Its phone sheet uses 16px insets
   and stacked 48px actions. A full phone panel replaces Close with Back.
   The `form` layout uses a 620px desktop frame with a scrollable middle.
-  Confirm and form dialogs put the other action first and the submitting
-  action at the right end on desktop. A phone stack puts the submitting
-  action first.
 - **CommandPalette.** Open and close instantly. On desktop it opens near
   the top of the page over a scrim, with a search field, a scrollable
   result list and a keyboard-hint footer. On phones search fills the
@@ -1931,9 +1940,8 @@ here.
   uses a sheet with a handle and Close, a short summary at its own height,
   and a long summary scrolling above the pinned actions.
   On small touch screens use a raised sheet with a drag handle and full-width
-  actions, with the confirm action at the top of the stack. When confirmation
-  requires typed text or a reason, the disabled confirm label says what's
-  missing in `on-surface-muted`.
+  actions. When confirmation requires typed text or a reason, the disabled
+  confirm label says what's missing in `on-surface-muted`.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -1958,8 +1966,7 @@ here.
 - **Sheets.** On small touch screens, selects, comboboxes and dialogs
   other than alert dialogs rise from the bottom edge with a drag handle,
   over `scrim`. Selects, comboboxes, dialogs and bottom drawers use
-  `surface-raised` with 18px top corners. A sheet's actions stack full
-  width, the main one first.
+  `surface-raised` with 18px top corners. A sheet's actions stack full width.
   Drawers are sheets from any edge, such as the navigation drawer in a compact
   standalone TopBar.
 - **Popover.** An anchored popover is 320px wide with 12px corners and grows
@@ -2093,13 +2100,13 @@ here.
   switches between them.
 - **Difference view.** Show Markdown changes as an inline redline by default.
   Show only the legend where the text around the diff already names the path,
-  title and author.
-  Underline and tint additions, strike through removals, and mark changed
-  blocks in the gutter. Fold longer unchanged runs with one neighboring
-  block on each side of an edit. Open a Rule in full. Start history at the
-  latest pair of revisions. A wide comparison aligns before and after in
-  two columns and uses the inline redline when its content area is 560px
-  wide or less.
+  title and author. Underline and tint additions, strike through removals, and
+  mark changed blocks in the gutter. Where text above and below shares the
+  diff's column, the gutter hangs in the margin and the words keep that
+  column's edge. Fold longer unchanged runs with one neighboring block on each
+  side of an edit. Open a Rule in full. Start history at the latest pair of
+  revisions. A wide comparison aligns before and after in two columns and uses
+  the inline redline when its content area is 560px wide or less.
 - **Markdown editor.** Show Body with Write and Preview tabs, one field at a
   time, in every panel and on phones. Put Heading, Bold, List and Link to an
   entry above the field. The formatting row scrolls on narrow panels.
@@ -2127,7 +2134,7 @@ here.
   and the line is read aloud once. In a comment composer the line replaces
   the composer's own failed-send line. While the server reports it still
   works on the write, or after no answer to a write that isn't safe to send
-  again, the action stays locked, has a disabled button's `button-hover`
+  again, the action stays locked, has a disabled button's `surface-hover`
   behind `on-surface-muted` text, and keeps its focus.
 - **LoadMore.** A list read in order, such as a feed, an inbox, comments or
   a roster, grows a page at a time from a secondary button centered under
@@ -2281,6 +2288,7 @@ components:
   diff-view-label: {size: 0.8125rem}
   diff-view-fold-icon: {size: 14px}
   diff-view-mark: {size: 1.5px, rounded: 2px}
+  diff-view-gutter: {width: 14px}
   diff-view-cell: {padding: 30px}
   diff-view-story-narrow: {width: 310px}
   markdown-view-story: {width: 1162px}
@@ -2767,11 +2775,11 @@ components:
   button-ghost: {backgroundColor: transparent, textColor: "{colors.on-surface-muted}"}
   button-ghost-hover: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface}"}
   button-danger: {backgroundColor: "{colors.danger}", textColor: "{colors.surface-raised}"}
-  button-disabled: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface-muted}"}
+  button-disabled: {backgroundColor: "{colors.surface-hover}", textColor: "{colors.on-surface-muted}"}
   icon-button: {size: "{spacing.control-md}", rounded: "{rounded.md}", textColor: "{colors.on-surface-muted}"}
   icon-button-hover: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface}"}
   icon-button-disabled: {textColor: "{colors.on-surface-subtle}"}
-  icon-button-secondary-disabled: {textColor: "{colors.outline-strong}"}
+  icon-button-secondary-disabled: {backgroundColor: "{colors.button-hover}", textColor: "{colors.outline-strong}"}
   icon-button-sm: {size: "{spacing.control-sm}"}
   page-header-compact: {typography: "600 1.5rem/1.2 var(--font-fraunces)"}
   page-header-toolbar: {width: 340px}

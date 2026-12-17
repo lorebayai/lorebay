@@ -78,7 +78,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
     if (scene.verdict) receipt.current?.focus({ preventScroll: true });
   }, [scene.verdict]);
 
-  return (
+  const renderFrame = (actions: React.ReactNode, fields?: React.ReactNode) => (
     <PanelFrame
       view={view}
       title={scene.title}
@@ -89,72 +89,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
           )}
         </PersonLine>
       }
-      actions={
-        stale ? (
-          <Button
-            size="page-action"
-            density="compact"
-            variant="primary"
-            onClick={() => {
-              view.onAddressChange({ ...address, version });
-            }}
-          >
-            Review version {version}
-          </Button>
-        ) : full && version && (canAccept || canChange) ? (
-          <ResultVerdictActions
-            asker={scene.agent}
-            phone={view.phone}
-            stacked
-            fill
-            stickyFooter={view.phone}
-            actionSize="page-action"
-            actionDensity="compact"
-            canAccept={canAccept}
-            acceptLabel={`Accept version ${String(version)}`}
-            canRequestChanges={canReturn}
-            canDecline={canDecline}
-            key={editorKey}
-            editorKeys={{ changes: editorKey, decline: editorKey }}
-            currentTaskKey={scene.key}
-            onDecide={(verdict, reason, _pointer, details) => {
-              if (
-                submitted.current === decisionKey ||
-                !(verdict === "accepted"
-                  ? canAccept
-                  : verdict === "changes"
-                    ? canReturn
-                    : canDecline)
-              )
-                return;
-              const decline =
-                verdict === "declined"
-                  ? taskDeclineDetails(
-                      details,
-                      scene.key,
-                      view.duplicateTaskKeys,
-                    )
-                  : undefined;
-              if (verdict === "declined" && !decline) {
-                setRefusal({
-                  key: editorKey,
-                  words:
-                    "Choose a reason and enter another task in this space for a duplicate.",
-                });
-                return;
-              }
-              submitted.current = decisionKey;
-              setRefusal(undefined);
-              view.onVerdict(
-                version,
-                verdict === "changes" ? "returned" : verdict,
-                verdict === "declined" ? undefined : reason,
-                decline ?? details,
-              );
-            }}
-          />
-        ) : undefined
-      }
+      actions={actions}
     >
       {stale ? (
         <p role="status">
@@ -191,7 +126,8 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                 : undefined
             }
           />
-          {full && (
+          {fields}
+          {!fields && full && (
             <ResultReview
               review={full}
               phone={view.phone}
@@ -212,24 +148,26 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               }
             />
           )}
-          {!full && scene.tested.length > 0 && (
+          {!fields && !full && scene.tested.length > 0 && (
             <p className={css.tested}>
               <strong>Tested</strong> <Pips items={scene.tested} />
             </p>
           )}
-          {scene.review && !scene.verdict && (
+          {!fields && scene.review && !scene.verdict && (
             <p className={css.reviewQuote}>
               <q>{scene.review.question}</q>
             </p>
           )}
-          {scene.review && <p>{scene.review.headline}</p>}
-          {files.length > 0 && <FileRows files={files} view={view} />}
-          {hidden > 0 && (
+          {!fields && scene.review && <p>{scene.review.headline}</p>}
+          {!fields && files.length > 0 && (
+            <FileRows files={files} view={view} />
+          )}
+          {!fields && hidden > 0 && (
             <p>
               {hidden} {hidden === 1 ? "file has" : "files have"} hidden text.
             </p>
           )}
-          {!full && scene.tested.length > 0 && (
+          {!fields && !full && scene.tested.length > 0 && (
             <section className={css.group} aria-label="Evidence">
               <h3>Evidence</h3>
               <RecordList>
@@ -286,11 +224,12 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               </RecordList>
             </section>
           )}
-          {!scene.canReview &&
+          {!fields &&
+            !scene.canReview &&
             !scene.verdict &&
             !kept &&
             scene.review?.authority && <p>{scene.review.authority}</p>}
-          {canAccept && (
+          {!fields && canAccept && (
             <p>
               Accepting version&nbsp;{version} closes this review and tells{" "}
               {scene.agent}.
@@ -300,4 +239,74 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
       )}
     </PanelFrame>
   );
+
+  if (stale)
+    return renderFrame(
+      <Button
+        size="page-action"
+        density="compact"
+        variant="primary"
+        onClick={() => {
+          view.onAddressChange({ ...address, version });
+        }}
+      >
+        Review version {version}
+      </Button>,
+    );
+
+  if (full && version && (canAccept || canChange))
+    return (
+      <ResultVerdictActions
+        asker={scene.agent}
+        phone={view.phone}
+        stacked
+        fill
+        stickyFooter={view.phone}
+        overlayReasons
+        actionSize="page-action"
+        actionDensity="compact"
+        canAccept={canAccept}
+        acceptLabel={`Accept version ${String(version)}`}
+        canRequestChanges={canReturn}
+        canDecline={canDecline}
+        key={editorKey}
+        editorKeys={{ changes: editorKey, decline: editorKey }}
+        currentTaskKey={scene.key}
+        onDecide={(verdict, reason, _pointer, details) => {
+          if (
+            submitted.current === decisionKey ||
+            !(verdict === "accepted"
+              ? canAccept
+              : verdict === "changes"
+                ? canReturn
+                : canDecline)
+          )
+            return;
+          const decline =
+            verdict === "declined"
+              ? taskDeclineDetails(details, scene.key, view.duplicateTaskKeys)
+              : undefined;
+          if (verdict === "declined" && !decline) {
+            setRefusal({
+              key: editorKey,
+              words:
+                "Choose a reason and enter another task in this space for a duplicate.",
+            });
+            return;
+          }
+          submitted.current = decisionKey;
+          setRefusal(undefined);
+          view.onVerdict(
+            version,
+            verdict === "changes" ? "returned" : verdict,
+            verdict === "declined" ? undefined : reason,
+            decline ?? details,
+          );
+        }}
+      >
+        {({ fields, actions }) => renderFrame(actions, fields)}
+      </ResultVerdictActions>
+    );
+
+  return renderFrame(undefined);
 }

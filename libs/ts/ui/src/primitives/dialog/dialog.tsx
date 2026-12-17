@@ -157,4 +157,9 @@ export function DialogShortcut({ className, ...props }: DialogShortcutProps) {
   );
 }
 
-export { DialogFooter, type DialogFooterProps } from "./dialog-footer";
+export {
+  DialogFooter,
+  arrangeDialogActions,
+  useDialogFooterStacked,
+  type DialogFooterProps,
+} from "./dialog-footer";

@@ -1,7 +1,12 @@
 "use client";
 
 import { Button, type ButtonProps } from "@lorebay/ui/button";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import {
+  ActionRow,
+  type DialogPlacement,
+  type SplitDecisionLayout,
+} from "./action-row";
 import {
   changeTags,
   declineResult,
@@ -9,12 +14,11 @@ import {
   type FocusedReason,
 } from "./decision-reason";
 import type { DecisionDetails } from "../request";
-import css from "./decision-view.module.css";
 
 export type ResultVerdict = "accepted" | "changes" | "declined";
 export type ResultVerdictForm = "changes" | "decline";
 
-interface ResultVerdictProps {
+interface ResultVerdictProps extends DialogPlacement {
   asker: string;
   phone: boolean;
   stacked?: boolean;
@@ -28,6 +32,8 @@ interface ResultVerdictProps {
   alternate?: boolean;
   focused?: FocusedReason;
   canAccept?: boolean;
+  /** Takes Accept’s place when accepting needs a fresh sign-in. */
+  handoff?: ReactNode;
   acceptLabel?: string;
   canRequestChanges?: boolean;
   canDecline?: boolean;
@@ -35,7 +41,9 @@ interface ResultVerdictProps {
   mode?: ResultVerdictForm | null;
   onModeChange?: (mode: ResultVerdictForm | null) => void;
   initialMode?: ResultVerdictForm;
+  overlayReasons?: boolean;
   onCancel?: () => void;
+  children?: SplitDecisionLayout;
   onDecide: (
     verdict: ResultVerdict,
     reason?: string,
@@ -58,6 +66,7 @@ export function ResultVerdictActions({
   alternate,
   focused,
   canAccept = true,
+  handoff,
   acceptLabel = "Accept result",
   canRequestChanges = true,
   canDecline = true,
@@ -65,7 +74,12 @@ export function ResultVerdictActions({
   mode: modeProp,
   onModeChange,
   initialMode,
+  dialog,
+  dialogShell,
+  dialogCancel,
+  overlayReasons,
   onCancel,
+  children,
   onDecide,
 }: ResultVerdictProps) {
   const [draft, setDraft] = useState<ResultVerdictForm | null>(
@@ -73,7 +87,7 @@ export function ResultVerdictActions({
   );
   const mode = modeProp === undefined ? draft : modeProp;
   const setMode = onModeChange ?? setDraft;
-  const actions = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLElement>(null);
   const size = actionSize ?? (phone ? "touch" : "lg");
   const boundDecline = editorKeys?.decline !== undefined;
 
@@ -107,6 +121,7 @@ export function ResultVerdictActions({
         }}
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
+        fill={fill}
         focused={focused}
         compactTaskKey={compactTaskKey}
         actionSize={size}
@@ -117,6 +132,9 @@ export function ResultVerdictActions({
             ? { blockedLabel: "Write what should change" }
             : undefined
         }
+        dialog={dialog}
+        dialogShell={dialogShell}
+        overlay={overlayReasons}
         send={(reason, choice) => {
           onDecide("changes", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -126,7 +144,9 @@ export function ResultVerdictActions({
         cancel={() => {
           cancel("changes");
         }}
-      />
+      >
+        {children}
+      </ReasonForm>
     );
 
   if (mode === "decline" && canDecline)
@@ -147,6 +167,7 @@ export function ResultVerdictActions({
         }}
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
+        fill={fill}
         focused={focused}
         compactTaskKey={compactTaskKey}
         currentTaskKey={currentTaskKey}
@@ -158,6 +179,9 @@ export function ResultVerdictActions({
             ? { blockedLabel: "Add a reason to decline", tone: "danger" }
             : undefined
         }
+        dialog={dialog}
+        dialogShell={dialogShell}
+        overlay={overlayReasons}
         send={(reason, choice) => {
           onDecide("declined", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -170,16 +194,21 @@ export function ResultVerdictActions({
         cancel={() => {
           cancel("decline");
         }}
-      />
+      >
+        {children}
+      </ReasonForm>
     );
 
-  return (
-    <div
-      className={css.actions}
+  const row = (
+    <ActionRow
       ref={actions}
+      dialog={dialog}
+      dialogShell={dialogShell}
+      dialogCancel={dialogCancel}
       data-stacked={stacked || undefined}
       data-fill={fill || undefined}
     >
+      {handoff}
       {canAccept && (
         <Button
           variant={alternate ? "secondary" : "primary"}
@@ -221,6 +250,7 @@ export function ResultVerdictActions({
           Decline…
         </Button>
       )}
-    </div>
+    </ActionRow>
   );
+  return children ? children({ actions: row }) : row;
 }

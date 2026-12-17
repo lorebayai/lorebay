@@ -1141,15 +1141,10 @@ function TasksListScenario({
                     Decline…
                   </Button>
                 );
-                return phone ? (
+                return (
                   <>
                     {accept}
                     {decline}
-                  </>
-                ) : (
-                  <>
-                    {decline}
-                    {accept}
                   </>
                 );
               }
@@ -1393,6 +1388,7 @@ function TasksListScenario({
                 canAccept={false}
                 canRequestChanges={false}
                 initialMode="decline"
+                dialog
                 onCancel={() => {
                   setDecision(undefined);
                 }}

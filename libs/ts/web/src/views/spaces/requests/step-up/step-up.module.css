@@ -200,9 +200,37 @@
 }
 
 .actions {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-xs);
   min-inline-size: 0;
+}
+
+.actions > p {
+  flex-basis: 100%;
+}
+
+/* A quiet button that starts a row lines its label up with the text above it. */
+.actions:not([data-phone]) > [data-variant="ghost"]:first-child {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
+.actions[data-phone] {
+  display: grid;
+}
+
+.inboxLink {
+  display: flex;
+  justify-content: start;
+  min-inline-size: 0;
+}
+
+.inboxLink > [data-variant="ghost"] {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
+:is(.actions > a, .inboxLink > :is(a, button)) svg {
+  transform: scaleX(var(--inline-direction-sign));
 }
 
 .next {

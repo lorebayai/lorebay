@@ -13,6 +13,7 @@ import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import type { Request } from "../views/spaces/requests/request";
 import { byline, octoberPrintGate, requests } from "./inbox";
 import { launchProposal, proposalWords } from "./goal-proposals";
+import { crewPlanProposal } from "./review-evidence";
 
 export const goalNow = Date.parse("2026-11-25T12:00:00Z");
 export const goalHome = routePath("goals", {
@@ -30,6 +31,12 @@ function requestById(id: string): Request {
 export const question = requestById("R-32");
 const approval = requestById("R-33");
 const knowledge = requestById("R-34");
+const proposal: Request = {
+  ...knowledge,
+  changes: undefined,
+  goalAction: "proposal",
+  review: crewPlanProposal,
+};
 const result = requestById("R-35");
 export const blocked: Request = {
   ...question,
@@ -62,6 +69,7 @@ export function sampleQueue(state: string): Request[] {
   if (["question", "split", "own-answer", "answer-receipt"].includes(state))
     return [question];
   if (state === "knowledge") return [knowledge];
+  if (state === "proposal-dialog") return [proposal];
   if (state === "result") return [result];
   if (state.startsWith("change") && state !== "change-stale")
     return [proposedChange];

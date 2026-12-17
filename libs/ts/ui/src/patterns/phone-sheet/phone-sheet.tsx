@@ -6,7 +6,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -26,6 +28,7 @@ import {
 } from "../../primitives/drawer";
 import { cx } from "../../styles/cx";
 import { useOverflowProps } from "../../styles/overflow";
+import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import styles from "./phone-sheet.module.css";
 
 export type PhoneSheetProps = Omit<
@@ -141,8 +144,14 @@ export function PhoneSheetContent({
 }: PhoneSheetContentProps) {
   const question = variant === "question";
   const scrollable = question && (size === "tall" || detail != null);
-  const overflow = useOverflowProps();
+  const { ref: measureHeaderOverflow, ...overflow } = useOverflowProps();
+  const headerRef = useRef<HTMLElement | null>(null);
   const reportHeight = useContext(ContentHeightContext);
+  useLayoutEffect(() => {
+    const element = headerRef.current;
+    if (!scrollable || !element) return;
+    return observeBlockScrollEdges(element);
+  }, [scrollable, detail, title, context]);
   const measureContent = useCallback(
     (element: HTMLDivElement | null) => {
       const cleanup = typeof ref === "function" ? ref(element) : undefined;
@@ -179,6 +188,11 @@ export function PhoneSheetContent({
     >
       <div className={styles.grip} aria-hidden="true" />
       <header
+        ref={(node) => {
+          headerRef.current = node;
+          if (scrollable) measureHeaderOverflow(node);
+          else measureHeaderOverflow(null);
+        }}
         className={styles.header}
         data-scrollable={scrollable ? "" : undefined}
         {...(scrollable ? overflow : undefined)}

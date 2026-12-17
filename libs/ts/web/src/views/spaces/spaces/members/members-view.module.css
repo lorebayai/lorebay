@@ -98,7 +98,6 @@
 .waitingActions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: end;
   gap: var(--space-xs);
 }
 .waitingActions > button {

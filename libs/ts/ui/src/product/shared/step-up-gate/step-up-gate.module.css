@@ -101,7 +101,7 @@
 .verifyActions .provider[data-disabled] {
   background: color-mix(
     in srgb,
-    var(--color-button-hover) 65%,
+    var(--button-disabled-background-color) 65%,
     var(--color-surface-raised)
   );
   color: var(--color-on-surface-muted);
@@ -132,8 +132,7 @@
   margin-block-start: var(--space-sm);
 }
 
-.confirmActions,
-.decisionActions {
+.confirmActions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -219,11 +218,7 @@
 }
 
 .decisionActions {
-  margin: var(--space-2xs) 0 0;
-}
-
-.decisionActions > :last-child {
-  flex: 1 1 auto;
+  margin-block-start: var(--space-2xs);
 }
 
 .facts {

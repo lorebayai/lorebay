@@ -9,12 +9,21 @@ import {
   type Settled,
 } from "../request";
 import { DecisionActions, DecisionEvidence } from "./decision-view";
+import css from "./decision-view.module.css";
 import { ChangeActions, KnowledgeReview } from "./knowledge-review";
+import { SelectedReview } from "./review-evidence";
 
 export type RequestReviewDecisions = {
   approve: (id: string) => (() => void) | undefined;
   decline: (id: string) => ((reason: string) => void) | undefined;
   approveRemaining?: () => void;
+};
+
+export type RequestReviewRegions = {
+  title: string;
+  evidence: ReactNode;
+  actions: ReactNode;
+  editing: boolean;
 };
 
 export interface RequestReviewProps {
@@ -25,11 +34,9 @@ export interface RequestReviewProps {
   navigation: RouteNavigation;
   decisions?: RequestReviewDecisions;
   settled?: Settled;
-  render: (regions: {
-    title: string;
-    evidence: ReactNode;
-    actions: ReactNode;
-  }) => ReactNode;
+  /** The Cancel of the dialog that shows this review; the actions then end that dialog. */
+  dialogCancel?: ReactNode;
+  render: (regions: RequestReviewRegions) => ReactNode;
 }
 
 export function RequestReview({
@@ -40,9 +47,11 @@ export function RequestReview({
   navigation,
   decisions,
   settled = {},
+  dialogCancel,
   render,
 }: RequestReviewProps) {
   const changes = request.changes;
+  const dialog = dialogCancel !== undefined;
   const [open, setOpen] = useState(changes?.[0]?.id ?? "");
   const [viewed, setViewed] = useState<readonly string[]>([]);
   const [declining, setDeclining] = useState("");
@@ -58,53 +67,93 @@ export function RequestReview({
     setOpen(id);
     requestAnimationFrame(focusChange);
   }
-  if (!changes || needsStepUp(request))
-    return render({
-      title: request.question,
-      evidence: <DecisionEvidence request={request} navigation={navigation} />,
-      actions: (
-        <DecisionActions
-          request={request}
-          phone={phone}
-          stacked
-          decide={decide}
-          navigation={navigation}
-          isDecisionAllowed={isDecisionAllowed}
-          presentation={
-            request.target.section === "knowledge" && request.kind === "Review"
-              ? "proposal"
-              : undefined
-          }
-        />
-      ),
-    });
+  const knowledgeBody = changes ? (
+    <div ref={content} data-request-phone-pane={phone || undefined}>
+      <KnowledgeReview
+        changes={changes}
+        entries={request.knowledgeEntries}
+        targetTitle={request.target.title}
+        asker={request.asker}
+        phone={phone}
+        openChange={open}
+        setOpenChange={setOpen}
+        viewed={viewed}
+        view={(id) => {
+          setViewed((current) =>
+            current.includes(id) ? current : [...current, id],
+          );
+        }}
+        settled={settled}
+        approve={decisions?.approve ?? (() => undefined)}
+        decline={decisions?.decline ?? (() => undefined)}
+        declining={declining}
+        setDeclining={setDeclining}
+        locked={!decisions || needsStepUp(request)}
+      />
+    </div>
+  ) : null;
+  if (!changes || needsStepUp(request) || request.review || request.reviewError)
+    return (
+      <DecisionActions
+        request={request}
+        phone={phone}
+        stacked
+        decide={decide}
+        navigation={navigation}
+        isDecisionAllowed={isDecisionAllowed}
+        dialog={dialog}
+        dialogShell={dialog}
+        dialogCancel={dialogCancel}
+        presentation={
+          request.target.section === "knowledge" && request.kind === "Review"
+            ? "proposal"
+            : undefined
+        }
+      >
+        {({ fields, actions }) =>
+          render({
+            title: request.question,
+            editing: Boolean(fields),
+            evidence: (
+              <>
+                {request.review || request.reviewError ? (
+                  <SelectedReview
+                    request={request}
+                    navigation={navigation}
+                    phone={phone}
+                    knowledge={!needsStepUp(request) ? decisions : undefined}
+                    knowledgeSuspended={needsStepUp(request)}
+                  />
+                ) : (
+                  (knowledgeBody ?? (
+                    <DecisionEvidence
+                      request={request}
+                      navigation={navigation}
+                    />
+                  ))
+                )}
+                {fields}
+              </>
+            ),
+            actions: dialog ? (
+              actions
+            ) : (
+              <div
+                className={css.actionRegion}
+                data-footer=""
+                data-phone={phone || undefined}
+              >
+                {actions}
+              </div>
+            ),
+          })
+        }
+      </DecisionActions>
+    );
   return render({
     title: request.target.title,
-    evidence: (
-      <div ref={content} data-request-phone-pane={phone || undefined}>
-        <KnowledgeReview
-          changes={changes}
-          entries={request.knowledgeEntries}
-          targetTitle={request.target.title}
-          asker={request.asker}
-          phone={phone}
-          openChange={open}
-          setOpenChange={setOpen}
-          viewed={viewed}
-          view={(id) => {
-            setViewed((current) =>
-              current.includes(id) ? current : [...current, id],
-            );
-          }}
-          settled={settled}
-          approve={decisions?.approve ?? (() => undefined)}
-          decline={decisions?.decline ?? (() => undefined)}
-          declining={declining}
-          setDeclining={setDeclining}
-          locked={!decisions}
-        />
-      </div>
-    ),
+    editing: Boolean(declining),
+    evidence: knowledgeBody,
     actions: !declining && (
       <ChangeActions
         changes={changes}
@@ -119,6 +168,9 @@ export function RequestReview({
         }}
         onReviewReady={focusChange}
         approveRemaining={decisions?.approveRemaining}
+        dialog={dialog}
+        dialogShell={dialog}
+        dialogCancel={dialogCancel}
       />
     ),
   });

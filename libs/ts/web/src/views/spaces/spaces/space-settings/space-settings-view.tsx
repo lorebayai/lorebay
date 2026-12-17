@@ -464,9 +464,6 @@ function Editor({
       {error && field.kind !== "text" && <p role="alert">{error}</p>}
       {field.initial === "Open" && value === "Private" && confirmNotice}
       <div className={css.actions}>
-        <Button variant="ghost" size="page-action" onClick={cancel}>
-          Cancel
-        </Button>
         <Button
           variant="primary"
           size="page-action"
@@ -474,6 +471,9 @@ function Editor({
           disabled={!canSave}
         >
           {verb}
+        </Button>
+        <Button variant="ghost" size="page-action" onClick={cancel}>
+          Cancel
         </Button>
       </div>
     </form>
@@ -518,7 +518,6 @@ function Section({
           section.reset?.onReset && (
             <Reset
               {...section.reset}
-              size="sm"
               disabled={
                 section.rows.every(atDefault) ||
                 section.rows.some(({ id }) => id === edit)
@@ -538,7 +537,7 @@ function Section({
               saveState={row.saved ? "saved" : undefined}
               action={
                 editable && (row.action || row.edit || row.reset) ? (
-                  <div className={css.actions}>
+                  <div className={css.rowActions}>
                     {row.action}
                     {!row.action && row.edit && edit !== row.id && (
                       <Button

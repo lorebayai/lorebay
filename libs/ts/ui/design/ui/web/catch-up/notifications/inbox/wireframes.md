@@ -68,9 +68,9 @@ Stories in Storybook
 ## Taking a decision back
 
 Not me opens a dialog, or a sheet on a phone, that lists what taking the
-decision back undoes, or only asks when nothing else changes. Cancel comes
-first and Take it back confirms. When the list changes in between, the
-dialog stays open with the new list and says so.
+decision back undoes, or only asks when nothing else changes. It offers
+Cancel and Take it back. When the list changes in between, the dialog stays
+open with the new list and says so.
 
 Stories in Storybook
 

@@ -38,9 +38,10 @@ Story: Task page, waiting on a person.
 
 T-19 opens Crew FAQ in Changes at Answer 4. The passage notes sit beside it. Waiting on you gives Tested and the verdicts, and earlier verdicts are in Details.
 
-In the side panel and in a narrow window, the decision is pinned under the
-task. A review longer than 30% of the window scrolls by itself there, between
-the question and the verdicts.
+In the side panel and in a narrow window at least 1100px tall, the decision is
+pinned under the task and a review longer than 30% of the window scrolls by
+itself there, between the question and the verdicts. In shorter narrow windows,
+the full review flows after Earlier changes and History.
 
 Story: Task page, a result waiting for review.
 

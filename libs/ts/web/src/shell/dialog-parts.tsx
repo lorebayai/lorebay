@@ -156,6 +156,7 @@ export function ActionDialog({
       <DialogBackdrop />
       <DialogContent
         inert={!open}
+        data-phone={phone || undefined}
         layout={fullPanel ? "full" : (appearance ?? "divided")}
         initialFocus="content"
         finalFocus={

@@ -575,6 +575,7 @@ export function RequestPanel({
         actionSize="page-action"
         actionDensity={view.phone ? undefined : "compact"}
         stickyFooter={compactFoot}
+        overlayReasons
         acceptLabel={`Accept version ${String(full.task.result.version)}`}
         key={decisionKey}
         editorKeys={{ changes: decisionKey, decline: decisionKey }}
@@ -661,6 +662,7 @@ export function RequestPanel({
       actionDensity={view.phone ? undefined : "compact"}
       stacked={view.phone && !compactFoot}
       stickyFooter={compactFoot}
+      overlay
       send={(reason) => {
         if (reason)
           view.decide(

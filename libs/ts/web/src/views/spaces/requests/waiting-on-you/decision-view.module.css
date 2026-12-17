@@ -15,7 +15,8 @@
 .indexMeta,
 .indexTarget,
 .subdued,
-.evidence {
+.evidence,
+.dialogProgress {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
@@ -74,6 +75,15 @@
   font: var(--type-body-sm);
 }
 
+.dialogActions {
+  margin-block-start: var(--space-sm);
+}
+
+.dialogProgress {
+  align-self: center;
+  text-align: center;
+}
+
 .confirmationActions {
   position: sticky;
   inset-block-end: 0;
@@ -81,9 +91,14 @@
   background: var(--color-surface-raised);
 }
 
-.confirmationActions[data-phone]:not([data-measuring]) {
+:is(.confirmationActions, .overlayActions)[data-phone]:not([data-measuring]) {
   flex-direction: column;
   align-items: stretch;
+}
+
+:is(.confirmationActions, .overlayActions)[data-phone]:not([data-measuring])
+  > * {
+  inline-size: 100%;
 }
 
 .confirmationActions[data-phone]:not([data-measuring]) > button {
@@ -194,8 +209,14 @@
 }
 
 .editor[data-focused] {
+  --editor-actions-gap: var(--space-lg);
+
   inline-size: 100%;
   gap: var(--space-sm);
+}
+
+.editor[data-focused] > .actions {
+  margin-block-start: calc(var(--editor-actions-gap) - var(--space-sm));
 }
 
 .focusedField {
@@ -234,6 +255,7 @@
 
 @media (width <= 640px) {
   .editor[data-focused] {
+    --editor-actions-gap: var(--space-md);
     --input-height: var(--space-2xl);
     --input-typography: var(--type-body-lg);
   }
@@ -302,6 +324,37 @@
 .actions[data-fill] > * {
   flex: 1 1 0;
   min-inline-size: min(100%, 8rem);
+}
+
+.actionRegion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+}
+
+.actionRegion[data-footer] {
+  flex: 1 1 0;
+}
+
+.actionRegion:not([data-phone]) {
+  container: decision / inline-size;
+}
+
+@container decision (width >= 30rem) {
+  .actions[data-stacked] {
+    display: flex;
+    align-items: center;
+  }
+
+  .actions[data-fill] > * {
+    flex: none;
+    min-inline-size: 0;
+  }
+
+  .actionRegion > :is(a, button),
+  .recordHandoff > :is(a, button) {
+    justify-self: start;
+  }
 }
 
 .actions[data-sticky] {

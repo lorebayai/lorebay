@@ -8,8 +8,9 @@ import {
 import {
   Children,
   Fragment,
-  cloneElement,
+  createContext,
   isValidElement,
+  useContext,
   useState,
   type ReactNode,
 } from "react";
@@ -47,16 +48,25 @@ function actionRole(child: ReactNode) {
     return "other";
 }
 
-function arrangeActions(children: ReactNode, submitFirst: boolean): ReactNode {
+const DialogFooterStack = createContext<boolean | null>(null);
+
+/** Tells a child component whether its enclosing DialogFooter has stacked its actions. */
+export function useDialogFooterStacked(): boolean | null {
+  return useContext(DialogFooterStack);
+}
+
+function unwrapFragments(children: ReactNode): ReactNode {
+  if (Array.isArray(children)) return children.map(unwrapFragments);
   if (
     isValidElement<{ children?: ReactNode }>(children) &&
     children.type === Fragment
-  ) {
-    const ordered = arrangeActions(children.props.children, submitFirst);
-    return ordered && cloneElement(children, undefined, ordered);
-  }
+  )
+    return unwrapFragments(children.props.children);
+  return children;
+}
 
-  const items = Children.toArray(children);
+function arrangeActions(children: ReactNode, submitFirst: boolean): ReactNode {
+  const items = Children.toArray(unwrapFragments(children));
   const roles = items.map(actionRole);
   const targetRole = roles.includes("submit") ? "submit" : "primary";
   const submitIndex = roles.indexOf(targetRole);
@@ -77,6 +87,14 @@ function arrangeActions(children: ReactNode, submitFirst: boolean): ReactNode {
   );
 }
 
+/** Orders dialog footer actions around the primary or submit action for horizontal or stacked footers. */
+export function arrangeDialogActions(
+  children: ReactNode,
+  submitFirst: boolean,
+): ReactNode {
+  return arrangeActions(children, submitFirst) ?? children;
+}
+
 export function DialogFooter({
   render,
   className,
@@ -95,9 +113,9 @@ export function DialogFooter({
   };
   // The measurement marker stays outside the caller's render and children.
   return (
-    <>
+    <DialogFooterStack.Provider value={stacked}>
       {renderElement("div", mergeProps(own, props), render, {})}
       <DialogFooterLayout onStackChange={setStacked} />
-    </>
+    </DialogFooterStack.Provider>
   );
 }

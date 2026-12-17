@@ -71,6 +71,10 @@
   min-inline-size: 0;
 }
 
+.latestVersion {
+  justify-self: start;
+}
+
 .side {
   position: sticky;
   inset-block-start: var(--space-lg);
@@ -142,6 +146,13 @@
   padding-block-start: var(--space-sm);
 }
 
+.panel[data-result]:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-content: start;
+}
+
 .page[data-delivered] .panel {
   --task-row-bleed: 0px;
   --task-row-padding-inline: var(--space-sm);
@@ -201,8 +212,31 @@
   border-end-end-radius: var(--radius-xl);
 }
 
+.footBar[data-fade-above]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + var(--space-border));
+  block-size: var(--space-3xl);
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--color-surface) calc(100% - var(--space-xs))
+  );
+}
+
 @media (height < 600px) {
   .footBar {
+    --pinned-review-size: none;
+
+    position: static;
+  }
+}
+
+/* Full review bars measure up to 538px; stay static until half the viewport stays for reading. */
+@media (height < 1100px) {
+  .footBar:has([data-pinned-review]) {
     --pinned-review-size: none;
 
     position: static;

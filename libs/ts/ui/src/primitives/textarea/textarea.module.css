@@ -47,7 +47,7 @@
 .textarea[data-disabled] {
   border-color: var(--color-outline-subtle);
   border-style: solid;
-  background: var(--color-button-hover);
+  background: var(--color-surface-hover);
   color: var(--color-on-surface-muted);
   cursor: not-allowed;
 }

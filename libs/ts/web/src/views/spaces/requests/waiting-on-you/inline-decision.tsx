@@ -16,6 +16,7 @@ import {
   type Request,
 } from "../request";
 import { DecisionActions, DecisionEvidence } from "./decision-view";
+import css from "./decision-view.module.css";
 
 const ownAnswer = { id: "own", label: "Write my own answer" };
 
@@ -33,6 +34,7 @@ interface InlineDecisionProps {
   askerTint?: 1 | 2 | 3;
   answerLayout?: AnswerOptionsProps["layout"];
   chatHint?: string;
+  dialog?: boolean;
   navigation: RouteNavigation;
 }
 
@@ -54,6 +56,7 @@ function RequestDecision({
   answerLayout,
   chatHint,
   holdKeyboardPicks = false,
+  dialog,
   navigation,
 }: InlineDecisionProps) {
   const [refusal, setRefusal] = useState(false);
@@ -111,14 +114,17 @@ function RequestDecision({
         }}
       />
     ) : (
-      <DecisionActions
-        request={request}
-        phone={phone}
-        stacked
-        initialForm={initialForm}
-        navigation={navigation}
-        decide={decide}
-      />
+      <div className={css.actionRegion} data-phone={phone || undefined}>
+        <DecisionActions
+          request={request}
+          phone={phone}
+          stacked
+          initialForm={initialForm}
+          dialog={dialog}
+          navigation={navigation}
+          decide={decide}
+        />
+      </div>
     );
   return (
     <>

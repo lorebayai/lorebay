@@ -90,6 +90,8 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
     throw new Error("Missing terms for task approval fixture");
   const gate = gated ? octoberPrintGate : undefined;
   const viewer = gated ? "Elena Ortiz" : "Dana Brooks";
+  const version = 1;
+  const bound = { version };
   return {
     ...scenes.waiting,
     id: gated ? "T-87" : "T-88",
@@ -113,6 +115,7 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
       taskId: gated ? "T-87" : "T-88",
       spaceId: "crew",
       id: request.id,
+      version,
       kind: "approval",
       who: request.asker,
       verb: "asks",
@@ -135,6 +138,24 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
           }),
         gate,
         effect: `${request.asker} can send the ${gated ? "October print order" : "November handout order"}.`,
+        decisions: [
+          {
+            operation: "approve_request",
+            label: `Approve ${amount} to ${payee}`,
+            bound,
+            required_parts: [],
+            requires_step_up: gated,
+            channel_limit: gated ? "step_up_page" : "step_up_or_web",
+          },
+          {
+            operation: "decline_request",
+            label: `Decline ${amount} to ${payee}`,
+            bound,
+            required_parts: [],
+            requires_step_up: false,
+            channel_limit: "step_up_or_web",
+          },
+        ],
       },
     },
   };

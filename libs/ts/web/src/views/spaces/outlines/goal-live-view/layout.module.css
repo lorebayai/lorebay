@@ -93,6 +93,11 @@
   z-index: 6;
   inline-size: clamp(310px, 35%, 420px);
   max-inline-size: calc(100% - 16px);
+  pointer-events: none;
+}
+
+.workArea > .overlay > * {
+  pointer-events: auto;
 }
 
 .workArea {
@@ -153,4 +158,18 @@
 .confirmationActions {
   display: grid;
   gap: var(--space-xs);
+}
+
+.confirmationVerdicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.confirmationVerdicts > p {
+  flex-basis: 100%;
+}
+
+.confirmationVerdicts[data-phone] {
+  display: grid;
 }

@@ -267,8 +267,9 @@ export function watchRoadCaptions(
     };
   }
 
+  const overlayTarget = () => panelElement.firstElementChild ?? panelElement;
   const hideCovered = () => {
-    const overlay = panelElement.getBoundingClientRect();
+    const overlay = overlayTarget().getBoundingClientRect();
     const bounds = camera.getBoundingClientRect();
     const boundary = taskCamera
       ? bounds
@@ -284,19 +285,24 @@ export function watchRoadCaptions(
   });
   let curtain: IntersectionObserver | undefined;
   const stop = taskCamera
-    ? watchRoadSize([panelElement, camera], () => {
-        const bounds = camera.getBoundingClientRect();
-        const panelLeft = panelElement.getBoundingClientRect().left;
-        const inset = Math.max(0, bounds.right - panelLeft + 4);
-        curtain?.disconnect();
-        curtain = new IntersectionObserver(hideCovered, {
-          root: camera,
-          rootMargin: `0px -${String(inset)}px 0px 0px`,
-          threshold: [0, 0.25, 0.5, 0.75, 1],
-        });
-        for (const piece of pieces) curtain.observe(piece);
-        hideCovered();
-      })
+    ? watchRoadSize(
+        overlayTarget() !== panelElement
+          ? [panelElement, overlayTarget(), camera]
+          : [panelElement, camera],
+        () => {
+          const bounds = camera.getBoundingClientRect();
+          const panelLeft = overlayTarget().getBoundingClientRect().left;
+          const inset = Math.max(0, bounds.right - panelLeft + 4);
+          curtain?.disconnect();
+          curtain = new IntersectionObserver(hideCovered, {
+            root: camera,
+            rootMargin: `0px -${String(inset)}px 0px 0px`,
+            threshold: [0, 0.25, 0.5, 0.75, 1],
+          });
+          for (const piece of pieces) curtain.observe(piece);
+          hideCovered();
+        },
+      )
     : undefined;
   return () => {
     stop?.();

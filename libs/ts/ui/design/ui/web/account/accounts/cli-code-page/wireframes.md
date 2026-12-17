@@ -19,7 +19,7 @@ signs no CLI in.
 │                                                                  │
 │ Sign in the Lorebay CLI on sam-laptop? Code 4KQ-7XM              │
 │                                                                  │
-│                                          [ Cancel ]  [ Confirm ] │
+│ [           Cancel            ]  [           Confirm           ] │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -40,7 +40,7 @@ without script.
 │ ( ) Acme                                                         │
 │ ( ) sam, your Personal namespace                                 │
 │                                                                  │
-│                                          [ Cancel ]  [ Confirm ] │
+│ [           Cancel            ]  [           Confirm           ] │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -60,7 +60,7 @@ managers and one-time-code autofill.
 │ [ ________ ]                                                     │
 │ Your terminal shows it.                                          │
 │                                                                  │
-│                                                     [ Continue ] │
+│ [                           Continue                           ] │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -78,7 +78,7 @@ the field, and the code Sam typed stays in it.
 │ That code doesn't match a waiting sign-in, or it lapsed. Run     │
 │ lorebay login again.                                             │
 │                                                                  │
-│                                                     [ Continue ] │
+│ [                           Continue                           ] │
 └──────────────────────────────────────────────────────────────────┘
 ```
 

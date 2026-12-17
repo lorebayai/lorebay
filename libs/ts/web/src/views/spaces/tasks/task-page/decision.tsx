@@ -60,15 +60,17 @@ export function Verdict({
               : `The result is at version ${String(latestVersion)}.`}{" "}
             The answer was for version {view.staleFromVersion ?? version}.
           </p>
-          <Button
-            variant="primary"
-            size={view.buttonSize}
-            onClick={view.latest}
-          >
-            {latestVersion === undefined
-              ? "Review latest version"
-              : `Review version ${String(latestVersion)}`}
-          </Button>
+          <div className={css.stack} data-phone={view.phone || undefined}>
+            <Button
+              variant="primary"
+              size={view.buttonSize}
+              onClick={view.latest}
+            >
+              {latestVersion === undefined
+                ? "Review latest version"
+                : `Review version ${String(latestVersion)}`}
+            </Button>
+          </div>
         </>
       ) : (
         <>
@@ -332,6 +334,7 @@ export function Foot({ view }: { view: TaskView }) {
   return (
     <section
       className={css.foot}
+      data-phone={view.phone || undefined}
       aria-label={
         ask && (!view.answerRecord || view.undoable) ? "Waiting on you" : "Sent"
       }

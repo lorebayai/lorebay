@@ -63,7 +63,14 @@ export function startDialog(state: string): GoalSampleDialog | undefined {
             ? "C-2"
             : "C-1",
     };
-  if (["change-fresh", "change-stale", "change-revised"].includes(state))
+  if (
+    [
+      "change-fresh",
+      "change-stale",
+      "change-revised",
+      "proposal-dialog",
+    ].includes(state)
+  )
     return { kind: "change" };
   if (state === "confirm-sheet") return { kind: "confirm" };
   if (state === "review-sheet") return { kind: "review" };
@@ -495,7 +502,8 @@ export function GoalDecisionStory({
         onCopy={copyText}
       />
     );
-  if (request && request.id !== proposedChange.id)
+  if (request && request.id !== proposedChange.id) {
+    const cancel = <Cancel phone={phone} onClick={onClose} />;
     return (
       <RequestReview
         navigation={scope.navigation}
@@ -505,7 +513,8 @@ export function GoalDecisionStory({
         decide={(...args) => {
           void onRequest(...args);
         }}
-        render={({ title, evidence, actions }) => (
+        dialogCancel={cancel}
+        render={({ title, evidence, actions, editing }) => (
           <DecisionShell
             title={title}
             context={
@@ -517,19 +526,15 @@ export function GoalDecisionStory({
             }
             phone={phone}
             onClose={onClose}
-            actionHint={actions ? chatHint : undefined}
-            actions={
-              <>
-                {actions}
-                <Cancel phone={phone} onClick={onClose} />
-              </>
-            }
+            actionHint={actions && !editing ? chatHint : undefined}
+            actions={actions || cancel}
           >
             {evidence}
           </DecisionShell>
         )}
       />
     );
+  }
   const check = sample.checks[1];
   if (!check) return null;
   const change = {

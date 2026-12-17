@@ -722,6 +722,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   request={shown.request}
                   phone={props.phone}
                   shortcuts={false}
+                  dialog
                   onDecision={(_verb, text, _pointer, details) => {
                     const optionId = details?.pickedOptionId;
                     if (

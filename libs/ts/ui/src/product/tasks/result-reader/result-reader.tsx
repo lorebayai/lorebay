@@ -25,6 +25,7 @@ import {
 import { ArrowDown, ArrowUp, Ellipsis } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { blockChanged, type Doc } from "./document";
+import { observeBlockScrollEdges } from "../../../styles/scroll-edges";
 import { Paper } from "./result-paper";
 import css from "./result-reader.module.css";
 
@@ -408,8 +409,17 @@ export function ResultReader({
   useLayoutEffect(() => {
     const element = viewer.current;
     if (!hasDocument || !element || narrow) return;
+    const isFixed = () => {
+      let node: HTMLElement | null = element;
+      while (node) {
+        if (getComputedStyle(node).position === "fixed") return true;
+        node = node.parentElement;
+      }
+      return false;
+    };
     const fit = () => {
-      const top = element.getBoundingClientRect().top + window.scrollY;
+      const top =
+        element.getBoundingClientRect().top + (isFixed() ? 0 : window.scrollY);
       const bottomSpace = 41 + (historyBelow ? 69 : 0);
       const room = `${String(Math.max(330, window.innerHeight - top - bottomSpace))}px`;
       element.style.maxBlockSize = room;
@@ -417,12 +427,30 @@ export function ResultReader({
     };
     fit();
     window.addEventListener("resize", fit);
+    const resize = new ResizeObserver(fit);
+    resize.observe(document.documentElement);
+    if (element.parentElement) resize.observe(element.parentElement);
+    const intersection = new IntersectionObserver(fit, { threshold: [0, 1] });
+    intersection.observe(element);
+    const dialog = element.closest("[role='dialog']");
+    dialog?.addEventListener("transitionend", fit);
+    dialog?.addEventListener("animationend", fit);
     return () => {
       element.style.maxBlockSize = "";
       element.style.blockSize = "";
       window.removeEventListener("resize", fit);
+      resize.disconnect();
+      intersection.disconnect();
+      dialog?.removeEventListener("transitionend", fit);
+      dialog?.removeEventListener("animationend", fit);
     };
   }, [narrow, changes, historyBelow, hasDocument]);
+
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!hasDocument || !element || narrow) return;
+    return observeBlockScrollEdges(element);
+  }, [narrow, hasDocument, mode, visibleFile]);
 
   useLayoutEffect(() => {
     const element = scroller.current;

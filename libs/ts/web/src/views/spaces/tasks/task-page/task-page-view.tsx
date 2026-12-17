@@ -261,6 +261,7 @@ function TaskPage({
   const { phone, scene, setTight, taskHref } = view;
   const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
   const [localPanelOpen, setLocalPanelOpen] = useState(true);
@@ -294,6 +295,52 @@ function TaskPage({
       observer.disconnect();
     };
   }, [setTight, panel, view.availability, view.stepUp]);
+
+  useLayoutEffect(() => {
+    const pageEl = page.current;
+    const footEl = foot.current;
+    if (!pageEl || !footEl) return;
+    const measure = () => {
+      const top = footEl.getBoundingClientRect().top;
+      const stuck =
+        getComputedStyle(footEl).position === "sticky" &&
+        Array.from(pageEl.children).some(
+          (child) =>
+            child !== footEl &&
+            getComputedStyle(child).position !== "fixed" &&
+            child.getBoundingClientRect().bottom > top + 2,
+        );
+      footEl.toggleAttribute("data-fade-above", stuck);
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(pageEl);
+    sizes.observe(footEl);
+    for (const child of Array.from(pageEl.children)) {
+      if (child !== footEl) sizes.observe(child);
+    }
+    window.addEventListener("resize", measure, { passive: true });
+    window.addEventListener("scroll", measure, { passive: true });
+    document.addEventListener("scroll", measure, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      sizes.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure);
+      document.removeEventListener("scroll", measure, true);
+    };
+  }, [
+    panel,
+    phone,
+    scene,
+    view.availability,
+    view.historyRequest,
+    view.stepUp,
+    view.tight,
+    view.verdict,
+  ]);
 
   useLayoutEffect(() => {
     if (!view.decidedNow || !view.verdict) return;
@@ -649,7 +696,12 @@ function TaskPage({
       <Header view={view} />
       {props.spaceBanner}
       {view.stale && !view.decisionAsk && view.latestVersion !== undefined && (
-        <Button variant="primary" size={view.buttonSize} onClick={view.latest}>
+        <Button
+          className={css.latestVersion}
+          variant="primary"
+          size={view.buttonSize}
+          onClick={view.latest}
+        >
           Review version {view.latestVersion}
         </Button>
       )}
@@ -684,7 +736,7 @@ function TaskPage({
         </div>
       )}
       {view.tight && (action || receipt) && (
-        <div className={css.footBar} data-task-foot="">
+        <div ref={foot} className={css.footBar} data-task-foot="">
           <Foot view={view} />
         </div>
       )}

@@ -1039,6 +1039,61 @@ function TaskState({
           : [],
       ),
     );
+  const gateRequest = stepUpRecords.gate;
+  const approvalAsk = scene.ask?.kind === "approval" ? scene.ask : undefined;
+  const approvalStepUp: TaskPageViewProps["approvalStepUp"] =
+    approvalAsk?.approval?.gate &&
+    approvalAsk.id === gateRequest.id &&
+    approvalAsk.version
+      ? {
+          requestId: gateRequest.id,
+          targetId: scene.id,
+          namespace: world.org.slug,
+          spaceId: scene.spaceId,
+          spaceSlug: scene.space,
+          navigation,
+          phone,
+          canDecide: canAnswer,
+          online: availability === "ready",
+          view: {
+            state: "pending",
+            request: {
+              ...gateRequest,
+              target: {
+                ...gateRequest.target,
+                href: taskAddress(scene),
+                section: "tasks",
+                spaceId: scene.spaceId,
+                objectId: scene.id,
+                objectKey: scene.key,
+              },
+              subject: {
+                ...gateRequest.subject,
+                authority: {
+                  requestId: approvalAsk.id,
+                  version: approvalAsk.version,
+                  decisions: approvalAsk.approval.decisions ?? [],
+                },
+              },
+            },
+          },
+          onDecide: (intent) => {
+            if (intent.action !== "confirm") return;
+            updateAnswer({
+              id: approvalAsk.id,
+              taskId: approvalAsk.taskId,
+              spaceId: approvalAsk.spaceId,
+              requestVersion: approvalAsk.version,
+              words: "Approved",
+              date: storyDate,
+              channel: intent.channel,
+            });
+            setStepUp(false);
+          },
+          onRetract: () => {},
+          onUndo: () => {},
+        }
+      : undefined;
   const taskView = (
     <TaskPageView
       {...sample}
@@ -1173,6 +1228,7 @@ function TaskState({
         setDecisionOpen(open);
       }}
       stepUp={stepUp}
+      approvalStepUp={approvalStepUp}
       onStepUpChange={setStepUp}
       showComments={showComments}
       onShowCommentsChange={setShowComments}
@@ -1313,6 +1369,22 @@ function TaskState({
       onUndoAnswer={() => {
         updateAnswer(null);
       }}
+      onApproval={(request, decision) => {
+        updateAnswer({
+          id: request.id,
+          taskId: request.taskId,
+          spaceId: request.spaceId,
+          requestVersion: decision.version,
+          words:
+            decision.operation === "approve_request"
+              ? "Approved"
+              : decision.reason
+                ? `Declined · ${decision.reason}`
+                : "Declined",
+          date: storyDate,
+          channel: "on the web",
+        });
+      }}
       onReview={(name) => {
         if (
           record?.workSession &&
@@ -1386,6 +1458,8 @@ function TaskState({
   );
 
   if (record && !record.fullPage) return taskView;
+  if (stepUp && approvalStepUp && availability === "ready")
+    return <SpaceStoryLinks navigate={navigate}>{taskView}</SpaceStoryLinks>;
   const framed = (
     <SampleAppFrame
       {...frame}

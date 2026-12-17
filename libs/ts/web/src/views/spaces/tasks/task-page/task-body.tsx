@@ -22,8 +22,8 @@ import {
   PlannedView,
 } from "./views";
 import { Work } from "./work";
+import { renderTaskCheckpoint } from "./task-result-review";
 import css from "./page.module.css";
-import tabsCss from "./tabs.module.css";
 
 const labels: Record<TabId, string> = {
   result: "Result",
@@ -46,6 +46,13 @@ function ResultComments({ view }: { view: TaskView }) {
 
 function ResultTabs({ view, compact }: { view: TaskView; compact?: boolean }) {
   const shown = view.tabs;
+  const sideHasReview =
+    !compact &&
+    !view.phone &&
+    !view.embedded &&
+    view.decisionAsk?.kind === "verdict" &&
+    view.mode !== "changes" &&
+    view.mode !== "decline";
   return (
     <Tabs
       className={css.tabsRoot}
@@ -87,29 +94,13 @@ function ResultTabs({ view, compact }: { view: TaskView; compact?: boolean }) {
                 }
               />
             ))}
-          {!view.historyRequest && view.result && (
+          {!view.historyRequest && view.result && !sideHasReview && (
             <ResultReview
               review={view.result}
               phone={view.phone}
               navigation={view.navigation}
               spaceId={view.spaceId}
-              renderCheckpoint={(checkpoint) => {
-                const chapter = view.historyLocations?.[checkpoint];
-                return chapter !== undefined &&
-                  view.content.history?.some(
-                    ({ number }) => number === chapter,
-                  ) ? (
-                  <button
-                    type="button"
-                    className={tabsCss.evidence}
-                    onClick={() => {
-                      view.openHistory(chapter);
-                    }}
-                  >
-                    Checkpoint {chapter}
-                  </button>
-                ) : undefined;
-              }}
+              renderCheckpoint={renderTaskCheckpoint(view)}
             />
           )}
           {!view.historyRequest && <ResultComments view={view} />}

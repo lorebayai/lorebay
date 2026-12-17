@@ -36,10 +36,32 @@
   display: grid;
   align-content: start;
   padding-block-start: var(--space-xs);
-  scrollbar-gutter: stable;
   gap: var(--space-md);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.dialog > .body {
+  --fade-before: 0px;
+  --fade-before-edge: 0px;
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
+}
+.dialog > .body:is([data-fade-before], [data-fade-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--fade-before-edge),
+    var(--color-on-surface) var(--fade-before),
+    var(--color-on-surface) calc(100% - var(--fade-after)),
+    transparent calc(100% - var(--fade-after-edge))
+  );
+}
+.dialog > .body[data-fade-before] {
+  --fade-before: var(--space-xl);
+  --fade-before-edge: var(--space-2xs);
+}
+.dialog > .body[data-fade-after] {
+  --fade-after: var(--space-3xl);
+  --fade-after-edge: var(--space-xs);
 }
 .body p {
   margin-block: 0;
@@ -54,6 +76,27 @@
   padding-block: var(--space-sm);
   border-block-start: 1px solid var(--color-outline-subtle);
 }
+
+.hint {
+  min-inline-size: 0;
+}
+
+.dialog:not([data-phone]) .hint {
+  text-align: end;
+}
+
+.dialog[data-phone] .hint {
+  text-align: center;
+}
+
+.dialog:not([data-phone]) .previewToggle {
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
+.dialog[data-phone] .previewToggle,
+.focused .previewToggle {
+  padding-inline: 0;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -67,10 +110,6 @@
 
 .dialog .footer > .actions:not([data-phone]) > * {
   inline-size: auto;
-}
-
-.dialog .footer > .actions[data-align="start"] {
-  justify-content: flex-start;
 }
 
 .actions[data-phone] {

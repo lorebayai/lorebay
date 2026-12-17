@@ -22,6 +22,7 @@ import {
 } from "@lorebay/ui/select";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useEffect, useId, useRef, useState } from "react";
+import type { SplitDecisionLayout } from "./action-row";
 import css from "./decision-view.module.css";
 
 export type DecisionReason = {
@@ -194,16 +195,21 @@ export function ReasonForm({
   send,
   cancel,
   stacked,
+  fill,
   actionSize,
   actionDensity,
   stickyFooter,
   submitVariant,
   actionClassName,
   confirmation,
+  dialog,
+  dialogShell,
+  overlay,
   focused,
   compactTaskKey,
   currentTaskKey,
   draft,
+  children,
 }: {
   form: DecisionReason;
   size?: "compact";
@@ -211,18 +217,25 @@ export function ReasonForm({
   send: (reason: string, value: ReasonFieldValue) => void;
   cancel: () => void;
   stacked?: boolean;
+  fill?: boolean;
   actionSize?: ButtonProps["size"];
   actionDensity?: ButtonProps["density"];
   stickyFooter?: boolean;
   submitVariant?: "primary" | "secondary";
   actionClassName?: string;
   confirmation?: { blockedLabel: string; tone?: "danger" };
+  dialog?: boolean;
+  dialogShell?: boolean;
+  overlay?: boolean;
   focused?: FocusedReason;
   compactTaskKey?: string;
   currentTaskKey?: string;
   /** Holds the reason above the form, so it outlives a remount; the form takes focus only when `focus` is set. */
   draft?: ReasonDraft;
+  /** Splits the form fields into the body container while keeping actions in the footer. */
+  children?: SplitDecisionLayout;
 }) {
+  const formId = useId();
   const [ownValue, setOwnValue] = useState<ReasonFieldValue>(emptyReason);
   const value = draft?.value ?? ownValue;
   const setValue = draft?.onValueChange ?? setOwnValue;
@@ -274,6 +287,7 @@ export function ReasonForm({
       size={buttonSize}
       density={actionDensity}
       type="submit"
+      form={children ? formId : undefined}
       disabled={!ready}
     >
       {submitLabel}
@@ -291,8 +305,41 @@ export function ReasonForm({
       {focused ? "Back" : "Cancel"}
     </Button>
   );
-  return (
+  const actions =
+    dialog && dialogShell ? (
+      <>
+        {submit}
+        {safe}
+      </>
+    ) : confirmation || dialog || overlay ? (
+      <DialogFooter
+        className={
+          confirmation
+            ? css.confirmationActions
+            : overlay
+              ? css.overlayActions
+              : css.dialogActions
+        }
+        data-phone={phone || undefined}
+      >
+        {submit}
+        {safe}
+      </DialogFooter>
+    ) : (
+      <div
+        className={css.actions}
+        data-pair
+        data-stacked={stacked || undefined}
+        data-fill={fill || undefined}
+        data-sticky={stickyFooter || undefined}
+      >
+        {submit}
+        {safe}
+      </div>
+    );
+  const fields = (
     <form
+      id={children ? formId : undefined}
       ref={body}
       data-decision-reason=""
       data-focused={focused ? "" : undefined}
@@ -403,25 +450,8 @@ export function ReasonForm({
           onValueChange={setValue}
         />
       )}
-      {confirmation ? (
-        <DialogFooter
-          className={css.confirmationActions}
-          data-phone={phone || undefined}
-        >
-          {submit}
-          {safe}
-        </DialogFooter>
-      ) : (
-        <div
-          className={css.actions}
-          data-pair
-          data-stacked={stacked || undefined}
-          data-sticky={stickyFooter || undefined}
-        >
-          {submit}
-          {safe}
-        </div>
-      )}
+      {!children && actions}
     </form>
   );
+  return children ? children({ fields, actions }) : fields;
 }

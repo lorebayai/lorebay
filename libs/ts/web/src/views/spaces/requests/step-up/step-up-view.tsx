@@ -166,26 +166,27 @@ function Frame({
 function InboxLink({
   href,
   phone,
-  quiet = true,
   onNavigate,
 }: {
   href?: string;
   phone?: boolean;
-  quiet?: boolean;
   onNavigate?: (href: string) => void;
 }) {
   if (!href) return null;
   return (
-    <Button
-      render={<a href={href} />}
-      variant={quiet ? "ghost" : "secondary"}
-      size={phone ? "touch" : "lg"}
-      onClick={(event) => {
-        followRouteLink(event, href, onNavigate);
-      }}
-    >
-      Back to Inbox
-    </Button>
+    <div className={css.inboxLink}>
+      <Button
+        render={<a href={href} />}
+        variant="ghost"
+        size={phone ? "touch" : "lg"}
+        leadingIcon={ArrowLeft}
+        onClick={(event) => {
+          followRouteLink(event, href, onNavigate);
+        }}
+      >
+        Back to Inbox
+      </Button>
+    </div>
   );
 }
 
@@ -398,7 +399,9 @@ function DecisionScreen({
       : 0;
   const [refusal, setRefusal] = useState<string>();
   const title = receipt
-    ? "Already decided"
+    ? submitted
+      ? subject.title
+      : "Already decided"
     : form === "decline" && "declineTitle" in subject
       ? subject.declineTitle
       : form === "changes" && subject.kind === "result"
@@ -409,7 +412,8 @@ function DecisionScreen({
       ? `${request.asker.name} gets your reason. The task is Returned.`
       : form === "decline" && subject.kind === "result"
         ? "The task stays Done and leaves To review."
-        : form
+        : form ||
+            (subject.kind === "goal" && subject.preview.effects.length > 0)
           ? undefined
           : subject.consequence;
 
@@ -547,13 +551,11 @@ function DecisionScreen({
       {receipt ? (
         <>
           <Receipt receipt={receipt} />
-          <div className={css.actions}>
-            <InboxLink
-              href={inboxHref}
-              phone={phone}
-              onNavigate={navigation.onNavigate}
-            />
-          </div>
+          <InboxLink
+            href={inboxHref}
+            phone={phone}
+            onNavigate={navigation.onNavigate}
+          />
         </>
       ) : !(canDecide && (mayConfirm || mayReturn || mayDecline)) ? (
         <p className={css.next}>This request is read-only.</p>
@@ -570,7 +572,7 @@ function DecisionScreen({
             <ResultVerdictActions
               asker={request.asker.name}
               phone={phone}
-              stacked
+              stacked={phone}
               focused={{
                 disabled,
                 currentTaskKey: request.target.objectKey,
@@ -599,7 +601,8 @@ function DecisionScreen({
             <ReasonForm
               form={reasonFor(request)}
               phone={phone}
-              stacked
+              stacked={phone}
+              actionSize={size}
               focused={{ disabled, focusOnOpen: editor?.focusOnOpen }}
               send={(reason, choice) => {
                 decide(
@@ -619,7 +622,7 @@ function DecisionScreen({
               }}
             />
           ) : (
-            <div className={css.actions}>
+            <div className={css.actions} data-phone={phone || undefined}>
               {mayConfirm && (
                 <Button
                   variant="primary"
@@ -651,14 +654,16 @@ function DecisionScreen({
         </>
       )}
       {onBackToTask && (
-        <Button
-          variant="ghost"
-          size={size}
-          leadingIcon={ArrowLeft}
-          onClick={onBackToTask}
-        >
-          Back to task
-        </Button>
+        <div className={css.inboxLink}>
+          <Button
+            variant="ghost"
+            size={size}
+            leadingIcon={ArrowLeft}
+            onClick={onBackToTask}
+          >
+            Back to task
+          </Button>
+        </div>
       )}
     </Frame>
   );
@@ -881,8 +886,8 @@ function RelayScreen({
           )}
         </section>
       )}
-      <div className={css.actions}>
-        {canDecide && state === "relayed" && (
+      {canDecide && state === "relayed" && (
+        <div className={css.actions} data-phone={phone || undefined}>
           <Button
             ref={action}
             size={size}
@@ -895,8 +900,10 @@ function RelayScreen({
           >
             Not me
           </Button>
-        )}
-        {canDecide && state === "taken-back" && (
+        </div>
+      )}
+      {canDecide && state === "taken-back" && (
+        <div className={css.actions} data-phone={phone || undefined}>
           <Button
             ref={action}
             size={size}
@@ -909,39 +916,37 @@ function RelayScreen({
           >
             Undo
           </Button>
-        )}
-        {canDecide && state === "reopened" && (
-          <OpenQuestionActions
-            key={viewStateKey(
-              ...question.options.map(({ id, label }) =>
-                viewStateKey(id, label),
-              ),
-            )}
-            question={question}
-            size={size}
-            disabled={disabled}
-            focusOnOpen={acted}
-            send={(answer) => {
-              submit(() => {
-                onDecide({
-                  requestId: question.id,
-                  action: "answered",
-                  version: question.version,
-                  answer,
-                  channel: stepUpChannel(question.openedFrom),
-                });
+        </div>
+      )}
+      {canDecide && state === "reopened" && (
+        <OpenQuestionActions
+          key={viewStateKey(
+            ...question.options.map(({ id, label }) => viewStateKey(id, label)),
+          )}
+          question={question}
+          size={size}
+          disabled={disabled}
+          focusOnOpen={acted}
+          send={(answer) => {
+            submit(() => {
+              onDecide({
+                requestId: question.id,
+                action: "answered",
+                version: question.version,
+                answer,
+                channel: stepUpChannel(question.openedFrom),
               });
-            }}
-          />
-        )}
-        {state !== "taken-back" && (
-          <InboxLink
-            href={inboxHref}
-            phone={phone}
-            onNavigate={navigation.onNavigate}
-          />
-        )}
-      </div>
+            });
+          }}
+        />
+      )}
+      {state !== "taken-back" && (
+        <InboxLink
+          href={inboxHref}
+          phone={phone}
+          onNavigate={navigation.onNavigate}
+        />
+      )}
     </Frame>
   );
 }
@@ -987,7 +992,7 @@ function OpenQuestionActions({
 
   if (picked)
     return (
-      <div className={css.actions}>
+      <div className={css.actions} data-phone={size === "touch" || undefined}>
         <p>Send “{picked.label}”?</p>
         <Button
           ref={confirm}
@@ -1336,14 +1341,11 @@ export function CapturedStepUpView({
             navigation={navigation}
           />
           <Notice tone="stale">{view.detail}</Notice>
-          <div className={css.actions}>
-            <InboxLink
-              href={inboxHref}
-              phone={phone}
-              quiet={false}
-              onNavigate={navigation.onNavigate}
-            />
-          </div>
+          <InboxLink
+            href={inboxHref}
+            phone={phone}
+            onNavigate={navigation.onNavigate}
+          />
         </Frame>
       );
     case "pending":

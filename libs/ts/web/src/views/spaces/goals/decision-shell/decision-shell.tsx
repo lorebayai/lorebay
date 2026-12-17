@@ -13,7 +13,8 @@ import { Logo } from "@lorebay/ui/logo";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import { X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import css from "./decision-shell.module.css";
 
 export interface DecisionShellProps {
@@ -105,21 +106,41 @@ export function DecisionShell({
             onClick={onClose}
           />
         </header>
-        <div className={css.body} tabIndex={0}>
-          {children}
-        </div>
+        <ScrollBody className={css.body}>{children}</ScrollBody>
         <footer className={css.footer}>
           {phone ? (
             actionBar
           ) : (
-            <DialogFooter align="start" className={css.actions}>
-              {actions}
-            </DialogFooter>
+            <DialogFooter className={css.actions}>{actions}</DialogFooter>
           )}
-          <WaitingHint>{actionHint}</WaitingHint>
+          {actionHint && (
+            <div className={css.hint}>
+              <WaitingHint>{actionHint}</WaitingHint>
+            </div>
+          )}
         </footer>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ScrollBody({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    return observeBlockScrollEdges(element);
+  }, []);
+  return (
+    <div ref={ref} className={className} tabIndex={0}>
+      {children}
+    </div>
   );
 }
 

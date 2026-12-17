@@ -68,6 +68,7 @@
 }
 
 .body {
+  container: waiting-card / inline-size;
   gap: var(--space-md);
 }
 
@@ -132,10 +133,32 @@
   min-block-size: var(--space-2xl);
 }
 
+@container waiting-card (width >= 30rem) {
+  .actions:has(> :is(button, a)) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .actions > :is(button, a) {
+    inline-size: auto;
+  }
+}
+
 .hint {
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+:global([data-presentation="dialog"]:not([data-phone])) .hint {
+  text-align: end;
+}
+
+:global([data-presentation="sheet"]) .hint,
+:global([data-side="bottom"]) .hint,
+:global([data-phone][data-presentation="dialog"]) .hint,
+:global([data-request-phone-pane]) .hint {
+  text-align: center;
 }
 
 .receipt {

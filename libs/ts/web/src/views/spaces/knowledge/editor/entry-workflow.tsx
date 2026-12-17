@@ -573,24 +573,17 @@ export function EntryEditorActions({
       {contributor ? "Ask for approval" : "Publish"}
     </Button>
   );
+  const reason = restriction && (
+    <p role="status" className={css.restriction}>
+      {restriction}
+    </p>
+  );
   const actions = (
     <>
-      {restriction && (
-        <p role="status" className={css.restriction}>
-          {restriction}
-        </p>
-      )}
-      {phone ? (
-        <>
-          {publish}
-          {cancel}
-        </>
-      ) : (
-        <>
-          {cancel}
-          {publish}
-        </>
-      )}
+      {phone && reason}
+      {publish}
+      {cancel}
+      {!phone && reason}
     </>
   );
   if (workspace) {
