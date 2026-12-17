@@ -21,7 +21,26 @@ import { PinnedReview } from "./pinned-review";
 import { TestedRows } from "./tested-tab";
 import { checkedWords, type TaskView } from "./use-task";
 import decisionCss from "./decision.module.css";
+import tabsCss from "./tabs.module.css";
 import css from "./task-result-review.module.css";
+
+export function renderTaskCheckpoint(view: TaskView) {
+  return (checkpoint: string) => {
+    const chapter = view.historyLocations?.[checkpoint];
+    return chapter !== undefined &&
+      view.content.history?.some(({ number }) => number === chapter) ? (
+      <button
+        type="button"
+        className={tabsCss.evidence}
+        onClick={() => {
+          view.openHistory(chapter);
+        }}
+      >
+        Checkpoint {chapter}
+      </button>
+    ) : undefined;
+  };
+}
 
 export type TaskResultReviewRecord = {
   key: string;
@@ -285,6 +304,7 @@ function TaskReviewEvidence({
         phone={view.phone}
         navigation={view.navigation}
         spaceId={view.spaceId}
+        renderCheckpoint={renderTaskCheckpoint(view)}
       />
     );
     return (
