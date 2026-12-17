@@ -5,7 +5,7 @@ import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { DialogFooter } from "@lorebay/ui/dialog";
 import { Link } from "@lorebay/ui/link";
 import { Textarea } from "@lorebay/ui/textarea";
-import { useContext, useId, useRef, useState } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -20,7 +20,11 @@ import {
   type Request,
 } from "../request";
 import { requestTargetHref } from "../request-target";
-import { ActionRow, type DialogPlacement } from "./action-row";
+import {
+  ActionRow,
+  type DialogPlacement,
+  type SplitDecisionLayout,
+} from "./action-row";
 import { ReasonForm, type DecisionReason } from "./decision-reason";
 import { ResultCard } from "./result-card";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
@@ -319,18 +323,42 @@ function ProvideAnswer({
   size,
   density,
   dialog,
+  dialogShell,
   dialogCancel,
+  children,
 }: DialogPlacement & {
   request: Request;
   decide: (...details: Parameters<Decide>) => void;
   stacked?: boolean;
   size: NonNullable<ButtonProps["size"]>;
   density?: ButtonProps["density"];
+  children?: SplitDecisionLayout;
 }) {
   const [text, setText] = useState("");
   const id = useId();
-  return (
+  const formId = useId();
+  const actions = (
+    <ActionRow
+      dialog={dialog}
+      dialogShell={dialogShell}
+      dialogCancel={dialogCancel}
+      data-stacked={stacked || undefined}
+    >
+      <Button
+        variant="primary"
+        type="submit"
+        form={children ? formId : undefined}
+        size={size}
+        density={density}
+        disabled={!text.trim()}
+      >
+        Send to {request.asker}
+      </Button>
+    </ActionRow>
+  );
+  const fields = (
     <form
+      id={children ? formId : undefined}
       className={css.editor}
       onSubmit={(event) => {
         event.preventDefault();
@@ -358,23 +386,10 @@ function ProvideAnswer({
           event.currentTarget.form?.requestSubmit();
         }}
       />
-      <ActionRow
-        dialog={dialog}
-        dialogCancel={dialogCancel}
-        data-stacked={stacked || undefined}
-      >
-        <Button
-          variant="primary"
-          type="submit"
-          size={size}
-          density={density}
-          disabled={!text.trim()}
-        >
-          Send to {request.asker}
-        </Button>
-      </ActionRow>
+      {!children && actions}
     </form>
   );
+  return children ? children({ fields, actions }) : fields;
 }
 
 export function DecisionActions({
@@ -388,7 +403,9 @@ export function DecisionActions({
   isDecisionAllowed = () => true,
   editorKeys,
   dialog,
+  dialogShell,
   dialogCancel,
+  children,
 }: DialogPlacement & {
   request: Request;
   phone: boolean;
@@ -399,6 +416,7 @@ export function DecisionActions({
   navigation: RouteNavigation;
   isDecisionAllowed?: (verb: string) => boolean;
   editorKeys?: Readonly<Record<string, string>>;
+  children?: SplitDecisionLayout;
 }) {
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
@@ -438,37 +456,52 @@ export function DecisionActions({
       Continue to approval
     </Button>
   );
+  const finish = (actions: ReactNode, fields?: ReactNode) =>
+    children ? children({ fields, actions }) : actions;
+
   if (
     dialog &&
     ((stepUp && !scope) || (handoff && request.goalAction === "provide"))
   )
-    return (
-      <DialogFooter>
-        {handoff}
-        {dialogCancel}
-      </DialogFooter>
+    return finish(
+      dialogShell ? (
+        <>
+          {handoff}
+          {dialogCancel}
+        </>
+      ) : (
+        <DialogFooter>
+          {handoff}
+          {dialogCancel}
+        </DialogFooter>
+      ),
     );
   if (stepUp && !scope)
-    return handoff && presentation ? (
-      <span className={css.recordHandoff}>{handoff}</span>
-    ) : (
-      handoff
+    return finish(
+      handoff && presentation ? (
+        <span className={css.recordHandoff}>{handoff}</span>
+      ) : (
+        handoff
+      ),
     );
   if (request.goalAction === "provide")
-    return (
+    return finish(
       handoff ||
-      (isDecisionAllowed("Provided") ? (
-        <ProvideAnswer
-          key={editorKeys?.Provided}
-          request={request}
-          decide={decide}
-          stacked={presentation ? phone : stacked}
-          size={size}
-          density={density}
-          dialog={dialog}
-          dialogCancel={dialogCancel}
-        />
-      ) : null)
+        (isDecisionAllowed("Provided") ? (
+          <ProvideAnswer
+            key={editorKeys?.Provided}
+            request={request}
+            decide={decide}
+            stacked={presentation ? phone : stacked}
+            size={size}
+            density={density}
+            dialog={dialog}
+            dialogShell={dialogShell}
+            dialogCancel={dialogCancel}
+          >
+            {children}
+          </ProvideAnswer>
+        ) : null),
     );
 
   const decisions = decisionsFor(request, presentation === "proposal");
@@ -487,7 +520,7 @@ export function DecisionActions({
             .map(({ id }) => id),
         ).size
       : 0;
-    return (
+    const meta = (
       <>
         {review && (
           <p className={css.evidence}>Tested · {review.verified_count}</p>
@@ -497,52 +530,77 @@ export function DecisionActions({
             {hidden} {hidden === 1 ? "file has" : "files have"} hidden text.
           </p>
         )}
-        <ResultVerdictActions
-          editorKeys={
-            editorKeys && {
-              changes: editorKeys[verbs.changes],
-              decline: editorKeys[verbs.declined],
-            }
-          }
-          canAccept={!stepUp && isDecisionAllowed(verbs.accepted)}
-          handoff={handoff}
-          acceptLabel={
-            request.review?.kind === "result"
-              ? `Accept version ${String(request.review.task.result.version)}`
-              : undefined
-          }
-          canRequestChanges={isDecisionAllowed(verbs.changes)}
-          canDecline={isDecisionAllowed(verbs.declined)}
-          asker={request.asker}
-          currentTaskKey={
-            request.target.section === "tasks"
-              ? request.target.objectKey
-              : undefined
-          }
-          phone={phone}
-          stacked={stacked}
-          actionSize={presentation ? size : undefined}
-          actionDensity={presentation && !phone ? "compact" : undefined}
-          stickyFooter={stickyFooter}
-          dialog={dialog}
-          dialogCancel={dialogCancel}
-          initialMode={
-            initialForm === 0
-              ? "changes"
-              : initialForm === 1
-                ? "decline"
-                : undefined
-          }
-          onDecide={(verdict, reason, pointer, details) => {
-            const verb = verbs[verdict];
-            decide(verb, request.result?.name ?? "", pointer, {
-              ...details,
-              reason,
-              message: reason ? `${verb} · ${reason}` : undefined,
-            });
-          }}
-        />
       </>
+    );
+    return (
+      <ResultVerdictActions
+        editorKeys={
+          editorKeys && {
+            changes: editorKeys[verbs.changes],
+            decline: editorKeys[verbs.declined],
+          }
+        }
+        canAccept={!stepUp && isDecisionAllowed(verbs.accepted)}
+        handoff={handoff}
+        acceptLabel={
+          request.review?.kind === "result"
+            ? `Accept version ${String(request.review.task.result.version)}`
+            : undefined
+        }
+        canRequestChanges={isDecisionAllowed(verbs.changes)}
+        canDecline={isDecisionAllowed(verbs.declined)}
+        asker={request.asker}
+        currentTaskKey={
+          request.target.section === "tasks"
+            ? request.target.objectKey
+            : undefined
+        }
+        phone={phone}
+        stacked={stacked}
+        actionSize={presentation ? size : undefined}
+        actionDensity={presentation && !phone ? "compact" : undefined}
+        stickyFooter={stickyFooter}
+        dialog={dialog}
+        dialogShell={dialogShell}
+        dialogCancel={dialogCancel}
+        initialMode={
+          initialForm === 0
+            ? "changes"
+            : initialForm === 1
+              ? "decline"
+              : undefined
+        }
+        onDecide={(verdict, reason, pointer, details) => {
+          const verb = verbs[verdict];
+          decide(verb, request.result?.name ?? "", pointer, {
+            ...details,
+            reason,
+            message: reason ? `${verb} · ${reason}` : undefined,
+          });
+        }}
+      >
+        {children
+          ? ({ fields, actions }) =>
+              children({
+                fields:
+                  review || hidden > 0 ? (
+                    <>
+                      {meta}
+                      {fields}
+                    </>
+                  ) : (
+                    fields
+                  ),
+                actions,
+              })
+          : ({ fields, actions }) => (
+              <>
+                {meta}
+                {fields}
+                {actions}
+              </>
+            )}
+      </ResultVerdictActions>
     );
   }
 
@@ -559,6 +617,7 @@ export function DecisionActions({
         actionDensity={density}
         stickyFooter={stickyFooter}
         dialog={dialog}
+        dialogShell={dialogShell}
         send={(reason) => {
           decide(form.verb, answer, false, {
             reason: reason || undefined,
@@ -575,13 +634,16 @@ export function DecisionActions({
               ?.focus(),
           );
         }}
-      />
+      >
+        {children}
+      </ReasonForm>
     );
 
-  return (
+  return finish(
     <ActionRow
       ref={buttons}
       dialog={dialog}
+      dialogShell={dialogShell}
       dialogCancel={dialogCancel}
       data-stacked={stacked || undefined}
     >
@@ -619,6 +681,6 @@ export function DecisionActions({
             </Button>
           ),
       )}
-    </ActionRow>
+    </ActionRow>,
   );
 }

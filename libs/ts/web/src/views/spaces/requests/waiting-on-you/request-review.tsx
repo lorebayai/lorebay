@@ -64,34 +64,47 @@ export function RequestReview({
     requestAnimationFrame(focusChange);
   }
   if (!changes || needsStepUp(request))
-    return render({
-      title: request.question,
-      evidence: <DecisionEvidence request={request} navigation={navigation} />,
-      actions: (
-        <div
-          className={css.actionRegion}
-          data-footer=""
-          data-phone={phone || undefined}
-        >
-          <DecisionActions
-            request={request}
-            phone={phone}
-            stacked
-            decide={decide}
-            navigation={navigation}
-            isDecisionAllowed={isDecisionAllowed}
-            dialog={dialog}
-            dialogCancel={dialogCancel}
-            presentation={
-              request.target.section === "knowledge" &&
-              request.kind === "Review"
-                ? "proposal"
-                : undefined
-            }
-          />
-        </div>
-      ),
-    });
+    return (
+      <DecisionActions
+        request={request}
+        phone={phone}
+        stacked
+        decide={decide}
+        navigation={navigation}
+        isDecisionAllowed={isDecisionAllowed}
+        dialog={dialog}
+        dialogShell={dialog}
+        dialogCancel={dialogCancel}
+        presentation={
+          request.target.section === "knowledge" && request.kind === "Review"
+            ? "proposal"
+            : undefined
+        }
+      >
+        {({ fields, actions }) =>
+          render({
+            title: request.question,
+            evidence: (
+              <>
+                <DecisionEvidence request={request} navigation={navigation} />
+                {fields}
+              </>
+            ),
+            actions: dialog ? (
+              actions
+            ) : (
+              <div
+                className={css.actionRegion}
+                data-footer=""
+                data-phone={phone || undefined}
+              >
+                {actions}
+              </div>
+            ),
+          })
+        }
+      </DecisionActions>
+    );
   return render({
     title: request.target.title,
     evidence: (
@@ -134,6 +147,7 @@ export function RequestReview({
         onReviewReady={focusChange}
         approveRemaining={decisions?.approveRemaining}
         dialog={dialog}
+        dialogShell={dialog}
         dialogCancel={dialogCancel}
       />
     ),

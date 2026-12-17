@@ -2,7 +2,11 @@
 
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { useRef, useState, type ReactNode } from "react";
-import { ActionRow, type DialogPlacement } from "./action-row";
+import {
+  ActionRow,
+  type DialogPlacement,
+  type SplitDecisionLayout,
+} from "./action-row";
 import {
   changeTags,
   declineResult,
@@ -38,6 +42,7 @@ interface ResultVerdictProps extends DialogPlacement {
   onModeChange?: (mode: ResultVerdictForm | null) => void;
   initialMode?: ResultVerdictForm;
   onCancel?: () => void;
+  children?: SplitDecisionLayout;
   onDecide: (
     verdict: ResultVerdict,
     reason?: string,
@@ -69,8 +74,10 @@ export function ResultVerdictActions({
   onModeChange,
   initialMode,
   dialog,
+  dialogShell,
   dialogCancel,
   onCancel,
+  children,
   onDecide,
 }: ResultVerdictProps) {
   const [draft, setDraft] = useState<ResultVerdictForm | null>(
@@ -112,6 +119,7 @@ export function ResultVerdictActions({
         }}
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
+        fill={fill}
         focused={focused}
         compactTaskKey={compactTaskKey}
         actionSize={size}
@@ -123,6 +131,7 @@ export function ResultVerdictActions({
             : undefined
         }
         dialog={dialog}
+        dialogShell={dialogShell}
         send={(reason, choice) => {
           onDecide("changes", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -132,7 +141,9 @@ export function ResultVerdictActions({
         cancel={() => {
           cancel("changes");
         }}
-      />
+      >
+        {children}
+      </ReasonForm>
     );
 
   if (mode === "decline" && canDecline)
@@ -153,6 +164,7 @@ export function ResultVerdictActions({
         }}
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
+        fill={fill}
         focused={focused}
         compactTaskKey={compactTaskKey}
         currentTaskKey={currentTaskKey}
@@ -165,6 +177,7 @@ export function ResultVerdictActions({
             : undefined
         }
         dialog={dialog}
+        dialogShell={dialogShell}
         send={(reason, choice) => {
           onDecide("declined", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -177,13 +190,16 @@ export function ResultVerdictActions({
         cancel={() => {
           cancel("decline");
         }}
-      />
+      >
+        {children}
+      </ReasonForm>
     );
 
-  return (
+  const row = (
     <ActionRow
       ref={actions}
       dialog={dialog}
+      dialogShell={dialogShell}
       dialogCancel={dialogCancel}
       data-stacked={stacked || undefined}
       data-fill={fill || undefined}
@@ -232,4 +248,5 @@ export function ResultVerdictActions({
       )}
     </ActionRow>
   );
+  return children ? children({ actions: row }) : row;
 }

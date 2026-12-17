@@ -5,9 +5,16 @@ import css from "./decision-view.module.css";
 export interface DialogPlacement {
   /** Ends a dialog with the actions, in the dialog's order. */
   dialog?: boolean;
+  /** The host dialog already renders a DialogFooter around its actions slot. */
+  dialogShell?: boolean;
   /** The dialog's own Cancel, placed among those actions. */
   dialogCancel?: ReactNode;
 }
+
+export type SplitDecisionLayout = (parts: {
+  fields?: ReactNode;
+  actions: ReactNode;
+}) => ReactNode;
 
 interface ActionRowProps extends DialogPlacement {
   ref?: Ref<HTMLDivElement>;
@@ -19,6 +26,7 @@ interface ActionRowProps extends DialogPlacement {
 
 export function ActionRow({
   dialog,
+  dialogShell,
   dialogCancel,
   ref,
   className = css.actions,
@@ -26,7 +34,12 @@ export function ActionRow({
   ...layout
 }: ActionRowProps) {
   if (dialog)
-    return (
+    return dialogShell ? (
+      <>
+        {children}
+        {dialogCancel}
+      </>
+    ) : (
       <DialogFooter ref={ref}>
         {children}
         {dialogCancel}
