@@ -1710,6 +1710,16 @@ export function InboxClient({
         retryWrite(accepted);
       },
     }));
+  const orgActors = useMemo(
+    () => ({
+      [frame.namespace.name]: {
+        name: frame.namespace.name,
+        type: "org" as const,
+        logo: frame.namespace.logo,
+      },
+    }),
+    [frame.namespace.logo, frame.namespace.name],
+  );
   return (
     <InboxView
       namespaceId={scope.namespaceId}
@@ -1749,7 +1759,7 @@ export function InboxClient({
       settledChanges={empty}
       unread={unread}
       spaces={spaces}
-      actors={empty}
+      actors={orgActors}
       provenance={empty}
       readTime={(minutes) => activityTime(time, minutes, displayTimeZone)}
       count={serverHead?.total ?? frame.counts.waiting}

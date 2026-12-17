@@ -219,6 +219,7 @@
 
 .activityList .activityState {
   flex: none;
+  margin-inline-start: auto;
   max-width: 45%;
 }
 

@@ -54,12 +54,15 @@ export function receiptOf(
       action: undoTakeBack && { label: "Undo", run: undoTakeBack },
     };
   const outcome = view.outcomes[id];
+  const actor = outcome?.actor ?? item.actor;
   return {
     words:
       outcome?.message ??
-      [outcome?.actor ?? item.actor, receipt.verb.toLowerCase(), receipt.text]
-        .filter(Boolean)
-        .join(" "),
+      (actor
+        ? [actor, receipt.verb.toLowerCase(), receipt.text]
+            .filter(Boolean)
+            .join(" ")
+        : [receipt.verb, receipt.text].filter(Boolean).join(" · ")),
     detail: [
       receipt.channel,
       item.after,

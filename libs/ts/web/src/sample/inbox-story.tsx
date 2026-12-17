@@ -1075,7 +1075,18 @@ export function InboxStory({
         )}
         unread={visibleUnread}
         spaces={currentSpaces}
-        actors={actors}
+        actors={
+          me.frame.namespace.logo
+            ? {
+                ...actors,
+                [me.frame.namespace.name]: {
+                  name: me.frame.namespace.name,
+                  type: "org",
+                  logo: me.frame.namespace.logo,
+                },
+              }
+            : actors
+        }
         provenance={provenance}
         readTime={activityTime}
         count={waiting.length}

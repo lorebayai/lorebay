@@ -258,6 +258,7 @@ export type Resolved = {
   relayedBy?: string;
   reply?: string;
   effect?: string;
+  noActor?: boolean;
 };
 
 export const resolvedToday: readonly Resolved[] = [
@@ -633,8 +634,32 @@ export function stateRequests(
     });
 }
 
+const allServerResolved: Resolved = {
+  request: {
+    id: "R-25",
+    kind: "Approval",
+    asker: "Tide",
+    age: "5 h",
+    minutes: 300,
+    target: {
+      spaceId: "",
+      section: "tasks",
+      title: world.org.name,
+      href: routePath("namespace", { namespace: world.org.slug }),
+    },
+    question: "Create Launch notes?",
+    result: { name: "Create Launch notes" },
+  },
+  verb: "Approved",
+  answer: "Launch notes",
+  channel: "On the web",
+  minutes: 110,
+  noActor: true,
+};
+
 export function stateResolved(state: string): readonly Resolved[] {
   if (["first-run", "all-empty", "no-access"].includes(state)) return [];
+  if (state === "all-server") return [...resolvedToday, allServerResolved];
   if (state === "not-me-effects")
     return resolvedToday.map((entry) =>
       entry.relayedBy
@@ -994,6 +1019,7 @@ export function resolvedActivity(resolved: readonly Resolved[]): Activity[] {
       minutes,
       effect,
       updateId,
+      noActor,
     }) => ({
       ...requestActivity(request, { verb, answer }),
       minutes,
@@ -1012,6 +1038,10 @@ export function resolvedActivity(resolved: readonly Resolved[]): Activity[] {
         by: relayedBy,
         note: `${relayedBy} ${verb.toLowerCase()}`,
         state: "In your name",
+      }),
+      ...(noActor && {
+        actor: undefined,
+        note: "",
       }),
     }),
   );
@@ -1091,6 +1121,51 @@ const serverPayloads: readonly InboxUpdate[] = [
     short_link: null,
     position: "4",
     read: false,
+  },
+  {
+    id: "up_2n8p4v6w",
+    kind: "goal",
+    label: "",
+    text: "Customer interview round marked achieved",
+    occurred_at: "2026-11-25T13:25:00Z",
+    account: false,
+    org: null,
+    space: { id: "research", name: "Customer research", slug: "research" },
+    agent: null,
+    record_key: "G-3",
+    short_link: null,
+    position: "5",
+    read: true,
+  },
+  {
+    id: "up_6m3t8k5z",
+    kind: "comment",
+    label: "",
+    text: "Dana Brooks answered your question on “Hold the October print order until Friday.”",
+    occurred_at: "2026-11-25T13:20:00Z",
+    account: false,
+    org: null,
+    space: { id: "crew", name: "Crew launch", slug: "crew" },
+    agent: null,
+    record_key: "G-1",
+    short_link: null,
+    position: "6",
+    read: true,
+  },
+  {
+    id: "up_9b4r7d2y",
+    kind: "org",
+    label: "",
+    text: "Remy Vale left Rowanfield: Customer advisory board and 1 request passed to you",
+    occurred_at: "2026-11-25T13:15:00Z",
+    account: false,
+    org: { id: "rowanfield", name: "Rowanfield" },
+    space: { id: "research", name: "Customer research", slug: "research" },
+    agent: null,
+    record_key: null,
+    short_link: null,
+    position: "7",
+    read: true,
   },
 ];
 export const serverUpdates: readonly Activity[] = serverPayloads.map((item) =>

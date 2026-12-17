@@ -26,7 +26,7 @@ import css from "./all.module.css";
 function Sentence({ item }: { item: Activity }) {
   if (item.text) return item.text;
   const before =
-    item.actor === "Lorebay" && !item.verb
+    !item.actor || (item.actor === "Lorebay" && !item.verb)
       ? ""
       : [item.actor, item.verb].filter(Boolean).join(" ");
   return (
@@ -49,6 +49,21 @@ const openWords: Partial<Record<NonNullable<Activity["kind"]>, string>> = {
 };
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function rowActor(
+  item: Activity,
+  actors: Readonly<Record<string, KindActor>>,
+): KindActor {
+  if (!item.actor) {
+    return actors.Lorebay ?? { name: "Lorebay", type: "org" };
+  }
+  return (
+    actors[item.actor] ??
+    (item.actorType
+      ? { name: item.actor, type: item.actorType }
+      : { name: item.actor })
+  );
+}
 
 export function AllList({
   rows,
@@ -118,10 +133,10 @@ export function AllList({
                   data-layout-columns
                 >
                   <span className={css.activityDot} aria-hidden="true" />
-                  {item.actor && item.kind && (
+                  {item.kind && (
                     <KindMark
                       className={css.activityMark}
-                      actor={actors[item.actor] ?? { name: item.actor }}
+                      actor={rowActor(item, actors)}
                       kind={item.kind}
                     />
                   )}
@@ -317,11 +332,8 @@ export function ActivityDetail({
         <time dateTime={time.dateTime}>{time.label}</time>
       </div>
       <div className={css.activityIdentity}>
-        {item.actor && item.kind && (
-          <KindMark
-            actor={actors[item.actor] ?? { name: item.actor }}
-            kind={item.kind}
-          />
+        {item.kind && (
+          <KindMark actor={rowActor(item, actors)} kind={item.kind} />
         )}
         <h2 className={css.activityTitle} data-pane-heading tabIndex={-1}>
           <Sentence item={item} />
