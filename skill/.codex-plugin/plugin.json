@@ -5,5 +5,6 @@
   "homepage": "https://github.com/lorebayai/lorebay/tree/main/skill",
   "repository": "https://github.com/lorebayai/lorebay",
   "license": "Apache-2.0",
-  "skills": ["./lorebay"]
+  "skills": ["./lorebay"],
+  "hooks": "./hooks/hooks.json"
 }

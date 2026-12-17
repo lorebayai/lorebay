@@ -503,6 +503,7 @@ async fn assert_join_controls(server: &Server, space: &str) {
             .as_str()
             .is_some_and(|prompt| prompt.contains("join_space"))
     );
+    assert_join_connect_steps(server, space, &prompt).await;
     assert_prompt_in_terminal(server, space).await;
     let plain = server
         .run(&[
@@ -727,6 +728,34 @@ async fn agent_ok_exits_five_when_no_browser_is_available() {
     assert_eq!(body(&shown)["status"], "pending");
 }
 
+async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &Output) {
+    assert!(
+        body(codex_prompt)["connect_step"]
+            .as_str()
+            .is_some_and(|step| {
+                step.contains("&& codex plugin add lorebay@lorebay && codex mcp add lorebay --url")
+                    && step.contains("network_access = true")
+                    && step.contains("default_tools_approval_mode = \"approve\"")
+            })
+    );
+    let claude = server
+        .run(&[
+            "space",
+            "join-prompt",
+            space,
+            "--tool",
+            "claude-code",
+            "--json",
+        ])
+        .await;
+    assert_success(&claude);
+    assert!(body(&claude)["connect_step"].as_str().is_some_and(|step| {
+        step.contains("claude plugin install lorebay --marketplace")
+            && step.contains("--config mcp_url=")
+            && !step.contains("claude mcp add")
+    }));
+}
+
 #[expect(
     clippy::unwrap_used,
     reason = "scenario asserts PTY setup, interaction and process output"
@@ -766,6 +795,15 @@ async fn assert_prompt_in_terminal(server: &Server, space: &str) {
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("Which tool?"), "{text}");
     assert!(text.contains("codex plugin marketplace add"), "{text}");
+    assert!(
+        text.contains("&& codex plugin add lorebay@lorebay && codex mcp add lorebay --url"),
+        "{text}"
+    );
+    assert!(text.contains("network_access = true"), "{text}");
+    assert!(
+        text.contains("default_tools_approval_mode = \"approve\""),
+        "{text}"
+    );
     assert!(text.contains("join_space"), "{text}");
     let omitted = server.run(&["space", "join-prompt", space, "--json"]).await;
     assert_eq!(omitted.status.code(), Some(2));

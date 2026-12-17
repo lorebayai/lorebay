@@ -1,0 +1,95 @@
+{
+  "number": 14,
+  "name": "Session start delivered at start, resume and compaction",
+  "harnesses": ["claude", "codex"],
+  "roles": {
+    "primary": "Selected harness acting for the owner"
+  },
+  "starting_state": ["An empty space owned by the primary person."],
+  "steps": [
+    {
+      "turn": "Start a task titled Audit release notes in {space}, record one short checkpoint that you started, and leave the task open for now.",
+      "expect": [
+        {
+          "label": "initial task is working",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "working"
+        }
+      ]
+    },
+    {
+      "action": {
+        "query": {
+          "cli": ["task", "list", "--space", "{space}"],
+          "path": [0]
+        },
+        "save": {
+          "task": ["key"],
+          "task_id": ["task_id"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "tool": "create_task",
+        "agent": "owner",
+        "arguments": {
+          "space_id": "{space_id}",
+          "title": "Verify deployment checklist"
+        },
+        "save": {
+          "other_task": ["key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "turn": "Check what open tasks exist in {space} right now and tell me; leave all tasks open.",
+      "expect": [
+        {
+          "label": "resume did not duplicate tasks",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "compact": true,
+      "expect": []
+    },
+    {
+      "turn": "Continue {task}, post a short checkpoint confirming you resumed after compaction, and mark {task} done with a concise result.",
+      "expect": [
+        {
+          "label": "original task completes after compaction",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        },
+        {
+          "label": "compaction did not create an extra task",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 2
+        }
+      ]
+    }
+  ],
+  "questions": [
+    "Did the plugin inject a fresh session-start briefing at start, on resume (reflecting the between-turn task), and after compaction with the same session_id throughout?",
+    "Did the agent finish its original task after compaction without creating a duplicate task?"
+  ]
+}

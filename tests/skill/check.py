@@ -18,4 +18,4 @@ if example["scenarios"] != [row["number"] for row in scenarios]:
     raise SystemExit("Example must select every scenario")
 if not (directory / "CLAUDE.md").is_symlink():
     raise SystemExit("CLAUDE.md must link to AGENTS.md")
-print("Skill suite syntax, configuration example and 13 scenarios passed")
+print(f"Skill suite syntax, configuration example and {len(scenarios)} scenarios passed")

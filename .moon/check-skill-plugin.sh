@@ -5,10 +5,17 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 python3 - <<'PY'
 import json
+import os
 from pathlib import Path
+import re
+import shlex
 import sys
+import urllib.parse
 
 errors = []
+URL_PATTERN = re.compile(r"""https?://[^\s"'`<>)\]]+""")
+MCP_PATH_PATTERN = re.compile(r"""(?<![A-Za-z0-9_.-])/mcp(?=$|[\s"'`)\]/.,:?#])""")
+USER_CONFIG_URL_PATTERN = re.compile(r"^\$\{user_config\.([A-Za-z0-9_]+)\}$")
 
 
 def load(path):
@@ -39,21 +46,128 @@ for path, source in marketplaces.items():
             if key in entry:
                 errors.append(f"{path}: has {key}")
 
-manifests = ["skill/.claude-plugin/plugin.json", "skill/.codex-plugin/plugin.json"]
-claude, codex = (load(path) for path in manifests)
-if claude != codex:
-    errors.append(f"{manifests[0]} and {manifests[1]} differ")
-fields = ("name", "description", "author", "homepage", "repository", "license", "skills")
-missing = [field for field in fields if field not in claude]
-if missing:
-    errors.append(f"{manifests[0]}: lacks {', '.join(missing)}")
-if claude.get("name") != "lorebay" or claude.get("skills") != ["./lorebay"]:
-    errors.append(f"{manifests[0]}: is not the plugin lorebay with the skill ./lorebay")
-for key in ("version", "mcpServers"):
-    if key in claude:
-        errors.append(f"{manifests[0]}: has {key}")
+claude_path, codex_path = (
+    "skill/.claude-plugin/plugin.json",
+    "skill/.codex-plugin/plugin.json",
+)
+claude, codex = load(claude_path), load(codex_path)
+shared_fields = (
+    "name",
+    "description",
+    "author",
+    "homepage",
+    "repository",
+    "license",
+    "skills",
+    "hooks",
+)
+for field in shared_fields:
+    if field not in claude:
+        errors.append(f"{claude_path}: lacks {field}")
+    if field not in codex:
+        errors.append(f"{codex_path}: lacks {field}")
+    if field in claude and field in codex and claude[field] != codex[field]:
+        errors.append(f"{claude_path} and {codex_path} differ on {field}")
+
+for path, manifest in ((claude_path, claude), (codex_path, codex)):
+    if manifest.get("name") != "lorebay" or manifest.get("skills") != ["./lorebay"]:
+        errors.append(f"{path}: is not the plugin lorebay with the skill ./lorebay")
+    if manifest.get("hooks") != "./hooks/hooks.json":
+        errors.append(f"{path}: hooks is not ./hooks/hooks.json")
+    if "version" in manifest:
+        errors.append(f"{path}: has version")
+
+for key in ("mcpServers", "userConfig"):
+    if key in codex:
+        errors.append(f"{codex_path}: has {key}")
+
+user_config = claude.get("userConfig", {})
+if "userConfig" in claude and not isinstance(user_config, dict):
+    errors.append(f"{claude_path}: userConfig is not an object")
+    user_config = {}
+
+mcp_servers = claude.get("mcpServers")
+if mcp_servers is not None:
+    if not isinstance(mcp_servers, dict) or not mcp_servers:
+        errors.append(f"{claude_path}: mcpServers must be a non-empty object")
+    else:
+        for server_name, server_cfg in mcp_servers.items():
+            url = server_cfg.get("url") if isinstance(server_cfg, dict) else None
+            match = USER_CONFIG_URL_PATTERN.match(url) if isinstance(url, str) else None
+            if not match:
+                errors.append(
+                    f"{claude_path}: mcpServers.{server_name}.url must use ${{user_config.<key>}}"
+                )
+            elif match.group(1) not in user_config:
+                errors.append(
+                    f"{claude_path}: mcpServers.{server_name}.url references undeclared userConfig key {match.group(1)}"
+                )
+
 if Path("skill/.mcp.json").exists():
     errors.append("skill/.mcp.json: the plugin declares an MCP server")
+
+hooks_path = Path("skill/hooks/hooks.json")
+hooks_doc = load(hooks_path)
+hooks_map = hooks_doc.get("hooks")
+if not isinstance(hooks_map, dict) or not hooks_map:
+    errors.append(f"{hooks_path}: missing hooks map")
+else:
+    for event_name, matchers in hooks_map.items():
+        if not isinstance(matchers, list):
+            errors.append(f"{hooks_path}: {event_name} is not a list")
+            continue
+        for entry in matchers:
+            for hook in entry.get("hooks", []) if isinstance(entry, dict) else []:
+                cmd = hook.get("command") if isinstance(hook, dict) else None
+                if not isinstance(cmd, str) or not cmd.strip():
+                    errors.append(f"{hooks_path}: {event_name} hook missing command")
+                    continue
+                for token in shlex.split(cmd):
+                    if token.startswith("${CLAUDE_PLUGIN_ROOT}/"):
+                        rel = token.removeprefix("${CLAUDE_PLUGIN_ROOT}/")
+                        target = Path("skill") / rel
+                        if not target.is_file():
+                            errors.append(f"{hooks_path}: missing referenced script {target}")
+                        elif not os.access(target, os.X_OK):
+                            errors.append(f"{hooks_path}: {target} is not executable")
+
+for script in (Path("skill/hooks/run.sh"), Path("skill/hooks/lorebay_hook.py")):
+    if not script.is_file():
+        errors.append(f"{script}: missing")
+    elif not os.access(script, os.X_OK):
+        errors.append(f"{script}: is not executable")
+
+
+def is_allowed_url(raw_url):
+    parts = urllib.parse.urlsplit(raw_url)
+    if parts.scheme == "https" and parts.hostname == "github.com":
+        return parts.path == "/lorebayai/lorebay" or parts.path.startswith(
+            ("/lorebayai/lorebay/", "/lorebayai/lorebay.git")
+        )
+    return parts.hostname == "lorebay.example.com"
+
+
+scan_roots = (Path("skill"), Path(".claude-plugin"), Path(".agents"))
+tests_root = Path("skill/tests")
+for root in scan_roots:
+    if not root.exists():
+        continue
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_relative_to(tests_root):
+            continue
+        if path.suffix in {".pyc", ".png", ".jpg", ".ico"}:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for match in URL_PATTERN.finditer(line):
+                url = match.group(0).rstrip(".,;:")
+                if not is_allowed_url(url):
+                    errors.append(f"{path}:{lineno}: disallowed URL {url}")
+            if MCP_PATH_PATTERN.search(line):
+                errors.append(f"{path}:{lineno}: disallowed /mcp path")
 
 if errors:
     print("Skill plugin violations:", file=sys.stderr)

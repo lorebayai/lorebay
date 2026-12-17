@@ -1,16 +1,21 @@
 import argparse
+from contextlib import contextmanager
 import json
 import os
+import re
 import signal
+import socket
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 from pathlib import Path
 
 from configuration import ConfigurationError, RunInterrupted, load_configuration, load_scenarios
 from harness import Harness, sanitize, scrub
 from server import managed_server, mcp_address
-
 
 from callers import home_leases, prepare_callers
 from checks import Checks, expand, server_tools
@@ -22,6 +27,104 @@ def write(path, value, clean):
     content = json.dumps(scrub(value, clean), indent=2) + "\n"
     with open(path, "x", opener=lambda name, flags: os.open(name, flags, 0o600)) as output:
         output.write(content)
+
+
+def _git(repo, *args):
+    subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def _prepare_workdirs(directory, project, scenario, variables):
+    worktrees = scenario.get("worktrees", [])
+    folders = scenario.get("folders", [])
+    if not worktrees and not folders:
+        return
+    _git(project, "init")
+    _git(project, "config", "user.email", "skill-suite@lorebay.example.com")
+    _git(project, "config", "user.name", "Skill Suite")
+    _git(project, "add", "AGENTS.md", "CLAUDE.md")
+    _git(project, "commit", "-m", "Initial space instructions")
+    for idx, wt in enumerate(worktrees):
+        wt_path = directory / wt
+        _git(project, "worktree", "add", str(wt_path), "-b", f"wt-{idx}")
+        variables[wt] = str(wt_path)
+    for folder in folders:
+        folder_path = directory / folder
+        folder_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        variables[folder] = str(folder_path)
+
+
+def _circuit_file(home):
+    env = home["environment"]
+    if home["harness"] == "claude":
+        if env.get("CLAUDE_PLUGIN_DATA"):
+            return Path(env["CLAUDE_PLUGIN_DATA"]) / "circuit.json"
+        return Path(env["CLAUDE_CONFIG_DIR"]) / "lorebay-circuit.json"
+    return Path(env["CODEX_HOME"]) / "lorebay-circuit.json"
+
+
+@contextmanager
+def _unreachable_home(home, namespace):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(5)
+    port = sock.getsockname()[1]
+    stop_flag = threading.Event()
+    accepted = []
+
+    def accept_loop():
+        sock.settimeout(0.1)
+        while not stop_flag.is_set():
+            try:
+                conn, _ = sock.accept()
+                accepted.append(conn)
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+
+    thread = threading.Thread(target=accept_loop, daemon=True)
+    thread.start()
+    blackhole = f"http://127.0.0.1:{port}/mcp/{namespace}"
+    env = home["environment"]
+    if home["harness"] == "claude":
+        cfg_path = Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+        original = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else None
+        data = json.loads(original) if original else {}
+        data.setdefault("pluginConfigs", {}).setdefault("lorebay@lorebay", {}).setdefault("options", {})["mcp_url"] = (
+            blackhole
+        )
+        cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    else:
+        cfg_path = Path(env["CODEX_HOME"]) / "config.toml"
+        original = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else None
+        text = original or ""
+        updated = re.sub(
+            r'(\[mcp_servers\.lorebay\][^\[]*?url\s*=\s*")[^"]*(")',
+            rf"\g<1>{blackhole}\g<2>",
+            text,
+            flags=re.DOTALL,
+        )
+        cfg_path.write_text(updated, encoding="utf-8")
+    try:
+        yield
+    finally:
+        if original is None:
+            cfg_path.unlink(missing_ok=True)
+        else:
+            cfg_path.write_text(original, encoding="utf-8")
+        stop_flag.set()
+        for conn in accepted:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        sock.close()
+        thread.join(timeout=2)
 
 
 def admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions):
@@ -54,10 +157,13 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
     callers = callers_for_attempt(config, directory / "clients")
     clients, agents = callers.clients, callers.agents
     people = [config["people"][name] for name in ("owner", "other", "admin")]
+
     def clean(text):
         return sanitize(text, clients.secrets)
 
-    sessions, setup_sessions, result, checks = {}, {}, {"expectations": [], "sessions": {}, "error": None}, None
+    sessions, setup_sessions = {}, {}
+    result, checks = {"expectations": [], "sessions": {}, "error": None}, None
+    skip_tools_sessions = set()
     try:
         created = clients.cli("space", "create", "Skill acceptance " + uuid.uuid4().hex[:12])
         space = created["slug"]
@@ -67,7 +173,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         clients.cli("space", "show", space, person=2)
         project = directory / "project"
         project.mkdir(mode=0o700)
-        (project / "AGENTS.md").write_text(f'- Lorebay space: `{space}`\n')
+        (project / "AGENTS.md").write_text(f"- Lorebay space: `{space}`\n")
         (project / "CLAUDE.md").symlink_to("AGENTS.md")
         same_home = "codex" if selected == "claude" else "claude"
         needed_homes = list(dict.fromkeys(
@@ -76,11 +182,14 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
             for step in scenario["steps"] if "turn" in step
         ))
         admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions)
-        variables = {"space": space, "space_id": created["id"],
-                     "owner": people[0]["username"], "other": people[1]["username"],
-                     "primary_agent": config["homes"][selected]["agent"],
-                     "same_agent": config["homes"][same_home]["agent"],
-                     "other_agent": config["homes"]["other"]["agent"]}
+        variables = {
+            "space": space, "space_id": created["id"],
+            "owner": people[0]["username"], "other": people[1]["username"],
+            "primary_agent": config["homes"][selected]["agent"],
+            "same_agent": config["homes"][same_home]["agent"],
+            "other_agent": config["homes"]["other"]["agent"],
+        }
+        _prepare_workdirs(directory, project, scenario, variables)
         checks = Checks(clients, space, variables, agents, project)
         expected_tools = server_tools(agents["owner"])
         for action in scenario["starting_state"]:
@@ -89,16 +198,35 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         for step in scenario["steps"]:
             if "action" in step:
                 checks.action(step["action"])
-            if "turn" in step:
+            if "turn" in step or step.get("compact"):
                 role = step.get("role", "primary")
                 home_name = selected if role == "primary" else (
                     ("codex" if selected == "claude" else "claude") if role == "same_person" else "other")
+                workdir = Path(expand(step["workdir"], variables)) if "workdir" in step else project
                 if role not in sessions or step.get("new_session"):
                     key = role + "-" + str(len(sessions))
-                    sessions[key] = Harness(config["homes"][home_name], project, config.get("timeout", 600), clean,
-                                            callers.locks.get(config["homes"][home_name]["lock"]))
+                    sessions[key] = Harness(
+                        config["homes"][home_name], workdir, config.get("timeout", 600), clean,
+                        callers.locks.get(config["homes"][home_name]["lock"]),
+                    )
                     sessions[role] = sessions[key]
-                sessions[role].turn(expand(step["turn"], variables))
+                    if step.get("unreachable"):
+                        skip_tools_sessions.add(key)
+                if step.get("compact"):
+                    sessions[role].compact()
+                if "turn" in step:
+                    if step.get("unreachable"):
+                        with _unreachable_home(config["homes"][home_name], config["namespace"]):
+                            sessions[role].turn(expand(step["turn"], variables))
+                        circuit_path = _circuit_file(config["homes"][home_name])
+                        circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
+                        servers = circuit.get("servers", {})
+                        require(
+                            any(row.get("skip_until", 0) > time.time() for row in servers.values()),
+                            "Unreachable turn did not record 60s circuit skip window",
+                        )
+                    else:
+                        sessions[role].turn(expand(step["turn"], variables))
             for expectation in step.get("expect", []):
                 checks.check(expectation)
     except RunInterrupted:
@@ -120,19 +248,21 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         for name, session in sessions.items():
             if "-" in name:
                 if checks and result["error"] != "Run interrupted":
-                    try:
-                        if session.home["harness"] == "codex":
-                            session.codex_tools()
-                        tools_pass = session.tools == expected_tools and bool(expected_tools)
-                    except RunInterrupted:
-                        result["error"] = "Run interrupted"
-                        tools_pass = False
-                    except Exception:
-                        tools_pass = False
-                    for label, passed in (("tools " + name, tools_pass), ("loaded SKILL.md " + name, session.loaded)):
-                        checks.results.append({"label": label, "passed": bool(passed)})
-                        print(f'{"PASS" if passed else "FAIL"} {label}', flush=True)
-                    print(f'SKILL.md {session.skill} sha256={session.digest} loaded={session.loaded}', flush=True)
+                    if name not in skip_tools_sessions:
+                        try:
+                            if session.home["harness"] == "codex":
+                                session.codex_tools()
+                            tools_pass = session.tools == expected_tools and bool(expected_tools)
+                        except RunInterrupted:
+                            result["error"] = "Run interrupted"
+                            tools_pass = False
+                        except Exception:
+                            tools_pass = False
+                        checks.results.append({"label": "tools " + name, "passed": bool(tools_pass)})
+                        print(f'{"PASS" if tools_pass else "FAIL"} tools {name}', flush=True)
+                    checks.results.append({"label": "loaded SKILL.md " + name, "passed": bool(session.loaded)})
+                    print(f'{"PASS" if session.loaded else "FAIL"} loaded SKILL.md {name}', flush=True)
+                    print(f"SKILL.md {session.skill} sha256={session.digest} loaded={session.loaded}", flush=True)
                 result["sessions"][name] = session.record()
         if checks:
             result["expectations"] = checks.results
@@ -158,6 +288,7 @@ def execute(config, callers_for_attempt):
     root.mkdir(mode=0o700, parents=True)
     report = {"scenarios": []}
     questions = []
+
     def clean(text):
         return sanitize(text, ())
 

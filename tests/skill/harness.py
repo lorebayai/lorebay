@@ -39,6 +39,73 @@ def scrub(value, clean):
     return clean(value) if isinstance(value, str) else value
 
 
+class _CodexAppSession:
+    def __init__(self, command, environment, project, *, pass_fds=()):
+        self.child = subprocess.Popen(
+            [*command, "app-server", "--stdio"],
+            cwd=project,
+            env=environment,
+            start_new_session=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            pass_fds=pass_fds,
+        )
+        assert self.child.stdin is not None and self.child.stdout is not None
+        self.stdin, self.stdout = self.child.stdin, self.child.stdout
+        self.incoming = queue.Queue()
+        self.notifications = []
+        self._number = 0
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        for line in self.stdout:
+            self.incoming.put(line)
+        self.incoming.put(None)
+
+    def __enter__(self):
+        self.request("initialize", {"clientInfo": {"name": "skill-acceptance", "version": "1"}})
+        self.stdin.write('{"method":"initialized"}\n')
+        self.stdin.flush()
+        return self
+
+    def __exit__(self, *_exc):
+        stop(self.child)
+        self.reader.join(timeout=5)
+        self.stdin.close()
+        self.stdout.close()
+
+    def request(self, method, params, timeout=60):
+        self._number += 1
+        req_id = self._number
+        self.stdin.write(json.dumps({"id": req_id, "method": method, "params": params}) + "\n")
+        self.stdin.flush()
+        deadline = time.monotonic() + timeout
+        while True:
+            line = self.incoming.get(timeout=max(0, deadline - time.monotonic()))
+            require(line is not None, "Harness app-server ended before responding")
+            message = json.loads(line)
+            if message.get("id") == req_id:
+                require("error" not in message, f"Harness app-server {method} failed")
+                return message["result"]
+            self.notifications.append(message)
+
+    def wait_notification(self, predicate, timeout=120):
+        for note in self.notifications:
+            if predicate(note):
+                return note
+        deadline = time.monotonic() + timeout
+        while True:
+            line = self.incoming.get(timeout=max(0, deadline - time.monotonic()))
+            require(line is not None, "Harness app-server ended before notification")
+            message = json.loads(line)
+            self.notifications.append(message)
+            if predicate(message):
+                return message
+
+
 class Harness:
     def __init__(self, home, project, timeout, clean, lock_fd=None):
         self.home, self.project, self.timeout, self.clean = home, project, timeout, clean
@@ -50,6 +117,7 @@ class Harness:
         self.skill = home["skill"]
         self.digest = None
         self.lock_fd = lock_fd
+        self.hook_sessions = []
 
     def environment(self):
         environment = {key: value for key, value in os.environ.items()
@@ -61,6 +129,44 @@ class Harness:
 
     def inherited_fds(self):
         return (self.lock_fd,) if self.lock_fd is not None else ()
+
+    def _run_claude_stream(self, command, text):
+        previous = self.session
+        child = subprocess.Popen(
+            command, cwd=self.project, env=self.environment(), start_new_session=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            pass_fds=self.inherited_fds(),
+        )
+        stdout = stderr = ""
+        parsed_events = []
+        try:
+            try:
+                stdout, stderr = child.communicate(text, timeout=self.timeout)
+            except (subprocess.TimeoutExpired, RunInterrupted):
+                stop(child)
+                stdout, stderr = child.communicate(timeout=5)
+                raise
+            finally:
+                for line in stdout.splitlines():
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        event = {"diagnostic": line}
+                    if not isinstance(event, dict):
+                        event = {"diagnostic": line}
+                    parsed_events.append(event)
+                    self.events.append(scrub(event, self.clean))
+                    self.inspect(event)
+            require(child.returncode == 0, "Harness failed: " + self.clean(stderr))
+            require(self.session, "Harness did not identify its continuing session")
+            if previous:
+                require(self.session == previous, "Harness changed session ID on resume")
+            return parsed_events
+        finally:
+            stop(child)
+            for stream in (child.stdin, child.stdout, child.stderr):
+                if stream:
+                    stream.close()
 
     def turn(self, text):
         self.events.append({"person": self.clean(text)})
@@ -77,47 +183,62 @@ class Harness:
             command += ["--no-daemon", "exec"]
             if self.session:
                 command += ["resume", self.session]
-            command += ["-c", 'sandbox_mode="workspace-write"',
-                        "-c", "sandbox_workspace_write.network_access=true",
-                        "-c", 'mcp_servers.lorebay.default_tools_approval_mode="approve"']
-            command += ["--skip-git-repo-check", "--json", "-"]
-        child = subprocess.Popen(command, cwd=self.project, env=self.environment(), start_new_session=True,
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                 pass_fds=self.inherited_fds())
-        stdout = stderr = ""
-        try:
-            try:
-                stdout, stderr = child.communicate(text, timeout=self.timeout)
-            except (subprocess.TimeoutExpired, RunInterrupted):
-                stop(child)
-                stdout, stderr = child.communicate(timeout=5)
-                raise
-            finally:
-                for line in stdout.splitlines():
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        event = {"diagnostic": line}
-                    if not isinstance(event, dict):
-                        event = {"diagnostic": line}
-                    self.events.append(scrub(event, self.clean))
-                    self.inspect(event)
-            require(child.returncode == 0, "Harness failed: " + self.clean(stderr))
-            require(self.session, "Harness did not identify its continuing session")
-        finally:
-            stop(child)
-            for stream in (child.stdin, child.stdout, child.stderr):
-                if stream:
-                    stream.close()
+            command += [
+                "--dangerously-bypass-hook-trust",
+                "-c", 'sandbox_mode="workspace-write"',
+                "-c", "sandbox_workspace_write.network_access=true",
+                "-c", 'mcp_servers.lorebay.default_tools_approval_mode="approve"',
+                "--skip-git-repo-check", "--json", "-",
+            ]
+        self._run_claude_stream(command, text)
+
+    def compact(self):
+        require(self.session, "Cannot compact before starting a session")
+        previous = self.session
+        self.events.append({"action": "compact", "session": previous})
+        if self.home["harness"] == "claude":
+            command = list(self.home["command"]) + [
+                "--print", "--verbose", "--output-format", "stream-json",
+                "--permission-mode", "auto", "--resume", self.session,
+            ]
+            events = self._run_claude_stream(command, "/compact")
+            compacted = any(
+                ev.get("type") == "system" and ev.get("subtype") == "compact_boundary"
+                for ev in events
+            )
+            require(compacted, "Claude session did not emit compact_boundary")
+            return
+        with _CodexAppSession(
+            self.home["command"], self.environment(), self.project, pass_fds=self.inherited_fds()
+        ) as app:
+            app.request("thread/resume", {"threadId": self.session})
+            app.request("thread/compact/start", {"threadId": self.session})
+            note = app.wait_notification(
+                lambda msg: (
+                    (msg.get("method") == "thread/compacted"
+                     and msg.get("params", {}).get("threadId") == previous)
+                    or (msg.get("method") == "item/completed"
+                        and msg.get("params", {}).get("threadId") == previous
+                        and msg.get("params", {}).get("item", {}).get("type") == "contextCompaction")
+                ),
+                timeout=self.timeout,
+            )
+            self.events.append(scrub(note, self.clean))
 
     def inspect(self, event):
         if event.get("session_id"):
             self.session = event["session_id"]
         if event.get("type") == "thread.started":
             self.session = event["thread_id"]
+        if event.get("type") == "system" and event.get("subtype") == "hook_response":
+            sid = event.get("session_id")
+            if sid:
+                self.hook_sessions.append(sid)
         if event.get("type") == "system" and event.get("subtype") == "init":
-            prefix = "mcp__lorebay__"
-            self.tools.update(name.removeprefix(prefix) for name in event.get("tools", []) if name.startswith(prefix))
+            for prefix in ("mcp__plugin_lorebay_lorebay__", "mcp__lorebay__"):
+                self.tools.update(
+                    name.removeprefix(prefix) for name in event.get("tools", []) if name.startswith(prefix)
+                )
         raw = json.dumps(event)
         item = event.get("item")
         if not isinstance(item, dict):
@@ -146,46 +267,19 @@ class Harness:
                                           pass_fds=self.inherited_fds()))
 
     def record(self):
-        return {"session": self.session, "harness": self.home["harness"], "skill": self.skill,
-                "sha256": self.digest, "loaded": self.loaded, "tools": sorted(self.tools), "events": self.events}
+        return {
+            "session": self.session, "harness": self.home["harness"], "skill": self.skill,
+            "sha256": self.digest, "loaded": self.loaded, "tools": sorted(self.tools),
+            "hook_sessions": self.hook_sessions, "events": self.events,
+        }
 
 
 def codex_inventory(command, environment, project, *, pass_fds=()):
     tools = set()
-    child = subprocess.Popen([*command, "app-server", "--stdio"], cwd=project,
-                             env=environment, start_new_session=True, stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, pass_fds=pass_fds)
-    assert child.stdin is not None and child.stdout is not None
-    stdin, stdout = child.stdin, child.stdout
-    incoming = queue.Queue()
-
-    def read():
-        for line in stdout:
-            incoming.put(line)
-        incoming.put(None)
-
-    reader = threading.Thread(target=read, daemon=True)
-    reader.start()
-
-    def request(number, method, params):
-        stdin.write(json.dumps({"id": number, "method": method, "params": params}) + "\n")
-        stdin.flush()
-        deadline = time.monotonic() + 60
+    with _CodexAppSession(command, environment, project, pass_fds=pass_fds) as app:
+        cursor = None
         while True:
-            line = incoming.get(timeout=max(0, deadline - time.monotonic()))
-            require(line is not None, "Harness inventory ended before responding")
-            response = json.loads(line)
-            if response.get("id") == number:
-                require("error" not in response, "Harness inventory request failed")
-                return response["result"]
-
-    try:
-        request(1, "initialize", {"clientInfo": {"name": "skill-acceptance", "version": "1"}})
-        stdin.write('{"method":"initialized"}\n')
-        stdin.flush()
-        cursor, number = None, 2
-        while True:
-            result = request(number, "mcpServerStatus/list", {"cursor": cursor, "serverName": "lorebay"})
+            result = app.request("mcpServerStatus/list", {"cursor": cursor, "serverName": "lorebay"})
             for server in result["data"]:
                 if server["name"] == "lorebay":
                     require(not server.get("toolsError"), "Harness tool discovery failed")
@@ -193,14 +287,7 @@ def codex_inventory(command, environment, project, *, pass_fds=()):
             cursor = result.get("nextCursor")
             if not cursor:
                 break
-            number += 1
-    finally:
-        stop(child)
-        reader.join(timeout=5)
-        stdin.close()
-        stdout.close()
     return tools
-
 
 
 def sanitize(text, credentials):
