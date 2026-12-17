@@ -26,6 +26,8 @@ pub enum TypeRegistryError {
     AddressedInbox { key: String },
     #[error("type {key} pairs its class and email rule in a way no type may")]
     ClassAndEmail { key: String },
+    #[error("type {key} has batched policies with conflicting Activity categories")]
+    ConflictingBatchedCategory { key: String },
     #[error("Host kind {key} has conflicting labels or groups")]
     ConflictingHostKind { key: String },
     #[error("type {key} is declared more than once")]
@@ -61,8 +63,9 @@ impl TypeRegistry {
     /// # Errors
     ///
     /// Rejects invalid keys and class/email pairs, duplicate type keys, addressed types with
-    /// an Inbox kind, schema versions below one or claimed by multiple types, blank Host
-    /// kind labels, and conflicting labels or groups for the same Host kind.
+    /// an Inbox kind, conflicting batched Activity categories, schema versions below one or
+    /// claimed by multiple types, blank Host kind labels, and conflicting labels or groups for
+    /// the same Host kind.
     pub fn new(mut types: Vec<NotificationType>) -> Result<Self, TypeRegistryError> {
         let mut by_key = BTreeMap::new();
         let mut by_kind = BTreeMap::new();
@@ -179,10 +182,21 @@ fn validate_type<'a>(
     }
 
     let addressed = notice.address.is_some();
+    let mut batched_category = None;
     for policy in notice.all_policies() {
         check_class_and_email(&notice.key, addressed, &policy)?;
         if addressed && policy.update_kind.is_some() {
             return Err(TypeRegistryError::AddressedInbox {
+                key: notice.key.clone(),
+            });
+        }
+        if policy.email.pace() == Some(EmailPace::Batched)
+            && let Activity {
+                category: Some(category),
+            } = policy.class
+            && *batched_category.get_or_insert(category) != category
+        {
+            return Err(TypeRegistryError::ConflictingBatchedCategory {
                 key: notice.key.clone(),
             });
         }
@@ -226,15 +240,7 @@ fn check_class_and_email(
     addressed: bool,
     policy: &EventPolicy,
 ) -> Result<(), TypeRegistryError> {
-    let reminds = matches!(
-        policy.email,
-        Always {
-            pace: EmailPace::Reminder,
-            ..
-        } | ByCategory {
-            pace: EmailPace::Reminder
-        }
-    );
+    let reminds = policy.email.pace() == Some(EmailPace::Reminder);
     if reminds
         && !matches!(
             (policy.class, &policy.email),

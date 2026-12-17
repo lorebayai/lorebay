@@ -370,6 +370,15 @@ impl Category {
     }
 }
 
+impl EmailRule {
+    pub(crate) const fn pace(&self) -> Option<EmailPace> {
+        match self {
+            Self::Always { pace, .. } | Self::ByCategory { pace } => Some(*pace),
+            Self::Never => None,
+        }
+    }
+}
+
 impl Debug for RenderContext {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter

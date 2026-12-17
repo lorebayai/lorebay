@@ -401,6 +401,81 @@ fn registry_rejects_conflicting_host_kind() {
 }
 
 #[test]
+fn registry_rejects_conflicting_batched_categories() -> Result<()> {
+    let key = "example.reviewed";
+    let mut conflicting = batched_declaration(key, Category::Digest);
+    conflicting.extra_policies = vec![batched_policy(Category::WaitingOnYou, None)];
+    assert_eq!(
+        TypeRegistry::new(vec![conflicting]).unwrap_err(),
+        TypeRegistryError::ConflictingBatchedCategory { key: key.into() },
+        "A type cannot declare batched policies with conflicting Activity categories"
+    );
+
+    let mut extra_conflicting = declaration(key, &[]);
+    extra_conflicting.extra_policies = vec![
+        batched_policy(Category::Digest, Some(UpdateKind::Task)),
+        batched_policy(Category::WaitingOnYou, Some(UpdateKind::Result)),
+    ];
+    assert_eq!(
+        TypeRegistry::new(vec![extra_conflicting]).unwrap_err(),
+        TypeRegistryError::ConflictingBatchedCategory { key: key.into() },
+        "Extra policies cannot declare batched policies with conflicting Activity categories"
+    );
+
+    let mut same_category = batched_declaration("example.same_category", Category::WaitingOnYou);
+    same_category.extra_policies = vec![batched_policy(
+        Category::WaitingOnYou,
+        Some(UpdateKind::Result),
+    )];
+
+    let mut mixed_paces = batched_declaration("example.mixed_paces", Category::Digest);
+    mixed_paces.extra_policies = vec![
+        policy(NotificationClass::Transactional, EmailRule::Never),
+        policy(NotificationClass::Transactional, always()),
+        policy(
+            NotificationClass::Activity {
+                category: Some(Category::WaitingOnYou),
+            },
+            EmailRule::ByCategory {
+                pace: EmailPace::Reminder,
+            },
+        ),
+    ];
+
+    let registry = TypeRegistry::new(vec![same_category, mixed_paces])?;
+    assert!(registry.get("example.same_category").is_some());
+    assert!(registry.get("example.mixed_paces").is_some());
+    Ok(())
+}
+
+fn batched_declaration(key: &str, category: Category) -> NotificationType {
+    let mut notice = declaration(key, &[]);
+    notice.class = NotificationClass::Activity {
+        category: Some(category),
+    };
+    notice.email = EmailRule::ByCategory {
+        pace: EmailPace::Batched,
+    };
+    notice
+}
+
+fn batched_policy(category: Category, update_kind: Option<UpdateKind>) -> EventPolicy {
+    EventPolicy::builder()
+        .class(NotificationClass::Activity {
+            category: Some(category),
+        })
+        .update_kind(update_kind)
+        .email(EmailRule::ByCategory {
+            pace: EmailPace::Batched,
+        })
+        .build()
+}
+
+fn policy(class: NotificationClass, email: EmailRule) -> EventPolicy {
+    EventPolicy::builder().class(class).email(email).build()
+}
+
+#[test]
 fn registry_renders_registered_type() -> Result<()> {
     let mut notice = declaration("example.reviewed", &[]);
     notice.update_kind = Some(UpdateKind::Answer);

@@ -571,16 +571,10 @@ const fn unrenderable() -> Resolution {
 }
 
 fn batched_policy(notice: &NotificationType, row_class: &str) -> Result<EventPolicy, Resolution> {
+    // TypeRegistry rejects conflicting batched Activity categories, so one class lookup resolves a unique category.
     if let Some(policy) = notice.all_policies().find(|policy| {
-        matches!(
-            policy.email,
-            EmailRule::Always {
-                pace: EmailPace::Batched,
-                ..
-            } | EmailRule::ByCategory {
-                pace: EmailPace::Batched
-            }
-        ) && EmailClass::from(policy.class).to_value() == row_class
+        policy.email.pace() == Some(EmailPace::Batched)
+            && EmailClass::from(policy.class).to_value() == row_class
     }) {
         return Ok(policy);
     }
