@@ -61,6 +61,12 @@ impl VerifiedCaller {
                 Self::Agent(caller) => caller.person_id.clone(),
                 Self::Person(caller) => caller.person_id.clone(),
             },
+            person_sign_in_id: match self {
+                Self::Agent(_) => None,
+                Self::Person(caller) => match &caller.sign_in {
+                    PersonSignIn::Cli(id) | PersonSignIn::Session(id) => Some(id.clone()),
+                },
+            },
             agent,
             agent_sign_in_id,
             agent_session_key: None,

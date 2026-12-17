@@ -1008,6 +1008,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         sign_in_device: None,
         account_id: None,
         person_id: PERSON_ID.to_owned(),
+        person_sign_in_id: None,
         agent: None,
         agent_sign_in_id: None,
         agent_session_key: None,

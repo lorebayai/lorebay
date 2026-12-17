@@ -535,6 +535,7 @@ fn team_caller(
         sign_in_device: None,
         account_id: None,
         person_id: person_id.to_owned(),
+        person_sign_in_id: None,
         tenant_id: team_id.to_owned(),
         agent: None,
         agent_sign_in_id: None,

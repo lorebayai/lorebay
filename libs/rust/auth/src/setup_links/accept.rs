@@ -186,6 +186,7 @@ pub(super) async fn read_context_in(
             account_id: None,
             org_role: None,
             person_id: person_id.to_string(),
+            person_sign_in_id: None,
             agent: None,
             agent_sign_in_id: None,
             agent_session_key: None,
