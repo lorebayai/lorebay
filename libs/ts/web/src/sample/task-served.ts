@@ -31,6 +31,11 @@ const workingScene: Scene = {
   facts: [agentFact("Harbor")],
 };
 
+const abandonedScene: Scene = {
+  ...workingScene,
+  why: "Updated 5 h ago",
+};
+
 const failedScene: Scene = {
   ...scenes.failed,
   id: "T-63",
@@ -81,9 +86,9 @@ export const servedScenes: Record<string, Scene> = {
   "served-more-loading": workingScene,
   "served-more-failed": rolloutDoneScene,
   "served-many": workingScene,
-  "served-cancel-pending": workingScene,
-  "served-cancel-confirm": workingScene,
-  "served-cancel-refused": workingScene,
+  "served-cancel-pending": abandonedScene,
+  "served-cancel-confirm": abandonedScene,
+  "served-cancel-refused": abandonedScene,
 };
 
 const doneMarkdown = `## What changed
