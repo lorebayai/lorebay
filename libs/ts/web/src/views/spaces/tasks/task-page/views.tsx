@@ -451,6 +451,7 @@ function Drafts({
                   <FileTile
                     draft={draft}
                     variant="row"
+                    wrapName={kind === "link"}
                     name={label}
                     kind={
                       kind && host ? (

@@ -6,7 +6,7 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { ChevronRight, Download, Pin } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Link } from "../../../primitives/link";
@@ -36,15 +36,34 @@ export type FileTileProps = Omit<PartProps<"a">, "children"> & {
   verdict?: Exclude<StatusState<"review">, "delivered">;
   unscanned?: boolean;
   pinned?: { at: string; newer?: { version: string; href: string } };
+  /** Wraps long names instead of clamping and middle-truncating them. */
+  wrapName?: boolean;
   onDownload?: () => void;
 };
 
-function FileName({ name, row }: { name: string; row: boolean }) {
+function wrappedName(name: string) {
+  return name.split(/(?<=[./])/u).map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+}
+
+function FileName({
+  name,
+  row,
+  wrap,
+}: {
+  name: string;
+  row: boolean;
+  wrap: boolean;
+}) {
   const visible = useRef<HTMLSpanElement>(null);
 
   useLayoutEffect(() => {
     const label = visible.current;
-    if (!label) return;
+    if (!label || wrap) return;
     const dot = name.lastIndexOf(".");
     const extension = dot > 0 && name.length - dot <= 9 ? name.slice(dot) : "";
     const stem = Array.from(extension ? name.slice(0, dot) : name);
@@ -86,13 +105,18 @@ function FileName({ name, row }: { name: string; row: boolean }) {
       observer.disconnect();
       fonts.removeEventListener("loadingdone", update);
     };
-  }, [name, row]);
+  }, [name, row, wrap]);
 
   return (
     <span className={styles.name} title={name}>
       <VisuallyHidden>{name}</VisuallyHidden>
-      <span aria-hidden="true" className={styles.visibleName} ref={visible}>
-        {name}
+      <span
+        key={wrap ? "wrap" : "clip"}
+        aria-hidden="true"
+        className={styles.visibleName}
+        ref={visible}
+      >
+        {wrap ? wrappedName(name) : name}
       </span>
     </span>
   );
@@ -112,6 +136,7 @@ export function FileTile({
   verdict,
   unscanned,
   pinned,
+  wrapName = false,
   onDownload,
   className,
   render,
@@ -146,6 +171,7 @@ export function FileTile({
     <div
       className={partClassName(styles.root, className)}
       data-variant={variant}
+      data-wrap-name={wrapName || undefined}
     >
       {renderElement(
         plain ? "div" : "a",
@@ -164,7 +190,7 @@ export function FileTile({
                   aria-label={preparing ? "Preparing preview" : undefined}
                 />
                 <span className={styles.caption}>
-                  <FileName name={name} row={row} />
+                  <FileName name={name} row={row} wrap={wrapName} />
                   {row ? (
                     <>
                       {(kind || facts) && (
