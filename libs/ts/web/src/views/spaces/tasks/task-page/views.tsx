@@ -38,6 +38,7 @@ import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { fileKindName, sizeText } from "./files-model";
+import { HostText } from "./host-text";
 import { AskSponsor } from "./task-waiting";
 import type { Scene } from "./model";
 import { QuestionDetails } from "./request-details";
@@ -452,8 +453,13 @@ function Drafts({
                     variant="row"
                     name={label}
                     kind={
-                      kind &&
-                      [fileKindName(kind), host].filter(Boolean).join(" · ")
+                      kind && host ? (
+                        <>
+                          {fileKindName(kind)} · <HostText host={host} />
+                        </>
+                      ) : (
+                        kind && fileKindName(kind)
+                      )
                     }
                     size={size === undefined ? undefined : sizeText(size)}
                     unscanned={unscanned}

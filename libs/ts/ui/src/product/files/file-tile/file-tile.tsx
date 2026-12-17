@@ -6,7 +6,7 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { ChevronRight, Download, Pin } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Link } from "../../../primitives/link";
@@ -27,7 +27,7 @@ export type FileTileProps = Omit<PartProps<"a">, "children"> & {
   size?: string;
   age?: string;
   version?: string;
-  kind?: string;
+  kind?: ReactNode;
   author?: ActorIdentity;
   draft?: boolean;
   /** Draws the tile as plain content, for a file with nothing to open. */
@@ -134,8 +134,7 @@ export function FileTile({
   ]
     .filter(Boolean)
     .join(" · ");
-  const compact = [
-    kind,
+  const facts = [
     size,
     author?.kind === "person" ? author.name.split(/\s+/u)[0] : author?.name,
     age,
@@ -168,9 +167,11 @@ export function FileTile({
                   <FileName name={name} row={row} />
                   {row ? (
                     <>
-                      {compact && (
+                      {(kind || facts) && (
                         <span className={styles.compact}>
-                          <Figures text={compact} className={styles.cue} />
+                          {kind}
+                          {kind && facts && " · "}
+                          <Figures text={facts} className={styles.cue} />
                         </span>
                       )}
                       {status}

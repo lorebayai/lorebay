@@ -12,7 +12,7 @@ export interface TaskFilePreviewProps {
   presentation: "task";
   id: string;
   title: string;
-  metadata: string;
+  metadata: ReactNode;
   summary: string;
   notice?: ReactNode;
   sourceHref?: string;

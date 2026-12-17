@@ -4,7 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import { FileListRow, FileStatus } from "@lorebay/ui/file-list-row";
 import { FilePreview } from "@lorebay/ui/file-preview";
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
-import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { fileDownload } from "./file-download";
 import {
   fileKindName,
@@ -13,6 +13,7 @@ import {
   versionText,
   type FileRecord,
 } from "./files-model";
+import { HostText } from "./host-text";
 import css from "./files-tab.module.css";
 
 function fileAction(file: FileRecord) {
@@ -73,26 +74,6 @@ function fileLine(file: FileRecord, groupVersion: number | undefined) {
     .join(" · ");
 }
 
-/** A host breaks at its dots, so each label stays whole. */
-function LinkLine({ host, line }: { host?: string; line: string }) {
-  return (
-    <span className={css.linkLine}>
-      {host?.split(".").map((label, index) => (
-        <Fragment key={index}>
-          {index > 0 && (
-            <>
-              <wbr />.
-            </>
-          )}
-          {label}
-        </Fragment>
-      ))}
-      {host && line && " · "}
-      {line}
-    </span>
-  );
-}
-
 function Group({
   group,
   files,
@@ -138,10 +119,11 @@ function Group({
             title={file.title}
             description={
               file.kind === "link" ? (
-                <LinkLine
-                  host={file.host}
-                  line={fileLine(file, groupVersion)}
-                />
+                <span className={css.linkLine}>
+                  {file.host && <HostText host={file.host} />}
+                  {file.host && fileLine(file, groupVersion) && " · "}
+                  {fileLine(file, groupVersion)}
+                </span>
               ) : (
                 fileLine(file, groupVersion)
               )
@@ -279,14 +261,19 @@ export function FilesTab({
           presentation="task"
           id={file.id}
           title={file.title}
-          metadata={[
-            fileKindName(file.kind),
-            versionText(file),
-            file.filename,
-            file.host,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          metadata={
+            <>
+              {[fileKindName(file.kind), versionText(file), file.filename]
+                .filter(Boolean)
+                .join(" · ")}
+              {file.host && (
+                <>
+                  {" · "}
+                  <HostText host={file.host} />
+                </>
+              )}
+            </>
+          }
           summary={file.summary}
           notice={
             <>
