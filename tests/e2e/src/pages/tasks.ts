@@ -167,10 +167,7 @@ export class TaskPage {
   async previewCancel(dialog: Locator, key: string): Promise<void> {
     await this.sendReason(dialog).click();
     await expect(
-      dialog.getByText(
-        `Cancel ${key}? This closes its record but cannot stop its agent. The person it acts for is told why.`,
-        { exact: true },
-      ),
+      dialog.getByText(new RegExp(`^Cancel ${key}\\? Closes the task\\.`, "u")),
     ).toBeFocused();
   }
 

@@ -72,7 +72,6 @@ export function CancelTaskDialog({
   presence,
   focusRoot,
   phone,
-  title,
   agent,
   sponsor,
   sponsorIsViewer,
@@ -86,7 +85,6 @@ export function CancelTaskDialog({
   presence: ConfirmationPresence;
   focusRoot: RefObject<HTMLElement | null>;
   phone: boolean;
-  title: string;
   agent: string;
   sponsor: string;
   sponsorIsViewer: boolean;
@@ -119,6 +117,13 @@ export function CancelTaskDialog({
   }, [preview]);
   const trimmedReason = reason.trim();
   const confirmLabel = preview ? "Yes, cancel task" : "Cancel task";
+  const cancelLead = preview?.match(/^Cancel [A-Za-z]+-\d+\?/iu)?.[0];
+  const consequence = (
+    <>
+      Closes the task. <Name name={agent} /> can keep working.{" "}
+      {sponsorIsViewer ? "You are told why." : `${sponsor} is told why.`}
+    </>
+  );
   return (
     <ConfirmDialog
       className={css.cancel}
@@ -147,24 +152,18 @@ export function CancelTaskDialog({
       }}
       variant="required-reason"
       tone="danger"
-      title={`Cancel ${title}`}
+      title="Cancel task"
       description={
         <span className={css.cancelDescription}>
           <span className={css.people}>
             <Who name={agent} size="sm" /> for <Who name={sponsor} size="sm" />
           </span>
-          {!preview && (
-            <span>
-              Closes the task, but cannot stop <Name name={agent} />.{" "}
-              {sponsorIsViewer
-                ? "You are told why."
-                : `${sponsor} is told why.`}
-            </span>
-          )}
-          {preview && (
+          {preview ? (
             <span ref={sentence} className={css.preview} tabIndex={-1}>
-              {preview}
+              {cancelLead ?? preview} {consequence}
             </span>
+          ) : (
+            <span>{consequence}</span>
           )}
         </span>
       }
@@ -195,7 +194,7 @@ export function CancelTaskDialog({
       confirmLoadingLabel={confirmLabel}
     >
       {error && !pending && (
-        <Notice role="alert" tone="danger">
+        <Notice role="alert" tone="danger" variant="tinted">
           {error}
         </Notice>
       )}

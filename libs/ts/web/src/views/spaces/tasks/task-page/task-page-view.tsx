@@ -371,7 +371,6 @@ function TaskPage({
           presence={presence}
           focusRoot={page}
           phone={phone}
-          title={scene.title}
           agent={scene.agent}
           sponsor={scene.sponsor}
           sponsorIsViewer={view.isSponsor}

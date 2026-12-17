@@ -453,9 +453,11 @@ async function previewCancel(
   context: Parameters<NonNullable<Story["play"]>>[0],
 ) {
   const page = await submitCancel(context);
-  const sentence = await page.findByText(/^Cancel T-62\?/u, undefined, {
-    timeout: 3_000,
-  });
+  const sentence = await page.findByText(
+    /^Cancel T-62\? Closes the task\. Atlas can keep working\. You are told why\.$/u,
+    undefined,
+    { timeout: 3_000 },
+  );
   await expect(sentence).toHaveFocus();
   const confirm = page.getByRole("button", { name: "Yes, cancel task" });
   await waitFor(() => expect(confirm).toBeEnabled());
