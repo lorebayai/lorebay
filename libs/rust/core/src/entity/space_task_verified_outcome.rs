@@ -7,6 +7,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_task_verified_outcome_verified_item_id_sequence_key")]
     pub verified_item_id: Uuid,
     #[sea_orm(unique_key = "space_task_verified_outcome_verified_item_id_sequence_key")]
@@ -25,13 +26,27 @@ pub struct Model {
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::PersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson,
+    #[sea_orm(
         belongs_to = "super::space_task_verified_item::Entity",
-        from = "Column::VerifiedItemId",
-        to = "super::space_task_verified_item::Column::Id",
+        from = "(Column::TenantId, Column::VerifiedItemId)",
+        to = "(super::space_task_verified_item::Column::TenantId, super::space_task_verified_item::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     SpaceTaskVerifiedItem,
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpacePerson.def()
+    }
 }
 
 impl Related<super::space_task_verified_item::Entity> for Entity {

@@ -7,6 +7,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_task_result_deliverable_task_result_id_file_number_key")]
     pub task_result_id: Uuid,
     #[sea_orm(unique_key = "space_task_result_deliverable_task_result_id_position_key")]
@@ -23,16 +24,16 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space_agent_file::Entity",
-        from = "Column::FileId",
-        to = "super::space_agent_file::Column::Id",
+        from = "(Column::TenantId, Column::FileId)",
+        to = "(super::space_agent_file::Column::TenantId, super::space_agent_file::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     SpaceAgentFile,
     #[sea_orm(
         belongs_to = "super::space_task_result::Entity",
-        from = "Column::TaskResultId",
-        to = "super::space_task_result::Column::Id",
+        from = "(Column::TenantId, Column::TaskResultId)",
+        to = "(super::space_task_result::Column::TenantId, super::space_task_result::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

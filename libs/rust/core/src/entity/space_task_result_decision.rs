@@ -7,6 +7,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_task_result_decision_task_result_id_number_key")]
     pub task_result_id: Uuid,
     #[sea_orm(unique_key = "space_task_result_decision_task_result_id_number_key")]
@@ -27,16 +28,16 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space_checkpoint::Entity",
-        from = "Column::CheckpointId",
-        to = "super::space_checkpoint::Column::Id",
+        from = "(Column::TenantId, Column::CheckpointId)",
+        to = "(super::space_checkpoint::Column::TenantId, super::space_checkpoint::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     SpaceCheckpoint,
     #[sea_orm(
         belongs_to = "super::space_task_result::Entity",
-        from = "Column::TaskResultId",
-        to = "super::space_task_result::Column::Id",
+        from = "(Column::TenantId, Column::TaskResultId)",
+        to = "(super::space_task_result::Column::TenantId, super::space_task_result::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

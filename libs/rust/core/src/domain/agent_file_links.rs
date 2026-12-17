@@ -246,6 +246,7 @@ pub async fn link_agent_file(
         &repo,
         existing,
         LinkPersist {
+            tenant_id: task.tenant_id,
             space_id: task.space_id,
             task_id: task.id,
             agent_id,
@@ -361,6 +362,7 @@ struct CleanedLinkInput {
 }
 
 struct LinkPersist {
+    tenant_id: Uuid,
     space_id: Uuid,
     task_id: Uuid,
     agent_id: Uuid,
@@ -485,6 +487,7 @@ async fn persist_link(
     }
     let active = agent_file::ActiveModel {
         id: Set(Uuid::now_v7()),
+        tenant_id: Set(persist.tenant_id),
         space_id: Set(persist.space_id),
         task_id: Set(persist.task_id),
         agent_id: Set(persist.agent_id),

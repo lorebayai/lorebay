@@ -383,6 +383,7 @@ pub(super) async fn insert_registration(
     super::task_leases::renew(write, caller, &mut task).await?;
     let transaction = write.transaction();
     let title = task.title.clone();
+    let tenant_id = task.tenant_id;
     let space_id = task.space_id;
     let task_id = task.id;
     let number = SpaceRepository::builder()
@@ -400,6 +401,7 @@ pub(super) async fn insert_registration(
         .build()
         .insert(agent_file::ActiveModel {
             id: store.id,
+            tenant_id: Set(tenant_id),
             space_id: Set(space_id),
             task_id: Set(task_id),
             agent_id: Set(require_stored_id(caller.agent()?)?),

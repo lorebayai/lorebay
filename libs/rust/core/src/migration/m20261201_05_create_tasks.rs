@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::{index, length};
+use super::{composite_fk, index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -98,6 +98,7 @@ fn task() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceTask::Table)
         .col(uuid(SpaceTask::Id).primary_key())
+        .col(uuid(SpaceTask::TenantId))
         .col(uuid(SpaceTask::SpaceId))
         .col(big_integer(SpaceTask::Number))
         .col(uuid_uniq(SpaceTask::RandomId))
@@ -151,13 +152,59 @@ fn task_keys(table: &mut TableCreateStatement) {
         )
         .index(
             Index::create()
-                .name("space_task_id_space")
+                .name("space_task_tenant_id_id_key")
                 .unique()
-                .col(SpaceTask::Id)
-                .col(SpaceTask::SpaceId),
+                .col(SpaceTask::TenantId)
+                .col(SpaceTask::Id),
         )
-        .foreign_key(&mut task_parent_key())
-        .foreign_key(&mut task_space_key());
+        .index(
+            Index::create()
+                .name("space_task_tenant_id_space_id_id_key")
+                .unique()
+                .col(SpaceTask::TenantId)
+                .col(SpaceTask::SpaceId)
+                .col(SpaceTask::Id),
+        );
+    task_foreign_keys(table);
+}
+
+fn task_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(&mut composite_fk(
+            "space_task_tenant_id_space_id_fkey",
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_tenant_id_person_id_fkey",
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_tenant_id_planner_person_id_fkey",
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::PlannerPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_tenant_id_state_changed_by_fkey",
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::StateChangedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_tenant_id_space_id_parent_id_fkey",
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::ParentId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ));
 }
 
 fn task_holding_session_checks(table: &mut TableCreateStatement) {
@@ -194,13 +241,13 @@ fn task_ending_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpaceTask::CancelCode))
         .col(text_null(SpaceTask::CancelWords))
         .col(uuid_null(SpaceTask::CancelOf))
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_cancel_of_space_id_fkey")
-                .from(SpaceTask::Table, (SpaceTask::CancelOf, SpaceTask::SpaceId))
-                .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
-                .on_delete(ForeignKeyAction::NoAction),
-        );
+        .foreign_key(&mut composite_fk(
+            "space_task_tenant_id_space_id_cancel_of_fkey",
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::CancelOf),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ));
 }
 
 fn task_checks(table: &mut TableCreateStatement) {
@@ -355,6 +402,7 @@ fn task_result() -> TableCreateStatement {
     statement
         .table(SpaceTaskResult::Table)
         .col(uuid(SpaceTaskResult::Id).primary_key())
+        .col(uuid(SpaceTaskResult::TenantId))
         .col(uuid(SpaceTaskResult::TaskId))
         .col(big_integer(SpaceTaskResult::Version))
         .check((
@@ -419,19 +467,34 @@ fn add_task_result_confidence_and_meta(statement: &mut TableCreateStatement) {
                 .col(SpaceTaskResult::TaskId)
                 .col(SpaceTaskResult::Version),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_result_task_id_fkey")
-                .from(SpaceTaskResult::Table, SpaceTaskResult::TaskId)
-                .to(SpaceTask::Table, SpaceTask::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        );
+        .index(
+            Index::create()
+                .name("space_task_result_tenant_id_id_key")
+                .unique()
+                .col(SpaceTaskResult::TenantId)
+                .col(SpaceTaskResult::Id),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_task_result_tenant_id_task_id_fkey",
+            SpaceTaskResult::Table,
+            (SpaceTaskResult::TenantId, SpaceTaskResult::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_result_tenant_id_person_id_fkey",
+            SpaceTaskResult::Table,
+            (SpaceTaskResult::TenantId, SpaceTaskResult::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn task_verified_item() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(SpaceTaskVerifiedItem::Table)
         .col(uuid(SpaceTaskVerifiedItem::Id).primary_key())
+        .col(uuid(SpaceTaskVerifiedItem::TenantId))
         .col(uuid(SpaceTaskVerifiedItem::TaskResultId))
         .col(big_integer(SpaceTaskVerifiedItem::Number))
         .check((
@@ -457,6 +520,13 @@ fn task_verified_item() -> TableCreateStatement {
         ))
         .col(uuid_null(SpaceTaskVerifiedItem::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskVerifiedItem::CreatedAt))
+        .to_owned();
+    verified_item_keys(&mut table);
+    table
+}
+
+fn verified_item_keys(table: &mut TableCreateStatement) {
+    table
         .index(
             Index::create()
                 .name("space_task_verified_item_task_result_id_number_key")
@@ -464,33 +534,40 @@ fn task_verified_item() -> TableCreateStatement {
                 .col(SpaceTaskVerifiedItem::TaskResultId)
                 .col(SpaceTaskVerifiedItem::Number),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_verified_item_task_result_id_fkey")
-                .from(
-                    SpaceTaskVerifiedItem::Table,
-                    SpaceTaskVerifiedItem::TaskResultId,
-                )
-                .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
-                .on_delete(ForeignKeyAction::NoAction),
+        .index(
+            Index::create()
+                .name("space_task_verified_item_tenant_id_id_key")
+                .unique()
+                .col(SpaceTaskVerifiedItem::TenantId)
+                .col(SpaceTaskVerifiedItem::Id),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_verified_item_checkpoint_id_fkey")
-                .from(
-                    SpaceTaskVerifiedItem::Table,
-                    SpaceTaskVerifiedItem::CheckpointId,
-                )
-                .to(SpaceCheckpoint::Table, SpaceCheckpoint::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
-        .to_owned()
+        .foreign_key(&mut composite_fk(
+            "space_task_verified_item_tenant_id_task_result_id_fkey",
+            SpaceTaskVerifiedItem::Table,
+            (
+                SpaceTaskVerifiedItem::TenantId,
+                SpaceTaskVerifiedItem::TaskResultId,
+            ),
+            SpaceTaskResult::Table,
+            (SpaceTaskResult::TenantId, SpaceTaskResult::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_verified_item_tenant_id_checkpoint_id_fkey",
+            SpaceTaskVerifiedItem::Table,
+            (
+                SpaceTaskVerifiedItem::TenantId,
+                SpaceTaskVerifiedItem::CheckpointId,
+            ),
+            SpaceCheckpoint::Table,
+            (SpaceCheckpoint::TenantId, SpaceCheckpoint::Id),
+        ));
 }
 
 fn task_result_decision() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceTaskResultDecision::Table)
         .col(uuid(SpaceTaskResultDecision::Id).primary_key())
+        .col(uuid(SpaceTaskResultDecision::TenantId))
         .col(uuid(SpaceTaskResultDecision::TaskResultId))
         .col(big_integer(SpaceTaskResultDecision::Number))
         .col(text(SpaceTaskResultDecision::Choice))
@@ -506,26 +583,26 @@ fn task_result_decision() -> TableCreateStatement {
                 .col(SpaceTaskResultDecision::TaskResultId)
                 .col(SpaceTaskResultDecision::Number),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_result_decision_task_result_id_fkey")
-                .from(
-                    SpaceTaskResultDecision::Table,
-                    SpaceTaskResultDecision::TaskResultId,
-                )
-                .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_result_decision_checkpoint_id_fkey")
-                .from(
-                    SpaceTaskResultDecision::Table,
-                    SpaceTaskResultDecision::CheckpointId,
-                )
-                .to(SpaceCheckpoint::Table, SpaceCheckpoint::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
+        .foreign_key(&mut composite_fk(
+            "space_task_result_decision_tenant_id_task_result_id_fkey",
+            SpaceTaskResultDecision::Table,
+            (
+                SpaceTaskResultDecision::TenantId,
+                SpaceTaskResultDecision::TaskResultId,
+            ),
+            SpaceTaskResult::Table,
+            (SpaceTaskResult::TenantId, SpaceTaskResult::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_result_decision_tenant_id_checkpoint_id_fkey",
+            SpaceTaskResultDecision::Table,
+            (
+                SpaceTaskResultDecision::TenantId,
+                SpaceTaskResultDecision::CheckpointId,
+            ),
+            SpaceCheckpoint::Table,
+            (SpaceCheckpoint::TenantId, SpaceCheckpoint::Id),
+        ))
         .to_owned();
     decision_checks(&mut table);
     table
@@ -568,6 +645,7 @@ fn task_result_open_note() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceTaskResultOpenNote::Table)
         .col(uuid(SpaceTaskResultOpenNote::Id).primary_key())
+        .col(uuid(SpaceTaskResultOpenNote::TenantId))
         .col(uuid(SpaceTaskResultOpenNote::TaskResultId))
         .col(big_integer(SpaceTaskResultOpenNote::Number))
         .col(text(SpaceTaskResultOpenNote::Kind))
@@ -582,26 +660,26 @@ fn task_result_open_note() -> TableCreateStatement {
                 .col(SpaceTaskResultOpenNote::TaskResultId)
                 .col(SpaceTaskResultOpenNote::Number),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_result_open_note_task_result_id_fkey")
-                .from(
-                    SpaceTaskResultOpenNote::Table,
-                    SpaceTaskResultOpenNote::TaskResultId,
-                )
-                .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_result_open_note_checkpoint_id_fkey")
-                .from(
-                    SpaceTaskResultOpenNote::Table,
-                    SpaceTaskResultOpenNote::CheckpointId,
-                )
-                .to(SpaceCheckpoint::Table, SpaceCheckpoint::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
+        .foreign_key(&mut composite_fk(
+            "space_task_result_open_note_tenant_id_task_result_id_fkey",
+            SpaceTaskResultOpenNote::Table,
+            (
+                SpaceTaskResultOpenNote::TenantId,
+                SpaceTaskResultOpenNote::TaskResultId,
+            ),
+            SpaceTaskResult::Table,
+            (SpaceTaskResult::TenantId, SpaceTaskResult::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_result_open_note_tenant_id_checkpoint_id_fkey",
+            SpaceTaskResultOpenNote::Table,
+            (
+                SpaceTaskResultOpenNote::TenantId,
+                SpaceTaskResultOpenNote::CheckpointId,
+            ),
+            SpaceCheckpoint::Table,
+            (SpaceCheckpoint::TenantId, SpaceCheckpoint::Id),
+        ))
         .to_owned();
     open_note_checks(&mut table);
     table
@@ -639,6 +717,7 @@ fn task_verified_outcome() -> TableCreateStatement {
     Table::create()
         .table(SpaceTaskVerifiedOutcome::Table)
         .col(uuid(SpaceTaskVerifiedOutcome::Id).primary_key())
+        .col(uuid(SpaceTaskVerifiedOutcome::TenantId))
         .col(uuid(SpaceTaskVerifiedOutcome::VerifiedItemId))
         .col(big_integer(SpaceTaskVerifiedOutcome::Sequence))
         .check((
@@ -673,16 +752,26 @@ fn task_verified_outcome() -> TableCreateStatement {
                 .col(SpaceTaskVerifiedOutcome::VerifiedItemId)
                 .col(SpaceTaskVerifiedOutcome::Sequence),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_verified_outcome_verified_item_id_fkey")
-                .from(
-                    SpaceTaskVerifiedOutcome::Table,
-                    SpaceTaskVerifiedOutcome::VerifiedItemId,
-                )
-                .to(SpaceTaskVerifiedItem::Table, SpaceTaskVerifiedItem::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
+        .foreign_key(&mut composite_fk(
+            "space_task_verified_outcome_tenant_id_verified_item_id_fkey",
+            SpaceTaskVerifiedOutcome::Table,
+            (
+                SpaceTaskVerifiedOutcome::TenantId,
+                SpaceTaskVerifiedOutcome::VerifiedItemId,
+            ),
+            SpaceTaskVerifiedItem::Table,
+            (SpaceTaskVerifiedItem::TenantId, SpaceTaskVerifiedItem::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_verified_outcome_tenant_id_person_id_fkey",
+            SpaceTaskVerifiedOutcome::Table,
+            (
+                SpaceTaskVerifiedOutcome::TenantId,
+                SpaceTaskVerifiedOutcome::PersonId,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
         .to_owned()
 }
 
@@ -690,6 +779,7 @@ fn checkpoint() -> TableCreateStatement {
     Table::create()
         .table(SpaceCheckpoint::Table)
         .col(uuid(SpaceCheckpoint::Id).primary_key())
+        .col(uuid(SpaceCheckpoint::TenantId))
         .col(uuid(SpaceCheckpoint::TaskId))
         .col(uuid(SpaceCheckpoint::AgentId))
         .col(text(SpaceCheckpoint::Headline))
@@ -726,27 +816,19 @@ fn checkpoint() -> TableCreateStatement {
                     )),
         )
         .col(timestamp_with_time_zone(SpaceCheckpoint::CreatedAt))
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpaceCheckpoint::Table, SpaceCheckpoint::TaskId)
-                .to(SpaceTask::Table, SpaceTask::Id)
-                .on_delete(ForeignKeyAction::Cascade),
+        .index(
+            Index::create()
+                .name("space_checkpoint_tenant_id_id_key")
+                .unique()
+                .col(SpaceCheckpoint::TenantId)
+                .col(SpaceCheckpoint::Id),
         )
-        .to_owned()
-}
-
-fn task_parent_key() -> ForeignKeyCreateStatement {
-    ForeignKey::create()
-        .name("space_task_parent_id_space_id_fkey")
-        .from(SpaceTask::Table, (SpaceTask::ParentId, SpaceTask::SpaceId))
-        .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
-        .on_delete(ForeignKeyAction::NoAction)
-        .to_owned()
-}
-
-fn task_space_key() -> ForeignKeyCreateStatement {
-    ForeignKey::create()
-        .from(SpaceTask::Table, SpaceTask::SpaceId)
-        .to(Space::Table, Space::Id)
+        .foreign_key(&mut composite_fk(
+            "space_checkpoint_tenant_id_task_id_fkey",
+            SpaceCheckpoint::Table,
+            (SpaceCheckpoint::TenantId, SpaceCheckpoint::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
         .to_owned()
 }

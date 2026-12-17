@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::{index, length};
+use super::{composite_fk, index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -39,6 +39,7 @@ fn agent_file() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceAgentFile::Table)
         .col(uuid(SpaceAgentFile::Id).primary_key())
+        .col(uuid(SpaceAgentFile::TenantId))
         .col(uuid(SpaceAgentFile::SpaceId))
         .col(uuid(SpaceAgentFile::TaskId))
         .col(uuid(SpaceAgentFile::AgentId))
@@ -53,6 +54,16 @@ fn agent_file() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpaceAgentFile::CreatedAt))
         .col(timestamp_with_time_zone_null(SpaceAgentFile::CompletedAt))
         .col(timestamp_with_time_zone_null(SpaceAgentFile::RefusedAt))
+        .to_owned();
+    agent_file_keys(&mut table);
+    file_checks(&mut table);
+    store_columns(&mut table);
+    link_columns(&mut table);
+    table
+}
+
+fn agent_file_keys(table: &mut TableCreateStatement) {
+    table
         .index(
             Index::create()
                 .name("space_agent_file_space_number")
@@ -67,25 +78,41 @@ fn agent_file() -> TableCreateStatement {
                 .col(SpaceAgentFile::TaskId)
                 .col(SpaceAgentFile::LinkAddress),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpaceAgentFile::Table, SpaceAgentFile::SpaceId)
-                .to(Space::Table, Space::Id),
+        .index(
+            Index::create()
+                .name("space_agent_file_tenant_id_id_key")
+                .unique()
+                .col(SpaceAgentFile::TenantId)
+                .col(SpaceAgentFile::Id),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .from(
-                    SpaceAgentFile::Table,
-                    (SpaceAgentFile::TaskId, SpaceAgentFile::SpaceId),
-                )
-                .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
-                .on_delete(ForeignKeyAction::Cascade),
-        )
-        .to_owned();
-    file_checks(&mut table);
-    store_columns(&mut table);
-    link_columns(&mut table);
-    table
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_tenant_id_space_id_fkey",
+            SpaceAgentFile::Table,
+            (SpaceAgentFile::TenantId, SpaceAgentFile::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_tenant_id_space_id_task_id_fkey",
+            SpaceAgentFile::Table,
+            (
+                SpaceAgentFile::TenantId,
+                SpaceAgentFile::SpaceId,
+                SpaceAgentFile::TaskId,
+            ),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_tenant_id_recorded_for_person_id_fkey",
+            SpaceAgentFile::Table,
+            (
+                SpaceAgentFile::TenantId,
+                SpaceAgentFile::RecordedForPersonId,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn file_checks(table: &mut TableCreateStatement) {
@@ -327,6 +354,7 @@ fn task_result_deliverable() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceTaskResultDeliverable::Table)
         .col(uuid(SpaceTaskResultDeliverable::Id).primary_key())
+        .col(uuid(SpaceTaskResultDeliverable::TenantId))
         .col(uuid(SpaceTaskResultDeliverable::TaskResultId))
         .col(big_integer(SpaceTaskResultDeliverable::Position))
         .col(uuid_null(SpaceTaskResultDeliverable::FileId))
@@ -349,26 +377,26 @@ fn task_result_deliverable() -> TableCreateStatement {
                 .col(SpaceTaskResultDeliverable::TaskResultId)
                 .col(SpaceTaskResultDeliverable::FileNumber),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_result_deliverable_task_result_id_fkey")
-                .from(
-                    SpaceTaskResultDeliverable::Table,
-                    SpaceTaskResultDeliverable::TaskResultId,
-                )
-                .to(SpaceTaskResult::Table, SpaceTaskResult::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_task_result_deliverable_file_id_fkey")
-                .from(
-                    SpaceTaskResultDeliverable::Table,
-                    SpaceTaskResultDeliverable::FileId,
-                )
-                .to(SpaceAgentFile::Table, SpaceAgentFile::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
+        .foreign_key(&mut composite_fk(
+            "space_task_result_deliverable_tenant_id_task_result_id_fkey",
+            SpaceTaskResultDeliverable::Table,
+            (
+                SpaceTaskResultDeliverable::TenantId,
+                SpaceTaskResultDeliverable::TaskResultId,
+            ),
+            SpaceTaskResult::Table,
+            (SpaceTaskResult::TenantId, SpaceTaskResult::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_result_deliverable_tenant_id_file_id_fkey",
+            SpaceTaskResultDeliverable::Table,
+            (
+                SpaceTaskResultDeliverable::TenantId,
+                SpaceTaskResultDeliverable::FileId,
+            ),
+            SpaceAgentFile::Table,
+            (SpaceAgentFile::TenantId, SpaceAgentFile::Id),
+        ))
         .to_owned();
     deliverable_checks(&mut table);
     table

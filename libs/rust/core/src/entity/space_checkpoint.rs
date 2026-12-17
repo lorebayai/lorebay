@@ -5,8 +5,14 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_checkpoint")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "space_checkpoint_tenant_id_id_key"
+    )]
     pub id: Uuid,
+    #[sea_orm(unique_key = "space_checkpoint_tenant_id_id_key")]
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_checkpoint_task_chapter")]
     pub task_id: Uuid,
     pub agent_id: Uuid,
@@ -25,10 +31,10 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space_task::Entity",
-        from = "Column::TaskId",
-        to = "super::space_task::Column::Id",
+        from = "(Column::TenantId, Column::TaskId)",
+        to = "(super::space_task::Column::TenantId, super::space_task::Column::Id)",
         on_update = "NoAction",
-        on_delete = "Cascade"
+        on_delete = "NoAction"
     )]
     SpaceTask,
     #[sea_orm(has_many = "super::space_task_result_decision::Entity")]

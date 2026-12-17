@@ -288,7 +288,7 @@ pub(super) fn prepare_verified_items(
 
 pub(super) async fn insert_verified_items(
     transaction: &DatabaseTransaction,
-    result_id: Uuid,
+    (tenant_id, result_id): (Uuid, Uuid),
     items: Vec<(VerifiedItemInput, Option<Uuid>)>,
     created_at: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
@@ -297,6 +297,7 @@ pub(super) async fn insert_verified_items(
         .enumerate()
         .map(|(index, (item, checkpoint_id))| item::ActiveModel {
             id: Set(primary_key()),
+            tenant_id: Set(tenant_id),
             task_result_id: Set(result_id),
             number: Set((index + 1) as i64),
             what: Set(item.what),
@@ -626,6 +627,7 @@ async fn insert_outcome(
         .build()
         .insert(outcome::ActiveModel {
             id: Set(primary_key()),
+            tenant_id: Set(item_row.tenant_id),
             verified_item_id: Set(item_row.id),
             sequence: Set(sequence),
             pass: Set(pass),

@@ -30,6 +30,12 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::member::Entity")]
     Member,
+    #[sea_orm(has_many = "super::space_agent_file::Entity")]
+    SpaceAgentFile,
+    #[sea_orm(has_many = "super::space_task_result::Entity")]
+    SpaceTaskResult,
+    #[sea_orm(has_many = "super::space_task_verified_outcome::Entity")]
+    SpaceTaskVerifiedOutcome,
     #[sea_orm(
         belongs_to = "super::space_tenant::Entity",
         from = "Column::TenantId",
@@ -43,6 +49,24 @@ pub enum Relation {
 impl Related<super::member::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Member.def()
+    }
+}
+
+impl Related<super::space_agent_file::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFile.def()
+    }
+}
+
+impl Related<super::space_task_result::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskResult.def()
+    }
+}
+
+impl Related<super::space_task_verified_outcome::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskVerifiedOutcome.def()
     }
 }
 

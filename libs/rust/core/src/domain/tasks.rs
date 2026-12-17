@@ -695,6 +695,7 @@ pub async fn add_checkpoint(
         .build()
         .insert(checkpoint::ActiveModel {
             id: Set(primary_key()),
+            tenant_id: Set(task.tenant_id),
             task_id: Set(task.id),
             agent_id: Set(require_stored_id(caller.agent()?)?),
             headline: Set(headline.clone()),
@@ -1080,6 +1081,7 @@ impl<'a> TaskCreation<'a> {
         let task_id = random_task_id().map_err(anyhow::Error::from)?;
         Ok(task::ActiveModel {
             id: Set(primary_key()),
+            tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             space_id: Set(space_id),
             number: Set(number),
             random_id: Set(task_id),

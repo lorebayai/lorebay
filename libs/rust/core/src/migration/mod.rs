@@ -39,3 +39,24 @@ pub(super) fn length(column: impl IntoColumnRef) -> Expr {
         .arg(Expr::col(column))
         .into()
 }
+
+pub(super) fn composite_fk<F, T, C1, C2>(
+    name: &str,
+    from_table: F,
+    from_columns: C1,
+    to_table: T,
+    to_columns: C2,
+) -> ForeignKeyCreateStatement
+where
+    F: IntoIden,
+    T: IntoIden,
+    C1: IdenList,
+    C2: IdenList,
+{
+    ForeignKey::create()
+        .name(name)
+        .from(from_table, from_columns)
+        .to(to_table, to_columns)
+        .on_delete(ForeignKeyAction::NoAction)
+        .to_owned()
+}

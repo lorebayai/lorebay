@@ -90,7 +90,7 @@ pub(super) async fn upsert_draft_result(
             }
             None => {
                 let inserted =
-                    insert_draft_row(transaction, caller, task.id, &prepared, created_at).await?;
+                    insert_draft_row(transaction, caller, task, &prepared, created_at).await?;
                 (
                     inserted.id,
                     vec![latest_cp; prepared.decisions.len()],
@@ -102,9 +102,21 @@ pub(super) async fn upsert_draft_result(
     let decisions = prepared.decisions.into_iter().zip(decision_cps).collect();
     let verified = prepared.verified.into_iter().zip(verified_cps).collect();
     let open = prepared.open.into_iter().zip(open_cps).collect();
-    insert_decisions(transaction, result_id, decisions, created_at).await?;
-    insert_verified_items(transaction, result_id, verified, created_at).await?;
-    insert_open_notes(transaction, result_id, open, created_at).await?;
+    insert_decisions(
+        transaction,
+        (task.tenant_id, result_id),
+        decisions,
+        created_at,
+    )
+    .await?;
+    insert_verified_items(
+        transaction,
+        (task.tenant_id, result_id),
+        verified,
+        created_at,
+    )
+    .await?;
+    insert_open_notes(transaction, (task.tenant_id, result_id), open, created_at).await?;
     Ok(())
 }
 
@@ -137,6 +149,7 @@ pub(super) async fn promote_draft_to_done(
         result_repo
             .insert(space_task_result::ActiveModel {
                 id: Set(primary_key()),
+                tenant_id: Set(task.tenant_id),
                 task_id: Set(task.id),
                 version: Set(task.result_version),
                 headline: Set(Some(headline)),
@@ -152,7 +165,7 @@ pub(super) async fn promote_draft_to_done(
             .await?
             .id
     };
-    snapshot_deliverables(transaction, task.space_id, task.id, result_id, created_at).await?;
+    snapshot_deliverables(transaction, task, result_id, created_at).await?;
     Ok(())
 }
 
@@ -346,7 +359,7 @@ async fn replace_existing_draft(
 async fn insert_draft_row(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    task_id: Uuid,
+    task: &space_task::Model,
     prepared: &PreparedResultSections,
     created_at: DateTimeWithTimeZone,
 ) -> Result<space_task_result::Model, TaskError> {
@@ -356,7 +369,8 @@ async fn insert_draft_row(
         .build()
         .insert(space_task_result::ActiveModel {
             id: Set(primary_key()),
-            task_id: Set(task_id),
+            tenant_id: Set(task.tenant_id),
+            task_id: Set(task.id),
             version: Set(0),
             headline: Set(prepared.headline.clone()),
             next: Set(prepared.next.clone()),

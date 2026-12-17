@@ -21,6 +21,13 @@ that depends on a crate under `libs/rust/` can observe.
   `quiet`).
 - **Breaking (Library):** `lorebay_core::TaskFlag.kind` changes from
   `&'static str` to `lorebay_core::TaskFlagKind` (`shown_in_list()`).
+- **Breaking (schema):** Adds `tenant_id`, parent composite `UNIQUE` keys, and
+  `ON DELETE NO ACTION` composite foreign keys across `space_task`,
+  `space_checkpoint`, `space_task_result`, `space_task_verified_item`,
+  `space_task_verified_outcome`, `space_task_result_decision`,
+  `space_task_result_open_note`, `space_agent_file`, and
+  `space_task_result_deliverable`, replacing `ON DELETE CASCADE` on task
+  children. Recreate development databases.
 - **Breaking (schema):** Reorders `create_spaces` (`03`) before `create_agents`
   (`04`), enforces tenant-scoped composite foreign keys and parent `UNIQUE`
   keys across `space`, `space_slug`, `agent_departure_notice`,
