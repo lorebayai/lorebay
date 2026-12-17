@@ -378,6 +378,7 @@ function TaskPage({
           pending={view.cancelPending}
           preview={view.cancelPreview}
           error={view.cancelError}
+          refused={view.cancelRefused}
           onCancel={() => {
             view.setMode("ask");
           }}

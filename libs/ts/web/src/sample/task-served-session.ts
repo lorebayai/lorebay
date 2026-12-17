@@ -69,12 +69,13 @@ export function useServedCancel(state: string) {
       clearTimeout(timer);
     };
   }, [answering, sent]);
-  const { preview, error } = answers?.[answered - 1] ?? {};
+  const { preview, error, refused } = answers?.[answered - 1] ?? {};
   return (
     answers && {
       pending,
       preview,
       error,
+      refused,
       send: () => {
         setSent(answered + 1);
       },

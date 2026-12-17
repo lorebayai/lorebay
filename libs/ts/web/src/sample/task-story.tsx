@@ -1165,6 +1165,7 @@ function TaskState({
       cancelPending={servedCancel?.pending}
       cancelPreview={servedCancel?.preview}
       cancelError={servedCancel?.error}
+      cancelRefused={servedCancel?.refused}
       sponsorQuestions={
         record?.sentQuestions ??
         (record?.workSession && task?.href

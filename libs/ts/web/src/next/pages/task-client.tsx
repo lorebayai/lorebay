@@ -125,6 +125,7 @@ export function TaskClient({
       cancelPending={cancel.pending}
       cancelPreview={cancel.preview}
       cancelError={cancel.error}
+      cancelRefused={cancel.refused}
       onCancel={cancel.onCancel}
       navigate={(href) => {
         router.push(href);

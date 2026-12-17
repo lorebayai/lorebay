@@ -239,6 +239,14 @@ function oneLine(reason: string) {
 const cancelUnavailable =
   "Lorebay couldn’t get the result of this change. Try again.";
 
+/** Refusals by the task's own state, which no other reason changes. */
+const stateRefusals: ReadonlySet<string> = new Set([
+  "task.claim_lapsed",
+  "task.not_abandoned",
+  "task.not_holder",
+  "task.state_invalid",
+]);
+
 export function useTaskCancel(
   source: TaskSource,
   allowed: boolean,
@@ -249,6 +257,7 @@ export function useTaskCancel(
     pending: boolean;
     preview?: string;
     error?: string;
+    refused?: boolean;
   }>();
   const attempt = useRef<
     { reason: string; confirm: boolean; key: string } | undefined
@@ -302,7 +311,8 @@ export function useTaskCancel(
         return;
       }
       attempt.current = undefined;
-      setAnswer({ pending: false, error });
+      const refused = stateRefusals.has(result.code);
+      setAnswer({ pending: false, error, refused });
       onAnswer();
     } catch (error) {
       setAnswer({ pending: false, preview, error: cancelUnavailable });
@@ -318,6 +328,7 @@ export function useTaskCancel(
     pending: answer?.pending ?? false,
     preview: answer?.preview,
     error: answer?.error,
+    refused: answer?.refused,
     setOpen: (next: boolean) => {
       setOpen(next);
       // A closing dialog still shows its last answer, so only opening clears it.

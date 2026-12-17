@@ -79,6 +79,7 @@ export function CancelTaskDialog({
   pending = false,
   preview,
   error,
+  refused = false,
   onCancel,
   onConfirm,
 }: {
@@ -93,6 +94,8 @@ export function CancelTaskDialog({
   /** The server's sentence to confirm, which makes this the confirm step. */
   preview?: string;
   error?: string;
+  /** Set once the server says the task can't be canceled, so a repeat can't help. */
+  refused?: boolean;
   onCancel: () => void;
   onConfirm: (reason: string) => void;
 }) {
@@ -115,6 +118,7 @@ export function CancelTaskDialog({
     };
   }, [preview]);
   const trimmedReason = reason.trim();
+  const confirmLabel = preview ? "Yes, cancel task" : "Cancel task";
   return (
     <ConfirmDialog
       className={css.cancel}
@@ -149,16 +153,13 @@ export function CancelTaskDialog({
           <span className={css.people}>
             <Who name={agent} size="sm" /> for <Who name={sponsor} size="sm" />
           </span>
-          {preview ? (
+          <span>
+            Closes the task. <Name name={agent} /> can keep working.{" "}
+            {sponsorIsViewer ? "You are told why." : `${sponsor} is told why.`}
+          </span>
+          {preview && (
             <span ref={sentence} className={css.preview} tabIndex={-1}>
               {preview}
-            </span>
-          ) : (
-            <span>
-              Closes the task. <Name name={agent} /> can keep working.{" "}
-              {sponsorIsViewer
-                ? "The reason is recorded for you as the sponsor."
-                : `${sponsor} is told why.`}
             </span>
           )}
         </span>
@@ -182,9 +183,12 @@ export function CancelTaskDialog({
       reasonFilled={Boolean(trimmedReason)}
       blockedLabel="Add a reason to cancel"
       cancelLabel="Keep the task"
-      confirmLabel={preview ? "Yes, cancel task" : "Cancel task"}
-      confirmDisabled={pending || (Boolean(preview) && !confirmReady)}
-      confirmLoading={pending || undefined}
+      confirmLabel={confirmLabel}
+      confirmDisabled={
+        pending || refused || (Boolean(preview) && !confirmReady)
+      }
+      confirmLoading={refused ? false : pending || undefined}
+      confirmLoadingLabel={confirmLabel}
     >
       {error && !pending && (
         <Notice role="alert" tone="danger">

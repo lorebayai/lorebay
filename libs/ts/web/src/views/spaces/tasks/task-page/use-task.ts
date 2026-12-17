@@ -211,6 +211,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   cancelPreview?: string;
   /** Why the last cancel was refused. */
   cancelError?: string;
+  /** Set once the server says the task can't be canceled. */
+  cancelRefused?: boolean;
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
   undoable?: boolean;

@@ -450,7 +450,7 @@ export const servedOutlines: Partial<
   },
 };
 
-type ServedCancel = { preview?: string; error?: string };
+type ServedCancel = { preview?: string; error?: string; refused?: boolean };
 
 const cancelPreview: ServedCancel = {
   preview:
@@ -466,6 +466,7 @@ export const servedCancels: Partial<Record<string, readonly ServedCancel[]>> = {
     {
       error:
         "T-62 isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.",
+      refused: true,
     },
   ],
 };
