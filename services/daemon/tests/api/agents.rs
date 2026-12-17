@@ -98,10 +98,8 @@ async fn assert_own_agent_pages(
             json!({
                 "status": {
                     "waiting_on_you": 0,
-                    "failed": 0,
                     "quiet": 0,
                     "waiting_on": 0,
-                    "blocked": 0,
                     "working": 0,
                     "idle": 2
                 },
@@ -213,14 +211,14 @@ async fn assert_own_agent_filters(server: &Server, alice: &Value) {
     assert_eq!(names(&both), json!(["Alice only", "Shared name"]));
     let searched = list_page(server, alice, &agents_path(), &[("q", "  SHARED NA ")]).await;
     assert_eq!(names(&searched), json!(["Shared name"]));
-    for never_emitted in ["blocked", "quiet"] {
-        let empty = list_page(server, alice, &agents_path(), &[("status", never_emitted)]).await;
-        assert_eq!(empty["items"], json!([]));
-        assert_eq!(empty["total"], 2);
-    }
+    let empty = list_page(server, alice, &agents_path(), &[("status", "quiet")]).await;
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(empty["total"], 2);
     for (field, value) in [
         ("vendor", "unknown"),
         ("status", "bogus"),
+        ("status", "failed"),
+        ("status", "blocked"),
         ("status", "working,idle"),
         ("connection", "bogus"),
         ("sort", "recent"),
@@ -1276,28 +1274,7 @@ async fn assert_admin_all_and_privacy(
     bob: &Value,
     bob_agent: &Value,
 ) {
-    let bad_sponsor = assert_problem(
-        list_response(&agents_path(), server, alice, &[("sponsor", "bob")]).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(bad_sponsor["exit_code"], 2);
-    assert_eq!(bad_sponsor["errors"][0]["field"], "sponsor");
-    let unknown_sponsor = assert_problem(
-        list_response(
-            &agents_path(),
-            server,
-            alice,
-            &[("all", "true"), ("sponsor", "nobody")],
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(unknown_sponsor["exit_code"], 2);
-    assert_eq!(unknown_sponsor["errors"][0]["field"], "sponsor");
+    assert_invalid_sponsor_queries(server, alice).await;
     let private_space = create_space(server, bob, "Bob Private").await;
     let private_slug = private_space["slug"].as_str().unwrap();
     join_agent_in_space(server, bob, bob_agent, private_slug, "Bob's worker").await;
@@ -1334,6 +1311,64 @@ async fn assert_admin_all_and_privacy(
     }
     assert_admin_space_filters(server, alice, private_slug).await;
     assert_private_reads_only_precedence(server, alice, bob).await;
+    assert_private_quiet_and_waiting_redacted(
+        server,
+        alice,
+        (bob_agent, bob_id),
+        (&private_slug, &task),
+    )
+    .await;
+}
+
+async fn assert_invalid_sponsor_queries(server: &Server, alice: &Value) {
+    for query in [
+        vec![("sponsor", "bob")],
+        vec![("all", "true"), ("sponsor", "nobody")],
+    ] {
+        let error = assert_problem(
+            list_response(&agents_path(), server, alice, &query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(error["exit_code"], 2);
+        assert_eq!(error["errors"][0]["field"], "sponsor");
+    }
+}
+
+async fn assert_private_quiet_and_waiting_redacted(
+    server: &Server,
+    alice: &Value,
+    (bob_agent, bob_id): (&Value, &str),
+    (private_slug, task): (&&str, &Value),
+) {
+    age_task_last_write(server, task["task_id"].as_str().unwrap(), 5).await;
+    let quiet_page =
+        wait_for_agent_status(server, alice, &[("all", "true")], ("Bob's worker", "quiet")).await;
+    let quiet_row = find_agent_item(&quiet_page, "Bob's worker");
+    assert_eq!(quiet_row["status"], "quiet");
+    assert_eq!(quiet_row.get("current_task"), Some(&Value::Null));
+    assert!(quiet_row.get("last_write_at").is_none());
+    assert!(quiet_row.get("waiting_on").is_none());
+    assert!(quiet_row.get("waiting_on_name").is_none());
+
+    initialize(server, bob_agent, "2025-11-25").await;
+    let asked = request(
+        server,
+        bob_agent,
+        Method::POST,
+        &format!("{}/requests/ask", namespace_space_path(private_slug)),
+        json!({"task_id": task["task_id"], "wait": true, "to": bob_id, "question": "Secret review?"}),
+    )
+    .await;
+    assert_eq!(asked.status(), StatusCode::CREATED);
+    let wait_page = list_page(server, alice, &agents_path(), &[("all", "true")]).await;
+    let wait_row = find_agent_item(&wait_page, "Bob's worker");
+    assert_eq!(wait_row["status"], "waiting_on");
+    assert_eq!(wait_row.get("current_task"), Some(&Value::Null));
+    assert!(wait_row.get("waiting_on").is_none());
+    assert!(wait_row.get("waiting_on_name").is_none());
+    assert!(wait_row.get("last_write_at").is_none());
 }
 
 async fn assert_admin_space_filters(server: &Server, alice: &Value, private_slug: &str) {
@@ -1693,14 +1728,203 @@ async fn list_agents_derives_status_and_sorts_by_attention() {
     let bob_slug = bob_space["slug"].as_str().unwrap();
     let active_task = seed_status_agents(&server, &alice, &bob, bob_slug).await;
     let page = list_page(&server, &alice, &agents_path(), &[]).await;
-    assert_status_fields(&page, &team, &bob_space, &active_task);
+    let bob_id = person_id_by_username(&server, &alice, "bob").await;
+    assert_status_fields(&page, &team, &bob_space, &active_task, &bob_id);
     assert_status_waiting_details(&server, &alice).await;
     assert_status_filters(&server, &alice, &team, bob_slug, &page).await;
+    assert_quiet_and_request_waiting_statuses(&server, &alice).await;
     server.stop().await;
 }
 
+async fn person_id_by_username(server: &Server, caller: &Value, username: &str) -> String {
+    let people = list_page(server, caller, &namespace_path("/people"), &[]).await;
+    people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == username)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn find_agent_item<'a>(page: &'a Value, name: &str) -> &'a Value {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == name)
+        .unwrap()
+}
+
+async fn age_task_last_write(server: &Server, task_id: &str, hours: i64) {
+    let random_id = decode_task_id(task_id).unwrap();
+    let database = server.directory.open_database().await;
+    let updated = database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(
+                    Alias::new("last_holder_write_at"),
+                    (Utc::now() - TimeDelta::hours(hours)).fixed_offset(),
+                )
+                .and_where(Expr::col(Alias::new("random_id")).eq(random_id))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    database.close().await.unwrap();
+}
+
+async fn wait_for_agent_status(
+    server: &Server,
+    caller: &Value,
+    query: &[(&str, &str)],
+    (agent_name, expected): (&str, &str),
+) -> Value {
+    timeout(Duration::from_secs(20), async {
+        loop {
+            let page = list_page(server, caller, &agents_path(), query).await;
+            if find_agent_item(&page, agent_name)["status"] == expected {
+                return page;
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for agent status")
+}
+
+async fn assert_quiet_and_request_waiting_statuses(server: &Server, alice: &Value) {
+    let alice_id = person_id_by_username(server, alice, "alice").await;
+    let (q_quiet, g_question, h_approval) = (
+        authorize_only(server, alice, "Q-Quiet").await,
+        authorize_only(server, alice, "G-QuestionYou").await,
+        authorize_only(server, alice, "H-ApprovalYou").await,
+    );
+    for (tok, name) in [
+        (&q_quiet, "Q-Quiet"),
+        (&g_question, "G-QuestionYou"),
+        (&h_approval, "H-ApprovalYou"),
+    ] {
+        join_agent_in_space(server, alice, tok, "team", name).await;
+    }
+    let quiet_task = tasks::create(server, &q_quiet, "team", "Quiet work").await;
+    let question_task = tasks::create(server, &g_question, "team", "Question work").await;
+    assert_eq!(
+        request(
+            server,
+            &g_question,
+            Method::POST,
+            &format!("{}/requests/ask", namespace_space_path("team")),
+            json!({"task_id": question_task["task_id"], "wait": false, "to": alice_id, "question": "Which style?"}),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        request(
+            server,
+            &h_approval,
+            Method::POST,
+            &format!("{}/requests/ask-approval", namespace_space_path("team")),
+            json!({"to": alice_id, "action": "Publish release"}),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    age_task_last_write(server, quiet_task["task_id"].as_str().unwrap(), 5).await;
+    let quiet_page = wait_for_agent_status(server, alice, &[], ("Q-Quiet", "quiet")).await;
+    assert_quiet_and_waiting_you_page(server, alice, &quiet_page, &q_quiet, &quiet_task).await;
+}
+
+async fn assert_quiet_and_waiting_you_page(
+    server: &Server,
+    alice: &Value,
+    quiet_page: &Value,
+    q_quiet: &Value,
+    quiet_task: &Value,
+) {
+    assert_eq!(
+        names(quiet_page),
+        json!([
+            "E-WaitYou",
+            "G-QuestionYou",
+            "H-ApprovalYou",
+            "Q-Quiet",
+            "B-Working",
+            "C-WaitOther",
+            "A-Idle",
+            "D-Failed",
+            "F-Disconnected"
+        ])
+    );
+    assert_eq!(quiet_page["counts"]["status"]["quiet"], 1);
+    assert_eq!(quiet_page["counts"]["status"]["waiting_on_you"], 3);
+    let q_row = find_agent_item(quiet_page, "Q-Quiet");
+    assert_eq!(q_row["status"], "quiet");
+    assert!(q_row["last_write_at"].is_string());
+    let only_quiet = list_page(server, alice, &agents_path(), &[("status", "quiet")]).await;
+    assert_eq!(names(&only_quiet), json!(["Q-Quiet"]));
+    for (agent, expected_kind) in [
+        ("/G-QuestionYou", "question"),
+        ("/H-ApprovalYou", "approval"),
+    ] {
+        let detail: Value = get_agent_detail(server, alice, agent)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(detail["status"], "waiting_on_you");
+        assert_eq!(detail["waiting"].as_array().unwrap().len(), 1);
+        assert_eq!(detail["waiting"][0]["kind"], expected_kind);
+        assert!(detail["waiting"][0]["id"].is_string());
+        assert!(detail["waiting"][0]["key"].is_string());
+    }
+    initialize(server, q_quiet, "2025-11-25").await;
+    assert_quiet_cleared_on_checkpoint(server, alice, q_quiet, quiet_task).await;
+}
+
+async fn assert_quiet_cleared_on_checkpoint(
+    server: &Server,
+    alice: &Value,
+    q_quiet: &Value,
+    quiet_task: &Value,
+) {
+    call_version(
+        server,
+        q_quiet,
+        "add_checkpoint",
+        json!({"task_id": quiet_task["task_id"], "headline": "Resumed quiet work"}),
+        "2025-11-25",
+    )
+    .await;
+    let cleared = list_page(server, alice, &agents_path(), &[]).await;
+    let q_after = find_agent_item(&cleared, "Q-Quiet");
+    assert_eq!(q_after["status"], "working");
+    assert!(q_after.get("last_write_at").is_none());
+    assert_eq!(
+        names(&cleared),
+        json!([
+            "E-WaitYou",
+            "G-QuestionYou",
+            "H-ApprovalYou",
+            "B-Working",
+            "C-WaitOther",
+            "Q-Quiet",
+            "A-Idle",
+            "D-Failed",
+            "F-Disconnected"
+        ])
+    );
+}
+
 async fn assert_status_waiting_details(server: &Server, alice: &Value) {
-    for (agent, status) in [("/A-Idle", "idle"), ("/D-Failed", "failed")] {
+    for (agent, status) in [("/A-Idle", "idle"), ("/D-Failed", "idle")] {
         let detail: Value = get_agent_detail(server, alice, agent)
             .await
             .json()
@@ -1862,12 +2086,10 @@ async fn assert_ordinary_proposal_stays_working(server: &Server, alice: &Value) 
         page["counts"]["status"],
         json!({
             "waiting_on_you": 1,
-            "failed": 1,
             "quiet": 0,
             "waiting_on": 0,
-            "blocked": 0,
             "working": 2,
-            "idle": 1
+            "idle": 2
         })
     );
     let working = list_page(server, alice, &agents_path(), &[("status", "working")]).await;
@@ -1935,15 +2157,21 @@ async fn submit_agent_request(
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
-fn assert_status_fields(page: &Value, team: &Value, bob_space: &Value, active_task: &Value) {
+fn assert_status_fields(
+    page: &Value,
+    team: &Value,
+    bob_space: &Value,
+    active_task: &Value,
+    bob_id: &str,
+) {
     assert_eq!(
         names(page),
         json!([
             "E-WaitYou",
-            "D-Failed",
             "B-Working",
             "C-WaitOther",
             "A-Idle",
+            "D-Failed",
             "F-Disconnected"
         ])
     );
@@ -1952,12 +2180,10 @@ fn assert_status_fields(page: &Value, team: &Value, bob_space: &Value, active_ta
         page["counts"]["status"],
         json!({
             "waiting_on_you": 1,
-            "failed": 1,
             "quiet": 0,
             "waiting_on": 1,
-            "blocked": 0,
             "working": 1,
-            "idle": 1
+            "idle": 2
         })
     );
     let team_space = json!([{"id": team["id"], "slug": team["slug"], "name": team["name"], "role": "contributor"}]);
@@ -1965,22 +2191,24 @@ fn assert_status_fields(page: &Value, team: &Value, bob_space: &Value, active_ta
     let items = page["items"].as_array().unwrap();
     assert_eq!(items[0]["status"], "waiting_on_you");
     assert_eq!(items[0]["spaces"], team_space);
-    assert_eq!(items[1]["status"], "failed");
-    assert_eq!(items[1].get("current_task"), Some(&Value::Null));
-    assert!(items[1]["last_task_at"].is_string());
-    assert_eq!(items[2]["status"], "working");
-    assert_eq!(items[2]["spaces"], team_space);
+    assert_eq!(items[1]["status"], "working");
+    assert_eq!(items[1]["spaces"], team_space);
     assert_eq!(
-        items[2]["current_task"],
+        items[1]["current_task"],
         json!({
             "task_id": active_task["task_id"],
             "key": active_task["key"],
             "space": {"id": team["id"], "slug": team["slug"], "name": team["name"]}
         })
     );
-    assert_eq!(items[3]["status"], "waiting_on");
-    assert_eq!(items[3]["spaces"], other_space);
-    assert_eq!(items[3]["current_task"]["space"]["id"], bob_space["id"]);
+    assert_eq!(items[2]["status"], "waiting_on");
+    assert_eq!(items[2]["waiting_on"], bob_id);
+    assert_eq!(items[2]["waiting_on_name"], "bob");
+    assert_eq!(items[2]["spaces"], other_space);
+    assert_eq!(items[2]["current_task"]["space"]["id"], bob_space["id"]);
+    assert_eq!(items[3]["status"], "idle");
+    assert_eq!(items[3].get("current_task"), Some(&Value::Null));
+    assert!(items[3]["last_task_at"].is_string());
     assert_eq!(items[4]["status"], "idle");
     assert_eq!(items[4].get("current_task"), Some(&Value::Null));
     assert!(items[4]["last_task_at"].is_string());
@@ -1999,10 +2227,13 @@ async fn assert_status_filters(
         server,
         alice,
         &agents_path(),
-        &[("status", "waiting_on_you"), ("status", "failed")],
+        &[("status", "waiting_on_you"), ("status", "idle")],
     )
     .await;
-    assert_eq!(names(&filtered), json!(["E-WaitYou", "D-Failed"]));
+    assert_eq!(
+        names(&filtered),
+        json!(["E-WaitYou", "A-Idle", "D-Failed", "F-Disconnected"])
+    );
     let only_working = list_page(server, alice, &agents_path(), &[("status", "working")]).await;
     assert_eq!(names(&only_working), json!(["B-Working"]));
     let only_waiting = list_page(server, alice, &agents_path(), &[("status", "waiting_on")]).await;
@@ -2020,10 +2251,10 @@ async fn assert_status_filters(
         names(&in_both),
         json!([
             "E-WaitYou",
-            "D-Failed",
             "B-Working",
             "C-WaitOther",
-            "A-Idle"
+            "A-Idle",
+            "D-Failed"
         ])
     );
     let expected_ids: Vec<&str> = full_page["items"]
@@ -2293,6 +2524,7 @@ async fn assert_connection_states(
     assert_eq!(needs_detail["connection"], "needs_sign_in");
     assert!(needs_detail["vendor"].get("strength").is_none());
     assert_eq!(by_name("C-WaitOk")["connection"], "waiting_for_ok");
+    assert_eq!(by_name("C-WaitOk")["status"], "waiting_on_you");
     assert_eq!(by_name("C-WaitOk")["awaiting_first_space"], false);
     assert_eq!(by_name("D-ReadsOnly")["connection"], "reads_only");
     assert_eq!(
@@ -2639,7 +2871,7 @@ async fn get_agent_prompt_renders_prompts_and_selects_latest_space() {
     assert_b2_rejoin_rename_prompt(&server, (&web, &cli), &zero, (&zero_id, &join_code_a)).await;
     let _ = (space_a, space_b);
     assert_prompt_task_flows(&server, &cli, &zero, &zero_id).await;
-    assert_prompt_boundary_checks(&server, (&cli, &bob), &zero, &zero_id).await;
+    assert_prompt_boundary_checks(&server, (&web, &cli, &bob), &zero, &zero_id).await;
     server.stop().await;
 }
 
@@ -3252,7 +3484,7 @@ async fn assert_bare_retry_and_ambiguous_key(
 
 async fn assert_prompt_boundary_checks(
     server: &Server,
-    (cli, bob): (&Value, &Value),
+    (web, cli, bob): (&Value, &Value, &Value),
     agent_tok: &Value,
     agent_id: &str,
 ) {
@@ -3292,6 +3524,7 @@ async fn assert_prompt_boundary_checks(
     )
     .await;
     assert_inaccessible_retry_and_bad_queries(server, (cli, bob), agent_id).await;
+    assert_cross_tenant_agent_isolation(server, web, agent_id).await;
 }
 
 async fn assert_inaccessible_retry_and_bad_queries(
@@ -3344,6 +3577,37 @@ async fn assert_inaccessible_retry_and_bad_queries(
         "{uuid_body}"
     );
     assert_prompt_query_validation(server, cli, agent_id).await;
+}
+
+async fn assert_cross_tenant_agent_isolation(server: &Server, web: &Value, agent_id: &str) {
+    let token = web["access_token"].as_str().unwrap();
+    for path in [
+        "/v1/namespaces/alice/agents",
+        "/v1/namespaces/alice/agents?all=true",
+    ] {
+        let resp = server
+            .internal(Method::GET, path, "127.0.0.1")
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let page: Value = resp.json().await.unwrap();
+        assert_eq!(page["items"], json!([]));
+        assert_eq!(page["total"], 0);
+    }
+    for path in [
+        format!("/v1/namespaces/alice/agents/{agent_id}"),
+        format!("/v1/namespaces/alice/agents/{agent_id}/prompt?kind=stop"),
+    ] {
+        let resp = server
+            .internal(Method::GET, &path, "127.0.0.1")
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_agent_not_found(resp).await;
+    }
 }
 
 async fn assert_prompt_query_validation(server: &Server, cli: &Value, agent_id: &str) {

@@ -8,6 +8,25 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Agents list and agent detail (`GET /v1/namespaces/{namespace}/agents` and
+  `GET /v1/namespaces/{namespace}/agents/{agent}`) derive `quiet` from
+  Working tasks (with `last_write_at` when visible), include open in-space
+  Questions, Approvals, and pending `agent_join` requests waiting on the reader
+  in `waiting_on_you` and `waiting` (`kind`: `proposal`, `question`,
+  `approval`, `agent_join`), expose `waiting_on` and `waiting_on_name` when
+  `status` is `waiting_on` (redacted when the source space is a Private space
+  the reader cannot find), and sort `attention` bands as
+  `waiting_on_you`, `quiet`, `waiting_on`/`working`, `idle`, then
+  disconnected.
+- **Breaking (Web API, OpenAPI):** Removed unserved `failed` and `blocked`
+  from `AgentStatus`, `AgentStatusCounts`, `ListAgentsQuery.status` (requests
+  with `?status=failed` or `?status=blocked` answer `422 validation.failed`),
+  and bumped `list_agents` cursor binding version to 5.
+- **Breaking (Library):** `lorebay_core::AgentTaskSummary` replaces
+  `latest_failed` with `quiet` and `last_write_at`,
+  `lorebay_core::AgentListItemFacts` adds `waiting_on_id` and
+  `waiting_on_name`, and `lorebay_core::WaitingProposal` widens `kind` beyond
+  `proposal`.
 - Tasks finished as `done` store structured `result.verified` items (`V-1`
   onward, with `what`, agent `outcome`, and optional plain-text `evidence`,
   subject to a 20,000-character section cap), return `verified` and
