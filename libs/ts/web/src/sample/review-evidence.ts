@@ -409,6 +409,71 @@ const goalRequest = {
   achievement: undefined,
 } as const;
 
+const crewLimitsPath = `${planEntry.path}-limits`;
+
+const crewLimitsEntry = {
+  ...ruleChange.entry,
+  key: "K-2",
+  path: crewLimitsPath,
+  short_link: routePath("knowledge", { ...crew }) + "/crew-plan-limits",
+};
+
+function crewLimitChange(
+  id: string,
+  title: string,
+  difference: string,
+  body: string,
+): Proposal {
+  return {
+    ...ordinaryChange(
+      id,
+      title,
+      {
+        viewed: true,
+        effects: [],
+        placement: "Stays in Pricing, between Discounts and Enterprise.",
+      },
+      {
+        difference: [difference],
+        entry: {
+          ...planEntry,
+          rule: false,
+          path: crewLimitsPath,
+          name: "Crew plan limits",
+          summary: "Current Crew plan limits and included support.",
+          body,
+          files: [],
+        },
+      },
+    ),
+    entry: crewLimitsEntry,
+  };
+}
+
+export const crewPlanProposal: Review<"knowledge"> = {
+  kind: "knowledge",
+  proposals: [
+    crewLimitChange(
+      "crew-users",
+      "Users per crew",
+      "Crew includes up to [-20-]{+25+} users.",
+      "Crew includes up to 25 users.",
+    ),
+    crewLimitChange(
+      "phone-support",
+      "Phone support",
+      "Phone support is included with [-Crew and -]Fleet.",
+      "Phone support is included with Fleet.",
+    ),
+    crewLimitChange(
+      "plan-name",
+      "Plan name in the FAQ",
+      "The [-Squad-]{+Crew+} plan is billed monthly.",
+      "The Crew plan is billed monthly.",
+    ),
+  ],
+};
+
 /** What each full review puts in place of its state's own request fields. */
 export const reviewRequests = {
   littleStated: { review: littleStated },

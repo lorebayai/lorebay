@@ -794,7 +794,10 @@ function GoalRecordStory({
     };
   } else if (request && !visible.viewOnly) {
     const reviewRequest = Boolean(
-      request.changes || request.result || request.id === proposedChange.id,
+      request.changes ||
+      request.review ||
+      request.result ||
+      request.id === proposedChange.id,
     );
     waiting = waitingRequest({
       navigation: sampleNavigation(

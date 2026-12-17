@@ -63,7 +63,14 @@ export function startDialog(state: string): GoalSampleDialog | undefined {
             ? "C-2"
             : "C-1",
     };
-  if (["change-fresh", "change-stale", "change-revised"].includes(state))
+  if (
+    [
+      "change-fresh",
+      "change-stale",
+      "change-revised",
+      "proposal-dialog",
+    ].includes(state)
+  )
     return { kind: "change" };
   if (state === "confirm-sheet") return { kind: "confirm" };
   if (state === "review-sheet") return { kind: "review" };

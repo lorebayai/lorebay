@@ -113,6 +113,17 @@ export const KnowledgePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ProposalDialog: Story = {
+  name: "Knowledge proposal",
+  args: { state: "proposal-dialog" },
+};
+
+export const ProposalDialogPhone: Story = {
+  name: "Knowledge proposal on a phone",
+  args: { state: "proposal-dialog", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Split: Story = {
   name: "Two requests · Elena and Miles",
   args: { state: "split" },
