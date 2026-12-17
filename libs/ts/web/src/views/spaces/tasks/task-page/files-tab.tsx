@@ -9,9 +9,11 @@ import { fileDownload } from "./file-download";
 import {
   fileKindName,
   fileWarning,
+  sizeText,
   versionText,
   type FileRecord,
 } from "./files-model";
+import { HostText } from "./host-text";
 import css from "./files-tab.module.css";
 
 function fileAction(file: FileRecord) {
@@ -53,13 +55,19 @@ export function FileWarning({ file }: { file?: FileRecord }) {
   );
 }
 
+function deletedText(version: number | undefined) {
+  return version === undefined
+    ? "File deleted"
+    : `File v${String(version)} deleted`;
+}
+
 function fileLine(file: FileRecord, groupVersion: number | undefined) {
   return [
-    file.host,
     file.preview === "none" ? "No preview" : undefined,
     file.draft || (file.version !== undefined && file.version !== groupVersion)
       ? versionText(file)
       : undefined,
+    file.size === undefined ? undefined : sizeText(file.size),
     file.summary,
   ]
     .filter(Boolean)
@@ -72,13 +80,15 @@ function Group({
   phone,
   version,
   sceneWord,
+  openable,
   onOpen,
 }: {
   group: (typeof groups)[number];
   files: readonly FileRecord[];
   phone: boolean;
-  version: number;
+  version?: number;
   sceneWord: string;
+  openable: (file: FileRecord) => boolean;
   onOpen: (file: FileRecord) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -107,7 +117,17 @@ function Group({
             key={file.id}
             id={file.id}
             title={file.title}
-            description={fileLine(file, groupVersion)}
+            description={
+              file.kind === "link" ? (
+                <span className={css.linkLine}>
+                  {file.host && <HostText host={file.host} />}
+                  {file.host && fileLine(file, groupVersion) && " · "}
+                  {fileLine(file, groupVersion)}
+                </span>
+              ) : (
+                fileLine(file, groupVersion)
+              )
+            }
             cover={{
               kind: file.kind,
               draft: file.draft,
@@ -128,9 +148,13 @@ function Group({
                 href: file.newerCopy.href,
               }
             }
-            onOpen={() => {
-              onOpen(file);
-            }}
+            onOpen={
+              openable(file)
+                ? () => {
+                    onOpen(file);
+                  }
+                : undefined
+            }
           />
         ))}
       </ul>
@@ -164,7 +188,7 @@ export interface FilesTabProps {
   onOpenResult: (file: FileRecord) => void;
   onCloseFile: () => void;
   phone: boolean;
-  version: number;
+  version?: number;
   sceneWord: string;
 }
 
@@ -198,15 +222,30 @@ export function FilesTab({
     };
   }, [active, file]);
 
+  function inReader(candidate: FileRecord) {
+    return candidate.group === "review" && hasResultDocument(candidate.id);
+  }
+
+  function openable(candidate: FileRecord) {
+    return Boolean(
+      candidate.document ||
+      candidate.asset ||
+      candidate.preview ||
+      candidate.tombstone ||
+      candidate.url ||
+      inReader(candidate),
+    );
+  }
+
   function open(next: FileRecord) {
-    if (next.group === "review" && hasResultDocument(next.id))
-      onOpenResult(next);
+    if (inReader(next)) onOpenResult(next);
     else onOpenFile(next.id);
   }
 
   function shift(offset: number) {
-    const current = files.findIndex(({ id }) => id === openFileId);
-    const next = current >= 0 ? files[current + offset] : undefined;
+    const openableFiles = files.filter(openable);
+    const current = openableFiles.findIndex(({ id }) => id === openFileId);
+    const next = current >= 0 ? openableFiles[current + offset] : undefined;
     if (next) open(next);
   }
 
@@ -222,14 +261,19 @@ export function FilesTab({
           presentation="task"
           id={file.id}
           title={file.title}
-          metadata={[
-            fileKindName(file.kind),
-            versionText(file),
-            file.filename,
-            file.host,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          metadata={
+            <>
+              {[fileKindName(file.kind), versionText(file), file.filename]
+                .filter(Boolean)
+                .join(" · ")}
+              {file.host && (
+                <>
+                  {" · "}
+                  <HostText host={file.host} />
+                </>
+              )}
+            </>
+          }
           summary={file.summary}
           notice={
             <>
@@ -247,7 +291,7 @@ export function FilesTab({
           version={file.version}
           unavailable={
             file.tombstone
-              ? `File v${String(file.version ?? version)} deleted`
+              ? deletedText(file.version ?? version)
               : file.preview === "scanning"
                 ? "Preparing preview"
                 : file.preview === "none"
@@ -285,6 +329,7 @@ export function FilesTab({
                 phone={phone}
                 version={version}
                 sceneWord={sceneWord}
+                openable={openable}
                 onOpen={(next) => {
                   origin.current = next.id;
                   open(next);

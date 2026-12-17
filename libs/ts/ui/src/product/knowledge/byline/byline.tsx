@@ -26,6 +26,8 @@ import styles from "./byline.module.css";
 export interface ProvenanceActor {
   name: string;
   initials?: string;
+  /** Set for an agent, whose tool may not be known. */
+  agent?: boolean;
   harness?: string;
   tint?: 1 | 2 | 3;
 }
@@ -64,7 +66,7 @@ const actorTints = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
 function face(actor: ProvenanceActor, size: "sm" | "md" = "md") {
   const first = Array.from(actor.initials || actor.name)[0] ?? "";
-  return actor.harness ? (
+  return actor.agent || actor.harness ? (
     <Tile
       size={size}
       tone={actorTints[actor.tint ?? 1]}

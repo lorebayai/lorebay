@@ -69,3 +69,172 @@ export const listTasks = {
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const taskPath = scope.extend({ task: z.string() });
+
+/** A task's key or ID. */
+export const taskRef = z
+  .string()
+  .regex(/^(?:T-[1-9][0-9]*|[0-7][0-9a-hjkmnp-tv-z]{25})$/u);
+
+const parentTask = z.object({ task_id: z.string(), key: z.string() });
+
+const taskCheckpoint = z.object({
+  id: z.string(),
+  at: z.string(),
+  agent: z.object({ id: z.string(), name: z.string() }),
+  headline: z.string(),
+  body: z.string().nullable(),
+  steps: z.object({ done: z.number().int(), of: z.number().int() }).nullable(),
+  chapter: z.number().int(),
+});
+
+const taskResult = z.object({
+  headline: z.string().nullable(),
+  body: z.string(),
+});
+
+const taskFailure = z.object({
+  reason: z.string(),
+  source: z.enum(["agent", "rule"]),
+  tried: z.string().nullable(),
+  needs: z.string().nullable(),
+  next: z.string().nullable(),
+});
+
+const taskResultVersion = z.object({
+  version: z.number().int(),
+  result: taskResult,
+  person: z.string(),
+  agent_id: z.string(),
+  agent_name: z.string(),
+  created_at: z.string(),
+});
+
+const storedTaskFile = z.object({
+  id: z.string(),
+  key: z.string(),
+  agent_id: z.string(),
+  agent_name: z.string(),
+  file_name: z.string(),
+  summary: z.string(),
+  role: z.enum(["requested", "supporting"]),
+  size: z.number().int(),
+  scanned: z.boolean(),
+  created_at: z.string(),
+  completed_at: z.string(),
+});
+
+const linkedTaskFile = z.object({
+  id: z.string(),
+  summary: z.string().optional(),
+  link: z.object({ address: z.string(), title: z.string().optional() }),
+});
+
+const taskFile = z.union([storedTaskFile, linkedTaskFile]);
+
+const page = <Item extends z.ZodType>(item: Item) =>
+  z.object({ items: z.array(item), next_cursor: z.string().nullable() });
+
+const taskOutlinePage = page(taskCheckpoint);
+export const taskResultPage = page(taskResultVersion);
+
+const taskDetail = z.object({
+  flags: z.array(z.object({ kind: z.string(), words: z.string() })),
+  waiting_requests: z.array(
+    z.object({
+      id: z.string(),
+      key: z.string(),
+      kind: z.string(),
+      waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
+      asked_at: z.string(),
+    }),
+  ),
+  space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
+  parent: parentTask.nullable(),
+  key: z.string(),
+  task_id: z.string(),
+  title: z.string(),
+  state: z.enum(taskStates),
+  person: z.string(),
+  person_id: z.string(),
+  agent_id: z.string().nullable(),
+  agent_name: z.string().nullable(),
+  holder_id: z.string().nullable(),
+  holder: z.string().nullable(),
+  state_reason: z.string().nullable(),
+  planner: z.string().nullable(),
+  planner_agent_id: z.string().nullable(),
+  planner_agent_name: z.string().nullable(),
+  last_activity_at: z.string(),
+  latest_checkpoint: z
+    .object({ headline: z.string(), at: z.string() })
+    .nullable(),
+  group: z.enum(taskGroupNames).nullable(),
+  state_changed_at: z.string(),
+  checkpoint_count: z.number().int().nonnegative(),
+  state_changed_by: z.string().nullable(),
+  state_changed_agent_id: z.string().nullable(),
+  state_changed_agent_name: z.string().nullable(),
+  result: taskResult.nullable(),
+  result_version: z.number().int(),
+  failure: taskFailure.nullable().optional(),
+  cancel_reason: z.object({ words: z.string() }).nullable(),
+  side_effects: z.string().nullable().optional(),
+  created_at: z.string(),
+  started_at: z.string().nullable(),
+  ended_at: z.string().nullable(),
+  files: z.array(taskFile),
+  outline: taskOutlinePage.optional(),
+  results: taskResultPage.optional(),
+});
+
+export type TaskDetail = z.output<typeof taskDetail>;
+export type TaskCheckpoint = z.output<typeof taskCheckpoint>;
+export type TaskResult = z.output<typeof taskResult>;
+export type TaskResultVersion = z.output<typeof taskResultVersion>;
+export type TaskFile = z.output<typeof taskFile>;
+
+export const readTask = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
+  input: taskPath
+    .extend({
+      include_outline: z.boolean().optional(),
+      include_results: z.boolean().optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+      cursor: z.string().optional(),
+    })
+    .refine(({ include_outline, include_results }) => {
+      return !(include_outline && include_results);
+    }),
+  answer: taskDetail,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const readTaskOutline = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline",
+  input: taskPath.extend({
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: taskOutlinePage,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const cancelTask = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
+  input: taskPath
+    .extend({ reason: z.string(), confirm: z.literal(true).optional() })
+    .strict(),
+  answer: taskDetail.extend({
+    outcome: z.enum(["done", "partly_done", "waiting"]),
+    removed: z.array(z.string()).optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

@@ -17,6 +17,8 @@ export type FileRecord = {
   filename?: string;
   kind: FileKind;
   group: FileGroup;
+  /** Bytes. */
+  size?: number;
   version?: number;
   newerCopy?: { number: number; href: string };
   versionOne?: string;
@@ -27,6 +29,8 @@ export type FileRecord = {
   host?: string;
   sourceMark?: string;
   url?: string;
+  /** A link recorded as following its source's latest version. */
+  live?: boolean;
   preview?: "none" | "scanning";
   draft?: boolean;
   document?: Doc;
@@ -38,14 +42,20 @@ export type FileRecord = {
 
 const fileRoutes = ["file", "file_link", "goal_check_file"] as const;
 
+export function taskSourceHref(
+  { navigation, webBase = "", spaceId }: SceneNavigation,
+  href: string | undefined,
+) {
+  return allowedSourceHref(webBase, navigation, href, fileRoutes, { spaceId });
+}
+
 export function projectTaskFile(
   file: FileRecord,
   scope: SceneNavigation & { taskId: string },
 ): FileRecord | undefined {
   const { spaceId, taskId, navigation, webBase = "" } = scope;
   if (!file.id || file.spaceId !== spaceId || file.taskId !== taskId) return;
-  const source = (href?: string) =>
-    allowedSourceHref(webBase, navigation, href, fileRoutes, { spaceId });
+  const source = (href?: string) => taskSourceHref(scope, href);
   const newer = allowedRouteHref(
     webBase,
     navigation,
@@ -103,10 +113,66 @@ export function atVersion(file: FileRecord, version: number): FileRecord {
 
 export function versionText(file: FileRecord) {
   if (file.draft) return "Draft";
-  if (file.kind === "link") return "Live link";
+  if (file.kind === "link") return file.live ? "Live link" : undefined;
   return file.version === undefined
     ? undefined
     : `Version ${String(file.version)}`;
+}
+
+const kilobyte = 1024;
+const megabyte = kilobyte * 1024;
+const gigabyte = megabyte * 1024;
+
+export function sizeText(bytes: number) {
+  if (bytes < kilobyte) return `${String(bytes)} B`;
+  // The last half unit before the next one rounds up to 1024.
+  const [value, unit] =
+    bytes < megabyte - kilobyte / 2
+      ? [bytes / kilobyte, "KB"]
+      : bytes < gigabyte - megabyte / 2
+        ? [bytes / megabyte, "MB"]
+        : [bytes / gigabyte, "GB"];
+  return `${String(Number(value.toFixed(value >= 10 ? 0 : 1)))} ${unit}`;
+}
+
+const extensionKinds: Readonly<Record<string, FileKind>> = {
+  pdf: "pdf",
+  csv: "sheet",
+  ods: "sheet",
+  tsv: "sheet",
+  xls: "sheet",
+  xlsx: "sheet",
+  key: "deck",
+  odp: "deck",
+  ppt: "deck",
+  pptx: "deck",
+  avif: "image",
+  gif: "image",
+  jpeg: "image",
+  jpg: "image",
+  png: "image",
+  svg: "image",
+  webp: "image",
+  mov: "video",
+  mp4: "video",
+  webm: "video",
+  "7z": "archive",
+  gz: "archive",
+  tar: "archive",
+  tgz: "archive",
+  zip: "archive",
+  eml: "email",
+  msg: "email",
+};
+
+/** The cover kind a file's name gives. */
+export function fileNameKind(name: string): FileKind {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "document";
+  const extension = name.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(extensionKinds, extension)
+    ? (extensionKinds[extension] ?? "document")
+    : "document";
 }
 
 export function fileKindName(kind: FileKind) {

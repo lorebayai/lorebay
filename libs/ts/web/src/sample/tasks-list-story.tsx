@@ -1310,7 +1310,6 @@ function TasksListScenario({
                         presence={presence}
                         focusRoot={recordRoot}
                         phone={phone}
-                        title={task.title}
                         agent={task.agent}
                         sponsor={task.sponsor}
                         sponsorIsViewer={reader === task.sponsor}

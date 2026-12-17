@@ -10,7 +10,11 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { partClassName } from "../../styles/part-class-name";
-import { MarkdownBody, type MarkdownEntryLink } from "./markdown-body";
+import {
+  MarkdownBody,
+  type MarkdownBodyProps,
+  type MarkdownEntryLink,
+} from "./markdown-body";
 import styles from "./markdown-view.module.css";
 
 const foldedLines = 12;
@@ -22,6 +26,8 @@ export type MarkdownViewProps = Omit<PartProps<"div">, "children"> & {
   variant?: "reading" | "compact" | "card";
   /** Heading level used for the first Markdown heading depth. */
   headingLevel?: 1 | 2 | 3 | 4;
+  /** `"first"` gives `headingLevel` to the text's first heading, at whatever depth it starts. */
+  topDepth?: MarkdownBodyProps["topDepth"];
   /** Resolved Knowledge links keyed by the slug after `entry:`. */
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
 };
@@ -30,6 +36,7 @@ export function MarkdownView({
   markdown,
   variant = "reading",
   headingLevel = 2,
+  topDepth,
   entries,
   render,
   className,
@@ -89,12 +96,13 @@ export function MarkdownView({
         target.inert = false;
       });
     };
-  }, [entries, expanded, headingLevel, isCard, markdown]);
+  }, [entries, expanded, headingLevel, isCard, markdown, topDepth]);
 
   const body = (
     <MarkdownBody
       markdown={markdown}
       headingLevel={headingLevel}
+      topDepth={topDepth}
       entries={entries}
       preserveListStart
     />

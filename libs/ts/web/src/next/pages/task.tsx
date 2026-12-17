@@ -1,0 +1,78 @@
+import { host } from "@host";
+import { notFound } from "next/navigation";
+
+import { readTask } from "../../api/tasks";
+import { requestAddress } from "../../server/address";
+import { call } from "../../server/caller";
+import { readFrameTimeZone } from "../../server/frame";
+import { gate } from "../../server/gate";
+import { viewStateKey } from "../../shell/route-navigation";
+import { DrawnNamespace } from "../layouts/current-namespace";
+import LinkNoticePage from "./link-notice";
+import { guardedRead } from "./read-guard";
+import {
+  readSpacePage,
+  redirectToCurrentSpace,
+  SpacePageFailure,
+} from "./space-page";
+import { TaskClient } from "./task-client";
+
+type Params = { namespace: string; space: string; key: string };
+
+async function readTaskPage({ namespace, space, key }: Params) {
+  const [page, task, timeZone] = await Promise.all([
+    readSpacePage({ namespace, space }),
+    call(readTask, {
+      namespace,
+      space,
+      task: key,
+      include_outline: true,
+      limit: 20,
+    }),
+    readFrameTimeZone(),
+  ]);
+  if (task.space.id !== page.space.id) notFound();
+  return {
+    kind: "open",
+    ...page,
+    task,
+    clock: { now: Date.now(), timeZone },
+  } as const;
+}
+
+export default async function TaskPage({
+  params,
+}: {
+  params: Promise<Params>;
+}) {
+  const address = await requestAddress();
+  const result = await guardedRead(address, async () => {
+    const access = await gate("task");
+    if (access.kind === "notice") return { kind: "notice" } as const;
+    return readTaskPage(await params);
+  });
+  if (result.kind === "failed")
+    return <SpacePageFailure address={address} detail={result.detail} />;
+  if (result.value.kind === "notice") return <LinkNoticePage />;
+  const { namespace, space, navigation, task, clock } = result.value;
+  redirectToCurrentSpace(address, "task", await params, space.slug);
+  return (
+    <>
+      <DrawnNamespace id={namespace.id} address={address} />
+      <TaskClient
+        key={viewStateKey(namespace.id, space.id, task.task_id)}
+        scene={{
+          namespace: namespace.slug,
+          spaceId: space.id,
+          spaceSlug: space.slug,
+          navigation,
+        }}
+        webBase={host.bases.web}
+        reader={namespace.person_id}
+        space={{ role: space.role }}
+        first={task}
+        clock={clock}
+      />
+    </>
+  );
+}

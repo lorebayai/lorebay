@@ -14,6 +14,8 @@ import {
   toolWrite,
   type TaskRecord,
 } from "../flows";
+import { expectLinkNotice } from "../pages/notices";
+import { TaskPage } from "../pages/tasks";
 
 interface Shown extends TaskRecord {
   readonly latest_checkpoint: {
@@ -130,5 +132,57 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     expect(
       shown.files.map(({ file_name, agent_name }) => [file_name, agent_name]),
     ).toEqual([["progress.md", "Laptop agent"]]);
+  });
+
+  const taskPage = new TaskPage(session.page, org.web ?? discovery.bases.web);
+  const pages = test.needs("surface.space_pages");
+  if (pages) {
+    await test.step("the person reads the working task's latest checkpoint on its page", async () => {
+      await taskPage.open(org.slug, space.slug, key);
+      await taskPage.expectTitle("Migrate the docs");
+      await taskPage.expectState("Working");
+      await taskPage.expectLatestCheckpoint(
+        "Laptop agent",
+        "Moved the reference",
+      );
+    });
+  }
+
+  await test.step("the agent goes on past twenty checkpoints and finishes", async () => {
+    for (let number = 3; number <= 21; number += 1) {
+      toolRecord(
+        await toolWrite(laptop, "add_checkpoint", {
+          task_id,
+          headline: `Moved checkpoint ${String(number)}`,
+        }),
+      );
+    }
+    toolRecord(
+      await toolWrite(laptop, "update_task", {
+        task_id,
+        result: { headline: "Docs moved." },
+        state: "done",
+      }),
+    );
+  });
+
+  if (!pages) {
+    await test.step("the unreleased task page shows the link notice", async () => {
+      await taskPage.open(org.slug, space.slug, key);
+      await expectLinkNotice(session.page);
+    });
+    return;
+  }
+
+  await test.step("the person reads the task's history on its page", async () => {
+    await taskPage.open(org.slug, space.slug, key);
+    await taskPage.expectTitle("Migrate the docs");
+    await taskPage.expectState("Done");
+    await taskPage.expectCheckpointCount(21);
+    await taskPage.openHistory();
+    await taskPage.expectCurrentChapter("Moved checkpoint 20");
+    await expect(taskPage.chapter("Moved checkpoint 21")).toHaveCount(0);
+    await taskPage.nextChapter();
+    await taskPage.expectCurrentChapter("Moved checkpoint 21");
   });
 });

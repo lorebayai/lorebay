@@ -89,6 +89,7 @@ const originals = [
     host: "sheets.rowanfield.example",
     sourceMark: "R",
     url: "https://sheets.rowanfield.example/crew/plan",
+    live: true,
   },
 ] satisfies [
   FileRecord,

@@ -1,0 +1,29 @@
+import type { z } from "zod";
+
+import { isReleased } from "../../capabilities";
+import { readReleasedSurfaces } from "../../server/discovery";
+import { getViewer } from "../../server/session";
+import { emptyResponse, privateHeaders, readFailure } from "./response";
+
+/** Answers a signed-in browser's read of a space's pages, refusing a repeated or invalid parameter. */
+export async function browserRead<Schema extends z.ZodObject>(
+  request: Request,
+  schema: Schema,
+  read: (query: z.output<Schema>) => Promise<unknown>,
+): Promise<Response> {
+  try {
+    if (!(await getViewer())) return emptyResponse(401);
+    const search = new URL(request.url).searchParams;
+    if (
+      Object.keys(schema.shape).some((name) => search.getAll(name).length > 1)
+    )
+      return emptyResponse(400);
+    const query = schema.safeParse(Object.fromEntries(search));
+    if (!query.success) return emptyResponse(400);
+    if (!isReleased("space_pages", await readReleasedSurfaces()))
+      return emptyResponse(404);
+    return Response.json(await read(query.data), { headers: privateHeaders });
+  } catch (error) {
+    return readFailure(error);
+  }
+}

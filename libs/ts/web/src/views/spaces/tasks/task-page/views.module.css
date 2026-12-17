@@ -34,6 +34,10 @@
   overflow-wrap: anywhere;
 }
 
+.sentence p:only-child {
+  grid-column: 1 / -1;
+}
+
 .sentence small {
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
@@ -280,7 +284,9 @@
   font: var(--type-label-button);
 }
 
-.drafts ul {
+.drafts > ul {
+  /* Keep draft files and links aligned at a compact readable row width. */
+  max-inline-size: 620px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -381,10 +387,21 @@
   text-wrap: pretty;
 }
 
+.reasons dd .reasonBody {
+  --prose-line: 1.6rem;
+
+  font: var(--type-body-lg);
+}
+
 .replacement {
   display: grid;
   gap: var(--space-3xs);
   justify-items: start;
+}
+
+.replacement a {
+  font: inherit;
+  font-weight: 500;
 }
 
 .replacement small {
@@ -401,6 +418,49 @@
   background: var(--color-surface-raised);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sheet);
+}
+
+.markdownSheet {
+  padding: var(--space-md);
+}
+
+.markdownWrap {
+  display: contents;
+}
+
+.markdownWrap [data-markdown-scroll] {
+  --markdown-edge-start: 0px;
+  --markdown-edge-end: 0px;
+}
+
+.markdownWrap [data-markdown-scroll]:is([data-fade-start], [data-fade-end]) {
+  mask-image: linear-gradient(
+    calc(90deg * var(--inline-direction-sign)),
+    transparent,
+    var(--color-on-surface) var(--markdown-edge-start),
+    var(--color-on-surface) calc(100% - var(--markdown-edge-end)),
+    transparent
+  );
+}
+
+.markdownWrap [data-markdown-scroll][data-fade-start] {
+  --markdown-edge-start: var(--space-control-lg);
+}
+
+.markdownWrap [data-markdown-scroll][data-fade-end] {
+  --markdown-edge-end: var(--space-control-lg);
+}
+
+/* mask-image clips outer outlines at border-box; draw the ring inside when faded. */
+.markdownWrap
+  [data-markdown-scroll]:is([data-fade-start], [data-fade-end]):focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+@container page (width >= 44rem) {
+  .markdownSheet {
+    padding: var(--space-lg);
+  }
 }
 
 .path {
@@ -490,6 +550,11 @@
   .details > div {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3xs);
+  }
+
+  .reasons dd,
+  .details dd {
+    text-wrap: wrap;
   }
 
   .path {

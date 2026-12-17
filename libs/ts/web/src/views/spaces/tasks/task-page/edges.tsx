@@ -3,31 +3,50 @@ import { OfflineNotice } from "../../../../shell/state-view";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import type { RefObject } from "react";
+import { useSyncExternalStore, type RefObject } from "react";
 import type { TaskView } from "./use-task";
 import css from "./edges.module.css";
 import pageCss from "./page.module.css";
 
+function subscribeHydration() {
+  return () => {};
+}
+
+/** True for the markup the server drew, until the page hydrates. */
+export function useServerMarkup() {
+  return useSyncExternalStore(
+    subscribeHydration,
+    () => false,
+    () => true,
+  );
+}
+
 export function LoadingTask({
   phone,
-  tight,
+  tight = false,
+  decision = true,
   pageRef,
 }: {
   phone: boolean;
-  tight: boolean;
-  pageRef: RefObject<HTMLElement | null>;
+  tight?: boolean;
+  /** Reserves room for a decision card. */
+  decision?: boolean;
+  pageRef?: RefObject<HTMLElement | null>;
 }) {
+  const serverMarkup = useServerMarkup();
   return (
     <div
       ref={(element) => {
-        pageRef.current = element;
+        if (pageRef) pageRef.current = element;
       }}
       role="status"
       aria-busy="true"
       className={[pageCss.page, css.loading].join(" ")}
       data-wide=""
+      data-server-markup={serverMarkup || undefined}
       data-phone={phone || undefined}
       data-tight={tight || undefined}
+      data-decision={decision || undefined}
     >
       <VisuallyHidden render={<h1 />}>Loading the task…</VisuallyHidden>
       <div className={pageCss.header} aria-hidden="true">
@@ -40,12 +59,14 @@ export function LoadingTask({
           <Skeleton className={css.loadingLine} />
         </div>
       </div>
-      <div className={pageCss.main} aria-hidden="true">
+      <div
+        className={[pageCss.main, css.loadingMain].join(" ")}
+        aria-hidden="true"
+      >
         <div className={css.loadingTabs}>
-          <Skeleton />
-          <Skeleton />
-          <Skeleton />
-          <Skeleton />
+          {(decision ? [1, 2, 3, 4] : [1, 2]).map((tab) => (
+            <Skeleton key={tab} />
+          ))}
         </div>
         <div className={css.loadingReader}>
           <div className={css.loadingToolbar}>
@@ -67,23 +88,23 @@ export function LoadingTask({
         className={[pageCss.side, css.loadingRail].join(" ")}
         aria-hidden="true"
       >
-        <div className={css.loadingDecision}>
-          <div className={css.loadingDecisionText}>
-            <Skeleton className={css.loadingLine} />
-            <Skeleton />
-          </div>
-          <Skeleton className={css.loadingAction} />
-        </div>
-        {!phone && (
-          <div className={css.loadingFacts}>
-            {[1, 2, 3, 4].map((row) => (
-              <div key={row}>
-                <Skeleton className={css.loadingPill} />
-                <Skeleton className={css.loadingLine} />
-              </div>
-            ))}
+        {decision && (
+          <div className={css.loadingDecision}>
+            <div className={css.loadingDecisionText}>
+              <Skeleton className={css.loadingLine} />
+              <Skeleton />
+            </div>
+            <Skeleton className={css.loadingAction} />
           </div>
         )}
+        <div className={css.loadingFacts}>
+          {(decision ? [1, 2, 3, 4] : [1, 2]).map((row) => (
+            <div key={row}>
+              <Skeleton className={css.loadingPill} />
+              <Skeleton className={css.loadingLine} />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

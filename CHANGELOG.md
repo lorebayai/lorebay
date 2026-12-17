@@ -340,6 +340,16 @@ that depends on a crate under `libs/rust/` can observe.
 - Library: `Verified` and `PersonCaller` carry optional verified `expires_at`;
   `StreamScopes` carries `StreamPresence`. Core exposes live scope and viewer
   resolution reads, and auth exposes `account_is_live` for stream rechecks.
+- The full task read gives `person_id`, the task's sponsor, and
+  `checkpoint_count`, the number of all its checkpoints, on the Web API and
+  MCP. **Breaking (Library):** Core's `Task` has the public fields `person_id`
+  and `checkpoint_count`.
+- The web app serves a task's page at `/<namespace>/<space>/tasks/<key>` in
+  every state, with its result and earlier versions, files, links, history
+  and waiting requests. A task's sponsor, or an owner or admin of the space,
+  can cancel it there once it is Working with a quiet agent or a lapsed claim,
+  or Planned and not started for 24 hours: they give a reason, then confirm
+  the server's preview.
 - When departure cancels a parent, its Planned descendants are canceled too,
   including held plans being released by that departure. Their parent links and
   planner history remain, and their open requests are withdrawn with the

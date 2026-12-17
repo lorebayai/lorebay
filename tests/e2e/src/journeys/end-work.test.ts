@@ -13,6 +13,8 @@ import {
   toolWrite,
   type TaskRecord,
 } from "../flows";
+import { expectLinkNotice } from "../pages/notices";
+import { TaskPage } from "../pages/tasks";
 
 test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
   target,
@@ -130,6 +132,28 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     }
   });
 
+  const [waiting, lapsed, resumed] =
+    await test.step("the agent asks about one task and goes quiet on two", async () => {
+      const waiting = await start("Choose the status page host");
+      const spaces = toolRecord<{
+        items: readonly { caller_person_id: string }[];
+      }>(await agent.call("list_spaces", {}));
+      toolRecord(
+        await toolWrite(agent, "ask_question", {
+          space_id: space.id,
+          to: spaces.items[0]?.caller_person_id,
+          question: "Should the status page stay on our own servers?",
+          task_id: waiting.task_id,
+          wait: true,
+        }),
+      );
+      return [
+        waiting,
+        await start("Review the vendor contract"),
+        await start("Rebuild the search index"),
+      ] as const;
+    });
+
   await test.step("the person previews and confirms abandoned work", async () => {
     cliRecord<TaskRecord>(
       await session.cli.run("task", "show", done.key, "--space", space.slug),
@@ -216,5 +240,79 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       of: null,
     });
     expect(canceledTask.side_effects).toBe(canceled.sideEffects);
+  });
+
+  const taskPage = new TaskPage(session.page, org.web ?? discovery.bases.web);
+  if (!test.needs("surface.space_pages")) {
+    await test.step("the unreleased task page shows the link notice", async () => {
+      await taskPage.open(org.slug, space.slug, waiting.key);
+      await expectLinkNotice(session.page);
+    });
+    return;
+  }
+
+  await test.step("the person reads why the agent failed its task on its page", async () => {
+    await taskPage.open(org.slug, space.slug, failed.key);
+    await taskPage.expectState("Failed");
+    await taskPage.expectText(failed.reason);
+    await taskPage.expectText(failed.tried);
+    await taskPage.expectText(failed.needs);
+    await taskPage.expectText(failed.next);
+  });
+
+  await test.step("the person reads why the agent canceled its task on its page", async () => {
+    await taskPage.open(org.slug, space.slug, canceled.key);
+    await taskPage.expectState("Canceled");
+    await taskPage.expectText(canceled.reason);
+    await taskPage.expectText(canceled.sideEffects);
+  });
+
+  await test.step("both quiet tasks' claims lapsed during the same wait", async () => {
+    for (const { key } of [lapsed, resumed]) {
+      const { claim } = cliRecord<{ claim: { lapsed: boolean } }>(
+        await session.cli.run("task", "show", key, "--space", space.slug),
+      );
+      expect(claim.lapsed).toBe(true);
+    }
+  });
+
+  await test.step("the person confirms the server's preview and cancels a lapsed task from its page", async () => {
+    const reason = "The vendor dropped out";
+    await taskPage.open(org.slug, space.slug, lapsed.key);
+    await taskPage.expectState("Working");
+    const dialog = await taskPage.openCancel("Review the vendor contract");
+    await expect(taskPage.blockedCancel(dialog)).toBeDisabled();
+    await taskPage.cancelReason(dialog).fill(reason);
+    await taskPage.previewCancel(dialog, lapsed.key);
+    await taskPage.confirmCancel(dialog);
+    await taskPage.expectState("Canceled");
+    await taskPage.expectText(reason);
+    const task = toolRecord<TaskRecord>(
+      await agent.call("get_task", { task_id: lapsed.task_id }),
+    );
+    expect(task.state).toBe("canceled");
+    expect(task.state_reason).toBe(reason);
+  });
+
+  await test.step("a confirm is refused, keeps the reason and ends the offer when the agent came back after the preview", async () => {
+    const reason = "No longer needed";
+    await taskPage.open(org.slug, space.slug, resumed.key);
+    const dialog = await taskPage.openCancel("Rebuild the search index");
+    await taskPage.cancelReason(dialog).fill(reason);
+    await taskPage.previewCancel(dialog, resumed.key);
+    toolRecord(
+      await toolWrite(agent, "add_checkpoint", {
+        task_id: resumed.task_id,
+        headline: "Indexed the first half",
+      }),
+    );
+    await taskPage.confirmCancel(dialog);
+    await expect(dialog.getByRole("alert")).toContainText(
+      `${resumed.key} isn’t abandoned, so only its agent ends it.`,
+    );
+    await expect(taskPage.cancelReason(dialog)).toHaveValue(reason);
+    await taskPage.leaveRefusedCancel(dialog);
+    await taskPage.expectState("Working");
+    await taskPage.expectNoCancel("Rebuild the search index");
   });
 });

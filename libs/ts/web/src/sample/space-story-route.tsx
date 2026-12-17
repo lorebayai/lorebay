@@ -2556,6 +2556,7 @@ function taskResultFiles(
             picked.source && !tombstone ? { text: picked.source } : undefined,
           preview: tombstone ? "none" : record.preview,
           tombstone,
+          live: record.kind === "link",
           ...(record.host &&
             !tombstone && {
               host: record.host,

@@ -61,7 +61,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { world } from "@lorebay/ui/story-data";
 import { Tile } from "@lorebay/ui/tile";
 import { ChevronRight } from "lucide-react";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { sharedFrame } from "./frame";
 import {
   addressedTask,
@@ -85,6 +85,8 @@ import { faq } from "./task-documents";
 import { stepUpRecords } from "./people-step-up";
 import { firstReturn, review as crewResultAsk } from "./task-rows";
 import { linkedTaskStates, taskSample } from "./task";
+import { servedReleased, servedScenes } from "./task-served";
+import { useServedCancel, useServedOutline } from "./task-served-session";
 import styles from "./task-story.module.css";
 
 interface TaskStoryProps {
@@ -135,7 +137,7 @@ export function compactTaskPrompt(task: Task, reader: string) {
       if (!failure) return undefined;
       return {
         label: "Copy a prompt to retry",
-        text: `Start a new task linked to ${task.title}: ${href}. Needs: ${failure.needs}. Next: ${failure.next}.`,
+        text: `Start a new task linked to ${task.title}: ${href}. Needs: ${failure.needs ?? ""}. Next: ${failure.next ?? ""}.`,
       };
     }
     case "working":
@@ -281,11 +283,25 @@ function TaskList({
   );
 }
 
-export function TaskStory({
-  state,
-  phone = false,
-  draftAddress,
-}: TaskStoryProps) {
+const phoneMedia = "(width <= 760px)";
+
+function subscribePhone(notify: () => void) {
+  const media = matchMedia(phoneMedia);
+  media.addEventListener("change", notify);
+  return () => {
+    media.removeEventListener("change", notify);
+  };
+}
+
+function useViewportPhone() {
+  return useSyncExternalStore(
+    subscribePhone,
+    () => matchMedia(phoneMedia).matches,
+    () => false,
+  );
+}
+
+export function TaskStory({ state, phone, draftAddress }: TaskStoryProps) {
   return (
     <TaskScenario
       key={`${state}-${String(phone)}`}
@@ -294,7 +310,13 @@ export function TaskStory({
   );
 }
 
-function TaskScenario({ state, phone = false, draftAddress }: TaskStoryProps) {
+function TaskScenario({
+  state,
+  phone: forcedPhone,
+  draftAddress,
+}: TaskStoryProps) {
+  const viewportPhone = useViewportPhone();
+  const phone = forcedPhone ?? viewportPhone;
   const [active, setActive] = useState(state);
   const [started, setStarted] = useState<readonly string[]>([state]);
   const [shortcuts, setShortcuts] = useState(true);
@@ -705,6 +727,8 @@ function TaskState({
   const [decidedNow, setDecidedNow] = useState(false);
   const [reviewer, setReviewer] = useState<string>();
   const [cancelReason, setCancelReason] = useState("");
+  const outline = useServedOutline(state, setChapter);
+  const servedCancel = useServedCancel(state);
   const [sponsorQuestions, setSponsorQuestions] = useState<
     readonly SponsorQuestion[]
   >([]);
@@ -875,10 +899,12 @@ function TaskState({
     record?.readerFrame,
   );
   const webBase = useContext(FrameWebBase);
+  const served = Object.hasOwn(servedScenes, state);
   const frame = {
     ...baseFrame,
     ...record?.readerFrame,
     ...routeScope,
+    ...(served && { released: servedReleased }),
   };
   const selected = frame.spaces.find(({ id }) => id === scene.space);
   const person = [world.me, ...world.people].find(
@@ -958,7 +984,8 @@ function TaskState({
           }
     : undefined;
   const canAct = record?.canAct ?? sample.canAct;
-  const navigation = sampleNavigation(frame, navigate, canAct);
+  const canCancelTask = record?.canAct === false ? false : sample.canCancelTask;
+  const navigation = sampleNavigation(frame, navigate, canAct || canCancelTask);
   const review = stepUpRecords.result;
   const proof = review.subject.authority;
   const addressedReview = record?.requestedReview;
@@ -1049,7 +1076,7 @@ function TaskState({
       canAct={canAct}
       canAccept={record?.canAccept ?? sample.canAccept}
       canAnswer={canAnswer}
-      canCancelTask={record?.canAct === false ? false : sample.canCancelTask}
+      canCancelTask={canCancelTask}
       reviewers={
         record?.workSession
           ? taskReviewers(record.space, record.reader, record.workSession.state)
@@ -1063,6 +1090,7 @@ function TaskState({
       canDecideResult={record?.canReview ?? sample.canAct}
       content={{
         ...sample.content,
+        history: outline?.history ?? sample.content.history,
         now: sample.content.now && {
           ...sample.content.now,
           drafts:
@@ -1071,21 +1099,26 @@ function TaskState({
               : sample.content.now.drafts?.map((draft) => ({
                   ...draft,
                   href: draftAddress,
+                  url: undefined,
                 })),
           suggestions,
         },
       }}
-      onSuggest={(words) => {
-        setSuggestions((prior) => [
-          ...prior,
-          {
-            id: `suggestion-${String(suggestionCounter)}`,
-            words,
-            sent: "just now",
-          },
-        ]);
-        setSuggestionCounter((count) => count + 1);
-      }}
+      onSuggest={
+        served
+          ? undefined
+          : (words) => {
+              setSuggestions((prior) => [
+                ...prior,
+                {
+                  id: `suggestion-${String(suggestionCounter)}`,
+                  words,
+                  sent: "just now",
+                },
+              ]);
+              setSuggestionCounter((count) => count + 1);
+            }
+      }
       onWithdrawSuggestion={(id) => {
         setSuggestions((prior) =>
           prior.map((suggestion) =>
@@ -1123,8 +1156,12 @@ function TaskState({
       onVersionChange={setVersion}
       chapter={chapter}
       onChapterChange={setChapter}
+      historyPage={outline?.historyPage}
       mode={mode}
-      onModeChange={setMode}
+      onModeChange={(next) => {
+        servedCancel?.reset();
+        setMode(next);
+      }}
       dialog={dialog}
       onDialogChange={(next) => {
         if (next) setVerdictBasis(readBasis);
@@ -1145,6 +1182,10 @@ function TaskState({
       decidedNow={decidedNow}
       reviewer={reviewer}
       cancelReason={cancelReason}
+      cancelPending={servedCancel?.pending}
+      cancelPreview={servedCancel?.preview}
+      cancelError={servedCancel?.error}
+      cancelRefused={servedCancel?.refused}
       sponsorQuestions={
         record?.sentQuestions ??
         (record?.workSession && task?.href
@@ -1308,23 +1349,29 @@ function TaskState({
         else setOutcomes((prior) => ({ ...prior, [testedVersion]: next }));
       }}
       onCancel={(reason) => {
-        if (record?.workSession && record.workAccess && task)
+        if (servedCancel) servedCancel.send();
+        else if (record?.workSession && record.workAccess && task) {
           changeTaskWork(record.workSession, record.workAccess, task, {
             kind: "cancel",
             reason,
             at: Date.now(),
           });
-        else setCancelReason(reason);
+          setMode("ask");
+        } else setCancelReason(reason);
       }}
-      onAskSponsor={(topic, words) => {
-        if (record?.workSession && record.workAccess && task)
-          changeTaskWork(record.workSession, record.workAccess, task, {
-            kind: "question",
-            topic,
-            words,
-          });
-        else setSponsorQuestions((prior) => [...prior, { topic, words }]);
-      }}
+      onAskSponsor={
+        served
+          ? undefined
+          : (topic, words) => {
+              if (record?.workSession && record.workAccess && task)
+                changeTaskWork(record.workSession, record.workAccess, task, {
+                  kind: "question",
+                  topic,
+                  words,
+                });
+              else setSponsorQuestions((prior) => [...prior, { topic, words }]);
+            }
+      }
       onTakeBackVerdict={() => {
         setVoidedVerdict({
           who: scene.viewer,

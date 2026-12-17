@@ -1,4 +1,4 @@
-const figure = /(\bv\d+(?:\.\d+)*|[$+]?\d[\d,.:]*%?)/u;
+const figure = /(\bv\d+(?:\.\d+)*|[$+]?\d[\d,.:]*(?:\s?(?:[KMGT]?B)\b|%)?)/u;
 
 export function Figures({
   text,

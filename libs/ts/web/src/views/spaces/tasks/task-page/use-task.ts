@@ -19,11 +19,16 @@ import {
   type ReactNode,
 } from "react";
 import type { FileRecord } from "./files-model";
-import type { HistoryChapter, HistoryRequest } from "./history/history";
+import type {
+  HistoryChapter,
+  HistoryPage,
+  HistoryRequest,
+} from "./history/history";
 import type { Ask, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
+import { resultTabs, shownTab } from "./result-tabs";
 import { requiresInboxHandoff } from "../../../../api/requests";
 import type { StepUpDecision } from "../../requests/step-up/model";
 import type {
@@ -166,8 +171,14 @@ export interface TaskPageViewProps extends SceneNavigation {
   fileComments?: readonly FileComment[];
   resultComments?: RecordComments;
   resultVersions?: readonly number[];
+  versionPage?: {
+    /** The version being read. */
+    loading?: number;
+    error?: string;
+    onRetry: () => void;
+  };
   reading?: ReviewReading;
-  confidence: { level: string; words: string };
+  confidence?: { level: string; words: string };
   earlierVerdicts: readonly EarlierVerdict[];
   mode?: Mode;
   onModeChange?: (mode: Mode) => void;
@@ -180,6 +191,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   onVersionChange: (version: number) => void;
   chapter?: number;
   onChapterChange: (chapter: number | undefined) => void;
+  /** Set when `content.history` holds only the checkpoints read so far. */
+  historyPage?: HistoryPage;
   decisionOpen?: boolean;
   onDecisionOpenChange: (open: boolean) => void;
   dialog?: Verdict | null;
@@ -193,6 +206,13 @@ export interface TaskPageViewProps extends SceneNavigation {
   decidedNow?: boolean;
   reviewer?: string | null;
   cancelReason?: string;
+  cancelPending?: boolean;
+  /** The server's sentence to confirm, once it has answered with one. */
+  cancelPreview?: string;
+  /** Why the last cancel was refused. */
+  cancelError?: string;
+  /** Set once the server says the task can't be canceled. */
+  cancelRefused?: boolean;
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
   undoable?: boolean;
@@ -206,7 +226,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   documents: readonly Doc[];
   files: readonly FileRecord[];
   planSheet: string;
-  details: {
+  details?: {
     next: string;
     decisions: readonly string[];
     deadEnd: string;
@@ -319,7 +339,6 @@ export function useTask(
     verdict = null,
     dialog: verdictDialog = null,
     previewFile = null,
-    tab,
     chapter,
     decidedNow = false,
     answerRecord: answer = null,
@@ -343,6 +362,12 @@ export function useTask(
     props.taskId,
     version,
   );
+  const tabs =
+    base.kind === "result" || base.kind === "delivered"
+      ? resultTabs(props, base.kind, Boolean(result))
+      : [];
+  const tab =
+    props.embedded || !tabs.length ? props.tab : shownTab(tabs, props.tab);
   const writable = !!props.navigation.permissions?.has("write_content");
   const commentsReleased = isReleased("comments", props.navigation.released);
   const sourceComments =
@@ -373,13 +398,11 @@ export function useTask(
     handledCommentJump.current = commentJump;
   }, [commentJump, phone, sourceComments, resultCommentsHeading, tab]);
   const latestVersion = props.latestVersion ?? (stale ? undefined : version);
-  const canAct =
-    props.availability === "ready" &&
-    writable &&
-    props.canAct === true &&
-    !props.cancelReason;
+  const changeable =
+    props.availability === "ready" && writable && !props.cancelReason;
+  const canAct = changeable && props.canAct === true;
+  const canCancelTask = changeable && props.canCancelTask === true;
   const isSponsor = props.isSponsor ?? false;
-  const canCancelTask = canAct && props.canCancelTask === true;
   const currentVerdict =
     verdict ??
     (base.word === "Accepted"
@@ -394,12 +417,21 @@ export function useTask(
   const isWorking = base.kind === "now" && base.word === "Working";
   const quietPrompt =
     canAct && isSponsor ? props.content.now?.quietPrompt : undefined;
-  const [authority, setAuthority] = useState(canAct);
-  if (authority !== canAct) {
-    setAuthority(canAct);
-    setDraftMode("ask");
+  const [authority, setAuthority] = useState({ canAct, canCancelTask });
+  if (
+    authority.canAct !== canAct ||
+    authority.canCancelTask !== canCancelTask
+  ) {
+    setAuthority({ canAct, canCancelTask });
+    if (
+      (authority.canAct && !canAct) ||
+      (authority.canCancelTask && !canCancelTask)
+    )
+      setDraftMode("ask");
   }
-  const mode = canAct ? (props.mode ?? draftMode) : "ask";
+  const chosenMode = props.mode ?? draftMode;
+  const allowed = chosenMode === "cancel" ? canCancelTask : canAct;
+  const mode = allowed ? chosenMode : "ask";
   const setMode = props.onModeChange ?? setDraftMode;
   const openDecision = props.onDecisionOpenChange;
   const setShowComments = props.onShowCommentsChange;
@@ -869,6 +901,7 @@ export function useTask(
     },
     undoable: held,
     tab,
+    tabs,
     setTab,
     previewFile,
     resultFile,
@@ -898,7 +931,6 @@ export function useTask(
     cancel: (reason: string) => {
       if (!canCancelTask || !reason.trim()) return;
       props.onCancel(reason.trim());
-      setMode("ask");
     },
     cancelReason: props.cancelReason ?? "",
     fileComments: commentsReleased ? props.fileComments : undefined,

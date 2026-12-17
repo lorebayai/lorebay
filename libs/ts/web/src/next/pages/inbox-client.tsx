@@ -24,10 +24,7 @@ import {
 } from "../../api/requests";
 import { matchRoute } from "../../routes";
 import type { FrameData } from "../../server/frame";
-import {
-  newIdempotencyKey,
-  type ActionResult,
-} from "../../shell/action-result";
+import { newIdempotencyKey } from "../../shell/action-result";
 import type { NotificationGroup } from "../../slots";
 import { useAppNavigate } from "../../shell/navigation";
 import { usePageRoutes } from "../../shell/page-routes";
@@ -87,6 +84,7 @@ import {
   reversalBinding,
   updateActivity,
 } from "./inbox-projection";
+import { networkResult } from "./network-result";
 
 const phoneMedia = "(width <= 760px)";
 const noHold = new Set<string>();
@@ -259,27 +257,6 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
         left.goal === right.goal &&
         left.revision === right.revision
       );
-  }
-}
-
-async function networkResult<T extends ActionResult<unknown>>(
-  run: () => Promise<T>,
-  detail: string,
-) {
-  try {
-    return await run();
-  } catch (error) {
-    if (
-      !(
-        error instanceof TypeError &&
-        /^(?:failed to fetch|fetch failed|load failed|network(?:error| error))/i.test(
-          error.message,
-        )
-      ) &&
-      !(error instanceof DOMException && error.name === "NetworkError")
-    )
-      throw error;
-    return { ok: false as const, code: "unavailable", detail };
   }
 }
 

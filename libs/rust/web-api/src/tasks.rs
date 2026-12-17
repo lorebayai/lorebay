@@ -580,6 +580,9 @@ pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
+    person_id: String,
+    /// Every checkpoint of the task, not only the outline page.
+    checkpoint_count: u64,
     #[schema(required = true)]
     state_changed_by: Option<String>,
     #[schema(required = true)]
@@ -1239,6 +1242,8 @@ impl TryFrom<TaskRead> for TaskResponse {
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
         Ok(Self::builder()
+            .person_id(task.person_id.clone())
+            .checkpoint_count(task.checkpoint_count)
             .waiting_requests(
                 read.waiting_requests
                     .into_iter()

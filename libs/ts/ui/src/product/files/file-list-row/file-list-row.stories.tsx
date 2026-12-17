@@ -180,6 +180,38 @@ function CopyActions({ phone = false }) {
   );
 }
 
+function MetadataOnly({ phone = false }) {
+  const [picked, setPicked] = useState("");
+  return (
+    <>
+      <ul aria-label="Files">
+        <FileListRow
+          id="metadata"
+          title="Dispatcher handoff notes"
+          description="12 KB · Notes from the support rehearsal"
+          cover={{ kind: "document" }}
+          phone={phone}
+          action={{
+            label: "Download",
+            icon: Download,
+            onSelect: () => {
+              setPicked("Downloaded Dispatcher handoff notes");
+            },
+          }}
+        />
+        <FileListRow
+          id="metadata-plain"
+          title="Crew rollout checklist"
+          description="PDF · 84 KB"
+          cover={{ kind: "pdf" }}
+          phone={phone}
+        />
+      </ul>
+      <p role="status">{picked}</p>
+    </>
+  );
+}
+
 const meta = {
   title: "Product/Files/FileListRow",
   component: FileRows,
@@ -224,4 +256,13 @@ export const ReviewQueueOnPhone: Story = {
     </main>
   ),
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MetadataOnlyRows: Story = {
+  render: ({ phone }) => <MetadataOnly phone={phone} />,
+};
+export const MetadataOnlyRowsOnPhone: Story = {
+  ...Phone,
+  ...MetadataOnlyRows,
+  args: { phone: true },
 };

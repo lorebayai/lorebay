@@ -103,6 +103,8 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   confirmDisabled?: boolean;
   /** Set only while the call is in flight. Passing it, even as false, keeps a disabled confirm button focusable. */
   confirmLoading?: boolean;
+  /** Kept beside the spinner while the call is in flight. */
+  confirmLoadingLabel?: string;
   cancelLabel: ReactNode;
   tone?: "default" | "danger";
   layout?: "sectioned" | "membership-departure";
@@ -383,6 +385,7 @@ function ConfirmDialogBody(
     confirmLabel,
     confirmDisabled,
     confirmLoading,
+    confirmLoadingLabel,
     cancelLabel,
     onConfirm,
   } = props;
@@ -423,10 +426,17 @@ function ConfirmDialogBody(
       .filter(Boolean)
       .join(" ") || undefined;
 
+  const cancelDisabled = confirmLoading === true;
   const cancelAction = (
     <Close
       key="cancel"
       data-confirm-cancel=""
+      {...(cancelDisabled
+        ? { "aria-disabled": true, "data-disabled": "" }
+        : undefined)}
+      onClick={(event) => {
+        if (cancelDisabled) event.preventDefault();
+      }}
       render={
         <Button
           size="page-action"
@@ -442,8 +452,7 @@ function ConfirmDialogBody(
   const confirmAction = (
     <Close
       key="confirm"
-      aria-disabled={blocked || undefined}
-      data-blocked={blocked ? "" : undefined}
+      {...(blocked ? { "aria-disabled": true, "data-blocked": "" } : undefined)}
       value="confirm"
       action={onConfirm}
       onClick={(event) => {
@@ -455,6 +464,7 @@ function ConfirmDialogBody(
           size="page-action"
           disabled={confirmDisabled}
           loading={confirmLoading}
+          loadingLabel={confirmLoadingLabel}
           focusableWhenDisabled={confirmLoading !== undefined}
           variant={
             blocked ? "secondary" : tone === "danger" ? "danger" : "primary"

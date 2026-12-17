@@ -36,6 +36,7 @@ import {
   type FileState,
 } from "./task-files";
 import { taskAddress, taskShortLink } from "./task-address";
+import { servedContent, servedScenes, servedSample } from "./task-served";
 import { goalAddress, notInForceGoal } from "./space-goals";
 import {
   resultHistory,
@@ -266,7 +267,10 @@ const baseVariants = {
     facts: [{ id: "agent", label: "Agent", value: "Quill", who: "Quill" }],
   },
 } satisfies Record<string, Scene>;
-const variants: Partial<Record<string, Scene>> = { ...baseVariants };
+const variants: Partial<Record<string, Scene>> = {
+  ...baseVariants,
+  ...servedScenes,
+};
 variants.cancel = baseVariants["working-quiet"];
 variants["delivered-details"] = scenes.delivered;
 variants["delivered-tested"] = scenes.delivered;
@@ -339,7 +343,7 @@ Object.assign(variants, {
     why: "Blocked by T-38 · canceled",
     facts: scenes.planned.facts.filter(({ id }) => id !== "starts"),
   },
-  "not-in-plan": { ...scenes.working, why: "left out of Quill's plan" },
+  "not-in-plan": { ...scenes.working, why: "left out of Quill’s plan" },
   "not-in-force": {
     id: "T-97",
     spaceId: "crew",
@@ -425,6 +429,7 @@ const interviewEmails: NowContent = {
   ],
   drafts: [
     {
+      id: "d-1",
       label: "Interview follow-ups",
       href:
         routePath("files", { namespace: world.org.slug, space: "research" }) +
@@ -455,6 +460,7 @@ const refundSteps: NowContent = {
   ],
   drafts: [
     {
+      id: "d-2",
       label: "Matched orders",
       href:
         routePath("files", { namespace: world.org.slug, space: "ops" }) +
@@ -479,6 +485,7 @@ const supportMacros: NowContent = {
   ],
   drafts: [
     {
+      id: "d-3",
       label: "Support replies",
       href:
         routePath("files", { namespace: world.org.slug, space: "ops" }) +
@@ -621,13 +628,27 @@ function taskRecordFor(scene: Scene): TaskPageViewProps["taskRecord"] {
         peopleSteppedIn: [{ who: firstReturn.who, words: firstReturn.words }],
       };
     case "T-51":
-      return { started: "Nov 21", ended: "Nov 23", related: common };
+      return {
+        started: "Nov 21",
+        ended: "Nov 23",
+        related: common,
+        peopleSteppedIn: [],
+      };
     case "T-29":
-      return { started: "Nov 23", ended: "Nov 24", related: common };
+      return {
+        started: "Nov 23",
+        ended: "Nov 24",
+        related: common,
+        peopleSteppedIn: [],
+      };
     case "T-44":
-      return { ended: "Today, 3 h ago", related: common };
+      return {
+        ended: "Today, 3 h ago",
+        related: common,
+        peopleSteppedIn: [],
+      };
     default:
-      return { related: common };
+      return { related: common, peopleSteppedIn: [] };
   }
 }
 
@@ -637,6 +658,23 @@ const suggestion = {
   sent: "Nov 25, 07:12",
 };
 const pickedUpSuggestion = { ...suggestion, pickedUp: "Nov 25, 09:49" };
+
+export function taskSample(
+  state: string,
+  phone: boolean,
+  reconnected: boolean,
+  versionSeen: boolean,
+  started: readonly string[],
+) {
+  const sample = baseTaskSample(
+    state,
+    phone,
+    reconnected,
+    versionSeen,
+    started,
+  );
+  return servedSample(state, sample);
+}
 
 const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
   {
@@ -838,7 +876,7 @@ const knownScenes: Partial<Record<string, Scene>> = scenes;
 const sceneFor = (state: string): Scene =>
   variants[state] ?? knownScenes[state] ?? scenes.review;
 
-export function taskSample(
+function baseTaskSample(
   state: string,
   phone: boolean,
 
@@ -850,6 +888,7 @@ export function taskSample(
   const empty = state === "empty";
   const content: TaskPageViewProps["content"] =
     lifecycleSamples[state] ??
+    servedContent[state] ??
     supportingSamples[state] ??
     supportingSamples[sceneFor(state).kind] ??
     {};
@@ -903,7 +942,7 @@ export function taskSample(
         ...scene.ask,
         prompt: {
           ...scene.ask.prompt,
-          text: `Start a new task linked to ${subject}. Last next step: ${next}. It needs: ${needs}.`,
+          text: `Start a new task linked to ${subject}. Last next step: ${next ?? ""}. It needs: ${needs ?? ""}.`,
         },
       },
     };
@@ -1064,7 +1103,12 @@ export function taskSample(
         : fileState === "first"
           ? requested.slice(0, 1)
           : requested,
-    files: (delivered ? [summaryFile] : records).map(withPreview),
+    files: (delivered
+      ? [summaryFile]
+      : ["failed", "canceled", "planned"].includes(scene.kind)
+        ? []
+        : records
+    ).map(withPreview),
     planSheet: delivered ? "" : planSheet,
     fileComments: comments,
     confidence: delivered

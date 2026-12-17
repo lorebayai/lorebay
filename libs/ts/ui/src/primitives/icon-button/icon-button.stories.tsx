@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Archive, Check, Ellipsis, Search } from "lucide-react";
+import { Archive, Check, ChevronRight, Ellipsis, Search } from "lucide-react";
 import { GoalActionsStory } from "./goal-actions-story";
 import { IconButton } from "./icon-button";
 import styles from "./icon-button-stories.module.css";
@@ -24,6 +24,12 @@ export const FocusableDisabled: Story = {
     disabled: true,
     focusableWhenDisabled: true,
   },
+};
+export const Loading: Story = {
+  args: { icon: ChevronRight, label: "Loading more chapters", loading: true },
+};
+export const LoadingSecondary: Story = {
+  args: { ...Loading.args, variant: "secondary" },
 };
 export const Pressed: Story = { args: { "aria-pressed": true } };
 export const GoalActions: Story = { render: () => <GoalActionsStory /> };

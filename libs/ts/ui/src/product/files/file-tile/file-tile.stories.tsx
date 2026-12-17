@@ -307,3 +307,33 @@ export const SupportingRowsOnPhone: Story = {
     <Scene>{(tell) => <TaskFiles phone supportingOpen tell={tell} />}</Scene>
   ),
 };
+
+function NothingToOpen() {
+  const preview = { kind: "pdf", draw: "doc", title: "", sub: "" } as const;
+  return (
+    <div>
+      <FileTile
+        plain
+        draft
+        variant="row"
+        name="support-macros.md"
+        preview={preview}
+      />
+      <FileTile
+        plain
+        variant="row"
+        name="plan-limits.csv"
+        kind="Spreadsheet"
+        size="12 KB"
+        age="2 h"
+        preview={preview}
+      />
+    </div>
+  );
+}
+
+export const NothingToOpenRows: Story = { render: () => <NothingToOpen /> };
+export const NothingToOpenRowsOnPhone: Story = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <NothingToOpen />,
+};

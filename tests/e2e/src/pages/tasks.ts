@@ -1,0 +1,190 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { at } from "../address";
+
+/** A task's page in a space, with its history, files and cancel dialog. */
+export class TaskPage {
+  constructor(
+    private readonly page: Page,
+    private readonly web: string,
+  ) {}
+
+  async open(namespace: string, space: string, key: string): Promise<void> {
+    const address = at(
+      this.web,
+      `${encodeURIComponent(namespace)}/${encodeURIComponent(space)}/tasks/${encodeURIComponent(key)}`,
+    );
+    await this.page.goto(address.href);
+  }
+
+  async expectTitle(title: string): Promise<void> {
+    await expect(
+      this.page.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+  }
+
+  async expectState(word: string): Promise<void> {
+    await expect(this.page.locator("[data-task-status]").first()).toContainText(
+      word,
+    );
+  }
+
+  async expectText(text: string): Promise<void> {
+    await expect(this.page.getByText(text, { exact: true })).toBeVisible();
+  }
+
+  async openHistory(): Promise<void> {
+    await this.page
+      .getByRole("button", { name: /^(Open outline|History)/ })
+      .click();
+    await expect(
+      this.page.getByRole("heading", { name: "How it got here" }),
+    ).toBeVisible();
+  }
+
+  private chapters(): Locator {
+    return this.page.getByRole("group", { name: "Chapters", exact: true });
+  }
+
+  chapter(headline: string): Locator {
+    return this.chapters().getByRole("button", {
+      name: headline,
+      exact: true,
+    });
+  }
+
+  /** Expects the page to lead with the checkpoint's headline and the agent who recorded it. */
+  async expectLatestCheckpoint(agent: string, headline: string): Promise<void> {
+    await expect(
+      this.page.getByText(`${agent} says`, { exact: true }),
+    ).toBeVisible();
+    await expect(this.page.getByText(headline, { exact: true })).toBeVisible();
+  }
+
+  async expectCurrentChapter(headline: string): Promise<void> {
+    await expect(this.chapters().locator('[aria-current="step"]')).toHaveText(
+      headline,
+    );
+  }
+
+  /** Expects the folded history to give the task's whole checkpoint count. */
+  async expectCheckpointCount(count: number): Promise<void> {
+    await expect(
+      this.page.getByRole("button", {
+        name: `History ${String(count)} checkpoints`,
+      }),
+    ).toBeVisible();
+  }
+
+  async nextChapter(): Promise<void> {
+    await this.chapters()
+      .getByRole("button", { name: "Next chapter", exact: true })
+      .click();
+  }
+
+  /** Expects the Details tab to give the result's headline in its agent's words. */
+  async expectHeadline(agent: string, headline: string): Promise<void> {
+    await this.page.getByRole("tab", { name: "Details", exact: true }).click();
+    await expect(
+      this.page.getByRole("definition").filter({ hasText: `${agent} says` }),
+    ).toContainText(headline);
+  }
+
+  async openFiles(): Promise<void> {
+    await this.page.getByRole("tab", { name: "Files", exact: true }).click();
+  }
+
+  /** Expects the Files tab to list a file with its summary. */
+  async expectFile(name: string, summary: string): Promise<void> {
+    const row = this.page.getByRole("listitem").filter({ hasText: name });
+    await expect(row).toContainText(summary);
+  }
+
+  /** Expects the Files tab's Links to list a link with its host, and its preview to open the address. */
+  async expectLink(title: string, address: string): Promise<void> {
+    const row = this.page
+      .getByRole("region", { name: "Links", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: title });
+    await expect(row).toContainText(new URL(address).host);
+    await row.getByRole("button", { name: title }).first().click();
+    const source = this.page.getByRole("link", { name: "Open source" });
+    await expect(source).toHaveAttribute("href", address);
+    await expect(source).toHaveAttribute("target", "_blank");
+  }
+
+  private async openMenu(title: string): Promise<void> {
+    await this.page
+      .getByRole("button", { name: `More for ${title}`, exact: true })
+      .click();
+  }
+
+  private cancelItem(): Locator {
+    return this.page.getByRole("menuitem", {
+      name: "Cancel task…",
+      exact: true,
+    });
+  }
+
+  async expectNoCancel(title: string): Promise<void> {
+    await this.openMenu(title);
+    await expect(
+      this.page.getByRole("menuitem", { name: "Copy task link", exact: true }),
+    ).toBeVisible();
+    await expect(this.cancelItem()).toHaveCount(0);
+  }
+
+  async openCancel(title: string): Promise<Locator> {
+    await this.openMenu(title);
+    await this.cancelItem().click();
+    const dialog = this.cancelDialog();
+    await expect(dialog).toBeVisible();
+    return dialog;
+  }
+
+  private cancelDialog(): Locator {
+    return this.page.getByRole("alertdialog").or(this.page.getByRole("dialog"));
+  }
+
+  cancelReason(dialog: Locator): Locator {
+    return dialog.getByLabel("Reason (required)", { exact: true });
+  }
+
+  /** The cancel action while no reason is given. */
+  blockedCancel(dialog: Locator): Locator {
+    return dialog.getByRole("button", {
+      name: "Add a reason to cancel",
+      exact: true,
+    });
+  }
+
+  /** The reason step's action once a reason is given. */
+  sendReason(dialog: Locator): Locator {
+    return dialog.getByRole("button", { name: "Cancel task", exact: true });
+  }
+
+  /** Sends the reason, and expects the server's sentence about the task to take the focus. */
+  async previewCancel(dialog: Locator, key: string): Promise<void> {
+    await this.sendReason(dialog).click();
+    await expect(
+      dialog.getByText(new RegExp(`^Cancel ${key}\\? Closes the task\\.`, "u")),
+    ).toBeFocused();
+  }
+
+  /** Closes a refused cancel, which offers no second try. */
+  async leaveRefusedCancel(dialog: Locator): Promise<void> {
+    await expect(
+      dialog.getByRole("button", { name: "Yes, cancel task", exact: true }),
+    ).toBeDisabled();
+    await dialog
+      .getByRole("button", { name: "Keep the task", exact: true })
+      .click();
+    await expect(dialog).toBeHidden();
+  }
+
+  async confirmCancel(dialog: Locator): Promise<void> {
+    await dialog
+      .getByRole("button", { name: "Yes, cancel task", exact: true })
+      .click();
+  }
+}

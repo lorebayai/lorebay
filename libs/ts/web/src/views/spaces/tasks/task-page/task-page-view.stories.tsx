@@ -8,7 +8,7 @@ import { SpaceStoryDestination } from "../../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../../sample/story-session";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { TasksListStory } from "../../../../sample/tasks-list-story";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   refuseClipboard,
   trackClipboardRefusal,
@@ -118,6 +118,125 @@ export const AcceptedOthers: Story = {
 export const AcceptedOthersPhone: Story = {
   name: "Accepted · seen by others on a phone",
   args: { state: "accepted-others", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DoneWithMarkdownResult: Story = {
+  name: "A done task with a Markdown result",
+  args: { state: "served-done" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const codeBlock = await canvas.findByRole("region", { name: "Code block" });
+    await waitFor(async () => {
+      await expect(codeBlock).toHaveAttribute("data-markdown-scroll", "");
+      await expect(codeBlock).not.toHaveAttribute("data-fade-start");
+      await expect(codeBlock).toHaveAttribute("data-fade-end", "");
+    });
+  },
+};
+
+export const DoneWithMarkdownResultPhone: Story = {
+  name: "A done task with a Markdown result on a phone",
+  args: { state: "served-done", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const table = await canvas.findByRole("region", {
+      name: "Table, scrolls sideways",
+    });
+    const codeBlock = await canvas.findByRole("region", { name: "Code block" });
+    await waitFor(async () => {
+      await expect(table).toHaveAttribute("data-markdown-scroll", "");
+      await expect(table).not.toHaveAttribute("data-fade-start");
+      await expect(table).toHaveAttribute("data-fade-end", "");
+      await expect(codeBlock).toHaveAttribute("data-markdown-scroll", "");
+      await expect(codeBlock).not.toHaveAttribute("data-fade-start");
+      await expect(codeBlock).toHaveAttribute("data-fade-end", "");
+    });
+  },
+};
+
+export const DoneWithLinks: Story = {
+  name: "A task with links",
+  args: { state: "served-links" },
+};
+
+export const DoneWithLinksPhone: Story = {
+  name: "A task with links on a phone",
+  args: { state: "served-links", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const WorkingWithResultSoFar: Story = {
+  name: "A working task with a result so far",
+  args: { state: "served-working" },
+};
+
+export const WorkingWithResultSoFarPhone: Story = {
+  name: "A working task with a result so far on a phone",
+  args: { state: "served-working", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FailedWithReasonOnly: Story = {
+  name: "A failed task with only its reason",
+  args: { state: "served-failed" },
+};
+
+export const FailedWithReasonOnlyPhone: Story = {
+  name: "A failed task with only its reason on a phone",
+  args: { state: "served-failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FailedWithDetails: Story = {
+  name: "A failed task with tried, needs and next",
+  args: { state: "served-failed-details" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("Tried")).toBeVisible();
+    await expect(
+      canvas.getByText(/default deck password twice/u),
+    ).toBeVisible();
+    await expect(canvas.getByText("Needs")).toBeVisible();
+    await expect(canvas.getByText("Next")).toBeVisible();
+  },
+};
+
+export const FailedWithDetailsPhone: Story = {
+  ...FailedWithDetails,
+  name: "A failed task with tried, needs and next on a phone",
+  args: { state: "served-failed-details", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CanceledWithPartialResult: Story = {
+  name: "A canceled task with a partial result",
+  args: { state: "served-canceled" },
+};
+
+export const CanceledWithPartialResultPhone: Story = {
+  name: "A canceled task with a partial result on a phone",
+  args: { state: "served-canceled", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CanceledWithSideEffects: Story = {
+  name: "A canceled task with side effects",
+  args: { state: "served-canceled-side-effects" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("Side effects")).toBeVisible();
+    await expect(
+      canvas.getByText(/Removed the draft blog post/u),
+    ).toBeVisible();
+  },
+};
+
+export const CanceledWithSideEffectsPhone: Story = {
+  ...CanceledWithSideEffects,
+  name: "A canceled task with side effects on a phone",
+  args: { state: "served-canceled-side-effects", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -349,6 +468,131 @@ export const CancelTask: Story = {
 export const CancelTaskPhone: Story = {
   name: "Cancel a task on a phone",
   args: { state: "cancel", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const cancelReason = "Support is writing these notes themselves.";
+
+async function submitCancel({
+  canvasElement,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
+  const page = within(canvasElement.ownerDocument.body);
+  const reason = await page.findByRole("textbox", {
+    name: "Reason (required)",
+  });
+  await userEvent.type(reason, cancelReason);
+  await userEvent.click(page.getByRole("button", { name: "Cancel task" }));
+  await expect(reason).toHaveValue(cancelReason);
+  return page;
+}
+
+export const CancelPending: Story = {
+  name: "Cancel pending",
+  args: { state: "served-cancel-pending" },
+  async play(context) {
+    const page = await submitCancel(context);
+    await expect(
+      page.getByRole("button", { name: "Cancel task" }),
+    ).toHaveAttribute("aria-busy", "true");
+    const keep = page.getByRole("button", { name: "Keep the task" });
+    await expect(keep).toHaveAttribute("aria-disabled", "true");
+    await expect(keep).toHaveAttribute("data-disabled", "");
+    await context.userEvent.click(keep);
+    await expect(page.getByRole("alertdialog")).toBeInTheDocument();
+  },
+};
+
+export const CancelPendingPhone: Story = {
+  ...CancelPending,
+  name: "Cancel pending on a phone",
+  args: { ...CancelPending.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+async function previewCancel(
+  context: Parameters<NonNullable<Story["play"]>>[0],
+) {
+  const page = await submitCancel(context);
+  const sentence = await page.findByText(
+    (_content, element) =>
+      element?.tagName === "SPAN" &&
+      element.hasAttribute("tabindex") &&
+      /^Cancel T-62\? Closes the task\. Harbor can keep working\. Miles Carter is told why\.$/u.test(
+        element.textContent.replace(/\s+/gu, " ").trim(),
+      ),
+    undefined,
+    { timeout: 3_000 },
+  );
+  await expect(sentence).toHaveFocus();
+  const confirm = page.getByRole("button", { name: "Yes, cancel task" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  return { page, confirm };
+}
+
+export const CancelConfirmation: Story = {
+  name: "Cancel confirmation",
+  args: { state: "served-cancel-confirm" },
+  async play(context) {
+    await previewCancel(context);
+  },
+};
+
+export const CancelConfirmationPhone: Story = {
+  ...CancelConfirmation,
+  name: "Cancel confirmation on a phone",
+  args: { ...CancelConfirmation.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CancelConfirmPending: Story = {
+  name: "Cancel confirm pending",
+  args: { state: "served-cancel-confirm" },
+  async play(context) {
+    const { page, confirm } = await previewCancel(context);
+    await context.userEvent.click(confirm);
+    await expect(confirm).toHaveAttribute("aria-busy", "true");
+    await expect(confirm).toHaveAttribute("data-loading", "");
+    const keep = page.getByRole("button", { name: "Keep the task" });
+    await expect(keep).toHaveAttribute("aria-disabled", "true");
+    await expect(keep).toHaveAttribute("data-disabled", "");
+    await context.userEvent.click(keep);
+    await expect(page.getByRole("alertdialog")).toBeInTheDocument();
+  },
+};
+
+export const CancelConfirmPendingPhone: Story = {
+  ...CancelConfirmPending,
+  name: "Cancel confirm pending on a phone",
+  args: { ...CancelConfirmPending.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CancelRefused: Story = {
+  name: "Cancel refused",
+  args: { state: "served-cancel-refused" },
+  async play(context) {
+    const { page, confirm } = await previewCancel(context);
+    await context.userEvent.click(confirm);
+    await expect(
+      await page.findByRole("alert", undefined, { timeout: 3_000 }),
+    ).toHaveTextContent("T-62 isn’t abandoned, so only its agent ends it.");
+    const refusedConfirm = page.getByRole("button", {
+      name: "Yes, cancel task",
+    });
+    await expect(refusedConfirm).toBeVisible();
+    await expect(refusedConfirm).toHaveAttribute("aria-disabled", "true");
+    await expect(refusedConfirm).toHaveAttribute("data-disabled", "");
+    await expect(
+      page.getByRole("textbox", { name: "Reason (required)" }),
+    ).toHaveValue(cancelReason);
+  },
+};
+
+export const CancelRefusedPhone: Story = {
+  ...CancelRefused,
+  name: "Cancel refused on a phone",
+  args: { ...CancelRefused.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

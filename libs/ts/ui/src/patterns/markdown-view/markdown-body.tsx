@@ -173,11 +173,11 @@ function Table({
 
 const headings = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
-type MarkdownBodyProps = {
+export type MarkdownBodyProps = {
   markdown: string;
   headingLevel: 1 | 2 | 3 | 4;
-  /** The Markdown depth that takes `headingLevel`; shallower headings take it too. */
-  topDepth?: number;
+  /** The Markdown depth that takes `headingLevel`, or `"first"` for the first heading's; shallower headings take it too. */
+  topDepth?: number | "first";
   entries: Entries | undefined;
   preserveListStart?: boolean;
 };
@@ -193,12 +193,16 @@ export function MarkdownBody({
   entries,
   preserveListStart = false,
 }: MarkdownBodyProps) {
-  return parseMarkdown(markdown).map((block) => {
+  const blocks = parseMarkdown(markdown);
+  const top =
+    topDepth === "first"
+      ? (blocks.find((block) => block.kind === "heading")?.depth ?? 0)
+      : topDepth;
+  return blocks.map((block) => {
     switch (block.kind) {
       case "heading": {
         const Heading =
-          headings[headingRank(headingLevel, block.depth, topDepth) - 1] ??
-          "h6";
+          headings[headingRank(headingLevel, block.depth, top) - 1] ?? "h6";
         return (
           <Heading
             className={styles.heading}

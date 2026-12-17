@@ -6,7 +6,7 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { ChevronRight, Download, Pin } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Link } from "../../../primitives/link";
@@ -27,22 +27,43 @@ export type FileTileProps = Omit<PartProps<"a">, "children"> & {
   size?: string;
   age?: string;
   version?: string;
-  kind?: string;
+  kind?: ReactNode;
   author?: ActorIdentity;
   draft?: boolean;
+  /** Draws the tile as plain content, for a file with nothing to open. */
+  plain?: boolean;
   /** The file's verdict when it differs from its result's verdict. */
   verdict?: Exclude<StatusState<"review">, "delivered">;
   unscanned?: boolean;
   pinned?: { at: string; newer?: { version: string; href: string } };
+  /** Wraps long names instead of clamping and middle-truncating them. */
+  wrapName?: boolean;
   onDownload?: () => void;
 };
 
-function FileName({ name, row }: { name: string; row: boolean }) {
+function wrappedName(name: string) {
+  return name.split(/(?<=[./])/u).map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+}
+
+function FileName({
+  name,
+  row,
+  wrap,
+}: {
+  name: string;
+  row: boolean;
+  wrap: boolean;
+}) {
   const visible = useRef<HTMLSpanElement>(null);
 
   useLayoutEffect(() => {
     const label = visible.current;
-    if (!label) return;
+    if (!label || wrap) return;
     const dot = name.lastIndexOf(".");
     const extension = dot > 0 && name.length - dot <= 9 ? name.slice(dot) : "";
     const stem = Array.from(extension ? name.slice(0, dot) : name);
@@ -84,13 +105,18 @@ function FileName({ name, row }: { name: string; row: boolean }) {
       observer.disconnect();
       fonts.removeEventListener("loadingdone", update);
     };
-  }, [name, row]);
+  }, [name, row, wrap]);
 
   return (
     <span className={styles.name} title={name}>
       <VisuallyHidden>{name}</VisuallyHidden>
-      <span aria-hidden="true" className={styles.visibleName} ref={visible}>
-        {name}
+      <span
+        key={wrap ? "wrap" : "clip"}
+        aria-hidden="true"
+        className={styles.visibleName}
+        ref={visible}
+      >
+        {wrap ? wrappedName(name) : name}
       </span>
     </span>
   );
@@ -106,9 +132,11 @@ export function FileTile({
   kind,
   author,
   draft,
+  plain,
   verdict,
   unscanned,
   pinned,
+  wrapName = false,
   onDownload,
   className,
   render,
@@ -123,6 +151,7 @@ export function FileTile({
         {verdict && <StatusLabel object="review" state={verdict} />}
       </span>
     ) : null;
+  const scanNotice = unscanned && !preparing ? <ScanNotice /> : null;
   const summary = [
     pinned ? undefined : version,
     preparing ? undefined : size,
@@ -130,8 +159,7 @@ export function FileTile({
   ]
     .filter(Boolean)
     .join(" · ");
-  const compact = [
-    kind,
+  const facts = [
     size,
     author?.kind === "person" ? author.name.split(/\s+/u)[0] : author?.name,
     age,
@@ -143,13 +171,15 @@ export function FileTile({
     <div
       className={partClassName(styles.root, className)}
       data-variant={variant}
+      data-wrap-name={wrapName || undefined}
     >
       {renderElement(
-        "a",
+        plain ? "div" : "a",
         mergeProps(
           nativeFocusOriginProps,
           {
             className: styles.open,
+            "data-plain": plain || undefined,
             children: (
               <>
                 <FileThumbnail
@@ -160,15 +190,18 @@ export function FileTile({
                   aria-label={preparing ? "Preparing preview" : undefined}
                 />
                 <span className={styles.caption}>
-                  <FileName name={name} row={row} />
+                  <FileName name={name} row={row} wrap={wrapName} />
                   {row ? (
                     <>
-                      {compact && (
+                      {(kind || facts) && (
                         <span className={styles.compact}>
-                          <Figures text={compact} className={styles.cue} />
+                          {kind}
+                          {kind && facts && " · "}
+                          <Figures text={facts} className={styles.cue} />
                         </span>
                       )}
                       {status}
+                      {scanNotice}
                     </>
                   ) : (
                     (status || summary) && (
@@ -231,7 +264,7 @@ export function FileTile({
           Download
         </Button>
       )}
-      {!row && unscanned && !preparing && <ScanNotice />}
+      {!row && scanNotice}
     </div>
   );
 }

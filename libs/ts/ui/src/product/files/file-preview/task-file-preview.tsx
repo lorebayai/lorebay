@@ -12,7 +12,7 @@ export interface TaskFilePreviewProps {
   presentation: "task";
   id: string;
   title: string;
-  metadata: string;
+  metadata: ReactNode;
   summary: string;
   notice?: ReactNode;
   sourceHref?: string;
@@ -101,7 +101,7 @@ export function TaskFilePreview({
         </h2>
         <p>{metadata}</p>
         {notice}
-        <p>{summary}</p>
+        {summary && <p>{summary}</p>}
       </header>
       {unavailable ? (
         <p className={styles.unavailable}>{unavailable}</p>

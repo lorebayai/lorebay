@@ -708,6 +708,19 @@ async fn read_task_returns_outline_page_when_requested() {
             .all(|pair| pair[0]["at"].as_str() < pair[1]["at"].as_str())
     );
     assert_checkpoint_cursors(&server, &person, &bob, &expected).await;
+    let sponsor_id =
+        call_tool(&server, &agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"]
+            .clone();
+    let paged = list_page(
+        &server,
+        &person,
+        &format!("{}/{}", tasks_path(), task_key(1)),
+        &[("include_outline", "true"), ("limit", "2")],
+    )
+    .await;
+    assert_eq!(paged["person_id"], sponsor_id);
+    assert_eq!(paged["checkpoint_count"], 5);
+    assert_eq!(paged["outline"]["items"].as_array().unwrap().len(), 2);
     server.stop().await;
 }
 

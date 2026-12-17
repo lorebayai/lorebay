@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Icon } from "@lorebay/ui/icon";
 import { TaskLink as Link } from "./frame";
@@ -65,12 +66,17 @@ export function Facts({
         { id: "elapsed", label: "Working for", value: elapsed },
       ]
     : view.scene.facts;
+  if (!facts.length) return null;
   const list = (
     <FactList
       phone={view.phone}
       variant={compact ? "detail" : undefined}
       facts={facts.map((fact) => {
         const version = fact.id === "version";
+        const inlineGoal =
+          view.phone &&
+          !compact &&
+          (fact.figure === "on" || fact.figure === "off");
         const detail = !version
           ? fact.sub
           : view.version === 1 || view.stale
@@ -80,29 +86,40 @@ export function Facts({
                 view.earlierVerdicts.some(({ version }) => version === 1)
               ? "Both returned"
               : fact.sub;
+        const link = fact.href ? (
+          <Link
+            href={fact.href}
+            variant={compact ? "inline" : undefined}
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                !fact.href
+              )
+                return;
+              event.preventDefault();
+              view.navigate(fact.href);
+            }}
+          >
+            {fact.value}
+          </Link>
+        ) : undefined;
         return {
+          id: fact.id,
           label: fact.label,
-          value: fact.href ? (
-            <Link
-              href={fact.href}
-              variant={compact ? "inline" : undefined}
-              onClick={(event) => {
-                if (
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey ||
-                  !fact.href
-                )
-                  return;
-                event.preventDefault();
-                view.navigate(fact.href);
-              }}
-            >
-              {fact.value}
-            </Link>
+          value: link ? (
+            inlineGoal ? (
+              <span className={css.goalRow}>
+                {link}
+                <FactFigure fact={fact} view={view} />
+              </span>
+            ) : (
+              link
+            )
           ) : fact.who ? (
-            compact ? (
+            compact || view.phone ? (
               <span
                 className={css.compactFactActor}
                 data-sponsor={fact.id === "sponsor" || undefined}
@@ -116,12 +133,31 @@ export function Facts({
             ) : (
               <Name name={fact.who} label={fact.value} />
             )
+          ) : inlineGoal ? (
+            <span className={css.goalRow}>
+              <Named>{version ? String(view.version) : fact.value}</Named>
+              <FactFigure fact={fact} view={view} />
+            </span>
           ) : (
             <Named>{version ? String(view.version) : fact.value}</Named>
           ),
-          detail: version && detail ? `· ${detail}` : detail,
+          detail:
+            version && detail
+              ? `· ${detail}`
+              : fact.keepSub && detail?.includes(" · ")
+                ? detail.split(" · ").map((part, index, parts) => (
+                    <Fragment key={index}>
+                      {index > 0 && " "}
+                      <span className={css.factSubPart}>
+                        {index < parts.length - 1 ? `${part}\u00a0·` : part}
+                      </span>
+                    </Fragment>
+                  ))
+                : detail,
+          keepDetail: fact.keepSub,
           figure:
-            (fact.who && !compact) || fact.figure ? (
+            !inlineGoal &&
+            ((fact.who && !compact && !view.phone) || fact.figure) ? (
               <FactFigure fact={fact} view={view} />
             ) : undefined,
         };

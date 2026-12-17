@@ -51,10 +51,10 @@ import {
   Verdict,
 } from "./decision";
 import { CancelTaskDialog } from "./decision-dialogs";
-import { LoadingTask, MissingTask } from "./edges";
+import { LoadingTask, MissingTask, useServerMarkup } from "./edges";
 import { TaskActors, TaskNavigation } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
-import { projectTaskFile } from "./files-model";
+import { projectTaskFile, taskSourceHref } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
 import { Header } from "./task-header";
@@ -68,6 +68,7 @@ import {
   Side,
 } from "./task-waiting";
 import { useTask, type TaskPageViewProps, type TaskView } from "./use-task";
+import { failureReporter } from "./views";
 import dialogCss from "./decision-dialogs.module.css";
 import css from "./page.module.css";
 
@@ -117,6 +118,15 @@ export function TaskPageView(props: TaskPageViewProps) {
                 now: props.content.now && {
                   ...props.content.now,
                   drafts: props.content.now.drafts?.flatMap((draft) => {
+                    if (draft.url !== undefined)
+                      return [
+                        {
+                          ...draft,
+                          href: undefined,
+                          url: taskSourceHref(scope, draft.url),
+                        },
+                      ];
+                    if (draft.href === undefined) return [draft];
                     const address = allowedRouteHref(
                       base,
                       navigation,
@@ -249,6 +259,7 @@ function TaskPage({
 }) {
   const view = useTask(props, paymentCapture);
   const { phone, scene, setTight, taskHref } = view;
+  const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
@@ -329,6 +340,7 @@ function TaskPage({
   const retry = scene.kind === "failed" &&
     view.content.failed &&
     view.canAct &&
+    view.onAskSponsor &&
     !view.isSponsor &&
     !view.historyRequest && (
       <AskSponsor
@@ -341,8 +353,7 @@ function TaskPage({
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
-  const phoneFactsFirst =
-    delivered || scene.kind === "now" || Boolean(scene.noReviewerReason);
+  const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
   const phoneFacts = phone && (
     <div className={css.phoneFacts}>
       <NoReviewerCard view={view} />
@@ -352,9 +363,7 @@ function TaskPage({
   );
   const cancel = (
     <ConfirmDialogPresence
-      selection={
-        view.mode === "cancel" && view.canCancelTask ? scene : undefined
-      }
+      selection={view.mode === "cancel" ? scene : undefined}
       presentation={phone ? "sheet" : "dialog"}
     >
       {(scene, presence) => (
@@ -362,10 +371,13 @@ function TaskPage({
           presence={presence}
           focusRoot={page}
           phone={phone}
-          title={scene.title}
           agent={scene.agent}
           sponsor={scene.sponsor}
           sponsorIsViewer={view.isSponsor}
+          pending={view.cancelPending}
+          preview={view.cancelPreview}
+          error={view.cancelError}
+          refused={view.cancelRefused}
           onCancel={() => {
             view.setMode("ask");
           }}
@@ -391,18 +403,20 @@ function TaskPage({
     );
     const returned = scene.word === "Returned";
     const recordedReason = view.verdict ? undefined : view.verdictReason;
+    const reporter =
+      scene.kind === "failed" ? failureReporter(scene, failed) : null;
     const status =
       returned && scene.statusBy && !recordedReason
         ? `${scene.statusBy.split(" ")[0] ?? scene.statusBy} returned v${String(view.version)}`
-        : scene.kind === "failed"
-          ? `${scene.agent} reports it failed: ${scene.why}`
+        : reporter
+          ? `${reporter} reports it failed: ${scene.why}`
           : recordedReason && !returned
             ? `${scene.why} · ${recordedReason}`
             : scene.why;
     const effects =
       scene.kind === "canceled" && canceled
         ? [
-            { label: "Reason", value: canceled.why },
+            ...(canceled.why ? [{ label: "Reason", value: canceled.why }] : []),
             ...(canceled.replacement
               ? [
                   {
@@ -424,8 +438,8 @@ function TaskPage({
               { label: "Tried", value: failed.tried },
               { label: "Needs", value: failed.needs },
               { label: "Next step", value: failed.next },
-            ]
-          : scene.kind === "planned" && planned
+            ].filter(({ value }) => value)
+          : scene.kind === "planned" && planned?.brief
             ? [{ label: "Brief", value: planned.brief }]
             : [];
     return (
@@ -681,6 +695,7 @@ function TaskPage({
       ref={page}
       className={css.page}
       data-task-view=""
+      data-server-markup={serverMarkup || undefined}
       data-tight={view.tight || undefined}
       data-phone={phone || undefined}
       data-sheet={phoneSheet || undefined}

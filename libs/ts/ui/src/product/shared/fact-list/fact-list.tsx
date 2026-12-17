@@ -5,9 +5,13 @@ import { InlineOverflow } from "../../../styles/inline-overflow";
 import styles from "./fact-list.module.css";
 
 export interface Fact {
+  /** Set when facts share a label. */
+  id?: string;
   label: string;
   value: ReactNode;
   detail?: ReactNode;
+  /** Keeps the detail where the list is too narrow to show the others'. */
+  keepDetail?: boolean;
   figure?: ReactNode;
   desktopOnly?: boolean;
 }
@@ -43,9 +47,9 @@ export function FactList({
     >
       {facts
         .filter(({ desktopOnly }) => !phone || !desktopOnly)
-        .map(({ label, value, detail, figure }) => (
+        .map(({ id, label, value, detail, keepDetail, figure }) => (
           <div
-            key={label}
+            key={id ?? label}
             className={styles.fact}
             data-figure={figure != null || undefined}
           >
@@ -57,7 +61,9 @@ export function FactList({
                 ) : (
                   <strong>{value}</strong>
                 )}
-                {detail && <small>{detail}</small>}
+                {detail && (
+                  <small data-keep={keepDetail || undefined}>{detail}</small>
+                )}
               </InlineOverflow>
               {figure}
             </dd>

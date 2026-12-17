@@ -132,6 +132,8 @@ export interface Fact {
   label: string;
   value: string;
   sub?: string;
+  /** Keeps `sub` on the page's narrow side, where others are hidden. */
+  keepSub?: boolean;
   href?: string;
   who?: string;
   figure?: "off" | "on" | "versions" | "day";
@@ -203,6 +205,8 @@ export interface Scene {
 
 export interface TaskActor {
   initials?: string;
+  /** Set for an agent, whose tool may not be known. */
+  agent?: boolean;
   harness?: string;
   tint?: 1 | 2 | 3;
 }

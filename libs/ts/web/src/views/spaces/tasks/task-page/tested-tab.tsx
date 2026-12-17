@@ -258,7 +258,7 @@ export function TestedTab({ view }: { view: TaskView }) {
   return (
     <>
       <TestedRows view={view} />
-      {view.confidence.words && (
+      {view.confidence?.words && (
         <Says
           words={view.confidence.words}
           about={`, ${view.confidence.level.toLowerCase()}`}
