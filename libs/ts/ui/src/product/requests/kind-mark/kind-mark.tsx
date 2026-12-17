@@ -53,12 +53,59 @@ export type KindActor = {
   name: string;
   type?: "person" | "agent" | "org";
   tint?: 1 | 2 | 3;
+  logo?: string;
 };
 
 export type KindMarkProps = Omit<PartProps<"span">, "children"> & {
   actor: KindActor;
   kind: ActivityKind;
 };
+
+function ActorTile({ actor }: { actor: KindActor }) {
+  const { name, type, tint, logo } = actor;
+  const trimmed = name.trim();
+  const letter = Array.from(trimmed)[0] ?? "";
+  if (type === "org") {
+    if (logo) {
+      return (
+        <Tile
+          size="sm"
+          tone="inverse"
+          variant="label"
+          className={css.actorTile}
+          image={{ src: logo, fallbackLetter: letter }}
+        />
+      );
+    }
+    if (trimmed !== "Lorebay" && letter) {
+      return (
+        <Tile
+          size="sm"
+          tone="inverse"
+          variant="label"
+          className={css.actorTile}
+          letter={letter}
+        />
+      );
+    }
+    return <Mark className={css.actorTile} />;
+  }
+  if (type === "agent") {
+    return (
+      <Tile
+        size="sm"
+        className={css.actorTile}
+        letter={letter}
+        tone={tones[tint ?? 1]}
+      />
+    );
+  }
+  return (
+    <Avatar size="sm" className={css.actorTile}>
+      <AvatarFallback>{letter}</AvatarFallback>
+    </Avatar>
+  );
+}
 
 export function KindMark({
   actor,
@@ -67,8 +114,6 @@ export function KindMark({
   render,
   ...props
 }: KindMarkProps) {
-  const { name, type, tint } = actor;
-  const letter = Array.from(name)[0] ?? "";
   return renderElement(
     "span",
     mergeProps(
@@ -77,20 +122,7 @@ export function KindMark({
         "aria-hidden": true,
         children: (
           <>
-            {type === "org" ? (
-              <Mark className={css.actorTile} />
-            ) : type === "agent" ? (
-              <Tile
-                size="sm"
-                className={css.actorTile}
-                letter={letter}
-                tone={tones[tint ?? 1]}
-              />
-            ) : (
-              <Avatar size="sm" className={css.actorTile}>
-                <AvatarFallback>{letter}</AvatarFallback>
-              </Avatar>
-            )}
+            <ActorTile actor={actor} />
             <span className={css.activityBadge} data-verb={verbs[kind]}>
               <Icon icon={kindIcons[kind]} className={css.badgeIcon} />
             </span>

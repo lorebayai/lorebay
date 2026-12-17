@@ -279,6 +279,11 @@ export function InboxStatesStory({
         unread={unread}
         spaces={spaces}
         actors={actors}
+        org={{
+          name: frame.namespace.name,
+          type: "org",
+          logo: frame.namespace.logo,
+        }}
         provenance={provenance}
         decisions={decisions}
         readTime={activityTime}

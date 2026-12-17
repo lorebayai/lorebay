@@ -54,12 +54,15 @@ export function receiptOf(
       action: undoTakeBack && { label: "Undo", run: undoTakeBack },
     };
   const outcome = view.outcomes[id];
+  const actor = outcome?.actor ?? item.actor;
   return {
     words:
       outcome?.message ??
-      [outcome?.actor ?? item.actor, receipt.verb.toLowerCase(), receipt.text]
-        .filter(Boolean)
-        .join(" "),
+      (actor
+        ? [actor, receipt.verb.toLowerCase(), receipt.text]
+            .filter(Boolean)
+            .join(" ")
+        : [receipt.verb, receipt.text].filter(Boolean).join(" · ")),
     detail: [
       receipt.channel,
       item.after,
@@ -132,7 +135,7 @@ export function InboxRecord({
     days: InboxViewProps["answerDays"];
     review: Request["review"];
   }>();
-  const { phone, actors, spaces, readTime } = view;
+  const { phone, actors, org, spaces, readTime } = view;
   const detailId = request?.id ?? activity?.id;
   const current = foldChild ?? request;
   const navigation =
@@ -196,6 +199,7 @@ export function InboxRecord({
           item={activity}
           phone={phone}
           actors={actors}
+          org={org}
           spaces={spaces}
           readTime={readTime}
           readAction={readAction}

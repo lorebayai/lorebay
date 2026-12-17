@@ -26,7 +26,7 @@ import css from "./all.module.css";
 function Sentence({ item }: { item: Activity }) {
   if (item.text) return item.text;
   const before =
-    item.actor === "Lorebay" && !item.verb
+    !item.actor || (item.actor === "Lorebay" && !item.verb)
       ? ""
       : [item.actor, item.verb].filter(Boolean).join(" ");
   return (
@@ -50,10 +50,46 @@ const openWords: Partial<Record<NonNullable<Activity["kind"]>, string>> = {
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+const lorebayActor: KindActor = { name: "Lorebay", type: "org" };
+
+function rowActor(
+  item: Activity,
+  actors: Readonly<Record<string, KindActor>>,
+  org?: KindActor,
+): KindActor {
+  if (item.actor) {
+    const known = actors[item.actor];
+    if (known) {
+      return item.actorType === "org" &&
+        org &&
+        item.actor === org.name &&
+        org.logo &&
+        !known.logo
+        ? { ...known, logo: org.logo }
+        : known;
+    }
+    if (item.actorType === "org" && org && item.actor === org.name) {
+      return org;
+    }
+    return item.actorType
+      ? { name: item.actor, type: item.actorType }
+      : { name: item.actor };
+  }
+  if (item.account) {
+    return actors.Lorebay ?? lorebayActor;
+  }
+  return (
+    (org && (org.logo ? org : (actors[org.name] ?? org))) ??
+    actors.Lorebay ??
+    lorebayActor
+  );
+}
+
 export function AllList({
   rows,
   phone,
   actors,
+  org,
   spaces,
   readTime,
   selected,
@@ -69,6 +105,7 @@ export function AllList({
   rows: readonly Activity[];
   phone: boolean;
   actors: Readonly<Record<string, KindActor>>;
+  org?: KindActor;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
   readTime: ReadActivityTime;
   selected?: string;
@@ -103,7 +140,12 @@ export function AllList({
               const time = readTime(item.minutes);
               const error = errors?.[item.id];
               const spaceName = item.space && spaces[item.space]?.name;
-              const otherSpace = spaceName !== item.object && spaceName;
+              const otherSpace =
+                !item.spaceInText && spaceName !== item.object && spaceName;
+              const subline = [item.note, otherSpace]
+                .filter(Boolean)
+                .join(" · ");
+              const hasContext = Boolean(subline || item.state);
               return (
                 <li
                   key={item.id}
@@ -113,10 +155,10 @@ export function AllList({
                   data-layout-columns
                 >
                   <span className={css.activityDot} aria-hidden="true" />
-                  {item.actor && item.kind && (
+                  {item.kind && (
                     <KindMark
                       className={css.activityMark}
-                      actor={actors[item.actor] ?? { name: item.actor }}
+                      actor={rowActor(item, actors, org)}
                       kind={item.kind}
                     />
                   )}
@@ -133,19 +175,23 @@ export function AllList({
                       </span>
                     </span>
                   ) : (
-                    <span className={css.activityContext} aria-hidden="true">
-                      <span className={css.activitySpace}>
-                        {[item.note, otherSpace].filter(Boolean).join(" · ")}
+                    hasContext && (
+                      <span className={css.activityContext} aria-hidden="true">
+                        {subline && (
+                          <span className={css.activitySpace}>{subline}</span>
+                        )}
+                        {item.state && (
+                          <span
+                            className={css.activityState}
+                            data-waiting={
+                              item.state === "Waiting on you" || undefined
+                            }
+                          >
+                            {item.state}
+                          </span>
+                        )}
                       </span>
-                      <span
-                        className={css.activityState}
-                        data-waiting={
-                          item.state === "Waiting on you" || undefined
-                        }
-                      >
-                        {item.state}
-                      </span>
-                    </span>
+                    )
                   )}
                   <time
                     className={css.activityWhen}
@@ -215,6 +261,7 @@ export function ActivityDetail({
   readAction,
   phone,
   actors,
+  org,
   spaces,
   readTime,
   navigation,
@@ -223,6 +270,7 @@ export function ActivityDetail({
   item: Activity;
   phone: boolean;
   actors: Readonly<Record<string, KindActor>>;
+  org?: KindActor;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
   readTime: ReadActivityTime;
   readAction?: { unread: boolean; disabled?: boolean; toggle: () => void };
@@ -308,46 +356,43 @@ export function ActivityDetail({
         <time dateTime={time.dateTime}>{time.label}</time>
       </div>
       <div className={css.activityIdentity}>
-        {item.actor && item.kind && (
-          <KindMark
-            actor={actors[item.actor] ?? { name: item.actor }}
-            kind={item.kind}
-          />
+        {item.kind && (
+          <KindMark actor={rowActor(item, actors, org)} kind={item.kind} />
         )}
         <h2 className={css.activityTitle} data-pane-heading tabIndex={-1}>
           <Sentence item={item} />
         </h2>
       </div>
-      {item.kind === "Result" ? (
-        <ResultCard
-          name={capital(item.object ?? "")}
-          {...item.result}
-          href={href}
-          onNavigate={navigation.onNavigate}
-          after={spaceLabel}
-        />
-      ) : (
-        (item.object || open) && (
-          <div className={css.objectCard}>
-            {item.kind && (
-              <span className={css.objectIcon} aria-hidden="true">
-                <Icon icon={kindIcons[item.kind]} />
-              </span>
-            )}
-            <span className={css.objectWords}>
-              <strong>{capital(item.object ?? "")}</strong>
-              {(item.fact || space) && (
-                <span>
-                  {item.fact}
-                  {item.fact && space && space !== item.object && " · "}
-                  {spaceLabel}
+      {item.kind === "Result"
+        ? (item.object || item.result || href) && (
+            <ResultCard
+              name={capital(item.object ?? "")}
+              {...item.result}
+              href={href}
+              onNavigate={navigation.onNavigate}
+              after={spaceLabel}
+            />
+          )
+        : (item.object || open) && (
+            <div className={css.objectCard}>
+              {item.kind && (
+                <span className={css.objectIcon} aria-hidden="true">
+                  <Icon icon={kindIcons[item.kind]} />
                 </span>
               )}
-            </span>
-            {!phone && open}
-          </div>
-        )
-      )}
+              <span className={css.objectWords}>
+                <strong>{capital(item.object ?? "")}</strong>
+                {(item.fact || space) && (
+                  <span>
+                    {item.fact}
+                    {item.fact && space && space !== item.object && " · "}
+                    {spaceLabel}
+                  </span>
+                )}
+              </span>
+              {!phone && open}
+            </div>
+          )}
       {!!item.records?.length && (
         <ul>
           {item.records.map((record, index) => {

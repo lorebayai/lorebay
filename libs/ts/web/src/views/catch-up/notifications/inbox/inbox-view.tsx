@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import type { KindActor } from "@lorebay/ui/kind-mark";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
@@ -401,9 +402,17 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
+  const orgActor: KindActor | undefined =
+    projection.org ??
+    (projection.frame && {
+      name: projection.frame.namespace.name,
+      type: "org",
+      logo: projection.frame.namespace.logo,
+    });
   const view: InboxViewProps = {
     ...projection,
     ...facts,
+    org: orgActor,
     tab,
     errors: Object.fromEntries(
       Object.entries({ ...errors, ...projection.errors }).filter(
@@ -1473,6 +1482,7 @@ function InboxContent(projection: InboxViewProps) {
                           rows={allRows}
                           phone={phone}
                           actors={view.actors}
+                          org={orgActor}
                           spaces={view.spaces}
                           readTime={readTime}
                           selected={phone ? undefined : activeAll?.id}

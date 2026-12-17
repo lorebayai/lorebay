@@ -1,6 +1,7 @@
 "use client";
 
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useRouter } from "next/navigation";
 import {
@@ -1710,6 +1711,18 @@ export function InboxClient({
         retryWrite(accepted);
       },
     }));
+  const orgActor: KindActor = useMemo(
+    () => ({
+      name: frame.namespace.name,
+      type: "org",
+      logo: frame.namespace.logo,
+    }),
+    [frame.namespace.logo, frame.namespace.name],
+  );
+  const orgActors = useMemo(
+    () => ({ [frame.namespace.name]: orgActor }),
+    [frame.namespace.name, orgActor],
+  );
   return (
     <InboxView
       namespaceId={scope.namespaceId}
@@ -1749,7 +1762,8 @@ export function InboxClient({
       settledChanges={empty}
       unread={unread}
       spaces={spaces}
-      actors={empty}
+      actors={orgActors}
+      org={orgActor}
       provenance={empty}
       readTime={(minutes) => activityTime(time, minutes, displayTimeZone)}
       count={serverHead?.total ?? frame.counts.waiting}

@@ -1,4 +1,5 @@
 import type { GoalListRequest } from "../views/spaces/goals/goals-list/goals-list-model";
+import type { InboxUpdate } from "../api/notifications";
 import type {
   InboxDecisionBinding,
   InboxRequestSubject,
@@ -7,6 +8,7 @@ import { routePath } from "../routes";
 import type { PeopleRequest } from "../views/spaces/requests/waiting-on-people/waiting-on-people-view";
 import {
   type Activity,
+  listUpdateActivity,
   requestActivity,
 } from "../views/catch-up/notifications/inbox/activity";
 import type { ActivityKind } from "@lorebay/ui/kind-mark";
@@ -256,6 +258,7 @@ export type Resolved = {
   relayedBy?: string;
   reply?: string;
   effect?: string;
+  noActor?: boolean;
 };
 
 export const resolvedToday: readonly Resolved[] = [
@@ -631,8 +634,32 @@ export function stateRequests(
     });
 }
 
+const allServerResolved: Resolved = {
+  request: {
+    id: "R-25",
+    kind: "Approval",
+    asker: "Tide",
+    age: "5 h",
+    minutes: 300,
+    target: {
+      spaceId: "",
+      section: "tasks",
+      title: world.org.name,
+      href: routePath("namespace", { namespace: world.org.slug }),
+    },
+    question: "Create Launch notes?",
+    result: { name: "Create Launch notes" },
+  },
+  verb: "Approved",
+  answer: "Launch notes",
+  channel: "On the web",
+  minutes: 110,
+  noActor: true,
+};
+
 export function stateResolved(state: string): readonly Resolved[] {
   if (["first-run", "all-empty", "no-access"].includes(state)) return [];
+  if (state === "all-server") return [...resolvedToday, allServerResolved];
   if (state === "not-me-effects")
     return resolvedToday.map((entry) =>
       entry.relayedBy
@@ -992,6 +1019,7 @@ export function resolvedActivity(resolved: readonly Resolved[]): Activity[] {
       minutes,
       effect,
       updateId,
+      noActor,
     }) => ({
       ...requestActivity(request, { verb, answer }),
       minutes,
@@ -1011,6 +1039,10 @@ export function resolvedActivity(resolved: readonly Resolved[]): Activity[] {
         note: `${relayedBy} ${verb.toLowerCase()}`,
         state: "In your name",
       }),
+      ...(noActor && {
+        actor: undefined,
+        note: "",
+      }),
     }),
   );
 }
@@ -1029,6 +1061,116 @@ export const accessLost = update(
 );
 
 const sampleNow = Date.UTC(2026, 10, 25, 15);
+const serverPayloads: readonly InboxUpdate[] = [
+  {
+    id: "up_8d3h7c1x",
+    kind: "result",
+    label: "",
+    text: "Harbor delivered Crew FAQ and emails",
+    occurred_at: "2026-11-25T14:48:00Z",
+    account: false,
+    org: null,
+    space: { id: "crew", name: "Crew launch", slug: "crew" },
+    agent: { id: "harbor", name: "Harbor" },
+    record_key: "T-19",
+    short_link: null,
+    position: "1",
+    read: false,
+  },
+  {
+    id: "up_7k2m9x4q",
+    kind: "space",
+    label: "",
+    text: "You were added to Customer research by Priya Nair",
+    occurred_at: "2026-11-25T14:00:00Z",
+    account: false,
+    org: null,
+    space: { id: "research", name: "Customer research", slug: "research" },
+    agent: null,
+    record_key: null,
+    short_link: null,
+    position: "2",
+    read: false,
+  },
+  {
+    id: "up_4f7k2m9q",
+    kind: "task",
+    label: "",
+    text: "Lark's T-28 failed · Customer research",
+    occurred_at: "2026-11-25T13:45:00Z",
+    account: false,
+    org: null,
+    space: { id: "research", name: "Customer research", slug: "research" },
+    agent: { id: "lark", name: "Lark" },
+    record_key: "T-28",
+    short_link: null,
+    position: "3",
+    read: true,
+  },
+  {
+    id: "up_5j6v9r2n",
+    kind: "security",
+    label: "",
+    text: "New sign-in to your Lorebay account",
+    occurred_at: "2026-11-25T13:30:00Z",
+    account: true,
+    org: null,
+    space: null,
+    agent: null,
+    record_key: null,
+    short_link: null,
+    position: "4",
+    read: false,
+  },
+  {
+    id: "up_2n8p4v6w",
+    kind: "goal",
+    label: "",
+    text: "Customer interview round marked achieved",
+    occurred_at: "2026-11-25T13:25:00Z",
+    account: false,
+    org: null,
+    space: { id: "research", name: "Customer research", slug: "research" },
+    agent: null,
+    record_key: "G-3",
+    short_link: null,
+    position: "5",
+    read: true,
+  },
+  {
+    id: "up_6m3t8k5z",
+    kind: "comment",
+    label: "",
+    text: "Dana Brooks answered your question on “Hold the October print order until Friday.”",
+    occurred_at: "2026-11-25T13:20:00Z",
+    account: false,
+    org: null,
+    space: { id: "crew", name: "Crew launch", slug: "crew" },
+    agent: null,
+    record_key: "G-1",
+    short_link: null,
+    position: "6",
+    read: true,
+  },
+  {
+    id: "up_9b4r7d2y",
+    kind: "org",
+    label: "",
+    text: "Remy Vale left Rowanfield: Customer advisory board and 1 request passed to you",
+    occurred_at: "2026-11-25T13:15:00Z",
+    account: false,
+    org: { id: "rowanfield", name: "Rowanfield" },
+    space: { id: "research", name: "Customer research", slug: "research" },
+    agent: null,
+    record_key: null,
+    short_link: null,
+    position: "7",
+    read: true,
+  },
+];
+export const serverUpdates: readonly Activity[] = serverPayloads.map((item) =>
+  listUpdateActivity(item, sampleNow),
+);
 const dayFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -1056,6 +1198,7 @@ export function inboxPreset(state: string) {
   const all = [
     "all",
     "all-read",
+    "all-server",
     "in-your-name",
     "all-filtered",
     "all-empty",
@@ -1219,6 +1362,7 @@ type BaseInboxState =
   | "not-me-effects"
   | "all"
   | "all-read"
+  | "all-server"
   | "in-your-name"
   | "all-filtered"
   | "all-empty"

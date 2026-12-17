@@ -1,4 +1,5 @@
-import type { ActivityKind } from "@lorebay/ui/kind-mark";
+import type { ActivityKind, KindActor } from "@lorebay/ui/kind-mark";
+import type { InboxUpdate } from "../../../../api/notifications";
 import type {
   Request,
   Outcome,
@@ -21,6 +22,9 @@ import type { InboxDecisionBinding } from "./inbox-model";
 export type Activity = {
   id: string;
   actor?: string;
+  actorType?: KindActor["type"];
+  /** True when the update belongs to the viewer's account rather than an org. */
+  account?: boolean;
   by?: string;
   verb?: string;
   object?: string;
@@ -37,6 +41,8 @@ export type Activity = {
   kind?: ActivityKind;
   group?: UpdateKind;
   space?: string;
+  /** Whether `text` already names `space`. */
+  spaceInText?: boolean;
   minutes: number;
   href?: string;
   /** Present only on an Inbox update that can be marked. */
@@ -121,5 +127,46 @@ export function requestActivity(
             channel: outcome.channel ?? "On the web",
           }
         : undefined,
+  };
+}
+
+const minute = 60_000;
+const updateKinds = {
+  result: ["Result", "Results and tasks"],
+  task: ["Task", "Results and tasks"],
+  knowledge: ["Knowledge", "Results and tasks"],
+  goal: ["Goal", "Goals"],
+  space: ["Space", "People and spaces"],
+  org: ["Org", "People and spaces"],
+  comment: ["Reply", "People and spaces"],
+  security: ["Security", "Security"],
+} as const;
+// Only Core renderers that embed the space name unconditionally omit the row's space suffix.
+const spaceNamedKinds = new Set(["space", "task", "knowledge"]);
+
+export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
+  const known = Object.hasOwn(updateKinds, update.kind)
+    ? updateKinds[update.kind as keyof typeof updateKinds]
+    : undefined;
+  const account = update.account && !update.org && !update.space;
+  return {
+    id: update.id,
+    updateId: update.id,
+    actor: update.agent?.name ?? update.org?.name,
+    actorType: update.agent ? "agent" : update.org ? "org" : undefined,
+    account: account || undefined,
+    by: update.agent?.name,
+    text: update.text,
+    note: "",
+    kind: known?.[0],
+    group:
+      known?.[1] ??
+      (update.kind === "relayed" || update.kind === "answer"
+        ? "Requests"
+        : undefined),
+    space: update.space?.id,
+    spaceInText: Boolean(update.space && spaceNamedKinds.has(update.kind)),
+    minutes: (now - Date.parse(update.occurred_at)) / minute,
+    unread: !update.read,
   };
 }
