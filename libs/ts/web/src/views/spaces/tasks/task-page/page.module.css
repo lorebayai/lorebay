@@ -218,7 +218,7 @@
 .phoneFacts {
   display: grid;
   gap: var(--space-md);
-  padding-block: var(--space-sm) var(--space-md);
+  padding-block: var(--space-xs) 0;
 }
 
 .phoneFacts:empty {
@@ -511,6 +511,10 @@
 
 .compactFactActor[data-sponsor] {
   gap: var(--space-2xs);
+}
+
+.factSubPart {
+  white-space: nowrap;
 }
 
 .deliveredSummary {

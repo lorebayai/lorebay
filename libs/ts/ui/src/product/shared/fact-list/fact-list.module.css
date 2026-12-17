@@ -86,8 +86,12 @@
 .facts[data-phone][data-variant="rows"] dd {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(var(--space-lg), auto);
+  grid-template-rows: auto;
   justify-content: stretch;
+}
+
+.facts[data-phone][data-variant="rows"]:has(> .fact[data-figure]) dd {
+  grid-template-rows: auto minmax(var(--space-lg), auto);
 }
 
 .facts[data-phone] dt,
@@ -163,6 +167,21 @@
 @container (width < 20rem) {
   .facts[data-phone]:where(:not([data-variant="detail"])) .fact + .fact {
     padding-inline-start: var(--space-xs);
+  }
+}
+
+@container fact-list (width >= 20rem) {
+  .facts[data-phone][data-variant="rows"]:has(
+      > :first-child:not(:has(small[data-keep]))
+    ):has(> :nth-child(3):last-child):has(small[data-keep]) {
+    grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .facts[data-phone][data-variant="rows"]:has(
+      > :first-child:not(:has(small[data-keep]))
+    ):has(> :nth-child(3):last-child):has(small[data-keep])
+    > .fact:first-child {
+    padding-inline-end: var(--space-sm);
   }
 }
 

@@ -99,10 +99,11 @@ function waitFact(
 ): Fact {
   const waitsOnYou = Boolean(reader && request.waits_on?.id === reader);
   const person = request.waits_on?.name;
+  const firstName = person?.split(" ")[0] ?? person;
   return {
     id: `wait-${request.id}`,
     label: "Waiting on",
-    value: waitsOnYou ? "you" : (person ?? "Not assigned yet"),
+    value: waitsOnYou ? "you" : (firstName ?? "Not assigned yet"),
     sub: [
       request.key,
       requestKind(request.kind),

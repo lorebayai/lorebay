@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Icon } from "@lorebay/ui/icon";
 import { TaskLink as Link } from "./frame";
@@ -121,7 +122,19 @@ export function Facts({
           ) : (
             <Named>{version ? String(view.version) : fact.value}</Named>
           ),
-          detail: version && detail ? `· ${detail}` : detail,
+          detail:
+            version && detail
+              ? `· ${detail}`
+              : fact.keepSub && detail?.includes(" · ")
+                ? detail.split(" · ").map((part, index) => (
+                    <Fragment key={index}>
+                      {index > 0 && " "}
+                      <span className={css.factSubPart}>
+                        {index > 0 ? `·\u00a0${part}` : part}
+                      </span>
+                    </Fragment>
+                  ))
+                : detail,
           keepDetail: fact.keepSub,
           figure:
             (fact.who && !compact && !view.phone) || fact.figure ? (
