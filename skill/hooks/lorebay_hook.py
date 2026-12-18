@@ -767,8 +767,8 @@ def _choice_only_fields(fields: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in fields.items() if k in CHOICE_FIELDS}
 
 
-def _note_reached(sessions_path: Path, mcp_url: str, at: float | None = None) -> None:
-    now = time.time() if at is None else at
+def _note_reached(sessions_path: Path, mcp_url: str) -> None:
+    now = time.time()
 
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
@@ -2796,8 +2796,8 @@ def _mint_renewal_token(
     renewal_path: Path,
     deadline: float,
     ssl_ctx: ssl.SSLContext,
+    sessions_path: Path,
     fallback_sid: str | None = None,
-    sessions_path: Path | None = None,
 ) -> tuple[str | None, bool]:
     remaining = deadline - time.monotonic()
     if remaining <= 0.05:
@@ -2817,8 +2817,7 @@ def _mint_renewal_token(
     if status >= 500:
         _clear_mint_in_flight(renewal_path, mcp_url)
         return None, True
-    if sessions_path is not None:
-        _note_reached(sessions_path, mcp_url)
+    _note_reached(sessions_path, mcp_url)
     if status != 200 or not isinstance(body, dict):
         _clear_mint_in_flight(renewal_path, mcp_url)
         return None, False

@@ -129,15 +129,6 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
                 }
             self._send_json(status, payload)
             return
-        if parsed.path.startswith("/api/v1/namespaces/"):
-            ns_tail = parsed.path.removeprefix("/api/v1/namespaces/")
-            if ns_tail and "/" not in ns_tail:
-                with state["lock"]:
-                    state["namespace_requests"].append({"path": parsed.path, "auth": auth})
-                ns_responder = state.get("namespace_responder")
-                status, payload = ns_responder(parsed.path, auth) if ns_responder else (404, {"detail": "Unknown route."})
-                self._send_json(status, payload)
-                return
         self._send_json(404, {"detail": "Unknown route."})
 
     def _send_json(self, status: int, body: dict):

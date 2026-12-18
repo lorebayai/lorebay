@@ -1,6 +1,6 @@
 ---
 name: status
-description: Show the session's Lorebay agent, space, organization, server, saved choice, and last contact.
+description: Show the active Lorebay session, saved choice, and last contact.
 disable-model-invocation: true
 ---
 
