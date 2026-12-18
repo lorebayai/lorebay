@@ -1379,18 +1379,7 @@ pub(super) fn named_task(
     Ok(result)
 }
 
-// Boxed so the large read future lives on the heap; debug test threads have a 2 MiB stack.
 pub(super) async fn full_task(
-    tenant: &str,
-    handle: OperationHandle<'_>,
-    task: task::Model,
-    checkpoints: Option<Page<Checkpoint>>,
-    timing: (i64, Duration),
-) -> Result<TaskRead, TaskError> {
-    Box::pin(load_full_task(tenant, handle, task, checkpoints, timing)).await
-}
-
-async fn load_full_task(
     tenant: &str,
     handle: OperationHandle<'_>,
     task: task::Model,
