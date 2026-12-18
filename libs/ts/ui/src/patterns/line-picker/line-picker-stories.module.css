@@ -1,0 +1,4 @@
+.stage {
+  inline-size: min(100%, var(--side-panel-width));
+  padding: var(--space-md);
+}

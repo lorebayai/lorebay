@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Tag } from "../../primitives/tag";
+import { Card } from "../../primitives/card";
 import {
   partnerRefundsTitle,
   refundEntries,
 } from "../markdown-view/markdown-view.examples";
 import { DiffView } from "./diff-view";
+import { PlainTextDiff } from "./plain-text-diff";
 import {
   capsEdits,
   discountsEdit,
@@ -165,3 +167,40 @@ export const HeaderLegend = {
     </section>
   ),
 } satisfies Story;
+
+const plainBefore = [
+  "Keep replies to three bullets, then the numbers.",
+  "Quote prices in euros, without cents.",
+  "Old reminder that no longer applies.",
+  "I review anything about partner pricing before it goes out.",
+].join("\n");
+
+const plainAfter = [
+  "Keep replies to three bullets, numbers first.",
+  "Quote prices in euros, without cents.",
+  "",
+  "Send signed quotes before Friday at noon.",
+  "I review anything about partner pricing before it goes out.",
+].join("\n");
+
+export const PlainTextBefore: Story = {
+  name: "Plain text, before",
+  render: () => (
+    <Card className={styles.plainSample}>
+      <p className={styles.plainParagraph}>
+        <PlainTextDiff before={plainBefore} after={plainAfter} side="before" />
+      </p>
+    </Card>
+  ),
+};
+
+export const PlainTextAfter: Story = {
+  name: "Plain text, after",
+  render: () => (
+    <Card className={styles.plainSample}>
+      <p className={styles.plainParagraph}>
+        <PlainTextDiff before={plainBefore} after={plainAfter} side="after" />
+      </p>
+    </Card>
+  ),
+};

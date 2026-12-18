@@ -61,6 +61,36 @@ export const PhoneStepActions: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const PhoneInlineStepActions: Story = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <SidePanel
+      variant="overlay"
+      open
+      onOpenChange={() => undefined}
+      label="Review change"
+    >
+      <p>
+        Keep replies to three bullets, numbers first. Quote prices in euros,
+        without cents.
+      </p>
+      <p>
+        This suggestion replaces the current text for every tool that posts only
+        to you in this space.
+      </p>
+      <SidePanelActions
+        onPhone="inline"
+        other={<Button size="page-action">Decline</Button>}
+        main={
+          <Button size="page-action" variant="primary">
+            Approve
+          </Button>
+        }
+      />
+    </SidePanel>
+  ),
+};
+
 export const RecordDrawer: Story = {
   args: { variant: "record", footer: true },
 };
