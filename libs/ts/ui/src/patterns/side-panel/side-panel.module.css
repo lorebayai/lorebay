@@ -552,9 +552,20 @@
 
 /* A sticky bar inside the record stops at its scroller's padding, so the space below it belongs to the body. */
 .root[data-pinned] > .split > .pushPanel[popover] .scroll {
+  display: flex;
+  flex-direction: column;
   padding-block-end: 0;
 }
 
 .root[data-pinned] > .split > .pushPanel[popover] .body {
+  flex: 1 0 auto;
+  grid-template-rows: minmax(0, 1fr);
   padding-block-end: max(var(--space-lg), env(safe-area-inset-bottom));
+}
+
+.root[data-pinned]
+  > .split
+  > .pushPanel[popover]
+  .body:has([data-space-dock], [data-dock]) {
+  padding-block-end: 0;
 }

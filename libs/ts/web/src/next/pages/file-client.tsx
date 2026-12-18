@@ -29,6 +29,7 @@ import {
   spaceFileKindLabel,
   spaceFileRoleLabel,
 } from "./files-data";
+import { useSpacePanelKept } from "../layouts/space-panel";
 import { usePhone } from "./use-phone";
 
 const noop = () => {};
@@ -98,6 +99,7 @@ export function FileClient({
   layout: "page" | "panel";
 }) {
   const router = useRouter();
+  const { panelOpen } = useSpacePanelKept();
   const sidePanelPhone = useSidePanelPhone();
   const pagePhone = usePhone();
   const inPanel = layout === "panel";
@@ -239,7 +241,10 @@ export function FileClient({
       allFilesHref={inPanel ? undefined : allFilesHref}
       tasksHref={inPanel ? undefined : tasksHref}
       onNavigate={(href) => {
-        if (inPanel && isSameSpacePanelHref(webBase, scene.spaceSlug, href)) {
+        if (
+          (inPanel || panelOpen) &&
+          isSameSpacePanelHref(webBase, scene, href)
+        ) {
           router.replace(href, { scroll: false });
         } else {
           router.push(href, { scroll: false });
@@ -250,7 +255,7 @@ export function FileClient({
         const target = hrefById.get(next.record);
         if (!target) return;
         if (inPanel) router.replace(target, { scroll: false });
-        else router.push(target);
+        else window.location.assign(target);
       }}
       onDialog={noop}
       onRetry={() => {

@@ -94,6 +94,7 @@ export function spaceActor(name: string): FileActor & {
   const tint = (zeroBased + 1) as 1 | 2 | 3;
   return {
     name,
+    agent: true,
     letter: Array.from(name)[0] ?? "",
     tint,
     tone: actorTones[zeroBased] ?? "tint-1",
@@ -350,7 +351,7 @@ export function spaceFileRoleLabel(
 
 export function isSameSpacePanelHref(
   base: string,
-  spaceSlug: string,
+  scene: Pick<SceneNavigation, "namespace" | "spaceSlug">,
   href: string,
 ): boolean {
   const baseUrl = URL.parse(base, probeOrigin);
@@ -361,7 +362,8 @@ export function isSameSpacePanelHref(
   const matched = matchRoute(target.pathname.slice(prefix.length) || "/");
   return (
     (matched?.id === "task" || matched?.id === "file") &&
-    matched.params.space === spaceSlug
+    matched.params.namespace === scene.namespace &&
+    matched.params.space === scene.spaceSlug
   );
 }
 

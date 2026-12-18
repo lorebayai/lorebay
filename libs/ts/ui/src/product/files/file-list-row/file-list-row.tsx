@@ -89,7 +89,7 @@ export function FileListRow({
       data-file={id}
       data-phone={phone || undefined}
       data-openable={Boolean(onOpen) || undefined}
-      data-action={Boolean(action) || undefined}
+      data-action={Boolean(action && !secondaryLink) || undefined}
       data-review={Boolean(reviewAge) || undefined}
       data-secondary-link={Boolean(secondaryLink) || undefined}
     >

@@ -211,7 +211,7 @@ function Person({ name }: { name: string }) {
 }
 
 function Author({ actor }: { actor: FileActor }) {
-  return actor.harness ? (
+  return actor.agent || actor.harness ? (
     <Agent {...actor} small label />
   ) : (
     <Person name={actor.name} />
@@ -906,7 +906,9 @@ function FileRecordView({
           file &&
           copy && {
             metadata: [
-              file.filename && file.filename.trim() !== link.title.trim()
+              file.filename &&
+              file.filename.trim() !== link.title.trim() &&
+              file.filename.trim() !== link.host.trim()
                 ? file.filename
                 : undefined,
               showVersions ? `File v${String(copy.number)}` : undefined,
@@ -1140,15 +1142,23 @@ function FileRecordView({
         : undefined,
       summary: entry.when ?? "",
       badge: who ? { name: who, tint: checker?.tint } : undefined,
-      by: checker?.harness
-        ? {
-            kind: "agent",
-            name: checker.name,
-            harness: { harness: checker.harness },
-          }
-        : who
-          ? { kind: "action", actor: who, action: "Checked", date: entry.when }
-          : undefined,
+      by:
+        checker?.agent || checker?.harness
+          ? {
+              kind: "agent",
+              name: checker.name,
+              ...(checker.harness
+                ? { harness: { harness: checker.harness } }
+                : {}),
+            }
+          : who
+            ? {
+                kind: "action",
+                actor: who,
+                action: "Checked",
+                date: entry.when,
+              }
+            : undefined,
     };
   });
   const openCompare = () => {
@@ -1350,12 +1360,23 @@ function FileRecordView({
     );
   };
   if (commentRecord?.unavailableLink) {
-    return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
+    return (
+      <AddressStateView
+        state="unknown"
+        phone={phone}
+        headingLevel={headingLevel}
+        onBack={onBack}
+      />
+    );
   }
 
+  const textDir =
+    file.kind === "Code" || file.kind === "JSON" || file.kind === "CSV"
+      ? "ltr"
+      : "auto";
   const textPreview = (text: string) => (
     <div className={css.sourceText}>
-      <pre>{text}</pre>
+      <pre dir={textDir}>{text}</pre>
     </div>
   );
 
@@ -1435,7 +1456,7 @@ function FileRecordView({
         {[first, last].map((version) => (
           <section key={version.number}>
             <h2>File v{version.number}</h2>
-            <pre>{sourceText(version)}</pre>
+            <pre dir={textDir}>{sourceText(version)}</pre>
           </section>
         ))}
       </div>
@@ -1472,7 +1493,7 @@ function FileRecordView({
   else if (source)
     preview = (
       <div className={css.sourceText}>
-        <pre>{sourceText(copy)}</pre>
+        <pre dir={textDir}>{sourceText(copy)}</pre>
       </div>
     );
   else if (copy.picture)
@@ -1813,24 +1834,26 @@ function FileRecordView({
           </Button>
         )}
         <div className={css.toolActions}>
-          <IconButton
-            className={css.phoneControl}
-            label="Previous file"
-            icon={ArrowUp}
-            disabled={at <= 0}
-            onClick={() => {
-              move(-1);
-            }}
-          />
-          <IconButton
-            className={css.phoneControl}
-            label="Next file"
-            icon={ArrowDown}
-            disabled={at >= files.length - 1}
-            onClick={() => {
-              move(1);
-            }}
-          />
+          <span className={css.steppers}>
+            <IconButton
+              className={css.phoneControl}
+              label="Previous file"
+              icon={ArrowUp}
+              disabled={at <= 0}
+              onClick={() => {
+                move(-1);
+              }}
+            />
+            <IconButton
+              className={css.phoneControl}
+              label="Next file"
+              icon={ArrowDown}
+              disabled={at >= files.length - 1}
+              onClick={() => {
+                move(1);
+              }}
+            />
+          </span>
           {!phone && primary}
           {paneHeader && more}
         </div>
@@ -1875,13 +1898,13 @@ function FileRecordView({
                   <>
                     <Face name={file.correctedDescription.by} size="sm" />
                     <span>Description by {file.correctedDescription.by},</span>
-                    {original.harness ? (
+                    {original.agent || original.harness ? (
                       <Agent {...original} small label prefix="correcting" />
                     ) : (
                       <span>correcting {original.name}</span>
                     )}
                   </>
-                ) : original.harness ? (
+                ) : original.agent || original.harness ? (
                   <Agent {...original} small label prefix="Description by" />
                 ) : (
                   <>

@@ -8,10 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
-- Opening a stored file or recorded link from a space's Files page, All files,
-  or a task's Files tab now displays it in the space side panel at its file
-  address (with Expand to the full page and Back / ✕ / Escape returning to the
-  underlying page).
+- Stored files opened from a space's Files page, All files, or a task's Files
+  tab, and recorded links opened from All files or sibling stepping, open in
+  the space side panel at their file address (with Expand to the full page and
+  Back / ✕ / Escape returning to the underlying page).
 - **Breaking (schema):** `space_person` adds `context_owner`, `member` adds
   human-only `context_revision`, `idempotency_run` adds `erasure_entry_id`,
   storage `erasure_tombstones` and `purge_rows` checks allow

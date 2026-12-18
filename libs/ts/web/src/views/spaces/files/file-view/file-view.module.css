@@ -26,6 +26,15 @@
   justify-content: flex-end;
   margin-inline-start: auto;
 }
+.steppers {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  direction: ltr;
+}
+.back.back {
+  padding-inline-start: 0;
+}
 .fileDetails {
   color: var(--color-on-surface-muted);
 }
@@ -157,6 +166,10 @@
 .sourceText pre {
   margin: 0;
 }
+.sourcePair pre[dir="auto"],
+.sourceText pre[dir="auto"] {
+  unicode-bidi: plaintext;
+}
 .picturePair figcaption {
   margin-block-end: var(--space-xs);
 }
@@ -242,6 +255,12 @@
 .root[data-phone]:has(> header) {
   padding-block-start: var(--space-sm);
 }
+.root[data-panel][data-phone]:has(> header) {
+  padding-block-start: 0;
+}
+.root[data-panel][data-phone] > header {
+  margin-block-end: var(--space-2xs);
+}
 .root[data-phone] > .layout {
   padding-block-end: var(--space-md);
 }
@@ -260,7 +279,7 @@
 
 .root[data-phone] .back {
   min-inline-size: 0;
-  padding-inline: var(--space-xs);
+  padding-inline: 0 var(--space-xs);
   overflow-wrap: normal;
 }
 
@@ -311,6 +330,10 @@
 
 .root[data-panel]:not([data-phone]) {
   padding: 0;
+}
+
+.root[data-panel]:not([data-phone]) > header {
+  margin-block-end: var(--space-sm);
 }
 
 @container file-view (width < 5rem) {

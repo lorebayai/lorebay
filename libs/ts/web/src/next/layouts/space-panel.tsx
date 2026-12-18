@@ -12,12 +12,16 @@ import {
   type ReactNode,
 } from "react";
 
+import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
+
 const SpacePanelKeptContext = createContext<{
   keptRecord: string | undefined;
   clearKeptRecord: () => void;
+  panelOpen: boolean;
 }>({
   keptRecord: undefined,
   clearKeptRecord: () => undefined,
+  panelOpen: false,
 });
 
 export function useSpacePanelKept() {
@@ -68,8 +72,10 @@ export function SpacePanel({
   panel: ReactNode;
 }) {
   const router = useRouter();
+  const parentActive = useContext(FileViewActivity);
   const segments = useSelectedLayoutSegments("panel");
   const active = interceptedRecord(segments);
+  const panelOpen = active !== undefined;
   const leaving = useRef(false);
   const [previous, setPrevious] = useState(active);
   const [keptRecord, setKeptRecord] = useState<string>();
@@ -87,12 +93,13 @@ export function SpacePanel({
         clearKeptRecord: () => {
           setKeptRecord(undefined);
         },
+        panelOpen,
       }}
     >
       <SidePanel
         pinned
         label={active?.label ?? "Record"}
-        open={active !== undefined}
+        open={panelOpen}
         onOpenChange={() => {
           // A second press before the panel closes would go back past the page behind it.
           if (leaving.current) return;
@@ -106,7 +113,11 @@ export function SpacePanel({
             window.location.pathname + window.location.search,
           );
         }}
-        list={children}
+        list={
+          <FileViewActivity value={parentActive && !panelOpen}>
+            {children}
+          </FileViewActivity>
+        }
       >
         <Fragment key={active?.key}>{panel}</Fragment>
       </SidePanel>

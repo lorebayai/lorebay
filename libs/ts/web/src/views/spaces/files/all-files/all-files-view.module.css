@@ -51,6 +51,7 @@
 }
 
 .groupMore {
+  display: grid;
   margin-block-start: var(--space-xs);
 }
 
@@ -67,10 +68,6 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   font-variant-numeric: tabular-nums;
-}
-
-.groupMore {
-  display: grid;
 }
 
 .tools {

@@ -15,7 +15,7 @@ import {
   Sheet,
   type LucideIcon,
 } from "lucide-react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
@@ -55,6 +55,7 @@ import {
   type FilesQuery,
   type TaskDelivery,
 } from "./files-data";
+import { useSpacePanelKept } from "../layouts/space-panel";
 import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
 import { usePhone } from "./use-phone";
 
@@ -203,10 +204,9 @@ export function FilesClient({
   timeZone: string;
 }) {
   const router = useRouter();
-  const params = useParams<{ path?: string[] }>();
-  const openFile = Boolean(params.path?.length);
+  const { panelOpen } = useSpacePanelKept();
   const openFileRoute = (href: string) => {
-    if (openFile) router.replace(href, { scroll: false });
+    if (panelOpen) router.replace(href, { scroll: false });
     else router.push(href, { scroll: false });
   };
   const phone = usePhone();

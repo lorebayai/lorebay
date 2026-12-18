@@ -118,6 +118,19 @@ function canOpen(
   return audience === "any" || audience === "signed_in";
 }
 
+function sameRouteMatch(
+  left: ReturnType<typeof matchRoute>,
+  right: ReturnType<typeof matchRoute>,
+) {
+  if (!left || !right || left.id !== right.id) return false;
+  const leftKeys = Object.keys(left.params);
+  const rightKeys = Object.keys(right.params);
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every((key) => left.params[key] === right.params[key])
+  );
+}
+
 function pageArea(
   id: string | undefined,
   inNamespace: boolean,
@@ -172,12 +185,25 @@ export default function FrameRoute({
     : pathname;
   const agentPanelOpen =
     agentPanelRecord(useSelectedLayoutSegments("panel")) !== undefined;
+  const childSegments = useSelectedLayoutSegments();
+  const childPath =
+    childSegments.length > 0 &&
+    childSegments.every(
+      (segment) => !segment.startsWith("/_") && segment !== "__DEFAULT__",
+    )
+      ? `/${childSegments.join("/")}`
+      : undefined;
+  const childMatch = childPath ? matchRoute(childPath, pages) : null;
   const [behind, setBehind] = useState(path);
   if (!agentPanelOpen && behind !== path) setBehind(path);
-  const routedPath = agentPanelOpen ? behind : path;
+  const routedPath =
+    childMatch && childPath ? childPath : agentPanelOpen ? behind : path;
   const match = matchRoute(routedPath, pages);
   const entry = match ? pageRoute(match.id, pages) : undefined;
-  const panelMatch = agentPanelOpen ? matchRoute(path, pages) : null;
+  const pathMatch = matchRoute(path, pages);
+  const panelOpen =
+    agentPanelOpen || (match != null && !sameRouteMatch(match, pathMatch));
+  const panelMatch = panelOpen ? pathMatch : null;
   const panelEntry = panelMatch ? pageRoute(panelMatch.id, pages) : undefined;
   const spaceAddress =
     match?.params.space &&
