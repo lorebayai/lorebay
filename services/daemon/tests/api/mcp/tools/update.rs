@@ -80,26 +80,30 @@ async fn call_change_task_fails_when_arguments_are_invalid() {
         }
         assert!(!error.to_string().contains("private-sentinel"));
     }
+    assert_refused_lifecycle_states(&server, &agent, &task).await;
+    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
+    server.stop().await;
+}
+
+async fn assert_refused_lifecycle_states(server: &Server, agent: &Value, task: &Value) {
     for state in ["planned", "working", "waiting", "closed"] {
         let change_refused = call_error(
-            &server,
-            &agent,
+            server,
+            agent,
             "change_task",
             json!({"task_id":task["task_id"], "state":state}),
         )
         .await;
         assert_eq!(change_refused["errors"][0]["field"], "state");
         let finish_refused = call_error(
-            &server,
-            &agent,
+            server,
+            agent,
             "finish_task",
             json!({"task_id":task["task_id"], "state":state}),
         )
         .await;
         assert_eq!(finish_refused["errors"][0]["field"], "state");
     }
-    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
-    server.stop().await;
 }
 
 #[tokio::test]

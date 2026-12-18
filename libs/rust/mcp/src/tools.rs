@@ -45,26 +45,12 @@ pub(super) async fn call(
         ToolName::CancelTask => cancel(state, caller, &arguments).await,
         ToolName::ClaimTask => hold(state, caller, &arguments).await,
         ToolName::ReviewTask => review(state, caller, &arguments).await,
-        ToolName::AcceptTask => verdict(state, caller, &arguments, name).await,
-        ToolName::ReturnTask => verdict(state, caller, &arguments, name).await,
-        ToolName::DeclineTask => verdict(state, caller, &arguments, name).await,
-        ToolName::VerifyTask => verify(state, caller, &arguments).await,
-        ToolName::ListTasks => {
-            let query = arguments.tasks()?;
-            let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
-            groups_response(
-                list_task_groups(state, caller, &arguments.id("space_id")?, options, query).await?,
-            )
+        ToolName::AcceptTask | ToolName::ReturnTask | ToolName::DeclineTask => {
+            verdict(state, caller, &arguments, name).await
         }
-        ToolName::GetTask => task_response(
-            read_task_by_id(
-                state,
-                caller,
-                &arguments.string("task_id")?,
-                arguments.include(caller)?,
-            )
-            .await?,
-        ),
+        ToolName::VerifyTask => verify(state, caller, &arguments).await,
+        ToolName::ListTasks => tasks(state, caller, &arguments).await,
+        ToolName::GetTask => task(state, caller, &arguments).await,
         ToolName::GetTaskHistory => history(state, caller, &arguments).await,
         ToolName::AddCheckpoint => append(state, caller, &arguments).await,
         ToolName::UploadAgentFile => files::upload(state, streams, caller, &arguments).await,
@@ -306,6 +292,34 @@ async fn cancel(
     )
     .await?;
     task_write_response(read)
+}
+
+async fn tasks(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let query = arguments.tasks()?;
+    let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
+    groups_response(
+        list_task_groups(state, caller, &arguments.id("space_id")?, options, query).await?,
+    )
+}
+
+async fn task(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    task_response(
+        read_task_by_id(
+            state,
+            caller,
+            &arguments.string("task_id")?,
+            arguments.include(caller)?,
+        )
+        .await?,
+    )
 }
 
 fn task_write_response(read: TaskWrite) -> Result<Value, ToolError> {

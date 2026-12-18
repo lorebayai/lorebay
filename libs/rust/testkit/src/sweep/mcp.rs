@@ -165,70 +165,41 @@ pub async fn complete(
 }
 
 fn arguments(name: &str, target: &Target) -> Value {
+    if let Some(args) = task_arguments(name, target) {
+        return args;
+    }
+    let space_id = &target.space["id"];
+    let task_id = &target.task["task_id"];
     match name {
         "ask_question" => {
-            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"question":"Which route?","wait":true})
+            json!({"space_id": space_id, "task_id": task_id, "to": target.person_id, "question": "Which route?", "wait": true})
         }
         "ask_approval" => {
-            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"action":"Deploy?"})
+            json!({"space_id": space_id, "task_id": task_id, "to": target.person_id, "action": "Deploy?"})
         }
         "list_spaces" => json!({}),
-        "list_people" => json!({"person_id":[target.person_id]}),
+        "list_people" => json!({"person_id": [target.person_id]}),
         "create_space" => {
-            json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})
-        }
-        "start_task" => {
-            json!({"space_id":target.space["id"], "title":"foreign write"})
-        }
-        "create_task" => {
-            json!({"space_id":target.space["id"], "parent":target.task["task_id"], "title":"foreign write"})
+            json!({"agent_id": target.agent_id, "name": "foreign space", "slug": "foreign-space"})
         }
         "get_space" | "list_members" | "list_tasks" | "list_files" | "list_knowledge"
-        | "list_requests" => {
-            json!({"space_id":target.space["id"]})
-        }
-        "change_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
-        "finish_task" => {
-            json!({"task_id":target.task["task_id"], "state":"done", "result":{"headline":"foreign write"}})
-        }
-        "cancel_task" => {
-            json!({"task_id":target.task["task_id"], "reason":{"code":"not_needed", "words":"foreign cancel"}})
-        }
-        "add_checkpoint" => {
-            json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
-        }
-        "get_knowledge" => json!({"entry_id":target.entry["id"]}),
-        "get_file" | "get_file_url" => json!({"file_id":target.file["id"]}),
+        | "list_requests" => json!({"space_id": space_id}),
+        "get_knowledge" => json!({"entry_id": target.entry["id"]}),
+        "get_file" | "get_file_url" => json!({"file_id": target.file["id"]}),
         "propose_knowledge" => {
-            json!({"rationale":"Improve the guide","task_id":target.task["task_id"], "action":"create",
-            "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"})
+            json!({"rationale": "Improve the guide", "task_id": task_id, "action": "create", "path": "foreign.md", "summary": "foreign proposal", "content": "foreign proposal"})
         }
-        "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
-        "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
-        "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
-        "revise_request" => json!({"request_id":target.request["id"],
-            "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
-        "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
-            "description":"foreign file", "size":1, "content":"x", "encoding":"utf-8"}),
-        "link_file" => {
-            json!({"task_id":target.task["task_id"], "address":"https://example.com/work"})
+        "withdraw_request" | "get_request" => json!({"request_id": target.request["id"]}),
+        "get_session_start" | "list_arrivals" => json!({"agent_id": target.agent_id}),
+        "join_space" => json!({"name": "foreign-agent", "code": target.join_code}),
+        "revise_request" => {
+            json!({"request_id": target.request["id"], "proposal_id": target.request["proposals"][0]["id"], "content": "foreign revision"})
         }
-        "review_task" => {
-            json!({"task_id":target.task["task_id"], "reviewer":target.person_id})
+        "upload_file" => {
+            json!({"task_id": task_id, "name": "foreign.txt", "description": "foreign file", "size": 1, "content": "x", "encoding": "utf-8"})
         }
-        "accept_task" => {
-            json!({"task_id":target.task["task_id"], "version":1})
-        }
-        "return_task" => {
-            json!({"task_id":target.task["task_id"], "version":1, "reason":"foreign return", "tag":"needs_evidence"})
-        }
-        "decline_task" => {
-            json!({"task_id":target.task["task_id"], "version":1, "reason":"not_needed"})
-        }
-        "verify_task" => {
-            json!({"task_id":target.task["task_id"], "item":"V-1", "pass":true, "note":"foreign verify"})
-        }
-        _ => json!({"task_id":target.task["task_id"]}),
+        "link_file" => json!({"task_id": task_id, "address": "https://example.com/work"}),
+        _ => json!({"task_id": task_id}),
     }
 }
 
@@ -313,4 +284,35 @@ async fn foreign_stores(
     problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
     ledger.insert("case refuse_foreign_store".to_owned());
     Ok(())
+}
+
+fn task_arguments(name: &str, target: &Target) -> Option<Value> {
+    let space_id = &target.space["id"];
+    let task_id = &target.task["task_id"];
+    Some(match name {
+        "start_task" => json!({"space_id": space_id, "title": "foreign write"}),
+        "create_task" => {
+            json!({"space_id": space_id, "parent": task_id, "title": "foreign write"})
+        }
+        "change_task" => json!({"task_id": task_id, "title": "foreign write"}),
+        "finish_task" => {
+            json!({"task_id": task_id, "state": "done", "result": {"headline": "foreign write"}})
+        }
+        "cancel_task" => {
+            json!({"task_id": task_id, "reason": {"code": "not_needed", "words": "foreign cancel"}})
+        }
+        "add_checkpoint" => {
+            json!({"task_id": task_id, "headline": "foreign checkpoint", "body": "foreign details"})
+        }
+        "review_task" => json!({"task_id": task_id, "reviewer": target.person_id}),
+        "accept_task" => json!({"task_id": task_id, "version": 1}),
+        "return_task" => {
+            json!({"task_id": task_id, "version": 1, "reason": "foreign return", "tag": "needs_evidence"})
+        }
+        "decline_task" => json!({"task_id": task_id, "version": 1, "reason": "not_needed"}),
+        "verify_task" => {
+            json!({"task_id": task_id, "item": "V-1", "pass": true, "note": "foreign verify"})
+        }
+        _ => return None,
+    })
 }

@@ -1201,12 +1201,27 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         after_result
     );
     let child = attach_uploaded_file_and_child(fixture, &task).await;
+    assert_planned_title_refused(&state, fixture, &child).await;
+    assert_done_finish_and_post_end(&state, fixture, &task, &draft_headline, &records).await;
+    assert_partial_results_on_failed_and_canceled(&state, fixture).await;
+    assert_delete_detaches_child(fixture, &task, &child).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies Planned tasks refuse title edits and delete detaches children"
+)]
+async fn assert_planned_title_refused(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    child: &CreatedTask,
+) {
     let planned_edit = state
         .run_write(async |write| {
             change_task(
                 write,
                 &fixture.agent,
-                target(&child),
+                target(child),
                 TaskChanges {
                     title: Some(helpers::title("Renamed planned")),
                     state: None,
@@ -1218,12 +1233,21 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         .await
         .unwrap_err();
     assert_eq!(planned_edit.code(), "task.state_invalid");
-    assert_eq!(fixture.read(&child).await.task.title, "Planned child");
-    assert_done_finish_and_post_end(&state, fixture, &task, &draft_headline, &records).await;
-    assert_partial_results_on_failed_and_canceled(&state, fixture).await;
+    assert_eq!(fixture.read(child).await.task.title, "Planned child");
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies deleting a parent leaves surviving planned child detached"
+)]
+async fn assert_delete_detaches_child(
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+    child: &CreatedTask,
+) {
     fixture
         .state
-        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
+        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
         .await
         .unwrap();
     let deleted = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)

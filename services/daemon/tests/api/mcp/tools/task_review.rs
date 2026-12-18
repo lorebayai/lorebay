@@ -37,36 +37,45 @@ async fn claim_task_names_other_party_and_explains_final_states() {
         );
     }
     for state in ["failed", "canceled"] {
-        let task = tasks::create(&server, &agent, SPACE, "Final work").await;
-        if state == "canceled" {
-            call(
-                &server,
-                &agent,
-                "cancel_task",
-                json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":"Stopped"}}),
-            )
-            .await;
-        } else {
-            call(
-                &server,
-                &agent,
-                "finish_task",
-                json!({"task_id":task["task_id"],"state":"failed","reason":"Stopped"}),
-            )
-            .await;
-        }
-        let error = refused_claim(&server, &agent, &task).await;
-        assert_eq!(error["code"], "task.state_invalid");
-        let message = error["detail"].as_str().unwrap();
-        assert!(message.contains(state));
-        assert!(message.contains("create a new task"));
-        assert!(!message.contains("reopen"));
-        assert_eq!(
-            tasks::read(&server, &person, task["key"].as_str().unwrap()).await["state"],
-            state
-        );
+        assert_claim_refuses_final_task(&server, &person, &agent, state).await;
     }
     server.stop().await;
+}
+
+async fn assert_claim_refuses_final_task(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    state: &str,
+) {
+    let task = tasks::create(server, agent, SPACE, "Final work").await;
+    if state == "canceled" {
+        call(
+            server,
+            agent,
+            "cancel_task",
+            json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":"Stopped"}}),
+        )
+        .await;
+    } else {
+        call(
+            server,
+            agent,
+            "finish_task",
+            json!({"task_id":task["task_id"],"state":"failed","reason":"Stopped"}),
+        )
+        .await;
+    }
+    let error = refused_claim(server, agent, &task).await;
+    assert_eq!(error["code"], "task.state_invalid");
+    let message = error["detail"].as_str().unwrap();
+    assert!(message.contains(state));
+    assert!(message.contains("create a new task"));
+    assert!(!message.contains("reopen"));
+    assert_eq!(
+        tasks::read(server, person, task["key"].as_str().unwrap()).await["state"],
+        state
+    );
 }
 
 #[tokio::test]

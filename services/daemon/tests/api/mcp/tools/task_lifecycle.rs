@@ -255,39 +255,7 @@ async fn transition(
         .await;
     }
     if state == "working" {
-        let read = call(
-            server,
-            agent,
-            "get_task",
-            json!({"task_id":task["task_id"]}),
-        )
-        .await;
-        if read["state"] == "waiting" {
-            let person = server.tokens().await;
-            for request_id in read["waiting_requests"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|request| request["id"].as_str().unwrap())
-            {
-                let response = request(
-                    server,
-                    &person,
-                    Method::POST,
-                    &format!("{}/{request_id}/answer", requests_path()),
-                    json!({"text":"Proceed"}),
-                )
-                .await;
-                assert_eq!(response.status(), StatusCode::OK);
-            }
-        }
-        return call(
-            server,
-            agent,
-            "get_task",
-            json!({"task_id":task["task_id"]}),
-        )
-        .await;
+        return resume_waiting_task(server, agent, task).await;
     }
     let (tool, arguments) = match state {
         "done" => (
@@ -311,6 +279,42 @@ async fn transition(
     assert_eq!(changed["outcome"], "done");
     assert_eq!(changed["state"], state);
     changed
+}
+
+async fn resume_waiting_task(server: &Server, agent: &Value, task: &Value) -> Value {
+    let read = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    if read["state"] == "waiting" {
+        let person = server.tokens().await;
+        for request_id in read["waiting_requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|request| request["id"].as_str().unwrap())
+        {
+            let response = request(
+                server,
+                &person,
+                Method::POST,
+                &format!("{}/{request_id}/answer", requests_path()),
+                json!({"text":"Proceed"}),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+    }
+    call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await
 }
 
 async fn assert_final_readback(
@@ -366,7 +370,44 @@ async fn assert_final_readback(
 }
 
 async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) {
-    for (tool, body, field) in [
+    assert_ending_validation_cases(server, agent, task, finish_validation_cases()).await;
+    assert_ending_validation_cases(server, agent, task, cancel_validation_cases()).await;
+    assert_non_duplicate_of_rejected(server, agent, task).await;
+    for bad_reason in ["", "  ", "First\0Second", "First\nSecond", "First\rSecond"] {
+        for (tool, body) in [
+            (
+                "finish_task",
+                json!({"task_id":task["task_id"],"state":"failed","reason":bad_reason}),
+            ),
+            (
+                "cancel_task",
+                json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":bad_reason}}),
+            ),
+        ] {
+            assert_eq!(
+                call_error(server, agent, tool, body).await["code"],
+                "validation.failed"
+            );
+        }
+    }
+}
+
+async fn assert_ending_validation_cases(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    cases: Vec<(&str, Value, &str)>,
+) {
+    for (tool, mut arguments, field) in cases {
+        arguments["task_id"] = task["task_id"].clone();
+        let error = call_error(server, agent, tool, arguments).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], field);
+    }
+}
+
+fn finish_validation_cases() -> Vec<(&'static str, Value, &'static str)> {
+    vec![
         ("finish_task", json!({"state":"failed"}), "reason"),
         (
             "finish_task",
@@ -378,6 +419,22 @@ async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) 
             json!({"state":"failed","reason":"Stop","review":true}),
             "review",
         ),
+        (
+            "finish_task",
+            json!({"state":"done","result":{"headline":"Done"},"tried":"Checked"}),
+            "tried",
+        ),
+        (
+            "finish_task",
+            json!({"state":"done","result":{"headline":"Done"},"review":false,"reviewer":"00000000-0000-0000-0000-000000000000"}),
+            "review",
+        ),
+        ("finish_task", json!({"state":"done"}), "result.headline"),
+    ]
+}
+
+fn cancel_validation_cases() -> Vec<(&'static str, Value, &'static str)> {
+    vec![
         ("cancel_task", json!({"reason":"Plain string"}), "reason"),
         (
             "cancel_task",
@@ -404,42 +461,7 @@ async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) 
             json!({"reason":{"code":"duplicate","words":"Duplicate","of":"T-1"}}),
             "reason.of",
         ),
-        (
-            "finish_task",
-            json!({"state":"done","result":{"headline":"Done"},"tried":"Checked"}),
-            "tried",
-        ),
-        (
-            "finish_task",
-            json!({"state":"done","result":{"headline":"Done"},"review":false,"reviewer":"00000000-0000-0000-0000-000000000000"}),
-            "review",
-        ),
-        ("finish_task", json!({"state":"done"}), "result.headline"),
-    ] {
-        let mut arguments = body;
-        arguments["task_id"] = task["task_id"].clone();
-        let error = call_error(server, agent, tool, arguments).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert_eq!(error["errors"][0]["field"], field);
-    }
-    assert_non_duplicate_of_rejected(server, agent, task).await;
-    for bad_reason in ["", "  ", "First\0Second", "First\nSecond", "First\rSecond"] {
-        for (tool, body) in [
-            (
-                "finish_task",
-                json!({"task_id":task["task_id"],"state":"failed","reason":bad_reason}),
-            ),
-            (
-                "cancel_task",
-                json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":bad_reason}}),
-            ),
-        ] {
-            assert_eq!(
-                call_error(server, agent, tool, body).await["code"],
-                "validation.failed"
-            );
-        }
-    }
+    ]
 }
 
 async fn assert_non_duplicate_of_rejected(server: &Server, agent: &Value, task: &Value) {

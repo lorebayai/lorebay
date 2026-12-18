@@ -730,38 +730,41 @@ fn assert_task_tool_schema(tool: &Value, name: &str) {
             assert!(properties["result"].is_object());
             assert!(properties.get("state").is_none());
         }
-        "finish_task" => {
-            assert_eq!(tool["inputSchema"]["required"], json!(["task_id", "state"]));
-            assert_eq!(properties["state"]["enum"], json!(["done", "failed"]));
-            assert_eq!(properties["reason"]["type"], "string");
-            assert_eq!(properties["reason"]["maxLength"], 2000);
-            assert_eq!(properties["tried"]["maxLength"], 20_000);
-            assert_eq!(properties["needs"]["maxLength"], 20_000);
-            assert_eq!(properties["next"]["maxLength"], 20_000);
-            assert!(properties["result"].is_object());
-            assert_eq!(properties["review"]["type"], "boolean");
-            assert_eq!(properties["reviewer"]["format"], "uuid");
-            assert!(properties.get("title").is_none());
-        }
-        "cancel_task" => {
-            assert_eq!(
-                tool["inputSchema"]["required"],
-                json!(["task_id", "reason"])
-            );
-            assert_eq!(properties["reason"]["type"], "object");
-            assert_eq!(properties["reason"]["required"], json!(["code", "words"]));
-            assert_eq!(
-                properties["reason"]["properties"]["code"]["enum"],
-                json!(["duplicate", "not_needed", "stopped", "wont_do"])
-            );
-            assert_eq!(
-                properties["reason"]["properties"]["words"]["maxLength"],
-                2000
-            );
-            assert_eq!(properties["side_effects"]["maxLength"], 20_000);
-            assert!(properties.get("state").is_none());
-        }
+        "finish_task" | "cancel_task" => assert_ending_tool_schema(tool, properties, name),
         _ => {}
+    }
+}
+
+fn assert_ending_tool_schema(tool: &Value, properties: &Value, name: &str) {
+    if name == "finish_task" {
+        assert_eq!(tool["inputSchema"]["required"], json!(["task_id", "state"]));
+        assert_eq!(properties["state"]["enum"], json!(["done", "failed"]));
+        assert_eq!(properties["reason"]["type"], "string");
+        assert_eq!(properties["reason"]["maxLength"], 2000);
+        assert_eq!(properties["tried"]["maxLength"], 20_000);
+        assert_eq!(properties["needs"]["maxLength"], 20_000);
+        assert_eq!(properties["next"]["maxLength"], 20_000);
+        assert!(properties["result"].is_object());
+        assert_eq!(properties["review"]["type"], "boolean");
+        assert_eq!(properties["reviewer"]["format"], "uuid");
+        assert!(properties.get("title").is_none());
+    } else {
+        assert_eq!(
+            tool["inputSchema"]["required"],
+            json!(["task_id", "reason"])
+        );
+        assert_eq!(properties["reason"]["type"], "object");
+        assert_eq!(properties["reason"]["required"], json!(["code", "words"]));
+        assert_eq!(
+            properties["reason"]["properties"]["code"]["enum"],
+            json!(["duplicate", "not_needed", "stopped", "wont_do"])
+        );
+        assert_eq!(
+            properties["reason"]["properties"]["words"]["maxLength"],
+            2000
+        );
+        assert_eq!(properties["side_effects"]["maxLength"], 20_000);
+        assert!(properties.get("state").is_none());
     }
 }
 
