@@ -738,15 +738,21 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                             tools_pass = False
                         checks.results.append({"label": "tools " + name, "passed": bool(tools_pass)})
                         print(f'{"PASS" if tools_pass else "FAIL"} tools {name}', flush=True)
-                        checks.results.append({"label": "loaded SKILL.md " + name, "passed": bool(session.loaded)})
-                        print(f'{"PASS" if session.loaded else "FAIL"} loaded SKILL.md {name}', flush=True)
+                    loaded = bool(session.loaded)
+                    optional = name in skip_tools_sessions
+                    row = {"label": "loaded SKILL.md " + name, "passed": loaded}
+                    if optional:
+                        row["required"] = False
+                    checks.results.append(row)
+                    status = "PASS" if loaded else ("SKIP" if optional else "FAIL")
+                    print(f"{status} loaded SKILL.md {name}", flush=True)
                     print(f"SKILL.md {session.skill} sha256={session.digest} loaded={session.loaded}", flush=True)
                 result["sessions"][name] = session.record()
         if checks:
             result["expectations"] = checks.results
         clients.close()
         result["passed"] = not result["error"] and bool(result["expectations"]) and all(
-            row["passed"] for row in result["expectations"])
+            row["passed"] or not row.get("required", True) for row in result["expectations"])
         write(evidence / "transcript.json", result, clean)
     if result["error"] == "Run interrupted":
         raise RunInterrupted("Run interrupted")

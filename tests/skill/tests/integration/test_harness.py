@@ -1,5 +1,7 @@
+import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -706,6 +708,65 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
         finally:
             live.shutdown()
             live.server_close()
+
+    def test_attempt_records_skill_load_for_unreachable_without_failing(self):
+        class _Clients:
+            secrets, redact, close = (), staticmethod(lambda text: text), staticmethod(lambda: None)
+
+            def cli(self, *args, **_kw):
+                return {"id": "s1", "slug": "sp"} if args[:2] == ("space", "create") else []
+
+        def run_case(reachable_loaded):
+            created = []
+
+            class _Harness:
+                def __init__(self, home, *_args):
+                    self.home, self.skill, self.digest = home, home["skill"], "sha"
+                    self.session = f"s-{len(created)}"
+                    self.tools = {"create_task"} if not created else set()
+                    self.loaded = reachable_loaded if not created else False
+                    created.append(self)
+
+                def turn(self, _t):
+                    return None
+
+                def record(self):
+                    return {"session": self.session, "loaded": self.loaded, "skill": self.skill}
+
+            cfg = {
+                "people": {k: {"username": k} for k in ("owner", "other", "admin")},
+                "homes": {"claude": {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md"},
+                          "codex": {"agent": "C"}, "other": {"agent": "O"}},
+                "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
+            }
+            sc = {"starting_state": [], "steps": [
+                {"turn": "go", "expect": [{"label": "t", "query": {"cli": ["t"]}, "op": "count", "value": 0}]},
+                {"new_session": True, "unreachable": True, "turn": "off", "expect": []},
+            ]}
+            with tempfile.TemporaryDirectory() as tmp:
+                ev = Path(tmp) / "ev"
+                ev.mkdir()
+                with mock.patch.multiple(
+                    _run, Harness=_Harness, admit_agents=lambda *_a: None, server_tools=lambda _a: {"create_task"},
+                    _unreachable_home=mock.MagicMock(), _wait_circuit_trip=lambda *_a, **_k: None,
+                ):
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        res = _run.attempt(cfg, sc, "claude", Path(tmp), ev, lambda *_a: types.SimpleNamespace(
+                            clients=_Clients(), agents={"owner": None}, locks={}))
+                    return res, buf.getvalue()
+
+        passed_res, out = run_case(True)
+        self.assertTrue(passed_res["passed"], passed_res)
+        by_label = {row["label"]: row for row in passed_res["expectations"]}
+        self.assertEqual(by_label["loaded SKILL.md primary-0"], {"label": "loaded SKILL.md primary-0", "passed": True})
+        self.assertEqual(by_label.get("loaded SKILL.md primary-2"),
+                         {"label": "loaded SKILL.md primary-2", "passed": False, "required": False})
+        self.assertIn("PASS loaded SKILL.md primary-0", out)
+        self.assertIn("SKIP loaded SKILL.md primary-2", out)
+        failed_res, failed_out = run_case(False)
+        self.assertFalse(failed_res["passed"])
+        self.assertIn("FAIL loaded SKILL.md primary-0", failed_out)
 
 
 if __name__ == "__main__":
