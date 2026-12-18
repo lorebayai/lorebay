@@ -1,6 +1,5 @@
 import "server-only";
 
-import type { CoverHue } from "@lorebay/ui/cover";
 import { notFound } from "next/navigation";
 
 import {
@@ -15,6 +14,8 @@ import { noticeDate } from "../tables/notice-change";
 import type { Draft } from "../views/spaces/knowledge/editor/entry-draft";
 import type { EntryVersion } from "../views/spaces/knowledge/editor/entry-workflow";
 import {
+  deriveFolderName,
+  folderHue,
   levelsAt,
   type Entry,
   type Folder,
@@ -22,19 +23,6 @@ import {
 import { call, WebApiError } from "./caller";
 
 type SpaceScope = { namespace: string; space: string };
-
-const folderHues: readonly CoverHue[] = [
-  "brand",
-  "customers",
-  "launch",
-  "pricing",
-  "support",
-  "sales",
-  "dispatch",
-  "contracts",
-];
-
-const hueSet = new Set<string>(folderHues);
 
 export interface ResolvedKnowledgeLanding {
   mode: "landing" | "folder";
@@ -65,21 +53,6 @@ export interface ResolvedKnowledgeHistory {
 
 export type ResolvedKnowledge =
   ResolvedKnowledgeLanding | ResolvedKnowledgeEntry | ResolvedKnowledgeHistory;
-
-export function folderHue(segment: string): CoverHue {
-  const lower = segment.toLowerCase();
-  if (hueSet.has(lower)) return lower as CoverHue;
-  let hash = 0;
-  for (let i = 0; i < lower.length; i++) {
-    hash = (hash * 31 + lower.charCodeAt(i)) >>> 0;
-  }
-  return folderHues[hash % folderHues.length] ?? "brand";
-}
-
-export function deriveFolderName(segment: string): string {
-  const words = segment.replace(/[-_]+/g, " ");
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : segment;
-}
 
 export function parseVersionQuery(
   raw: string | string[] | undefined,

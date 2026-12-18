@@ -59,6 +59,7 @@ import {
 import { KnowledgeView } from "../../views/spaces/knowledge/library/knowledge-view";
 import {
   entriesIn,
+  folderPathLabel,
   knowledgeFolderOptions,
   knowledgeHref,
   levelsAt,
@@ -160,10 +161,7 @@ function takeMatchingPendingReceipt(
 }
 
 function folderLabel(root: Folder, path: readonly string[]): string {
-  const names = levelsAt(root, path)
-    .slice(1)
-    .map(({ name }) => name);
-  return names.join(" / ") || "Knowledge";
+  return folderPathLabel(root, path);
 }
 
 function resolveFolderSegments(

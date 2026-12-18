@@ -33,6 +33,8 @@ export interface ReviewChange {
   kind: "edit" | "new" | "move" | "rename" | "remove" | "rule";
   name?: string;
   summary?: string;
+  summaryBefore?: string;
+  rule?: boolean;
   before: string;
   after: string;
   context?: string;
@@ -113,6 +115,9 @@ export interface Decision extends ReviewEdits {
 export type Decisions = Readonly<Partial<Record<string, Decision>>>;
 export type ReviewDrafts = Readonly<Partial<Record<string, ReviewEdits>>>;
 
+export type RuleLimit =
+  { used: number; max: number } | { share: number; max: number };
+
 export interface ReviewContext {
   space: { name: string; href: string };
   folderName: string;
@@ -123,7 +128,7 @@ export interface ReviewContext {
   navigation: RouteNavigation;
   folders: readonly KnowledgeFolderOption[];
   preview: (proposal: ReviewProposal, decisions: Decisions) => Folder;
-  ruleLimit?: { used: number; max: number };
+  ruleLimit?: RuleLimit;
   entryHref?: (id: string) => string | undefined;
 }
 
@@ -149,6 +154,7 @@ export function existingRule(change: ReviewChange, context: ReviewContext) {
 export function isRuleChange(change: ReviewChange, context: ReviewContext) {
   return (
     change.kind === "rule" ||
+    change.rule !== undefined ||
     Boolean(existingRule(change, context)) ||
     (change.kind === "new" &&
       context.entries.some(({ id, rule }) => id === change.entryId && rule))
@@ -161,6 +167,14 @@ export function folderLabel(
 ) {
   return folders.find((folder) => folder.path.join("/") === path.join("/"))
     ?.label;
+}
+
+export function summaryRevision(change: ReviewChange) {
+  return change.summary !== undefined &&
+    change.summaryBefore !== undefined &&
+    change.summary !== change.summaryBefore
+    ? { before: change.summaryBefore, after: change.summary }
+    : undefined;
 }
 
 export function reviewAfter(
@@ -212,10 +226,12 @@ export function changeRevision(change: ReviewChange) {
     change.revision ??
     [
       change.kind,
+      ...(change.rule === undefined ? [] : [String(change.rule)]),
       change.entryId,
       change.title,
       ...(change.name === undefined ? [] : [change.name]),
       change.summary ?? "",
+      ...(change.summaryBefore === undefined ? [] : [change.summaryBefore]),
       change.before,
       change.after,
       change.placement,
@@ -263,6 +279,7 @@ export function proposalRevision(proposal: ReviewProposal) {
     ...proposal.changes.flatMap((change) => [
       change.id,
       change.kind,
+      ...(change.rule === undefined ? [] : [String(change.rule)]),
       change.stale ? "stale" : "",
       ...(change.staleReason ? [change.staleReason] : []),
       change.withdrawn ? "withdrawn" : "",
@@ -270,6 +287,7 @@ export function proposalRevision(proposal: ReviewProposal) {
       change.before,
       change.after,
       change.summary ?? "",
+      ...(change.summaryBefore === undefined ? [] : [change.summaryBefore]),
     ]),
   ]
     .map((value) => `${String(value.length)}:${value}`)

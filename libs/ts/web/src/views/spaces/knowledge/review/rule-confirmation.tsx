@@ -7,9 +7,15 @@ import {
 import css from "./focused-review.module.css";
 import {
   existingRule,
+  summaryRevision,
   type ReviewChange,
   type ReviewContext,
 } from "./review-model";
+
+function formatExactPercent(count: number, max: number) {
+  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  return `${format.format((count / max) * 100)}%`;
+}
 
 export function ruleImpact(
   context: ReviewContext,
@@ -18,32 +24,78 @@ export function ruleImpact(
 ) {
   const { ruleLimit } = context;
   if (!ruleLimit || ruleLimit.max <= 0) return undefined;
-  const { used, max } = ruleLimit;
+  const { max } = ruleLimit;
   const existing = existingRule(rule, context);
+  const current = context.entries.find(
+    (entry) => entry.id === rule.entryId && !entry.proposed && !entry.removed,
+  );
+  const existingChars = existing ? Array.from(existing.body).length : 0;
+  const proposedBody =
+    after !== rule.after
+      ? after
+      : (rule.body ??
+        (rule.kind === "edit" || rule.kind === "rule"
+          ? (current?.body ?? after)
+          : after));
+  const demoting = rule.rule === false && Boolean(existing);
   const additional =
-    rule.kind === "move" || rule.kind === "rename"
-      ? 0
-      : rule.kind === "remove" && existing
-        ? -Array.from(existing.body).length
-        : Array.from(after).length -
-          (existing ? Array.from(rule.before).length : 0);
+    demoting || (rule.kind === "remove" && existing)
+      ? -existingChars
+      : rule.kind === "move" || rule.kind === "rename"
+        ? 0
+        : rule.kind === "remove"
+          ? 0
+          : Array.from(proposedBody).length - existingChars;
+
+  if ("share" in ruleLimit) {
+    // Core reports only usage.share = ceil(characters / step), leaving exact usage in ((share - 1) * step, share * step].
+    const step = max / 100;
+    const share = Math.max(0, Math.round(ruleLimit.share));
+    const maxUsed = share * step;
+    const rawMin = share > 0 ? (share - 1) * step + 1 : 0;
+    const minUsed = Math.min(maxUsed, Math.max(existingChars, rawMin));
+    const afterPercent = (chars: number) =>
+      Math.ceil(Math.max(0, chars) / step);
+    const minAfter = afterPercent(minUsed + additional);
+    const maxAfter = afterPercent(maxUsed + additional);
+    const afterLabel =
+      minAfter === maxAfter
+        ? `${String(minAfter)}%`
+        : `${String(minAfter)}–${String(maxAfter)}%`;
+    const needed = Math.ceil(additional / step);
+    const leftText =
+      share > 100
+        ? "0% is left."
+        : share === 100
+          ? "Less than 1% is left."
+          : `${String(100 - share)}% is left.`;
+    return {
+      text: `Rules limit ${String(share)}% → ${afterLabel}`,
+      restriction:
+        additional > 0 && minUsed + additional > max
+          ? `This change needs ${String(needed)}% of the Rules limit. ${leftText}`
+          : undefined,
+    };
+  }
+
+  const { used } = ruleLimit;
   const next = Math.max(0, used + additional);
-  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-  const percent = (count: number) => `${format.format((count / max) * 100)}%`;
   return {
-    text: `Rules limit ${percent(used)} → ${percent(next)}`,
+    text: `Rules limit ${formatExactPercent(used, max)} → ${formatExactPercent(next, max)}`,
     restriction:
       next > max && additional > 0
-        ? `This change needs ${percent(additional)} of the Rules limit. ${percent(Math.max(0, max - used))} is left.`
+        ? `This change needs ${formatExactPercent(additional, max)} of the Rules limit. ${formatExactPercent(Math.max(0, max - used), max)} is left.`
         : undefined,
   };
 }
 
 export function ruleOperation(rule: ReviewChange, context: ReviewContext) {
-  if (rule.kind === "remove") return "Remove";
+  const existing = existingRule(rule, context);
+  if (rule.kind === "remove" || (rule.rule === false && existing))
+    return "Remove";
   if (rule.kind === "move") return "Move";
   if (rule.kind === "rename") return "Rename";
-  return existingRule(rule, context) ? "Update" : "Add";
+  return existing ? "Update" : "Add";
 }
 
 export type RuleConfirmationSnapshot = {
@@ -70,6 +122,7 @@ export function RuleConfirmation({
 }) {
   const operation = ruleOperation(rule, context);
   const space = context.space.name;
+  const summary = summaryRevision(rule);
   const consequence = {
     Add: `This adds the Rule to ${space}. Agents read it in full at the start of every session in this space.`,
     Update: `This updates the Rule in ${space}. Agents read the updated wording in full at the start of every session in this space.`,
@@ -118,7 +171,13 @@ export function RuleConfirmation({
           <DiffView
             path=""
             title=""
-            changes={[{ byline: null, body: { before: rule.before, after } }]}
+            changes={[
+              {
+                byline: null,
+                body: { before: rule.before, after },
+                ...(summary ? { summary } : {}),
+              },
+            ]}
             entries={entries}
             surface="embedded"
             context="full"

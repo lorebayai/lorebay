@@ -1,4 +1,10 @@
-import { levelsAt, type Entry, type Folder } from "../library/model";
+import {
+  deriveFolderName,
+  folderHue,
+  syntheticRulesFolderId,
+  type Entry,
+  type Folder,
+} from "../library/model";
 import {
   decisionFor,
   type Decision,
@@ -20,10 +26,42 @@ function applyApproved(entry: Entry, { change, decision }: Approved): Entry {
     ...entry,
     name: decision.name ?? change.name ?? entry.name,
     body,
-    ...(change.summary ? { summary: change.summary } : {}),
-    ...(change.kind === "rule" ? { rule: true } : {}),
+    ...(change.summary !== undefined ? { summary: change.summary } : {}),
+    ...(change.rule !== undefined
+      ? { rule: change.rule }
+      : change.kind === "rule"
+        ? { rule: true }
+        : {}),
     ...(change.kind === "new" ? { proposed: false } : {}),
     ...(destination ? { canonicalPath: destination } : {}),
+  };
+}
+
+function withFolderPath(
+  folder: Folder,
+  segments: readonly string[],
+): { folder: Folder; path: string[] } {
+  const [head, ...rest] = segments;
+  if (!head) return { folder, path: [] };
+  const lower = head.toLowerCase();
+  const existing = folder.folders.find(
+    (child) => child.id === head || child.id.toLowerCase() === lower,
+  );
+  const child = existing ?? {
+    id: head,
+    slug: head,
+    name: deriveFolderName(head),
+    hue: folderHue(head),
+    entries: [],
+    folders: [],
+  };
+  const next = withFolderPath(child, rest);
+  const folders = existing
+    ? folder.folders.map((item) => (item === existing ? next.folder : item))
+    : [...folder.folders, next.folder];
+  return {
+    folder: { ...folder, folders },
+    path: [child.id, ...next.path],
   };
 }
 
@@ -57,26 +95,72 @@ export function previewLibrary(
       : [];
   });
   if (approved.length === 0) return root;
+
+  const destinationPaths = new Map<string, string[]>();
+  let prepared = root;
+  for (const { change, decision } of approved) {
+    const target =
+      change.kind === "new"
+        ? (change.folderPath ?? [])
+        : change.kind === "move"
+          ? (decision.destinationPath ?? change.destinationPath)
+          : undefined;
+    if (!target) continue;
+    const ensured = withFolderPath(prepared, target);
+    prepared = ensured.folder;
+    destinationPaths.set(change.id, ensured.path);
+  }
+
   const present = new Set<string>();
-  const visit = (folder: Folder): Folder => ({
-    ...folder,
-    entries: folder.entries.map((entry) => {
+  const moved: { entry: Entry; path: string[] }[] = [];
+  const visit = (folder: Folder, inRulesView: boolean): Folder => {
+    const nextEntries: Entry[] = [];
+    for (const entry of folder.entries) {
       present.add(entry.id);
-      return approved
-        .filter(({ change }) => change.entryId === entry.id)
-        .reduce(applyApproved, entry);
-    }),
-    folders: folder.folders.map(visit),
-  });
-  const projected = visit(root);
+      const matching = approved.filter(
+        ({ change }) => change.entryId === entry.id,
+      );
+      if (matching.length === 0) {
+        nextEntries.push(entry);
+        continue;
+      }
+      let updated = matching.reduce(applyApproved, entry);
+      let movePath: string[] | undefined;
+      for (const { change } of matching) {
+        if (change.kind === "move") {
+          movePath = destinationPaths.get(change.id);
+        }
+      }
+      if (movePath) {
+        updated = { ...updated, canonicalPath: movePath };
+        if (!inRulesView) {
+          moved.push({ entry: updated, path: movePath });
+          continue;
+        }
+      }
+      nextEntries.push(updated);
+    }
+    return {
+      ...folder,
+      entries: nextEntries,
+      folders: folder.folders.map((child) =>
+        visit(child, inRulesView || child.id === syntheticRulesFolderId),
+      ),
+    };
+  };
+
+  let library = visit(prepared, false);
+  for (const item of moved) {
+    library = withEntry(library, item.path, item.entry);
+  }
+
   return approved
     .filter(
       ({ change }) => change.kind === "new" && !present.has(change.entryId),
     )
-    .reduce((library, item) => {
+    .reduce((current, item) => {
       const { change, decision } = item;
-      const levels = levelsAt(library, change.folderPath ?? []);
-      const path = levels.slice(1).map(({ id }) => id);
+      const path = destinationPaths.get(change.id) ?? [];
       const entry: Entry = applyApproved(
         {
           id: change.entryId,
@@ -88,6 +172,6 @@ export function previewLibrary(
         },
         { change: { ...change, kind: "new" }, decision },
       );
-      return withEntry(library, path, entry);
-    }, projected);
+      return withEntry(current, path, entry);
+    }, library);
 }

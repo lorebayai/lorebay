@@ -29,6 +29,7 @@ import {
 import { Tag } from "@lorebay/ui/tag";
 import { ArrowLeft, Eye, MessageSquare } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useContext,
   useId,
@@ -76,6 +77,7 @@ import {
   reversalApplies,
   reviewAfter,
   reviewChangeKey,
+  summaryRevision,
   type ReviewChange as Change,
   type Decision,
   type Decisions,
@@ -1225,21 +1227,34 @@ export function FocusedReview({
         </header>
         {commentsPanel || (
           <>
-            {changes.map((change) =>
-              change.after ? (
-                <MarkdownView
-                  key={change.id}
-                  markdown={change.after}
-                  entries={links}
-                  variant="compact"
-                  headingLevel={3}
-                />
-              ) : change.kind === "remove" ? (
-                <p key={change.id} className={css.meta}>
-                  Proposed removal of {change.title}.
-                </p>
-              ) : null,
-            )}
+            {changes.map((change) => {
+              const summary = summaryRevision(change);
+              return (
+                <Fragment key={change.id}>
+                  {summary && (
+                    <p className={css.meta}>
+                      {summary.after
+                        ? summary.before
+                          ? `Summary · ${summary.before} → ${summary.after}`
+                          : `Summary · ${summary.after}`
+                        : `Summary · Removed (${summary.before})`}
+                    </p>
+                  )}
+                  {change.after ? (
+                    <MarkdownView
+                      markdown={change.after}
+                      entries={links}
+                      variant="compact"
+                      headingLevel={3}
+                    />
+                  ) : change.kind === "remove" ? (
+                    <p className={css.meta}>
+                      Proposed removal of {change.title}.
+                    </p>
+                  ) : null}
+                </Fragment>
+              );
+            })}
             {rationale}
           </>
         )}

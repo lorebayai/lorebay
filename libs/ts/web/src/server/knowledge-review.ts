@@ -14,7 +14,7 @@ import {
 import { noticeDate } from "../tables/notice-change";
 import { initials } from "../views/people/members/model";
 import {
-  levelsAt,
+  folderPathLabel,
   type Folder,
   type Waiting,
 } from "../views/spaces/knowledge/library/model";
@@ -24,15 +24,11 @@ import type {
   ProposalWithdrawal,
   ReviewChange,
   ReviewProposal,
+  RuleLimit,
 } from "../views/spaces/knowledge/review/review-model";
 import { ageText } from "../views/spaces/requests/request";
 import { call, WebApiError } from "./caller";
-import {
-  collectPages,
-  deriveFolderName,
-  mergeEntry,
-  projectEntry,
-} from "./knowledge";
+import { collectPages, mergeEntry, projectEntry } from "./knowledge";
 
 export interface ProposalChangeBinding {
   proposalUuid: string;
@@ -50,7 +46,7 @@ export interface KnowledgeReviewData {
   hiddenRules: number;
   bindings: Readonly<Record<string, ProposalChangeBinding>>;
   focusedKey?: string;
-  ruleLimit?: { used: number; max: number };
+  ruleLimit?: RuleLimit;
 }
 
 // Core's Rules limit in characters; its usage answer is a whole percent of it.
@@ -77,7 +73,9 @@ const canApproveRequest = (req: SpaceRequest) =>
   req.proposals.some(canApproveProposal);
 
 const hidesRule = (req: SpaceRequest) =>
-  req.proposals.some((p) => p.rule_change && !canApproveProposal(p));
+  req.proposals.some(
+    (p) => (p.rule_change || p.new_rule === true) && !canApproveProposal(p),
+  );
 
 const parentSegments = (path: string | null | undefined) =>
   path ? path.split("/").filter(Boolean).slice(0, -1) : [];
@@ -119,6 +117,17 @@ function changeKindOf(
   return "edit";
 }
 
+function proposedRuleFlag(
+  item: KnowledgeProposalItem,
+  existingIsRule: boolean,
+): boolean | undefined {
+  if (item.new_rule === true) return true;
+  if (item.new_rule === false) {
+    return item.rule_change || existingIsRule ? false : undefined;
+  }
+  return item.rule_change || existingIsRule ? true : undefined;
+}
+
 function declineReasonText(item: KnowledgeProposalItem): string | undefined {
   const formatted = item.reject_reason?.trim();
   if (formatted) return formatted;
@@ -126,15 +135,6 @@ function declineReasonText(item: KnowledgeProposalItem): string | undefined {
   return item.decline_reason === "duplicate" && item.decline_duplicate_of
     ? `Duplicate of ${item.decline_duplicate_of.path || item.decline_duplicate_of.key}`
     : declineLabels[item.decline_reason];
-}
-
-function folderLabel(root: Folder, segments: readonly string[]): string {
-  const names = levelsAt(root, segments)
-    .slice(1)
-    .map((f) => f.name);
-  return names.length > 0
-    ? names.join(" / ")
-    : segments.map(deriveFolderName).join(" / ") || "Knowledge";
 }
 
 function mapDecision(
@@ -382,14 +382,15 @@ export async function readKnowledgeReviewData({
       req.proposals.some(
         (p) =>
           p.rule_change ||
+          p.new_rule === true ||
           baseEntries.get(baseKeyOf(p))?.rule ||
           liveEntries.get(entryRefOf(p))?.rule,
       ),
   );
-  const ruleLimit = needsRuleLimit
+  const ruleLimit: RuleLimit | undefined = needsRuleLimit
     ? await call(listKnowledgeRules, { namespace, space, limit: 1 }).then(
         ({ usage }) => ({
-          used: usage.share * (rulesLimitCharacters / 100),
+          share: usage.share,
           max: rulesLimitCharacters,
         }),
       )
@@ -439,7 +440,7 @@ export async function readKnowledgeReviewData({
       const targetSegments = parentSegments(
         item.new_path ?? item.base_path ?? item.target.path,
       );
-      const placementFolder = folderLabel(nextRoot, targetSegments);
+      const placementFolder = folderPathLabel(nextRoot, targetSegments);
       const decision = mapDecision(item, req, timeZone);
       if (decision) decisions[item.id] = decision;
       bindings[item.id] = {
@@ -462,19 +463,29 @@ export async function readKnowledgeReviewData({
         before = baseName;
         after = newName;
       } else if (!bodyChanged && kind === "move") {
-        before = `${folderLabel(nextRoot, fromSegments)} / ${baseName}`;
+        before = `${folderPathLabel(nextRoot, fromSegments)} / ${baseName}`;
         after = `${placementFolder} / ${newName}`;
       } else {
         before = withName(baseName, baseContent);
         after = withName(newName, item.new_content ?? baseContent);
       }
+      const existingIsRule = Boolean(
+        baseEntry?.rule || liveEntries.get(entryRefOf(item))?.rule,
+      );
+      const proposedRule = proposedRuleFlag(item, existingIsRule);
+      const baseSummary =
+        item.action === "create" ? "" : (baseEntry?.summary ?? "");
+      const summary = item.new_summary ?? undefined;
       return {
         id: item.id,
         title: item.new_name ?? item.base_name ?? item.target.title,
         entryId: item.target.id || item.target.key || item.target.path,
         kind,
         ...(item.new_name ? { name: item.new_name } : {}),
-        ...(item.new_summary ? { summary: item.new_summary } : {}),
+        ...(summary !== undefined
+          ? { summary, summaryBefore: baseSummary }
+          : {}),
+        ...(proposedRule !== undefined ? { rule: proposedRule } : {}),
         before,
         after,
         ...(item.action !== "delete" && item.new_content !== undefined
