@@ -11,6 +11,7 @@ import { AgentPromptCopy } from "../join-prompt/join-view";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { InfoTip } from "@lorebay/ui/info-tip";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import {
@@ -38,6 +39,7 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
+import { filled } from "../../../slots";
 import layout from "../agent-view/agent-view.module.css";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
@@ -111,9 +113,16 @@ export type AgentViewRecord = {
   workAge?: string;
   writes?: string;
   blocked?: { title: string; detail: string };
+  waitingEntries?: readonly {
+    id: string;
+    key: string;
+    kind: string;
+    shortLink?: string;
+  }[];
   disconnected?: boolean;
   disconnectedNote?: string;
   sponsor?: { name: string; initial: string };
+  vendorStrength?: string;
   onVendor?: () => void;
   onDisconnect?: () => void;
   spaces: readonly {
@@ -123,13 +132,23 @@ export type AgentViewRecord = {
     mark?: ReactNode;
     href?: string;
   }[];
+  privateSpacesCount?: number;
   spaceCount: string;
   signIns: readonly {
     id: string;
     name: string;
+    harness?: string;
     summary: string;
     detail: string;
-    onOpen: () => void;
+    unverified?: boolean;
+    strength?: string;
+    shared?: {
+      label: string;
+      description: string;
+      onDisconnect?: () => void;
+    };
+    onOpen?: () => void;
+    openLabel?: string;
   }[];
   signInCount: string;
   signInHistory?: readonly { id: string; name: string; detail: string }[];
@@ -208,11 +227,29 @@ function AgentMembership({
   );
 }
 
+function strengthLabel(
+  strength: string | undefined,
+  verified: boolean | undefined,
+): string {
+  switch (strength) {
+    case "verified":
+      return "Verified";
+    case "self_described":
+      return "Self-described, not verified";
+    case "declared":
+      return "Declared by the tool, not verified";
+    default:
+      return verified ? "Verified" : "Declared by the tool, not verified";
+  }
+}
+
 function AgentSignInRecord({
   name,
   harness,
   summary,
   detail,
+  labelExtra,
+  hintExtra,
   action,
   fact,
 }: {
@@ -220,6 +257,8 @@ function AgentSignInRecord({
   harness?: string;
   summary: ReactNode;
   detail?: string;
+  labelExtra?: ReactNode;
+  hintExtra?: ReactNode;
   action?: ReactNode;
   fact?: boolean;
 }) {
@@ -233,7 +272,20 @@ function AgentSignInRecord({
       {action}
     </span>
   ) : (
-    <SettingsRow label={tool} value={summary} hint={detail} action={action} />
+    <SettingsRow
+      className={styles.signIn}
+      variant="stacked"
+      label={tool}
+      value={
+        <span className={styles.signInMeta}>
+          <span>{summary}</span>
+          {labelExtra}
+          {hintExtra}
+        </span>
+      }
+      hint={detail}
+      action={action}
+    />
   );
 }
 
@@ -261,6 +313,15 @@ function AgentRecordCards({
       spaceId: identity.task.spaceId,
       params: { key: identity.task.key },
     });
+  const showFigures = isReleased("figures", navigation.released);
+  const showTrackRecord = Boolean(
+    identity.trackRecord && isReleased("track_record", navigation.released),
+  );
+  const hasUsage =
+    showFigures ||
+    showTrackRecord ||
+    filled(agentViewLines) ||
+    Boolean(record.onStop);
   return (
     <div className={layout.columns} data-in-pane={inPane || undefined}>
       <div className={layout.column}>
@@ -270,6 +331,39 @@ function AgentRecordCards({
               <strong>{record.blocked.title}</strong>
             </p>
             <p>{record.blocked.detail}</p>
+          </Card>
+        )}
+        {record.waitingEntries && record.waitingEntries.length > 0 && (
+          <Card className={layout.waiting}>
+            <CardTitle>
+              Waiting <small>{record.waitingEntries.length}</small>
+            </CardTitle>
+            <ul className={styles.waitingList}>
+              {record.waitingEntries.map((entry) => (
+                <li key={entry.id} className={styles.waitingItem}>
+                  <span className={layout.line}>
+                    <span>{entry.kind}</span>
+                    <span>{entry.key}</span>
+                  </span>
+                  {entry.shortLink && (
+                    <Link
+                      href={entry.shortLink}
+                      onClick={(event) => {
+                        if (entry.shortLink) {
+                          followRouteLink(
+                            event,
+                            entry.shortLink,
+                            navigation.onNavigate,
+                          );
+                        }
+                      }}
+                    >
+                      Open link
+                    </Link>
+                  )}
+                </li>
+              ))}
+            </ul>
           </Card>
         )}
         {request && waiting && (
@@ -364,54 +458,10 @@ function AgentRecordCards({
         </Card>
       </div>
       <Card className={layout.facts}>
-        <CardTitle>About {identity.name}</CardTitle>
-        <FactList
-          variant="detail"
-          phone={phone}
-          facts={[
-            {
-              label: "Vendor",
-              value: (
-                <span className={layout.line}>
-                  <HarnessLogo harness={identity.harness} presentation="icon" />
-                  {identity.vendor}
-                </span>
-              ),
-              detail: identity.usage?.verified
-                ? "Verified"
-                : "Declared by the tool, not verified",
-              figure: record.onVendor && (
-                <IconButton
-                  icon={ChevronRight}
-                  label={`About ${identity.vendor}`}
-                  onClick={record.onVendor}
-                />
-              ),
-            },
-            { label: "Joined", value: identity.usage?.joined ?? "—" },
-            ...(record.sponsor
-              ? [
-                  {
-                    label: "Sponsor",
-                    value: (
-                      <span className={layout.line}>
-                        <Avatar size="sm" aria-hidden="true">
-                          <AvatarFallback>
-                            {record.sponsor.initial}
-                          </AvatarFallback>
-                        </Avatar>
-                        {record.sponsor.name}
-                      </span>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
         <CardTitle>
           Spaces <small>{record.spaceCount}</small>
         </CardTitle>
-        {record.spaces.length ? (
+        {record.spaces.length > 0 ? (
           record.spaces.map((space) => {
             const href = allowedRouteHref(
               base,
@@ -441,9 +491,16 @@ function AgentRecordCards({
               />
             );
           })
-        ) : (
+        ) : !record.privateSpacesCount ? (
           <p>No spaces connected</p>
-        )}
+        ) : null}
+        {record.privateSpacesCount ? (
+          <p className={styles.note}>
+            {record.privateSpacesCount === 1
+              ? "1 private space"
+              : `${String(record.privateSpacesCount)} private spaces`}
+          </p>
+        ) : null}
         {record.onAddSpace && (
           <Button
             variant="ghost"
@@ -462,15 +519,63 @@ function AgentRecordCards({
             <AgentSignInRecord
               key={tool.id}
               name={tool.name}
-              harness={identity.harness}
+              harness={tool.harness ?? identity.harness}
               summary={tool.summary}
               detail={tool.detail}
+              labelExtra={
+                tool.unverified ? (
+                  <span className={styles.signInTag}>
+                    <InfoTip
+                      label="unverified"
+                      triggerLabel={`About unverified mark for ${tool.name}`}
+                      description={
+                        tool.strength === "self_described"
+                          ? "Self-described by the tool, not verified. Lorebay shows the name the tool sends."
+                          : "Declared by the tool, not verified. Lorebay shows the name and version the tool sends."
+                      }
+                      presentation={phone ? "sheet" : "popover"}
+                    />
+                  </span>
+                ) : undefined
+              }
+              hintExtra={
+                tool.shared ? (
+                  <span className={styles.signInTag}>
+                    <InfoTip
+                      label={tool.shared.label}
+                      triggerLabel={`About shared sign-in for ${tool.name}`}
+                      description={tool.shared.description}
+                      action={
+                        tool.shared.onDisconnect
+                          ? {
+                              label: "Disconnect this tool…",
+                              onClick: tool.shared.onDisconnect,
+                            }
+                          : undefined
+                      }
+                      presentation={phone ? "sheet" : "popover"}
+                    />
+                  </span>
+                ) : undefined
+              }
               action={
-                <IconButton
-                  label={`Open ${tool.name} sign-in, ${tool.detail}`}
-                  icon={ChevronRight}
-                  onClick={tool.onOpen}
-                />
+                tool.onOpen ? (
+                  tool.openLabel ? (
+                    <Button
+                      size={phone ? "touch" : "md"}
+                      variant="secondary"
+                      onClick={tool.onOpen}
+                    >
+                      {tool.openLabel}
+                    </Button>
+                  ) : (
+                    <IconButton
+                      label={`Open ${tool.name} sign-in, ${tool.detail}`}
+                      icon={ChevronRight}
+                      onClick={tool.onOpen}
+                    />
+                  )
+                ) : undefined
               }
             />
           ))
@@ -478,7 +583,7 @@ function AgentRecordCards({
           <p>No sign-ins connected</p>
         )}
         {record.signInHistory?.length ? (
-          <details>
+          <details className={styles.fold}>
             <summary>Disconnected sign-ins</summary>
             {record.signInHistory.map(({ id, name, detail }) => (
               <p key={id}>
@@ -488,7 +593,7 @@ function AgentRecordCards({
           </details>
         ) : null}
         {record.unattended && (
-          <details>
+          <details className={styles.fold}>
             <summary>Advanced</summary>
             <Button
               variant="ghost"
@@ -499,46 +604,110 @@ function AgentRecordCards({
             </Button>
           </details>
         )}
+        <CardTitle>About {identity.name}</CardTitle>
+        <FactList
+          variant="detail"
+          phone={phone}
+          facts={[
+            { label: "Joined", value: identity.usage?.joined ?? "—" },
+            {
+              label: "Vendor",
+              value: (
+                <span className={layout.line}>
+                  <HarnessLogo harness={identity.harness} presentation="icon" />
+                  {identity.vendor}
+                </span>
+              ),
+              detail: strengthLabel(
+                record.vendorStrength,
+                identity.usage?.verified,
+              ),
+              figure: record.onVendor && (
+                <IconButton
+                  icon={ChevronRight}
+                  label={`About ${identity.vendor}`}
+                  onClick={record.onVendor}
+                />
+              ),
+            },
+            ...(record.sponsor
+              ? [
+                  {
+                    label: "Sponsor",
+                    value: (
+                      <span className={layout.line}>
+                        <Avatar size="sm" aria-hidden="true">
+                          <AvatarFallback>
+                            {record.sponsor.initial}
+                          </AvatarFallback>
+                        </Avatar>
+                        {record.sponsor.name}
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
       </Card>
-      <div className={layout.usage}>
-        <Card className={layout.card}>
-          <CardTitle>Today</CardTitle>
-          {record.writes && <p>{record.writes}</p>}
-          {identity.activity?.points.some(({ value }) => value > 0) && (
-            <AgentWrites activity={identity.activity} expanded />
+      {hasUsage && (
+        <div className={layout.usage}>
+          {showFigures && (
+            <Card className={layout.card}>
+              <CardTitle>Today</CardTitle>
+              {record.writes && <p>{record.writes}</p>}
+              {identity.activity?.points.some(({ value }) => value > 0) && (
+                <AgentWrites activity={identity.activity} expanded />
+              )}
+              <FactList
+                variant="detail"
+                facts={[
+                  {
+                    label: "Spend today",
+                    value: identity.spendToday ?? "Nothing reported yet",
+                    detail: identity.spendNote
+                      ? `Reported ${identity.spendNote}`
+                      : "Reported",
+                  },
+                ]}
+              />
+              {agentViewLines}
+              {record.onStop && (
+                <Button
+                  variant="ghost"
+                  size="page-action"
+                  onClick={record.onStop}
+                  trailingIcon={ChevronRight}
+                >
+                  How to stop {identity.name}
+                </Button>
+              )}
+            </Card>
           )}
-          <FactList
-            variant="detail"
-            facts={[
-              {
-                label: "Spend today",
-                value: identity.spendToday ?? "Nothing reported yet",
-                detail: identity.spendNote
-                  ? `Reported ${identity.spendNote}`
-                  : "Reported",
-              },
-            ]}
-          />
-          {agentViewLines}
-          {record.onStop && (
-            <Button
-              variant="ghost"
-              size="page-action"
-              onClick={record.onStop}
-              trailingIcon={ChevronRight}
-            >
-              How to stop {identity.name}
-            </Button>
+          {!showFigures && (filled(agentViewLines) || record.onStop) && (
+            <div className={layout.usageStack}>
+              {agentViewLines}
+              {record.onStop && (
+                <Button
+                  className={layout.stop}
+                  variant="ghost"
+                  size="page-action"
+                  onClick={record.onStop}
+                  trailingIcon={ChevronRight}
+                >
+                  How to stop {identity.name}
+                </Button>
+              )}
+            </div>
           )}
-        </Card>
-        {identity.trackRecord &&
-          isReleased("track_record", navigation.released) && (
+          {showTrackRecord && identity.trackRecord && (
             <Card className={layout.card}>
               <CardTitle>Track record</CardTitle>
               <TrackRecord {...identity.trackRecord} />
             </Card>
           )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

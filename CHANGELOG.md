@@ -12,6 +12,11 @@ that depends on a crate under `libs/rust/` can observe.
   navigation, entry reading with `?r=<version>` revision notices, version
   history with diffs, and role-based entry creation and editing (queuing
   Contributor changes as approval requests).
+- Serves `/agents/<name>` both directly as a full page and in an overlay side
+  panel from in-app agent links, showing waiting entries, connected and
+  private spaces, live and disconnected sign-ins (with unverified mark and
+  shared-tool details), on-demand copy prompts (`stop`, `follow_up`, `retry`,
+  and `rename`), and single or shared sign-in disconnection.
 - Notification log consumption and email delivery in `lorebay-server`:
   `Server::builder` now constructs the configured `Notifier` (`NoNotifier`
   or `MailgunNotifier` when `notifier.adapter` is `"mailgun"`, falling back to

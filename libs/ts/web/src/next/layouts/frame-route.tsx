@@ -2,7 +2,11 @@
 
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
-import { usePathname, useRouter } from "next/navigation";
+import {
+  usePathname,
+  useRouter,
+  useSelectedLayoutSegments,
+} from "next/navigation";
 import {
   startTransition,
   useCallback,
@@ -23,6 +27,7 @@ import {
 import { FrameContext } from "../../shell/frame-context";
 import { settingsRouteScope } from "../../routes/settings";
 import { navigationTarget, withinBasePath } from "../../routes/web-address";
+import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
@@ -140,6 +145,7 @@ export default function FrameRoute({
   signOut,
   saveShortcuts,
   children,
+  panel,
 }: {
   frame: FrameData;
   namespace: { id: string; slug: string; permissions: ReadonlySet<string> };
@@ -147,6 +153,7 @@ export default function FrameRoute({
   signOut: () => Promise<never>;
   saveShortcuts: (on: boolean) => Promise<ActionResult>;
   children: ReactNode;
+  panel?: ReactNode;
 }) {
   const pages = useMemo(
     () => createPageRoutes(frame.hostPages),
@@ -163,8 +170,15 @@ export default function FrameRoute({
   const path = withinBasePath(pathname, remainingBasePath)
     ? pathname.slice(remainingBasePath.length) || "/"
     : pathname;
-  const match = matchRoute(path, pages);
+  const agentPanelOpen =
+    agentPanelRecord(useSelectedLayoutSegments("panel")) !== undefined;
+  const [behind, setBehind] = useState(path);
+  if (!agentPanelOpen && behind !== path) setBehind(path);
+  const routedPath = agentPanelOpen ? behind : path;
+  const match = matchRoute(routedPath, pages);
   const entry = match ? pageRoute(match.id, pages) : undefined;
+  const panelMatch = agentPanelOpen ? matchRoute(path, pages) : null;
+  const panelEntry = panelMatch ? pageRoute(panelMatch.id, pages) : undefined;
   const spaceAddress =
     match?.params.space &&
     (match.params.namespace === undefined ||
@@ -296,14 +310,16 @@ export default function FrameRoute({
           window.location.assign(target.href);
           return;
         }
+        const pushOptions =
+          destination?.id === "agent" ? { scroll: false } : undefined;
         if (withinNamespace && target.pathname !== window.location.pathname) {
           return new Promise<void>((finish) => {
             pendingNavigation.current?.();
             pendingNavigation.current = finish;
-            router.push(target.href);
+            router.push(target.href, pushOptions);
           });
         }
-        if (withinNamespace) router.push(target.href);
+        if (withinNamespace) router.push(target.href, pushOptions);
         else window.location.assign(target.href);
       });
     },
@@ -379,16 +395,23 @@ export default function FrameRoute({
       const recheckNamespace =
         accessChanged ||
         (kind === "inbox" && scopes.some(({ scope }) => scope === "person"));
-      const pageShowsHint =
-        !openingFailed &&
-        entry?.hints.includes(kind) &&
+      const shows = (
+        hint: HintKind,
+        shown: PageRouteEntry | undefined,
+        shownMatch: typeof match,
+      ) =>
+        shown?.hints.includes(hint) === true &&
         scopes.some(
           (scope) =>
             scope.scope !== "switcher" ||
-            (match !== null &&
-              (!isRouteId(match.id) ||
-                structuralSwitcherHints[match.id]?.includes(kind) === true)),
+            (shownMatch !== null &&
+              (!isRouteId(shownMatch.id) ||
+                structuralSwitcherHints[shownMatch.id]?.includes(hint) ===
+                  true)),
         );
+      const pageShowsHint =
+        !openingFailed &&
+        (shows(kind, entry, match) || shows(kind, panelEntry, panelMatch));
       const refreshAfterCounts =
         accessChanged || pageShowsHint || shellMetadataHints.has(kind);
       if (!recheckNamespace) {
@@ -577,14 +600,16 @@ export default function FrameRoute({
         <FrameContext
           value={{
             frame: frameProps,
-            path,
+            path: routedPath,
             scope,
             lastSpace,
             navigate: follow,
             leave,
           }}
         >
-          {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}
+          <AgentPanel panel={panel}>
+            {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}
+          </AgentPanel>
         </FrameContext>
       </FrameWebBase.Provider>
     </CurrentNamespace.Provider>
