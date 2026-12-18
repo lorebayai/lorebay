@@ -1328,11 +1328,15 @@ function DecisionHarness({
   phone = false,
   initialOpen = false,
   failOnce = false,
+  initialHeld = false,
+  readOnly = false,
 }: {
   mode: "question" | "deploy-approval";
   phone?: boolean;
   initialOpen?: boolean;
   failOnce?: boolean;
+  initialHeld?: boolean;
+  readOnly?: boolean;
 }) {
   const sample = taskSample(
     mode === "question" ? "waiting" : "approval",
@@ -1343,7 +1347,22 @@ function DecisionHarness({
   );
   const [decisionOpen, setDecisionOpen] = useState(initialOpen);
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>(sample.tab);
-  const [answerRecord, setAnswerRecord] = useState<AnswerRecord | null>(null);
+  const askBase = sample.scene.ask;
+  const [answerRecord, setAnswerRecord] = useState<AnswerRecord | null>(() =>
+    initialHeld && askBase
+      ? {
+          id: askBase.id,
+          taskId: askBase.taskId,
+          spaceId: askBase.spaceId,
+          requestVersion: askBase.version ?? 1,
+          optionId: "2",
+          words: "Dec 12",
+          date: "just now",
+          due: Date.now() + 8_000,
+          channel: "on the web",
+        }
+      : null,
+  );
   const answerFailed = useRef(false);
   const undoFailed = useRef(false);
   const declineFailed = useRef(false);
@@ -1352,11 +1371,15 @@ function DecisionHarness({
     mode === "deploy-approval" && sample.scene.ask
       ? {
           ...sample.scene.ask,
-          version: sample.scene.ask.version ?? 1,
+          version: readOnly ? undefined : (sample.scene.ask.version ?? 1),
+          forReader: !readOnly,
+          canDecide: !readOnly,
+          answerer: readOnly ? "Miles Carter" : sample.scene.viewer,
           title: "Deploy orders-worker 2026.12.4 to production?",
           short: "Approve deploy",
+          meanwhile: "Canary instances remain paused until this clears.",
           approval: {
-            decisions: sample.scene.ask.approval?.decisions,
+            decisions: readOnly ? [] : sample.scene.ask.approval?.decisions,
             values: [
               { name: "Service", value: "orders-worker" },
               { name: "Environment", value: "production" },
@@ -1376,7 +1399,9 @@ function DecisionHarness({
       : sample.scene.ask
         ? {
             ...sample.scene.ask,
-            version: sample.scene.ask.version ?? 1,
+            version: readOnly ? undefined : (sample.scene.ask.version ?? 1),
+            forReader: !readOnly,
+            canDecide: !readOnly,
           }
         : undefined;
 
@@ -1597,5 +1622,290 @@ export const ApprovalRetryOnFailure: Story = {
     await expect(
       await page.findByText(/Approved · Dana Brooks/u),
     ).toBeVisible();
+  },
+};
+
+function MultiHoldHarness({
+  phone = false,
+  versionConflict = false,
+}: {
+  phone?: boolean;
+  versionConflict?: boolean;
+}) {
+  const questionSample = taskSample("waiting", phone, false, false, []);
+  const approvalSample = taskSample("approval", phone, false, false, []);
+  const [decisionOpen, setDecisionOpen] = useState(false);
+  const [tab, setTab] = useState<TaskPageViewProps["tab"]>(questionSample.tab);
+  const [index, setIndex] = useState(0);
+  const [questionVersion, setQuestionVersion] = useState(1);
+  const [openHolds, setOpenHolds] = useState(["R-32", "R-34"]);
+  const [answerRecord, setAnswerRecord] = useState<AnswerRecord | null>(null);
+  const conflictRaised = useRef(false);
+
+  const firstQuestion = questionSample.scene.ask
+    ? {
+        ...questionSample.scene.ask,
+        id: "R-32",
+        version: questionVersion,
+        forReader: true,
+        canDecide: true,
+        title:
+          questionVersion > 1
+            ? "Send launch email on Dec 12 or hold for Dec 14?"
+            : questionSample.scene.ask.title,
+      }
+    : undefined;
+  const secondApproval = approvalSample.scene.ask
+    ? {
+        ...approvalSample.scene.ask,
+        id: "R-34",
+        taskId: questionSample.scene.id,
+        spaceId: questionSample.scene.spaceId,
+        version: 1,
+        forReader: true,
+        canDecide: true,
+        who: "Harbor",
+        age: "4 h",
+        title: "Send launch notice to 4,200 Starter subscribers?",
+        short: "Send launch notice?",
+        meanwhile: "Queued the campaign template in Mailroom.",
+        approval: {
+          decisions: approvalSample.scene.ask.approval?.decisions,
+          values: [
+            { name: "Audience", value: "Starter customers (4,200)" },
+            { name: "Send window", value: "Dec 12, 09:00 ET" },
+            {
+              name: "Rollback plan",
+              value:
+                "Pause delivery automatically if bounce rate exceeds 2% in the first batch",
+            },
+          ],
+          goal: "",
+          goalHref: "",
+        },
+      }
+    : undefined;
+
+  const visibleHolds = [firstQuestion, secondApproval].filter(
+    (item): item is NonNullable<typeof item> =>
+      Boolean(item && openHolds.includes(item.id)),
+  );
+  const currentAsk =
+    visibleHolds[Math.min(index, Math.max(0, visibleHolds.length - 1))];
+
+  return (
+    <TaskPageView
+      {...questionSample}
+      scene={{
+        ...questionSample.scene,
+        ask: currentAsk,
+        word: visibleHolds.length > 0 ? "Waiting" : "Working",
+        tone: visibleHolds.length > 0 ? "wait" : "live",
+        why:
+          visibleHolds.length > 1
+            ? "R-32 · Question · Asked 14 hours ago · 1 more request waiting"
+            : currentAsk?.id === "R-34"
+              ? "R-34 · Approval · Asked 4 hours ago"
+              : "Resumed after all requests resolved",
+      }}
+      navigation={sampleNavigation(sharedFrame, undefined, true)}
+      webBase="https://lorebay.example"
+      namespace={world.org.slug}
+      spaceId={questionSample.scene.spaceId}
+      spaceSlug={questionSample.scene.space}
+      taskId={questionSample.scene.id}
+      taskKey={questionSample.scene.key}
+      earlierVerdicts={[]}
+      reviewers={[]}
+      latestVersion={questionSample.version}
+      tab={tab}
+      onTabChange={setTab}
+      previewFile={null}
+      onPreviewFileChange={noop}
+      onResultFileChange={noop}
+      onVersionChange={noop}
+      onChapterChange={noop}
+      decisionOpen={decisionOpen}
+      onDecisionOpenChange={setDecisionOpen}
+      dialog={null}
+      onDialogChange={noop}
+      showComments={false}
+      onShowCommentsChange={noop}
+      onStepUpChange={noop}
+      navigate={noop}
+      onRetry={noop}
+      onLatest={noop}
+      onVerdict={() => false}
+      onReview={noop}
+      onTest={noop}
+      onCancel={noop}
+      answerRecord={answerRecord}
+      undoable={answerRecord?.due !== undefined}
+      requestPager={
+        visibleHolds.length > 1
+          ? {
+              position: (index % visibleHolds.length) + 1,
+              total: visibleHolds.length,
+              onPrevious: () => {
+                setIndex(
+                  (current) =>
+                    (current + visibleHolds.length - 1) % visibleHolds.length,
+                );
+              },
+              onNext: () => {
+                setIndex((current) => (current + 1) % visibleHolds.length);
+              },
+            }
+          : undefined
+      }
+      onAnswer={async (ask, input, channel): Promise<TaskRequestOutcome> => {
+        await Promise.resolve();
+        if (versionConflict && !conflictRaised.current) {
+          conflictRaised.current = true;
+          setQuestionVersion((v) => v + 1);
+          return {
+            ok: false,
+            code: "request.version_changed",
+            error:
+              "That request changed while you were reading it. Review the latest details and try again.",
+          };
+        }
+        const optionId = "optionId" in input ? input.optionId : undefined;
+        const words =
+          "text" in input
+            ? input.text.trim()
+            : (ask.options?.find(({ id }) => id === optionId)?.label ?? "");
+        if ("hold" in input) {
+          setAnswerRecord({
+            id: ask.id,
+            taskId: ask.taskId,
+            spaceId: ask.spaceId,
+            requestVersion: ask.version,
+            optionId,
+            words,
+            date: "just now",
+            due: Date.now() + 10_000,
+            channel,
+          });
+        } else {
+          setAnswerRecord(null);
+          setOpenHolds((current) => current.filter((id) => id !== ask.id));
+          setIndex(0);
+        }
+        return { ok: true };
+      }}
+      onUndoAnswer={async (): Promise<TaskRequestOutcome> => {
+        await Promise.resolve();
+        setAnswerRecord(null);
+        return { ok: true };
+      }}
+      onApproval={async (targetAsk): Promise<TaskRequestOutcome> => {
+        await Promise.resolve();
+        setAnswerRecord(null);
+        setOpenHolds((current) => current.filter((id) => id !== targetAsk.id));
+        setIndex(0);
+        return { ok: true };
+      }}
+    />
+  );
+}
+
+export const MultiHoldDefault: Story = {
+  name: "Waiting · multiple holds with pager",
+  render: () => <MultiHoldHarness />,
+};
+
+export const MultiHoldPager: Story = {
+  name: "Waiting · page between Question and Approval on one task",
+  render: () => <MultiHoldHarness />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("1 of 2")).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Next request" }),
+    );
+    await expect(await page.findByText("2 of 2")).toBeVisible();
+    await expect(
+      await page.findByText("Starter customers (4,200)"),
+    ).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Previous request" }),
+    );
+    await expect(await page.findByText("1 of 2")).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(await page.findByText(/Answered Dec 12/u)).toBeVisible();
+    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: /Write my own answer/u }),
+    );
+    await userEvent.type(
+      await page.findByRole("textbox"),
+      "Send Starter email on Dec 12 with canary checks.",
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Send answer" }),
+    );
+    await expect(
+      await view.findByRole("button", { name: "Approve" }),
+    ).toBeVisible();
+  },
+};
+
+export const MultiHoldPagerPhone: Story = {
+  name: "Waiting · page between Question and Approval on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <MultiHoldHarness phone />,
+};
+
+export const QuestionHeldReload: Story = {
+  name: "Waiting · active 10s Undo bar after reload",
+  render: () => <DecisionHarness mode="question" initialHeld />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText(/Answered/u)).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Undo" }),
+    ).toBeVisible();
+  },
+};
+
+export const QuestionHeldReloadPhone: Story = {
+  name: "Waiting · active 10s Undo bar on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <DecisionHarness mode="question" phone initialHeld initialOpen />,
+};
+
+export const QuestionConflictRefusal: Story = {
+  name: "Waiting · version conflict refreshes question details",
+  render: () => <MultiHoldHarness versionConflict />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(
+      await page.findByText(
+        "That request changed while you were reading it. Review the latest details and try again.",
+      ),
+    ).toBeVisible();
+    await expect(
+      await page.findByText(/Send launch email on Dec 12 or hold for Dec 14/u),
+    ).toBeVisible();
+  },
+};
+
+export const ApprovalReadOnly: Story = {
+  name: "Approval · read-only when waiting on someone else",
+  render: () => <DecisionHarness mode="deploy-approval" readOnly />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("Waiting on Miles")).toBeVisible();
+    await expect(await page.findByText("orders-worker")).toBeVisible();
+    await expect(
+      page.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
   },
 };

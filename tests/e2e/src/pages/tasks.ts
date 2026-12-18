@@ -240,4 +240,88 @@ export class TaskPage {
       .getByRole("button", { name: "Yes, cancel task", exact: true })
       .click();
   }
+
+  waitingCard(container: Page | Locator = this.page): Locator {
+    return container.locator("[data-waiting-card]").first();
+  }
+
+  async expectWaitingPager(
+    position: number,
+    total: number,
+    container: Page | Locator = this.page,
+  ): Promise<void> {
+    await expect(
+      this.waitingCard(container).getByText(`${position} of ${total}`, {
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
+
+  async pageWaitingRequest(direction: "next" | "previous"): Promise<void> {
+    await this.waitingCard()
+      .getByRole("button", {
+        name: direction === "next" ? "Next request" : "Previous request",
+        exact: true,
+      })
+      .click();
+  }
+
+  async holdQuestionOption(optionLabel: string): Promise<void> {
+    const card = this.waitingCard();
+    await card
+      .getByRole("button", { name: new RegExp(optionLabel, "u") })
+      .click();
+    await expect(
+      card.getByText(new RegExp(`Answered ${optionLabel}`, "u")),
+    ).toBeVisible();
+    await expect(
+      card.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeVisible();
+  }
+
+  async undoHeldQuestion(optionLabel: string): Promise<void> {
+    const card = this.waitingCard();
+    await card.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(
+      card.getByRole("button", { name: new RegExp(optionLabel, "u") }),
+    ).toBeVisible();
+  }
+
+  async answerQuestionOwnWords(words: string): Promise<void> {
+    const card = this.waitingCard();
+    await card
+      .getByRole("button", { name: /Write my own answer/u })
+      .click();
+    await card.getByRole("textbox").fill(words);
+    await card.getByRole("button", { name: "Send answer", exact: true }).click();
+  }
+
+  async approveWaitingRequest(): Promise<void> {
+    await this.waitingCard()
+      .getByRole("button", { name: "Approve", exact: true })
+      .click();
+  }
+
+  async declineWaitingRequest(reason: string): Promise<void> {
+    const card = this.waitingCard();
+    await card.getByRole("button", { name: "Decline…", exact: true }).click();
+    await card.getByRole("textbox", { name: "Why decline?" }).fill(reason);
+    await card
+      .getByRole("button", { name: "Decline approval", exact: true })
+      .click();
+  }
+
+  async expectReadOnlyWaiting(expectedText: string): Promise<void> {
+    const card = this.waitingCard();
+    await expect(card).toContainText(expectedText);
+    await expect(
+      card.getByRole("button", { name: "Approve", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      card.getByRole("button", { name: "Decline…", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      card.getByRole("button", { name: /Write my own answer/u }),
+    ).toHaveCount(0);
+  }
 }

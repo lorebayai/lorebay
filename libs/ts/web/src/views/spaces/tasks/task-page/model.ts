@@ -139,12 +139,23 @@ export interface Fact {
   figure?: "off" | "on" | "versions" | "day";
 }
 
+export interface RequestPager {
+  position: number;
+  total: number;
+  onPrevious: () => void;
+  onNext: () => void;
+}
+
 export interface Ask {
   taskId: string;
   spaceId: string;
   id: string;
   kind: "verdict" | "answer" | "prompt" | "approval";
   version?: number;
+  /** Explicitly whether the signed-in reader is the request's decider. */
+  forReader?: boolean;
+  /** Explicitly whether server decisions allow the reader to decide now. */
+  canDecide?: boolean;
   who: string;
   /** Shown instead of `who`, whose mark it keeps. */
   name?: string;

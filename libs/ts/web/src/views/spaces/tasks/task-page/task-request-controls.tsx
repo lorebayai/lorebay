@@ -1,0 +1,424 @@
+"use client";
+
+import { AnswerOptions } from "@lorebay/ui/answer-options";
+import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { Field, FieldLabel } from "@lorebay/ui/field";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { RequestRowHeld } from "@lorebay/ui/request-row";
+import { Textarea } from "@lorebay/ui/textarea";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { viewStateKey } from "../../../../shell/route-navigation";
+import { TaskLink as Link, useTaskActor } from "./frame";
+import type { Ask, RequestPager } from "./model";
+import css from "./task-request-controls.module.css";
+import type { TaskView } from "./use-task";
+
+export function TaskRequestPager({
+  position,
+  total,
+  onPrevious,
+  onNext,
+  phone,
+}: RequestPager & { phone?: boolean }) {
+  if (total <= 1) return null;
+  const size = phone ? "touch" : "page-action";
+  return (
+    <div className={css.pager} role="group" aria-label="Waiting requests">
+      <IconButton
+        size={size}
+        variant="ghost"
+        icon={ChevronLeft}
+        label="Previous request"
+        onClick={onPrevious}
+      />
+      <span className={css.pagerCount}>
+        {position} of {total}
+      </span>
+      <IconButton
+        size={size}
+        variant="ghost"
+        icon={ChevronRight}
+        label="Next request"
+        onClick={onNext}
+      />
+    </div>
+  );
+}
+
+export function TaskApprovalEvidence({
+  approval,
+  meanwhile,
+  confirmation = false,
+}: {
+  approval: NonNullable<Ask["approval"]>;
+  meanwhile?: string;
+  confirmation?: boolean;
+}) {
+  const { values, preview, amount, payee, period, goal, goalHref, gate } =
+    approval;
+  const subline = [payee, period].filter(Boolean).join(" · ");
+  const hasDetails =
+    Boolean(values?.length) ||
+    Boolean(amount || subline) ||
+    Boolean(preview?.length) ||
+    Boolean(meanwhile) ||
+    Boolean(goal || gate);
+  if (!hasDetails) return null;
+  return (
+    <div
+      className={css.evidence}
+      data-confirmation={confirmation || undefined}
+    >
+      {values && values.length > 0 ? (
+        <dl className={css.values}>
+          {values.map(({ name, value }, index) => (
+            <div key={`${name}:${String(index)}`}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        (amount || subline) && (
+          <div className={css.terms}>
+            {amount && <strong>{amount}</strong>}
+            {subline && <span>{subline}</span>}
+          </div>
+        )
+      )}
+      {!!preview?.length && (
+        <ul className={css.preview}>
+          {preview.map((line, index) => (
+            <li key={index}>{line}</li>
+          ))}
+        </ul>
+      )}
+      {meanwhile && <p className={css.meanwhile}>Meanwhile: {meanwhile}</p>}
+      {(goal || gate) && (
+        <p className={css.policy}>
+          {goal && (
+            <>
+              <Link href={goalHref}>{goal}</Link> ·{" "}
+            </>
+          )}
+          Ask before: {gate ? <q>{gate}</q> : "not listed"}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function TaskQuestionControls({ view, ask }: { view: TaskView; ask: Ask }) {
+  const answer = view.answerRecord;
+  const actor = useTaskActor(ask.who);
+  const receipt = useRef<HTMLSpanElement>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const options = useRef<HTMLDivElement>(null);
+  const shouldFocus = useRef(false);
+
+  useEffect(() => {
+    if (!shouldFocus.current) return;
+    shouldFocus.current = false;
+    if (answer) {
+      if (view.undoable && undoRef.current) {
+        undoRef.current.focus({ preventScroll: true });
+      } else {
+        receipt.current?.focus({ preventScroll: true });
+      }
+    } else {
+      options.current?.querySelector("button")?.focus({ preventScroll: true });
+    }
+  }, [answer, view.undoable]);
+
+  const busy = view.requestPending;
+  return (
+    <div className={css.stack} data-phone={view.phone || undefined}>
+      <OutcomeLine
+        outcome={
+          view.requestError
+            ? { kind: "refused", message: view.requestError }
+            : undefined
+        }
+      />
+      <div className={css.questionOptions}>
+        <div
+          ref={options}
+          inert={Boolean(answer) || busy}
+          data-resolved={Boolean(answer) || undefined}
+        >
+          <AnswerOptions
+            key={viewStateKey(
+              ask.id,
+              ...(ask.options?.map(({ id, label }) =>
+                viewStateKey(id, label),
+              ) ?? []),
+            )}
+            asker={
+              view.embedded ? { name: ask.who, tint: actor?.tint } : ask.who
+            }
+            variant="stacked"
+            className={css.options}
+            data-phone={view.phone || undefined}
+            options={[
+              ...(ask.options ?? []),
+              { id: "own", label: "Write my own answer" },
+            ]}
+            labels={{ ownAnswerSubmit: "Send answer" }}
+            onPick={({ option, text }) => {
+              if (busy) return;
+              shouldFocus.current = true;
+              if (text !== undefined) view.answer(ask, { text });
+              else if (option.id !== "own")
+                view.answer(ask, { optionId: option.id, hold: true });
+            }}
+          />
+        </div>
+        {answer &&
+          (view.undoable && answer.due !== undefined ? (
+            <RequestRowHeld
+              variant="line"
+              verb={`Answered ${answer.words}`}
+              until={answer.due}
+              paused={busy}
+              undoRef={undoRef}
+              onUndo={() => {
+                if (busy) return;
+                shouldFocus.current = true;
+                view.undo();
+              }}
+            />
+          ) : (
+            <div className={css.answerReceipt}>
+              {(() => {
+                const detail = [
+                  view.scene.viewer,
+                  answer.date,
+                  answer.channel,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                return (
+                  <span
+                    ref={receipt}
+                    role="status"
+                    tabIndex={-1}
+                    data-decision-receipt=""
+                    title={detail}
+                  >
+                    Answered {answer.words}
+                    <VisuallyHidden>{detail}</VisuallyHidden>
+                  </span>
+                );
+              })()}
+            </div>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+export function TaskApprovalControls({
+  view,
+  ask,
+}: {
+  view: TaskView;
+  ask: Ask;
+}) {
+  return (
+    <ScopedApproval key={view.approvalKey || ask.id} view={view} ask={ask} />
+  );
+}
+
+function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState("");
+  const declineTrigger = useRef<HTMLButtonElement>(null);
+  const approval = ask.approval;
+  if (!approval) return null;
+  const declineAction =
+    approval.amount && !approval.values?.length
+      ? "Decline payment"
+      : "Decline approval";
+  const eligible = view.canApprovePayment || view.canAcceptFocusedPayment;
+  const { answerRecord } = view;
+  const busy = view.requestPending;
+
+  return (
+    <div className={css.content}>
+      <TaskApprovalEvidence approval={approval} meanwhile={ask.meanwhile} />
+      <OutcomeLine
+        outcome={
+          view.requestError
+            ? { kind: "refused", message: view.requestError }
+            : undefined
+        }
+      />
+      {answerRecord ? (
+        <p className={css.receiptLine} role="status">
+          {[
+            answerRecord.words,
+            view.scene.viewer,
+            answerRecord.date,
+            answerRecord.channel,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : declining && (view.canDeclinePayment || view.approvalPending) ? (
+        <form
+          className={css.form}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (busy) return;
+            view.decidePayment("decline_request", reason);
+          }}
+          onKeyDown={(event) => {
+            if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              event.target instanceof HTMLTextAreaElement
+            ) {
+              event.preventDefault();
+              event.currentTarget.requestSubmit();
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setDeclining(false);
+              requestAnimationFrame(() => {
+                declineTrigger.current?.focus({ preventScroll: true });
+              });
+            }
+          }}
+        >
+          <Field>
+            <FieldLabel>Why decline?</FieldLabel>
+            <Textarea
+              autoFocus
+              disabled={busy}
+              value={reason}
+              onChange={(event) => {
+                setReason(event.target.value);
+              }}
+            />
+          </Field>
+          <div className={css.actions} data-phone={view.phone || undefined}>
+            <Button
+              variant="primary"
+              size={view.buttonSize}
+              type="submit"
+              disabled={!view.canDeclinePayment || busy}
+            >
+              {declineAction}
+            </Button>
+            <Button
+              variant="ghost"
+              size={view.buttonSize}
+              disabled={!view.canDeclinePayment || busy}
+              onClick={() => {
+                setDeclining(false);
+                requestAnimationFrame(() => {
+                  declineTrigger.current?.focus({ preventScroll: true });
+                });
+              }}
+            >
+              Back
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <div className={css.actions} data-phone={view.phone || undefined}>
+          <Button
+            variant="primary"
+            size={view.buttonSize}
+            data-approval-approve=""
+            disabled={!eligible || busy}
+            onClick={() => {
+              if (!eligible || busy) return;
+              if (view.canApprovePayment) view.decidePayment("approve_request");
+              else view.setStepUp(true);
+            }}
+          >
+            Approve
+          </Button>
+          {view.canDeclinePayment && (
+            <Button
+              ref={declineTrigger}
+              size={view.buttonSize}
+              disabled={busy}
+              onClick={() => {
+                setDeclining(true);
+              }}
+            >
+              Decline…
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ReadOnlyTaskRequestDetail({
+  ask,
+  compact,
+  unavailableReason,
+  availability,
+  age,
+}: {
+  ask: Ask;
+  compact?: boolean;
+  unavailableReason?: string | false;
+  availability: TaskView["availability"];
+  age?: string;
+}) {
+  if (unavailableReason) {
+    return (
+      <>
+        {age && <span>Asked {age} ago</span>}
+        {availability === "read-only" ? (
+          <CapabilityLine cause="read-only">{unavailableReason}</CapabilityLine>
+        ) : (
+          <p className={css.meanwhile}>{unavailableReason}</p>
+        )}
+      </>
+    );
+  }
+  if (ask.kind === "approval" && ask.approval) {
+    return (
+      <TaskApprovalEvidence
+        approval={ask.approval}
+        meanwhile={compact ? undefined : ask.meanwhile}
+      />
+    );
+  }
+  const options = ask.options?.length ? (
+    <ul
+      className={css.readOnlyOptions}
+      data-compact={compact || undefined}
+    >
+      {ask.options.map(({ id, label, recommended }) => (
+        <li key={id}>
+          {label}
+          {recommended && ` · ${ask.who} recommends`}
+        </li>
+      ))}
+    </ul>
+  ) : null;
+  if (compact) return options;
+  return (
+    <>
+      {options}
+      {ask.meanwhile && <p className={css.meanwhile}>{ask.meanwhile}</p>}
+    </>
+  );
+}

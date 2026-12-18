@@ -506,27 +506,26 @@ function waitingAsk(
   clock: TaskClock,
   request: TaskRequestDetail | undefined,
 ): Ask | undefined {
-  const oldest = oldestWaitingRequest(task.waiting_requests);
-  if (
-    task.state !== "waiting" ||
-    !oldest ||
-    !reader ||
-    oldest.waits_on?.id !== reader ||
-    !request ||
-    request.id !== oldest.id ||
-    !request.words
-  )
-    return undefined;
+  if (task.state !== "waiting" || !request || !request.words) return undefined;
+  const waitingItem = task.waiting_requests.find(({ id }) => id === request.id);
+  if (!waitingItem) return undefined;
+  const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
   const who = request.requester_agent_name ?? agentName(task) ?? task.person;
-  const askedAge = age(oldest.asked_at, clock);
+  const askedAge = age(waitingItem.asked_at, clock);
+  const answerer = request.waits_on?.name ?? undefined;
   if ("question" in words) {
+    const version = isReader
+      ? decisionVersion(request, ["answer_request"])
+      : undefined;
     return {
       taskId: task.task_id,
       spaceId: task.space.id,
       id: request.id,
       kind: "answer",
-      version: decisionVersion(request, ["answer_request"]),
+      version,
+      forReader: isReader,
+      canDecide: isReader && version !== undefined,
       who,
       verb: "asked",
       age: askedAge,
@@ -534,27 +533,33 @@ function waitingAsk(
       short: words.question,
       act: "Answer",
       options: words.options,
-      answerer: request.waits_on?.name ?? undefined,
+      answerer,
       meanwhile: words.meanwhile,
       fallback: words.if_no_answer?.text,
     };
   }
   if ("action" in words) {
+    const version = isReader
+      ? decisionVersion(request, ["approve_request", "decline_request"])
+      : undefined;
     return {
       taskId: task.task_id,
       spaceId: task.space.id,
       id: request.id,
       kind: "approval",
-      version: decisionVersion(request, ["approve_request", "decline_request"]),
+      version,
+      forReader: isReader,
+      canDecide: isReader && version !== undefined,
       who,
       verb: "asked for approval",
       age: askedAge,
       title: words.action,
       short: words.action,
       act: "Approve",
+      answerer,
       meanwhile: words.meanwhile,
       approval: {
-        decisions: request.decisions,
+        decisions: isReader ? request.decisions : [],
         values: words.values,
         preview: words.preview?.filter(
           (item): item is string => typeof item === "string",
@@ -674,7 +679,11 @@ export function projectTask(
     title: task.title,
     space: task.space.slug,
     // The views say "you" where these names match, so a namesake never gets the sponsor's name.
-    viewer: isSponsor ? task.person : "",
+    viewer: isSponsor
+      ? task.person
+      : reader && waitingRequest?.waits_on?.id === reader
+        ? waitingRequest.waits_on.name
+        : "",
     sponsor: task.person,
     agent,
     status: task.state,

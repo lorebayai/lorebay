@@ -2,14 +2,7 @@
 
 import { z } from "zod";
 
-import {
-  answerTaskRequest,
-  approveTaskRequest,
-  cancelTask,
-  declineTaskRequest,
-  taskRef,
-  type TaskDetail,
-} from "../../api/tasks";
+import { cancelTask, taskRef, type TaskDetail } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -18,6 +11,7 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
+import { answerRequestAction, decideApprovalAction } from "./request";
 
 const cancelSchema = z.strictObject({
   namespace: liveSlug,
@@ -102,44 +96,10 @@ const answerSchema = z
 
 export async function answerTaskRequestAction(
   input: z.input<typeof answerSchema>,
-): Promise<ActionResult<z.output<typeof answerTaskRequest.answer>>> {
+) {
   const checked = answerSchema.safeParse(input);
-  if (!checked.success) return { ok: false, code: "rejected" };
-  const {
-    idempotencyKey,
-    namespace,
-    space,
-    request,
-    version,
-    option,
-    text,
-    undo,
-  } = checked.data;
-  const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This task is unavailable.",
-      );
-    const body = undo
-      ? { namespace, space, request, version, undo }
-      : option !== undefined
-        ? { namespace, space, request, version, option, hold: true as const }
-        : { namespace, space, request, version, text: text ?? "" };
-    return call(answerTaskRequest, body, {
-      idempotencyKey,
-      channel: "on the web",
-    });
-  }, "Lorebay couldn’t get the result of this change. Try again.");
-  if (result.ok) return result;
-  return {
-    ok: false,
-    code: result.code,
-    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-  };
+  if (!checked.success) return { ok: false as const, code: "rejected" };
+  return answerRequestAction(checked.data);
 }
 
 const approvalSchema = z.strictObject({
@@ -154,43 +114,8 @@ const approvalSchema = z.strictObject({
 
 export async function decideTaskApprovalAction(
   input: z.input<typeof approvalSchema>,
-): Promise<ActionResult<z.output<typeof approveTaskRequest.answer>>> {
+) {
   const checked = approvalSchema.safeParse(input);
-  if (!checked.success) return { ok: false, code: "rejected" };
-  const {
-    idempotencyKey,
-    namespace,
-    space,
-    request,
-    operation,
-    version,
-    reason,
-  } = checked.data;
-  const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This task is unavailable.",
-      );
-    return operation === "approve_request"
-      ? call(
-          approveTaskRequest,
-          { namespace, space, request, version },
-          { idempotencyKey, channel: "on the web" },
-        )
-      : call(
-          declineTaskRequest,
-          { namespace, space, request, version, reason },
-          { idempotencyKey, channel: "on the web" },
-        );
-  }, "Lorebay couldn’t get the result of this change. Try again.");
-  if (result.ok) return result;
-  return {
-    ok: false,
-    code: result.code,
-    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-  };
+  if (!checked.success) return { ok: false as const, code: "rejected" };
+  return decideApprovalAction(checked.data);
 }

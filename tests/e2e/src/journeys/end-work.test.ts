@@ -25,7 +25,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
   signIn,
   connect,
 }) => {
-  const org = await target.makeOrg(1);
+  const org = await target.makeOrg(2);
   if (
     !(await needsWithRefusals(
       { discovery, page, org },
@@ -38,8 +38,11 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
   }
 
   const person = personAt(org, 0);
+  const viewer = personAt(org, 1);
   const session = await signIn(org, person);
-  const space = await spaceWith(session, `Endings ${person.username}`);
+  const space = await spaceWith(session, `Endings ${person.username}`, [
+    [viewer, "viewer"],
+  ]);
   const agent = await connect(org, person, "Finisher");
   await joinSpace(session, agent, space, "Finisher");
   const start = async (title: string) =>
@@ -150,18 +153,23 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
   });
 
   const waitingTitle = "Choose the status page host";
+  const spaces = toolRecord<{
+    items: readonly { caller_person_id: string }[];
+  }>(await agent.call("list_spaces", {}));
+  const deciderId = spaces.items[0]?.caller_person_id;
   const [waiting, lapsed, resumed] =
     await test.step("the agent asks about one task and goes quiet on two", async () => {
       const waiting = await start(waitingTitle);
-      const spaces = toolRecord<{
-        items: readonly { caller_person_id: string }[];
-      }>(await agent.call("list_spaces", {}));
-      const to = spaces.items[0]?.caller_person_id;
       const question = toolRecord<{ key: string }>(
         await toolWrite(agent, "ask_question", {
           space_id: space.id,
-          to,
+          to: deciderId,
           question: "Should the status page stay on our own servers?",
+          options: [
+            { label: "Keep self-hosted", recommended: true },
+            { label: "Move to hosted DNS" },
+          ],
+          meanwhile: "Hold cutover plan until host choice lands.",
           task_id: waiting.task_id,
           wait: true,
         }),
@@ -170,9 +178,10 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
         await toolWrite(agent, "ask_approval", {
           space_id: space.id,
           task_id: waiting.task_id,
-          to,
+          to: deciderId,
           action: "Move the status page DNS record",
           values: [{ name: "Target", value: "status.example.net" }],
+          meanwhile: "TTL is lowered to 60s ahead of cutover.",
         }),
       );
       return [
@@ -375,5 +384,122 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     await taskPage.openAt(taskPath(space.slug), taskPath(newSlug));
     await taskPage.expectTitle(waitingTitle);
     await taskPage.expectWaitingHolds(waiting);
+
+    await test.step("a space viewer sees waiting request details without interactive controls", async () => {
+      const viewerSession = await signIn(org, viewer);
+      const viewerTasks = new TaskPage(
+        viewerSession.page,
+        org.web ?? discovery.bases.web,
+      );
+      await viewerTasks.open(org.slug, newSlug, waiting.key);
+      await viewerTasks.expectTitle(waitingTitle);
+      await viewerTasks.expectReadOnlyWaiting(
+        "Should the status page stay on our own servers?",
+      );
+      await expect(viewerTasks.waitingCard()).toContainText("Keep self-hosted");
+      await expect(
+        viewerTasks
+          .waitingCard()
+          .getByRole("button", { name: /^Keep self-hosted/u }),
+      ).toHaveCount(0);
+      await viewerSession.page.close();
+    });
+
+    await test.step("the decider pages holds, undoes a reloaded hold, answers in own words, and settles approvals", async () => {
+      await taskPage.expectWaitingPager(1, 2);
+      await expect(taskPage.waitingCard()).toContainText(
+        "Should the status page stay on our own servers?",
+      );
+      await taskPage.pageWaitingRequest("next");
+      await taskPage.expectWaitingPager(2, 2);
+      await expect(taskPage.waitingCard()).toContainText(
+        "Move the status page DNS record",
+      );
+      await expect(taskPage.waitingCard()).toContainText("status.example.net");
+      await expect(taskPage.waitingCard()).toContainText(
+        "TTL is lowered to 60s ahead of cutover.",
+      );
+      await taskPage.pageWaitingRequest("previous");
+      await taskPage.expectWaitingPager(1, 2);
+
+      await taskPage.holdQuestionOption("Keep self-hosted");
+      await session.page.reload();
+      await expect(
+        taskPage.waitingCard().getByText(/Answered Keep self-hosted/u),
+      ).toBeVisible();
+      await expect(
+        taskPage.waitingCard().getByRole("button", { name: "Undo", exact: true }),
+      ).toBeVisible();
+      await taskPage.undoHeldQuestion("Keep self-hosted");
+
+      await taskPage.answerQuestionOwnWords(
+        "Keep status page self-hosted for Q1 and review DNS after launch.",
+      );
+      await expect(taskPage.waitingCard()).toContainText(
+        "Move the status page DNS record",
+      );
+      await taskPage.expectState("Waiting");
+      await expect(
+        taskPage.waitingCard().getByText("1 of 2", { exact: true }),
+      ).toHaveCount(0);
+
+      await taskPage.declineWaitingRequest(
+        "Hold DNS migration until after Q1 freezes lift.",
+      );
+      await taskPage.expectState("Working");
+      await expect(taskPage.waitingCard()).toHaveCount(0);
+
+      const conflictApproval = toolRecord<{ key: string }>(
+        await toolWrite(agent, "ask_approval", {
+          space_id: space.id,
+          task_id: waiting.task_id,
+          to: deciderId,
+          action: "Publish status DNS CNAME change",
+          values: [
+            {
+              name: "Record",
+              value: "status.example.net -> ingress.example.net",
+            },
+          ],
+        }),
+      );
+      await session.page.reload();
+      await expect(taskPage.waitingCard()).toContainText(
+        "Publish status DNS CNAME change",
+      );
+      cliRecord(
+        await session.cli.run(
+          "request",
+          "decline",
+          conflictApproval.key,
+          "--reason",
+          "Superseded from CLI",
+          "--space",
+          newSlug,
+        ),
+      );
+      await taskPage.approveWaitingRequest();
+      await taskPage.expectState("Working");
+      await expect(
+        session.page.locator('[data-outcome="refused"]'),
+      ).toContainText(
+        /Nothing new was recorded\..*was already declined/u,
+      );
+
+      await toolWrite(agent, "ask_approval", {
+        space_id: space.id,
+        task_id: waiting.task_id,
+        to: deciderId,
+        action: "Enable TLS strict redirect on status host",
+        values: [{ name: "Mode", value: "Strict HTTPS" }],
+      });
+      await session.page.reload();
+      await expect(taskPage.waitingCard()).toContainText(
+        "Enable TLS strict redirect on status host",
+      );
+      await taskPage.approveWaitingRequest();
+      await taskPage.expectState("Working");
+      await expect(taskPage.waitingCard()).toHaveCount(0);
+    });
   });
 });

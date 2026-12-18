@@ -29,6 +29,7 @@ import {
   useTaskDecision,
   useTaskOutline,
 } from "./task-session";
+import { waitingRequestsForReader } from "./task-request";
 import { usePhone } from "./use-phone";
 
 const noop = () => {};
@@ -49,6 +50,7 @@ export function TaskClient({
   space,
   first,
   waitingRequest,
+  waitingRequests,
   clock,
 }: {
   layout: "page" | "panel";
@@ -58,6 +60,7 @@ export function TaskClient({
   space: TaskSpaceAccess;
   first: TaskDetail;
   waitingRequest?: TaskRequestDetail;
+  waitingRequests?: Readonly<Record<string, TaskRequestDetail>>;
   clock: TaskClock;
 }) {
   const router = useRouter();
@@ -65,6 +68,7 @@ export function TaskClient({
   const panelPhone = useSidePanelPhone();
   const phone = layout === "panel" ? panelPhone : pagePhone;
   const [answered, setAnswered] = useState<TaskDetail>();
+  const [selectedRequestId, setSelectedRequestId] = useState<string>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [chapter, setChapter] = useState<number>();
@@ -86,6 +90,44 @@ export function TaskClient({
   const writable = permissions?.has("write_content") ?? false;
   const canAct = writable && canActInSpace(space);
   const canCancel = writable && canCancelTask(task, reader, space);
+  const readerHolds = waitingRequestsForReader(task.waiting_requests, reader);
+  const activeWaitingRequest =
+    readerHolds.length > 0
+      ? ((selectedRequestId &&
+        readerHolds.some(({ id }) => id === selectedRequestId)
+          ? waitingRequests?.[selectedRequestId]
+          : undefined) ??
+        (waitingRequest &&
+        readerHolds.some(({ id }) => id === waitingRequest.id)
+          ? (waitingRequests?.[waitingRequest.id] ?? waitingRequest)
+          : undefined) ??
+        readerHolds.map(({ id }) => waitingRequests?.[id]).find(Boolean))
+      : waitingRequest;
+  const activeHoldIndex =
+    readerHolds.length > 1
+      ? Math.max(
+          0,
+          readerHolds.findIndex(({ id }) => id === activeWaitingRequest?.id),
+        )
+      : 0;
+  const requestPager =
+    readerHolds.length > 1
+      ? {
+          position: activeHoldIndex + 1,
+          total: readerHolds.length,
+          onPrevious: () => {
+            const previous =
+              readerHolds[
+                (activeHoldIndex + readerHolds.length - 1) % readerHolds.length
+              ];
+            if (previous) setSelectedRequestId(previous.id);
+          },
+          onNext: () => {
+            const next = readerHolds[(activeHoldIndex + 1) % readerHolds.length];
+            if (next) setSelectedRequestId(next.id);
+          },
+        }
+      : undefined;
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
     router.refresh();
@@ -93,7 +135,7 @@ export function TaskClient({
   const decision = useTaskDecision(
     source,
     canAct,
-    waitingHoldAnswer(task, waitingRequest, clock),
+    waitingHoldAnswer(task, activeWaitingRequest, clock),
     () => {
       router.refresh();
     },
@@ -124,7 +166,7 @@ export function TaskClient({
     clock,
     checkpoints,
     result,
-    waitingRequest,
+    waitingRequest: activeWaitingRequest,
     taskHref: fullTaskHref,
     fileHref: (name) =>
       basedRouteHref(webBase, "file", {
@@ -208,6 +250,7 @@ export function TaskClient({
       onLatest={noop}
       onVerdict={() => false}
       answerRecord={decision.answerRecord}
+      requestPager={requestPager}
       onAnswer={decision.onAnswer}
       onApproval={decision.onApproval}
       onUndoAnswer={decision.onUndoAnswer}

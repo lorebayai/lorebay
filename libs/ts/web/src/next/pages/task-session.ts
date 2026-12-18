@@ -489,14 +489,25 @@ export function useTaskDecision(
         requestUnavailable,
       );
       if (!result.ok) {
-        onDone();
+        if (result.code !== "unavailable") onDone();
         return {
           ok: false,
+          code: result.code,
           error:
             result.detail ?? "Lorebay couldn’t save this answer. Try again.",
         };
       }
       const hold = result.value.hold;
+      if (hold && hold.kind === "pick" && hold.state === "beaten") {
+        onDone();
+        return {
+          ok: false,
+          code: "request.already_decided",
+          error: hold.beaten_by
+            ? `Already answered by ${hold.beaten_by.by.name}.`
+            : "This request was already answered.",
+        };
+      }
       const remaining =
         hold && hold.kind === "pick" && hold.state === "held"
           ? Math.max(
@@ -553,9 +564,10 @@ export function useTaskDecision(
         requestUnavailable,
       );
       if (!result.ok) {
-        onDone();
+        if (result.code !== "unavailable") onDone();
         return {
           ok: false,
+          code: result.code,
           error:
             result.detail ?? "Lorebay couldn’t undo this answer. Try again.",
         };
@@ -592,9 +604,10 @@ export function useTaskDecision(
         requestUnavailable,
       );
       if (!result.ok) {
-        onDone();
+        if (result.code !== "unavailable") onDone();
         return {
           ok: false,
+          code: result.code,
           error:
             result.detail ?? "Lorebay couldn’t save this decision. Try again.",
         };

@@ -24,7 +24,7 @@ import type {
   HistoryPage,
   HistoryRequest,
 } from "./history/history";
-import type { Ask, Scene, TaskActor, Tested } from "./model";
+import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
@@ -70,7 +70,9 @@ export type TaskApproval =
   | { operation: "decline_request"; version: number; reason?: string };
 
 export type TaskAnswer = { optionId: string; hold: true } | { text: string };
-export type TaskRequestOutcome = { ok: true } | { ok: false; error: string };
+export type TaskRequestOutcome =
+  | { ok: true }
+  | { ok: false; error: string; code?: string };
 type TaskRequestAction<Args extends unknown[]> =
   | ((...args: Args) => void)
   | ((...args: Args) => TaskRequestOutcome | Promise<TaskRequestOutcome>);
@@ -230,6 +232,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
   undoable?: boolean;
+  requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
   onTakeBackVerdict?: () => void;
   taskRecord?: TaskRecord;
@@ -370,8 +373,12 @@ export function useTask(
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
   const acceptedUndo = useRef<string>(undefined);
+  const activeWrite = useRef(0);
+  const [requestPending, setRequestPending] = useState(false);
   const [requestError, setRequestError] = useState<{
-    key: string;
+    requestId: string;
+    taskId: string;
+    code?: string;
     message: string;
   }>();
   const result = taskResultFor(
@@ -462,7 +469,12 @@ export function useTask(
       (waiting.version !== undefined && waiting.version > 0))
       ? waiting
       : undefined;
-  const canAnswer = canAct && props.canAnswer === true;
+  const canAnswer =
+    canAct &&
+    props.canAnswer === true &&
+    request?.canDecide !== false &&
+    (request?.forReader ??
+      (request?.answerer === undefined || request.answerer === base.viewer));
   const canDecideResult =
     canAct &&
     !!result &&
@@ -508,6 +520,8 @@ export function useTask(
     focused: boolean,
   ) =>
     decisionAsk?.kind === "approval" &&
+    decisionAsk.canDecide !== false &&
+    (decisionAsk.forReader ?? true) &&
     approvalDecisions.some(
       (decision) =>
         decision.operation === operation &&
@@ -638,18 +652,19 @@ export function useTask(
   function acceptPayment(run: () => void) {
     if (paymentKey && paymentCapture.claim(paymentKey)) run();
   }
-  const waitingKey =
-    paymentKey ??
-    (request &&
-      viewStateKey(
-        props.namespace,
-        props.spaceId,
-        props.taskId,
-        request.id,
-        request.version,
-      ));
   const requestFailure =
-    waitingKey && requestError?.key === waitingKey
+    request &&
+    requestError &&
+    requestError.taskId === props.taskId &&
+    requestError.requestId === request.id
+      ? requestError.message
+      : undefined;
+  const taskConflictNotice =
+    !requestFailure &&
+    requestError &&
+    requestError.taskId === props.taskId &&
+    requestError.code &&
+    requestError.code !== "unavailable"
       ? requestError.message
       : undefined;
 
@@ -774,23 +789,33 @@ export function useTask(
     onFailure: () => void,
     fallback: string,
   ) {
-    const errorKey = waitingKey;
+    const requestId = request?.id;
+    const taskId = props.taskId;
+    const token = ++activeWrite.current;
     setRequestError(undefined);
-    const release = (message: string) => {
+    setRequestPending(true);
+    const release = (message: string, code?: string) => {
       onFailure();
-      if (errorKey) setRequestError({ key: errorKey, message });
+      if (requestId) setRequestError({ requestId, taskId, code, message });
     };
     try {
-      void Promise.resolve(run()).then(
-        (outcome) => {
-          if (isFailedRequestOutcome(outcome)) release(outcome.error);
-        },
-        () => {
-          release(fallback);
-        },
-      );
+      void Promise.resolve(run())
+        .then(
+          (outcome) => {
+            if (isFailedRequestOutcome(outcome)) {
+              release(outcome.error, outcome.code);
+            }
+          },
+          () => {
+            release(fallback);
+          },
+        )
+        .finally(() => {
+          if (activeWrite.current === token) setRequestPending(false);
+        });
     } catch {
       release(fallback);
+      if (activeWrite.current === token) setRequestPending(false);
     }
   }
 
@@ -833,6 +858,21 @@ export function useTask(
     resultEditorKey,
     decisionError,
     requestError: requestFailure,
+    taskConflictNotice,
+    requestPending,
+    requestPager: props.requestPager
+      ? {
+          ...props.requestPager,
+          onPrevious: () => {
+            setRequestError(undefined);
+            props.requestPager?.onPrevious();
+          },
+          onNext: () => {
+            setRequestError(undefined);
+            props.requestPager?.onNext();
+          },
+        }
+      : undefined,
     approvalPending: paymentAccepted,
     phone,
     buttonSize: phone ? ("touch" as const) : ("lg" as const),

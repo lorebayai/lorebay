@@ -1,21 +1,20 @@
 import { viewStateKey } from "../../../../shell/route-navigation";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
-import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Icon } from "@lorebay/ui/icon";
 import { TaskLink as Link } from "./frame";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Check } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ApprovalControls } from "./approval";
 import css from "./decision.module.css";
-import { Mark, Name, Named, useTaskActor } from "./frame";
+import { Mark, Name, Named } from "./frame";
 import type { Ask, Scene } from "./model";
 import { QuestionDetails } from "./request-details";
+import { TaskQuestionControls } from "./task-request-controls";
 import type { TaskView } from "./use-task";
 
 export function CompactVerdictEffect({ scene }: { scene: Scene }) {
@@ -215,106 +214,7 @@ export function Controls({
   if (ask.kind === "prompt") return <Prompt view={view} ask={ask} />;
   if (ask.kind === "approval")
     return <ApprovalControls view={view} ask={ask} />;
-  return <QuestionOptions view={view} ask={ask} />;
-}
-
-function QuestionOptions({ view, ask }: { view: TaskView; ask: Ask }) {
-  const answer = view.answerRecord;
-  const actor = useTaskActor(ask.who);
-  const receipt = useRef<HTMLSpanElement>(null);
-  const options = useRef<HTMLDivElement>(null);
-  const shouldFocus = useRef(false);
-  useEffect(() => {
-    if (!shouldFocus.current) return;
-    shouldFocus.current = false;
-    if (answer) receipt.current?.focus({ preventScroll: true });
-    else
-      options.current?.querySelector("button")?.focus({ preventScroll: true });
-  }, [answer]);
-
-  return (
-    <div className={css.stack}>
-      <OutcomeLine
-        outcome={
-          view.requestError
-            ? { kind: "refused", message: view.requestError }
-            : undefined
-        }
-      />
-      <div className={css.questionOptions}>
-        <div
-          ref={options}
-          inert={Boolean(answer)}
-          data-resolved={Boolean(answer) || undefined}
-        >
-          <AnswerOptions
-            key={viewStateKey(
-              ask.id,
-              ask.version,
-              ...(ask.options?.map(({ id, label }) =>
-                viewStateKey(id, label),
-              ) ?? []),
-            )}
-            asker={
-              view.embedded ? { name: ask.who, tint: actor?.tint } : ask.who
-            }
-            variant="stacked"
-            className={css.options}
-            data-phone={view.phone || undefined}
-            options={[
-              ...(ask.options ?? []),
-              { id: "own", label: "Write my own answer" },
-            ]}
-            labels={{ ownAnswerSubmit: "Send answer" }}
-            onPick={({ option, text }) => {
-              shouldFocus.current = true;
-              if (text !== undefined) view.answer(ask, { text });
-              else if (option.id !== "own")
-                view.answer(ask, { optionId: option.id, hold: true });
-            }}
-          />
-        </div>
-        {answer && (
-          <div className={css.answerReceipt}>
-            <span
-              ref={receipt}
-              role="status"
-              tabIndex={-1}
-              data-decision-receipt=""
-              title={
-                answer.due === undefined
-                  ? `${view.scene.viewer} · ${answer.date} · ${answer.channel}`
-                  : undefined
-              }
-            >
-              Answered {answer.words}
-              {answer.due === undefined && (
-                <VisuallyHidden>
-                  {view.scene.viewer} · {answer.date} · {answer.channel}
-                </VisuallyHidden>
-              )}
-            </span>
-            {view.undoable && (
-              <>
-                <span aria-hidden="true">·</span>
-                <Button
-                  variant="ghost"
-                  size={view.buttonSize}
-                  className={css.undo}
-                  onClick={() => {
-                    shouldFocus.current = true;
-                    view.undo();
-                  }}
-                >
-                  Undo
-                </Button>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
+  return <TaskQuestionControls view={view} ask={ask} />;
 }
 
 function Receipt({ view }: { view: TaskView }) {

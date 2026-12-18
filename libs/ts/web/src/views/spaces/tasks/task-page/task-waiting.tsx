@@ -1,7 +1,7 @@
 import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
-import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Dock } from "@lorebay/ui/dock";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { TaskLink as Link } from "./frame";
 import { Agent } from "@lorebay/ui/space-list";
 import {
@@ -16,6 +16,7 @@ import { AskForReview, AskSponsorDialog } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
+import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -152,29 +153,36 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   const { ask, viewer } = view.scene;
   if (
     view.historyRequest ||
-    (ask?.kind !== "answer" && ask?.kind !== "verdict")
+    (ask?.kind !== "answer" &&
+      ask?.kind !== "approval" &&
+      ask?.kind !== "verdict")
   )
     return undefined;
   const first = ask.answerer?.split(" ")[0];
   const question = ask.kind === "answer";
-  const elsewhere =
-    question && Boolean(ask.answerer && ask.answerer !== viewer);
+  const forReader = ask.forReader ?? Boolean(viewer && ask.answerer === viewer);
+  const elsewhere = Boolean(ask.answerer && !forReader);
   const unavailableReason = view.embedded && view.unavailableReason;
   const age = longAge(ask.age) ?? ask.age;
   const compactOtherParty = view.embedded && elsewhere && !unavailableReason;
-  const options = ask.options?.length ? (
-    <ul
-      className={css.readOnlyOptions}
-      data-compact={compactOtherParty || undefined}
-    >
-      {ask.options.map(({ id, label, recommended }) => (
-        <li key={id}>
-          {label}
-          {recommended && ` · ${ask.who} recommends`}
-        </li>
-      ))}
-    </ul>
-  ) : null;
+  const heading = forReader
+    ? view.availability === "read-only"
+      ? "Waiting on you · Read-only"
+      : !view.canAct || ask.canDecide === false
+        ? "Waiting on you · View only"
+        : "Waiting on you"
+    : first
+      ? `Waiting on ${first}${question && elsewhere ? ` · ${first} answers here` : ""}`
+      : "Waiting for a decision";
+  const subtitle = forReader
+    ? view.availability === "read-only"
+      ? "Read-only"
+      : !view.canAct || ask.canDecide === false
+        ? "View only"
+        : "Waiting on you"
+    : first
+      ? `Waiting on ${first}`
+      : "Waiting for a decision";
   return {
     id: ask.id,
     actor: compactOtherParty ? (
@@ -195,33 +203,28 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
         )}
       </>
     ),
-    heading:
-      ask.answerer === viewer
-        ? "Waiting on you"
-        : first
-          ? `Waiting on ${first}${elsewhere ? ` · ${first} answers here` : ""}`
-          : "Waiting for a decision",
+    heading,
+    subtitle,
     title: ask.title,
     short: ask.short,
-    openLabel: ask.act,
-    actions: compactOtherParty ? options : null,
+    openLabel:
+      !forReader || !view.canAct || ask.canDecide === false ? "View" : ask.act,
+    actions: compactOtherParty ? (
+      <ReadOnlyTaskRequestDetail
+        ask={ask}
+        compact
+        unavailableReason={false}
+        availability={view.availability}
+      />
+    ) : null,
     hint: compactOtherParty ? ask.meanwhile : undefined,
-    detail: unavailableReason ? (
-      <>
-        {age && <span>Asked {age} ago</span>}
-        {view.availability === "read-only" ? (
-          <CapabilityLine cause="read-only">{unavailableReason}</CapabilityLine>
-        ) : (
-          <p className={css.readOnlyMeanwhile}>{unavailableReason}</p>
-        )}
-      </>
-    ) : !compactOtherParty ? (
-      <>
-        {options}
-        {ask.meanwhile && (
-          <p className={css.readOnlyMeanwhile}>{ask.meanwhile}</p>
-        )}
-      </>
+    detail: !compactOtherParty ? (
+      <ReadOnlyTaskRequestDetail
+        ask={ask}
+        unavailableReason={unavailableReason}
+        availability={view.availability}
+        age={age}
+      />
     ) : undefined,
   };
 }
@@ -268,6 +271,12 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
           (!view.canAccept || ask.answerer !== view.scene.viewer)
         ? view.waitingOnReviewer
         : undefined;
+  const heading =
+    view.answerRecord && !view.undoable
+      ? ask.kind === "approval"
+        ? "Decision recorded"
+        : "Answered"
+      : (waitingOnReviewer ?? (ask.kind === "prompt" ? undefined : "Waiting on you"));
   return {
     id: ask.id,
     actor: view.embedded ? (
@@ -305,12 +314,7 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
         ask.title
       ),
     settled: Boolean(view.answerRecord && !view.undoable),
-    heading:
-      view.answerRecord && !view.undoable
-        ? ask.kind === "approval"
-          ? "Decision recorded"
-          : "Answered"
-        : waitingOnReviewer,
+    heading,
     short: ask.short,
     hint:
       meanwhile && chatHint ? (
@@ -350,11 +354,13 @@ export function Side({
   view,
   action,
   receipt,
+  pager,
   retry,
 }: {
   view: TaskView;
   action?: WaitingAction;
   receipt?: DecisionReceipt;
+  pager?: ReactNode;
   retry?: ReactNode;
 }) {
   const rail = useRef<HTMLDivElement>(null);
@@ -382,14 +388,24 @@ export function Side({
   if (view.historyRequest) return null;
   return (
     <aside className={css.side} aria-label="Task facts and decisions">
-      {!view.tight && (action || receipt) && (
+      {!view.tight && (action || receipt) ? (
         <div className={css.decisionSlot} ref={rail}>
           <WaitingCard
             action={action}
             receipt={receipt}
+            pager={pager}
             animate={view.animateVerdict}
           />
         </div>
+      ) : (
+        !view.tight &&
+        view.taskConflictNotice && (
+          <WaitingNotice heading="Already updated">
+            <OutcomeLine
+              outcome={{ kind: "refused", message: view.taskConflictNotice }}
+            />
+          </WaitingNotice>
+        )
       )}
       {retry}
       <NoReviewerCard view={view} />

@@ -29,6 +29,7 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
 import { Dock } from "@lorebay/ui/dock";
 import { SidePanelActions } from "@lorebay/ui/side-panel";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { WaitingCard } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -58,6 +59,7 @@ import { projectTaskFile, taskSourceHref } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
 import { Header } from "./task-header";
+import { TaskRequestPager } from "./task-request-controls";
 import {
   AskSponsor,
   currentAction,
@@ -383,6 +385,17 @@ function TaskPage({
     return <MissingTask view={view} />;
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
   const action = currentAction(view);
+  const receipt = view.historyRequest ? undefined : decisionReceipt(view);
+  const waiting =
+    action ??
+    (!receipt &&
+    (view.scene.ask?.kind === "answer" || view.scene.ask?.kind === "approval")
+      ? readOnlyRequest(view)
+      : undefined);
+  const pager =
+    action && view.decisionAsk && view.requestPager ? (
+      <TaskRequestPager {...view.requestPager} phone={phone} />
+    ) : undefined;
   const retry = scene.kind === "failed" &&
     view.content.failed &&
     view.canAct &&
@@ -396,7 +409,6 @@ function TaskPage({
         label={`Ask ${scene.sponsor.split(" ")[0] ?? scene.sponsor} to retry`}
       />
     );
-  const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
   const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
@@ -694,14 +706,26 @@ function TaskPage({
       {phone ? (
         !phoneFactsFirst && !view.historyRequest && phoneFacts
       ) : (
-        <Side view={view} action={action} receipt={receipt} retry={retry} />
+        <Side
+          view={view}
+          action={waiting}
+          receipt={receipt}
+          pager={pager}
+          retry={retry}
+        />
       )}
     </>
   );
   const dock = phone && !view.historyRequest && (
     <Dock
       className={css.phoneDock}
-      action={action}
+      action={waiting}
+      pager={pager}
+      count={
+        action && view.requestPager && view.requestPager.total > 1
+          ? String(view.requestPager.total)
+          : undefined
+      }
       receipt={receipt}
       animate={view.animateVerdict}
       focusSheetTitle={view.decisionAsk?.kind === "answer"}
@@ -712,9 +736,14 @@ function TaskPage({
   const additionalActions = (
     <>
       {phone && retry}
-      {view.onCloseFocus && (action || receipt) && (
+      {phone && !waiting && !receipt && view.taskConflictNotice && (
+        <OutcomeLine
+          outcome={{ kind: "refused", message: view.taskConflictNotice }}
+        />
+      )}
+      {view.onCloseFocus && (waiting || receipt) && (
         <div className={css.decisionFooter}>
-          <WaitingCard action={action} receipt={receipt} />
+          <WaitingCard action={waiting} receipt={receipt} pager={pager} />
         </div>
       )}
       {view.tight && (action || receipt) && (
