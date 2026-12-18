@@ -984,6 +984,7 @@ def _apply_task_lease_change(
     tool_input: dict[str, Any],
     fields: dict[str, str] | None,
     now: float,
+    result: dict[str, Any] | None = None,
 ) -> None:
     action, tid = lease_change
     raw_tasks = updated.get("tasks")
@@ -1000,6 +1001,7 @@ def _apply_task_lease_change(
         _nonempty_str(tool_input.get("agent_id"))
         or (fields.get("agent_id") if fields else None)
         or _nonempty_str(updated.get("agent_id"))
+        or (_nonempty_str(result.get("agent_id")) if result else None)
     )
     task_rec: dict[str, Any] = {"touched_at": now}
     if task_agent_id:
@@ -1058,7 +1060,7 @@ def _record_lorebay_tool_use(
             now = time.time()
             updated["updated_at"] = now
             if lease_change is not None:
-                _apply_task_lease_change(updated, lease_change, tool_input, fields, now)
+                _apply_task_lease_change(updated, lease_change, tool_input, fields, now, result)
             current[session_id] = updated
             return {"version": 1, "sessions": prune_sessions(current)}
 

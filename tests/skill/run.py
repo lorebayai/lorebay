@@ -1,6 +1,7 @@
 import argparse
 from contextlib import contextmanager
 import fcntl
+import ipaddress
 import json
 import os
 import signal
@@ -312,7 +313,67 @@ def _relay_stream(src, dst):
             pass
 
 
-def _connect_upstream(host, port, upstream_url):
+def _proxy_bypass(host, port, no_proxy):
+    if not no_proxy:
+        return False
+    host_norm = host.strip("[]").rstrip(".").lower()
+    host_ip = None
+    try:
+        host_ip = ipaddress.ip_address(host_norm)
+    except ValueError:
+        pass
+    for raw in no_proxy.split(","):
+        entry = raw.strip().lower()
+        if not entry:
+            continue
+        if entry == "*":
+            return True
+        if "/" in entry and host_ip is not None:
+            try:
+                if host_ip in ipaddress.ip_network(entry, strict=False):
+                    return True
+            except ValueError:
+                pass
+            continue
+        entry_host = entry
+        entry_port = None
+        if entry.startswith("["):
+            end = entry.find("]")
+            if end != -1:
+                entry_host = entry[1:end]
+                rest = entry[end + 1:]
+                if rest.startswith(":") and rest[1:].isdigit():
+                    entry_port = int(rest[1:])
+        elif entry.count(":") == 1:
+            candidate_host, candidate_port = entry.rsplit(":", 1)
+            if candidate_port.isdigit():
+                entry_host = candidate_host
+                entry_port = int(candidate_port)
+        if entry_port is not None and entry_port != port:
+            continue
+        entry_host = entry_host.lstrip(".").rstrip(".")
+        if not entry_host:
+            continue
+        if host_ip is not None:
+            try:
+                if host_ip == ipaddress.ip_address(entry_host):
+                    return True
+            except ValueError:
+                pass
+            continue
+        if host_norm == entry_host or host_norm.endswith("." + entry_host):
+            return True
+    return False
+
+
+def _effective_upstream(host, port, upstream_url, no_proxy=""):
+    if not upstream_url or _proxy_bypass(host, port, no_proxy):
+        return None
+    return upstream_url
+
+
+def _connect_upstream(host, port, upstream_url, no_proxy=""):
+    upstream_url = _effective_upstream(host, port, upstream_url, no_proxy)
     if not upstream_url:
         return socket.create_connection((host, port), timeout=10)
     up = urllib.parse.urlsplit(upstream_url)
@@ -354,6 +415,10 @@ def _unreachable_home(home, default_mcp_url, stall_when=None):
         or os.environ.get("HTTPS_PROXY")
         or os.environ.get("https_proxy")
     )
+    if "NO_PROXY" in env or "no_proxy" in env:
+        no_proxy = env.get("NO_PROXY") or env.get("no_proxy") or ""
+    else:
+        no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
 
     def handle_client(conn):
         remote = None
@@ -379,7 +444,7 @@ def _unreachable_home(home, default_mcp_url, stall_when=None):
                     return
                 if not dest:
                     return
-                remote = _connect_upstream(dest[0], dest[1], upstream_https)
+                remote = _connect_upstream(dest[0], dest[1], upstream_https, no_proxy)
                 open_sockets.append(remote)
                 conn.settimeout(None)
                 remote.settimeout(None)
@@ -398,17 +463,19 @@ def _unreachable_home(home, default_mcp_url, stall_when=None):
                     return
                 if not dest:
                     return
-                remote = _connect_upstream(dest[0], dest[1], upstream_http if upstream_http else None)
+                http_proxy = _effective_upstream(dest[0], dest[1], upstream_http, no_proxy)
+                remote = _connect_upstream(dest[0], dest[1], http_proxy)
                 open_sockets.append(remote)
                 conn.settimeout(None)
                 remote.settimeout(None)
-                if upstream_http:
+                if http_proxy:
                     remote.sendall(buf)
                 else:
                     path = parsed.path or "/"
                     if parsed.query:
                         path = f"{path}?{parsed.query}"
-                    rewritten = "\r\n".join([f"{method} {path} {version}", *lines[1:]]).encode("latin-1")
+                    headers = [ln for ln in lines[1:] if not ln.lower().startswith("proxy-connection:")]
+                    rewritten = "\r\n".join([f"{method} {path} {version}", *headers]).encode("latin-1")
                     remote.sendall(rewritten + b"\r\n\r\n" + rest)
             t1 = threading.Thread(target=_relay_stream, args=(conn, remote), daemon=True)
             t2 = threading.Thread(target=_relay_stream, args=(remote, conn), daemon=True)

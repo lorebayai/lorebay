@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (Web API, OpenAPI, MCP, Library):**
+  `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
+  `upload_file` completion responses include `task_id` so `PostToolUse` tracks
+  and renews leases across session-completed multipart uploads.
 - Task result verdicts (`accept`, `return`, and `decline`) across the Web API,
   MCP (`accept_task`, `return_task`, and `decline_task` refusing agents on
   reachable spaces with `caller.person_only`), and CLI

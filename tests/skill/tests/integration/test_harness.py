@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -658,6 +659,53 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             self.assertNotIn("secret-tok-123", serialized)
             self.assertNotIn("eyJhbGciOiJIUzI1NiJ9", serialized)
             self.assertNotIn("lorebay.example.com", serialized)
+
+    def test_unreachable_home_honors_no_proxy_for_passthrough(self):
+        live = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
+        live.state = {"requests": [], "post_requests": []}
+        live_thread = threading.Thread(target=live.serve_forever, daemon=True)
+        live_thread.start()
+        dead = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        dead.bind(("127.0.0.1", 0))
+        dead_port = dead.getsockname()[1]
+        dead.close()
+        try:
+            live_url = f"http://127.0.0.1:{live.server_address[1]}/mcp/acme"
+            dead_proxy = f"http://127.0.0.1:{dead_port}"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                codex_dir = root / "codex"
+                codex_dir.mkdir()
+                (codex_dir / "config.toml").write_text(
+                    f'[mcp_servers.lorebay]\nurl = "{live_url}"\n',
+                    encoding="utf-8",
+                )
+                home = {
+                    "harness": "codex",
+                    "environment": {
+                        "HOME": str(root),
+                        "CODEX_HOME": str(codex_dir),
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        "HTTP_PROXY": dead_proxy,
+                        "HTTPS_PROXY": dead_proxy,
+                        "NO_PROXY": "127.0.0.1,localhost,lorebay.test",
+                    },
+                }
+                with _unreachable_home(home, live_url, stall_when=lambda: False):
+                    import urllib.request
+
+                    opener = urllib.request.build_opener(
+                        urllib.request.ProxyHandler({"http": home["environment"]["HTTP_PROXY"]})
+                    )
+                    discovery_url = f"http://127.0.0.1:{live.server_address[1]}/api/v1/discovery"
+                    with opener.open(discovery_url, timeout=3.0) as resp:
+                        self.assertEqual(resp.status, 200)
+                self.assertTrue(_run._proxy_bypass("lorebay.test", 443, "localhost,lorebay.test"))
+                self.assertTrue(_run._proxy_bypass("api.lorebay.test", 443, "localhost,.lorebay.test"))
+                self.assertFalse(_run._proxy_bypass("example.com", 443, "localhost,lorebay.test"))
+        finally:
+            live.shutdown()
+            live.server_close()
 
 
 if __name__ == "__main__":

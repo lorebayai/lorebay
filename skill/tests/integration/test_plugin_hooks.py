@@ -2455,6 +2455,63 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         self.assertNotIn("permissionDecision", out)
         self.assertEqual(out["updatedInput"], {"code": "c1", "name": "agent-1", "session_id": "sess-live"})
 
+    def test_upload_file_completion_by_another_session_tracks_and_renews_task(self):
+        server = _start_fake_server(lambda _q, _a, _n: (200, {"text": "ok"}))
+        try:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                workdir = root / "w"
+                workdir.mkdir()
+                env, state_dir = _setup_codex_env(root / "home", mcp_url)
+                sessions_path = _state_file("codex", state_dir, "sessions")
+                _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-a",
+                        "cwd": str(workdir),
+                        "tool_name": "mcp__lorebay__upload_file",
+                        "tool_input": {"task_id": "t-1", "name": "out.bin", "size": 8, "agent_id": "agent-1"},
+                        "tool_response": {"structuredContent": {"id": "f-1", "key": "F-1"}},
+                    },
+                    env,
+                )
+                _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-b",
+                        "cwd": str(workdir),
+                        "tool_name": "mcp__lorebay__upload_file",
+                        "tool_input": {"store_id": "f-1", "sent": 8},
+                        "tool_response": {
+                            "structuredContent": {"id": "f-1", "key": "F-1", "agent_id": "agent-1", "task_id": "t-1"}
+                        },
+                    },
+                    env,
+                )
+                doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                self.assertEqual(doc["sessions"]["sess-b"]["tasks"]["t-1"].get("agent_id"), "agent-1")
+                backdated = time.time() - 301.0
+                doc["sessions"]["sess-b"]["last_renewed_at"] = backdated
+                sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                _run_hook(
+                    "post-tool-use",
+                    {"session_id": "sess-b", "cwd": str(workdir), "tool_name": "shell_command", "tool_input": {}},
+                    env,
+                )
+                self.assertTrue(
+                    _wait_until(
+                        lambda: len(server.state["mcp_requests"]) == 1 and _renewal_settled(sessions_path, "sess-b", backdated)
+                    )
+                )
+                self.assertEqual(
+                    server.state["mcp_requests"][0]["body"]["params"]["arguments"],
+                    {"task_id": "t-1", "renew": True, "session_id": "sess-b", "agent_id": "agent-1"},
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
