@@ -20,7 +20,13 @@ import {
 } from "@lorebay/ui/command-palette";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
-import { Menu, MenuContent, MenuTrigger } from "@lorebay/ui/menu";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
 import { Sidebar } from "@lorebay/ui/sidebar";
 import { SidebarItem } from "@lorebay/ui/sidebar-item";
 import { SpaceMenu, SpaceMenuFoot } from "@lorebay/ui/space-menu";
@@ -133,7 +139,13 @@ export interface AppFrameProps {
   /** The end of the namespace menu, where a host puts its switcher. */
   namespaceMenuEnd?: ReactNode;
   rail?: readonly Area[];
-  namespace: { name: string; initial: string; href: string; logo?: string };
+  namespace: {
+    name: string;
+    initial: string;
+    href: string;
+    settingsHref?: string;
+    logo?: string;
+  };
   counts: {
     unread: number;
     waiting: number;
@@ -889,7 +901,8 @@ export function AppFrame({
         </span>
       </>
     );
-    if (!filled(namespaceMenuEnd)) {
+    const hasMenuEnd = filled(namespaceMenuEnd);
+    if (!namespace.settingsHref && !hasMenuEnd) {
       return (
         <div
           className={css.namespaceIdentity}
@@ -899,6 +912,7 @@ export function AppFrame({
         </div>
       );
     }
+    const settingsLabel = `${namespace.name} settings`;
     return (
       <Menu
         defaultOpen={initialPanel === "namespace"}
@@ -939,6 +953,16 @@ export function AppFrame({
           aria-label={namespace.name}
           side={compact ? "bottom" : "end"}
         >
+          {namespace.settingsHref && (
+            <MenuItem
+              label={settingsLabel}
+              render={<a href={namespace.settingsHref} />}
+            >
+              <Icon icon={Settings} />
+              <span className={css.namespaceMenuLabel}>{settingsLabel}</span>
+            </MenuItem>
+          )}
+          {namespace.settingsHref && hasMenuEnd && <MenuSeparator />}
           {namespaceMenuEnd}
         </MenuContent>
       </Menu>
