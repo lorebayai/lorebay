@@ -359,7 +359,9 @@ impl Job for DigestJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let job = self.clone();
-        Box::pin(every(context, DIGEST_EVERY, async move || {
+        // Poll twice per configured timer so scaled test cadences never miss a slot while production keeps DIGEST_EVERY.
+        let every_tick = (self.timer / 2).clamp(Duration::from_millis(250), DIGEST_EVERY);
+        Box::pin(every(context, every_tick, async move || {
             let tick_context = tick_context.clone();
             let job = job.clone();
             job.tick(&tick_context).await

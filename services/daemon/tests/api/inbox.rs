@@ -240,7 +240,7 @@ async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_set
 {
     let (issuer, stub) = (TestIssuer::start().await?, MailStub::start().await?);
     let (stub_url, iss) = (stub.base_url()?, issuer.settings());
-    let server = Server::configured(|c| mailgun_cfg(c, &iss, &stub_url, Some("3s"))).await;
+    let server = Server::configured(|c| mailgun_cfg(c, &iss, &stub_url, Some("2s"))).await;
     let disc: Value = server.get("/v1/discovery").await.json().await?;
     assert_eq!(disc["capabilities"]["notifier_channels"], json!(["email"]));
 
@@ -248,20 +248,20 @@ async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_set
     let (bob_id, jwt) = setup_hosted_bob(&server, &issuer, &stub).await?;
     let team_unread = unread_count(&server, &jwt, "team").await?;
 
-    let server = send_digest_period(
-        server,
+    send_digest_period(
+        &server,
         &alice,
         &jwt,
         ("Digest updates", team_unread + 1),
-        (&iss, &stub),
+        &stub,
     )
     .await?;
-    let server = send_digest_period(
-        server,
+    send_digest_period(
+        &server,
         &alice,
         &jwt,
         ("Period two", team_unread + 2),
-        (&iss, &stub),
+        &stub,
     )
     .await?;
 
@@ -269,13 +269,13 @@ async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_set
     let dir = server.stop().await;
     delete_digest_setting(&dir, bob_id).await?;
     let server =
-        Server::restart_configured(dir, |c| mailgun_cfg(c, &iss, &stub_url, Some("3s"))).await;
-    let server = send_digest_period(
-        server,
+        Server::restart_configured(dir, |c| mailgun_cfg(c, &iss, &stub_url, Some("2s"))).await;
+    send_digest_period(
+        &server,
         &alice,
         &jwt,
         ("After reset", team_unread + 3),
-        (&iss, &stub),
+        &stub,
     )
     .await?;
     server.stop().await;
@@ -317,29 +317,23 @@ async fn setup_hosted_bob(
 }
 
 async fn send_digest_period(
-    server: Server,
+    server: &Server,
     alice: &Value,
     bob_jwt: &str,
     step: (&str, u64),
-    env: (&Value, &MailStub),
-) -> Result<Server> {
-    let ((name, expected_unread), (iss, stub)) = (step, env);
-    let url = stub.base_url()?;
-    let sp = create_space(&server, alice, name).await;
+    stub: &MailStub,
+) -> Result<()> {
+    let (name, expected_unread) = step;
+    let before = stub.messages().len();
+    let sp = create_space(server, alice, name).await;
     add_member(
-        &server,
+        server,
         alice,
         sp["slug"].as_str().context("sp slug")?,
         "bob",
     )
     .await?;
-    wait_for_unread(&server, bob_jwt, "team", expected_unread).await?;
-    let before = stub.messages().len();
-    sleep(Duration::from_millis(3100)).await;
-    let srv = Server::restart_configured(server.stop().await, |c| {
-        mailgun_cfg(c, iss, &url, Some("3s"))
-    })
-    .await;
+    wait_for_unread(server, bob_jwt, "team", expected_unread).await?;
     let team_mail = wait_for_mail(stub, before, "act.example.com", "bob@example.com", |m| {
         mail_contains(m, name)
     })
@@ -357,7 +351,7 @@ async fn send_digest_period(
         "expected 1 digest for {name}, got {}",
         sent.len()
     );
-    Ok(srv)
+    Ok(())
 }
 
 fn mail_contains(mail: &RecordedMail, needle: &str) -> bool {
@@ -495,7 +489,8 @@ async fn wait_for_unread(server: &Server, bearer: &str, ns: &str, expected: u64)
         }
         Ok::<_, anyhow::Error>(())
     })
-    .await?
+    .await
+    .with_context(|| format!("unread timeout waiting ns={ns} expected={expected}"))?
 }
 
 async fn wait_for_mail(
@@ -513,12 +508,13 @@ async fn wait_for_mail(
                 .skip(start)
                 .find(|m| m.domain == domain && m.to.as_deref() == Some(to) && pred(m))
             {
-                return Ok::<_, anyhow::Error>(found);
+                return found;
             }
             sleep(POLL).await;
         }
     })
-    .await?
+    .await
+    .with_context(|| format!("mail timeout domain={domain} to={to}"))
 }
 
 async fn erase_space(dir: &Directory, tid: Uuid, sid: Uuid) -> Result<()> {
