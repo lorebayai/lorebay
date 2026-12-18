@@ -82,6 +82,51 @@ export function levelsAt(root: Folder, path: readonly string[]) {
   return levels;
 }
 
+const folderHues: readonly CoverHue[] = [
+  "brand",
+  "customers",
+  "launch",
+  "pricing",
+  "support",
+  "sales",
+  "dispatch",
+  "contracts",
+];
+
+const hueSet = new Set<string>(folderHues);
+
+export function folderHue(segment: string): CoverHue {
+  const lower = segment.toLowerCase();
+  if (hueSet.has(lower)) return lower as CoverHue;
+  let hash = 0;
+  for (let i = 0; i < lower.length; i++) {
+    hash = (hash * 31 + lower.charCodeAt(i)) >>> 0;
+  }
+  return folderHues[hash % folderHues.length] ?? "brand";
+}
+
+export function deriveFolderName(segment: string): string {
+  const words = segment.replace(/[-_]+/g, " ");
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : segment;
+}
+
+export function folderPathLabel(
+  root: Folder,
+  segments: readonly string[],
+): string {
+  const names: string[] = [];
+  let current: Folder | undefined = root;
+  for (const segment of segments) {
+    const lower = segment.toLowerCase();
+    const match: Folder | undefined = current?.folders.find(
+      (child) => child.id === segment || child.id.toLowerCase() === lower,
+    );
+    names.push(match?.name ?? deriveFolderName(segment));
+    current = match;
+  }
+  return names.join(" / ") || "Knowledge";
+}
+
 export function entryAddress(
   root: Folder,
   id: string,

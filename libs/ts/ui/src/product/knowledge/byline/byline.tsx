@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { personInitials } from "../../shared/person-initials";
 import { IconButton } from "../../../primitives/icon-button";
 import {
   Popover,
@@ -65,20 +66,25 @@ export interface BylineProps {
 const actorTints = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
 function face(actor: ProvenanceActor, size: "sm" | "md" = "md") {
+  if (!actor.agent && !actor.harness) {
+    return (
+      <Avatar size={size} aria-hidden="true">
+        <AvatarFallback>
+          {actor.initials || personInitials(actor.name)}
+        </AvatarFallback>
+      </Avatar>
+    );
+  }
   const first = (
     Array.from(actor.initials || actor.name)[0] ?? ""
   ).toLocaleUpperCase();
-  return actor.agent || actor.harness ? (
+  return (
     <Tile
       size={size}
       tone={actorTints[actor.tint ?? 1]}
       letter={first}
       aria-hidden="true"
     />
-  ) : (
-    <Avatar size={size} aria-hidden="true">
-      <AvatarFallback>{first}</AvatarFallback>
-    </Avatar>
   );
 }
 

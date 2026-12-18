@@ -3,9 +3,16 @@
 import { z } from "zod";
 
 import {
+  approveKnowledge,
+  declineKnowledge,
   editKnowledge,
+  moveKnowledge,
+  proposeKnowledge,
   readKnowledge,
+  removeKnowledge,
+  restoreKnowledge,
   writeKnowledge,
+  type KnowledgeDeclineReason,
   type KnowledgeWriteResult,
 } from "../../api/knowledge";
 import { isReleased } from "../../capabilities";
@@ -19,38 +26,65 @@ import type { ActionResult } from "../../shell/action-result";
 import { noticeDate } from "../../tables/notice-change";
 import { answerAction } from "./answer-action";
 
-const writeSchema = z.strictObject({
+const positive = z.number().int().positive();
+const scopeFields = {
   namespace: liveSlug,
   space: liveSlug,
+  idempotencyKey: z.uuidv7(),
+};
+const entryTarget = { ...scopeFields, entry: z.string().min(1) };
+const proposalTarget = {
+  ...scopeFields,
+  proposal: z.uuidv7(),
+  hash: z.string().min(1),
+};
+const entryVersionTarget = { ...entryTarget, version: positive };
+
+const writeSchema = z.strictObject({
+  ...scopeFields,
   path: z.string().min(1),
   name: z.string().optional(),
   summary: z.string(),
   content: z.string(),
-  idempotencyKey: z.uuidv7(),
 });
-
 const editSchema = z
   .strictObject({
-    namespace: liveSlug,
-    space: liveSlug,
-    entry: z.string().min(1),
-    version: z.number().int().positive(),
+    ...entryVersionTarget,
     name: z.string().nullable().optional(),
     summary: z.string().optional(),
     content: z.string().optional(),
-    idempotencyKey: z.uuidv7(),
   })
   .refine(
     ({ name, summary, content }) =>
       name !== undefined || summary !== undefined || content !== undefined,
-    { error: "Change at least one field before saving." },
+    {
+      error: "Change at least one field before saving.",
+    },
   );
+const moveSchema = z.strictObject({
+  ...entryVersionTarget,
+  to: z.string().min(1),
+  contributor: z.boolean(),
+  targetKey: z.string().min(1).optional(),
+  targetPath: z.string().min(1).optional(),
+  name: z.string().nullable().optional(),
+  summary: z.string().optional(),
+  content: z.string().optional(),
+  editIdempotencyKey: z.uuidv7().optional(),
+});
+const restoreSchema = z.strictObject({ ...entryVersionTarget, from: positive });
+const removeSchema = z.strictObject(entryVersionTarget);
+const approveSchema = z.strictObject(proposalTarget);
+const declineSchema = z.strictObject({
+  ...proposalTarget,
+  selectedId: z.string().nullable(),
+  text: z.string().optional(),
+});
 
 export type KnowledgeConflict = {
   version: number;
   conflict: { body: string; who: string; date: string };
 };
-
 export type KnowledgeActionAnswer =
   | {
       kind: "entry";
@@ -59,34 +93,35 @@ export type KnowledgeActionAnswer =
       version: number;
       removed: readonly string[];
     }
+  | { kind: "proposed"; requestKey: string | null; removed: readonly string[] }
+  | ({ kind: "conflict" } & KnowledgeConflict)
   | {
-      kind: "proposed";
-      requestKey: string | null;
+      kind: "moved-partial";
+      path: string;
+      version: number;
       removed: readonly string[];
-    }
-  | ({ kind: "conflict" } & KnowledgeConflict);
+      error?: string;
+      conflict?: KnowledgeConflict["conflict"];
+    };
+export type KnowledgeProposalOutcome =
+  | { kind: "done" }
+  | { kind: "waiting"; waitingOn: string; requestId: string; detail: string };
 
-function formatProblem(
-  result: Extract<ActionResult<KnowledgeActionAnswer>, { ok: false }> & {
-    fieldErrors?: readonly { field: string; detail: string }[];
-  },
-): ActionResult<KnowledgeActionAnswer> {
-  const details = result.fieldErrors
-    ?.map(({ detail }) => detail)
-    .filter(Boolean);
-  return {
-    ok: false,
-    code: result.code,
-    detail: details && details.length > 0 ? details.join(" ") : result.detail,
-  };
-}
+const declineReasonMap: Record<
+  "duplicate" | "untrue" | "place" | "unneeded",
+  KnowledgeDeclineReason
+> = {
+  duplicate: "duplicate",
+  untrue: "not_true",
+  place: "wrong_place",
+  unneeded: "not_needed",
+};
 
 function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
   if ("requests" in written) {
-    const first = written.requests[0];
     return {
       kind: "proposed",
-      requestKey: first?.key ?? null,
+      requestKey: written.requests[0]?.key ?? null,
       removed: written.requests.flatMap((request) => request.removed),
     };
   }
@@ -99,73 +134,318 @@ function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
   };
 }
 
-async function ensureWritableSession() {
-  await requireViewer(await requestAddress());
-  if (!isReleased("space_pages", await readReleasedSurfaces())) {
-    throw new WebApiError(
-      403,
-      "access.denied",
-      "problem",
-      "Knowledge is unavailable.",
-    );
-  }
-}
-
-export async function writeEntryAction(
-  input: z.input<typeof writeSchema>,
-): Promise<ActionResult<KnowledgeActionAnswer>> {
-  const checked = writeSchema.safeParse(input);
+async function runWritableAction<Schema extends z.ZodType, Output>(
+  schema: Schema,
+  input: z.input<Schema>,
+  fallback: string,
+  run: (data: z.output<Schema>) => Promise<Output>,
+): Promise<ActionResult<Output>> {
+  const checked = schema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, ...body } = checked.data;
   const result = await answerAction(async () => {
-    await ensureWritableSession();
-    return summarizeWrite(await call(writeKnowledge, body, { idempotencyKey }));
-  }, "Lorebay couldn’t get the result of this change. Try again.");
-  return result.ok ? result : formatProblem(result);
+    await requireViewer(await requestAddress());
+    if (!isReleased("space_pages", await readReleasedSurfaces())) {
+      throw new WebApiError(
+        403,
+        "access.denied",
+        "problem",
+        "Knowledge is unavailable.",
+      );
+    }
+    return run(checked.data);
+  }, fallback);
+  if (result.ok) return result;
+  const details = (
+    result as { fieldErrors?: readonly { field: string; detail: string }[] }
+  ).fieldErrors
+    ?.map(({ detail }) => detail)
+    .filter(Boolean);
+  return {
+    ok: false,
+    code: result.code,
+    detail: details?.length ? details.join(" ") : result.detail,
+  };
 }
 
-export async function editEntryAction(
-  input: z.input<typeof editSchema>,
-): Promise<ActionResult<KnowledgeActionAnswer>> {
-  const checked = editSchema.safeParse(input);
-  if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, ...body } = checked.data;
-  const result = await answerAction(
-    async (): Promise<KnowledgeActionAnswer> => {
-      await ensureWritableSession();
+async function readConflict(
+  namespace: string,
+  space: string,
+  entry: string,
+  fallbackVersion: number,
+): Promise<KnowledgeConflict> {
+  const [latest, timeZone] = await Promise.all([
+    call(readKnowledge, { namespace, space, entry }),
+    readFrameTimeZone(),
+  ]);
+  return {
+    version: latest.version ?? fallbackVersion,
+    conflict: {
+      body: latest.content ?? "",
+      who: latest.applied_by ?? "A teammate",
+      date: latest.applied_at ? noticeDate(latest.applied_at, timeZone) : "",
+    },
+  };
+}
+
+const isVersionConflict = (error: unknown): error is WebApiError =>
+  error instanceof WebApiError && error.code === "knowledge.version_changed";
+
+function invalidDuplicate(): never {
+  throw new WebApiError(
+    422,
+    "validation.failed",
+    "problem",
+    "Enter another entry’s key or path in this space.",
+  );
+}
+
+export async function writeEntryAction(input: z.input<typeof writeSchema>) {
+  return runWritableAction(
+    writeSchema,
+    input,
+    "Lorebay couldn’t get the result of this change. Try again.",
+    async ({ idempotencyKey, ...body }) =>
+      summarizeWrite(await call(writeKnowledge, body, { idempotencyKey })),
+  );
+}
+
+export async function editEntryAction(input: z.input<typeof editSchema>) {
+  return runWritableAction(
+    editSchema,
+    input,
+    "Lorebay couldn’t get the result of this change. Try again.",
+    async ({ idempotencyKey, ...body }): Promise<KnowledgeActionAnswer> => {
       try {
         return summarizeWrite(
           await call(editKnowledge, body, { idempotencyKey }),
         );
       } catch (error) {
-        if (
-          !(error instanceof WebApiError) ||
-          error.code !== "knowledge.version_changed"
-        ) {
-          throw error;
-        }
-        const [latest, timeZone] = await Promise.all([
-          call(readKnowledge, {
-            namespace: body.namespace,
-            space: body.space,
-            entry: body.entry,
-          }),
-          readFrameTimeZone(),
-        ]);
+        if (!isVersionConflict(error)) throw error;
         return {
           kind: "conflict",
-          version: latest.version ?? body.version,
-          conflict: {
-            body: latest.content ?? "",
-            who: latest.applied_by ?? "A teammate",
-            date: latest.applied_at
-              ? noticeDate(latest.applied_at, timeZone)
-              : "",
-          },
+          ...(await readConflict(
+            body.namespace,
+            body.space,
+            body.entry,
+            body.version,
+          )),
         };
       }
     },
-    "Lorebay couldn’t get the result of this change. Try again.",
   );
-  return result.ok ? result : formatProblem(result);
+}
+
+export async function moveEntryAction(input: z.input<typeof moveSchema>) {
+  return runWritableAction(
+    moveSchema,
+    input,
+    "Lorebay couldn’t get the result of this move. Try again.",
+    async (data): Promise<KnowledgeActionAnswer> => {
+      const {
+        namespace,
+        space,
+        entry,
+        version,
+        to,
+        contributor,
+        targetKey,
+        targetPath,
+        name,
+        summary,
+        content,
+        idempotencyKey,
+        editIdempotencyKey,
+      } = data;
+      const edits = {
+        ...(name !== undefined ? { name } : {}),
+        ...(summary !== undefined ? { summary } : {}),
+        ...(content !== undefined ? { content } : {}),
+      };
+      if (contributor) {
+        return summarizeWrite(
+          await call(
+            proposeKnowledge,
+            {
+              namespace,
+              space,
+              proposals: [
+                {
+                  action: "change",
+                  ...(targetKey
+                    ? { target_key: targetKey }
+                    : { target_path: targetPath ?? entry }),
+                  version,
+                  path: to,
+                  ...edits,
+                },
+              ],
+            },
+            { idempotencyKey },
+          ),
+        );
+      }
+
+      let moved: KnowledgeWriteResult;
+      try {
+        moved = await call(
+          moveKnowledge,
+          { namespace, space, entry, version, to },
+          { idempotencyKey },
+        );
+      } catch (error) {
+        if (!isVersionConflict(error)) throw error;
+        return {
+          kind: "conflict",
+          ...(await readConflict(namespace, space, entry, version)),
+        };
+      }
+      if ("requests" in moved || Object.keys(edits).length === 0)
+        return summarizeWrite(moved);
+      const movedVersion = moved.version ?? version + 1;
+      try {
+        const edited = await call(
+          editKnowledge,
+          {
+            namespace,
+            space,
+            entry: moved.id,
+            version: movedVersion,
+            ...edits,
+          },
+          { idempotencyKey: editIdempotencyKey ?? idempotencyKey },
+        );
+        if ("requests" in edited) return summarizeWrite(edited);
+        return {
+          kind: "entry",
+          id: edited.id,
+          path: edited.path,
+          version: edited.version ?? movedVersion,
+          removed: [...moved.removed, ...edited.removed],
+        };
+      } catch (error) {
+        if (isVersionConflict(error)) {
+          const conflict = await readConflict(
+            namespace,
+            space,
+            moved.id,
+            movedVersion,
+          );
+          return {
+            kind: "moved-partial",
+            path: moved.path,
+            version: conflict.version,
+            removed: moved.removed,
+            conflict: conflict.conflict,
+          };
+        }
+        return {
+          kind: "moved-partial",
+          path: moved.path,
+          version: movedVersion,
+          removed: moved.removed,
+          error:
+            error instanceof WebApiError && error.detail
+              ? error.detail
+              : "Lorebay moved the entry, then couldn’t save your text edits.",
+        };
+      }
+    },
+  );
+}
+
+export async function restoreEntryAction(input: z.input<typeof restoreSchema>) {
+  return runWritableAction(
+    restoreSchema,
+    input,
+    "Lorebay couldn’t get the result of this restore. Try again.",
+    async ({ idempotencyKey, ...body }) =>
+      summarizeWrite(await call(restoreKnowledge, body, { idempotencyKey })),
+  );
+}
+
+export async function removeEntryAction(input: z.input<typeof removeSchema>) {
+  return runWritableAction(
+    removeSchema,
+    input,
+    "Lorebay couldn’t get the result of removing this entry. Try again.",
+    async ({ idempotencyKey, ...body }) =>
+      summarizeWrite(await call(removeKnowledge, body, { idempotencyKey })),
+  );
+}
+
+export async function approveProposalAction(
+  input: z.input<typeof approveSchema>,
+) {
+  return runWritableAction(
+    approveSchema,
+    input,
+    "Lorebay couldn’t record this approval. Try again.",
+    async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
+      const answer = await call(approveKnowledge, body, { idempotencyKey });
+      return answer.outcome === "waiting"
+        ? {
+            kind: "waiting",
+            waitingOn: answer.waiting_on ?? "",
+            requestId: answer.request_id ?? "",
+            detail: answer.detail ?? "Waiting on another approval.",
+          }
+        : { kind: "done" };
+    },
+  );
+}
+
+export async function declineProposalAction(
+  input: z.input<typeof declineSchema>,
+) {
+  return runWritableAction(
+    declineSchema,
+    input,
+    "Lorebay couldn’t record this decline. Try again.",
+    async ({
+      idempotencyKey,
+      namespace,
+      space,
+      proposal,
+      hash,
+      selectedId,
+      text,
+    }): Promise<KnowledgeProposalOutcome> => {
+      const reason =
+        selectedId && selectedId in declineReasonMap
+          ? declineReasonMap[selectedId as keyof typeof declineReasonMap]
+          : undefined;
+      let duplicate_of: string | undefined;
+      if (reason === "duplicate") {
+        const ref = text?.trim() ?? "";
+        if (!ref) invalidDuplicate();
+        try {
+          duplicate_of = (
+            await call(readKnowledge, { namespace, space, entry: ref })
+          ).id;
+        } catch (error) {
+          if (
+            error instanceof WebApiError &&
+            error.code === "not_found.generic"
+          )
+            invalidDuplicate();
+          throw error;
+        }
+      }
+      await call(
+        declineKnowledge,
+        {
+          namespace,
+          space,
+          proposal,
+          hash,
+          reason,
+          duplicate_of,
+          text:
+            reason !== "duplicate" && text?.trim() ? text.trim() : undefined,
+        },
+        { idempotencyKey },
+      );
+      return { kind: "done" };
+    },
+  );
 }

@@ -75,6 +75,11 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.page[data-phone] .title {
+  display: grid;
+  gap: var(--space-xs);
+}
+
 .groupOption {
   min-block-size: var(--space-control-lg);
 }

@@ -1,0 +1,32 @@
+.focusDrawer.focusDrawer {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(100%, 40rem);
+  max-inline-size: 100%;
+  padding: 0;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+}
+
+.focusHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.focusBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: var(--space-lg);
+}
+
+.focusBody > * {
+  flex: none;
+}

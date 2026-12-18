@@ -20,6 +20,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import {
   SegmentedControl,
@@ -28,6 +29,7 @@ import {
 import { Tag } from "@lorebay/ui/tag";
 import { ArrowLeft, Eye, MessageSquare } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useContext,
   useId,
@@ -60,6 +62,7 @@ import {
   type FormDraft,
   type FormMode,
 } from "./review-change-actions";
+import { WithdrawnMeta, WithdrawnOutcome } from "./review-withdrawn";
 import {
   ChangeEvidence,
   ResultPreview,
@@ -74,6 +77,7 @@ import {
   reversalApplies,
   reviewAfter,
   reviewChangeKey,
+  summaryRevision,
   type ReviewChange as Change,
   type Decision,
   type Decisions,
@@ -134,6 +138,9 @@ export function FocusedReview({
   completedAction,
   paneRef,
   comments: recordComments,
+  editOnApprove = true,
+  approveAll = true,
+  outcome,
 }: {
   proposal: Proposal;
   decisions: Decisions;
@@ -152,6 +159,9 @@ export function FocusedReview({
   completedAction?: ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
+  editOnApprove?: boolean;
+  approveAll?: boolean;
+  outcome?: WriteOutcome;
 }) {
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
@@ -296,9 +306,14 @@ export function FocusedReview({
   const viewer = proposal.condition === "viewer";
   const pending = decidedElsewhere
     ? []
-    : changes.filter(({ id, stale }) => !stale && !decisions[id]);
+    : changes.filter(
+        ({ id, stale, withdrawn }) => !stale && !withdrawn && !decisions[id],
+      );
   const stale = changes.filter((change) => change.stale);
-  const reviewable = changes.filter((change) => !change.stale);
+  const withdrawnChanges = changes.filter((change) => change.withdrawn);
+  const reviewable = changes.filter(
+    (change) => !change.stale && !change.withdrawn,
+  );
   const declined = changes.filter(
     ({ id }) => decisions[id]?.kind === "declined",
   ).length;
@@ -354,6 +369,9 @@ export function FocusedReview({
   const receipt = [
     approved ? `${String(approved)} approved` : "",
     declined ? `${String(declined)} declined` : "",
+    withdrawnChanges.length
+      ? `${String(withdrawnChanges.length)} withdrawn`
+      : "",
     stale.length ? `${String(stale.length)} needs redoing` : "",
   ]
     .filter(Boolean)
@@ -612,6 +630,7 @@ export function FocusedReview({
     folders: context.folders,
     ruleDrafts,
     ruleIds,
+    editOnApprove,
     editTrigger,
     declineTrigger,
     isViewed,
@@ -839,12 +858,18 @@ export function FocusedReview({
   );
   const byline = (
     <span className={css.byline}>
-      {reversing ? (
-        "Lorebay by rule"
+      {proposal.person && !reversing ? (
+        <ActorMark actor={{ kind: "person", ...proposal.person }} />
       ) : (
-        <AgentMark name={proposal.agent} harness={proposal.harness} />
-      )}{" "}
-      <span>for {proposal.sponsor}</span>
+        <>
+          {reversing ? (
+            "Lorebay by rule"
+          ) : (
+            <AgentMark name={proposal.agent} harness={proposal.harness} />
+          )}{" "}
+          <span>for {proposal.sponsor}</span>
+        </>
+      )}
     </span>
   );
   const commentsLauncher = comments && (
@@ -880,7 +905,10 @@ export function FocusedReview({
     </CapabilityLine>
   );
   function changeFoot(change: Change) {
-    return viewer && !decisions[change.id] && !change.stale ? (
+    return viewer &&
+      !decisions[change.id] &&
+      !change.stale &&
+      !change.withdrawn ? (
       viewerFoot
     ) : (
       <ReviewChangeActions change={change} {...actions} />
@@ -1102,11 +1130,11 @@ export function FocusedReview({
       )}
     </>
   );
-  const rationale = (!reversing || proposal.rationale) && (
+  const rationale = proposal.rationale ? (
     <p className={css.rationale}>
       <q>{proposal.rationale}</q>
     </p>
-  );
+  ) : null;
   const header = (
     <header className={css.requestHead}>
       {requestMeta}
@@ -1114,6 +1142,7 @@ export function FocusedReview({
       {byline}
       <Heading {...headingProps}>{words}</Heading>
       {notices}
+      {outcome && <OutcomeLine outcome={outcome} />}
       {rationale}
       {commentsLauncher}
     </header>
@@ -1153,6 +1182,7 @@ export function FocusedReview({
 
   if (decidedElsewhere) {
     const settlement = proposal.settlement;
+    const withdrawal = proposal.withdrawal;
     const outcome = settlement ? (
       <>
         <Avatar size="sm" aria-hidden="true">
@@ -1170,27 +1200,61 @@ export function FocusedReview({
           {reference}
           {byline}
           <Heading {...headingProps} className={css.decisionTitle}>
-            {phone && single ? "Review complete" : outcome}
+            {withdrawal
+              ? "Withdrawn"
+              : phone && single
+                ? "Review complete"
+                : outcome}
           </Heading>
-          {phone && single && <p className={css.decisionTitle}>{outcome}</p>}
-          {settlement && (
-            <time className={css.meta} dateTime={settlement.isoDate}>
-              {settlement.date}
-            </time>
+          {!withdrawal && phone && single && (
+            <p className={css.decisionTitle}>{outcome}</p>
+          )}
+          {withdrawal && (
+            <p className={css.outcome} role="status">
+              <WithdrawnOutcome withdrawal={withdrawal} />
+            </p>
+          )}
+          {withdrawal ? (
+            <WithdrawnMeta withdrawal={withdrawal} className={css.meta} />
+          ) : (
+            settlement && (
+              <time className={css.meta} dateTime={settlement.isoDate}>
+                {settlement.date}
+              </time>
+            )
           )}
           {commentsLauncher}
         </header>
         {commentsPanel || (
           <>
-            {changes.map((change) => (
-              <MarkdownView
-                key={change.id}
-                markdown={change.after}
-                entries={links}
-                variant="compact"
-                headingLevel={3}
-              />
-            ))}
+            {changes.map((change) => {
+              const summary = summaryRevision(change);
+              return (
+                <Fragment key={change.id}>
+                  {summary && (
+                    <p className={css.meta}>
+                      {summary.after
+                        ? summary.before
+                          ? `Summary · ${summary.before} → ${summary.after}`
+                          : `Summary · ${summary.after}`
+                        : `Summary · Removed (${summary.before})`}
+                    </p>
+                  )}
+                  {change.after ? (
+                    <MarkdownView
+                      markdown={change.after}
+                      entries={links}
+                      variant="compact"
+                      headingLevel={3}
+                    />
+                  ) : change.kind === "remove" ? (
+                    <p className={css.meta}>
+                      Proposed removal of {change.title}.
+                    </p>
+                  ) : null}
+                </Fragment>
+              );
+            })}
             {rationale}
           </>
         )}
@@ -1220,6 +1284,7 @@ export function FocusedReview({
                 decisions[change.id],
                 ownParty ? undefined : isViewed(change.id),
                 change.stale,
+                Boolean(change.withdrawn),
               );
               return (
                 <li key={change.id}>
@@ -1242,7 +1307,7 @@ export function FocusedReview({
         </>,
         viewer && pending.length > 0
           ? viewerFoot
-          : !ownParty && pending.length > 0 && (
+          : !ownParty && approveAll && pending.length > 0 && (
               <div className={css.phoneStack}>
                 <Button
                   variant="primary"
@@ -1265,6 +1330,7 @@ export function FocusedReview({
       decisions[phoneChange.id],
       ownParty ? undefined : isViewed(phoneChange.id),
       phoneChange.stale,
+      Boolean(phoneChange.withdrawn),
     );
     const kind = changeKinds[phoneChange.kind];
     const followingChange = changes[phoneIndex + 1];
@@ -1290,6 +1356,7 @@ export function FocusedReview({
             <span>{proposal.age}</span>
           </div>
           {notices}
+          {outcome && <OutcomeLine outcome={outcome} />}
           {rationale}
           {commentsLauncher}
         </header>
@@ -1423,6 +1490,7 @@ export function FocusedReview({
                       decisions[change.id],
                       ownParty ? undefined : isViewed(change.id),
                       change.stale,
+                      Boolean(change.withdrawn),
                     )}
                   />
                 </AccordionTrigger>
@@ -1467,10 +1535,10 @@ export function FocusedReview({
                 settled={settled}
                 nextChange={nextChange}
                 onReviewReady={() => focusReady.current?.focus()}
-                approveRemaining={submitBatch}
+                approveRemaining={approveAll ? submitBatch : undefined}
                 actionSize="lg"
-                canApprove={!hasPendingRule}
-                canReviewMore={hasPendingRule}
+                canApprove={approveAll && !hasPendingRule}
+                canReviewMore={approveAll && hasPendingRule}
                 approvalLabel={approvalLabel}
                 actionRef={focusReady}
               />

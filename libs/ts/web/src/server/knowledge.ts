@@ -1,6 +1,5 @@
 import "server-only";
 
-import type { CoverHue } from "@lorebay/ui/cover";
 import { notFound } from "next/navigation";
 
 import {
@@ -15,6 +14,8 @@ import { noticeDate } from "../tables/notice-change";
 import type { Draft } from "../views/spaces/knowledge/editor/entry-draft";
 import type { EntryVersion } from "../views/spaces/knowledge/editor/entry-workflow";
 import {
+  deriveFolderName,
+  folderHue,
   levelsAt,
   type Entry,
   type Folder,
@@ -22,19 +23,6 @@ import {
 import { call, WebApiError } from "./caller";
 
 type SpaceScope = { namespace: string; space: string };
-
-const folderHues: readonly CoverHue[] = [
-  "brand",
-  "customers",
-  "launch",
-  "pricing",
-  "support",
-  "sales",
-  "dispatch",
-  "contracts",
-];
-
-const hueSet = new Set<string>(folderHues);
 
 export interface ResolvedKnowledgeLanding {
   mode: "landing" | "folder";
@@ -66,21 +54,6 @@ export interface ResolvedKnowledgeHistory {
 export type ResolvedKnowledge =
   ResolvedKnowledgeLanding | ResolvedKnowledgeEntry | ResolvedKnowledgeHistory;
 
-export function folderHue(segment: string): CoverHue {
-  const lower = segment.toLowerCase();
-  if (hueSet.has(lower)) return lower as CoverHue;
-  let hash = 0;
-  for (let i = 0; i < lower.length; i++) {
-    hash = (hash * 31 + lower.charCodeAt(i)) >>> 0;
-  }
-  return folderHues[hash % folderHues.length] ?? "brand";
-}
-
-export function deriveFolderName(segment: string): string {
-  const words = segment.replace(/[-_]+/g, " ");
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : segment;
-}
-
 export function parseVersionQuery(
   raw: string | string[] | undefined,
 ): number | undefined {
@@ -89,7 +62,7 @@ export function parseVersionQuery(
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
-async function collectPages<Item>(
+export async function collectPages<Item>(
   readPage: (
     cursor?: string,
   ) => Promise<{ items: Item[]; next_cursor: string | null }>,
@@ -371,7 +344,7 @@ function mapHistoryVersion(
   timeZone: string,
   folderLabel: string,
   reads: ReadonlyMap<number, VersionRead>,
-  deletionDraft?: Draft,
+  deletionFallback?: { draft?: Draft; from?: number },
 ): EntryVersion {
   const fetched = reads.get(item.version);
   if (fetched?.status === "erased") {
@@ -382,20 +355,18 @@ function mapHistoryVersion(
       kind: "erased",
     };
   }
+  const isDeletion = item.kind === "deletion";
   return {
     n: item.version,
-    draft:
-      fetched?.status === "ok"
+    draft: isDeletion
+      ? deletionFallback?.draft
+      : fetched?.status === "ok"
         ? draftFromEntry(fetched.value, folderLabel)
-        : deletionDraft,
+        : undefined,
+    from: isDeletion ? deletionFallback?.from : undefined,
     person: item.applied_by,
     date: noticeDate(item.applied_at, timeZone),
-    kind:
-      item.kind === "deletion"
-        ? "removed"
-        : item.request_key
-          ? "approved"
-          : "written",
+    kind: isDeletion ? "removed" : item.request_key ? "approved" : "written",
   };
 }
 
@@ -494,6 +465,11 @@ export async function resolveKnowledgeAddress({
             : draftFromEntry(current, folderLabel)
           : undefined;
 
+      const deletionFallback =
+        chosenItem?.kind === "deletion"
+          ? { from: priorItem?.version, draft: chosenDeletionDraft }
+          : undefined;
+
       return {
         mode: "history",
         root,
@@ -507,7 +483,7 @@ export async function resolveKnowledgeAddress({
             timeZone,
             folderLabel,
             reads,
-            item === chosenItem ? chosenDeletionDraft : undefined,
+            item === chosenItem ? deletionFallback : undefined,
           ),
         ),
         selected: chosenItem?.version ?? current.version ?? 1,

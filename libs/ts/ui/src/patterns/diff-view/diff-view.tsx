@@ -64,6 +64,7 @@ function Summary({
   showBodyState: boolean;
 }) {
   const samePrefix =
+    revision.before.length > 0 &&
     revision.after.startsWith(revision.before) &&
     /^\s/u.test(revision.after.slice(revision.before.length));
   const addition = samePrefix
@@ -73,14 +74,24 @@ function Summary({
     <dl className={styles.fields}>
       <dt>Summary</dt>
       <dd>
-        {revision.before}{" "}
-        <span className={styles.arrow} aria-hidden="true">
-          →
-        </span>
-        <VisuallyHidden> becomes </VisuallyHidden>{" "}
-        {samePrefix && `${revision.before} `}
-        {addition && (
-          <DiffMark kind="addition">{addition.trimStart()}</DiffMark>
+        {revision.before ? (
+          revision.after ? (
+            <>
+              {revision.before}{" "}
+              <span className={styles.arrow} aria-hidden="true">
+                →
+              </span>
+              <VisuallyHidden> becomes </VisuallyHidden>{" "}
+              {samePrefix && `${revision.before} `}
+              {addition && (
+                <DiffMark kind="addition">{addition.trimStart()}</DiffMark>
+              )}
+            </>
+          ) : (
+            <DiffMark kind="removal">{revision.before}</DiffMark>
+          )
+        ) : (
+          <DiffMark kind="addition">{revision.after}</DiffMark>
         )}
       </dd>
       {showBodyState && (

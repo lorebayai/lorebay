@@ -113,6 +113,10 @@ that depends on a crate under `libs/rust/` can observe.
   single or bulk agent disconnection, alongside the 4-group status model
   (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
   empty state.
+- Move, restore, and remove Knowledge entries, review and decide open Knowledge
+  proposals at `?view=review` and `?request=<key>`, and route
+  `/[namespace]/[space]/requests/[key]` across single-entry proposals,
+  multi-proposal batches, and tasks.
 
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP

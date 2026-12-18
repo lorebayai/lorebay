@@ -1,3 +1,4 @@
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
 
@@ -7,6 +8,24 @@ export type ReviewEntryIntent = {
   changeId: string;
 };
 
+/** Who withdrew a proposal or request, why, when, and who was notified. */
+export interface ProposalWithdrawal {
+  /** Product or system cause sentence when the product withdrew it. */
+  cause?: string;
+  /** Asking agent notified of a product withdrawal (renders `"<agent> was told."`). */
+  told?: string;
+  /** Actor named in withdrawal provenance or `"<actor> withdrew ..."` when known. */
+  by?: string;
+  /** Request key shown in the outcome sentence when withdrawn manually (e.g. `"R-12"`). */
+  requestKey?: string;
+  /** Formatted 24-hour clock time in the reader's zone (e.g. `"11:02"`). */
+  clock?: string;
+  /** Formatted calendar date outside today in the reader's zone (e.g. `"Nov 25"`). */
+  date?: string;
+  /** ISO timestamp for semantic `<time dateTime>`. */
+  isoDate?: string;
+}
+
 export interface ReviewChange {
   id: string;
   title: string;
@@ -14,6 +33,8 @@ export interface ReviewChange {
   kind: "edit" | "new" | "move" | "rename" | "remove" | "rule";
   name?: string;
   summary?: string;
+  summaryBefore?: string;
+  rule?: boolean;
   before: string;
   after: string;
   context?: string;
@@ -25,6 +46,14 @@ export interface ReviewChange {
   staleRevision?: string;
   destinationFolder?: string;
   destinationPath?: readonly string[];
+  /** The entry's new last path segment, when a move changes it. */
+  destinationSlug?: string;
+  /** The entry's whole text once approved, when the change rewrites it. */
+  body?: string;
+  /** The folder the entry sits in once approved. */
+  folderPath?: readonly string[];
+  /** Populated when an individual change inside an active batch was withdrawn. */
+  withdrawn?: ProposalWithdrawal;
   revision?: string;
   stepUp?: { href?: string };
 }
@@ -38,6 +67,8 @@ export interface ReviewProposal {
   agent: string;
   harness: string;
   sponsor: string;
+  /** Set when a person, not an agent, wrote the proposal. */
+  person?: { name: string; initials: string };
   rationale: string;
   group: "you" | "also" | "agents";
   changes: readonly ReviewChange[];
@@ -54,6 +85,8 @@ export interface ReviewProposal {
     date: string;
     isoDate: string;
   };
+  /** Withdrawal details when the request or every proposal in it was withdrawn. */
+  withdrawal?: ProposalWithdrawal;
 }
 
 export function reversalApplies(
@@ -77,11 +110,15 @@ export interface Decision extends ReviewEdits {
   kind: "approved" | "declined";
   recordedBy?: { reviewer: ReviewContext["reviewer"]; at: string };
   reason?: string;
+  declineValue?: ReasonFieldValue;
   revision?: string;
 }
 
 export type Decisions = Readonly<Partial<Record<string, Decision>>>;
 export type ReviewDrafts = Readonly<Partial<Record<string, ReviewEdits>>>;
+
+export type RuleLimit =
+  { used: number; max: number } | { share: number; max: number };
 
 export interface ReviewContext {
   space: { name: string; href: string };
@@ -93,7 +130,7 @@ export interface ReviewContext {
   navigation: RouteNavigation;
   folders: readonly KnowledgeFolderOption[];
   preview: (proposal: ReviewProposal, decisions: Decisions) => Folder;
-  ruleLimit?: { used: number; max: number };
+  ruleLimit?: RuleLimit;
   entryHref?: (id: string) => string | undefined;
 }
 
@@ -119,6 +156,7 @@ export function existingRule(change: ReviewChange, context: ReviewContext) {
 export function isRuleChange(change: ReviewChange, context: ReviewContext) {
   return (
     change.kind === "rule" ||
+    change.rule !== undefined ||
     Boolean(existingRule(change, context)) ||
     (change.kind === "new" &&
       context.entries.some(({ id, rule }) => id === change.entryId && rule))
@@ -131,6 +169,14 @@ export function folderLabel(
 ) {
   return folders.find((folder) => folder.path.join("/") === path.join("/"))
     ?.label;
+}
+
+export function summaryRevision(change: ReviewChange) {
+  return change.summary !== undefined &&
+    change.summaryBefore !== undefined &&
+    change.summary !== change.summaryBefore
+    ? { before: change.summaryBefore, after: change.summary }
+    : undefined;
 }
 
 export function reviewAfter(
@@ -159,6 +205,7 @@ export function previewApprovals(
     ...Object.fromEntries(
       proposal.changes.flatMap((change) =>
         !change.stale &&
+        !change.withdrawn &&
         (!selectedId || selectedId === change.id) &&
         !standing[change.id]
           ? [
@@ -182,10 +229,12 @@ export function changeRevision(change: ReviewChange) {
     change.revision ??
     [
       change.kind,
+      ...(change.rule === undefined ? [] : [String(change.rule)]),
       change.entryId,
       change.title,
       ...(change.name === undefined ? [] : [change.name]),
       change.summary ?? "",
+      ...(change.summaryBefore === undefined ? [] : [change.summaryBefore]),
       change.before,
       change.after,
       change.placement,
@@ -229,15 +278,19 @@ export function proposalRevision(proposal: ReviewProposal) {
     proposal.id,
     proposal.condition ?? "",
     proposal.erasure ? "erased" : "",
+    proposal.withdrawal ? "withdrawn" : "",
     ...proposal.changes.flatMap((change) => [
       change.id,
       change.kind,
+      ...(change.rule === undefined ? [] : [String(change.rule)]),
       change.stale ? "stale" : "",
       ...(change.staleReason ? [change.staleReason] : []),
+      change.withdrawn ? "withdrawn" : "",
       changeRevision(change),
       change.before,
       change.after,
       change.summary ?? "",
+      ...(change.summaryBefore === undefined ? [] : [change.summaryBefore]),
     ]),
   ]
     .map((value) => `${String(value.length)}:${value}`)
@@ -248,8 +301,10 @@ export function changeStatus(
   decision: Decision | undefined,
   viewed: boolean | undefined,
   stale?: boolean,
+  withdrawn?: boolean,
 ) {
   if (stale) return "Needs redoing";
+  if (withdrawn) return "Withdrawn";
   if (decision?.kind === "declined") return "Declined";
   if (
     decision?.after !== undefined ||
