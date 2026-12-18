@@ -31,6 +31,31 @@ const taskReviewStates = [
   "declined",
 ] as const;
 
+export const taskReturnTags = [
+  "has_errors",
+  "incomplete",
+  "needs_evidence",
+] as const;
+
+export const taskDeclineReasons = [
+  "duplicate",
+  "not_needed",
+  "wrong_approach",
+] as const;
+
+export type TaskReviewState = (typeof taskReviewStates)[number];
+export type TaskReturnTag = (typeof taskReturnTags)[number];
+export type TaskDeclineReason = (typeof taskDeclineReasons)[number];
+
+const taskPath = scope.extend({ task: z.string() });
+
+/** A task's key or ID. */
+export const taskRef = z
+  .string()
+  .regex(/^(?:T-[1-9][0-9]*|[0-7][0-9a-hjkmnp-tv-z]{25})$/u);
+
+export const verifiedItemKey = z.string().regex(/^V-[1-9][0-9]*$/u);
+
 const parentTask = z.object({ task_id: z.string(), key: z.string() });
 const taskWaitingRequest = z.object({
   id: z.string(),
@@ -40,7 +65,27 @@ const taskWaitingRequest = z.object({
   asked_at: z.string(),
 });
 
-const taskSummary = z.object({
+const taskVerdict = z.object({
+  id: z.string(),
+  sequence: z.number().int(),
+  version: z.number().int().positive(),
+  verdict: z.enum(taskReviewStates),
+  by: z.object({ id: z.string(), name: z.string() }),
+  at: z.string(),
+  channel: z.string(),
+  own_party: z.boolean(),
+  words: z.string(),
+  reason: z.string().nullable(),
+  tag: z.enum(taskReturnTags).nullable(),
+  decline_reason: z.enum(taskDeclineReasons).nullable(),
+  decline_of: parentTask.nullable(),
+});
+
+export type TaskVerdictResponse = z.output<typeof taskVerdict>;
+
+const taskSummaryFields = {
+  flags: z.array(z.object({ kind: z.string(), words: z.string() })).optional(),
+  parent: parentTask.nullable().optional(),
   task_id: z.string(),
   key: z.string(),
   title: z.string(),
@@ -57,8 +102,9 @@ const taskSummary = z.object({
   agent_id: z.string().nullable(),
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
-  parent: parentTask.nullable().optional(),
+  holder: z.string().nullable().optional(),
   planner: z.string().nullable(),
+  planner_agent_id: z.string().nullable().optional(),
   planner_agent_name: z.string().nullable(),
   last_activity_at: z.string(),
   review_request: taskWaitingRequest.nullable(),
@@ -66,7 +112,9 @@ const taskSummary = z.object({
   latest_checkpoint: z
     .object({ headline: z.string(), at: z.string() })
     .nullable(),
-});
+};
+
+const taskSummary = z.object(taskSummaryFields);
 
 export type TaskSummary = z.output<typeof taskSummary>;
 
@@ -98,12 +146,7 @@ export const listTasks = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const taskPath = scope.extend({ task: z.string() });
-
-/** A task's key or ID. */
-export const taskRef = z
-  .string()
-  .regex(/^(?:T-[1-9][0-9]*|[0-7][0-9a-hjkmnp-tv-z]{25})$/u);
+// `taskPath`, `taskRef`, and `parentTask` are declared above.
 
 const taskCheckpoint = z.object({
   id: z.string(),
@@ -238,7 +281,14 @@ const taskResultVersion = z.object({
   agent_id: z.string(),
   agent_name: z.string(),
   created_at: z.string(),
+  review: z.enum(taskReviewStates),
+  review_words: z.string(),
+  review_revision: z.number().int().nonnegative(),
+  verdicts: z.array(taskVerdict),
 });
+
+export type VerifiedOutcomeResponse = z.output<typeof verifiedOutcome>;
+export type VerifiedItemResponse = z.output<typeof resultVerifiedItem>;
 
 const storedTaskFile = z.object({
   id: z.string(),
@@ -269,36 +319,24 @@ const taskOutlinePage = page(taskCheckpoint);
 export const taskResultPage = page(taskResultVersion);
 
 const taskDetail = z.object({
+  ...taskSummaryFields,
   flags: z.array(z.object({ kind: z.string(), words: z.string() })),
   waiting_requests: z.array(taskWaitingRequest),
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),
-  key: z.string(),
-  task_id: z.string(),
-  title: z.string(),
-  state: z.enum(taskStates),
-  person: z.string(),
   person_id: z.string(),
-  agent_id: z.string().nullable(),
-  agent_name: z.string().nullable(),
   holder_id: z.string().nullable(),
   holder: z.string().nullable(),
-  state_reason: z.string().nullable(),
-  planner: z.string().nullable(),
   planner_agent_id: z.string().nullable(),
-  planner_agent_name: z.string().nullable(),
-  last_activity_at: z.string(),
-  latest_checkpoint: z
-    .object({ headline: z.string(), at: z.string() })
-    .nullable(),
-  group: z.enum(taskGroupNames).nullable(),
-  state_changed_at: z.string(),
   checkpoint_count: z.number().int().nonnegative(),
   state_changed_by: z.string().nullable(),
   state_changed_agent_id: z.string().nullable(),
   state_changed_agent_name: z.string().nullable(),
   result: taskResult.nullable(),
   result_version: z.number().int(),
+  verdicts: z.array(taskVerdict),
+  return_reason: z.string().nullable(),
+  return_tag: z.enum(taskReturnTags).nullable(),
   failure: taskFailure.nullable().optional(),
   cancel_reason: z.object({ words: z.string() }).nullable(),
   side_effects: z.string().nullable().optional(),
@@ -432,3 +470,31 @@ export const cancelTask = {
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const verifyTask = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
+  input: taskPath
+    .extend({
+      item: verifiedItemKey,
+      version: z.number().int().positive(),
+      pass: z.boolean(),
+      evidence: z.string().optional(),
+      note: z.string().optional(),
+    })
+    .strict(),
+  answer: z.object({
+    outcome: z.literal("done"),
+    task_id: z.string(),
+    key: z.string(),
+    title: z.string(),
+    version: z.number().int().positive(),
+    verified_count: z.string(),
+    item: resultVerifiedItem,
+    removed: z.array(z.string()).optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export type VerifyTaskResult = z.output<typeof verifyTask.answer>;

@@ -2,7 +2,7 @@
 
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { TaskDetail, TaskRequestDetail } from "../../api/tasks";
 import {
@@ -27,6 +27,7 @@ import {
   useTaskDecision,
   useTaskOutline,
 } from "./task-session";
+import { useTaskReview } from "./use-task-review";
 import { usePhone } from "./use-phone";
 
 const noop = () => {};
@@ -68,7 +69,7 @@ export function TaskClient({
   const [chapter, setChapter] = useState<number>();
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [syncedAskKey, setSyncedAskKey] = useState<string>();
-  const task = newestTask(first, answered);
+  const task = useMemo(() => newestTask(first, answered), [first, answered]);
   const source = {
     webBase,
     namespace: scene.namespace,
@@ -76,13 +77,34 @@ export function TaskClient({
     task: task.task_id,
   };
   const { checkpoints, historyPage } = useTaskOutline(source, task, setChapter);
-  const { version, result, versionPage, onVersionChange } = useResultVersions(
-    source,
-    task,
-  );
+  const {
+    version,
+    selectedChoice,
+    resultChoices,
+    selectedRow,
+    historyRows,
+    result,
+    versionPage,
+    resultsPage,
+    onVersionChange,
+    onSelectChoice,
+    applyVerifiedItem,
+  } = useResultVersions(source, task, tab);
   const permissions = scene.navigation.permissions;
   const writable = permissions?.has("write_content") ?? false;
   const canAct = writable && canActInSpace(space);
+  const allowCheck =
+    writable &&
+    reader !== undefined &&
+    canActInSpace(space) &&
+    version === task.result_version &&
+    task.result_version > 0;
+  const { onTest } = useTaskReview(source, allowCheck, task.result_version, {
+    onVerified: applyVerifiedItem,
+    onRefresh: () => {
+      router.refresh();
+    },
+  });
   const canCancel = writable && canCancelTask(task, reader, space);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
@@ -122,6 +144,8 @@ export function TaskClient({
     clock,
     checkpoints,
     result,
+    selectedRow,
+    historyRows,
     waitingRequest,
     taskHref: fullTaskHref,
     downloadUrl,
@@ -155,7 +179,11 @@ export function TaskClient({
               (_, index) => task.result_version - index,
             )
       }
+      resultChoices={resultChoices}
+      selectedChoice={selectedChoice}
+      onSelectChoice={onSelectChoice}
       versionPage={versionPage}
+      resultsPage={resultsPage}
       onVersionChange={onVersionChange}
       tab={tab}
       onTabChange={setTab}
@@ -184,7 +212,6 @@ export function TaskClient({
         router.refresh();
       }}
       stale={false}
-      earlierVerdicts={[]}
       reviewers={[]}
       documents={[]}
       planSheet=""
@@ -196,13 +223,18 @@ export function TaskClient({
       onDialogChange={noop}
       onShowCommentsChange={noop}
       onStepUpChange={noop}
-      onLatest={noop}
+      onLatest={() => {
+        if (task.result_version > 0) {
+          onSelectChoice(`saved:${String(task.result_version)}`);
+        }
+      }}
       onVerdict={() => false}
       answerRecord={decision.answerRecord}
       onAnswer={decision.onAnswer}
       onApproval={decision.onApproval}
       onUndoAnswer={decision.onUndoAnswer}
       onReview={noop}
+      onTest={allowCheck ? onTest : undefined}
     />
   );
 }

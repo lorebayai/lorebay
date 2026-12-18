@@ -1,4 +1,5 @@
 import { Button } from "@lorebay/ui/button";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useState } from "react";
 import { Who } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
@@ -16,18 +17,62 @@ function matchesVoided(record: EarlierVerdict, voided: VoidedVerdict) {
         record.words === voided.words;
 }
 
+function verdictSummaryVerb(record: EarlierVerdict): string {
+  switch (record.review) {
+    case "accepted":
+      return " accepted";
+    case "changes_requested":
+      return " returned";
+    case "declined":
+      return " declined";
+    case "unreviewed":
+      return "";
+    default:
+      return "";
+  }
+}
+
+function orderedUniqueVerdicts(
+  verdicts: readonly EarlierVerdict[],
+  selectedVersion: number,
+  voidedVerdict?: VoidedVerdict,
+): EarlierVerdict[] {
+  const seen = new Set<string>();
+  const filtered: EarlierVerdict[] = [];
+  for (const entry of verdicts) {
+    if (voidedVerdict && matchesVoided(entry, voidedVerdict)) continue;
+    if (selectedVersion > 0 && entry.version > selectedVersion) continue;
+    const dedupeKey =
+      entry.id ??
+      `${String(entry.version)}:${String(entry.sequence ?? "")}:${entry.who}:${entry.words}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    filtered.push(entry);
+  }
+  return filtered.sort((a, b) => {
+    if (b.version !== a.version) return b.version - a.version;
+    return (b.sequence ?? 0) - (a.sequence ?? 0);
+  });
+}
+
 export function DetailsTab({ view }: { view: TaskView }) {
   const [open, setOpen] = useState<string | null>(null);
-  const { voidedVerdict } = view;
-  const returns = voidedVerdict
-    ? view.earlierVerdicts.filter(
-        (record) => !matchesVoided(record, voidedVerdict),
-      )
-    : view.earlierVerdicts;
+  const { voidedVerdict, resultsPage } = view;
+  const returns = orderedUniqueVerdicts(
+    view.earlierVerdicts,
+    view.version,
+    voidedVerdict,
+  );
   const [latestReturn] = returns;
   const latestRecord = voidedVerdict ?? latestReturn;
   const sameVersionHistory =
-    latestRecord?.version === view.version && !!latestRecord.id;
+    latestRecord?.version === view.version && Boolean(latestRecord.id);
+  const showEarlier =
+    Boolean(latestRecord) &&
+    (view.version > 1 ||
+      view.version === 0 ||
+      Boolean(voidedVerdict) ||
+      sameVersionHistory);
   const { details } = view;
   const reviewerQuestion = view.reading?.first.notes.find(
     ({ label }) => label === `${view.scene.agent} asks you:`,
@@ -109,8 +154,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
     : [];
   const items = [
     ...recorded,
-    ...(latestRecord &&
-    (view.version > 1 || voidedVerdict || sameVersionHistory)
+    ...(showEarlier && latestRecord
       ? [
           {
             id: "earlier",
@@ -118,7 +162,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
             meta: (
               <Who
                 name={latestRecord.who}
-                words={`Version ${String(latestRecord.version)}${voidedVerdict ? " taken back" : sameVersionHistory ? "" : " returned"}`}
+                words={`Version ${String(latestRecord.version)}${voidedVerdict ? " taken back" : verdictSummaryVerb(latestRecord)}`}
               />
             ),
             body: (
@@ -150,6 +194,25 @@ export function DetailsTab({ view }: { view: TaskView }) {
                       )}
                   </PriorVerdict>
                 ))}
+                {resultsPage?.error && !resultsPage.loading && (
+                  <OutcomeLine
+                    outcome={{ kind: "failed", message: resultsPage.error }}
+                    onRetry={resultsPage.onRetry}
+                  />
+                )}
+                {resultsPage?.hasMore && (
+                  <div className={css.moreVerdicts}>
+                    <Button
+                      variant="ghost"
+                      size={view.buttonSize}
+                      loading={resultsPage.loading}
+                      loadingLabel="Loading…"
+                      onClick={resultsPage.onMore}
+                    >
+                      Show earlier verdicts
+                    </Button>
+                  </div>
+                )}
               </>
             ),
           },

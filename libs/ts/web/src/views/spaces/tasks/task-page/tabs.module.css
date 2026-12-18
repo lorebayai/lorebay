@@ -26,6 +26,7 @@
   background: none;
   border: 0;
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
 }
 
 .row[data-disc] {
@@ -67,6 +68,7 @@
   justify-self: end;
   inline-size: 16px;
   color: var(--color-on-surface-subtle);
+  transition: transform var(--duration-fast) var(--easing-out);
 }
 
 .row[data-disc] .chevron {
@@ -288,4 +290,66 @@
 
 .check[data-phone] {
   inline-size: 100%;
+}
+
+.itemKey {
+  opacity: 0;
+  margin-inline-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+  transition: opacity var(--duration-fast) var(--easing-out);
+}
+
+.row:focus-visible .itemKey,
+.row:focus .itemKey,
+.row:hover .itemKey,
+.row[aria-expanded="true"] .itemKey {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .chevron,
+  .itemKey {
+    transition: none;
+  }
+}
+
+.outcomeList {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.outcomeRow {
+  display: grid;
+  gap: var(--space-3xs);
+  justify-items: start;
+}
+
+.outcomeMeta {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.outcomeNote {
+  margin: 0;
+  max-inline-size: 64ch;
+  overflow-wrap: anywhere;
+}
+
+.checkError {
+  border-radius: var(--radius-sm);
+}
+
+.checkError:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.moreVerdicts {
+  margin-block-start: var(--space-xs);
 }

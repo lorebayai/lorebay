@@ -1,6 +1,7 @@
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
 import { Check, FileText, X } from "lucide-react";
 import {
@@ -17,26 +18,68 @@ import {
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import type { FileRecord } from "./files-model";
-import { Disc, Named, Pips, TaskLink, TaskNavigation, Who } from "./frame";
-import type { Tested } from "./model";
+import { Disc, Name, Pips, TaskLink, TaskNavigation, Who } from "./frame";
+import type { Tested, TestedOutcome } from "./model";
 import { Row, StaticRow, WhenAppeared } from "./tabs";
 import { checkedWords, type TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
+const LINK_MAX_BYTES = 2048;
+
+function isUsableLink(
+  raw: string | undefined,
+  scope: SceneNavigation | undefined,
+): raw is string {
+  if (!raw || raw !== raw.trim()) return false;
+  if (new TextEncoder().encode(raw).byteLength > LINK_MAX_BYTES) return false;
+  if (!safeEvidenceHref(raw, scope)) return false;
+  const parsed = URL.parse(raw);
+  return Boolean(
+    parsed &&
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    parsed.host &&
+    !parsed.username &&
+    !parsed.password,
+  );
+}
+
+type CheckSubmissionOutcome = {
+  ok: boolean;
+  error?: string;
+  latest?: boolean;
+};
+
 function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
+  const scope = useContext(TaskNavigation);
+  const usableLink = isUsableLink(item.evidence, scope)
+    ? item.evidence
+    : undefined;
   const [words, setWords] = useState("");
   const [open, setOpen] = useState(view.initialCheck === item.id);
   const [outcome, setOutcome] = useState<"passed" | "failed">();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<{ message: string; latest?: boolean }>();
+  const pendingRef = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const pass = useRef<HTMLButtonElement>(null);
   const fail = useRef<HTMLButtonElement>(null);
   const evidence = useRef<HTMLTextAreaElement>(null);
+  const errorBox = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (outcome) evidence.current?.focus();
   }, [outcome]);
 
+  useEffect(() => {
+    if (!error) return;
+    requestAnimationFrame(() =>
+      errorBox.current?.focus({ preventScroll: true }),
+    );
+  }, [error]);
+
   function cancel() {
+    if (pendingRef.current) return;
+    setError(undefined);
     if (outcome) {
       setOutcome(undefined);
       setWords("");
@@ -52,17 +95,41 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
     }
   }
 
-  function save(result: "passed" | "failed", source: HTMLElement) {
-    const row = source.closest("li");
-    view.record(item.id, result, words.trim());
-    setWords("");
-    setOutcome(undefined);
-    setOpen(false);
-    requestAnimationFrame(() =>
-      row?.querySelector<HTMLButtonElement>("button")?.focus({
-        preventScroll: true,
-      }),
-    );
+  async function save(
+    result: "passed" | "failed",
+    submission: string,
+    source: HTMLElement | null,
+  ) {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError(undefined);
+    const row = source?.closest("li");
+    try {
+      const answer = (await (view.record(
+        item.id,
+        result,
+        submission,
+      ) as unknown)) as CheckSubmissionOutcome | undefined;
+      if (answer && !answer.ok) {
+        setError({
+          message: answer.error ?? "Couldn’t save check. Try again.",
+          latest: answer.latest,
+        });
+        return;
+      }
+      setWords("");
+      setOutcome(undefined);
+      setOpen(false);
+      requestAnimationFrame(() =>
+        row?.querySelector<HTMLButtonElement>("button")?.focus({
+          preventScroll: true,
+        }),
+      );
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
   }
 
   if (!open)
@@ -83,13 +150,22 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       </Button>
     );
 
+  const trimmed = words.trim();
+  const canSubmit =
+    Boolean(outcome) &&
+    (Boolean(trimmed) ||
+      (outcome === "failed" && Boolean(usableLink)) ||
+      (outcome === "passed" && Boolean(usableLink)));
+
   return (
     <form
       className={css.form}
       onSubmit={(event) => {
         event.preventDefault();
-        if (outcome && (words.trim() || item.evidence))
-          save(outcome, event.currentTarget);
+        if (!outcome || !canSubmit) return;
+        const payload =
+          trimmed || (outcome === "failed" && usableLink ? usableLink : "");
+        void save(outcome, payload, event.currentTarget);
       }}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
@@ -98,6 +174,30 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
         cancel();
       }}
     >
+      {error && (
+        <div
+          ref={errorBox}
+          tabIndex={-1}
+          className={css.checkError}
+          data-check-error=""
+        >
+          <OutcomeLine
+            outcome={{ kind: "refused", message: error.message }}
+            action={
+              error.latest
+                ? {
+                    label: "View latest version",
+                    onClick: () => {
+                      setError(undefined);
+                      setOpen(false);
+                      view.latest();
+                    },
+                  }
+                : undefined
+            }
+          />
+        </div>
+      )}
       {outcome ? (
         <>
           <label className={css.checkEvidence}>
@@ -106,7 +206,8 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               ref={evidence}
               placeholder="What you saw, or a link"
               rows={2}
-              required={!item.evidence}
+              required={!usableLink}
+              readOnly={pending}
               value={words}
               onChange={(event) => {
                 setWords(event.target.value);
@@ -117,7 +218,8 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
             <Button
               type="submit"
               size={view.buttonSize}
-              disabled={!words.trim() && !item.evidence}
+              loading={pending}
+              disabled={!canSubmit}
             >
               {outcome === "failed" ? "Record failure" : "Record pass"}
             </Button>
@@ -125,6 +227,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               type="button"
               size={view.buttonSize}
               variant="ghost"
+              disabled={pending}
               onClick={cancel}
             >
               Cancel
@@ -143,8 +246,9 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               type="button"
               size={view.buttonSize}
               leadingIcon={Check}
+              loading={pending}
               onClick={(event) => {
-                if (item.evidence) save("passed", event.currentTarget);
+                if (usableLink) void save("passed", "", event.currentTarget);
                 else setOutcome("passed");
               }}
             >
@@ -155,6 +259,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               type="button"
               size={view.buttonSize}
               leadingIcon={X}
+              disabled={pending}
               onClick={() => {
                 setOutcome("failed");
               }}
@@ -166,6 +271,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
             type="button"
             size={view.buttonSize}
             variant="ghost"
+            disabled={pending}
             onClick={cancel}
           >
             Cancel
@@ -176,20 +282,26 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   );
 }
 
+function defaultStateLine(state: Tested["state"]): string {
+  switch (state) {
+    case "passed":
+      return "Checked";
+    case "claimed":
+      return "Claimed pass";
+    case "failed":
+      return "Failed";
+    case "unchecked":
+      return "Not run";
+  }
+}
+
 function testedMeta(item: Tested): ReactNode {
-  if (!item.who) return "not run";
-  const first = item.who.split(" ")[0] ?? item.who;
-  const words =
-    item.state === "failed"
-      ? `failure reported by ${first}`
-      : item.state === "passed"
-        ? `${first} checked this`
-        : `${first} says it passes`;
-  return (
-    <span title={item.when}>
-      <Who name={item.who} words={<Named>{words}</Named>} />
-    </span>
-  );
+  return item.stateLine ?? defaultStateLine(item.state);
+}
+
+function outcomeVerdictLabel(outcome: TestedOutcome): string {
+  if (!outcome.pass) return "Failed";
+  return outcome.independent ? "Passed" : "Claimed pass";
 }
 
 function safeEvidenceHref(
@@ -285,6 +397,38 @@ function EvidenceText({ evidence }: { evidence: string }) {
   return <span>{renderLinkedText(evidence, scope)}</span>;
 }
 
+function OutcomeEntry({
+  outcome,
+  scope,
+}: {
+  outcome: TestedOutcome;
+  scope: SceneNavigation | undefined;
+}) {
+  return (
+    <li className={css.outcomeRow}>
+      <Who
+        name={outcome.by.name}
+        words={
+          <>
+            <Name name={outcome.by.name} />
+            <span className={css.outcomeMeta}>
+              {" "}
+              · {outcomeVerdictLabel(outcome)}
+              {outcome.at && ` · ${outcome.at}`}
+            </span>
+          </>
+        }
+      />
+      {outcome.note && (
+        <p className={css.outcomeNote}>
+          <q>{renderLinkedText(outcome.note, scope)}</q>
+        </p>
+      )}
+      {outcome.evidence && <EvidenceText evidence={outcome.evidence} />}
+    </li>
+  );
+}
+
 function Evidence({
   item,
   view,
@@ -295,17 +439,37 @@ function Evidence({
   onOpenEvidence?: (file: FileRecord) => void;
 }) {
   const scope = useContext(TaskNavigation);
-  const { evidence } = item;
+  const { evidence, outcomes } = item;
   const file = evidence
     ? view.files.find(
         ({ id, filename }) => id === evidence || filename === evidence,
       )
     : undefined;
+  const showItemEvidence =
+    Boolean(evidence) &&
+    (!outcomes?.length ||
+      outcomes.every((entry) => entry.evidence !== evidence));
+
   return (
     <>
-      {item.words && (
+      {!outcomes?.length && item.words && (
         <p>
           <q>{renderLinkedText(item.words, scope)}</q>
+        </p>
+      )}
+      {!outcomes?.length && item.who && (
+        <p className={css.outcomeMeta}>
+          <Who
+            name={item.who}
+            words={
+              item.when ? (
+                <>
+                  <Name name={item.who} />
+                  {` · ${item.when}`}
+                </>
+              ) : undefined
+            }
+          />
         </p>
       )}
       {file ? (
@@ -323,10 +487,23 @@ function Evidence({
           {file.tombstone && <p>{file.tombstone}</p>}
         </>
       ) : (
-        evidence && <EvidenceText evidence={evidence} />
+        showItemEvidence && evidence && <EvidenceText evidence={evidence} />
+      )}
+      {outcomes && outcomes.length > 0 && (
+        <ul className={css.outcomeList}>
+          {outcomes.map((outcome) => (
+            <OutcomeEntry key={outcome.id} outcome={outcome} scope={scope} />
+          ))}
+        </ul>
       )}
       <WhenAppeared view={view} id={item.id} />
-      {view.canCheck && <CheckThis item={item} view={view} />}
+      {view.canCheck && (
+        <CheckThis
+          key={`${view.taskId}:${String(view.version)}:${item.id}`}
+          item={item}
+          view={view}
+        />
+      )}
     </>
   );
 }
@@ -345,9 +522,16 @@ export function TestedRows({
     <ul className={css.list}>
       {view.tested.map((item) => (
         <Row
-          key={item.id}
+          key={`${view.taskId}:${String(view.version)}:${item.id}`}
           disc={<Disc state={item.state} />}
-          name={<q>{item.title}</q>}
+          name={
+            <>
+              <q>{item.title}</q>
+              <span className={css.itemKey} data-item-key="">
+                {item.id}
+              </span>
+            </>
+          }
           meta={testedMeta(item)}
           open={open === item.id}
           onOpen={() => {
@@ -375,10 +559,10 @@ export function TestedTab({ view }: { view: TaskView }) {
         <span className={css.testedLabel}>Tested</span>
         <span className={css.testedFigure}>
           <Pips items={view.tested} />
-          <bdi>{checkedWords(view.tested)}</bdi>
+          <bdi>{view.verifiedCount ?? checkedWords(view.tested)}</bdi>
         </span>
       </p>
-      <TestedRows view={view} />
+      <TestedRows key={`${view.taskId}:${String(view.version)}`} view={view} />
     </>
   );
 }
