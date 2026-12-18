@@ -49,8 +49,7 @@
   gap: var(--space-sm);
 }
 
-.group h2,
-.empty h2 {
+.group h2 {
   margin: 0;
   font: var(--type-headline-sm);
 }
@@ -112,10 +111,4 @@
 
 .harness {
   vertical-align: -0.1em;
-}
-
-.empty {
-  display: grid;
-  gap: var(--space-sm);
-  justify-items: start;
 }

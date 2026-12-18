@@ -2,6 +2,7 @@
 
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { PageListState } from "../../../../shell/state-view";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   allowedRouteHref,
@@ -424,14 +425,15 @@ function KnowledgeReview({
       <div className={css.split} data-single={!current || undefined}>
         <div className={css.queue}>
           {!hasWaiting && !current && (
-            <section className={css.empty}>
-              <h2>Nothing waits on you</h2>
-              {!phone && (
-                <Button variant="secondary" size="lg" onClick={onBack}>
-                  Back to Knowledge
-                </Button>
-              )}
-            </section>
+            <PageListState
+              title="Nothing waits on you"
+              line="Knowledge changes your agents propose show up here for your review."
+              action={
+                phone
+                  ? undefined
+                  : { label: "Back to Knowledge", onClick: onBack }
+              }
+            />
           )}
           {groups.map((group) => {
             const items = queue.filter(

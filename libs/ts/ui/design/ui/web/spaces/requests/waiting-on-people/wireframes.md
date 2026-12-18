@@ -13,3 +13,25 @@ Stories in Storybook
 
 - Waiting on people
 - Waiting on people on a phone
+
+## Nothing waiting on people
+
+When nothing in the space waits on anyone, the list leaves out its
+summary and filters. The seal, "No requests waiting" and one line sit under
+the panel's title, with no button. Asked by you reads the same with
+"Nothing you asked is waiting".
+
+```text
+┌ Waiting on people ───────────────────────────────────────┐
+│                         (seal)                           │
+│                  No requests waiting                     │
+│ Requests agents send to people in this space show up here│
+└──────────────────────────────────────────────────────────┘
+```
+
+Stories in Storybook
+
+- Nothing waiting on people
+- Nothing waiting on people on a phone
+- Nothing asked by you
+- Nothing asked by you · phone
