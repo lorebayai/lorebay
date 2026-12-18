@@ -259,7 +259,7 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                 with _unreachable_home(
                     home,
                     live_url,
-                    stall_when=lambda: _run._session_updated_since(home, "s-resume", resume_start),
+                    stall_when=lambda: _run._renewal_in_flight(home, "s-resume"),
                 ) as target_url:
                     resume_env = {
                         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),

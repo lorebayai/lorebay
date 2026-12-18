@@ -29,14 +29,33 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
         if parsed.path == "/v1/discovery":
             self._send_json(200, {"bases": {"api": state["api_base"]}})
             return
-        if parsed.path.endswith("/session-start"):
-            state["requests"].append({
+        if parsed.path.endswith("/arrivals"):
+            record = {
                 "path": parsed.path,
                 "query": {k: v[0] for k, v in query.items()},
                 "auth": auth,
-            })
+            }
+            with state["lock"]:
+                state["requests"].append(record)
+                state["arrivals_requests"].append(record)
+                count = len(state["arrivals_requests"])
+            arrivals_responder = state.get("arrivals_responder")
+            if arrivals_responder is not None:
+                status, payload = arrivals_responder(parsed.path, query, auth, count)
+            else:
+                status, payload = state["responder"](query, auth, count)
+            self._send_json(status, payload)
+            return
+        if parsed.path.endswith("/session-start"):
+            with state["lock"]:
+                state["requests"].append({
+                    "path": parsed.path,
+                    "query": {k: v[0] for k, v in query.items()},
+                    "auth": auth,
+                })
+                count = len(state["requests"])
             responder = state["responder"]
-            status, payload = responder(query, auth, len(state["requests"]))
+            status, payload = responder(query, auth, count)
             self._send_json(status, payload)
             return
         self._send_json(404, {"detail": "Unknown route."})
@@ -93,14 +112,16 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
         return
 
 
-def _start_fake_server(responder, mcp_responder=None):
+def _start_fake_server(responder, mcp_responder=None, arrivals_responder=None):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeLorebayHandler)
     port = server.server_address[1]
     server.state = {
         "api_base": f"http://127.0.0.1:{port}/api",
         "requests": [],
+        "arrivals_requests": [],
         "mcp_requests": [],
         "responder": responder,
+        "arrivals_responder": arrivals_responder,
         "mcp_responder": mcp_responder,
         "lock": threading.Lock(),
     }
@@ -213,6 +234,23 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_plugin_check_accepts_hooks_and_rejects_embedded_address(self):
         proc = subprocess.run(["bash", str(CHECK_SCRIPT)], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        hooks_doc = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        prompt_hooks = hooks_doc.get("hooks", {}).get("UserPromptSubmit")
+        self.assertEqual(
+            prompt_hooks,
+            [
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": '"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" user-prompt-submit',
+                            "timeout": 3,
+                        }
+                    ]
+                }
+            ],
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
@@ -1120,6 +1158,59 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 _run_hook("session-start", {"session_id": "sess-c", "cwd": str(repo), "source": "startup"}, env)
                 self.assertEqual(server.state["requests"][-1]["query"].get("session_id"), "sess-c")
                 self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-2")
+
+                # UserPromptSubmit uses each session's own bound agent_id and watermark, never choices.json.
+                arr_calls = []
+
+                def arrivals_responder(path, query, _auth, _count):
+                    arr_calls.append((path, query.get("session_id", [None])[0], query.get("seen", [None])[0]))
+                    sid = query.get("session_id", [""])[0]
+                    if sid == "sess-a" and not query.get("seen"):
+                        return 200, {
+                            "items": [{"id": "arr-a1", "kind": "answer", "words": "Answer A1", "at": "2026-12-18T10:00:00Z"}]
+                        }
+                    if sid == "sess-b" and not query.get("seen"):
+                        return 200, {
+                            "items": [{"id": "arr-b1", "kind": "answer", "words": "Answer B1", "at": "2026-12-18T10:01:00Z"}]
+                        }
+                    return 200, {"items": []}
+
+                server.state["arrivals_responder"] = arrivals_responder
+
+                res_a1 = _run_hook("user-prompt-submit", {"session_id": "sess-a", "cwd": str(repo), "prompt": "hi"}, env)
+                self.assertEqual(res_a1.returncode, 0)
+                self.assertIn("Answer A1", json.loads(res_a1.stdout)["hookSpecificOutput"]["additionalContext"])
+
+                res_b1 = _run_hook("user-prompt-submit", {"session_id": "sess-b", "cwd": str(repo), "prompt": "hi"}, env)
+                self.assertEqual(res_b1.returncode, 0)
+                self.assertIn("Answer B1", json.loads(res_b1.stdout)["hookSpecificOutput"]["additionalContext"])
+
+                res_a2 = _run_hook("user-prompt-submit", {"session_id": "sess-a", "cwd": str(repo), "prompt": "next"}, env)
+                self.assertEqual(res_a2.returncode, 0)
+                self.assertEqual(res_a2.stdout, "")
+
+                # Unbound session must not fall back to choices.json (makes zero requests).
+                before_unbound = len(arr_calls)
+                res_unbound = _run_hook(
+                    "user-prompt-submit",
+                    {"session_id": "sess-unbound", "cwd": str(repo), "prompt": "unbound"},
+                    env,
+                )
+                self.assertEqual(res_unbound.returncode, 0)
+                self.assertEqual(res_unbound.stdout, "")
+                self.assertEqual(len(arr_calls), before_unbound)
+
+                self.assertEqual(
+                    arr_calls,
+                    [
+                        ("/api/v1/namespaces/acme/agents/agent-1/arrivals", "sess-a", None),
+                        ("/api/v1/namespaces/acme/agents/agent-2/arrivals", "sess-b", None),
+                        ("/api/v1/namespaces/acme/agents/agent-1/arrivals", "sess-a", "arr-a1"),
+                    ],
+                )
+                sessions_doc = json.loads(_state_file("codex", Path(env["CODEX_HOME"]), "sessions").read_text(encoding="utf-8"))
+                self.assertEqual(sessions_doc["sessions"]["sess-a"]["last_seen_arrival_id"], "arr-a1")
+                self.assertEqual(sessions_doc["sessions"]["sess-b"]["last_seen_arrival_id"], "arr-b1")
         finally:
             server.shutdown()
             server.server_close()
@@ -1217,6 +1308,241 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertEqual(len(live_server.state["requests"]), req_before + 1)
                     ctx_err = json.loads(res_err.stdout)["hookSpecificOutput"]["additionalContext"]
                     self.assertIn(detail, ctx_err)
+
+                # UserPromptSubmit 3s timeout, shared 60s circuit, 401/403/404, and PostToolUse list_arrivals sync.
+                class _StallArrivalsHandler(BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        parsed = urllib.parse.urlsplit(self.path)
+                        if parsed.path.startswith("/.well-known/oauth-protected-resource"):
+                            raw = json.dumps({
+                                "authorization_servers": [f"http://127.0.0.1:{self.server.server_port}/api"]
+                            }).encode()
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+                            return
+                        self.server.arrivals_hits += 1
+                        time.sleep(5.0)
+
+                    def log_message(self, format, *args):
+                        return
+
+                stall_arr_server = ThreadingHTTPServer(("127.0.0.1", 0), _StallArrivalsHandler)
+                stall_arr_server.arrivals_hits = 0
+                stall_arr_thread = threading.Thread(target=stall_arr_server.serve_forever, daemon=True)
+                stall_arr_thread.start()
+                try:
+                    for harness_name, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                        with self.subTest(harness=harness_name):
+                            arr_stall_url = f"http://127.0.0.1:{stall_arr_server.server_address[1]}/mcp/acme"
+                            env_ups, dir_ups = setup_fn(root / f"ups-stall-{harness_name}", arr_stall_url)
+                            _state_file(harness_name, dir_ups, "sessions").write_text(
+                                json.dumps({
+                                    "version": 1,
+                                    "sessions": {
+                                        "s-arr-stall": {
+                                            "server": arr_stall_url,
+                                            "agent_id": "a1",
+                                            "agent_name": "Harbor",
+                                            "updated_at": time.time(),
+                                        }
+                                    },
+                                }),
+                                encoding="utf-8",
+                            )
+                            hits_before = stall_arr_server.arrivals_hits
+                            t0 = time.monotonic()
+                            res_ups1 = _run_hook(
+                                "user-prompt-submit",
+                                {"session_id": "s-arr-stall", "cwd": str(workdir), "prompt": "hi"},
+                                env_ups,
+                            )
+                            self.assertEqual(res_ups1.returncode, 0)
+                            self.assertEqual(res_ups1.stdout, "")
+                            self.assertLess(time.monotonic() - t0, 3.0)
+                            self.assertEqual(stall_arr_server.arrivals_hits, hits_before + 1)
+                            ups_circuit = json.loads(
+                                _state_file(harness_name, dir_ups, "circuit").read_text(encoding="utf-8")
+                            )
+                            self.assertGreaterEqual(
+                                ups_circuit["servers"][arr_stall_url]["skip_until"], time.time() + 50
+                            )
+
+                            # Follow-up UserPromptSubmit within 60s makes 0 HTTP requests.
+                            t1 = time.monotonic()
+                            res_ups2 = _run_hook(
+                                "user-prompt-submit",
+                                {"session_id": "s-arr-stall", "cwd": str(workdir), "prompt": "still"},
+                                env_ups,
+                            )
+                            self.assertEqual(res_ups2.returncode, 0)
+                            self.assertEqual(res_ups2.stdout, "")
+                            self.assertLess(time.monotonic() - t1, 0.5)
+                            self.assertEqual(stall_arr_server.arrivals_hits, hits_before + 1)
+
+                            # SessionStart timeout also skips UserPromptSubmit for 60s via shared circuit.json.
+                            env_ss_ups, dir_ss_ups = setup_fn(root / f"ups-ss-{harness_name}", stall_url)
+                            _state_file(harness_name, dir_ss_ups, "choices").write_text(
+                                json.dumps({
+                                    "version": 1,
+                                    "repositories": {},
+                                    "folders": {str(workdir.resolve()): {"server": stall_url, "agent_id": "a1"}},
+                                }),
+                                encoding="utf-8",
+                            )
+                            res_ss_fail = _run_hook(
+                                "session-start",
+                                {"session_id": "s-shared-c", "cwd": str(workdir), "source": "startup"},
+                                env_ss_ups,
+                            )
+                            self.assertEqual(res_ss_fail.returncode, 0)
+                            accepted_before = len(accepted)
+                            res_ups_after_ss = _run_hook(
+                                "user-prompt-submit",
+                                {"session_id": "s-shared-c", "cwd": str(workdir), "prompt": "after ss"},
+                                env_ss_ups,
+                            )
+                            self.assertEqual(res_ups_after_ss.returncode, 0)
+                            self.assertEqual(res_ups_after_ss.stdout, "")
+                            self.assertEqual(len(accepted), accepted_before)
+
+                            # Expired skip_until lets UserPromptSubmit call /arrivals again and deliver items.
+                            env_ok, dir_ok = setup_fn(root / f"ups-live-{harness_name}", live_url)
+                            sessions_ok_path = _state_file(harness_name, dir_ok, "sessions")
+                            sessions_ok_path.write_text(
+                                json.dumps({
+                                    "version": 1,
+                                    "sessions": {
+                                        "s-ups-live": {
+                                            "server": live_url,
+                                            "agent_id": "a1",
+                                            "agent_name": "Harbor",
+                                            "updated_at": time.time(),
+                                        }
+                                    },
+                                }),
+                                encoding="utf-8",
+                            )
+                            _state_file(harness_name, dir_ok, "circuit").write_text(
+                                json.dumps({"version": 1, "servers": {live_url: {"skip_until": time.time() - 1}}}),
+                                encoding="utf-8",
+                            )
+                            live_mode["status"] = 200
+                            live_mode["body"] = {
+                                "items": [{"id": "arr-live-1", "kind": "answer", "words": "Back online", "at": "2026-12-18T10:00:00Z"}]
+                            }
+                            arr_before = len(live_server.state["arrivals_requests"])
+                            res_recovered = _run_hook(
+                                "user-prompt-submit",
+                                {"session_id": "s-ups-live", "cwd": str(workdir), "prompt": "back"},
+                                env_ok,
+                            )
+                            self.assertEqual(res_recovered.returncode, 0)
+                            self.assertEqual(len(live_server.state["arrivals_requests"]), arr_before + 1)
+                            ctx_rec = json.loads(res_recovered.stdout)["hookSpecificOutput"]["additionalContext"]
+                            self.assertIn("Back online", ctx_rec)
+
+                            # 401 emits list_arrivals MCP hint; missing token exits 0 silently.
+                            live_mode["status"] = 401
+                            live_mode["body"] = {"detail": "Unauthorized"}
+                            res_u401 = _run_hook(
+                                "user-prompt-submit",
+                                {"session_id": "s-ups-live", "cwd": str(workdir), "prompt": "401"},
+                                env_ok,
+                            )
+                            self.assertEqual(res_u401.returncode, 0)
+                            ctx_u401 = json.loads(res_u401.stdout)["hookSpecificOutput"]["additionalContext"]
+                            self.assertIn("list_arrivals", ctx_u401)
+                            self.assertIn("MCP", ctx_u401)
+
+                            env_notok, dir_notok = setup_fn(root / f"ups-notok-{harness_name}", live_url, token=None)
+                            _state_file(harness_name, dir_notok, "sessions").write_text(
+                                json.dumps({
+                                    "version": 1,
+                                    "sessions": {
+                                        "s-notok": {"server": live_url, "agent_id": "a1", "updated_at": time.time()}
+                                    },
+                                }),
+                                encoding="utf-8",
+                            )
+                            arr_before_notok = len(live_server.state["arrivals_requests"])
+                            res_notok = _run_hook(
+                                "user-prompt-submit",
+                                {"session_id": "s-notok", "cwd": str(workdir), "prompt": "no tok"},
+                                env_notok,
+                            )
+                            self.assertEqual(res_notok.returncode, 0)
+                            self.assertEqual(res_notok.stdout, "")
+                            self.assertEqual(len(live_server.state["arrivals_requests"]), arr_before_notok)
+
+                            # PostToolUse on mcp__lorebay__list_arrivals syncs last_seen_arrival_id in sessions.json only.
+                            choices_ok_path = _state_file(harness_name, dir_ok, "choices")
+                            res_ptu_arr = _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "s-ups-live",
+                                    "cwd": str(workdir),
+                                    "tool_name": "mcp__lorebay__list_arrivals",
+                                    "tool_input": {"agent_id": "a1", "session_id": "s-ups-live"},
+                                    "tool_response": {
+                                        "structuredContent": {
+                                            "items": [{"id": "arr-mcp-2", "kind": "answer", "words": "Via MCP"}]
+                                        }
+                                    },
+                                },
+                                env_ok,
+                            )
+                            self.assertEqual(res_ptu_arr.returncode, 0)
+                            sess_after_mcp = json.loads(sessions_ok_path.read_text(encoding="utf-8"))["sessions"][
+                                "s-ups-live"
+                            ]
+                            self.assertEqual(sess_after_mcp["last_seen_arrival_id"], "arr-mcp-2")
+                            self.assertFalse(choices_ok_path.exists())
+
+                            # Non-Lorebay tool named list_arrivals is ignored.
+                            res_ptu_other = _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "s-ups-live",
+                                    "cwd": str(workdir),
+                                    "tool_name": "mcp__other__list_arrivals",
+                                    "tool_input": {},
+                                    "tool_response": {"structuredContent": {"items": [{"id": "arr-foreign"}]}},
+                                },
+                                env_ok,
+                            )
+                            self.assertEqual(res_ptu_other.returncode, 0)
+                            sess_after_other = json.loads(sessions_ok_path.read_text(encoding="utf-8"))["sessions"][
+                                "s-ups-live"
+                            ]
+                            self.assertEqual(sess_after_other["last_seen_arrival_id"], "arr-mcp-2")
+
+                            # 403 and 404 emit server detail verbatim without tripping circuit.
+                            for err_status, err_detail in (
+                                (403, "This agent connection was disconnected by your sponsor."),
+                                (404, "Namespace or agent was not found."),
+                            ):
+                                arr_before_err = len(live_server.state["arrivals_requests"])
+                                live_mode["status"] = err_status
+                                live_mode["body"] = {"detail": err_detail}
+                                res_uerr = _run_hook(
+                                    "user-prompt-submit",
+                                    {"session_id": "s-ups-live", "cwd": str(workdir), "prompt": "err"},
+                                    env_ok,
+                                )
+                                self.assertEqual(res_uerr.returncode, 0)
+                                self.assertEqual(len(live_server.state["arrivals_requests"]), arr_before_err + 1)
+                                ctx_uerr = json.loads(res_uerr.stdout)["hookSpecificOutput"]["additionalContext"]
+                                self.assertEqual(ctx_uerr, err_detail)
+                            circuit_after_err = json.loads(
+                                _state_file(harness_name, dir_ok, "circuit").read_text(encoding="utf-8")
+                            )
+                            self.assertLess(circuit_after_err["servers"][live_url]["skip_until"], time.time())
+                finally:
+                    stall_arr_server.shutdown()
+                    stall_arr_server.server_close()
 
                 # Slow-trickling HTTP server (headers + slow body chunks) still finishes < 3s and writes circuit.json.
                 class _SlowTrickleHandler(BaseHTTPRequestHandler):
@@ -2508,6 +2834,146 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     server.state["mcp_requests"][0]["body"]["params"]["arguments"],
                     {"task_id": "t-1", "renew": True, "session_id": "sess-b", "agent_id": "agent-1"},
                 )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_user_prompt_submit_delivers_arrivals_advances_seen_and_emits_nothing_when_empty(self):
+        arr_mode = {"items": [], "fail": False}
+
+        def ss_responder(_query, _auth, _count):
+            return 200, {"agent": {"id": "agent-1", "name": "Harbor"}, "text": "Briefing"}
+
+        def arr_responder(_path, _query, _auth, _count):
+            if arr_mode["fail"]:
+                return 500, {"detail": "Upstream down"}
+            return 200, {"items": list(arr_mode["items"])}
+
+        server = _start_fake_server(ss_responder, arrivals_responder=arr_responder)
+        try:
+            port = server.server_address[1]
+            mcp_url = f"http://127.0.0.1:{port}/mcp/acme"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                workdir = root / "proj"
+                workdir.mkdir()
+                for harness_name, setup_fn, token in (
+                    ("claude", _setup_claude_env, "tok-claude-arr"),
+                    ("codex", _setup_codex_env, "tok-codex-arr"),
+                ):
+                    with self.subTest(harness=harness_name):
+                        env, state_dir = setup_fn(root / harness_name, mcp_url, token)
+                        sid = f"sess-{harness_name}"
+                        sessions_path = _state_file(harness_name, state_dir, "sessions")
+                        choices_path = _state_file(harness_name, state_dir, "choices")
+
+                        # (a) SessionStart binds session_id -> agent_id + agent_name.
+                        res_ss = _run_hook("session-start", {"session_id": sid, "cwd": str(workdir), "source": "startup"}, env)
+                        self.assertEqual(res_ss.returncode, 0)
+                        sess_doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        sess_doc["sessions"][sid]["tasks"] = {"t-1": {"touched_at": 100.0, "agent_id": "agent-1"}}
+                        sess_doc["sessions"][sid]["last_renewed_at"] = 100.0
+                        sess_doc["sessions"][sid]["renewal_cursor"] = "t-1"
+                        sessions_path.write_text(json.dumps(sess_doc), encoding="utf-8")
+
+                        # (b) Prompt 1 with empty items emits nothing and omits seen.
+                        arr_mode["items"] = []
+                        res_p1 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p1"}, env)
+                        self.assertEqual(res_p1.returncode, 0)
+                        self.assertEqual(res_p1.stdout, "")
+                        req1 = server.state["arrivals_requests"][-1]
+                        self.assertEqual(req1["path"], "/api/v1/namespaces/acme/agents/agent-1/arrivals")
+                        self.assertEqual(req1["query"], {"session_id": sid})
+                        self.assertEqual(req1["auth"], f"Bearer {token}")
+
+                        # (c) Prompt 2 with answer + unreadable-space count=2 emits formatted Arrived context and saves watermark.
+                        arr_mode["items"] = [
+                            {
+                                "id": "arr-1",
+                                "kind": "answer",
+                                "request_id": "req-1",
+                                "task_id": "t-1",
+                                "key": "R-1",
+                                "words": "R-1 answered by Alex: Ship Thursday at 14:00 UTC",
+                                "at": "2026-12-18T10:00:00Z",
+                            },
+                            {
+                                "id": "arr-2",
+                                "kind": "request",
+                                "count": 2,
+                                "at": "2026-12-18T10:01:00Z",
+                            },
+                        ]
+                        res_p2 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p2"}, env)
+                        self.assertEqual(res_p2.returncode, 0)
+                        self.assertNotIn(token, res_p2.stdout)
+                        out_p2 = json.loads(res_p2.stdout)["hookSpecificOutput"]
+                        self.assertEqual(out_p2["hookEventName"], "UserPromptSubmit")
+                        ctx_p2 = out_p2["additionalContext"]
+                        self.assertTrue(ctx_p2.startswith("Arrived\n"))
+                        self.assertIn("R-1 answered by Alex: Ship Thursday at 14:00 UTC", ctx_p2)
+                        self.assertIn("2 requests wait on you in spaces Harbor hasn't joined.", ctx_p2)
+                        self.assertIn('"id":"arr-2"', ctx_p2)
+                        saved = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]
+                        self.assertEqual(saved["last_seen_arrival_id"], "arr-2")
+                        self.assertEqual(saved["tasks"], {"t-1": {"touched_at": 100.0, "agent_id": "agent-1"}})
+                        self.assertEqual(saved["last_renewed_at"], 100.0)
+                        self.assertEqual(saved["renewal_cursor"], "t-1")
+                        self.assertFalse(choices_path.exists())
+
+                        # (d) Prompt 3 sends seen=arr-2 and emits nothing when empty.
+                        arr_mode["items"] = []
+                        res_p3 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p3"}, env)
+                        self.assertEqual(res_p3.returncode, 0)
+                        self.assertEqual(res_p3.stdout, "")
+                        req3 = server.state["arrivals_requests"][-1]
+                        self.assertEqual(req3["query"], {"session_id": sid, "seen": "arr-2"})
+
+                        # (e) Failed delivery leaves last_seen_arrival_id unchanged so next prompt replays unread items.
+                        arr_mode["fail"] = True
+                        arr_mode["items"] = [
+                            {"id": "arr-3", "kind": "acceptance", "words": "T-1 accepted", "at": "2026-12-18T10:02:00Z"}
+                        ]
+                        res_p4 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p4"}, env)
+                        self.assertEqual(res_p4.returncode, 0)
+                        self.assertEqual(res_p4.stdout, "")
+                        saved_after_fail = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]
+                        self.assertEqual(saved_after_fail["last_seen_arrival_id"], "arr-2")
+
+                        circuit_path = _state_file(harness_name, state_dir, "circuit")
+                        circuit_path.write_text(
+                            json.dumps({"version": 1, "servers": {mcp_url: {"skip_until": time.time() - 1}}}),
+                            encoding="utf-8",
+                        )
+                        arr_mode["fail"] = False
+                        res_p5 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p5"}, env)
+                        self.assertEqual(res_p5.returncode, 0)
+                        req5 = server.state["arrivals_requests"][-1]
+                        self.assertEqual(req5["query"], {"session_id": sid, "seen": "arr-2"})
+                        ctx_p5 = json.loads(res_p5.stdout)["hookSpecificOutput"]["additionalContext"]
+                        self.assertIn("T-1 accepted", ctx_p5)
+                        self.assertEqual(
+                            json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]["last_seen_arrival_id"],
+                            "arr-3",
+                        )
+
+                        # Missing agent_name falls back to "this agent" for count=1 unreadable request.
+                        doc_anon = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc_anon["sessions"][f"{sid}-anon"] = {
+                            "server": mcp_url,
+                            "agent_id": "agent-1",
+                            "updated_at": time.time(),
+                        }
+                        sessions_path.write_text(json.dumps(doc_anon), encoding="utf-8")
+                        arr_mode["items"] = [{"id": "arr-4", "kind": "request", "count": 1, "at": "2026-12-18T10:03:00Z"}]
+                        res_anon = _run_hook(
+                            "user-prompt-submit",
+                            {"session_id": f"{sid}-anon", "cwd": str(workdir), "prompt": "anon"},
+                            env,
+                        )
+                        self.assertEqual(res_anon.returncode, 0)
+                        ctx_anon = json.loads(res_anon.stdout)["hookSpecificOutput"]["additionalContext"]
+                        self.assertIn("1 request waits on you in a space this agent hasn't joined.", ctx_anon)
         finally:
             server.shutdown()
             server.server_close()

@@ -619,15 +619,81 @@ def prune_sessions(sessions: dict[str, Any]) -> dict[str, Any]:
     return dict(items[:MAX_SESSIONS])
 
 
-def _emit_session_context(text: str) -> int:
+def _emit_hook_context(event_name: str, text: str) -> int:
     payload = {
         "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
+            "hookEventName": event_name,
             "additionalContext": text,
         }
     }
     sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
     return 0
+
+
+def _session_hook_context(payload: dict[str, Any]) -> tuple[str, str, str, str] | None:
+    harness = detect_harness()
+    if not harness:
+        return None
+    mcp_url = read_mcp_url(harness)
+    if not mcp_url or not is_allowed_url(mcp_url):
+        return None
+    namespace = extract_namespace(mcp_url)
+    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+    if not namespace or not session_id:
+        return None
+    return harness, mcp_url, namespace, session_id
+
+
+def _problem_detail(status: int, body: dict[str, Any] | None) -> str:
+    detail = body.get("detail") if isinstance(body, dict) and isinstance(body.get("detail"), str) else None
+    return detail or f"Lorebay returned HTTP {status}."
+
+
+def _get_api_json(
+    mcp_url: str,
+    paths: dict[str, Path],
+    token: str,
+    deadline: float,
+    build_url: Callable[[str], str],
+) -> tuple[int, dict[str, Any] | None] | None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.05:
+        _trip_circuit(paths["circuit"], mcp_url)
+        return None
+
+    ssl_ctx = build_ssl_context()
+    try:
+        with _alarm_budget(remaining):
+            api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
+            if not api_base:
+                if discovery_failed:
+                    _trip_circuit(paths["circuit"], mcp_url)
+                return None
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.05:
+                _trip_circuit(paths["circuit"], mcp_url)
+                return None
+
+            try:
+                status, body = http_get_json(
+                    build_url(api_base),
+                    remaining,
+                    {"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                    ssl_ctx,
+                )
+            except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+                _trip_circuit(paths["circuit"], mcp_url)
+                return None
+    except _DeadlineExceeded:
+        _trip_circuit(paths["circuit"], mcp_url)
+        return None
+
+    if status >= 500:
+        _trip_circuit(paths["circuit"], mcp_url)
+        return None
+    return status, body
 
 
 def _trip_circuit(circuit_path: Path, mcp_url: str) -> None:
@@ -668,19 +734,10 @@ def _format_session_start(session_id: str, data: dict[str, Any]) -> str:
 
 
 def handle_session_start(payload: dict[str, Any]) -> int:
-    harness = detect_harness()
-    if not harness:
+    ctx = _session_hook_context(payload)
+    if ctx is None:
         return 0
-    mcp_url = read_mcp_url(harness)
-    if not mcp_url or not is_allowed_url(mcp_url):
-        return 0
-    namespace = extract_namespace(mcp_url)
-    if not namespace:
-        return 0
-    session_id = payload.get("session_id") or payload.get("thread_id")
-    if not isinstance(session_id, str) or not session_id.strip():
-        return 0
-    session_id = session_id.strip()
+    harness, mcp_url, namespace, session_id = ctx
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
     source = payload.get("source") if isinstance(payload.get("source"), str) else "startup"
@@ -725,61 +782,40 @@ def handle_session_start(payload: dict[str, Any]) -> int:
 
     token = read_access_token(harness, mcp_url)
     if not token:
-        return _emit_session_context(
-            f"Lorebay session_id: {session_id}\nCall get_session_start over MCP to sign in or start your Lorebay session."
+        return _emit_hook_context(
+            "SessionStart",
+            f"Lorebay session_id: {session_id}\nCall get_session_start over MCP to sign in or start your Lorebay session.",
         )
 
-    remaining = deadline - time.monotonic()
-    if remaining <= 0.05:
-        _trip_circuit(paths["circuit"], mcp_url)
+    params: dict[str, str] = {"session_id": session_id}
+    if isinstance(agent_id, str) and agent_id:
+        params["agent_id"] = agent_id
+    if isinstance(space, str) and space:
+        params["space"] = space
+    response = _get_api_json(
+        mcp_url,
+        paths,
+        token,
+        deadline,
+        lambda api_base: (
+            f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}"
+            f"/session-start?{urllib.parse.urlencode(params)}"
+        ),
+    )
+    if response is None:
         return 0
+    status, body = response
 
-    ssl_ctx = build_ssl_context()
-    try:
-        with _alarm_budget(remaining):
-            api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
-            if not api_base:
-                if discovery_failed:
-                    _trip_circuit(paths["circuit"], mcp_url)
-                return 0
-
-            params: dict[str, str] = {"session_id": session_id}
-            if isinstance(agent_id, str) and agent_id:
-                params["agent_id"] = agent_id
-            if isinstance(space, str) and space:
-                params["space"] = space
-            url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/session-start?{urllib.parse.urlencode(params)}"
-
-            remaining = deadline - time.monotonic()
-            if remaining <= 0.05:
-                _trip_circuit(paths["circuit"], mcp_url)
-                return 0
-
-            try:
-                status, body = http_get_json(
-                    url,
-                    remaining,
-                    {"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                    ssl_ctx,
-                )
-            except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
-                _trip_circuit(paths["circuit"], mcp_url)
-                return 0
-    except _DeadlineExceeded:
-        _trip_circuit(paths["circuit"], mcp_url)
-        return 0
-
-    if status >= 500:
-        _trip_circuit(paths["circuit"], mcp_url)
-        return 0
     if status == 401:
-        return _emit_session_context(
-            f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP."
+        return _emit_hook_context(
+            "SessionStart",
+            f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
         )
     if status in {403, 404}:
-        detail = body.get("detail") if isinstance(body, dict) and isinstance(body.get("detail"), str) else None
-        message = detail or f"Lorebay returned HTTP {status}."
-        return _emit_session_context(f"Lorebay session_id: {session_id}\n{message}")
+        return _emit_hook_context(
+            "SessionStart",
+            f"Lorebay session_id: {session_id}\n{_problem_detail(status, body)}",
+        )
     if status != 200 or not isinstance(body, dict):
         return 0
 
@@ -803,7 +839,128 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         return {"version": 1, "sessions": prune_sessions(current)}
 
     update_json_file(paths["sessions"], update_session)
-    return _emit_session_context(_format_session_start(session_id, body))
+    return _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+
+
+def _arrival_text_line(item: dict[str, Any], agent_name: str) -> str:
+    words = item.get("words")
+    if isinstance(words, str) and words:
+        return words
+    count = item.get("count")
+    if isinstance(count, int) and not isinstance(count, bool):
+        if count == 1:
+            return f"1 request waits on you in a space {agent_name} hasn't joined."
+        return f"{count} requests wait on you in spaces {agent_name} hasn't joined."
+    return _nonempty_str(item.get("kind")) or "arrival"
+
+
+def _format_arrivals(data: dict[str, Any], items: list[dict[str, Any]], agent_name: str) -> str:
+    lines = ["Arrived"]
+    lines.extend(_arrival_text_line(item, agent_name) for item in items)
+    lines.append(json.dumps(data, separators=(",", ":")))
+    return "\n".join(lines)
+
+
+def _newest_arrival_id(items: Any) -> str | None:
+    if not isinstance(items, list):
+        return None
+    newest = None
+    for item in items:
+        if isinstance(item, dict):
+            item_id = _nonempty_str(item.get("id"))
+            if item_id:
+                newest = item_id
+    return newest
+
+
+def _record_last_seen_arrival(
+    sessions_path: Path,
+    session_id: str,
+    mcp_url: str,
+    arrival_id: str,
+    expected_agent_id: str | None = None,
+) -> None:
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id)
+        if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+            return doc
+        bound_agent = _nonempty_str(entry.get("agent_id"))
+        if not bound_agent or (expected_agent_id is not None and bound_agent != expected_agent_id):
+            return doc
+        updated = dict(entry)
+        updated["last_seen_arrival_id"] = arrival_id
+        updated["updated_at"] = time.time()
+        current[session_id] = updated
+        return {"version": 1, "sessions": prune_sessions(current)}
+
+    update_json_file(sessions_path, mutate)
+
+
+def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
+    ctx = _session_hook_context(payload)
+    if ctx is None:
+        return 0
+    harness, mcp_url, namespace, session_id = ctx
+    paths = state_paths(harness)
+
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    session_rec = sessions.get(session_id)
+    if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
+        return 0
+    agent_id = _nonempty_str(session_rec.get("agent_id"))
+    if not agent_id:
+        return 0
+
+    if _circuit_open(paths["circuit"], mcp_url):
+        return 0
+
+    token = read_access_token(harness, mcp_url)
+    if not token:
+        return 0
+
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    params: dict[str, str] = {"session_id": session_id}
+    last_seen = _nonempty_str(session_rec.get("last_seen_arrival_id"))
+    if last_seen:
+        params["seen"] = last_seen
+    response = _get_api_json(
+        mcp_url,
+        paths,
+        token,
+        deadline,
+        lambda api_base: (
+            f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}"
+            f"/agents/{urllib.parse.quote(agent_id, safe='')}/arrivals?{urllib.parse.urlencode(params)}"
+        ),
+    )
+    if response is None:
+        return 0
+    status, body = response
+
+    if status == 401:
+        return _emit_hook_context(
+            "UserPromptSubmit",
+            "Lorebay sign-in expired or unauthorized; call list_arrivals over MCP.",
+        )
+    if status in {403, 404}:
+        return _emit_hook_context("UserPromptSubmit", _problem_detail(status, body))
+    if status != 200 or not isinstance(body, dict):
+        return 0
+
+    raw_items = body.get("items")
+    dict_items = [item for item in raw_items if isinstance(item, dict)] if isinstance(raw_items, list) else []
+    if not dict_items:
+        return 0
+
+    agent_name = _nonempty_str(session_rec.get("agent_name")) or "this agent"
+    # Flush stdout before updating last_seen_arrival_id so a timeout kill replays rather than loses items.
+    _emit_hook_context("UserPromptSubmit", _format_arrivals(body, dict_items, agent_name))
+    newest_id = _newest_arrival_id(dict_items)
+    if newest_id and (deadline - time.monotonic()) >= 0.2:
+        _record_last_seen_arrival(paths["sessions"], session_id, mcp_url, newest_id, expected_agent_id=agent_id)
+    return 0
 
 
 def _is_error_payload(doc: dict[str, Any]) -> bool:
@@ -1025,6 +1182,11 @@ def _record_lorebay_tool_use(
     if result is None:
         return
     bare_name = tool_name.rsplit("__", 1)[-1]
+    if bare_name == "list_arrivals":
+        newest_id = _newest_arrival_id(result.get("items"))
+        if session_id and newest_id:
+            _record_last_seen_arrival(paths["sessions"], session_id, mcp_url, newest_id)
+        return
     parsed_input = _parse_tool_input(payload.get("tool_input"))
     tool_input = parsed_input if parsed_input is not None else {}
 
@@ -1448,6 +1610,8 @@ def main() -> int:
         return 0
     if mode == "session-start":
         return handle_session_start(payload)
+    if mode == "user-prompt-submit":
+        return handle_user_prompt_submit(payload)
     if mode == "pre-tool-use":
         return handle_pre_tool_use(payload)
     if mode == "post-tool-use":
