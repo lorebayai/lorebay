@@ -610,7 +610,10 @@ def resolve_saved_choice(
 
     folders = choices.get("folders")
     if isinstance(folders, dict):
-        matched = longest_folder_match(folders, real_cwd, min_root=worktree_root)
+        saved_folders = {
+            k: v for k, v in folders.items() if isinstance(v, dict) and _normalize_url(v.get("server"))
+        }
+        matched = longest_folder_match(saved_folders, real_cwd, min_root=worktree_root)
         if matched is not None:
             entry = matched[1]
             return entry if _normalize_url(entry.get("server")) == mcp_url else None
@@ -651,10 +654,7 @@ def _parse_timestamp(value: Any) -> float | None:
     return None
 
 
-def _stop_reminder_enabled(choices: dict[str, Any], cwd: str, deadline: float | None = None) -> bool:
-    real_cwd = os.path.realpath(cwd)
-    git_loc = _git_locations_for_cwd(real_cwd, deadline=deadline)
-    repo_root = git_loc[0] if git_loc else None
+def _lookup_stop_reminder(choices: dict[str, Any], real_cwd: str, repo_root: str | None) -> bool:
     if repo_root:
         repos = choices.get("repositories")
         if isinstance(repos, dict):
@@ -670,20 +670,27 @@ def _stop_reminder_enabled(choices: dict[str, Any], cwd: str, deadline: float | 
     return True
 
 
+def _stop_reminder_enabled(choices: dict[str, Any], cwd: str, deadline: float | None = None) -> bool:
+    real_cwd = os.path.realpath(cwd)
+    git_loc = _git_locations_for_cwd(real_cwd, deadline=deadline)
+    return _lookup_stop_reminder(choices, real_cwd, git_loc[0] if git_loc else None)
+
+
 def _set_stop_reminder(paths: dict[str, Path], cwd: str, raw_arg: str | None, harness: str) -> str:
     prefix = "/" if harness == "claude" else "$"
     arg = raw_arg.strip().lower() if isinstance(raw_arg, str) else ""
+    if arg and arg not in {"on", "off"}:
+        return f"Usage: {prefix}lorebay:stop-reminder [on|off]"
+
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
     real_cwd = os.path.realpath(cwd)
-    git_loc = git_locations(real_cwd)
+    git_loc = _git_locations_for_cwd(real_cwd, deadline=deadline)
     repo_root = git_loc[0] if git_loc else None
     target_path = repo_root or real_cwd
 
     if not arg:
-        enabled = _stop_reminder_enabled(read_json(paths["choices"]), real_cwd)
+        enabled = _lookup_stop_reminder(read_json(paths["choices"]), real_cwd, repo_root)
         return f"Stop reminder is {'on' if enabled else 'off'} for {target_path}."
-
-    if arg not in {"on", "off"}:
-        return f"Usage: {prefix}lorebay:stop-reminder [on|off]"
 
     new_value = arg == "on"
 
@@ -1322,7 +1329,10 @@ def _apply_task_lease_change(
     else:
         key = None
         if result:
-            key = _nonempty_str(result.get("from_task_key") if bare_name in {"ask_question", "ask_approval"} else result.get("key"))
+            if bare_name in {"create_task", "claim_task", "update_task", "add_checkpoint"}:
+                key = _nonempty_str(result.get("key"))
+            elif bare_name in {"ask_question", "ask_approval", "propose_knowledge"}:
+                key = _nonempty_str(result.get("from_task_key"))
         if key:
             task_rec["key"] = key
 
@@ -1527,7 +1537,7 @@ def _finish_renewal(
                 changed = False
                 for tid, upd in task_updates.items():
                     rec = next_tasks.get(tid)
-                    # Only refresh tasks still tracked in this session; never re-add a B5-removed task.
+                    # Only refresh tasks still tracked in this session; never re-add a task moved to another session.
                     if not isinstance(rec, dict):
                         continue
                     next_rec = dict(rec)

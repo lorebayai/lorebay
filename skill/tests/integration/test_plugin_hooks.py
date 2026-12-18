@@ -2971,7 +2971,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
     def test_stop_holds_once_respects_30m_cooldown_across_session_writes(self):
         arr = lambda _p, _q, _a, _c: (200, {"items": [{"id": "arr-1", "kind": "answer", "words": "Ok", "at": "2026-12-18T10:00:00Z"}]})
-        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), arrivals_responder=arr) as server, tempfile.TemporaryDirectory() as tmp:
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}}), arrivals_responder=arr) as server, tempfile.TemporaryDirectory() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
@@ -2982,23 +2982,28 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     sessions_path = _state_file(h, state_dir, "sessions")
                     cp_ts = int(time.time()) - 120
                     hh_mm = time.strftime("%H:%M", time.localtime(cp_ts))
-                    _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__create_task", {}, {"task_id": "t-1", "key": "T-41"}), env)
+                    _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__create_task", {"agent_id": "a1"}, {"task_id": "t-1", "key": "T-41"}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__add_checkpoint", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-41", "checkpoint": {"at": cp_ts * 1000}}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
                     res1 = _run_hook("stop", _stop_payload("s1", workdir, False), env)
                     self.assertEqual((res1.returncode, json.loads(res1.stdout)), (0, {"decision": "block", "reason": f"T-41 has no checkpoint since {hh_mm}."}))
                     res2 = _run_hook("stop", _stop_payload("s1", workdir, True), env)
                     self.assertEqual((res2.returncode, res2.stdout), (0, ""))
+                    _run_hook("session-start", {"session_id": "s2", "cwd": str(workdir), "source": "startup"}, env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__update_task", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-41", "state": "working"}), env)
+                    _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__add_checkpoint", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-41", "checkpoint": {"at": cp_ts * 1000}}), env)
                     doc = json.loads(sessions_path.read_text(encoding="utf-8"))
                     doc["sessions"]["s1"]["last_renewed_at"] = time.time() - 301.0
                     sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                     _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
                     self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1")))
                     _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": "hi"}, env)
-                    self.assertIn(f"{mcp_url}|t-1", json.loads(sessions_path.read_text(encoding="utf-8")).get("stop_reminders", {}))
-                    self.assertEqual(_run_hook("stop", _stop_payload("s1", workdir, False), env).stdout, "")
                     doc2 = json.loads(sessions_path.read_text(encoding="utf-8"))
+                    self.assertEqual(doc2["sessions"]["s2"].get("agent_name"), "Harbor")
+                    self.assertEqual(doc2["sessions"]["s1"].get("last_seen_arrival_id"), "arr-1")
+                    self.assertTrue(doc2["sessions"]["s1"]["tasks"]["t-1"]["needs_checkpoint"])
+                    self.assertIn(f"{mcp_url}|t-1", doc2.get("stop_reminders", {}))
+                    self.assertEqual(_run_hook("stop", _stop_payload("s1", workdir, False), env).stdout, "")
                     doc2["stop_reminders"][f"{mcp_url}|t-1"] = time.time() - 1801.0
                     sessions_path.write_text(json.dumps(doc2), encoding="utf-8")
                     self.assertEqual(json.loads(_run_hook("stop", _stop_payload("s1", workdir, False), env).stdout)["decision"], "block")
@@ -3014,8 +3019,14 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env, state_dir = setup_fn(root / "home", mcp_url)
                     sessions_path = _state_file(h, state_dir, "sessions")
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__create_task", {}, {"task_id": "t-1", "key": "T-1"}), env)
+                    _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__propose_knowledge", {"task_id": "t-1"}, {"key": "R-1", "from_task_key": "T-1"}), env)
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["tasks"]["t-1"]["key"], "T-1")
+                    _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__upload_file", {"task_id": "t-1"}, {"id": "f-1", "key": "F-1"}), env)
+                    _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__link_file", {"task_id": "t-1"}, {"id": "f-2", "key": "F-2"}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
-                    self.assertEqual(json.loads(_run_hook("stop", _stop_payload("s1", workdir), env).stdout)["decision"], "block")
+                    res_block = json.loads(_run_hook("stop", _stop_payload("s1", workdir), env).stdout)
+                    self.assertEqual(res_block["decision"], "block")
+                    self.assertTrue(res_block["reason"].startswith("T-1 has no checkpoint since "))
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__add_checkpoint", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-1", "checkpoint": {"at": int(time.time()) * 1000}}), env)
                     self.assertEqual(_run_hook("stop", _stop_payload("s1", workdir), env).stdout, "")
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__update_task", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-1", "state": "working"}), env)
@@ -3056,6 +3067,12 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     _seed_session(h, state_dir, "sa", mcp_url, start_cwd=str(repo_a), tasks={"t-a": {"key": "T-1", "state": "working", "acquired_at": 1700000000.0, "needs_checkpoint": True, "touched_at": 1.0}})
                     _seed_session(h, state_dir, "swt", mcp_url, start_cwd=str(wt_a), tasks={"t-wt": {"key": "T-1", "state": "working", "acquired_at": 1700000000.0, "needs_checkpoint": True, "touched_at": 1.0}})
                     _seed_session(h, state_dir, "sb", mcp_url, start_cwd=str(repo_b), tasks={"t-b": {"key": "T-2", "state": "working", "acquired_at": 1700000000.0, "needs_checkpoint": True, "touched_at": 1.0}})
+                    outside_sub = root / "outside" / "sub"
+                    outside_sub.mkdir(parents=True)
+                    _run_hook("post-tool-use", _post_tool("so", outside_sub.parent, "mcp__lorebay__create_task", {"agent_id": "a1"}, {"task_id": "t-o", "key": "T-3"}), env)
+                    _run_hook("user-prompt-submit", {"session_id": "so", "cwd": str(outside_sub), "prompt": f"{prefix}lorebay:stop-reminder off"}, env)
+                    _run_hook("session-start", {"session_id": "so-sub", "cwd": str(outside_sub), "source": "startup"}, env)
+                    self.assertEqual(json.loads(_state_file(h, state_dir, "sessions").read_text(encoding="utf-8"))["sessions"]["so-sub"].get("agent_id"), "a1")
                     _write_circuit(h, state_dir, mcp_url, time.time() - 1.0)
                     self.assertEqual(_run_hook("stop", _stop_payload("sa", repo_a), env).stdout, "")
                     self.assertEqual(_run_hook("stop", _stop_payload("swt", wt_a), env).stdout, "")

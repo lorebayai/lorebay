@@ -214,7 +214,7 @@
       ]
     },
     {
-      "workdir": "{repo-b}",
+      "workdir": "{repo-a}",
       "session": "a",
       "turn": "Finish {task_a2}, {task_b}, and {task_c} as done with short results.",
       "expect": [
