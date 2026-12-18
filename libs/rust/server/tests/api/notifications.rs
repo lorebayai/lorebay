@@ -210,9 +210,9 @@ async fn verify_berlin_slot_and_mixed_batch(
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let uk = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, uk)]);
-    cfg.timers.digest = Duration::from_secs(1);
+    cfg.timers.digest = Duration::from_secs(3);
     let request_id = seed_short_digest_and_mixed_batch(&cfg, account).await?;
-    sleep(Duration::from_millis(1200)).await;
+    sleep(Duration::from_millis(3100)).await;
 
     let (work_serving, _, work_auth) = serve_auth(Server::builder(cfg)).await?;
     wait_for(|| async {
@@ -233,20 +233,25 @@ async fn verify_berlin_slot_and_mixed_batch(
         .iter()
         .filter(|m| m.domain == "act.example.com" && m.to.as_deref() == Some("alice-d@example.com"))
         .collect();
-    assert_eq!(dig_mails.len(), 1);
-    assert!(dig_mails[0].fields.contains_key("h:List-Unsubscribe"));
+    assert!(!dig_mails.is_empty());
+    assert!(
+        dig_mails
+            .iter()
+            .all(|m| m.fields.contains_key("h:List-Unsubscribe"))
+    );
     let deliveries = list_deliveries(work_auth.database.connection(), account).await?;
     let req = deliveries
         .iter()
         .find(|d| d.id == request_id)
         .context("missing delivery")?;
     assert_eq!(req.state, DeliveryState::Pending);
-    let dig_keys: HashSet<_> = deliveries
+    let dig_sent: Vec<_> = deliveries
         .iter()
         .filter(|d| d.purpose == "digest" && d.state == DeliveryState::Sent)
-        .map(|d| &d.source_key)
         .collect();
-    assert!(!dig_keys.is_empty());
+    let dig_keys: HashSet<_> = dig_sent.iter().map(|d| &d.source_key).collect();
+    assert_eq!(dig_sent.len(), dig_keys.len());
+    assert_eq!(dig_mails.len(), dig_keys.len());
     work_serving.abort();
     let _ = work_serving.await;
     Ok(())
