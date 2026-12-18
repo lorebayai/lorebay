@@ -8,6 +8,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (schema):** Adds `tenant_id`, parent composite unique keys, and
+  `ON DELETE NO ACTION` composite foreign keys across `member`,
+  `space_knowledge`, `space_person_request`, `space_request_hold`,
+  `space_knowledge_proposal`, `space_knowledge_version`,
+  `space_agent_approval`, `space_request_assignment`, `space_request_rotation`,
+  and `agent_arrival.request_id`, replacing
+  `space_person_request.from_task_id`'s `ON DELETE SET NULL` with explicit
+  clearing in `delete_task`. Recreate development databases.
 - Claude Code and Codex plugins deliver unread session arrivals (`Arrived`) on
   `UserPromptSubmit` within 3 seconds, advance per-session `seen` watermarks
   after flush and on MCP `list_arrivals` responses, and back off for 60 seconds

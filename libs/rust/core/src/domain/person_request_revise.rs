@@ -4,7 +4,7 @@ use typed_builder::TypedBuilder;
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, ensure_path_available};
-use super::person_request_apply::lock_parent_child;
+use super::person_request_apply::{LockedProposalChild, lock_parent_child};
 use super::person_requests::{person_request_result, unknown_request};
 use super::time::now_millis;
 use super::{
@@ -103,12 +103,18 @@ async fn revise_in_space(
         proposal_id,
         changes,
     } = revision;
-    let (mut parent, proposal, identity, _, entry) = lock_parent_child(
+    let LockedProposalChild {
+        mut parent,
+        proposal,
+        identity,
+        entry,
+        ..
+    } = lock_parent_child(
         write,
         caller,
         space,
         item,
-        (&proposal_id, WriteOperation::RevisePersonRequest),
+        (&proposal_id, WriteOperation::RevisePersonRequest, None),
     )
     .await?;
     check_revision_target(caller, &proposal, changes.as_ref())?;

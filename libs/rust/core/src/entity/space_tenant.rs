@@ -30,8 +30,6 @@ pub enum Relation {
     Space,
     #[sea_orm(has_many = "super::space_person::Entity")]
     SpacePerson,
-    #[sea_orm(has_many = "super::space_person_request::Entity")]
-    SpacePersonRequest,
     #[sea_orm(has_many = "super::space_tenant_slug::Entity")]
     SpaceTenantSlug,
 }
@@ -69,12 +67,6 @@ impl Related<super::space::Entity> for Entity {
 impl Related<super::space_person::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePerson.def()
-    }
-}
-
-impl Related<super::space_person_request::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpacePersonRequest.def()
     }
 }
 
