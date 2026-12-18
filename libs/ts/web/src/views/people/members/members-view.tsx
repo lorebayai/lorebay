@@ -72,7 +72,7 @@ const paginationLabels = (noun: "members" | "people"): PaginationLabels => ({
   ),
 });
 
-function RosterLoading() {
+export function RosterLoading() {
   return (
     <div role="status">
       <Delayed>
