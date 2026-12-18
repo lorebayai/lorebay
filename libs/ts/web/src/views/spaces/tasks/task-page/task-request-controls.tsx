@@ -15,6 +15,7 @@ import { viewStateKey } from "../../../../shell/route-navigation";
 import { useTaskActor } from "./frame";
 import type { Ask, RequestPager } from "./model";
 import css from "./task-request-controls.module.css";
+import { isAskForReader } from "./model";
 import type { TaskView } from "./use-task";
 
 export function TaskRequestPager({
@@ -136,7 +137,9 @@ export function TaskQuestionControls({
   }, [answer, view.undoable, view.requestError, view.requestPending]);
 
   const busy = view.requestPending;
-  const responder = ask.answerer || view.scene.viewer;
+  const responder = isAskForReader(ask, view.scene.viewer)
+    ? "you"
+    : ask.answerer || view.scene.viewer;
   const ownOption = { id: "own", label: "Write my own answer" };
   return (
     <div className={css.stack} data-phone={view.phone || undefined}>
@@ -257,6 +260,9 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
       : "Decline approval";
   const eligible = view.canApprovePayment || view.canAcceptFocusedPayment;
   const { answerRecord } = view;
+  const responder = isAskForReader(ask, view.scene.viewer)
+    ? "you"
+    : ask.answerer || view.scene.viewer;
   const busy = view.requestPending;
 
   return (
@@ -273,16 +279,21 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
         }
       />
       {answerRecord ? (
-        <p className={css.receiptLine} role="status">
-          {[
-            answerRecord.words,
-            ask.answerer || view.scene.viewer,
-            answerRecord.date,
-            answerRecord.channel,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
+        <div className={css.receiptBlock}>
+          <p className={css.receiptLine} role="status">
+            {[
+              answerRecord.words,
+              responder,
+              answerRecord.date,
+              answerRecord.channel,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {answerRecord.reason && (
+            <p className={css.receiptReason}>{answerRecord.reason}</p>
+          )}
+        </div>
       ) : declining && (view.canDeclinePayment || view.approvalPending) ? (
         <form
           className={css.form}

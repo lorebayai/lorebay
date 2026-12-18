@@ -149,11 +149,19 @@ export function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
   );
 }
 
-function extraWaitingRequests(task: TaskDetail) {
+function selectedWaitingRequest(task: TaskDetail, primaryRequestId?: string) {
+  return (
+    (primaryRequestId
+      ? task.waiting_requests.find(({ id }) => id === primaryRequestId)
+      : undefined) ?? oldestWaitingRequest(task.waiting_requests)
+  );
+}
+
+function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
   if (task.state !== "waiting") return [];
-  const oldest = oldestWaitingRequest(task.waiting_requests);
-  return task.waiting_requests.length > 1 && oldest
-    ? task.waiting_requests.filter(({ id }) => id !== oldest.id)
+  const selected = selectedWaitingRequest(task, primaryRequestId);
+  return task.waiting_requests.length > 1 && selected
+    ? task.waiting_requests.filter(({ id }) => id !== selected.id)
     : [];
 }
 
@@ -161,9 +169,10 @@ function taskFacts(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
+  primaryRequestId?: string,
 ): Fact[] {
   const agent = agentName(task);
-  const extraWaits = extraWaitingRequests(task);
+  const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent }]
@@ -204,20 +213,21 @@ function waitingStatus(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
+  primaryRequestId?: string,
 ): Status {
-  const oldest = oldestWaitingRequest(task.waiting_requests);
+  const selected = selectedWaitingRequest(task, primaryRequestId);
   const status = {
     kind: "now",
     tone: "wait",
     word: stylesFor.waiting.word,
   } as const;
-  if (!oldest)
+  if (!selected)
     return {
       ...status,
       why: `Updated ${age(task.last_activity_at, clock)} ago`,
     };
-  const hold = waitingLabel(oldest, reader, clock);
-  const more = extraWaitingRequests(task).length;
+  const hold = waitingLabel(selected, reader, clock);
+  const more = extraWaitingRequests(task, selected.id).length;
   const why = [
     hold.key,
     hold.kind,
@@ -241,6 +251,7 @@ function taskStatus(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
+  primaryRequestId?: string,
 ): Status {
   switch (task.state) {
     case "planned": {
@@ -264,7 +275,7 @@ function taskStatus(
       };
     }
     case "waiting":
-      return waitingStatus(task, reader, clock);
+      return waitingStatus(task, reader, clock, primaryRequestId);
     case "done":
       return settledStatus(
         task,
@@ -868,8 +879,8 @@ export function projectTask(
     sponsor: task.person,
     agent,
     status: task.state,
-    ...taskStatus(task, reader, clock),
-    facts: taskFacts(task, reader, clock),
+    ...taskStatus(task, reader, clock, waitingRequest?.id),
+    facts: taskFacts(task, reader, clock, waitingRequest?.id),
     headline: result?.headline ?? undefined,
     ask,
     comments: 0,

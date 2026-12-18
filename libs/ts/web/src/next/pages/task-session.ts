@@ -811,21 +811,22 @@ function formatClockTime(iso: string, timeZone: string): string | undefined {
 
 function formatBeatenBy(
   beatenBy: {
-    by: { name: string };
+    by: { id?: string; name: string };
     channel: string;
     at: string;
   },
   timeZone: string,
+  reader?: string,
 ) {
   const at = formatClockTime(beatenBy.at, timeZone);
   const rawChannel = beatenBy.channel.trim();
   const channel =
     rawChannel.toLowerCase() === "on the web" ? "on the web" : rawChannel;
-  return `${[
-    `Already answered by ${beatenBy.by.name}`,
-    channel,
-    at ? `at ${at}` : "",
-  ]
+  const who =
+    reader && beatenBy.by.id && beatenBy.by.id === reader
+      ? "you"
+      : beatenBy.by.name;
+  return `${[`Already answered by ${who}`, channel, at ? `at ${at}` : ""]
     .filter(Boolean)
     .join(" ")}.`;
 }
@@ -853,6 +854,7 @@ export function useTaskDecision(
   initialHolds: readonly InitialHold[],
   onDone: () => void,
   timeZone = "UTC",
+  reader?: string,
 ) {
   const [entries, setEntries] = useState<Record<string, DecisionEntry>>(() =>
     entriesFromInitialHolds(initialHolds, Date.now()),
@@ -1028,7 +1030,7 @@ export function useTaskDecision(
         return {
           ok: false,
           code: "request.already_decided",
-          error: formatBeatenBy(hold.beaten_by, timeZone),
+          error: formatBeatenBy(hold.beaten_by, timeZone, reader),
         };
       }
       const isHeld = Boolean(
@@ -1133,7 +1135,7 @@ export function useTaskDecision(
         return {
           ok: false,
           code: "request.already_decided",
-          error: formatBeatenBy(hold.beaten_by, timeZone),
+          error: formatBeatenBy(hold.beaten_by, timeZone, reader),
         };
       }
       const clearedKey = entries[ask.id]?.syncedKey;
@@ -1214,6 +1216,10 @@ export function useTaskDecision(
         requestVersion: decision.version,
         words:
           decision.operation === "approve_request" ? "Approved" : "Declined",
+        reason:
+          decision.operation === "decline_request"
+            ? decision.reason?.trim() || undefined
+            : undefined,
         date: "just now",
         channel: "on the web",
       };

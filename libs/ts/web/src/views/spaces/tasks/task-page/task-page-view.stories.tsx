@@ -1450,6 +1450,7 @@ function DecisionHarness({
           id: "T-94",
           key: "T-94",
           title: "Deploy orders-worker 2026.12.4",
+          viewer: readOnly ? sample.scene.viewer : "Elena Ortiz",
           why: effectiveReadOnly
             ? "Waiting on Miles Carter for approval"
             : "Waiting on you for approval",
@@ -1481,7 +1482,7 @@ function DecisionHarness({
             : (sample.scene.ask.version ?? 1),
           forReader: !readOnly,
           canDecide: !effectiveReadOnly,
-          answerer: readOnly ? "Miles Carter" : sample.scene.viewer,
+          answerer: readOnly ? "Miles Carter" : "Elena Ortiz",
           title: "Deploy orders-worker 2026.12.4 to production?",
           short: "Approve deploy",
           meanwhile: "Canary instances remain paused until this clears.",
@@ -1636,13 +1637,13 @@ function DecisionHarness({
               word: "Working",
               status: "working",
               tone: "live",
-              why: "Harbor has Elena Ortiz’s answer",
+              why: "Harbor has your answer",
               askGone: true,
             });
             return {
               ok: false,
               code: "request.already_decided",
-              error: "Already answered by Elena Ortiz in chat at 10:24 AM.",
+              error: "Already answered by you in chat at 10:24 AM.",
             };
           }
           if (failOnce && !answerFailed.current) {
@@ -1723,6 +1724,10 @@ function DecisionHarness({
               decision.operation === "approve_request"
                 ? "Approved"
                 : "Declined",
+            reason:
+              decision.operation === "decline_request"
+                ? decision.reason?.trim() || undefined
+                : undefined,
             date: "just now",
             channel: "on the web",
           });
@@ -1843,9 +1848,7 @@ export const ApprovalRetryOnFailure: Story = {
     ).toBeVisible();
     await expect(approve).toBeEnabled();
     await userEvent.click(approve);
-    await expect(
-      await page.findByText(/Approved · Dana Brooks/u),
-    ).toBeVisible();
+    await expect(await page.findByText(/Approved · you/u)).toBeVisible();
   },
 };
 
@@ -1932,6 +1935,18 @@ function MultiHoldHarness({
   const currentAnswer = currentAsk
     ? (answersById[currentAsk.id] ?? null)
     : null;
+  const holdLabel =
+    currentAsk?.id === "R-34"
+      ? "R-34 · Approval · Asked 4 hours ago"
+      : currentAsk
+        ? "R-32 · Question · Asked 14 hours ago"
+        : undefined;
+  const more = visibleHolds.length - 1;
+  const why = holdLabel
+    ? more > 0
+      ? `${holdLabel} · ${String(more)} more ${more === 1 ? "request" : "requests"} waiting`
+      : holdLabel
+    : "Resumed after all requests resolved";
 
   return (
     <StoryAppFrame
@@ -1945,12 +1960,7 @@ function MultiHoldHarness({
           ask: currentAsk,
           word: visibleHolds.length > 0 ? "Waiting" : "Working",
           tone: visibleHolds.length > 0 ? "wait" : "live",
-          why:
-            visibleHolds.length > 1
-              ? "R-32 · Question · Asked 14 hours ago · 1 more request waiting"
-              : currentAsk?.id === "R-34"
-                ? "R-34 · Approval · Asked 4 hours ago"
-                : "Resumed after all requests resolved",
+          why,
         }}
         navigation={sampleNavigation(sharedFrame, undefined, true)}
         webBase="https://lorebay.example"
@@ -2255,7 +2265,10 @@ export const DeployApprovalDecline: Story = {
       await page.findByRole("button", { name: "Decline approval" }),
     );
     await expect(
-      await page.findByText(/Declined · Dana Brooks · just now/u),
+      await page.findByText(/Declined · you · just now/u),
+    ).toBeVisible();
+    await expect(
+      await page.findByText("Wait until database migration finishes."),
     ).toBeVisible();
   },
 };
@@ -2275,7 +2288,10 @@ export const DeployApprovalDeclinePhone: Story = {
       await page.findByRole("button", { name: "Decline approval" }),
     );
     await expect(
-      await page.findByText(/Declined · Dana Brooks · just now/u),
+      await page.findByText(/Declined · you · just now/u),
+    ).toBeVisible();
+    await expect(
+      await page.findByText("Wait until database migration finishes."),
     ).toBeVisible();
   },
 };
@@ -2400,10 +2416,9 @@ export const QuestionBeatenPick: Story = {
       await page.findByRole("button", { name: /^Dec 12/u }),
     );
     await expect(
-      await page.findByText(
-        "Already answered by Elena Ortiz in chat at 10:24 AM.",
-      ),
+      await page.findByText("Already answered by you in chat at 10:24 AM."),
     ).toBeVisible();
+    await expect(await page.findByText(/has your answer/u)).toBeVisible();
   },
 };
 
@@ -2424,10 +2439,9 @@ export const QuestionBeatenPickPhone: Story = {
       await page.findByRole("button", { name: /^Dec 12/u }),
     );
     await expect(
-      await page.findByText(
-        "Already answered by Elena Ortiz in chat at 10:24 AM.",
-      ),
+      await page.findByText("Already answered by you in chat at 10:24 AM."),
     ).toBeVisible();
+    await expect(await page.findByText(/has your answer/u)).toBeVisible();
   },
 };
 
@@ -2575,7 +2589,9 @@ export const CompareAttempts: Story = {
         1,
       );
       await expect(view.getByText("To review")).toBeVisible();
-      await expect(view.getByText(/Waiting on you/u)).toBeVisible();
+      await expect(
+        view.getAllByText(/Waiting on you/u).length,
+      ).toBeGreaterThanOrEqual(2);
     });
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
@@ -2607,7 +2623,15 @@ export const CompareAttempts: Story = {
       await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
         1,
       );
+      await expect(
+        view.getAllByText(/Waiting on you/u).length,
+      ).toBeGreaterThanOrEqual(2);
+      await expect(view.getByText(/v2 to review/u)).toBeVisible();
+      await expect(
+        view.getAllByRole("button", { name: /Accept version 2|^Review$/u })[0],
+      ).toBeVisible();
     });
+    versionSelect.blur();
   },
 };
 
@@ -2824,20 +2848,51 @@ export const NewerResultArrived: Story = {
   args: { state: "served-version-changed" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    if (!page.queryByRole("button", { name: "Accept version 1" })) {
+      await userEvent.click(
+        await view.findByRole("button", { name: /Review/u }),
+      );
+    }
     await userEvent.click(
-      await view.findByRole("button", { name: "Accept version 1" }),
+      await page.findByRole("button", { name: "Accept version 1" }),
     );
     await expect(
-      await view.findByText(
+      await page.findByText(
+        "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
+      ),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Review version 2" }),
+    ).toBeVisible();
+  },
+};
+
+export const NewerResultArrivedSwitch: Story = {
+  name: "A newer result arrived · switches to version 2",
+  args: { state: "served-version-changed" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    if (!page.queryByRole("button", { name: "Accept version 1" })) {
+      await userEvent.click(
+        await view.findByRole("button", { name: /Review/u }),
+      );
+    }
+    await userEvent.click(
+      await page.findByRole("button", { name: "Accept version 1" }),
+    );
+    await expect(
+      await page.findByText(
         "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
       ),
     ).toBeVisible();
     await userEvent.click(
-      await view.findByRole("button", { name: "Review version 2" }),
+      await page.findByRole("button", { name: "Review version 2" }),
     );
     await waitFor(async () => {
       await expect(
-        view.getByRole("button", { name: "Accept version 2" }),
+        page.getByRole("button", { name: "Accept version 2" }),
       ).toBeVisible();
     });
   },

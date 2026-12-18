@@ -239,6 +239,7 @@ export function TaskClient({
       router.refresh();
     },
     clock.timeZone,
+    reader,
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref
