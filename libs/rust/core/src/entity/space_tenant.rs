@@ -20,6 +20,12 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::agent_activity::Entity")]
     AgentActivity,
+    #[sea_orm(has_many = "super::agent_arrival::Entity")]
+    AgentArrival,
+    #[sea_orm(has_many = "super::agent_arrival_ack::Entity")]
+    AgentArrivalAck,
+    #[sea_orm(has_one = "super::agent_arrival_counter::Entity")]
+    AgentArrivalCounter,
     #[sea_orm(has_many = "super::space::Entity")]
     Space,
     #[sea_orm(has_many = "super::space_person::Entity")]
@@ -33,6 +39,24 @@ pub enum Relation {
 impl Related<super::agent_activity::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AgentActivity.def()
+    }
+}
+
+impl Related<super::agent_arrival::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentArrival.def()
+    }
+}
+
+impl Related<super::agent_arrival_ack::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentArrivalAck.def()
+    }
+}
+
+impl Related<super::agent_arrival_counter::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentArrivalCounter.def()
     }
 }
 

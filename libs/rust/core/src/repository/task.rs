@@ -261,6 +261,24 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn lock_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        self.lock_ids_with(ids, LockType::NoKeyUpdate).await
+    }
+
+    pub async fn share_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = self
+            .query()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Share);
+        }
+        query.all(self.connection).await
+    }
+
+    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<(), DbErr> {
         if ids.is_empty() {
             return Ok(());
         }
@@ -269,7 +287,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .filter(Column::Id.is_in(ids.iter().copied()))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::NoKeyUpdate);
+            query = query.lock(lock);
         }
         query.all(self.connection).await?;
         Ok(())

@@ -414,7 +414,7 @@ async fn submit_batches(
 ) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
     let task_id = task.map(|task| task.id);
     let batches = prepare_batches(write, caller, space, task_id, contents).await?;
-    persist_batches(write.transaction(), &batches).await?;
+    persist_batches(write, &batches).await?;
     let mut rows = Vec::new();
     let mut selected = Vec::new();
     let mut removals = Vec::new();
@@ -558,9 +558,25 @@ async fn prepare_batches(
 }
 
 async fn persist_batches(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     batches: &[PreparedBatch],
 ) -> Result<(), PersonRequestError> {
+    let mut arrivals = Vec::new();
+    let mut tenant_id = None;
+    for batch in batches {
+        if batch.opened
+            && let Some(person_id) = batch.parent.waits_on
+        {
+            tenant_id = Some(batch.parent.tenant_id);
+            arrivals.push(super::request_arrivals::NewArrival::request(
+                batch.parent.space_id,
+                person_id,
+                batch.parent.id,
+                batch.parent.from_task_id,
+                batch.parent.created_at,
+            ));
+        }
+    }
     let parents = batches
         .iter()
         .filter(|batch| batch.opened)
@@ -573,15 +589,18 @@ async fn persist_batches(
         .map(IntoActiveModel::into_active_model)
         .collect();
     PersonRequestRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .insert_many(parents)
         .await?;
     KnowledgeProposalRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .insert_many(proposals)
         .await?;
+    if let Some(tenant_id) = tenant_id {
+        write.queue_arrivals(tenant_id, arrivals);
+    }
     Ok(())
 }
 
