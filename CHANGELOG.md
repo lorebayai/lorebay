@@ -878,6 +878,8 @@ that depends on a crate under `libs/rust/` can observe.
   while the server still holds it. Once the server removes the key, the same
   call writes again. A call that overlaps the first can return the saved answer,
   `idempotency.in_progress` or, on SQLite, `server.timeout`.
+- The web app serves an org's page at `/<org>`: your spaces with their people,
+  agents and Knowledge counts, search, and Create a space.
 
 ### Changed
 
