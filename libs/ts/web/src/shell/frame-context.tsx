@@ -8,6 +8,7 @@ export const FrameContext = createContext<
       navigate?: (href: string) => void | Promise<void>;
       scope: "person" | "namespace" | undefined;
       lastSpace?: { id: string; section?: SpaceSection };
+      leave?: () => () => void;
     }
   | undefined
 >(undefined);
