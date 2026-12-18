@@ -56,6 +56,11 @@ mod helpers;
 mod isolation;
 mod knowledge;
 mod person_requests;
+#[expect(
+    clippy::unwrap_used,
+    reason = "personal context assertions fail the scenario"
+)]
+mod personal_context;
 mod task_claims;
 #[expect(
     clippy::unwrap_used,

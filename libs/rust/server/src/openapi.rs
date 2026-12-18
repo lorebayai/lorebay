@@ -179,7 +179,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
         "/v1/namespaces/{namespace}/inbox"
         | "/v1/namespaces/{namespace}/inbox/{update}"
-        | "/v1/namespaces/{namespace}/inbox/counts" => &["web_api", "inbox"],
+        | "/v1/namespaces/{namespace}/inbox/counts"
+        | "/v1/namespaces/{namespace}/inbox/mark-read" => &["web_api", "inbox"],
         _ => &["web_api"],
     }
 }

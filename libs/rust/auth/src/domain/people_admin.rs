@@ -407,7 +407,12 @@ async fn run_fresh_write<T>(
     }
     state
         .library
-        .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
+        .finish_write_with_erasures(
+            tx,
+            &outcome.records,
+            &outcome.erasure_records,
+            outcome.rate_limit_reservation,
+        )
         .await?;
     Ok(outcome.value)
 }

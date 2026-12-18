@@ -267,6 +267,66 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    /// Locks candidate human (`FOR NO KEY UPDATE`) and optional agent (`FOR SHARE`) member rows in ascending ID order.
+    pub async fn lock_personal_context_members(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        person_id: Uuid,
+        agent_id: Option<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut filter = Condition::any().add(
+            Condition::all()
+                .add(Column::AccountId.eq(person_id))
+                .add(Column::AgentId.is_null()),
+        );
+        if let Some(agent_id) = agent_id {
+            filter = filter.add(Column::AgentId.eq(agent_id));
+        }
+        let candidates: Vec<(Uuid, Option<Uuid>)> = Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::AgentId])
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(filter)
+            .order_by_asc(Column::Id)
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        let postgres = self.connection.get_database_backend() == DbBackend::Postgres;
+        let mut locked = Vec::with_capacity(candidates.len());
+        for (member_id, row_agent) in candidates {
+            let mut query = Entity::find_by_id(member_id).filter(Column::TenantId.eq(tenant_id));
+            if postgres {
+                let lock = if row_agent.is_some() {
+                    LockType::Share
+                } else {
+                    LockType::NoKeyUpdate
+                };
+                query = query.lock(lock);
+            }
+            if let Some(row) = query.one(self.connection).await? {
+                locked.push(row);
+            }
+        }
+        Ok(locked)
+    }
+
+    pub async fn rotate_context_revision(
+        &self,
+        tenant_id: Uuid,
+        member_id: Uuid,
+        new_revision: Uuid,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Id.eq(member_id))
+            .col_expr(Column::ContextRevision, Expr::value(new_revision))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn agent_memberships(
         &self,
         agent: Uuid,

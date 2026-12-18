@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use futures_util::future::BoxFuture;
 use lorebay_auth::{Identity, MCP_SURFACE, caller_resolver};
 use lorebay_core::{
     CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake, LibraryInterfaces,
-    LibrarySettings, LibraryState,
+    LibrarySettings, LibraryState, PersonalContextJournal,
 };
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
+use lorebay_storage::{BlobStore, ErasureRecord, ErasureRegistry, journal_entry};
 use lorebay_types::{Bases, Clock, Parts};
 
 /// Uses the public origin and the host's MCP server name for client-visible metadata.
@@ -62,8 +64,37 @@ pub(crate) fn library_state(
                     .context("missing change consumers")?,
                 parts.get::<EventWake>().context("missing EventWake")?,
             ))
+            .personal_context_erasure(Arc::new(PersonalContextErasure {
+                blobs: parts
+                    .get::<Arc<dyn BlobStore>>()
+                    .context("missing BlobStore")?,
+                database: database.clone(),
+                registry: parts
+                    .get::<ErasureRegistry>()
+                    .context("missing ErasureRegistry")?,
+            }))
             .build(),
     )
+}
+
+struct PersonalContextErasure {
+    blobs: Arc<dyn BlobStore>,
+    database: Database,
+    registry: ErasureRegistry,
+}
+
+impl PersonalContextJournal for PersonalContextErasure {
+    fn registry(&self) -> &ErasureRegistry {
+        &self.registry
+    }
+
+    fn journal<'a>(&'a self, record: &'a ErasureRecord) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            journal_entry(&self.database, self.blobs.as_ref(), record)
+                .await
+                .map_err(anyhow::Error::from)
+        })
+    }
 }
 
 mod database;

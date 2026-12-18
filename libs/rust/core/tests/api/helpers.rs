@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::env;
 use std::mem::take;
 use std::panic::{AssertUnwindSafe, resume_unwind};
@@ -14,15 +15,17 @@ use lorebay_core::{
     Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy, CallerResolver,
     CheckpointAdded, CreatedTask, DatabaseTransactions, Entitlements, FileAt, FileStreams,
     LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore,
-    NewCheckpoint, NewSpace, NewTenant, OperationWriteRecord, PageOptions, PersonDetails, Refusal,
+    NewCheckpoint, NewSpace, NewTenant, OperationWriteRecord, PageOptions, PersonDetails,
+    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextJournal, Refusal,
     RefusalKind, Space, SpaceError, SpaceReference, StorePart, StoreReport, TaskFilters,
     TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind,
     Write, WriteRecord, WriteScope, add_checkpoint, add_person, create_space, create_task,
-    create_tenant, delete_agent_file, put_agent_file_part, read_task, report_agent_file,
-    space_of_target, start_agent_file_store,
+    create_tenant, delete_agent_file, personal_context_purge_function, put_agent_file_part,
+    read_task, report_agent_file, space_of_target, start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
-use lorebay_storage::{ErasureRegistry, purge_functions};
+use lorebay_http::RateLimitStore;
+use lorebay_storage::{ErasureRecord, ErasureRegistry, purge_functions};
 use lorebay_testkit::database::{postgres, sqlite};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
@@ -56,6 +59,7 @@ pub struct Fixture {
     pub state: LibraryState,
     pub streams: FileStreams,
     _directory: super::agent_file_stores::support::Directory,
+    pub personal_context_erasure: Arc<PersonalContextErasure>,
     pub registry: ErasureRegistry,
     pub agent: Caller,
     pub person: Caller,
@@ -496,8 +500,11 @@ pub struct Gates {
     pub before_commit_number: Option<(usize, Arc<Gate>)>,
     pub report_pid: Option<mpsc::UnboundedSender<i32>>,
     pub records: Option<Records>,
+    pub caller: Option<Arc<dyn CallerResolver>>,
     pub caller_policy: Option<Arc<dyn CallerPolicy>>,
     pub entitlements: Option<Arc<dyn Entitlements>>,
+    pub personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
+    pub rate_limits: Option<Arc<dyn RateLimitStore>>,
 }
 
 pub struct RefuseRead {
@@ -609,6 +616,92 @@ impl CallerResolver for NoIdentity {
         _extensions: &'a Extensions,
     ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async { Ok(None) })
+    }
+}
+
+pub struct PersonalContextErasure {
+    entries: Mutex<Vec<ErasureRecord>>,
+    registry: ErasureRegistry,
+}
+
+impl PersonalContextErasure {
+    pub fn new(registry: ErasureRegistry) -> Self {
+        Self {
+            entries: Mutex::new(Vec::new()),
+            registry,
+        }
+    }
+
+    pub fn entries(&self) -> Vec<ErasureRecord> {
+        self.entries.lock().unwrap().clone()
+    }
+}
+
+impl PersonalContextJournal for PersonalContextErasure {
+    fn registry(&self) -> &ErasureRegistry {
+        &self.registry
+    }
+
+    fn journal<'a>(&'a self, record: &'a ErasureRecord) -> BoxFuture<'a, Result<()>> {
+        self.entries.lock().unwrap().push(record.clone());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[derive(Default)]
+pub struct TestCallerResolver {
+    access: Mutex<HashMap<String, PersonalContextAccess>>,
+    agents: Mutex<HashMap<uuid::Uuid, PersonalContextAgentWriter>>,
+}
+
+impl TestCallerResolver {
+    pub fn set_access(&self, sign_in_id: impl Into<String>, access: PersonalContextAccess) {
+        self.access
+            .lock()
+            .unwrap()
+            .insert(sign_in_id.into(), access);
+    }
+
+    pub fn set_agent_writer(&self, agent_id: uuid::Uuid, writer: PersonalContextAgentWriter) {
+        self.agents.lock().unwrap().insert(agent_id, writer);
+    }
+}
+
+impl CallerResolver for TestCallerResolver {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn personal_context_access_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<PersonalContextAccess>> {
+        let key = if caller.is_agent() {
+            caller.agent_sign_in_id.as_deref()
+        } else {
+            caller.person_sign_in_id.as_deref()
+        };
+        let access = key
+            .and_then(|id| self.access.lock().unwrap().get(id).copied())
+            .unwrap_or(PersonalContextAccess::Ineligible(
+                lorebay_core::IneligibleReason::Unverified,
+            ));
+        Box::pin(async move { Ok(access) })
+    }
+
+    fn agent_writer_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: uuid::Uuid,
+        agent_id: uuid::Uuid,
+    ) -> BoxFuture<'a, Result<Option<PersonalContextAgentWriter>>> {
+        let writer = self.agents.lock().unwrap().get(&agent_id).cloned();
+        Box::pin(async move { Ok(writer) })
     }
 }
 
@@ -1025,21 +1118,57 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         }),
         ..person.clone()
     };
-    let state = state(database.clone(), Gates::default());
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new())
+        .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
+        .unwrap();
+    let personal_context_erasure = Arc::new(PersonalContextErasure::new(registry.clone()));
+    let state = state(
+        database.clone(),
+        Gates {
+            personal_context_erasure: Some(personal_context_erasure.clone()),
+            ..Gates::default()
+        },
+    );
     Fixture {
         runtime,
         database,
         state,
         streams,
         _directory: directory,
-        registry: ErasureRegistry::new(purge_functions(), Vec::new()).unwrap(),
+        personal_context_erasure,
+        registry,
         agent,
         person,
     }
 }
 
 fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
+    let settings = test_settings(&mut gates);
+    LibraryState::new(settings, test_interfaces(database, gates)).unwrap()
+}
+
+fn test_settings(gates: &mut Gates) -> LibrarySettings {
     let request_kinds = take(&mut gates.request_kinds);
+    let task_timers = gates.task_timers.take().unwrap_or_default();
+    let request_reminder = gates
+        .request_reminder
+        .take()
+        .unwrap_or_else(|| Duration::from_secs(14_400));
+    LibrarySettings::builder()
+        .request_kinds(request_kinds)
+        .task_timers(task_timers)
+        .request_reminder(request_reminder)
+        .web_base("http://localhost")
+        .public_url("http://localhost".to_owned())
+        .mcp_path("/mcp".to_owned())
+        .server_name("test".to_owned())
+        .server_version("0".to_owned())
+        .authorization_server("http://localhost".to_owned())
+        .build()
+}
+
+fn test_interfaces(database: DatabaseConnection, mut gates: Gates) -> LibraryInterfaces {
+    let caller = gates.caller.take().unwrap_or_else(|| Arc::new(NoIdentity));
     let caller_policy = gates
         .caller_policy
         .take()
@@ -1052,37 +1181,33 @@ fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
         .clock
         .take()
         .unwrap_or_else(|| Arc::new(lorebay_types::SystemClock));
-    let task_timers = gates.task_timers.take().unwrap_or_default();
-    let request_reminder = gates
-        .request_reminder
-        .take()
-        .unwrap_or_else(|| Duration::from_secs(14_400));
-    let interfaces = LibraryInterfaces::builder()
-        .clock(clock)
-        .caller(Arc::new(NoIdentity))
-        .caller_policy(caller_policy)
-        .database(Arc::new(Transactions {
-            database,
-            gates,
-            commits: AtomicUsize::new(0),
-        }))
-        .entitlements(entitlements)
-        .build();
-    LibraryState::new(
-        LibrarySettings::builder()
-            .request_kinds(request_kinds)
-            .task_timers(task_timers)
-            .request_reminder(request_reminder)
-            .web_base("http://localhost")
-            .public_url("http://localhost".to_owned())
-            .mcp_path("/mcp".to_owned())
-            .server_name("test".to_owned())
-            .server_version("0".to_owned())
-            .authorization_server("http://localhost".to_owned())
-            .build(),
-        interfaces,
-    )
-    .unwrap()
+    let erasure = gates.personal_context_erasure.take();
+    let rate_limits = gates.rate_limits.take();
+    let database: Arc<dyn DatabaseTransactions> = Arc::new(Transactions {
+        database,
+        gates,
+        commits: AtomicUsize::new(0),
+    });
+    macro_rules! interfaces {
+        ($($method:ident($arg:expr)),*) => {
+            LibraryInterfaces::builder()
+                .clock(clock)
+                .caller(caller)
+                .caller_policy(caller_policy)
+                .database(database)
+                .entitlements(entitlements)
+                $(.$method($arg))*
+                .build()
+        };
+    }
+    match (erasure, rate_limits) {
+        (Some(erasure), Some(rate_limits)) => {
+            interfaces!(personal_context_erasure(erasure), rate_limits(rate_limits))
+        }
+        (Some(erasure), None) => interfaces!(personal_context_erasure(erasure)),
+        (None, Some(rate_limits)) => interfaces!(rate_limits(rate_limits)),
+        (None, None) => interfaces!(),
+    }
 }
 
 struct Migrator;
@@ -1094,6 +1219,7 @@ impl MigratorTrait for Migrator {
             lorebay_core::migrations(),
             lorebay_storage::migrations(),
             lorebay_jobs::migrations(),
+            lorebay_http::migrations(),
         ]
         .into_iter()
         .flatten()

@@ -223,6 +223,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddPerson
             | WriteOperation::AddRequestReminders
             | WriteOperation::ApprovePersonRequest
+            | WriteOperation::ApprovePersonalContextProposal
             | WriteOperation::ChangeKnowledgeEntry
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
@@ -247,7 +248,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeleteExpiredAuthorizationCodes
             | WriteOperation::DeleteExpiredDeviceSignInRequests
             | WriteOperation::DeleteExpiredSignIns
+            | WriteOperation::DeclinePersonalContextProposal
             | WriteOperation::DeleteKnowledgeEntry
+            | WriteOperation::DeletePersonalContext
             | WriteOperation::DeleteSession
             | WriteOperation::DeleteReplacedRefreshTokens
             | WriteOperation::DeleteTask
@@ -259,7 +262,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::EndAbandonedStores
             | WriteOperation::FinishTask
             | WriteOperation::LinkFile
+            | WriteOperation::MarkInboxRead
             | WriteOperation::PassPersonRequest
+            | WriteOperation::ProposePersonalContext
             | WriteOperation::RefuseAgentFile
             | WriteOperation::RegisterAgentFile
             | WriteOperation::RejectPersonRequest
@@ -272,6 +277,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::WithdrawRequest
             | WriteOperation::RevisePersonRequest
             | WriteOperation::RollBackKnowledgeEntry
+            | WriteOperation::SetPersonalContext
             | WriteOperation::StartTask
             | WriteOperation::SubmitPersonRequest
             | WriteOperation::VerifyTask => ready(Ok(Preview::default())).boxed(),

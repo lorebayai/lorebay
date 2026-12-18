@@ -289,11 +289,32 @@ pub(super) async fn check_space(
     slug: &str,
     allowed_roles: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
+    check_space_in(access, caller, slug, allowed_roles, true).await
+}
+
+pub(super) async fn check_space_unlocked(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    slug: &str,
+    allowed_roles: &[SpaceRole],
+) -> Result<AuthorizedSpace, SpaceAccessError> {
+    check_space_in(access, caller, slug, allowed_roles, false).await
+}
+
+async fn check_space_in(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    slug: &str,
+    allowed_roles: &[SpaceRole],
+    lock_agent: bool,
+) -> Result<AuthorizedSpace, SpaceAccessError> {
     let handle = access.handle();
     handle.check_live_tenant(&caller.tenant_id).await?;
     let (space, slug) = tenant_space(handle.transaction(), caller, slug).await?;
     access.check_space(&space.id.to_string())?;
-    share_agent_membership(handle, caller, space.id).await?;
+    if lock_agent {
+        share_agent_membership(handle, caller, space.id).await?;
+    }
     let (role, admitted_at) =
         role_and_admission_in_space(handle.transaction(), caller, &space.id.to_string())
             .await?
@@ -422,7 +443,7 @@ pub(crate) async fn roles_in_spaces(
     Ok(roles)
 }
 
-async fn refuse_membership(
+pub(super) async fn refuse_membership(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     member: &member::Model,
