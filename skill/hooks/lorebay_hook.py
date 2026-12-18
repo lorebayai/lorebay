@@ -789,6 +789,18 @@ def _record_repo_agent(
     doc["repo_agents"] = _prune_repo_agents(repo_agents)
 
 
+def _two_agents_worked(sessions_doc: dict[str, Any], mcp_url: str, repo_root: str | None) -> bool:
+    if not repo_root:
+        return False
+    repo_agents_map = sessions_doc.get("repo_agents") if isinstance(sessions_doc.get("repo_agents"), dict) else {}
+    repo_agents_rec = repo_agents_map.get(f"{mcp_url}|{repo_root}")
+    return bool(
+        isinstance(repo_agents_rec, dict)
+        and isinstance(repo_agents_rec.get("agents"), list)
+        and len(repo_agents_rec["agents"]) >= 2
+    )
+
+
 def _parse_timestamp(value: Any) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         ts = float(value)
@@ -1020,14 +1032,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         git_loc = _git_locations_for_cwd(start_cwd, deadline=deadline)
         repo_root = git_loc[0] if git_loc else None
         found = resolve_saved_choice_entry(choices_doc, start_cwd, mcp_url, deadline=deadline, git_loc=git_loc)
-        repo_agents_map = sessions_doc.get("repo_agents") if isinstance(sessions_doc.get("repo_agents"), dict) else {}
-        repo_agents_rec = repo_agents_map.get(f"{mcp_url}|{repo_root}") if repo_root else None
-        two_agents_worked = bool(
-            repo_root
-            and isinstance(repo_agents_rec, dict)
-            and isinstance(repo_agents_rec.get("agents"), list)
-            and len(repo_agents_rec["agents"]) >= 2
-        )
+        two_agents_worked = _two_agents_worked(sessions_doc, mcp_url, repo_root)
         if found is None:
             effective_choice: dict[str, Any] = {}
             agent_id = None
@@ -1168,7 +1173,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             updated["user_answered_agent_prompt"] = False
             updated["server"] = mcp_url
             updated["tenant"] = updated.get("tenant") or namespace
-            raw_start = updated.get("start_cwd") if _normalize_url(updated.get("server")) == mcp_url else None
+            raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
             updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
             updated["updated_at"] = time.time()
             current[session_id] = updated
@@ -1459,8 +1464,9 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
         covering = resolve_saved_choice_entry(choices_doc, real_cwd, mcp_url, deadline=deadline, git_loc=git_loc)
         if covering is not None:
             c_scope, c_key, c_entry = covering
-            _, _, detected_agent, _, _, _ = _detect_choice_edit(f"{c_scope}:{c_key}", c_entry, snapshots)
-            effective_agent = detected_agent
+            is_confirmed, _, detected_agent, _, _, _ = _detect_choice_edit(f"{c_scope}:{c_key}", c_entry, snapshots)
+            if is_confirmed or not _two_agents_worked(read_json(paths["sessions"]), mcp_url, repo_root):
+                effective_agent = detected_agent
 
     params: dict[str, str] = {"check": "true"}
     if effective_agent:
@@ -2154,7 +2160,7 @@ def _record_lorebay_tool_use(
                 updated["user_answered_agent_prompt"] = False
                 updated["server"] = mcp_url
                 updated["tenant"] = updated.get("tenant") or namespace
-                raw_start = updated.get("start_cwd") if _normalize_url(updated.get("server")) == mcp_url else None
+                raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
                 updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else fallback_start
                 updated["updated_at"] = time.time()
                 current[session_id] = updated

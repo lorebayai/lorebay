@@ -3701,7 +3701,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             choices_path = _state_file(harness, state_dir, "choices")
             _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)
             _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__get_session_start", {}, {"agent": {"id": "agent-harbor", "name": "Harbor"}, "space": {"id": "space-alpha", "slug": "alpha"}}), env)
-            _seed_session(harness, state_dir, "s-other", mcp_url, start_cwd=str(repo), agent_id="agent-other")
+            self.assertEqual(len(json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["repo_agents"][f"{mcp_url}|{repo}"]["agents"]), 2)
             doc = json.loads(choices_path.read_text(encoding="utf-8"))
             doc["repositories"][str(repo)]["agent_name"] = "Tern"
             doc["repositories"][str(repo)]["space_slug"] = "ops"
@@ -3858,6 +3858,36 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 thread.join(timeout=3.0)
                 self.assertIn("Welcome Tern", results[0].stdout)
                 self.assertEqual(json.loads(choices_path.read_text(encoding="utf-8"))["repositories"], {})
+
+    def test_choose_space_only_after_two_agents_refuses_without_agent(self):
+        responder = (
+            lambda q, _a, _c: (200, {"agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]})
+            if "agent_id" not in q
+            else (200, {"agent": {"id": q["agent_id"][0], "name": "Tern"}, "space": {"id": "s-ops", "slug": "ops"}})
+        )
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                repo = _init_git_repo(Path(tmp) / "repo")
+                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+                _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__claim_task", {"agent_id": "a1"}, {"task_id": "t1", "key": "T-1", "state": "working"}), env)
+                _run_hook("post-tool-use", _post_tool("s2", repo, "mcp__lorebay__claim_task", {"agent_id": "a2"}, {"task_id": "t2", "key": "T-2", "state": "working"}), env)
+                choices_path = _state_file(harness, state_dir, "choices")
+                before = choices_path.read_bytes()
+                res = _run_hook("user-prompt-submit", {"session_id": "s2", "cwd": str(repo), "prompt": f"{prefix}lorebay:choose --space ops"}, env)
+                self.assertIn("pass --agent <name>", json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"])
+                self.assertEqual(choices_path.read_bytes(), before)
+
+    def test_mark_mcp_awaiting_replaces_old_server_start_cwd(self):
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness), tempfile.TemporaryDirectory() as tmp:
+                mcp_url = "https://lorebay.example.com/mcp/acme"
+                new_repo = _init_git_repo(Path(tmp) / "new-repo")
+                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url, token=None)
+                _write_circuit(harness, state_dir, mcp_url, time.time() + 60.0)
+                sessions_path = _seed_session(harness, state_dir, "s1", "https://old.lorebay.example.com/mcp/acme", start_cwd="/old/repo")
+                _run_hook("post-tool-use", _post_tool("s1", new_repo, "mcp__lorebay__get_session_start", {}, {"agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}), env)
+                self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["start_cwd"], str(new_repo))
 
 
 if __name__ == "__main__":

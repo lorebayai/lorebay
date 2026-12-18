@@ -9081,6 +9081,7 @@ async fn check_session_start_refuses_unknown_agent_or_non_member_space() -> Resu
 
         for query in [
             "check=true&agent_id=Ghost",
+            "check=true&agent_id=tern",
             "check=true&agent_id=Tern&space=team",
             &format!("check=true&agent_id={tern_id}&space=other-space"),
         ] {
