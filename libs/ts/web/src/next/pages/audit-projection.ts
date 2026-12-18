@@ -17,7 +17,7 @@ function namedPerson(
   { id, name }: { id: string; name: string | null },
   people: ReadonlyMap<string, Person>,
 ): AuditPerson {
-  if (name === null) return { id, name: "Former member" };
+  if (name === null) return { id, name: "", former: true };
   return people.get(id)?.removed_at ? { id, name, former: true } : { id, name };
 }
 

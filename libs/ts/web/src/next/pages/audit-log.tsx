@@ -50,7 +50,7 @@ async function readAuditPage(
       limit: 100,
       ...(cursor !== undefined ? { cursor } : {}),
     });
-    if (hidden === undefined && page === 1 && answer.hidden) {
+    if (hidden === undefined && answer.hidden) {
       hidden = answer.hidden;
     }
     const from = Math.max(0, start - offset);

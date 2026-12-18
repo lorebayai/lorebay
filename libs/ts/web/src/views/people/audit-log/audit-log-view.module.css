@@ -43,7 +43,7 @@
 }
 
 .event time {
-  padding-block: calc((var(--avatar-size) - 1lh) / 2);
+  padding-block: calc((var(--avatar-sm-size) - 1lh) / 2);
 }
 
 .loadingActor {
@@ -54,8 +54,8 @@
 
 .loadingMark {
   flex: none;
-  inline-size: var(--avatar-size);
-  block-size: var(--avatar-size);
+  inline-size: var(--avatar-sm-size);
+  block-size: var(--avatar-sm-size);
 }
 
 .loadingTime {
