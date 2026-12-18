@@ -15,6 +15,7 @@ import {
   apiInput,
   type AgentMemberSpace,
 } from "../pages/agents-data";
+import { readAgentPageFacts } from "../pages/agents-enrichment";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 async function readMemberSpaces(
@@ -32,7 +33,8 @@ async function readMemberSpaces(
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    if (!(await getViewer())) return emptyResponse(401);
+    const viewer = await getViewer();
+    if (!viewer) return emptyResponse(401);
     const params = new URL(request.url).searchParams;
     const namespace = liveSlug.safeParse(params.get("namespace"));
     if (!namespace.success) return emptyResponse(400);
@@ -67,8 +69,10 @@ export async function GET(request: Request): Promise<Response> {
       listAgents,
       apiInput(record.slug, agentsQuery(search, memberSpaces), cursor),
     );
+    const viewerId = record.person_id ?? viewer.userId;
+    const facts = await readAgentPageFacts(record.slug, page.items, viewerId);
     return Response.json(
-      { page, nowMs: Date.now() },
+      { page, facts, nowMs: Date.now() },
       { headers: privateHeaders },
     );
   } catch (error) {

@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import type { AgentListPage } from "../../api/agents";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
@@ -31,6 +32,7 @@ import {
   toSearch,
   uiFilters,
   type AgentMemberSpace,
+  type AgentPageFacts,
   type AgentsQuery,
 } from "./agents-data";
 import { useAgentDisconnect } from "./use-agent-disconnect";
@@ -50,6 +52,7 @@ export type MyAgentsClientProps = {
   webBase: string;
   source: string;
   initialPage: AgentListPage;
+  initialFacts?: AgentPageFacts;
   initialNowMs: number;
   initialQuery: AgentsQuery;
   preservedNamespace?: string;
@@ -70,6 +73,7 @@ export function MyAgentsClient({
   webBase,
   source,
   initialPage,
+  initialFacts,
   initialNowMs,
   initialQuery,
   preservedNamespace,
@@ -131,6 +135,7 @@ export function MyAgentsClient({
   const roster = useAgentRoster({
     source,
     initialPage,
+    initialFacts,
     initialNowMs,
     namespace: namespace.slug,
     query: initialQuery,
@@ -154,23 +159,6 @@ export function MyAgentsClient({
     onReceipt: setReceipt,
   });
 
-  const formatOptions = {
-    nowMs: roster.nowMs,
-    timeZone,
-    viewerId,
-    namespaceSlug: namespace.slug,
-    webBase,
-  };
-  const liveRecords = roster.liveItems.map(
-    (item) => agentRow(item, formatOptions).record,
-  );
-  const historyRecords = roster.historyItems.flatMap((item) => {
-    const mapped = agentRow(item, formatOptions);
-    return mapped.historyLine
-      ? [{ ...mapped.record, historyLine: mapped.historyLine }]
-      : [];
-  });
-
   const openAgentPage = (name: string, rowNamespace?: string) => {
     const href = basedRouteHref(webBase, "agent", { name });
     if (!href) return;
@@ -180,6 +168,44 @@ export function MyAgentsClient({
     }
     frameContext.frame.onNavigate(url.href);
   };
+
+  const viewerOnly =
+    memberSpaces.length > 0 &&
+    memberSpaces.every(({ role }) => role === "viewer");
+  const agentViewReleased = isReleased(
+    "agent_view",
+    frameContext.frame.released,
+  );
+  const canBringBack = !viewerOnly && agentViewReleased;
+
+  const formatOptions = {
+    nowMs: roster.nowMs,
+    timeZone,
+    viewerId,
+    namespaceSlug: namespace.slug,
+    webBase,
+    facts: roster.facts,
+  };
+  const liveRecords = roster.liveItems.map(
+    (item) => agentRow(item, formatOptions).record,
+  );
+  const historyRecords = roster.historyItems.flatMap((item) => {
+    const mapped = agentRow(item, formatOptions);
+    if (!mapped.historyLine) return [];
+    return [
+      {
+        ...mapped.record,
+        historyLine: mapped.historyLine,
+        ...(canBringBack
+          ? {
+              bringBack: () => {
+                openAgentPage(mapped.record.name, mapped.record.namespace);
+              },
+            }
+          : {}),
+      },
+    ];
+  });
 
   const spaces = memberSpaces.map(({ id, slug, name, role }) => ({
     id,
@@ -198,9 +224,6 @@ export function MyAgentsClient({
             : "Contributor",
   }));
 
-  const viewerOnly =
-    memberSpaces.length > 0 &&
-    memberSpaces.every(({ role }) => role === "viewer");
   const canCreateSpace = permissions.includes("write_content");
   const setupSpaceName =
     memberSpaces.find(({ role }) => role !== "viewer")?.name ??

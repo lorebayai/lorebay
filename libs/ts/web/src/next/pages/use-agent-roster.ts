@@ -9,10 +9,18 @@ import {
   type AgentListPage,
   type ListedAgent,
 } from "../../api/agents";
-import { toSearch, type AgentsQuery } from "./agents-data";
+import {
+  agentPageFactsSchema,
+  emptyAgentPageFacts,
+  mergeAgentPageFacts,
+  toSearch,
+  type AgentPageFacts,
+  type AgentsQuery,
+} from "./agents-data";
 
 const agentsPageResponse = z.object({
   page: listAgents.answer,
+  facts: agentPageFactsSchema.optional(),
   nowMs: z.number(),
 });
 
@@ -20,6 +28,7 @@ type RosterState = {
   source: string;
   seed: AgentListPage;
   items: readonly ListedAgent[];
+  facts: AgentPageFacts;
   counts: AgentCounts | undefined;
   total: number | undefined;
   nextCursor: string | null;
@@ -31,11 +40,13 @@ function makeState(
   source: string,
   page: AgentListPage,
   nowMs: number,
+  facts: AgentPageFacts = emptyAgentPageFacts(),
 ): RosterState {
   return {
     source,
     seed: page,
     items: page.items,
+    facts,
     counts: page.counts,
     total: page.total,
     nextCursor: page.next_cursor,
@@ -63,6 +74,7 @@ function webAgentsUrl(
 export function useAgentRoster({
   source,
   initialPage,
+  initialFacts,
   initialNowMs,
   namespace,
   query,
@@ -70,16 +82,18 @@ export function useAgentRoster({
 }: {
   source: string;
   initialPage: AgentListPage;
+  initialFacts?: AgentPageFacts;
   initialNowMs: number;
   namespace: string;
   query: AgentsQuery;
   webBase: string;
 }) {
+  const seedFacts = initialFacts ?? emptyAgentPageFacts();
   const [state, setState] = useState<RosterState>(() =>
-    makeState(source, initialPage, initialNowMs),
+    makeState(source, initialPage, initialNowMs, seedFacts),
   );
   if (state.source !== source || state.seed !== initialPage) {
-    setState(makeState(source, initialPage, initialNowMs));
+    setState(makeState(source, initialPage, initialNowMs, seedFacts));
   }
 
   const activeSource = useRef(source);
@@ -123,6 +137,10 @@ export function useAgentRoster({
             ...current.items,
             ...payload.page.items.filter(({ id }) => !seen.has(id)),
           ],
+          facts: mergeAgentPageFacts(
+            current.facts,
+            payload.facts ?? emptyAgentPageFacts(),
+          ),
           nextCursor: payload.page.next_cursor,
           nowMs: payload.nowMs,
           phase: "ready",
@@ -145,7 +163,14 @@ export function useAgentRoster({
     if (!response.ok) throw new Error("Couldn’t refresh agents.");
     const payload = agentsPageResponse.parse(await response.json());
     if (activeSource.current !== requestSource) return;
-    setState(makeState(requestSource, payload.page, payload.nowMs));
+    setState(
+      makeState(
+        requestSource,
+        payload.page,
+        payload.nowMs,
+        payload.facts ?? emptyAgentPageFacts(),
+      ),
+    );
   }, [namespace, query, webBase]);
 
   const readUnfilteredAll = useCallback(async (): Promise<ListedAgent[]> => {
@@ -183,6 +208,7 @@ export function useAgentRoster({
   return {
     liveItems,
     historyItems,
+    facts: state.facts,
     counts: state.counts,
     total: state.total ?? liveItems.length,
     nowMs: state.nowMs,

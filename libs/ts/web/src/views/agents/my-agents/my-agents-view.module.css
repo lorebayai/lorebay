@@ -282,6 +282,30 @@
   font: var(--type-headline-sm);
 }
 
+.sampleSection {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.sampleHeading {
+  padding-inline: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.sampleCard {
+  --color-on-surface: var(--color-on-surface-muted);
+  --color-primary: var(--color-on-surface-muted);
+  --color-agent-tint-1: var(--color-surface-sunken);
+  --color-agent-tint-2: var(--color-surface-sunken);
+  --color-agent-tint-3: var(--color-surface-sunken);
+
+  border-style: dashed;
+  border-color: var(--color-outline-strong);
+  background: var(--color-surface);
+}
+
 .loadingRow {
   display: grid;
   grid-template-columns: var(--space-control-lg) minmax(0, 1fr) minmax(0, 72px);
@@ -410,21 +434,7 @@
 }
 
 .workspace[data-phone] .counts {
-  --counts-edge: calc(
-    (
-        var(--shell-inset-left) + var(--shell-inset-right) +
-          var(--inline-direction-sign) *
-          (var(--shell-inset-right) - var(--shell-inset-left))
-      ) /
-      2
-  );
-
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  margin-inline-end: calc(-1 * var(--counts-edge));
-  padding-block: var(--space-3xs);
-  padding-inline: var(--space-3xs) var(--counts-edge);
+  flex-wrap: wrap;
 }
 
 .workspace[data-phone] .countButton {

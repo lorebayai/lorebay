@@ -20,6 +20,7 @@ import {
   type AgentMemberSpace,
   type AgentsSearch,
 } from "./agents-data";
+import { readAgentPageFacts } from "./agents-enrichment";
 import { MyAgentsClient } from "./my-agents-client";
 import { guardedRead } from "./read-guard";
 
@@ -110,15 +111,22 @@ async function readMyAgents(
     typeof search.namespace === "string" && search.namespace.trim()
       ? search.namespace.trim()
       : undefined;
+  const viewerId = namespace.person_id ?? viewer.userId;
+  const initialFacts = await readAgentPageFacts(
+    namespace.slug,
+    initialPage.items,
+    viewerId,
+  );
 
   return {
     kind: "ready" as const,
     discovery,
     namespace,
-    viewerId: namespace.person_id ?? viewer.userId,
+    viewerId,
     username: projection.frame.viewer.username,
     timeZone,
     initialPage,
+    initialFacts,
     initialNowMs: Date.now(),
     initialQuery: query,
     preservedNamespace,
@@ -158,6 +166,7 @@ export default async function MyAgentsPage({
     username,
     timeZone,
     initialPage,
+    initialFacts,
     initialNowMs,
     initialQuery,
     preservedNamespace,
@@ -195,6 +204,7 @@ export default async function MyAgentsPage({
         webBase={host.bases.web}
         source={source}
         initialPage={initialPage}
+        initialFacts={initialFacts}
         initialNowMs={initialNowMs}
         initialQuery={initialQuery}
         preservedNamespace={preservedNamespace}

@@ -272,7 +272,12 @@ function AgentSetup({
   const sampleHeading = useRef<HTMLHeadingElement>(null);
   const lined = filled(setupLine);
   if (!lined && viewerOnly && hasSpaces)
-    return <p>Your agents can only read in {namespace}.</p>;
+    return (
+      <Card className={styles.setupCard}>
+        <h2>No agents yet</h2>
+        <p>Your agents can only read in {namespace}.</p>
+      </Card>
+    );
   return (
     <section className={styles.setup} aria-label="Set up your agent">
       {lined ? (
@@ -353,19 +358,22 @@ function AgentSetup({
         </Card>
       )}
       {empty?.sample && (
-        <Tray>
-          <TrayHeader
-            icon={Bot}
-            heading={
-              <h2 tabIndex={-1} ref={sampleHeading}>
-                Sample
-              </h2>
-            }
-          />
-          <Card className={styles.rosterSheet}>
+        <div className={styles.sampleSection}>
+          <h2
+            className={styles.sampleHeading}
+            tabIndex={-1}
+            ref={sampleHeading}
+          >
+            Sample
+          </h2>
+          <Card
+            className={[styles.rosterSheet, styles.sampleCard]
+              .filter(Boolean)
+              .join(" ")}
+          >
             <RosterRow record={empty.sample} phone={phone} />
           </Card>
-        </Tray>
+        </div>
       )}
     </section>
   );
@@ -973,6 +981,7 @@ export function MyAgentsView({
     <SearchField
       data-section-search=""
       label="Search agents"
+      placeholder="Search agents"
       value={search}
       inputRef={searchInput}
       onValueChange={onSearch}
@@ -1304,6 +1313,7 @@ export function MyAgentsView({
                         const selected = filterValues.some(
                           (key) => filters.status?.includes(key) ?? false,
                         );
+                        if (count === 0 && !selected) return null;
                         return (
                           <Button
                             key={value}
@@ -1393,10 +1403,12 @@ export function MyAgentsView({
                       variant="roster"
                       agent={record}
                       line={record.historyLine}
-                      meta={rowMeta(record)}
+                      meta={
+                        page && record.bringBack ? undefined : rowMeta(record)
+                      }
                       phone={phone}
                       onOpen={
-                        canOpenAgent && onOpenHistory
+                        !record.bringBack && canOpenAgent && onOpenHistory
                           ? () => {
                               onOpenHistory(record);
                             }

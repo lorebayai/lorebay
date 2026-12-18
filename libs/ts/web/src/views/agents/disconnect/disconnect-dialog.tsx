@@ -305,10 +305,8 @@ function DisconnectConfirmation({
                       <p key={item}>{item}</p>
                     ))}
                     <p>
-                      <small>
-                        To bring {name} back, paste a join prompt into chat
-                        after reconnecting the tool if needed.
-                      </small>
+                      To bring {name} back, paste a join prompt into chat after
+                      reconnecting the tool if needed.
                     </p>
                   </>
                 ),

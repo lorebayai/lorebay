@@ -1,5 +1,5 @@
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
-import type { z } from "zod";
+import { z } from "zod";
 
 import {
   agentConnection,
@@ -43,6 +43,40 @@ export type AgentsQuery = {
   q: string;
   sort: AgentSortCode;
 };
+
+export const agentPageFactsSchema = z.object({
+  taskTitles: z.record(z.string(), z.string()),
+  waitingQuestions: z.record(z.string(), z.string()),
+  actorNames: z.record(z.string(), z.string()),
+});
+
+export type AgentPageFacts = z.output<typeof agentPageFactsSchema>;
+
+/** Builds the lookup key for a task title inside {@link AgentPageFacts.taskTitles}. */
+export function taskTitleKey(spaceId: string, key: string): string {
+  return `${spaceId}:${key}`;
+}
+
+/** Creates an empty {@link AgentPageFacts} bundle. */
+export function emptyAgentPageFacts(): AgentPageFacts {
+  return {
+    taskTitles: {},
+    waitingQuestions: {},
+    actorNames: {},
+  };
+}
+
+/** Merges newly loaded page facts into previously loaded facts. */
+export function mergeAgentPageFacts(
+  current: AgentPageFacts,
+  next: AgentPageFacts,
+): AgentPageFacts {
+  return {
+    taskTitles: { ...current.taskTitles, ...next.taskTitles },
+    waitingQuestions: { ...current.waitingQuestions, ...next.waitingQuestions },
+    actorNames: { ...current.actorNames, ...next.actorNames },
+  };
+}
 
 const minuteMs = 60_000;
 const hourMs = 60 * minuteMs;
@@ -174,13 +208,34 @@ function connectionDisplay(
   }
 }
 
+function resolvedTaskTitle(
+  item: ListedAgent,
+  facts?: AgentPageFacts,
+): string | undefined {
+  if (!item.current_task) return undefined;
+  return (
+    facts?.taskTitles[
+      taskTitleKey(item.current_task.space.id, item.current_task.key)
+    ] ?? item.current_task.key
+  );
+}
+
 function lineDisplay(
   item: ListedAgent,
   nowMs: number,
   timeZone: string,
+  facts?: AgentPageFacts,
 ): string {
+  if (
+    item.disconnected === null &&
+    (item.status === "waiting_on_you" || item.status === "waiting_on")
+  ) {
+    const question = facts?.waitingQuestions[item.id];
+    if (question) return question;
+  }
   if (item.current_task) {
-    return `${item.current_task.key} in ${item.current_task.space.name}`;
+    const title = resolvedTaskTitle(item, facts) ?? item.current_task.key;
+    return `${title} in ${item.current_task.space.name}`;
   }
   if (item.awaiting_first_space) return "Waiting for its first space";
   if (item.last_task_at) {
@@ -289,9 +344,10 @@ export function agentRow(
     viewerId?: string;
     namespaceSlug: string;
     webBase: string;
+    facts?: AgentPageFacts;
   },
 ): { record: AgentRecord; historyLine?: string } {
-  const { nowMs, timeZone, viewerId, namespaceSlug, webBase } = options;
+  const { nowMs, timeZone, viewerId, namespaceSlug, webBase, facts } = options;
   const { status, statusLabel } = statusDisplay(item, nowMs, timeZone);
   const { connection, connectionLabel } = connectionDisplay(
     item,
@@ -318,14 +374,14 @@ export function agentRow(
     spaces,
     privateSpaces: item.private_spaces,
     connection,
-    connectionLabel,
+    connectionLabel: item.disconnected ? undefined : connectionLabel,
     status,
     statusLabel,
-    line: lineDisplay(item, nowMs, timeZone),
+    line: lineDisplay(item, nowMs, timeZone, facts),
     task: item.current_task
       ? {
           key: item.current_task.key,
-          title: item.current_task.key,
+          title: resolvedTaskTitle(item, facts) ?? item.current_task.key,
           spaceId: item.current_task.space.id,
           href: basedRouteHref(webBase, "task", {
             namespace: namespaceSlug,
@@ -346,10 +402,15 @@ export function agentRow(
 
   if (!item.disconnected) return { record };
 
+  const actorName = item.disconnected.actor
+    ? facts?.actorNames[item.disconnected.actor]
+    : undefined;
   const who =
     viewerId && item.disconnected.actor === viewerId
       ? "by you"
-      : item.disconnected.reason;
+      : actorName
+        ? `by ${actorName}`
+        : item.disconnected.reason;
   const when = sentenceAge(item.disconnected.at, nowMs, timeZone);
   return {
     record,

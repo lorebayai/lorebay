@@ -215,6 +215,7 @@ button.agentRow {
   grid-column: 3;
   grid-row: 1 / 3;
   min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .rosterChevron {
@@ -297,10 +298,11 @@ button.agentRow {
   padding-inline-end: 0;
 }
 
-.agentRow[data-split][data-phone] {
+.agentRow[data-split]:has(.rosterChevron) {
   grid-template-columns:
     var(--space-control-lg) minmax(min-content, 1fr)
-    minmax(min-content, auto) var(--agent-row-figure, 0px);
+    minmax(min-content, 6.5rem) var(--agent-row-figure, 0px)
+    var(--space-icon-sm);
 }
 
 .details.details {
@@ -413,5 +415,86 @@ button.agentRow {
 
   .agentRow .rosterChevron {
     grid-column: 3;
+  }
+}
+
+@container (width >= 16rem) {
+  .agentRow[data-phone]:not([data-plain], [data-history]) {
+    grid-template-columns:
+      var(--space-control-lg) minmax(0, 1fr) minmax(0, 7.75rem)
+      var(--agent-row-figure, 0px) var(--space-icon-sm);
+  }
+
+  .agentRow[data-phone]:not([data-plain], [data-history], [data-figure]) {
+    grid-template-columns:
+      var(--space-control-lg) minmax(0, 1fr) minmax(0, 7.75rem)
+      var(--space-icon-sm);
+  }
+
+  .agentRow[data-phone]:not(
+      [data-plain],
+      [data-history],
+      [data-figure],
+      :has(.rosterChevron)
+    ) {
+    grid-template-columns: var(--space-control-lg) minmax(0, 1fr) minmax(
+        0,
+        7.75rem
+      );
+  }
+
+  .agentRow[data-phone][data-figure]:not(
+      [data-plain],
+      [data-history],
+      :has(.rosterChevron)
+    ) {
+    grid-template-columns:
+      var(--space-control-lg) minmax(0, 1fr) minmax(0, 7.75rem)
+      var(--agent-row-figure, 0px);
+  }
+
+  .agentRow[data-phone]:not([data-plain], [data-history]) .rosterMark {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .agentRow[data-phone]:not([data-plain], [data-history]) .todayFigure {
+    grid-column: 4;
+    grid-row: 1;
+  }
+
+  .agentRow[data-phone]:not([data-plain], [data-history]) .rosterLine,
+  .agentRow[data-phone]:not([data-plain], [data-history]) .rosterMeta {
+    grid-column: 2 / -1;
+  }
+
+  .agentRow[data-phone]:not([data-plain], [data-history]):has(.rosterChevron)
+    .rosterLine,
+  .agentRow[data-phone]:not([data-plain], [data-history]):has(.rosterChevron)
+    .rosterMeta {
+    grid-column: 2 / 4;
+  }
+
+  .agentRow[data-phone][data-figure]:not([data-plain], [data-history]):has(
+      .rosterChevron
+    )
+    .rosterLine,
+  .agentRow[data-phone][data-figure]:not([data-plain], [data-history]):has(
+      .rosterChevron
+    )
+    .rosterMeta {
+    grid-column: 2 / 5;
+  }
+
+  .agentRow[data-phone]:not([data-plain], [data-history]) .rosterChevron {
+    grid-column: 4;
+    grid-row: 1 / -1;
+  }
+
+  .agentRow[data-phone][data-figure]:not([data-plain], [data-history])
+    .rosterChevron {
+    grid-column: 5;
+    grid-row: 1 / -1;
   }
 }

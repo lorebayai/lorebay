@@ -5,14 +5,21 @@ import { useCallback, useRef, useState } from "react";
 import type { AgentEffects, ListedAgent } from "../../api/agents";
 import { newIdempotencyKey } from "../../shell/action-result";
 import type { DisconnectSelection } from "../../views/agents/disconnect/disconnect-dialog";
-import { disconnectAgentAction } from "../actions/agents";
+import {
+  disconnectAgentAction,
+  type DisconnectTaskDetail,
+} from "../actions/agents";
+import { taskTitleKey } from "./agents-data";
+
+type TaskRef = { spaceId: string; key: string };
 
 type WorkSummary = {
-  working: string[];
+  workingEntries: TaskRef[];
   workingCount: number;
-  planned: string[];
+  plannedEntries: TaskRef[];
   plannedCount: number;
   requests: number;
+  taskDetails: Record<string, DisconnectTaskDetail>;
 };
 
 type AgentTarget = { id: string; name: string; confirmKey: string };
@@ -39,38 +46,75 @@ async function runPool<T, R>(
 
 function emptyWork(): WorkSummary {
   return {
-    working: [],
+    workingEntries: [],
     workingCount: 0,
-    planned: [],
+    plannedEntries: [],
     plannedCount: 0,
     requests: 0,
+    taskDetails: {},
   };
 }
 
 function addEffects(
   summary: WorkSummary,
   effects: AgentEffects | null,
+  taskDetails: Readonly<Record<string, DisconnectTaskDetail>> | undefined,
   seenWorking: Set<string>,
   seenPlanned: Set<string>,
 ) {
+  if (taskDetails) {
+    Object.assign(summary.taskDetails, taskDetails);
+  }
   if (!effects) return;
   summary.workingCount += effects.working_tasks;
   summary.plannedCount += effects.planned_assignments;
   summary.requests += effects.requests;
   for (const entry of effects.canceled_task_keys) {
-    const id = `${entry.space_id}:${entry.key}`;
+    const id = taskTitleKey(entry.space_id, entry.key);
     if (!seenWorking.has(id)) {
       seenWorking.add(id);
-      summary.working.push(entry.key);
+      summary.workingEntries.push({ spaceId: entry.space_id, key: entry.key });
     }
   }
   for (const entry of effects.returned_task_keys) {
-    const id = `${entry.space_id}:${entry.key}`;
+    const id = taskTitleKey(entry.space_id, entry.key);
     if (!seenPlanned.has(id)) {
       seenPlanned.add(id);
-      summary.planned.push(entry.key);
+      summary.plannedEntries.push({ spaceId: entry.space_id, key: entry.key });
     }
   }
+}
+
+function finalizeWork(summary: WorkSummary) {
+  const spaceIds = new Set<string>();
+  for (const entry of summary.workingEntries) spaceIds.add(entry.spaceId);
+  for (const entry of summary.plannedEntries) spaceIds.add(entry.spaceId);
+  const multipleSpaces = spaceIds.size > 1;
+  const formatEntry = (entry: TaskRef) => {
+    const detail = summary.taskDetails[taskTitleKey(entry.spaceId, entry.key)];
+    if (!detail) return entry.key;
+    return multipleSpaces
+      ? `${detail.title} in ${detail.spaceName}`
+      : detail.title;
+  };
+  const firstWorking = summary.workingEntries[0]
+    ? summary.taskDetails[
+        taskTitleKey(
+          summary.workingEntries[0].spaceId,
+          summary.workingEntries[0].key,
+        )
+      ]
+    : undefined;
+  return {
+    work: {
+      working: summary.workingEntries.map(formatEntry),
+      workingCount: summary.workingCount,
+      planned: summary.plannedEntries.map(formatEntry),
+      plannedCount: summary.plannedCount,
+      requests: summary.requests,
+    },
+    firstWorking,
+  };
 }
 
 export function useAgentDisconnect({
@@ -121,9 +165,14 @@ export function useAgentDisconnect({
         addEffects(
           summary,
           preview.value.effects,
+          preview.value.taskDetails,
           new Set<string>(),
           new Set<string>(),
         );
+        const { work, firstWorking } = finalizeWork(summary);
+        const stopPrompt = firstWorking
+          ? `Finish “${firstWorking.title}” in ${firstWorking.spaceName}, then stop.`
+          : `Finish the work you are on in ${namespaceName}, then stop.`;
         const confirmKey = newIdempotencyKey();
         setSelection({
           subject: {
@@ -132,7 +181,8 @@ export function useAgentDisconnect({
             namespace: namespaceName,
             agentId: target.id,
             name: target.name,
-            work: summary,
+            stopPrompt,
+            work,
           },
           onClose: close,
           onConfirm: async () => {
@@ -218,7 +268,13 @@ export function useAgentDisconnect({
           continue;
         }
         activeTargets.push(target);
-        addEffects(summary, result.value.effects, seenWorking, seenPlanned);
+        addEffects(
+          summary,
+          result.value.effects,
+          result.value.taskDetails,
+          seenWorking,
+          seenPlanned,
+        );
       }
 
       if (!activeTargets.length) {
@@ -233,6 +289,7 @@ export function useAgentDisconnect({
 
       remainingAll.current = activeTargets;
       const initialCount = activeTargets.length;
+      const { work } = finalizeWork(summary);
 
       setSelection({
         subject: {
@@ -241,7 +298,8 @@ export function useAgentDisconnect({
           count: initialCount,
           namespaceId,
           namespace: namespaceName,
-          work: summary,
+          stopPrompt: `Finish the work you are on in ${namespaceName}, then stop.`,
+          work,
         },
         onClose: close,
         onConfirm: async () => {
