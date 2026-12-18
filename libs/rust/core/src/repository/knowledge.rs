@@ -251,6 +251,18 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn lock_key_share_by_id(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant_id));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::KeyShare);
+        }
+        query.one(self.connection).await
+    }
+
     pub async fn path_conflicts(&self, space: &str, path: &str) -> Result<Vec<Model>, DbErr> {
         let mut parents = Vec::new();
         for (index, _) in path.match_indices('/') {

@@ -67,6 +67,7 @@ pub(super) enum SpaceKnowledge {
     Rule,
     SpaceId,
     Table,
+    TenantId,
     UpdatedAt,
 }
 
@@ -82,6 +83,7 @@ pub(super) enum SpaceKnowledgeVersion {
     Rule,
     Summary,
     Table,
+    TenantId,
     Version,
 }
 
@@ -149,6 +151,7 @@ pub(super) enum SpaceRequestAssignment {
     Id,
     RequestId,
     Table,
+    TenantId,
     ToPersonId,
 }
 
@@ -159,6 +162,7 @@ pub(super) enum SpaceRequestRotation {
     LastPersonId,
     SpaceId,
     Table,
+    TenantId,
     UpdatedAt,
 }
 
@@ -194,6 +198,7 @@ pub(super) enum SpaceKnowledgeProposal {
     SpaceId,
     Status,
     Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
@@ -422,6 +427,7 @@ pub(super) enum Member {
     SpaceId,
     State,
     Table,
+    TenantId,
     UpdatedAt,
 }
 
@@ -438,6 +444,7 @@ pub(super) enum SpaceAgentApproval {
     RequestId,
     State,
     Table,
+    TenantId,
     UpdatedAt,
 }
 

@@ -111,8 +111,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpacePerson1,
-    #[sea_orm(has_many = "super::space_person_request::Entity")]
-    SpacePersonRequest,
     #[sea_orm(
         belongs_to = "Entity",
         from = "(Column::TenantId, Column::SpaceId, Column::CancelOf)",
@@ -156,12 +154,6 @@ impl Related<super::space_agent_file::Entity> for Entity {
 impl Related<super::space_checkpoint::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceCheckpoint.def()
-    }
-}
-
-impl Related<super::space_person_request::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpacePersonRequest.def()
     }
 }
 

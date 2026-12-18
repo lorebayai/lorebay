@@ -1460,7 +1460,12 @@ async fn attach_or_open_host_request(
         repo.update(active).await?;
     } else {
         let row = join_approval(
-            (request_id, member_id, host_waiter),
+            (
+                require_stored_id(&caller.tenant_id)?,
+                request_id,
+                member_id,
+                host_waiter,
+            ),
             ("host", Some(held.line)),
             time,
         );
@@ -1682,7 +1687,16 @@ async fn open_join_request(
             ..Default::default()
         }])
         .await?;
-    let model = join_approval((id, membership.id, lead_waiter), ("lead", None), time);
+    let model = join_approval(
+        (
+            require_stored_id(&caller.tenant_id)?,
+            id,
+            membership.id,
+            lead_waiter,
+        ),
+        ("lead", None),
+        time,
+    );
     AgentApprovalRepository::builder()
         .connection(transaction)
         .build()
@@ -1696,12 +1710,13 @@ async fn open_join_request(
 }
 
 fn join_approval(
-    (request, member, person): (Uuid, Uuid, Uuid),
+    (tenant, request, member, person): (Uuid, Uuid, Uuid, Uuid),
     (origin, line): (&str, Option<String>),
     now: DateTimeWithTimeZone,
 ) -> space_agent_approval::ActiveModel {
     space_agent_approval::ActiveModel {
         id: Set(Uuid::now_v7()),
+        tenant_id: Set(tenant),
         request_id: Set(request),
         member_id: Set(member),
         person_id: Set(person),
@@ -2026,7 +2041,12 @@ async fn save_join_decision(
     let insert = !approve && target.origin == "host" && target.person_id != decider;
     let mut decision = if insert {
         join_approval(
-            (target.request_id, target.member_id, decider),
+            (
+                target.tenant_id,
+                target.request_id,
+                target.member_id,
+                decider,
+            ),
             ("lead", None),
             now,
         )
@@ -2104,6 +2124,7 @@ async fn save_agent_membership(
         id: Set(existing
             .as_ref()
             .map_or_else(Uuid::now_v7, |member| member.id)),
+        tenant_id: Set(space.tenant_id),
         space_id: Set(space.id),
         account_id: Set(require_stored_id(caller.person_id())?),
         agent_id: Set(Some(agent)),
