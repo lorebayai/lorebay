@@ -5,8 +5,14 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_knowledge")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "space_knowledge_tenant_id_id_key"
+    )]
     pub id: Uuid,
+    #[sea_orm(unique_key = "space_knowledge_tenant_id_id_key")]
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_knowledge_space_path_key")]
     pub space_id: Uuid,
     #[sea_orm(unique_key = "space_knowledge_space_number")]
@@ -32,14 +38,12 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space::Entity",
-        from = "Column::SpaceId",
-        to = "super::space::Column::Id",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     Space,
-    #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
-    SpaceKnowledgeProposal,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
 }
@@ -47,12 +51,6 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
-    }
-}
-
-impl Related<super::space_knowledge_proposal::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpaceKnowledgeProposal.def()
     }
 }
 
