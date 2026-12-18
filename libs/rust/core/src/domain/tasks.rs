@@ -1,7 +1,6 @@
 use std::time::{Duration, SystemTime};
 
 use std::collections::HashMap;
-use std::iter::empty;
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
@@ -225,6 +224,9 @@ pub struct Task {
     pub review_revision: Option<i64>,
     #[builder(default = None)]
     pub review_request: Option<TaskWaitingRequest>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_request: Option<TaskWaitingRequest>,
     #[builder(default = Vec::new())]
     pub verdicts: Vec<TaskVerdict>,
     #[builder(default = None)]
@@ -559,6 +561,9 @@ pub struct TaskSummary {
     pub review_revision: Option<i64>,
     #[builder(default = None)]
     pub review_request: Option<TaskWaitingRequest>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_request: Option<TaskWaitingRequest>,
     pub person: String,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
@@ -593,6 +598,7 @@ impl From<Task> for TaskSummary {
             review_reason: task.review_reason,
             review_revision: task.review_revision,
             review_request: task.review_request,
+            waiting_request: task.waiting_request,
             person: task.person,
             agent_id: task.agent_id.map(|id| id.to_string()),
             holder_id: task.holder_id,
@@ -628,6 +634,9 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("review_reason", &task.review_reason)?;
         row.serialize_entry("review_revision", &task.review_revision)?;
         row.serialize_entry("review_request", &task.review_request)?;
+        if let Some(waiting_request) = &task.waiting_request {
+            row.serialize_entry("waiting_request", waiting_request)?;
+        }
         row.serialize_entry("person", &task.person)?;
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
@@ -1952,6 +1961,33 @@ pub(super) async fn namespace_task_spaces(
     Ok(allowed)
 }
 
+pub(super) async fn waiting_holding_for(
+    handle: OperationHandle<'_>,
+    records: &[task::Model],
+    now: i64,
+) -> Result<HashMap<Uuid, space_person_request::Model>, TaskError> {
+    let waiting_ids: Vec<_> = records
+        .iter()
+        .filter(|row| row.state == "waiting")
+        .map(|row| row.id)
+        .collect();
+    if waiting_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut waiting_holding = HashMap::new();
+    for row in PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .effective_holding(&waiting_ids, stored_time(now)?.with_timezone(&chrono::Utc))
+        .await?
+    {
+        if let Some(task_id) = row.from_task_id {
+            waiting_holding.entry(task_id).or_insert(row);
+        }
+    }
+    Ok(waiting_holding)
+}
+
 pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -1982,17 +2018,31 @@ pub(super) async fn namespace_task_items(
         })
         .collect();
     let parents = parents_for(handle, &records).await?;
-    let names = names_for(&caller.tenant_id, handle, &records, empty()).await?;
+    let mut waiting_holding = waiting_holding_for(handle, &records, now).await?;
+    let names = names_for(
+        &caller.tenant_id,
+        handle,
+        &records,
+        waiting_holding
+            .values()
+            .filter_map(|row| row.waits_on.map(|id| id.to_string())),
+    )
+    .await?;
     records
         .into_iter()
         .map(|row| {
+            let id = row.id;
             let space = spaces
                 .get(&row.space_id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
+            let mut task = named_task(row, &names, now, false, &parents)?;
+            if let Some(request) = waiting_holding.remove(&id) {
+                task.waiting_request = Some(waiting_request_record(request, &names)?);
+            }
             Ok(NamespaceTaskSummary {
                 space,
-                summary: TaskSummary::from(named_task(row, &names, now, false, &parents)?),
+                summary: TaskSummary::from(task),
             })
         })
         .collect()

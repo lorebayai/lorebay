@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
+import { requestDecision, requestHold, requestWords } from "./requests";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 
@@ -24,6 +25,13 @@ export const taskStates = [
 ] as const;
 
 const parentTask = z.object({ task_id: z.string(), key: z.string() });
+const taskWaitingRequest = z.object({
+  id: z.string(),
+  key: z.string(),
+  kind: z.string(),
+  waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
+  asked_at: z.string(),
+});
 
 const taskSummary = z.object({
   task_id: z.string(),
@@ -41,6 +49,8 @@ const taskSummary = z.object({
   planner: z.string().nullable(),
   planner_agent_name: z.string().nullable(),
   last_activity_at: z.string(),
+  review_request: taskWaitingRequest.nullable().optional(),
+  waiting_request: taskWaitingRequest.nullish(),
   latest_checkpoint: z
     .object({ headline: z.string(), at: z.string() })
     .nullable(),
@@ -248,15 +258,7 @@ export const taskResultPage = page(taskResultVersion);
 
 const taskDetail = z.object({
   flags: z.array(z.object({ kind: z.string(), words: z.string() })),
-  waiting_requests: z.array(
-    z.object({
-      id: z.string(),
-      key: z.string(),
-      kind: z.string(),
-      waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
-      asked_at: z.string(),
-    }),
-  ),
+  waiting_requests: z.array(taskWaitingRequest),
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),
   key: z.string(),
@@ -328,6 +330,79 @@ export const readTaskOutline = {
     cursor: z.string().optional(),
   }),
   answer: taskOutlinePage,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const taskRequestScope = scope.extend({ request: z.string() });
+const requestWriteResult = z.looseObject({
+  outcome: z.enum(["done", "waiting", "partly_done"]),
+  hold: requestHold.nullable().optional(),
+  detail: z.string().optional(),
+});
+
+export const getTaskRequest = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
+  input: taskRequestScope,
+  answer: z.object({
+    id: z.string(),
+    key: z.string().nullable(),
+    kind: z.string(),
+    verb: z.string(),
+    status: z.string(),
+    requester_agent_name: z.string().nullable(),
+    waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
+    words: requestWords.nullable(),
+    hold: requestHold.nullable(),
+    decisions: z.array(requestDecision),
+    created_at: z.string(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export type TaskRequestDetail = z.output<typeof getTaskRequest.answer>;
+
+export const answerTaskRequest = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",
+  input: z.union([
+    taskRequestScope
+      .extend({ version: z.int().positive(), text: z.string().trim().min(1) })
+      .strict(),
+    taskRequestScope
+      .extend({
+        version: z.int().positive(),
+        option: z.string(),
+        hold: z.literal(true),
+      })
+      .strict(),
+    taskRequestScope
+      .extend({ version: z.int().positive(), undo: z.literal(true) })
+      .strict(),
+  ]),
+  answer: requestWriteResult,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const approveTaskRequest = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
+  input: taskRequestScope.extend({ version: z.int().positive() }).strict(),
+  answer: requestWriteResult,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const declineTaskRequest = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline",
+  input: taskRequestScope
+    .extend({ version: z.int().positive(), reason: z.string().optional() })
+    .strict(),
+  answer: requestWriteResult,
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
