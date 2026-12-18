@@ -67,7 +67,10 @@ and counted, cut past 1 MB) for scanned text and PDF files, metadata and
 `update_task` accepts `result.verified` items only when finishing a task as
 `done`, plus `review` or `reviewer` to ask for review; `verify_task` records
 an outcome on one Verified item, and `review_task` asks for review on a Done
-task.
+task. `accept_task`, `return_task` and `decline_task` record person-only review
+verdicts (refusing agents with `caller.person_only` on reachable spaces),
+`list_tasks` exposes the `returned` group, and `claim_task` lets the same
+sponsor claim a returned task for its next attempt.
 
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`
 from the workspace root. `moon run root:request-card` checks the request

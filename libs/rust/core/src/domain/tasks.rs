@@ -31,8 +31,9 @@ use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
 use super::task_result_sections::ResultSection;
 use super::task_results::{delete_results_for_task, hydrate_task_results, result_page};
-use super::task_review::{TaskReviewState, apply_task_review};
+use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review};
 use super::task_state::change_state;
+use super::task_verdicts::{TaskReturnTag, TaskVerdict, build_task_verdicts};
 use super::{
     AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
     CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint, TaskCancelCode,
@@ -43,13 +44,14 @@ use super::{
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
     space, space_checkpoint as checkpoint, space_person_request, space_task as task,
+    space_task_result,
 };
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, NamespaceTaskAfter, NamespaceTaskQuery,
     PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskListFilter,
-    TaskRepository, TaskResultRepository,
+    TaskRepository, TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
@@ -63,6 +65,8 @@ pub(super) const LIST_TASKS: &str = "list_tasks";
 pub enum TaskError {
     #[error(transparent)]
     Access(#[from] TaskAccessError),
+    #[error("{0}")]
+    AlreadyDecided(String),
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error("{0}")]
@@ -91,6 +95,10 @@ pub enum TaskError {
     NotAbandoned(String),
     #[error("Task not found")]
     NotFound,
+    #[error("{0}")]
+    OtherSponsor(String),
+    #[error("{0}")]
+    OwnPartyAccept(String),
     #[error("Nothing was recorded. {key}'s result is at v{latest}; the answer was for v{given}.")]
     ResultChanged {
         key: String,
@@ -119,6 +127,8 @@ pub enum TaskError {
     },
     #[error("Verified item not found")]
     VerifiedItemNotFound,
+    #[error("{0}")]
+    VersionChanged(String),
 }
 
 /// An active task belonging to the reader's party, with its current space identity.
@@ -203,6 +213,7 @@ pub struct Task {
     pub task_id: Secret<String>,
     pub title: String,
     pub state: TaskState,
+    pub attempt: i64,
     pub group: Option<TaskGroup>,
     #[builder(default = None)]
     pub review: Option<TaskReviewState>,
@@ -211,7 +222,15 @@ pub struct Task {
     #[builder(default = None)]
     pub review_reason: Option<String>,
     #[builder(default = None)]
+    pub review_revision: Option<i64>,
+    #[builder(default = None)]
     pub review_request: Option<TaskWaitingRequest>,
+    #[builder(default = Vec::new())]
+    pub verdicts: Vec<TaskVerdict>,
+    #[builder(default = None)]
+    pub return_reason: Option<String>,
+    #[builder(default = None)]
+    pub return_tag: Option<TaskReturnTag>,
     pub person: String,
     pub person_id: String,
     pub agent_id: Option<String>,
@@ -367,6 +386,22 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
         let failure = stored_failure(&task);
         let cancel_reason = stored_cancellation(&task, cancel_of)?;
         let side_effects = task.side_effects;
+        let attempt = if task.state == "done" {
+            task.result_version
+        } else {
+            task.result_version + 1
+        };
+        let state = TaskState::try_from(task.state.as_str())
+            .map_err(|_| DbErr::Type("Invalid task state".into()))?;
+        let checkpoint_count = u64::try_from(task.checkpoint_count)
+            .map_err(|_| DbErr::Type("Negative checkpoint count".into()))?;
+        let latest_checkpoint = task
+            .latest_checkpoint_headline
+            .zip(task.latest_checkpoint_at)
+            .map(|(headline, at)| LatestCheckpoint {
+                headline,
+                at: wire_time(at),
+            });
         Ok(Self::builder()
             .claim(claim)
             .flags(Vec::new())
@@ -374,10 +409,8 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
             .key(format_key(KeyKind::Task, task.number))
             .task_id(Secret::from(encode_task_id(task.random_id)))
             .title(task.title)
-            .state(
-                TaskState::try_from(task.state.as_str())
-                    .map_err(|_| DbErr::Type("Invalid task state".into()))?,
-            )
+            .state(state)
+            .attempt(attempt)
             .group(None)
             .person(person)
             .person_id(task.person_id.to_string())
@@ -402,18 +435,8 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
             .started_at(task.started_at.map(wire_time))
             .ended_at(task.ended_at.map(wire_time))
             .last_activity_at(wire_time(task.last_activity_at))
-            .latest_checkpoint(
-                task.latest_checkpoint_headline
-                    .zip(task.latest_checkpoint_at)
-                    .map(|(headline, at)| LatestCheckpoint {
-                        headline,
-                        at: wire_time(at),
-                    }),
-            )
-            .checkpoint_count(
-                u64::try_from(task.checkpoint_count)
-                    .map_err(|_| DbErr::Type("Negative checkpoint count".into()))?,
-            )
+            .latest_checkpoint(latest_checkpoint)
+            .checkpoint_count(checkpoint_count)
             .build())
     }
 }
@@ -486,6 +509,7 @@ impl TaskError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Access(error) => error.code(),
+            Self::AlreadyDecided(_) => "request.already_decided",
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Filter(_) | Self::InvalidCursor | Self::InvalidPageSize(_) => {
@@ -493,6 +517,8 @@ impl TaskError {
             }
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
+            Self::OtherSponsor(_) => "task.other_sponsor",
+            Self::OwnPartyAccept(_) => "access.role_not_allowed",
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::VerifiedItemNotFound => "verified_item.not_found",
             Self::ResultChanged { .. } => "task.result_changed",
@@ -503,6 +529,7 @@ impl TaskError {
             | Self::ResultSectionTooLong { .. }
             | Self::Text { .. }
             | Self::Validation { .. } => "validation.failed",
+            Self::VersionChanged(_) => "request.version_changed",
         }
     }
 }
@@ -520,6 +547,7 @@ pub struct TaskSummary {
     pub task_id: Secret<String>,
     pub title: String,
     pub state: TaskState,
+    pub attempt: i64,
     pub group: Option<TaskGroup>,
     #[builder(default = None)]
     pub review: Option<TaskReviewState>,
@@ -527,6 +555,8 @@ pub struct TaskSummary {
     pub review_words: Option<String>,
     #[builder(default = None)]
     pub review_reason: Option<String>,
+    #[builder(default = None)]
+    pub review_revision: Option<i64>,
     #[builder(default = None)]
     pub review_request: Option<TaskWaitingRequest>,
     pub person: String,
@@ -556,10 +586,12 @@ impl From<Task> for TaskSummary {
             task_id: task.task_id,
             title: task.title,
             state: task.state,
+            attempt: task.attempt,
             group: task.group,
             review: task.review,
             review_words: task.review_words,
             review_reason: task.review_reason,
+            review_revision: task.review_revision,
             review_request: task.review_request,
             person: task.person,
             agent_id: task.agent_id.map(|id| id.to_string()),
@@ -590,9 +622,11 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("parent", &task.parent)?;
         row.serialize_entry("title", &task.title)?;
         row.serialize_entry("state", &task.state)?;
+        row.serialize_entry("attempt", &task.attempt)?;
         row.serialize_entry("review", &task.review)?;
         row.serialize_entry("review_words", &task.review_words)?;
         row.serialize_entry("review_reason", &task.review_reason)?;
+        row.serialize_entry("review_revision", &task.review_revision)?;
         row.serialize_entry("review_request", &task.review_request)?;
         row.serialize_entry("person", &task.person)?;
         row.serialize_entry("agent_id", &task.agent_id)?;
@@ -804,7 +838,7 @@ pub async fn delete_task(
         .connection(transaction)
         .build();
     files_repo.lock_for_task(task.id).await?;
-    delete_results_for_task(transaction, task.id).await?;
+    delete_results_for_task(transaction, task.id, stored_time(write.now_millis()?)?).await?;
     let files = files_repo
         .delete_task_agent_files(&task.id.to_string())
         .await?;
@@ -1371,22 +1405,130 @@ pub(super) async fn full_task(
     let files = completed_agent_files(handle.transaction(), tenant, &task.id.to_string()).await?;
     let silent_flag =
         super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
-    let (result, no_reviewer_yet) =
-        load_single_task_result(handle.transaction(), tenant, &task).await?;
+    let result = load_single_task_result(handle.transaction(), tenant, &task).await?;
+    let task_id = task.id;
     let mut task = named_task(task, &names, now, true, &parents)?;
     task.result = result;
     if let Some(flag) = silent_flag {
         task.flags.push(flag);
     }
-    apply_task_review(
+    populate_full_task_review(
+        (tenant, task_id),
+        handle,
         &mut task,
-        (open_result, no_reviewer_yet, Some(&space.name)),
-        &names,
-        true,
-    )?;
+        (open_result, &space.name, &names),
+    )
+    .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     read.waiting_requests = waiting_request_records(holding, &names)?;
     Ok(read)
+}
+
+async fn populate_full_task_review(
+    (tenant, task_id): (&str, Uuid),
+    handle: OperationHandle<'_>,
+    task: &mut Task,
+    (open_result, space_name, names): (
+        Option<space_person_request::Model>,
+        &str,
+        &HashMap<String, String>,
+    ),
+) -> Result<(), TaskError> {
+    if task.result_version <= 0 {
+        return Ok(());
+    }
+    let Some(result_row) = TaskResultRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_task_version(task_id, task.result_version)
+        .await?
+    else {
+        return Ok(());
+    };
+    if task.state == TaskState::Done {
+        populate_done_task_review(
+            (tenant, task_id),
+            handle,
+            task,
+            (&result_row, open_result, space_name, names),
+        )
+        .await?;
+    } else if matches!(task.state, TaskState::Working | TaskState::Waiting)
+        && result_row.review_state == "changes_requested"
+    {
+        populate_returned_task_reason(handle, task, result_row.id).await?;
+    }
+    Ok(())
+}
+
+async fn populate_done_task_review(
+    (tenant, task_id): (&str, Uuid),
+    handle: OperationHandle<'_>,
+    task: &mut Task,
+    (result_row, open_result, space_name, names): (
+        &space_task_result::Model,
+        Option<space_person_request::Model>,
+        &str,
+        &HashMap<String, String>,
+    ),
+) -> Result<(), TaskError> {
+    let verdict_rows = TaskVerdictRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .for_results(&[result_row.id])
+        .await?;
+    let last_accepted = if result_row.version > 1 && result_row.review_state == "unreviewed" {
+        TaskResultRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .last_accepted_versions(&[task_id])
+            .await?
+            .remove(&task_id)
+    } else {
+        None
+    };
+    let latest_verdict = verdict_rows.last().cloned();
+    task.verdicts = build_task_verdicts(
+        handle.transaction(),
+        tenant,
+        result_row.version,
+        verdict_rows,
+    )
+    .await?;
+    apply_task_review(
+        task,
+        TaskReviewContext {
+            result_row: Some(result_row),
+            open_result,
+            latest_verdict: latest_verdict.as_ref(),
+            last_accepted_version: last_accepted,
+            space_name: Some(space_name),
+        },
+        names,
+        true,
+    )?;
+    Ok(())
+}
+
+async fn populate_returned_task_reason(
+    handle: OperationHandle<'_>,
+    task: &mut Task,
+    result_id: Uuid,
+) -> Result<(), TaskError> {
+    let latest = TaskVerdictRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .latest_for_result(result_id)
+        .await?;
+    if let Some(latest) = latest {
+        task.return_reason = latest.reason;
+        task.return_tag = latest
+            .return_tag
+            .as_deref()
+            .map(TaskReturnTag::try_from)
+            .transpose()?;
+    }
+    Ok(())
 }
 
 async fn full_task_names(
@@ -1444,7 +1586,7 @@ async fn load_single_task_result(
     transaction: &DatabaseTransaction,
     tenant_id: &str,
     task: &task::Model,
-) -> Result<(Option<TaskResult>, bool), TaskError> {
+) -> Result<Option<TaskResult>, TaskError> {
     let result_repo = TaskResultRepository::builder()
         .connection(transaction)
         .build();
@@ -1456,7 +1598,7 @@ async fn load_single_task_result(
         } else {
             None
         }
-    } else {
+    } else if matches!(task.state.as_str(), "failed" | "canceled") {
         match result_repo.by_task_version(task.id, 0).await? {
             Some(row) => Some(row),
             None if task.result_version > 0 => {
@@ -1466,14 +1608,15 @@ async fn load_single_task_result(
             }
             None => None,
         }
+    } else {
+        result_repo.by_task_version(task.id, 0).await?
     };
     let Some(row) = row else {
-        return Ok((None, false));
+        return Ok(None);
     };
-    let no_reviewer_yet = row.no_reviewer_yet;
     let mut hydrated =
         hydrate_task_results(transaction, tenant_id, task, from_ref(&row), None).await?;
-    Ok((hydrated.remove(&row.id), no_reviewer_yet))
+    Ok(hydrated.remove(&row.id))
 }
 
 fn waiting_request_records(

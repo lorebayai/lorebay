@@ -56,10 +56,27 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn latest_review_flags(
+    pub async fn set_review(
         &self,
-        task_ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, bool>, DbErr> {
+        id: Uuid,
+        review_state: &str,
+        review_changed_at: DateTimeWithTimeZone,
+        updated_at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::ReviewState, Expr::value(review_state))
+            .col_expr(
+                Column::ReviewChangedAt,
+                Expr::value(Some(review_changed_at)),
+            )
+            .col_expr(Column::UpdatedAt, Expr::value(updated_at))
+            .filter(Column::Id.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn latest_for_tasks(&self, task_ids: &[Uuid]) -> Result<HashMap<Uuid, Model>, DbErr> {
         if task_ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -69,23 +86,52 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let mut flags = HashMap::new();
+        let mut latest = HashMap::new();
         for chunk in ids.chunks(500) {
-            let rows: Vec<(Uuid, bool)> = Entity::find()
+            let rows = Entity::find()
+                .filter(Column::TaskId.is_in(chunk.iter().copied()))
+                .order_by_asc(Column::TaskId)
+                .order_by_desc(Column::Version)
+                .all(self.connection)
+                .await?;
+            for row in rows {
+                latest.entry(row.task_id).or_insert(row);
+            }
+        }
+        Ok(latest)
+    }
+
+    pub async fn last_accepted_versions(
+        &self,
+        task_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, i64>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids: Vec<_> = task_ids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut accepted = HashMap::new();
+        for chunk in ids.chunks(500) {
+            let rows: Vec<(Uuid, i64)> = Entity::find()
                 .select_only()
                 .column(Column::TaskId)
-                .column(Column::NoReviewerYet)
+                .column(Column::Version)
                 .filter(Column::TaskId.is_in(chunk.iter().copied()))
+                .filter(Column::ReviewState.eq("accepted"))
                 .order_by_asc(Column::TaskId)
                 .order_by_desc(Column::Version)
                 .into_tuple()
                 .all(self.connection)
                 .await?;
-            for (task_id, no_reviewer_yet) in rows {
-                flags.entry(task_id).or_insert(no_reviewer_yet);
+            for (task_id, version) in rows {
+                accepted.entry(task_id).or_insert(version);
             }
         }
-        Ok(flags)
+        Ok(accepted)
     }
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {

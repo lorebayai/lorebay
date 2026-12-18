@@ -539,6 +539,10 @@ fn request_columns(table: &mut TableCreateStatement) {
             SpacePersonRequest::RemindedAt,
         ));
     request_text_columns(table);
+    request_resolution_columns(table);
+}
+
+fn request_resolution_columns(table: &mut TableCreateStatement) {
     table
         .col(text_null(SpacePersonRequest::DecidedChannel))
         .check((
@@ -549,11 +553,14 @@ fn request_columns(table: &mut TableCreateStatement) {
         .check((
             "space_person_request_resolution_decision_check",
             Expr::col(SpacePersonRequest::ResolutionDecision).is_in([
+                "accept_task",
                 "answer_request",
                 "approve_request",
                 "decline_agent",
                 "decline_request",
+                "decline_task",
                 "ok_agent",
+                "return_task",
             ]),
         ))
         .col(text_null(SpacePersonRequest::ResolutionText))
