@@ -258,7 +258,7 @@ export const scenes = {
     tone: "wait",
     word: "Waiting on Miles",
     face: "Miles Carter",
-    why: "Asked 3 h ago",
+    why: "R-23 · Question · Asked 3 hours ago",
     facts: [stories, harbor],
     ask: {
       taskId: "T-48",

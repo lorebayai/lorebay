@@ -50,6 +50,13 @@ export function viewGroup(group: ApiGroup | null): TaskGroup {
   return group ?? "done";
 }
 
+export function quietWords(
+  task: Pick<TaskSummary, "state" | "flags">,
+): string | undefined {
+  if (task.state !== "working") return undefined;
+  return task.flags.find((flag) => flag.kind === "quiet")?.words || undefined;
+}
+
 function ageAt(at: string | undefined, now: number) {
   if (!at) return { minutes: undefined, age: undefined };
   const parsed = Date.parse(at);
@@ -62,6 +69,7 @@ function reviewRowFields(
   summary: TaskSummary,
   group: TaskGroup,
   now: number,
+  stateTiming: { minutes: number | undefined; age: string | undefined },
 ): Pick<
   Task,
   | "status"
@@ -90,7 +98,6 @@ function reviewRowFields(
       reason: summary.review_reason ?? summary.state_reason ?? "",
     };
   }
-  const timing = ageAt(summary.state_changed_at, now);
   if (group === "done") {
     const status =
       summary.review === "accepted"
@@ -104,7 +111,7 @@ function reviewRowFields(
         summary.state_reason ??
         (summary.review === "declined" ? summary.review_reason : undefined) ??
         "",
-      ...timing,
+      ...stateTiming,
     };
   }
   const waiter =
@@ -112,15 +119,22 @@ function reviewRowFields(
       ? summary.waiting_request?.waits_on
       : summary.review_request?.waits_on;
   const latest = summary.latest_checkpoint;
+  const quiet = quietWords(summary);
   return {
-    status: summary.state,
+    status: quiet ? "quiet" : summary.state,
     waiter: waiter?.name ?? undefined,
     waiterId: waiter?.id ?? undefined,
     reason:
+      quiet ??
       summary.state_reason ??
       (summary.state === "working" ? latest?.headline : undefined) ??
       "",
-    ...timing,
+    minutes: stateTiming.minutes,
+    age: quiet
+      ? quiet.startsWith("Quiet for ")
+        ? quiet.slice("Quiet for ".length)
+        : quiet
+      : stateTiming.age,
   };
 }
 
@@ -132,7 +146,9 @@ export function taskRow(
   const group = viewGroup(summary.group);
   const latest = summary.latest_checkpoint;
   const updated = ageAt(latest?.at, now);
-  const fields = reviewRowFields(summary, group, now);
+  const stateTiming = ageAt(summary.state_changed_at, now);
+  const fields = reviewRowFields(summary, group, now, stateTiming);
+  const elapsed = fields.status === "quiet" ? stateTiming.age : fields.age;
   return {
     id: summary.task_id,
     key: summary.key,
@@ -148,7 +164,7 @@ export function taskRow(
           headline: latest.headline,
           updatedMinutes: updated.minutes ?? 0,
           updatedAge: updated.age ?? "",
-          elapsed: fields.age ?? "",
+          elapsed: elapsed ?? "",
         }
       : undefined,
   };

@@ -33,7 +33,26 @@ const workingScene: Scene = {
 
 const abandonedScene: Scene = {
   ...workingScene,
-  why: "Updated 5 h ago",
+  why: "Updated 5 hours ago",
+};
+
+const waitingHoldsScene: Scene = {
+  ...scenes.waiting,
+  word: "Waiting on Miles",
+  face: "Miles Carter",
+  why: "R-19 · Question · Asked 14 hours ago · 1 more request waiting",
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait-r-21",
+      label: "Waiting on",
+      value: "Priya",
+      sub: "R-21 · Approval · Asked 4 hours ago",
+      keepSub: true,
+      who: "Priya Nair",
+    },
+  ],
+  ask: undefined,
 };
 
 const failedScene: Scene = {
@@ -85,6 +104,7 @@ export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
   "served-links": doneScene,
   "served-working": workingScene,
+  "served-waiting-holds": waitingHoldsScene,
   "served-failed": failedScene,
   "served-failed-details": failedScene,
   "served-canceled": canceledScene,
@@ -548,6 +568,7 @@ export const servedContent: Partial<
       result: canceledMarkdown,
     },
   },
+  "served-waiting-holds": { now: { headline: "Drafting the Fleet email" } },
   "served-checkpoints": { delivered: { markdown: doneMarkdown } },
   "served-more": rolloutSoFar,
   "served-more-loading": rolloutSoFar,
@@ -566,6 +587,7 @@ const servedFiles: Record<string, FileRecord[]> = {
   "served-failed-details": [failedFile],
   "served-canceled": [],
   "served-canceled-side-effects": [],
+  "served-waiting-holds": [],
 };
 
 export function servedSample<T extends object>(state: string, sample: T) {
