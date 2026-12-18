@@ -2251,13 +2251,14 @@ async fn assert_agent_space_creation_and_locks(
         .unwrap_or_else(PoisonError::into_inner)
         .len();
     lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None).await?;
+    // Each start writes its request floor; repeated Part 5 must add no receipt write.
     assert_eq!(
         harness
             .records
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .len(),
-        after_first_commits
+        after_first_commits + 1
     );
 
     assert_eq!(fresh_caller.org_role, Some(lorebay_core::OrgRole::Member));
@@ -5415,14 +5416,16 @@ async fn move_history_id_after_current(
             .to_owned(),
     )
     .await?;
-    tx.execute(
-        &Query::update()
-            .table(Alias::new("space_agent_approval"))
-            .value(Alias::new("request_id"), high)
-            .and_where(Expr::col(Alias::new("request_id")).eq(prior))
-            .to_owned(),
-    )
-    .await?;
+    for referencing_table in ["space_agent_approval", "agent_arrival"] {
+        tx.execute(
+            &Query::update()
+                .table(Alias::new(referencing_table))
+                .value(Alias::new("request_id"), high)
+                .and_where(Expr::col(Alias::new("request_id")).eq(prior))
+                .to_owned(),
+        )
+        .await?;
+    }
     tx.execute(
         &Query::delete()
             .from_table(table)

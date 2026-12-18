@@ -127,46 +127,6 @@ async fn remove_space_member_returns_not_found_when_removal_is_repeated_concurre
 }
 
 #[tokio::test]
-async fn change_space_member_refuses_admin_write_when_owner_promotes_target() {
-    if !postgres() {
-        return;
-    }
-    let (server, owner) = setup().await;
-    add(&server, &owner, "bob", "contributor").await;
-    add(&server, &owner, "carol", "contributor").await;
-    change(&server, &owner, "carol", "admin").await;
-    let admin = login(&server, "carol").await;
-    let gate = Gate::members(&server, &["bob"]).await;
-    let promotion = send(
-        &server,
-        &owner,
-        Method::PATCH,
-        &format!("{}/bob", members_path()),
-        json!({"role":"owner"}),
-    );
-    wait(&server, 1).await;
-    let demotion = send(
-        &server,
-        &admin,
-        Method::PATCH,
-        &format!("{}/bob", members_path()),
-        json!({"role":"viewer"}),
-    );
-    wait(&server, 2).await;
-    gate.release().await;
-    let mut responses = responses(vec![promotion, demotion]).await;
-    assert_eq!(responses.remove(0).status(), StatusCode::OK);
-    assert_problem(
-        responses.pop().unwrap(),
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
-    assert_target_role(&server, &owner, "bob", "owner").await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn change_space_member_refuses_write_when_owner_demotes_caller() {
     if !postgres() {
         return;

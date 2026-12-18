@@ -4,18 +4,22 @@ import {
   ConfirmDialog,
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Notice } from "@lorebay/ui/notice";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { AgentMark, type AgentMarkProps } from "@lorebay/ui/agent-mark";
 import {
   ConfirmDialogPresence,
   type ConfirmationPresence,
 } from "../../../shell/confirm-dialog-presence";
+import styles from "./disconnect-dialog.module.css";
 
 type Work = {
   goals?: readonly string[];
   working?: readonly string[];
+  workingCount?: number;
   planned?: readonly string[];
+  plannedCount?: number;
   requests?: number;
 };
 
@@ -69,20 +73,58 @@ function targetKey(subject: DisconnectSubject) {
 }
 
 function workSummary(work?: Work): ConfirmDialogSection[] {
-  const future = (labels: readonly string[]) =>
-    `${String(labels.length)}${labels.length <= 4 ? `: ${labels.join(", ")}` : ""}`;
+  const future = (count: number, labels: readonly string[]) => {
+    if (!labels.length || labels.length > 4) return String(count);
+    const hidden = count - labels.length;
+    if (labels.length === 1 && hidden <= 0) return labels[0];
+    return (
+      <ul className={styles.taskList}>
+        {labels.map((label) => (
+          <li key={label}>{label}</li>
+        ))}
+        {hidden > 0 && (
+          <li>
+            {hidden} in {hidden === 1 ? "a private space" : "private spaces"}
+          </li>
+        )}
+      </ul>
+    );
+  };
   const tasks = work?.working ?? [];
+  const workingCount = work?.workingCount ?? tasks.length;
   const planned = work?.planned ?? [];
+  const plannedCount = work?.plannedCount ?? planned.length;
   const goals = work?.goals ?? [];
   const requests = work?.requests ?? 0;
   const effects = [
-    ...(tasks.length
-      ? [["Working tasks canceled", future(tasks)] as const]
+    ...(workingCount
+      ? [
+          [
+            workingCount === 1
+              ? "Working task canceled"
+              : "Working tasks canceled",
+            future(workingCount, tasks),
+          ] as const,
+        ]
       : []),
-    ...(planned.length
-      ? [["Planned tasks returned for other agents", future(planned)] as const]
+    ...(plannedCount
+      ? [
+          [
+            plannedCount === 1
+              ? "Planned task returned for another agent"
+              : "Planned tasks returned for other agents",
+            future(plannedCount, planned),
+          ] as const,
+        ]
       : []),
-    ...(requests ? [["Requests withdrawn", String(requests)] as const] : []),
+    ...(requests
+      ? [
+          [
+            requests === 1 ? "Request withdrawn" : "Requests withdrawn",
+            String(requests),
+          ] as const,
+        ]
+      : []),
   ];
   if (!goals.length && !effects.length) return [];
   return [
@@ -143,16 +185,23 @@ function DisconnectConfirmation({
   const [dialog, setDialog] = useState<{
     open: boolean;
     phase: "ready" | "saving" | "refused";
+    error?: string;
   }>({ open, phase: "ready" });
   if (dialog.open !== open) setDialog({ open, phase: "ready" });
 
   const active = useRef<{ accepted: boolean }>(undefined);
+  const refusal = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     active.current = open ? { accepted: false } : undefined;
     return () => {
       active.current = undefined;
     };
   }, [open]);
+  useEffect(() => {
+    if (dialog.phase === "refused") {
+      refusal.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [dialog.phase]);
 
   async function accept() {
     const intent = active.current;
@@ -161,10 +210,14 @@ function DisconnectConfirmation({
     setDialog({ open, phase: "saving" });
     try {
       await onConfirm();
-    } catch {
+    } catch (error) {
       if (active.current === intent) {
         intent.accepted = false;
-        setDialog({ open, phase: "refused" });
+        const errorMessage =
+          error instanceof Error && error.message.trim()
+            ? error.message.trim()
+            : undefined;
+        setDialog({ open, phase: "refused", error: errorMessage });
       }
       return;
     }
@@ -198,7 +251,9 @@ function DisconnectConfirmation({
     <ConfirmDialog
       {...presence}
       variant="counted-effects"
-      confirmDisabled={offline || dialog.phase === "saving"}
+      confirmDisabled={offline}
+      confirmLoading={dialog.phase === "saving" || undefined}
+      confirmLoadingLabel="Disconnecting…"
       presentation={phone ? "sheet" : "dialog"}
       title={title}
       cancelLabel={endsTool ? "Keep it" : `Keep ${name}`}
@@ -206,16 +261,15 @@ function DisconnectConfirmation({
       tone="danger"
       onOpenChange={(open, details) => {
         if (open) return;
+        if (dialog.phase === "saving") {
+          details.cancel();
+          return;
+        }
         if (details.returnValue === "confirm") {
           details.cancel();
           void accept();
         } else onClose();
       }}
-      description={
-        dialog.phase === "refused" ? (
-          <span role="alert">Couldn’t disconnect. Try again.</span>
-        ) : undefined
-      }
       sections={
         endsTool
           ? [
@@ -284,16 +338,20 @@ function DisconnectConfirmation({
                       <p key={item}>{item}</p>
                     ))}
                     <p>
-                      <small>
-                        To bring {name} back, paste a join prompt into chat
-                        after reconnecting the tool if needed.
-                      </small>
+                      To bring {name} back, paste a join prompt into chat after
+                      reconnecting the tool if needed.
                     </p>
                   </>
                 ),
               },
             ]
       }
-    />
+    >
+      {dialog.phase === "refused" && (
+        <Notice ref={refusal} role="alert" tone="danger" variant="tinted">
+          {dialog.error ?? "Couldn’t disconnect. Try again."}
+        </Notice>
+      )}
+    </ConfirmDialog>
   );
 }

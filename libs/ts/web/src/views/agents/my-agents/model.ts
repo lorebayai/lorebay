@@ -5,15 +5,10 @@ import type { Outcome, Request } from "../../spaces/requests/request";
 
 export const groups = [
   { key: "Waiting on you", statuses: ["Waiting on you"] },
-  { key: "Failed or quiet", statuses: ["Failed", "Quiet"] },
+  { key: "Quiet", statuses: ["Quiet"] },
   {
     key: "Working",
-    statuses: [
-      "Waiting on another person",
-      "Blocked by task",
-      "Working",
-      "Closing",
-    ],
+    statuses: ["Waiting on another person", "Working"],
   },
   { key: "Idle", statuses: ["Idle"] },
 ] as const;
@@ -44,7 +39,10 @@ export interface AgentRecord extends AgentIdentity {
   vendor: string;
   sponsor?: string;
   spaces: readonly AgentSpace[];
+  privateSpaces?: number;
+  namespace?: string;
   connection: "live" | "expired" | "read-only";
+  connectionLabel?: string;
   statusLabel?: string;
   task?: AgentTask;
   status: AgentStatus;
@@ -72,7 +70,6 @@ export interface AgentRecord extends AgentIdentity {
 
 export interface AgentActions {
   stopPrompt?: string;
-  retryPrompt?: string;
   followUpPrompt?: string;
   renamePrompt?: string;
   addSpace?: () => void;

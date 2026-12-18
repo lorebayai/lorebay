@@ -3,7 +3,8 @@
 import { z } from "zod";
 
 import { changeProfile, deleteSession } from "../../api/accounts";
-import { isReleased } from "../../capabilities";
+import { changeNotificationSettings } from "../../api/notifications";
+import { emailOffered, isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
@@ -23,6 +24,10 @@ export type ProfileActionResult =
 
 export type DeleteSessionActionResult = ActionResult<
   z.output<typeof deleteSession.answer>
+>;
+
+export type NotificationSettingsActionResult = ActionResult<
+  z.output<typeof changeNotificationSettings.answer>
 >;
 
 const updateProfileInput = z
@@ -50,6 +55,42 @@ const deleteSessionInput = z
   })
   .strict();
 
+const notificationSettingsDigestInput = z
+  .object({
+    frequency: z.enum(["daily", "weekly", "off"]).optional(),
+    hour: z
+      .string()
+      .regex(/^(?:[01][0-9]|2[0-3]):00$/)
+      .optional(),
+    skip_quiet_days: z.enum(["on", "off"]).optional(),
+  })
+  .strict();
+
+function hasDefinedDigestField(
+  digest: z.infer<typeof notificationSettingsDigestInput> | undefined,
+): boolean {
+  if (!digest) return false;
+  return (
+    digest.frequency !== undefined ||
+    digest.hour !== undefined ||
+    digest.skip_quiet_days !== undefined
+  );
+}
+
+const changeNotificationSettingsInput = z
+  .object({
+    viewerId: z.string().min(1),
+    idempotencyKey: z.uuidv7(),
+    returnPath: z.literal(routePath("settings_notifications")),
+    waiting_on_you: z.enum(["on", "off"]).optional(),
+    digest: notificationSettingsDigestInput.optional(),
+  })
+  .strict()
+  .refine(
+    ({ waiting_on_you, digest }) =>
+      waiting_on_you !== undefined || hasDefinedDigestField(digest),
+    { error: "No notification preference changes were provided." },
+  );
 export async function updateProfileAction(
   raw: z.input<typeof changeProfile.input> & {
     viewerId: string;
@@ -176,5 +217,84 @@ export async function deleteSessionAction(raw: {
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+  };
+}
+
+export async function changeNotificationSettingsAction(
+  raw: z.input<typeof changeNotificationSettings.input> & {
+    viewerId: string;
+    idempotencyKey: string;
+    returnPath: string;
+  },
+): Promise<NotificationSettingsActionResult> {
+  const parsed = changeNotificationSettingsInput.safeParse(raw);
+  if (!parsed.success) {
+    const hourInvalid = parsed.error.issues.some(
+      (issue) => issue.path[0] === "digest" && issue.path[1] === "hour",
+    );
+    return {
+      ok: false,
+      code: "validation.failed",
+      detail: hourInvalid
+        ? "Pick a whole hour, such as 08:00."
+        : "Check your changes and try again.",
+    };
+  }
+  const { viewerId, idempotencyKey, returnPath, waiting_on_you, digest } =
+    parsed.data;
+  const result = await answerAction(async () => {
+    const viewer = await requireViewer(returnPath);
+    if (viewer.userId !== viewerId) {
+      throw new WebApiError(
+        409,
+        "viewer.changed",
+        "problem",
+        "Your signed-in account changed. Reload the page to continue.",
+      );
+    }
+    const [access, discovery] = await Promise.all([
+      gate("settings_notifications"),
+      readDiscovery(),
+    ]);
+    if (access.kind !== "open") {
+      throw new WebApiError(
+        501,
+        "server.feature_unsupported",
+        "problem",
+        "Notification preferences aren’t available on this web host.",
+      );
+    }
+    if (!emailOffered(discovery.capabilities)) {
+      throw new WebApiError(
+        501,
+        "server.feature_unsupported",
+        "problem",
+        "This Lorebay server doesn't support email.",
+      );
+    }
+    const patch: z.input<typeof changeNotificationSettings.input> = {};
+    if (waiting_on_you !== undefined) patch.waiting_on_you = waiting_on_you;
+    if (digest !== undefined) {
+      const digestPatch: NonNullable<typeof patch.digest> = {};
+      if (digest.frequency !== undefined) {
+        digestPatch.frequency = digest.frequency;
+      }
+      if (digest.hour !== undefined) digestPatch.hour = digest.hour;
+      if (digest.skip_quiet_days !== undefined) {
+        digestPatch.skip_quiet_days = digest.skip_quiet_days;
+      }
+      if (Object.keys(digestPatch).length > 0) patch.digest = digestPatch;
+    }
+    return await call(changeNotificationSettings, patch, { idempotencyKey });
+  }, "We couldn’t save your email preferences. Try again.");
+
+  if (result.ok) return result;
+  return {
+    ok: false,
+    code: result.code,
+    detail:
+      result.code === "unavailable"
+        ? "We couldn’t save your email preferences. Try again."
+        : (result.fieldErrors?.[0]?.detail ?? result.detail),
   };
 }

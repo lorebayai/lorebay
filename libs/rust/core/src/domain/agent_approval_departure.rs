@@ -141,13 +141,13 @@ async fn withdraw_host_join_records(
 }
 
 pub(super) async fn pass_join_lead(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     parent: &space_person_request::Model,
     person: Uuid,
     roster: &[member::Model],
 ) -> anyhow::Result<Option<(Option<Uuid>, Option<Uuid>)>> {
     let repo = AgentApprovalRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build();
     let rows = repo.in_request(parent.id).await?;
     let Some(plan) = plan_join_lead_pass(&rows, person, roster) else {
@@ -167,14 +167,14 @@ pub(super) async fn pass_join_lead(
     }
     if plan.admits {
         let current = repo.in_request(parent.id).await?;
-        finish_join(transaction, parent, &current).await?;
+        finish_join(write, parent, &current).await?;
         return Ok(None);
     }
     Ok(Some((plan.recipient, plan.waiter)))
 }
 
 async fn finish_join(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     parent: &space_person_request::Model,
     decisions: &[space_agent_approval::Model],
 ) -> anyhow::Result<()> {
@@ -182,24 +182,27 @@ async fn finish_join(
         .iter()
         .find_map(|row| row.decided_by)
         .ok_or_else(|| anyhow::anyhow!("an admitted join needs its actual approval"))?;
+    let decision_id = Uuid::now_v7();
+    let now = stored_time(super::time::now_millis()?)?;
     let mut request = parent.clone().into_active_model();
     request.status = Set("resolved".into());
     request.waits_on = Set(None);
     request.decided_by = Set(Some(decider));
-    let now = stored_time(super::time::now_millis()?)?;
     request.decided_at = Set(Some(now));
+    request.decision_id = Set(Some(decision_id));
+    request.resolution_decision = Set(Some("ok_agent".into()));
     PersonRequestRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .update(request)
         .await?;
     let approval_repo = AgentApprovalRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build();
     let approvals = approval_repo.for_members(&[decisions[0].member_id]).await?;
     if !approvals.iter().any(|row| row.state == "pending") {
         let member = MemberRepository::builder()
-            .connection(transaction)
+            .connection(write.transaction())
             .build()
             .by_id(decisions[0].member_id)
             .await?
@@ -209,10 +212,22 @@ async fn finish_join(
         member.admitted_at = Set(Some(now));
         member.updated_at = Set(now);
         MemberRepository::builder()
-            .connection(transaction)
+            .connection(write.transaction())
             .build()
             .update(member)
             .await?;
+    }
+    if let Some(agent_id) = parent.requester_agent_id {
+        write.queue_arrival(
+            parent.tenant_id,
+            super::request_arrivals::NewArrival::answer(
+                (parent.space_id, agent_id),
+                (parent.id, parent.from_task_id),
+                Some(decision_id),
+                Some(decider),
+                now,
+            ),
+        );
     }
     Ok(())
 }
