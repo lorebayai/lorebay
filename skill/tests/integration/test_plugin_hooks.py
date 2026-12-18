@@ -3185,13 +3185,17 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
                     self.assertEqual(_run_hook("stop", _stop_payload("s1", workdir), env).stdout, "")
 
-    def test_stop_reminds_when_waiting_task_resumes_via_arrivals(self):
+    def test_stop_refreshes_waiting_task_via_renewal_on_answer_arrival(self):
         arr_mode = {"items": []}
+        mcp_state = {"state": "waiting"}
         arr = lambda _p, _q, _a, _c: (200, {"items": list(arr_mode["items"])})
-        with _fake_server_ctx(lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}}), arrivals_responder=arr) as server, tempfile.TemporaryDirectory() as tmp:
+        mcp = lambda body, _h, _a, _c: (200, {"jsonrpc": "2.0", "id": body.get("id", 1), "result": {"structuredContent": {"state": mcp_state["state"]}}})
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}}), mcp_responder=mcp, arrivals_responder=arr) as server, tempfile.TemporaryDirectory() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
                 with self.subTest(harness=h):
+                    server.state["mcp_requests"].clear()
+                    mcp_state["state"] = "waiting"
                     root = Path(tmp) / h
                     workdir = root / "repo"
                     workdir.mkdir(parents=True)
@@ -3202,18 +3206,33 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     arr_mode["items"] = [{"id": "arr-0", "kind": "handoff", "request_id": "req-1", "task_id": "t-1", "key": "R-1", "words": "R-1 passed to Sam", "at": "2026-12-18T10:00:00Z"}]
                     _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": "status?"}, env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
-                    self.assertEqual(_run_hook("stop", _stop_payload("s1", workdir), env).stdout, "")
-                    arr_mode["items"] = [{"id": "arr-1", "kind": "answer", "request_id": "req-1", "task_id": "t-1", "key": "R-1", "words": "R-1 answered by Alex: Go ahead", "at": "2026-12-18T10:01:00Z"}]
+                    self.assertEqual((len(server.state["mcp_requests"]), _run_hook("stop", _stop_payload("s1", workdir), env).stdout), (0, ""))
+                    arr_mode["items"] = [{"id": "arr-1", "kind": "answer", "request_id": "req-1", "task_id": "t-1", "key": "R-1", "words": "R-1 answered by Alex", "at": "2026-12-18T10:01:00Z"}]
                     _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": "continue"}, env)
+                    s1_doc = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]
+                    self.assertEqual((s1_doc["tasks"]["t-1"]["state"], s1_doc["last_renewed_at"]), ("waiting", 0))
+                    _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
+                    self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1")))
+                    self.assertEqual(len(server.state["mcp_requests"]), 1)
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["tasks"]["t-1"]["state"], "waiting")
+                    self.assertEqual(_run_hook("stop", _stop_payload("s1", workdir), env).stdout, "")
+                    mcp_state["state"] = "working"
+                    arr_mode["items"] = [{"id": "arr-2", "kind": "answer", "request_id": "req-2", "task_id": "t-1", "key": "R-2", "words": "R-2 approved", "at": "2026-12-18T10:02:00Z"}]
+                    _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": "continue"}, env)
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["last_renewed_at"], 0)
+                    _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
+                    self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1")))
+                    self.assertEqual(len(server.state["mcp_requests"]), 2)
                     self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["tasks"]["t-1"]["state"], "working")
                     self.assertIn("T-1 has no checkpoint since ", json.loads(_run_hook("stop", _stop_payload("s1", workdir), env).stdout)["reason"])
                     _run_hook("post-tool-use", _post_tool("s2", workdir, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-2", "key": "T-2", "state": "working"}), env)
                     _run_hook("post-tool-use", _post_tool("s2", workdir, "mcp__lorebay__ask_approval", {"task_id": "t-2"}, {"from_task_id": "t-2", "from_task_key": "T-2", "blocking": True}), env)
-                    _run_hook("post-tool-use", _post_tool("s2", workdir, "mcp__lorebay__list_arrivals", {"session_id": "s2"}, {"items": [{"id": "arr-2", "kind": "answer", "request_id": "req-2", "task_id": "t-2", "key": "R-2", "words": "R-2 approved"}]}), env)
                     _run_hook("post-tool-use", _post_tool("s2", workdir, local_tool), env)
+                    _run_hook("post-tool-use", _post_tool("s2", workdir, "mcp__lorebay__list_arrivals", {"session_id": "s2"}, {"items": [{"id": "arr-3", "kind": "answer", "request_id": "req-3", "task_id": "t-2", "key": "R-3", "words": "R-3 approved"}]}), env)
+                    self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s2")))
                     self.assertIn("T-2 has no checkpoint since ", json.loads(_run_hook("stop", _stop_payload("s2", workdir), env).stdout)["reason"])
 
-    def test_stop_reminds_after_checkpoint_or_change_on_waiting_task(self):
+    def test_stop_preserves_waiting_when_checkpoint_or_change_omits_state(self):
         mcp_url = "http://127.0.0.1:8080/mcp/acme"
         with tempfile.TemporaryDirectory() as tmp:
             for h, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
@@ -3226,14 +3245,17 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__start_task", {}, {"task_id": "t-1", "key": "T-1", "state": "working"}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__ask_question", {"task_id": "t-1"}, {"from_task_id": "t-1", "from_task_key": "T-1", "blocking": True}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__add_checkpoint", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-1", "checkpoint": {"at": int(time.time()) * 1000}}), env)
-                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["tasks"]["t-1"]["state"], "working")
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["tasks"]["t-1"]["state"], "waiting")
                     _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
-                    self.assertIn("T-1 has no checkpoint since ", json.loads(_run_hook("stop", _stop_payload("s1", workdir), env).stdout)["reason"])
+                    self.assertEqual(_run_hook("stop", _stop_payload("s1", workdir), env).stdout, "")
                     _run_hook("post-tool-use", _post_tool("s2", workdir, "mcp__lorebay__start_task", {}, {"task_id": "t-2", "key": "T-2", "state": "working"}), env)
                     _run_hook("post-tool-use", _post_tool("s2", workdir, "mcp__lorebay__ask_question", {"task_id": "t-2"}, {"from_task_id": "t-2", "from_task_key": "T-2", "blocking": True}), env)
                     _run_hook("post-tool-use", _post_tool("s2", workdir, "mcp__lorebay__change_task", {"task_id": "t-2"}, {"task_id": "t-2", "key": "T-2"}), env)
-                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s2"]["tasks"]["t-2"]["state"], "working")
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s2"]["tasks"]["t-2"]["state"], "waiting")
                     _run_hook("post-tool-use", _post_tool("s2", workdir, local_tool), env)
+                    self.assertEqual(_run_hook("stop", _stop_payload("s2", workdir), env).stdout, "")
+                    _run_hook("post-tool-use", _post_tool("s2", workdir, "mcp__lorebay__change_task", {"task_id": "t-2"}, {"task_id": "t-2", "key": "T-2", "state": "working"}), env)
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s2"]["tasks"]["t-2"]["state"], "working")
                     self.assertIn("T-2 has no checkpoint since ", json.loads(_run_hook("stop", _stop_payload("s2", workdir), env).stdout)["reason"])
 
 

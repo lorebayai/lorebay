@@ -1014,8 +1014,6 @@ def _record_last_seen_arrival(
             resumed_ids, resumed_keys = resumed_task_refs
             tasks = updated.get("tasks")
             if isinstance(tasks, dict):
-                next_tasks = dict(tasks)
-                tasks_changed = False
                 for tid, rec in tasks.items():
                     if not isinstance(rec, dict) or rec.get("state") != "waiting":
                         continue
@@ -1024,11 +1022,9 @@ def _record_last_seen_arrival(
                         continue
                     rec_key = _nonempty_str(rec.get("key"))
                     if tid in resumed_ids or (rec_key and rec_key in resumed_keys):
-                        next_tasks[tid] = {**rec, "state": "working"}
-                        tasks_changed = True
-                if tasks_changed:
-                    updated["tasks"] = next_tasks
-                    changed = True
+                        updated["last_renewed_at"] = 0
+                        changed = True
+                        break
         if not changed:
             return doc
         updated["updated_at"] = time.time()
@@ -1412,8 +1408,6 @@ def _apply_task_lease_change(
             state = _nonempty_str(result.get("state")) if result else None
             if state in HELD_TASK_STATES:
                 task_rec["state"] = state
-            elif bare_name in {"change_task", "add_checkpoint"} and prev.get("state") == "waiting":
-                task_rec["state"] = "working"
         elif bare_name in {"ask_question", "ask_approval"} and result:
             if result.get("blocking") is True:
                 task_rec["state"] = "waiting"
