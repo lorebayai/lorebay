@@ -2,6 +2,7 @@ import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { followRouteLink } from "../../../../shell/route-navigation";
 import { TaskLink as Link } from "./frame";
 import { Agent } from "@lorebay/ui/space-list";
 import {
@@ -20,6 +21,32 @@ import { Facts } from "./task-facts";
 import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
 import css from "./page.module.css";
+
+function RequestKeyLink({
+  ask,
+  view,
+  hasTrailing,
+}: {
+  ask: { requestKey?: string; requestHref?: string };
+  view: TaskView;
+  hasTrailing: boolean;
+}) {
+  if (!ask.requestKey || !ask.requestHref) return null;
+  const href = ask.requestHref;
+  return (
+    <>
+      <Link
+        href={href}
+        onClick={(event) => {
+          followRouteLink(event, href, view.navigate);
+        }}
+      >
+        {ask.requestKey}
+      </Link>
+      {hasTrailing ? " · " : null}
+    </>
+  );
+}
 
 export function AskSponsor({
   view,
@@ -231,8 +258,11 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
           <Name name={ask.who} label={ask.name} />
         )}{" "}
         {ask.verb}
-        {!unavailableReason && age && (
-          <small className={css.actionOrigin}>{age} ago</small>
+        {!unavailableReason && (ask.requestKey || age) && (
+          <small className={css.actionOrigin}>
+            <RequestKeyLink ask={ask} view={view} hasTrailing={Boolean(age)} />
+            {age ? `${age} ago` : null}
+          </small>
         )}
       </>
     ),
@@ -326,6 +356,11 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
         )}{" "}
         {ask.verb}
         <small className={css.actionOrigin}>
+          <RequestKeyLink
+            ask={ask}
+            view={view}
+            hasTrailing={Boolean(ask.from || age)}
+          />
           {ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null}
           {ask.from && ask.age ? ", " : ""}
           {age && `${age} ago`}

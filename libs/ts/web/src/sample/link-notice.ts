@@ -123,7 +123,10 @@ function readerFrame(
 }
 
 function proposalNotice(
-  read: RequestRead,
+  read: RequestRead & {
+    key: string;
+    space: NonNullable<RequestRead["space"]>;
+  },
   appFrame: NoticeFrame,
   namespace = world.org.slug,
 ): LinkNoticeSample {
@@ -146,7 +149,7 @@ function proposalNotice(
   };
 }
 
-const refundChange: RequestRead = {
+const refundChange = {
   id: "019ba8d1-c480-7e21-9a4b-6c0d8e2f1a35",
   kind: "proposal",
   verb: "review",
@@ -167,7 +170,7 @@ const refundChange: RequestRead = {
     { decisions: [{ operation: "approve" }, { operation: "decline" }] },
   ],
   decisions: [],
-};
+} satisfies RequestRead;
 
 export const oneKnowledgeChange = proposalNotice(
   refundChange,

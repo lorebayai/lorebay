@@ -1,16 +1,38 @@
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 
-import { getKnowledgeRequest } from "../../api/knowledge";
+import { getPersonRequest } from "../../api/requests";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
+import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
+import { DrawnNamespace } from "../layouts/current-namespace";
+import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
+import {
+  isSupportedFocusedRequest,
+  projectFocusedRequest,
+} from "./request-projection";
 import { readSpacePage, SpacePageFailure } from "./space-page";
 
 type Params = { namespace: string; space: string; key: string };
+
+async function readRequestPage({ namespace, space, key }: Params) {
+  const access = await gate("request");
+  if (access.kind === "notice") return { kind: "notice" } as const;
+  if (!getPersonRequest.input.shape.request.safeParse(key).success) {
+    notFound();
+  }
+  const [page, req, timeZone] = await Promise.all([
+    readSpacePage({ namespace, space }),
+    call(getPersonRequest, { namespace, space, request: key }),
+    readFrameTimeZone(),
+  ]);
+  return { kind: "open", page, req, now: Date.now(), timeZone } as const;
+}
 
 export default async function RequestPage({
   params,
@@ -19,26 +41,21 @@ export default async function RequestPage({
 }) {
   const address = await requestAddress();
   const { namespace, space, key } = await params;
-  const result = await guardedRead(address, async () => {
-    const access = await gate("request");
-    if (access.kind === "notice") return { kind: "notice" } as const;
-    const [page, req] = await Promise.all([
-      readSpacePage({ namespace, space }),
-      call(getKnowledgeRequest, { namespace, space, request: key }),
-    ]);
-    return { kind: "open", page, req } as const;
-  });
+  const result = await guardedRead(address, () =>
+    readRequestPage({ namespace, space, key }),
+  );
 
   if (result.kind === "failed") {
     return <SpacePageFailure address={address} detail={result.detail} />;
   }
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
-  const { page, req } = result.value;
+  const { page, req, now, timeZone } = result.value;
+  if (req.space && req.space.id !== page.space.id) notFound();
   const requestKey = req.key ?? req.id;
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
 
-  let target: URL;
+  let target: URL | undefined;
   const [only] = req.proposals;
   const unpublished =
     only?.action === "create" &&
@@ -58,15 +75,51 @@ export default async function RequestPage({
     target = webAddress(host.bases, routePath("knowledge", scope));
     target.searchParams.set("view", "review");
     target.searchParams.set("request", requestKey);
-  } else if (req.target?.kind === "task" && req.target.key) {
-    target = webAddress(
-      host.bases,
-      routePath("task", { ...scope, key: req.target.key }),
-    );
-    target.searchParams.set("request", requestKey);
   } else {
-    notFound();
+    const taskKey =
+      req.task?.key ?? (req.target?.kind === "task" ? req.target.key : null);
+    if (taskKey) {
+      target = webAddress(
+        host.bases,
+        routePath("task", { ...scope, key: taskKey }),
+      );
+      target.searchParams.set("request", requestKey);
+    }
   }
 
-  redirect(target.href);
+  if (target) redirect(target.href);
+  if (!isSupportedFocusedRequest(req)) notFound();
+
+  if (key !== requestKey || space !== page.space.slug) {
+    const canonical = webAddress(
+      host.bases,
+      routePath("request", {
+        ...scope,
+        key: requestKey,
+      }),
+    );
+    canonical.search = new URL(address, host.bases.web).search;
+    redirect(canonical.href);
+  }
+  const model = projectFocusedRequest(req, {
+    webBase: host.bases.web,
+    now,
+    timeZone,
+    namespace: page.namespace.slug,
+    reader: page.namespace.person_id,
+  });
+  const backHref =
+    basedRouteHref(host.bases.web, "space", scope) ?? routePath("space", scope);
+  return (
+    <>
+      <DrawnNamespace id={page.namespace.id} address={address} />
+      <FocusedRequestClient
+        key={viewStateKey(page.namespace.id, page.space.id, req.id)}
+        variant="page"
+        model={model}
+        navigation={page.navigation}
+        back={{ href: backHref, label: `Back to ${page.space.name}` }}
+      />
+    </>
+  );
 }

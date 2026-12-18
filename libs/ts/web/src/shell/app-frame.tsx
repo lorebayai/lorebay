@@ -188,7 +188,7 @@ export interface AppFrameProps {
   area: Area | "settings" | "host";
   spaces: readonly FrameSpace[];
   spaceId?: string;
-  section?: SpaceSection;
+  section?: SpaceSection | null;
   breadcrumb?: {
     ancestors: readonly { label: string; href: string }[];
     prefix?: string;
@@ -558,12 +558,13 @@ export function AppFrame({
     spaces.find(({ id }) => id === spaceId) ??
     (currentSpace?.id === spaceId ? currentSpace : undefined);
   const inSpace = area === "spaces" && space != null;
+  const activeSection = section ?? undefined;
   if (
     !frameController &&
     inSpace &&
-    (lastSpace?.id !== space.id || lastSpace.section !== section)
+    (lastSpace?.id !== space.id || lastSpace.section !== activeSection)
   ) {
-    setLocalSpace({ id: space.id, section });
+    setLocalSpace({ id: space.id, section: activeSection });
   }
   function spaceDestination(entry: FrameSpace, preferred?: SpaceSection) {
     const available = sectionsFor(entry, released, restrictedTo);
@@ -593,7 +594,7 @@ export function AppFrame({
     : undefined;
   const returnHref =
     returnSpace &&
-    spaceDestination(returnSpace, inSpace ? section : lastSpace?.section);
+    spaceDestination(returnSpace, inSpace ? activeSection : lastSpace?.section);
   const [firstSpace] = switcherSpaces;
   const spacesHref =
     returnHref ?? allSpacesHref ?? (firstSpace && spaceDestination(firstSpace));
@@ -681,11 +682,11 @@ export function AppFrame({
   const defaultSection = isReleased("overview", released)
     ? "overview"
     : "goals";
-  const selectedSection = pageNav.some(
-    (item) => item.place === "spaces" && item.current,
-  )
-    ? undefined
-    : visibleSections.find(({ id }) => id === (section ?? defaultSection));
+  const selectedSection =
+    section === null ||
+    pageNav.some((item) => item.place === "spaces" && item.current)
+      ? undefined
+      : visibleSections.find(({ id }) => id === (section ?? defaultSection));
   const routeItems = (place: PageNavItem["place"]): AppShellItem[] =>
     pageNav
       .filter((item) => item.place === place)

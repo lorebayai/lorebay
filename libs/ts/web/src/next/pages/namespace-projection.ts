@@ -6,19 +6,26 @@ import { pageNumber, type Search, words } from "./query-values";
 export interface NamespaceQuery {
   q?: string;
   page: number;
+  request?: string;
 }
 
 export function namespaceQuery(search: Search): NamespaceQuery {
   return {
     q: words(search.q),
     page: pageNumber(search.page),
+    request: words(search.request),
   };
 }
 
-export function namespaceSearch({ q, page }: NamespaceQuery): URLSearchParams {
+export function namespaceSearch({
+  q,
+  page,
+  request,
+}: NamespaceQuery): URLSearchParams {
   const params = new URLSearchParams();
   if (q !== undefined) params.set("q", q);
   if (page > 1) params.set("page", String(page));
+  if (request !== undefined) params.set("request", request);
   return params;
 }
 

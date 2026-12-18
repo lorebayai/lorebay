@@ -19,9 +19,11 @@ import {
   type DirectoryDialogState,
 } from "../../views/spaces/spaces/org-spaces/org-spaces-view";
 import { createSpaceAction } from "../actions/space";
+import { FocusedRequestClient } from "./focused-request-client";
 import { namespaceSearch, type NamespaceQuery } from "./namespace-projection";
 import { networkResult } from "./network-result";
 import { words } from "./query-values";
+import type { FocusedRequestModel } from "./request-projection";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
 
@@ -45,6 +47,7 @@ export function NamespaceClient({
   webBase,
   spaces,
   query,
+  focusedRequest,
 }: {
   organization: string;
   namespace: string;
@@ -52,6 +55,7 @@ export function NamespaceClient({
   webBase: string;
   spaces: readonly DirectorySpace[];
   query: NamespaceQuery;
+  focusedRequest?: FocusedRequestModel;
 }) {
   const router = useRouter();
   const phone = usePhone();
@@ -165,67 +169,78 @@ export function NamespaceClient({
   }
 
   return (
-    <OrgSpacesView
-      organization={organization}
-      namespace={namespace}
-      navigation={{
-        ...navigation,
-        onNavigate: (href) => {
-          router.push(href);
-        },
-      }}
-      webBase={webBase}
-      phone={phone}
-      spaces={spaces}
-      query={searchDraft.value}
-      filter="all"
-      showVisibility={false}
-      page={shown.page - 1}
-      morePage={0}
-      dialog={dialog}
-      canJoin={false}
-      canJoinAsOwner={false}
-      canRestore={false}
-      create={
-        canCreate
-          ? {
-              showVisibility: false,
-              pending: creation.pending,
-              refusal: creation.refusal,
-              addressUnavailable,
-            }
-          : undefined
-      }
-      onQuery={(value) => {
-        const draft = Array.from(value.replaceAll("\0", ""))
-          .slice(0, keywordLimit)
-          .join("");
-        setSearchDraft({ source: shown.q, value: draft });
-        change({ q: words(draft) });
-      }}
-      onFilter={noop}
-      onPage={(next) => {
-        change({ page: next + 1 });
-      }}
-      onMorePage={noop}
-      onDialog={(next) => {
-        if (!pending.current) {
-          setUnresolvedSlug(undefined);
-          if (next?.kind === "create") {
-            attempt.current = undefined;
-            setCreation({ pending: false });
-          }
+    <>
+      <OrgSpacesView
+        organization={organization}
+        namespace={namespace}
+        navigation={{
+          ...navigation,
+          onNavigate: (href) => {
+            router.push(href);
+          },
+        }}
+        webBase={webBase}
+        phone={phone}
+        spaces={spaces}
+        query={searchDraft.value}
+        filter="all"
+        showVisibility={false}
+        page={shown.page - 1}
+        morePage={0}
+        dialog={dialog}
+        canJoin={false}
+        canJoinAsOwner={false}
+        canRestore={false}
+        create={
+          canCreate
+            ? {
+                showVisibility: false,
+                pending: creation.pending,
+                refusal: creation.refusal,
+                addressUnavailable,
+              }
+            : undefined
         }
-        setDialog(next);
-      }}
-      onRetry={() => {
-        router.refresh();
-      }}
-      onJoin={noop}
-      onRestore={noop}
-      onCreate={(draft) => {
-        void handleCreate(draft);
-      }}
-    />
+        onQuery={(value) => {
+          const draft = Array.from(value.replaceAll("\0", ""))
+            .slice(0, keywordLimit)
+            .join("");
+          setSearchDraft({ source: shown.q, value: draft });
+          change({ q: words(draft) });
+        }}
+        onFilter={noop}
+        onPage={(next) => {
+          change({ page: next + 1 });
+        }}
+        onMorePage={noop}
+        onDialog={(next) => {
+          if (!pending.current) {
+            setUnresolvedSlug(undefined);
+            if (next?.kind === "create") {
+              attempt.current = undefined;
+              setCreation({ pending: false });
+            }
+          }
+          setDialog(next);
+        }}
+        onRetry={() => {
+          router.refresh();
+        }}
+        onJoin={noop}
+        onRestore={noop}
+        onCreate={(draft) => {
+          void handleCreate(draft);
+        }}
+      />
+      <FocusedRequestClient
+        variant="drawer"
+        model={focusedRequest}
+        navigation={navigation}
+        phone={phone}
+        onClose={() => {
+          change({ request: undefined });
+        }}
+      />
+    </>
   );
 }

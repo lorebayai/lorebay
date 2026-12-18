@@ -2,6 +2,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  cliRefusal,
   createEntry,
   joinSpace,
   needsWithRefusals,
@@ -19,6 +20,7 @@ import {
 
 import { expectLinkNotice } from "../pages/notices";
 import { KnowledgePage } from "../pages/knowledge";
+import { FocusedRequestPage } from "../pages/request";
 
 test("core/spaces/knowledge: Approve or decline an agent's change before it applies", async ({
   target,
@@ -27,7 +29,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
   signIn,
   connect,
 }) => {
-  const org = await target.makeOrg(1);
+  const org = await target.makeOrg(2);
   if (
     !(await needsWithRefusals(
       { discovery, page, org },
@@ -40,8 +42,11 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
   }
 
   const person = personAt(org, 0);
+  const observer = personAt(org, 1);
   const session = await signIn(org, person);
-  const space = await spaceWith(session, `Approvals ${person.username}`);
+  const space = await spaceWith(session, `Approvals ${person.username}`, [
+    [observer, "viewer"],
+  ]);
   const original = "# Release\n\n1. Tag the commit.";
   const approved = "# Release\n\n1. Tag the commit.\n2. Announce it.";
   const entry = await createEntry(
@@ -241,6 +246,147 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           version: 3,
           content: "# Release\n\nConfirm before publishing.",
         });
+      });
+
+      await test.step("standalone space requests render at the request address and respect access controls", async () => {
+        const focused = new FocusedRequestPage(
+          session.page,
+          org.web ?? discovery.bases.web,
+        );
+        const standaloneQuestion = toolRecord<{ id: string; key: string }>(
+          await toolWrite(agent, "ask_question", {
+            space_id: space.id,
+            to: spaces.items[0]?.caller_person_id,
+            question: "Should Releaser archive older release notes?",
+            options: [
+              { label: "Archive old notes", recommended: true },
+              { label: "Keep in folder" },
+            ],
+            wait: false,
+          }),
+        );
+        const standaloneApproval = toolRecord<{ id: string; key: string }>(
+          await toolWrite(agent, "ask_approval", {
+            space_id: space.id,
+            to: spaces.items[0]?.caller_person_id,
+            action: "Publish v3.2 release notes publicly",
+            values: [{ name: "Target", value: "Docs portal" }],
+          }),
+        );
+        const secondApproval = toolRecord<{ id: string; key: string }>(
+          await toolWrite(agent, "ask_approval", {
+            space_id: space.id,
+            to: spaces.items[0]?.caller_person_id,
+            action: "Announce release in changelog feed",
+            values: [{ name: "Channel", value: "Changelog" }],
+          }),
+        );
+        const reasonlessApproval = toolRecord<{ id: string; key: string }>(
+          await toolWrite(agent, "ask_approval", {
+            space_id: space.id,
+            to: spaces.items[0]?.caller_person_id,
+            action: "Update release tag index",
+            values: [{ name: "Tag", value: "v3.2.0" }],
+          }),
+        );
+
+        const observerSession = await signIn(org, observer);
+        const observerView = new FocusedRequestPage(
+          observerSession.page,
+          org.web ?? discovery.bases.web,
+        );
+        await observerView.openSpaceRequest(
+          org.slug,
+          space.slug,
+          standaloneApproval.key,
+        );
+        await observerView.expectReadOnly(
+          "Publish v3.2 release notes publicly",
+          false,
+        );
+        cliRefusal(
+          await observerSession.cli.run(
+            "request",
+            "approve",
+            standaloneApproval.key,
+            "--space",
+            space.slug,
+          ),
+        );
+        await observerSession.page.close();
+
+        await focused.openSpaceRequest(
+          org.slug,
+          space.slug,
+          standaloneQuestion.id,
+        );
+        await expect(session.page).toHaveURL(
+          focused.requestAddress(org.slug, space.slug, standaloneQuestion.key)
+            .href,
+        );
+        await expect(
+          session.page
+            .locator('a[aria-current="page"]')
+            .filter({ hasText: /^(Overview|Goals|Tasks|Knowledge)$/u }),
+        ).toHaveCount(0);
+        await focused.holdQuestionOption("Archive old notes", false);
+        await session.page.reload();
+        await expect(
+          session.page.getByRole("button", { name: "Undo", exact: true }),
+        ).toBeVisible();
+        await focused.undoHeldQuestion(false);
+        await focused.answerInOwnWords(
+          "Archive notes older than two quarters after tagging.",
+          false,
+        );
+        await session.page.reload();
+        await expect(
+          session.page.getByText(
+            "Archive notes older than two quarters after tagging.",
+          ),
+        ).toBeVisible();
+
+        await session.page.goto(
+          focused.namespaceRequestAddress(org.slug, standaloneApproval.id).href,
+        );
+        await expect(session.page).toHaveURL(
+          focused.requestAddress(org.slug, space.slug, standaloneApproval.key)
+            .href,
+        );
+        await focused.approve(false);
+        await session.page.reload();
+        await expect(session.page.getByText(/Approved/i)).toBeVisible();
+
+        await focused.openSpaceRequest(
+          org.slug,
+          space.slug,
+          secondApproval.key,
+        );
+        await focused.decline("Wait for partner sign-off first.", false);
+        await session.page.reload();
+        await expect(session.page.getByText(/Declined/i)).toBeVisible();
+        await expect(
+          session.page.getByText("Wait for partner sign-off first."),
+        ).toBeVisible();
+
+        await focused.openSpaceRequest(
+          org.slug,
+          space.slug,
+          reasonlessApproval.key,
+        );
+        await focused.decline("", false);
+        await session.page.reload();
+        await expect(session.page.getByText(/declined/iu)).toBeVisible();
+        await expect(session.page.getByText(/“Declined”/u)).toHaveCount(0);
+
+        const missingSpaceReq = await session.page.goto(
+          focused.requestAddress(org.slug, space.slug, "R-99999").href,
+        );
+        expect(missingSpaceReq?.status()).toBe(404);
+        const invalidNamespaceReq = await session.page.goto(
+          focused.namespaceRequestAddress(org.slug, "not-a-request").href,
+        );
+        expect(invalidNamespaceReq?.status()).toBe(404);
       });
     } else if (!hasPages) {
       await test.step("unreleased Knowledge shows the link notice", async () => {
