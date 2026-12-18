@@ -30,8 +30,16 @@
   border-color: var(--color-primary);
   box-shadow: 0 0 0 var(--input-focus-size) var(--input-focus-background-color);
 }
-.input[data-invalid] {
+.input:is([data-invalid], [aria-invalid="true"]) {
   border-color: var(--color-danger);
+}
+.input:is([data-invalid], [aria-invalid="true"]):focus {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 var(--input-focus-size)
+    color-mix(in oklab, var(--color-danger) 20%, transparent);
+}
+.input:is([data-invalid], [aria-invalid="true"]):focus-visible {
+  outline-color: var(--color-danger);
 }
 .input[data-disabled] {
   background: var(--input-disabled-background-color);

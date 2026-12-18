@@ -12,6 +12,7 @@ colors:
   surface-overlay: "#ffffff"
   outline-subtle: "#e6e2db"
   outline: "#d8d3cb"
+  button-outline: "#d8d3cb"
   outline-strong: "#898279"
   outline-hover: "#898279"
   on-surface: "#10262c"
@@ -62,6 +63,7 @@ colors:
   surface-overlay-dark: "#182224"
   outline-subtle-dark: "#1e2729"
   outline-dark: "#283436"
+  button-outline-dark: "#627276"
   outline-strong-dark: "#627276"
   outline-hover-dark: "#74848a"
   on-surface-dark: "#e4edef"
@@ -289,7 +291,8 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `button-hover` | Hovered secondary, ghost and icon buttons and disabled secondary icon buttons. |
 | `surface-overlay` | Menus, popovers, dialogs. |
 | `outline-subtle` | Dividers and card borders. |
-| `outline` | Stronger dividers, table borders and secondary button borders. |
+| `outline` | Stronger dividers and table borders. |
+| `button-outline` | Secondary button borders (`outline` in light, lifted to at least 3:1 in dark). |
 | `outline-strong` | Borders of inputs and checkboxes. |
 | `outline-hover` | Control borders on a hovered `surface-hover` fill, at 3:1 in both themes. |
 | `on-surface` | Primary text. |
@@ -687,7 +690,7 @@ doesn't set from that one. The format has no borders, so they are described
 here.
 
 - **Buttons.** Primary, secondary, ghost and danger, with at most one primary
-  per view. Secondary buttons have an `outline` border. Ghost labels start
+  per view. Secondary buttons have a `button-outline` border. Ghost labels start
   muted and take `on-surface` on hover. A disabled text button has
   `surface-hover` behind `on-surface-muted` text and a transparent border.
   Put its reason below the action by default, or name the missing step in the

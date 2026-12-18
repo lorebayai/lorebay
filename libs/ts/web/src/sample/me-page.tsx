@@ -2,6 +2,7 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { settingsCompactViewport } from "../shell/settings-frame";
 import { profileInitial } from "../views/account/accounts/profile/model";
 import { digestTime } from "../views/catch-up/notifications/notification-settings/model";
+import { Button } from "@lorebay/ui/button";
 import { SettingsStorySection } from "./settings";
 import { world } from "@lorebay/ui/story-data";
 import { requestAddress } from "@lorebay/ui/widget-content";
@@ -52,7 +53,7 @@ import {
   useSignedInOwnAgents,
 } from "./space-story-route";
 import { storyCredentials, storyOrganizations } from "./story-account";
-import { Activity, useState, useEffect, type ReactNode } from "react";
+import { Activity, useEffect, useRef, useState, type ReactNode } from "react";
 import type { StorySession } from "./space-story-route";
 import {
   SettingsAddressVisit,
@@ -680,6 +681,7 @@ export function NotificationSettingsStory({
       : "request",
   );
   const [previewOpen, setPreviewOpen] = useState(state === "request-email");
+  const previewTriggerRef = useRef<HTMLButtonElement>(null);
   const [mutedItems, setMutedItems] = useState(
     state === "muted"
       ? notificationMutes
@@ -783,6 +785,21 @@ export function NotificationSettingsStory({
       initialIndex={state === "me-index" ? "me" : undefined}
       onRetry={retry}
       hideHeading={!ready && sectionState !== "loading"}
+      headerAction={({ compact }) =>
+        compact &&
+        ready && (
+          <Button
+            ref={previewTriggerRef}
+            size="page-action"
+            variant="secondary"
+            onClick={() => {
+              setPreviewOpen(true);
+            }}
+          >
+            Preview email
+          </Button>
+        )
+      }
       phoneNotificationsSummary={
         ready
           ? [
@@ -841,6 +858,7 @@ export function NotificationSettingsStory({
             preview={preview}
             previewOpen={previewOpen}
             onPreviewOpenChange={setPreviewOpen}
+            previewTriggerRef={previewTriggerRef}
             initialDisclosure={
               state === "muted" || state === "always-sent" ? state : undefined
             }
