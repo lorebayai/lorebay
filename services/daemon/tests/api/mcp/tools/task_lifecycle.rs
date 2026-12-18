@@ -391,6 +391,16 @@ async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) 
         ),
         (
             "cancel_task",
+            json!({"reason":{"code":"wont_do","words":"Stop"},"state":"canceled"}),
+            "state",
+        ),
+        (
+            "cancel_task",
+            json!({"reason":{"code":"wont_do","words":"Stop"},"confirm":true}),
+            "confirm",
+        ),
+        (
+            "cancel_task",
             json!({"reason":{"code":"duplicate","words":"Duplicate","of":"T-1"}}),
             "reason.of",
         ),

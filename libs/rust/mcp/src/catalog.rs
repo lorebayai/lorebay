@@ -468,7 +468,7 @@ fn task_note_schema() -> Value {
 fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
-        "Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces and a nonempty title (1-200 chars); Viewers are refused with permission.required. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
+        "Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces and a nonempty title (1-200 chars); Viewers are refused with space.permission_required. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
         json!({"space_id": space_id(), "title": task_title_schema()}),
         &["space_id", "title"],
         false,
@@ -568,7 +568,7 @@ fn decline_task() -> (ToolName, Tool) {
 fn change_task() -> (ToolName, Tool) {
     tool(
         ToolName::ChangeTask,
-        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned, Done, Failed and Canceled tasks cannot be changed here (task.state_invalid); claim a Planned task first or create a follow-up task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft while keeping verified items and other omitted fields are preserved on title-only edits; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title.",
+        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned, Done, Failed and Canceled tasks cannot be changed here (task.state_invalid); claim a Planned task first or create a follow-up task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft while preserving Verified outcomes; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title.",
         json!({
             "task_id":{"type":"string"},
             "title": task_title_schema(),
