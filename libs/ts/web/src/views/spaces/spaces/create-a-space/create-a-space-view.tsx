@@ -131,10 +131,11 @@ export function CreateASpaceView({
       { params: { namespace } },
     ) &&
     (!personal || isReleased("personal_spaces", navigation.released));
-  const address = basedRouteHref(base, "space", {
+  const rawAddress = basedRouteHref(base, "space", {
     namespace,
     space: validSlug ? slug : "your-space",
   });
+  const address = rawAddress?.replace(/^https?:\/\//u, "");
   const visibilityBlocked =
     showVisibility &&
     !personal &&
@@ -208,7 +209,7 @@ export function CreateASpaceView({
         {edited === undefined && !addressMessage ? (
           <div className={css.address}>
             <p>
-              {address.split(/(?<=[/-])/u).map((part, index) => (
+              {address.split(/(?<=\/)/u).map((part, index) => (
                 <Fragment key={index}>
                   {part}
                   <wbr />
@@ -228,13 +229,22 @@ export function CreateASpaceView({
         ) : (
           <Field invalid={Boolean(addressMessage)}>
             <FieldLabel className={css.label}>Address</FieldLabel>
-            <Input
-              value={slug}
-              onValueChange={setEdited}
-              aria-describedby={
-                addressMessage ? form + "-address-error" : undefined
-              }
-            />
+            <Input value={slug} onValueChange={setEdited} />
+            {addressMessage && (
+              <FieldError>
+                {addressMessage
+                  .split(/([a-z0-9]+(?:-[a-z0-9]+)+\.?)/gu)
+                  .map((part, index) =>
+                    index % 2 === 1 ? (
+                      <span className={css.slugToken} key={index}>
+                        {part}
+                      </span>
+                    ) : (
+                      part
+                    ),
+                  )}
+              </FieldError>
+            )}
           </Field>
         )}
         {showVisibility && !personal && (
@@ -270,15 +280,6 @@ export function CreateASpaceView({
               </p>
             )}
           </div>
-        )}
-        {addressMessage && (
-          <p
-            role="status"
-            id={form + "-address-error"}
-            className={css.addressError}
-          >
-            {addressMessage}
-          </p>
         )}
         {shownRefusal && !shownRefusal.field && (
           <OutcomeLine

@@ -1,6 +1,7 @@
 import { Delayed } from "../../../primitives/delayed";
 import { Skeleton } from "../../../primitives/skeleton";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { SpaceLedger } from "../space-card";
 import { Header } from "./rows";
 import css from "./loading.module.css";
 
@@ -118,6 +119,17 @@ export function SpacePageLoading({
             </div>
           ))}
         </div>
+      ) : page === "org-spaces" ? (
+        <SpaceLedger
+          spaces={[]}
+          portfolio={[]}
+          loading
+          showOverview
+          showFilters={false}
+          showPeopleFaces={false}
+          title="Your spaces"
+          onOpen={() => {}}
+        />
       ) : page === "goals" || page === "tasks" ? (
         <div className={css.recordList}>
           <div className={css.groups}>

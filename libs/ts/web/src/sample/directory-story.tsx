@@ -193,7 +193,8 @@ export function DirectoryStory({
   const served =
     state === "served" ||
     state === "creating" ||
-    state === "address-taken-elsewhere";
+    state === "address-taken-elsewhere" ||
+    state === "loading";
   const ownSession = useMemberSession();
   const session = memberSession ?? ownSession;
   const joins = Object.fromEntries(
@@ -719,7 +720,7 @@ export function DirectoryStory({
           onPage={setPage}
           onMorePage={setMorePage}
           onDialog={setDialog}
-          backHref={orgPath}
+          backHref={state === "loading" ? undefined : orgPath}
           onRetry={() => {
             if (incomingAccess?.availability === "offline") return;
             setStatus("ready");

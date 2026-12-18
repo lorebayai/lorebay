@@ -749,6 +749,8 @@ export function OrgSpacesView({
             portfolio={portfolio}
             loading={loading}
             showOverview={!nameQuery && filter === "all"}
+            showFilters={showVisibility}
+            showPeopleFaces={showVisibility}
             title={filter === "archived" ? "Archived spaces" : "Your spaces"}
             controls={controls}
             pager={

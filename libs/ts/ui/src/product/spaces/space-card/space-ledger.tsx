@@ -10,6 +10,8 @@ export interface SpaceLedgerProps {
   portfolio: readonly DirectorySpace[];
   loading?: boolean;
   showOverview?: boolean;
+  showFilters?: boolean;
+  showPeopleFaces?: boolean;
   controls?: ReactNode;
   pager?: ReactNode;
   title: string;
@@ -35,19 +37,40 @@ function LedgerHeadings() {
   );
 }
 
-function LoadingLedger({ title }: Pick<SpaceLedgerProps, "title">) {
+function LoadingLedger({
+  title,
+  showOverview = true,
+  showFilters = true,
+  showFaces = true,
+}: Pick<SpaceLedgerProps, "title" | "showOverview"> & {
+  showFilters?: boolean;
+  showFaces?: boolean;
+}) {
   return (
     <div className={css.layout} aria-busy="true">
-      <div className={css.loadingOverview} aria-hidden="true">
-        <div className={css.loadingLines}>
-          <Skeleton className={css.loadingTakeaway} />
-          <Skeleton className={css.loadingShortLine} />
-        </div>
-        <Skeleton className={css.loadingSummary} />
-      </div>
+      {showOverview &&
+        (showFilters ? (
+          <div className={css.loadingOverview} aria-hidden="true">
+            <div className={css.loadingLines}>
+              <Skeleton className={css.loadingTakeaway} />
+              <Skeleton className={css.loadingShortLine} />
+            </div>
+            <Skeleton className={css.loadingSummary} />
+          </div>
+        ) : (
+          <div className={css.loadingOverview} data-solo="" aria-hidden="true">
+            <Skeleton className={css.loadingTakeaway} />
+          </div>
+        ))}
       <div className={css.loadingControls} aria-hidden="true">
-        <Skeleton className={css.loadingSearch} shape="block" />
-        <Skeleton className={css.loadingFilters} shape="block" />
+        <Skeleton
+          className={css.loadingSearch}
+          shape="block"
+          data-solo={!showFilters || undefined}
+        />
+        {showFilters && (
+          <Skeleton className={css.loadingFilters} shape="block" />
+        )}
       </div>
       <section className={css.section} aria-label={title}>
         <h2 className={css.title}>{title}</h2>
@@ -64,13 +87,22 @@ function LoadingLedger({ title }: Pick<SpaceLedgerProps, "title">) {
                   </div>
                 </div>
                 <div className={css.loadingLines}>
-                  <Skeleton className={css.loadingBar} shape="block" />
+                  {showFilters && (
+                    <Skeleton className={css.loadingBar} shape="block" />
+                  )}
                   <Skeleton className={css.loadingShortLine} />
                 </div>
-                <div className={css.loadingPeople}>
-                  <Skeleton shape="circle" />
-                  <Skeleton shape="circle" />
-                  <Skeleton shape="circle" />
+                <div
+                  className={css.loadingPeople}
+                  data-solo={!showFaces || undefined}
+                >
+                  {showFaces && (
+                    <>
+                      <Skeleton shape="circle" />
+                      <Skeleton shape="circle" />
+                      <Skeleton shape="circle" />
+                    </>
+                  )}
                   <Skeleton className={css.loadingPeopleCount} />
                 </div>
               </div>
@@ -87,12 +119,22 @@ export function SpaceLedger({
   portfolio,
   loading,
   showOverview,
+  showFilters = true,
+  showPeopleFaces = true,
   controls,
   pager,
   title,
   onOpen,
 }: SpaceLedgerProps) {
-  if (loading) return <LoadingLedger title={title} />;
+  if (loading)
+    return (
+      <LoadingLedger
+        title={title}
+        showOverview={showOverview}
+        showFilters={showFilters}
+        showFaces={showPeopleFaces}
+      />
+    );
 
   return (
     <div className={css.layout}>
