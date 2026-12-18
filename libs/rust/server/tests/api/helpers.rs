@@ -141,7 +141,15 @@ pub fn users_file_builder(config: ServerConfig) -> ServerBuilder {
 }
 
 pub async fn sign_in_with(auth: &AuthState, username: &str) -> Result<String> {
-    let tokens = cli_credentials(auth, username).await?;
+    sign_in_with_namespace(auth, username, None).await
+}
+
+async fn sign_in_with_namespace(
+    auth: &AuthState,
+    username: &str,
+    namespace: Option<&str>,
+) -> Result<String> {
+    let tokens = cli_credentials_for_namespace(auth, username, namespace).await?;
     Ok(tokens["access_token"]
         .as_str()
         .context("missing access token")?
@@ -149,6 +157,14 @@ pub async fn sign_in_with(auth: &AuthState, username: &str) -> Result<String> {
 }
 
 pub async fn cli_credentials(auth: &AuthState, username: &str) -> Result<Value> {
+    cli_credentials_for_namespace(auth, username, None).await
+}
+
+pub async fn cli_credentials_for_namespace(
+    auth: &AuthState,
+    username: &str,
+    namespace: Option<&str>,
+) -> Result<Value> {
     let session = credential_body(
         credential_request_with_device(
             auth,
@@ -183,7 +199,10 @@ pub async fn cli_credentials(auth: &AuthState, username: &str) -> Result<Value> 
     .await?;
     let user_code = codes["user_code"].as_str().context("missing user code")?;
     let path = format!("/me/device-requests/{user_code}");
-    let org_slug = approval_namespace(auth, bearer, &path).await?;
+    let org_slug = match namespace {
+        Some(slug) => slug.to_owned(),
+        None => approval_namespace(auth, bearer, &path).await?,
+    };
     credential_body(
         credential_request(
             auth,
@@ -263,7 +282,23 @@ pub async fn network_cli_credentials(
     )
 }
 
-pub async fn sign_in_config(mut config: ServerConfig, username: &str) -> Result<String> {
+pub async fn sign_in_config(config: ServerConfig, username: &str) -> Result<String> {
+    sign_in_config_with_namespace(config, username, None).await
+}
+
+pub async fn sign_in_config_for_namespace(
+    config: ServerConfig,
+    username: &str,
+    namespace: &str,
+) -> Result<String> {
+    sign_in_config_with_namespace(config, username, Some(namespace)).await
+}
+
+async fn sign_in_config_with_namespace(
+    mut config: ServerConfig,
+    username: &str,
+    namespace: Option<&str>,
+) -> Result<String> {
     config.listen_address = "127.0.0.1:0".parse()?;
     config.internal_listen_address = Some("127.0.0.1:0".parse()?);
     config.render_listen_address = Some("127.0.0.1:0".parse()?);
@@ -281,7 +316,7 @@ pub async fn sign_in_config(mut config: ServerConfig, username: &str) -> Result<
     let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
     let result = async {
         let auth = timeout(STARTUP_TIMEOUT, receive).await??;
-        sign_in_with(&auth, username).await
+        sign_in_with_namespace(&auth, username, namespace).await
     }
     .await;
     serving.abort();

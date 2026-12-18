@@ -223,16 +223,19 @@ function SponsoredAgents({
               <AgentFace agent={agent} size="compact" />
               <span>
                 <bdi>{peopleText(agent.name)}</bdi>
-                {agent.harness && (
+                {(agent.harness || agent.vendor) && (
                   <>
-                    {" "}
-                    <HarnessLogo
-                      harness={agent.harness}
-                      presentation="nested"
-                    />
+                    {" · "}
+                    {agent.harness && (
+                      <HarnessLogo
+                        harness={agent.harness}
+                        presentation="nested"
+                      />
+                    )}
+                    {agent.harness && agent.vendor && " "}
+                    {agent.vendor && peopleText(agent.vendor)}
                   </>
                 )}
-                {agent.vendor && ` ${peopleText(agent.vendor)}`}
               </span>
             </li>
           ))}
