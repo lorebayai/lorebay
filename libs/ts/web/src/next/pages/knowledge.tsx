@@ -1,7 +1,10 @@
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
-import { requestAddress } from "../../server/address";
+import { getKnowledgeRequest } from "../../api/knowledge";
+import { routePath } from "../../routes";
+import { requestAddress, webAddress } from "../../server/address";
+import { call, WebApiError } from "../../server/caller";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import {
@@ -35,6 +38,31 @@ function singleQuery(value: string | string[] | undefined): string | undefined {
   return trimmed || undefined;
 }
 
+async function redirectUnpublishedProposal(
+  scope: { namespace: string; space: string },
+  requestKey: string,
+) {
+  let detail;
+  try {
+    detail = await call(getKnowledgeRequest, { ...scope, request: requestKey });
+  } catch (error) {
+    if (error instanceof WebApiError && error.code === "not_found.generic")
+      return;
+    throw error;
+  }
+  const [only] = detail.proposals;
+  if (
+    detail.proposals.length !== 1 ||
+    only?.action !== "create" ||
+    (only.status !== "rejected" && only.status !== "withdrawn")
+  )
+    return;
+  const target = webAddress(host.bases, routePath("knowledge", scope));
+  target.searchParams.set("view", "review");
+  target.searchParams.set("request", detail.key ?? detail.id);
+  redirect(target.href);
+}
+
 async function readKnowledgePage(params: Params, search: Search) {
   const [{ frame }, page, timeZone] = await Promise.all([
     readFrameProjection(),
@@ -44,16 +72,30 @@ async function readKnowledgePage(params: Params, search: Search) {
   const requestedVersion = parseVersionQuery(search.r);
   const reviewView = singleQuery(search.view) === "review";
   const requestKey = singleQuery(search.request);
-  const resolvedBase = await resolveKnowledgeAddress({
-    namespace: page.namespace.slug,
-    space: page.space.slug,
-    segments: params.path ?? [],
-    requestedVersion,
-    timeZone,
-  });
+  const scope = { namespace: page.namespace.slug, space: page.space.slug };
+  let resolvedBase: ResolvedKnowledge;
+  try {
+    resolvedBase = await resolveKnowledgeAddress({
+      ...scope,
+      segments: params.path ?? [],
+      requestedVersion,
+      timeZone,
+    });
+  } catch (error) {
+    if (
+      requestKey &&
+      error instanceof WebApiError &&
+      error.code === "not_found.generic"
+    ) {
+      await redirectUnpublishedProposal(scope, requestKey);
+    }
+    throw error;
+  }
 
   const canReadReview =
-    ((page.space.role === "owner" || page.space.role === "admin") &&
+    ((page.space.role === "owner" ||
+      page.space.role === "admin" ||
+      page.space.role === "contributor") &&
       resolvedBase.mode === "landing") ||
     ((reviewView || Boolean(requestKey)) &&
       !(resolvedBase.mode === "entry" && resolvedBase.olderVersion));
@@ -71,7 +113,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     : undefined;
 
   if (requestKey && review) {
-    const matched = review.proposals.find((p) => p.id === requestKey);
+    const matched = review.proposals.find((p) => p.id === review.focusedKey);
     if (!matched) notFound();
     if (
       !reviewView &&
@@ -92,7 +134,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     resolved,
     review,
     reviewMode: reviewView && resolved.mode === "landing",
-    focusedRequestKey: requestKey,
+    focusedRequestKey: review?.focusedKey ?? requestKey,
     viewer: {
       name: frame.viewer.name,
       initials: frame.viewer.initial,
@@ -117,6 +159,10 @@ export default async function KnowledgePage({
   const result = await guardedRead(address, async () => {
     const access = await gate("knowledge");
     if (access.kind === "notice") return { kind: "notice" } as const;
+    if (singleQuery(resolvedSearch.request)) {
+      const focused = await gate("request");
+      if (focused.kind === "notice") return { kind: "notice" } as const;
+    }
     return readKnowledgePage(resolvedParams, resolvedSearch);
   });
   if (result.kind === "failed") {

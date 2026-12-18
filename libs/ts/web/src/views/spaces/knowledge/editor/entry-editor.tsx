@@ -55,6 +55,7 @@ export function EntryEditor({
   canAttach,
   removedSecrets = 0,
   conflict: changed,
+  onResolveConflict,
   availableFolders,
   today,
   entryHref,
@@ -75,6 +76,7 @@ export function EntryEditor({
   canAttach: boolean;
   removedSecrets?: number;
   conflict?: { body: string; who: string; date: string };
+  onResolveConflict?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;
   entryHref: (id: string) => string | undefined;
@@ -513,6 +515,7 @@ export function EntryEditor({
               onClick={() => {
                 update({ ...draft, body: latest });
                 setAcknowledged({ ...conflict });
+                onResolveConflict?.();
               }}
             >
               Use latest version
@@ -522,6 +525,7 @@ export function EntryEditor({
               variant="secondary"
               onClick={() => {
                 setAcknowledged({ ...conflict });
+                onResolveConflict?.();
               }}
             >
               Keep my draft

@@ -103,6 +103,20 @@ export const readKnowledge = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const listKnowledgeRules = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/rules",
+  input: scope.extend({ limit: paging.shape.limit }),
+  answer: z.object({
+    usage: z.object({
+      count: z.number().int().nonnegative(),
+      share: z.number().int().nonnegative(),
+    }),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const readKnowledgeHistory = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry+}/history",
@@ -229,6 +243,7 @@ const knowledgeProposal = z.object({
   requested_by: z.string(),
   requester_agent_name: nullableStr,
   revised_at: time.nullable().optional(),
+  outdated: z.boolean().nullable().optional(),
   new_name: nullableStr,
   new_path: nullableStr,
   new_summary: nullableStr,

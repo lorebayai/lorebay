@@ -847,12 +847,18 @@ export function FocusedReview({
   );
   const byline = (
     <span className={css.byline}>
-      {reversing ? (
-        "Lorebay by rule"
+      {proposal.person && !reversing ? (
+        <ActorMark actor={{ kind: "person", ...proposal.person }} />
       ) : (
-        <AgentMark name={proposal.agent} harness={proposal.harness} />
-      )}{" "}
-      <span>for {proposal.sponsor}</span>
+        <>
+          {reversing ? (
+            "Lorebay by rule"
+          ) : (
+            <AgentMark name={proposal.agent} harness={proposal.harness} />
+          )}{" "}
+          <span>for {proposal.sponsor}</span>
+        </>
+      )}
     </span>
   );
   const commentsLauncher = comments && (
@@ -1110,11 +1116,11 @@ export function FocusedReview({
       )}
     </>
   );
-  const rationale = (!reversing || proposal.rationale) && (
+  const rationale = proposal.rationale ? (
     <p className={css.rationale}>
       <q>{proposal.rationale}</q>
     </p>
-  );
+  ) : null;
   const header = (
     <header className={css.requestHead}>
       {requestMeta}
@@ -1299,6 +1305,7 @@ export function FocusedReview({
             <span>{proposal.age}</span>
           </div>
           {notices}
+          {outcome && <OutcomeLine outcome={outcome} />}
           {rationale}
           {commentsLauncher}
         </header>

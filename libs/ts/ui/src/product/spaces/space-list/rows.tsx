@@ -7,6 +7,7 @@ import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { personInitials } from "../../shared/person-initials";
 import css from "./space-list.module.css";
 
 export type Tone = "attention" | "risk" | "off" | "good" | "quiet";
@@ -81,9 +82,7 @@ export function Face({
       aria-label={name}
       title={name}
     >
-      <AvatarFallback>
-        {initial ?? Array.from(name)[0]?.toLocaleUpperCase()}
-      </AvatarFallback>
+      <AvatarFallback>{initial ?? personInitials(name)}</AvatarFallback>
     </Avatar>
   );
 }

@@ -361,7 +361,10 @@ function KnowledgeReview({
           key={proposal.id}
           render={<li />}
           id={proposal.id}
-          actor={{ name: proposal.agent, type: "agent" }}
+          actor={{
+            name: proposal.agent,
+            type: proposal.person ? "person" : "agent",
+          }}
           kind="Review"
           words={
             proposal.changes[0]?.kind === "rule"
@@ -375,15 +378,19 @@ function KnowledgeReview({
             choose(proposal.id, keyboard);
           }}
           detail={
-            <>
-              {proposal.agent}{" "}
-              <HarnessLogo
-                className={css.harness}
-                harness={proposal.harness}
-                presentation="nested"
-              />{" "}
-              for {proposal.sponsor}
-            </>
+            proposal.person ? (
+              proposal.person.name
+            ) : (
+              <>
+                {proposal.agent}{" "}
+                <HarnessLogo
+                  className={css.harness}
+                  harness={proposal.harness}
+                  presentation="nested"
+                />{" "}
+                for {proposal.sponsor}
+              </>
+            )
           }
         />
       ))}

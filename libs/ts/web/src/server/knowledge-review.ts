@@ -3,6 +3,7 @@ import "server-only";
 import {
   getKnowledgeRequest,
   listKnowledgeRequests,
+  listKnowledgeRules,
   readKnowledge,
   type KnowledgeDeclineReason,
   type KnowledgeEntry,
@@ -47,7 +48,12 @@ export interface KnowledgeReviewData {
   waiting?: Waiting;
   hiddenRules: number;
   bindings: Readonly<Record<string, ProposalChangeBinding>>;
+  focusedKey?: string;
+  ruleLimit?: { used: number; max: number };
 }
+
+// Core's Rules limit in characters; its usage answer is a whole percent of it.
+const rulesLimitCharacters = 10_000;
 
 const declineLabels: Record<KnowledgeDeclineReason, string> = {
   duplicate: "Duplicate",
@@ -65,6 +71,13 @@ const canApproveProposal = (p: KnowledgeProposalItem) =>
 const canDeclineProposal = (p: KnowledgeProposalItem) =>
   hasOp(p.decisions, "decline", "decline_knowledge");
 
+const canApproveRequest = (req: SpaceRequest) =>
+  hasOp(req.decisions, "approve", "approve_knowledge") ||
+  req.proposals.some(canApproveProposal);
+
+const hidesRule = (req: SpaceRequest) =>
+  req.proposals.some((p) => p.rule_change && !canApproveProposal(p));
+
 const parentSegments = (path: string | null | undefined) =>
   path ? path.split("/").filter(Boolean).slice(0, -1) : [];
 
@@ -81,34 +94,37 @@ function ageAndHours(createdAt: string, nowMs: number) {
   );
   return {
     age: ageText(minutes),
-    hours: Math.max(1, Math.floor(minutes / 60)),
+    hours: minutes / 60,
   };
 }
 
-function changeKindOf(item: KnowledgeProposalItem): ReviewChange["kind"] {
+function changeKindOf(
+  item: KnowledgeProposalItem,
+  bodyChanged: boolean,
+): ReviewChange["kind"] {
   if (item.action === "create") return "new";
   if (item.action === "delete") return "remove";
   if (item.rule_change && item.new_rule) return "rule";
   const from = parentSegments(item.base_path ?? item.target.path).join("/");
   if (item.new_path && parentSegments(item.new_path).join("/") !== from)
     return "move";
-  if (item.new_name && item.base_name && item.new_name !== item.base_name)
+  if (
+    !bodyChanged &&
+    item.new_name &&
+    item.base_name &&
+    item.new_name !== item.base_name
+  )
     return "rename";
   return "edit";
 }
 
 function declineReasonText(item: KnowledgeProposalItem): string | undefined {
-  const label = item.decline_reason
-    ? item.decline_reason === "duplicate" && item.decline_duplicate_of
-      ? `Duplicate of ${item.decline_duplicate_of.path || item.decline_duplicate_of.key}`
-      : declineLabels[item.decline_reason]
-    : undefined;
-  const note = item.reject_reason?.trim();
-  return (
-    [label, note && note !== label ? note : undefined]
-      .filter(Boolean)
-      .join(" · ") || undefined
-  );
+  const formatted = item.reject_reason?.trim();
+  if (formatted) return formatted;
+  if (!item.decline_reason) return undefined;
+  return item.decline_reason === "duplicate" && item.decline_duplicate_of
+    ? `Duplicate of ${item.decline_duplicate_of.path || item.decline_duplicate_of.key}`
+    : declineLabels[item.decline_reason];
 }
 
 function folderLabel(root: Folder, segments: readonly string[]): string {
@@ -125,7 +141,12 @@ function mapDecision(
   req: SpaceRequestDetail,
   timeZone: string,
 ): Decision | undefined {
-  if (item.status === "pending" || item.status === "stale") return undefined;
+  if (
+    item.status === "pending" ||
+    item.status === "stale" ||
+    item.status === "withdrawn"
+  )
+    return undefined;
   const kind: Decision["kind"] =
     item.status === "approved" || item.status === "resolved"
       ? "approved"
@@ -177,7 +198,7 @@ async function safeGet<T>(fn: () => Promise<T>): Promise<T | undefined> {
 const isKnowledgeRequest = (row: {
   kind: string;
   proposals: readonly unknown[];
-}) => row.kind === "knowledge" || row.proposals.length > 0;
+}) => row.kind === "proposal" || row.proposals.length > 0;
 
 export async function readKnowledgeReviewData({
   namespace,
@@ -218,95 +239,136 @@ export async function readKnowledgeReviewData({
     actor: waitingRow.requester_agent_name ?? waitingRow.requested_by,
     harness: "",
   };
-  const hiddenRules = proposalRows.filter((req) =>
-    req.proposals.some((p) => p.rule_change && !canApproveProposal(p)),
-  ).length;
-  const otherWaits = pending
+  const hiddenRules = proposalRows.filter(hidesRule).length;
+  const otherWaits = proposalRows
     .filter(
       (row) =>
-        !isKnowledgeRequest(row) ||
+        !hidesRule(row) &&
         !(
-          hasOp(row.decisions, "approve", "approve_knowledge") ||
-          row.proposals.some(
-            (p) => canApproveProposal(p) || canDeclineProposal(p),
-          )
+          canApproveRequest(row) ||
+          row.proposals.some((p) => canDeclineProposal(p))
         ),
     )
     .map((row) => ageAndHours(row.created_at, nowMs).hours);
 
-  const keys = new Set<string>(
-    includeAllOpen ? proposalRows.map((r) => r.key ?? r.id) : [],
+  const readDetail = (request: string) =>
+    safeGet(async () => {
+      const detail = await call(getKnowledgeRequest, {
+        namespace,
+        space,
+        request,
+      });
+      return isKnowledgeRequest(detail) ? detail : undefined;
+    });
+  const focusLower = focusRequestKey?.toLowerCase();
+  const [focus, ...others] = await Promise.all([
+    focusRequestKey ? readDetail(focusRequestKey) : undefined,
+    ...(includeAllOpen
+      ? proposalRows
+          .filter((row) => (row.key ?? row.id).toLowerCase() !== focusLower)
+          .map((row) => readDetail(row.key ?? row.id))
+      : []),
+  ]);
+  const seen = new Set<string>();
+  const detailed = [...others, focus].filter(
+    (item): item is SpaceRequestDetail => {
+      if (!item) return false;
+      const key = item.key ?? item.id;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    },
   );
-  if (focusRequestKey) keys.add(focusRequestKey);
+  const focusedKey = focus ? (focus.key ?? focus.id) : undefined;
 
-  const detailed = (
-    await Promise.all(
-      [...keys].map((request) =>
-        safeGet(async () => {
-          const detail = await call(getKnowledgeRequest, {
-            namespace,
-            space,
-            request,
-          });
-          return isKnowledgeRequest(detail) ? detail : undefined;
-        }),
-      ),
-    )
-  ).filter((item): item is SpaceRequestDetail => item !== undefined);
+  const entryReads = new Map<string, Promise<KnowledgeEntry | undefined>>();
+  const readEntry = (entry: string, r?: number) => {
+    const key = `${entry}:${String(r ?? "")}`;
+    let read = entryReads.get(key);
+    if (!read) {
+      read = safeGet(() =>
+        call(readKnowledge, { namespace, space, entry, ...(r ? { r } : {}) }),
+      );
+      entryReads.set(key, read);
+    }
+    return read;
+  };
 
-  const baseReads = new Map<string, KnowledgeEntry | undefined>();
+  const liveEntries = new Map<string, KnowledgeEntry>();
+  const baseEntries = new Map<string, KnowledgeEntry | undefined>();
   await Promise.all(
     detailed.flatMap((req) =>
       req.proposals.map(async (p) => {
         const entry = entryRefOf(p);
-        const key = baseKeyOf(p);
-        if (baseReads.has(key)) return;
-        baseReads.set(
-          key,
-          p.action === "create" || !entry
-            ? undefined
-            : await safeGet(() =>
-                call(readKnowledge, {
-                  namespace,
-                  space,
-                  entry,
-                  ...(p.base_version ? { r: p.base_version } : {}),
-                }),
-              ),
+        if (p.action === "create" || !entry) return;
+        const live = await readEntry(entry);
+        if (live) liveEntries.set(entry, live);
+        baseEntries.set(
+          baseKeyOf(p),
+          p.base_version && live?.version !== p.base_version
+            ? await readEntry(entry, p.base_version)
+            : live,
         );
       }),
     ),
   );
 
+  const needsRuleLimit = detailed.some(
+    (req) =>
+      canApproveRequest(req) &&
+      req.proposals.some(
+        (p) =>
+          p.rule_change ||
+          baseEntries.get(baseKeyOf(p))?.rule ||
+          liveEntries.get(entryRefOf(p))?.rule,
+      ),
+  );
+  const ruleLimit = needsRuleLimit
+    ? await call(listKnowledgeRules, { namespace, space, limit: 1 }).then(
+        ({ usage }) => ({
+          used: usage.share * (rulesLimitCharacters / 100),
+          max: rulesLimitCharacters,
+        }),
+      )
+    : undefined;
+
   let nextRoot = root;
+  for (const live of liveEntries.values()) {
+    nextRoot = mergeEntry(nextRoot, projectEntry(live, timeZone)).root;
+  }
   const decisions: Record<string, Decision> = {};
   const bindings: Record<string, ProposalChangeBinding> = {};
   const proposals: ReviewProposal[] = detailed.map((req) => {
     const requestKey = req.key ?? req.id;
     const { age, hours } = ageAndHours(req.created_at, nowMs);
-    const canApprove =
-      hasOp(req.decisions, "approve", "approve_knowledge") ||
-      req.proposals.some(canApproveProposal);
+    const canApprove = canApproveRequest(req);
     const canDeclineOwn =
       hasOp(req.decisions, "decline", "decline_knowledge") ||
       req.proposals.some(canDeclineProposal);
     const allDecided = req.proposals.every(
       (p) => p.status !== "pending" && p.status !== "stale",
     );
-    const condition: ReviewProposal["condition"] =
-      !allDecided && !canApprove
+    const withdrawn =
+      req.proposals.length > 0 &&
+      req.proposals.every((p) => p.status === "withdrawn");
+    const condition: ReviewProposal["condition"] = withdrawn
+      ? "decided"
+      : !allDecided && !canApprove
         ? canDeclineOwn
           ? "own-party"
           : "viewer"
-        : req.proposals.some((p) => p.revised_at)
-          ? "revised"
-          : undefined;
+        : undefined;
     const first = req.proposals[0];
     const changes: ReviewChange[] = req.proposals.map((item) => {
-      const baseEntry = baseReads.get(baseKeyOf(item));
-      if (baseEntry)
-        nextRoot = mergeEntry(nextRoot, projectEntry(baseEntry, timeZone)).root;
-      const kind = changeKindOf(item);
+      const baseEntry = baseEntries.get(baseKeyOf(item));
+      const baseContent = baseEntry?.content ?? "";
+      const bodyChanged =
+        item.new_content !== undefined && item.new_content !== baseContent;
+      const kind = changeKindOf(item, bodyChanged);
+      const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
+      const newName = item.new_name ?? baseName;
+      const renamed = newName !== baseName;
+      const fromSegments = parentSegments(item.base_path ?? item.target.path);
       const targetSegments = parentSegments(
         item.new_path ?? item.base_path ?? item.target.path,
       );
@@ -319,6 +381,26 @@ export async function readKnowledgeReviewData({
         requestId: requestKey,
         entryPath: item.target.path || (item.new_path ?? ""),
       };
+      const withName = (name: string, body: string) =>
+        renamed ? `Name: ${name}\n\n${body}` : body;
+      let before: string;
+      let after: string;
+      if (item.action === "create") {
+        before = "";
+        after = item.new_content ?? item.new_name ?? "";
+      } else if (item.action === "delete") {
+        before = baseContent;
+        after = "";
+      } else if (!bodyChanged && kind === "rename") {
+        before = baseName;
+        after = newName;
+      } else if (!bodyChanged && kind === "move") {
+        before = `${folderLabel(nextRoot, fromSegments)} / ${baseName}`;
+        after = `${placementFolder} / ${newName}`;
+      } else {
+        before = withName(baseName, baseContent);
+        after = withName(newName, item.new_content ?? baseContent);
+      }
       return {
         id: item.id,
         title: item.new_name ?? item.base_name ?? item.target.title,
@@ -326,11 +408,12 @@ export async function readKnowledgeReviewData({
         kind,
         ...(item.new_name ? { name: item.new_name } : {}),
         ...(item.new_summary ? { summary: item.new_summary } : {}),
-        before: item.action === "create" ? "" : (baseEntry?.content ?? ""),
-        after:
-          item.action === "delete"
-            ? ""
-            : (item.new_content ?? baseEntry?.content ?? item.new_name ?? ""),
+        before,
+        after,
+        ...(item.action !== "delete" && item.new_content !== undefined
+          ? { body: item.new_content }
+          : {}),
+        folderPath: targetSegments,
         placement:
           kind === "move" ? `Moves to ${placementFolder}.` : placementFolder,
         effects: [],
@@ -341,16 +424,21 @@ export async function readKnowledgeReviewData({
             }
           : {}),
         ...(item.status === "stale"
-          ? {
-              stale: true,
-              ...(item.base_version
-                ? { staleRevision: String(item.base_version) }
-                : {}),
-            }
-          : {}),
+          ? { stale: true, staleReason: "removed" as const }
+          : item.outdated === true
+            ? {
+                stale: true,
+                ...(item.base_version
+                  ? { staleRevision: String(item.base_version) }
+                  : {}),
+              }
+            : {}),
         revision: String(item.revision),
       };
     });
+    const person = req.requester_agent_name
+      ? undefined
+      : { name: req.requested_by, initials: initials(req.requested_by) };
 
     return {
       id: requestKey,
@@ -364,7 +452,8 @@ export async function readKnowledgeReviewData({
       agent: req.requester_agent_name ?? req.requested_by,
       harness: "",
       sponsor: req.requested_by,
-      rationale: first?.rationale ?? first?.new_summary ?? "",
+      ...(person ? { person } : {}),
+      rationale: first?.rationale ?? "",
       group:
         viewerPersonId && req.waits_on?.id === viewerPersonId
           ? "you"
@@ -384,5 +473,7 @@ export async function readKnowledgeReviewData({
     waiting,
     hiddenRules,
     bindings,
+    ...(focusedKey ? { focusedKey } : {}),
+    ...(ruleLimit ? { ruleLimit } : {}),
   };
 }

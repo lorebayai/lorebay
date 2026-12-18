@@ -235,7 +235,7 @@
 }
 
 .confirmationActions {
-  justify-content: end;
+  justify-content: start;
 }
 
 .confirmationForm {
@@ -250,4 +250,8 @@
 
 .revision p {
   margin: var(--space-xs) 0 0;
+}
+
+.confirmation + .page[data-workflow="history"] {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }

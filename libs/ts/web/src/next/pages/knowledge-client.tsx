@@ -67,6 +67,7 @@ import {
   type Location,
 } from "../../views/spaces/knowledge/library/model";
 import { FocusedReview } from "../../views/spaces/knowledge/review/focused-review";
+import { previewLibrary } from "../../views/spaces/knowledge/review/review-preview";
 import type {
   Decision,
   Decisions,
@@ -363,6 +364,10 @@ function KnowledgeWorkspace({
     Record<string, ReviewProposal>
   >({});
   const [focusOutcome, setFocusOutcome] = useState<WriteOutcome | undefined>();
+  const [revisedProposals, setRevisedProposals] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const decidingRef = useRef(new Set<string>());
   const [copiedMessage, setCopiedMessage] = useState<string | undefined>(
     undefined,
   );
@@ -373,9 +378,9 @@ function KnowledgeWorkspace({
       pendingReceipt = undefined;
   }, [receipt]);
 
-  const attemptRef = useRef<{ marker: string; key: string } | undefined>(
-    undefined,
-  );
+  const attemptRef = useRef<
+    { marker: string; keys: Map<string, string> } | undefined
+  >(undefined);
   const latestEditorRef = useRef(editor);
   useEffect(() => {
     latestEditorRef.current = editor;
@@ -447,10 +452,15 @@ function KnowledgeWorkspace({
     });
   }
 
-  function idempotencyKeyFor(marker: string): string {
-    if (attemptRef.current?.marker === marker) return attemptRef.current.key;
+  function idempotencyKeyFor(marker: string, part = "key"): string {
+    if (attemptRef.current?.marker !== marker) {
+      attemptRef.current = { marker, keys: new Map() };
+    }
+    const { keys } = attemptRef.current;
+    const existing = keys.get(part);
+    if (existing) return existing;
     const key = newIdempotencyKey();
-    attemptRef.current = { marker, key };
+    keys.set(part, key);
     return key;
   }
 
@@ -551,6 +561,7 @@ function KnowledgeWorkspace({
     draft: editor.draft,
     contributor,
     restriction: impact.restriction,
+    conflict: Boolean(conflict),
     onClose: (dirty: boolean) => {
       if (dirty) setDialog("discard");
       else {
@@ -739,6 +750,10 @@ function KnowledgeWorkspace({
             }
             attemptRef.current = undefined;
             setDialog(undefined);
+            if (result.value.kind === "proposed") {
+              applyProposedReceipt(result.value, entryHref, "Back to entry");
+              return undefined;
+            }
             if ("path" in result.value && entryHref) {
               const title =
                 result.value.removed.length > 0
@@ -904,7 +919,7 @@ function KnowledgeWorkspace({
                   contributor,
                   ...fieldEdits,
                   idempotencyKey,
-                  editIdempotencyKey: idempotencyKeyFor(`${marker}|edit`),
+                  editIdempotencyKey: idempotencyKeyFor(marker, "edit"),
                 })
               : await editEntryAction({
                   namespace: scene.namespace,
@@ -1084,10 +1099,14 @@ function KnowledgeWorkspace({
     if (!review) return [];
     const live = new Set(review.proposals.map((p) => p.id));
     return [
-      ...review.proposals,
+      ...review.proposals.map((p) =>
+        revisedProposals.has(p.id) && !p.condition
+          ? { ...p, condition: "revised" as const }
+          : p,
+      ),
       ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
     ];
-  }, [review, settledProposals]);
+  }, [review, revisedProposals, settledProposals]);
 
   function buildReviewContext(proposal: ReviewProposal): ReviewContext {
     return {
@@ -1106,7 +1125,9 @@ function KnowledgeWorkspace({
       navigation: scene.navigation,
       folders: knowledgeFolderOptions(resolved.root),
       entryHref: (id) => entryUrlById.get(id),
-      preview: () => resolved.root,
+      preview: (changing, decisions) =>
+        previewLibrary(resolved.root, changing, decisions),
+      ...(review?.ruleLimit ? { ruleLimit: review.ruleLimit } : {}),
     };
   }
 
@@ -1139,6 +1160,9 @@ function KnowledgeWorkspace({
               text: decision.declineValue?.text,
             });
       if (!outcome.ok) {
+        if (outcome.code === "knowledge.proposal_changed") {
+          setRevisedProposals((previous) => new Set(previous).add(proposal.id));
+        }
         return finishWriteFailure(
           outcome,
           "Lorebay couldn’t record this decision.",
@@ -1218,9 +1242,19 @@ function KnowledgeWorkspace({
         if (href) navigate(href);
       }}
       onDecision={(id, decision) => {
-        void settleProposal(focusedProposal, { [id]: decision }).then((out) => {
-          setFocusOutcome(out);
-        });
+        const marker = `${id}|${
+          focusedProposal.changes.find((change) => change.id === id)
+            ?.revision ?? ""
+        }`;
+        if (decidingRef.current.has(marker)) return;
+        decidingRef.current.add(marker);
+        void settleProposal(focusedProposal, { [id]: decision })
+          .then(setFocusOutcome, () => {
+            setFocusOutcome({ kind: "unknown" });
+          })
+          .finally(() => {
+            decidingRef.current.delete(marker);
+          });
       }}
       onApproveAll={() => {}}
     />
@@ -1240,7 +1274,7 @@ function KnowledgeWorkspace({
         }}
         query={query}
         phone={phone}
-        canReview={canWrite && !contributor && Boolean(review)}
+        canReview={canWrite && Boolean(review)}
         waiting={review?.waiting}
         canEdit={canEditHere}
         canFix={false}
@@ -1290,6 +1324,9 @@ function KnowledgeWorkspace({
                 impact={impact}
                 today={today}
                 conflict={conflict}
+                onResolveConflict={() => {
+                  setConflict(undefined);
+                }}
                 onUpdate={(draft) => {
                   setEditor((current) =>
                     current ? { ...current, draft } : current,
@@ -1321,46 +1358,43 @@ function KnowledgeWorkspace({
         }
         entryHistory={
           resolved.mode === "history" && entryHref ? (
-            inlineConfirmation ? (
-              confirmation
-            ) : (
-              <>
-                <EntryHistory
-                  {...scene}
-                  webBase={webBase}
-                  entry={resolved.entry}
-                  versions={resolved.versions}
-                  selected={resolved.selected}
-                  phone={phone}
-                  canRestore={canWrite}
+            <>
+              {inlineConfirmation && confirmation}
+              <EntryHistory
+                {...scene}
+                webBase={webBase}
+                entry={resolved.entry}
+                versions={resolved.versions}
+                selected={resolved.selected}
+                phone={phone}
+                canRestore={canWrite}
+                asProposal={contributor}
+                canErase={false}
+                canVoid={() => false}
+                disabled={!canWrite || inlineConfirmation}
+                onSelect={(version) => {
+                  const base = `${entryHref}/history`;
+                  navigate(
+                    version === resolved.currentVersion
+                      ? base
+                      : `${base}?r=${String(version)}`,
+                  );
+                }}
+                onBack={() => {
+                  navigate(entryHref);
+                }}
+                onDialog={setDialog}
+              />
+              {historyActions && (
+                <EntryHistoryActions
+                  {...historyActions}
+                  phone
                   asProposal={contributor}
-                  canErase={false}
-                  canVoid={() => false}
                   disabled={!canWrite}
-                  onSelect={(version) => {
-                    const base = `${entryHref}/history`;
-                    navigate(
-                      version === resolved.currentVersion
-                        ? base
-                        : `${base}?r=${String(version)}`,
-                    );
-                  }}
-                  onBack={() => {
-                    navigate(entryHref);
-                  }}
                   onDialog={setDialog}
                 />
-                {historyActions && (
-                  <EntryHistoryActions
-                    {...historyActions}
-                    phone
-                    asProposal={contributor}
-                    disabled={!canWrite}
-                    onDialog={setDialog}
-                  />
-                )}
-              </>
-            )
+              )}
+            </>
           ) : undefined
         }
         onLocation={handleLocation}
@@ -1408,7 +1442,9 @@ function KnowledgeWorkspace({
       <ConfirmDialogPresence
         selection={inlineConfirmation ? undefined : confirmation}
         presentation={({ props: { dialog: activeDialog } }) =>
-          phone && activeDialog === "discard" ? "sheet" : "dialog"
+          phone && (activeDialog === "discard" || activeDialog === "remove")
+            ? "sheet"
+            : "dialog"
         }
       >
         {(modal, presence) => cloneElement(modal, { presence })}

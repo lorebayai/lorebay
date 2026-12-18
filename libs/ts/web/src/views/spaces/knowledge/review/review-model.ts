@@ -26,6 +26,10 @@ export interface ReviewChange {
   staleRevision?: string;
   destinationFolder?: string;
   destinationPath?: readonly string[];
+  /** The entry's whole text once approved, when the change rewrites it. */
+  body?: string;
+  /** The folder the entry sits in once approved. */
+  folderPath?: readonly string[];
   revision?: string;
   stepUp?: { href?: string };
 }
@@ -39,6 +43,8 @@ export interface ReviewProposal {
   agent: string;
   harness: string;
   sponsor: string;
+  /** Set when a person, not an agent, wrote the proposal. */
+  person?: { name: string; initials: string };
   rationale: string;
   group: "you" | "also" | "agents";
   changes: readonly ReviewChange[];
