@@ -1,9 +1,12 @@
+use std::time::Duration;
+
 use crate::device_sign_in;
 use crate::helpers as api_helpers;
 use crate::tasks::helpers as task_helpers;
 use futures_util::future::join_all;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use api_helpers::{Server, assert_problem};
@@ -276,6 +279,7 @@ async fn setup_email_server() -> (lorebay_testkit::MailStub, Server, Value, Valu
         ("bob", api_helpers::TEST_PASSWORD),
     ];
     let server = Server::configured_with_users(&users, |c| {
+        c["release"]["inbox"] = json!(true);
         c["notifier"] = json!({"adapter": "mailgun", "activity_from": "act@act.example.com", "activity_key": "act-k", "mailgun_api_url": url.as_str()});
     })
     .await;
@@ -470,6 +474,35 @@ async fn hold_write_cases(
     keys
 }
 
+async fn first_inbox_code(server: &Server, session: &Value) -> String {
+    timeout(api_helpers::TEST_TIMEOUT, async {
+        loop {
+            let res = server
+                .internal(
+                    Method::GET,
+                    "/v1/namespaces/team/inbox?limit=1",
+                    "127.0.0.1",
+                )
+                .bearer_auth(session["access_token"].as_str().unwrap())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let page: Value = res.json().await.unwrap();
+            if let Some(code) = page["items"]
+                .as_array()
+                .and_then(|items| items.first())
+                .and_then(|item| item["id"].as_str())
+            {
+                return code.to_owned();
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
 async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<WriteCase<'a>> {
     let target = api_helpers::create_password_session_ok(
         server,
@@ -482,6 +515,7 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
         .as_str()
         .unwrap()
         .to_owned();
+    let inbox_code = first_inbox_code(server, session).await;
     vec![
         (
             session,
@@ -494,6 +528,12 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
             Method::PATCH,
             "/v1/me/notification-settings".to_owned(),
             json!({"waiting_on_you":"off"}),
+        ),
+        (
+            session,
+            Method::POST,
+            "/v1/namespaces/team/inbox/mark-read".to_owned(),
+            json!({"update":inbox_code,"read":true}),
         ),
         (
             session,
@@ -532,10 +572,12 @@ async fn assert_account_replay_row(server: &Server, (tokens, method, path, body)
         )
         .await;
     } else {
-        let changed = if path == "/v1/me/notification-settings" {
-            Some(json!({"waiting_on_you": "on"}))
-        } else {
-            (method == Method::PATCH).then(|| json!({"time_zone": "UTC"}))
+        let changed = match path.as_str() {
+            "/v1/me/notification-settings" => Some(json!({"waiting_on_you": "on"})),
+            "/v1/namespaces/team/inbox/mark-read" => body
+                .get("update")
+                .map(|code| json!({"update": code, "read": false})),
+            _ => (method == Method::PATCH).then(|| json!({"time_zone": "UTC"})),
         };
         replay(
             server,

@@ -259,6 +259,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v1/namespaces/{namespace}/inbox"),
     ("GET", "/v1/namespaces/{namespace}/inbox/counts"),
+    ("POST", "/v1/namespaces/{namespace}/inbox/mark-read"),
     ("GET", "/v1/namespaces/{namespace}/inbox/{update}"),
 ];
 
@@ -416,6 +417,8 @@ pub async fn namespace_routes(
                 request.json(&json!({"reviewer": target.person_id}))
             } else if template.ends_with("/verify") {
                 request.json(&json!({"pass":true,"note":"foreign verify"}))
+            } else if template.ends_with("/inbox/mark-read") {
+                request.json(&json!({"update":"up_7k2m","read":true}))
             } else if matches!(method, Method::POST | Method::PATCH | Method::PUT) {
                 request.json(&json!({}))
             } else {
@@ -695,7 +698,9 @@ fn namespace_problem(
     if !inbox_released && template.starts_with("/v1/namespaces/{namespace}/inbox") {
         return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
     }
-    if template.ends_with("/inbox/counts") && kind == AuthKind::CliDevice {
+    if (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read"))
+        && kind == AuthKind::CliDevice
+    {
         return Some((StatusCode::FORBIDDEN, "caller.browser_only"));
     }
     if *method == Method::POST && template.ends_with("/people") {

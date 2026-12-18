@@ -647,7 +647,7 @@ fn parse_hour(value: &Value) -> Result<u8, AuthProblem> {
         .ok_or_else(invalid)
 }
 
-fn field_problem(
+pub(crate) fn field_problem(
     field: impl Into<String>,
     code: &'static str,
     detail: &'static str,
