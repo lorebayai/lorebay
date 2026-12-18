@@ -12,6 +12,7 @@ export * from "./notifications";
 export * from "./objects";
 export * from "./people";
 export * from "./requests";
+export * from "./space-members";
 export * from "./space-settings";
 export * from "./spaces";
 export * from "./tasks";

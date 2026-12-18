@@ -232,7 +232,7 @@ async fn cross_tenant_and_cross_account_idempotency_isolation() {
 
 #[tokio::test]
 async fn in_progress_key_waits_then_answers_backend_outcome() {
-    let (server, person, agent) = task_helpers::setup().await;
+    let (_stub, server, person, agent) = setup_email_server().await;
     let session = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
     let account_cases = account_write_cases(&server, &session).await;
     if server.directory.database_url().is_none() {
@@ -266,6 +266,23 @@ async fn in_progress_key_waits_then_answers_backend_outcome() {
         assert_account_replay_row(&server, row).await;
     }
     server.stop().await;
+}
+
+async fn setup_email_server() -> (lorebay_testkit::MailStub, Server, Value, Value) {
+    let stub = lorebay_testkit::MailStub::start().await.unwrap();
+    let url = stub.base_url().unwrap();
+    let users = [
+        (api_helpers::TEST_USERNAME, api_helpers::TEST_PASSWORD),
+        ("bob", api_helpers::TEST_PASSWORD),
+    ];
+    let server = Server::configured_with_users(&users, |c| {
+        c["notifier"] = json!({"adapter": "mailgun", "activity_from": "act@act.example.com", "activity_key": "act-k", "mailgun_api_url": url.as_str()});
+    })
+    .await;
+    let person = server.tokens().await;
+    api_helpers::create_space(&server, &person, "Team").await;
+    let agent = api_helpers::authorize_for(&server, &person, "Research agent").await;
+    (stub, server, person, agent)
 }
 
 async fn assert_postgres_claim_waits(
@@ -474,6 +491,12 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
         ),
         (
             session,
+            Method::PATCH,
+            "/v1/me/notification-settings".to_owned(),
+            json!({"waiting_on_you":"off"}),
+        ),
+        (
+            session,
             Method::DELETE,
             format!("/v1/me/sessions/{id}"),
             Value::Null,
@@ -509,7 +532,11 @@ async fn assert_account_replay_row(server: &Server, (tokens, method, path, body)
         )
         .await;
     } else {
-        let changed = (method == Method::PATCH).then(|| json!({"time_zone":"UTC"}));
+        let changed = if path == "/v1/me/notification-settings" {
+            Some(json!({"waiting_on_you": "on"}))
+        } else {
+            (method == Method::PATCH).then(|| json!({"time_zone": "UTC"}))
+        };
         replay(
             server,
             tokens,

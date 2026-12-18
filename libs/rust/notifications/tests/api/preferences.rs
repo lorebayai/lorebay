@@ -1,11 +1,14 @@
 use anyhow::Result;
+use axum::http::StatusCode;
+use lorebay_core::{WriteOperation, WriteScope};
 use lorebay_notifications::{
     Category, Choice, NotificationPreferences, notification_preferences,
     set_notification_preference,
 };
+use serde_json::json;
 use uuid::Uuid;
 
-use super::helpers::with_database;
+use super::helpers::{InboxHarness, with_database};
 
 #[tokio::test]
 async fn notification_preferences_keep_independent_account_choices() -> Result<()> {
@@ -60,6 +63,37 @@ async fn notification_preferences_keep_independent_account_choices() -> Result<(
             defaults,
             "resetting both categories restores the defaults"
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn settings_change_records_account_write_only_when_effective_values_change() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        let (status, _) = harness
+            .patch_settings("password:alice", json!({"waiting_on_you": "off"}))
+            .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            harness.writes().last(),
+            Some(&vec![(
+                WriteOperation::ChangeNotificationSettings,
+                WriteScope::Account(harness.account.to_string()),
+            )])
+        );
+        let (status, _) = harness
+            .patch_settings(
+                "password:alice",
+                json!({
+                    "waiting_on_you": "off",
+                    "digest": {"frequency": "daily", "hour": "08:00", "skip_quiet_days": "on"}
+                }),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(harness.writes().last(), Some(&vec![]));
         Ok(())
     })
     .await

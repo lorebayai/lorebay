@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
+import type { Page } from "@playwright/test";
+
 import { expectGenericPage, expectLinkNotice } from "../pages/notices";
 import { at, sameAddress } from "../address";
 import {
@@ -122,7 +124,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         !permissions?.has(permission)
       )
         await expectGenericPage(signedIn);
-      else if (servedHeading && discovery.surfaces.includes(surface))
+      else if (servedHeading && discovery.surfaces.includes(surface)) {
         await expect(
           signedIn.getByRole("heading", {
             name: servedHeading,
@@ -130,7 +132,12 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             level: 1,
           }),
         ).toBeVisible();
-      else await expectLinkNotice(signedIn);
+        if (path === "/settings/notifications")
+          await expectNotificationsSettings(
+            signedIn,
+            discovery.capabilities.notifier_channels.includes("email"),
+          );
+      } else await expectLinkNotice(signedIn);
     }
     await openInbox(signedIn, web, org.slug, org.name);
   });
@@ -463,3 +470,32 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await expect(shortcuts).toBeHidden();
   });
 });
+
+async function expectNotificationsSettings(page: Page, hasEmail: boolean) {
+  if (!hasEmail) {
+    const notice = page.getByText("This Lorebay server doesn't support email.");
+    await expect(notice).toBeVisible();
+    await expect(page.getByRole("switch")).toHaveCount(0);
+    await page.reload();
+    await expect(notice).toBeVisible();
+    return;
+  }
+  const requestToggle = page.getByRole("switch", {
+    name: "Email me at once when something waits on me",
+  });
+  const wasChecked = await requestToggle.isChecked();
+  const toggleAndWait = async () => {
+    const save = page.waitForResponse(
+      (res) =>
+        res.request().method() === "POST" &&
+        res.url().includes("/settings/notifications"),
+    );
+    await requestToggle.click();
+    await save;
+  };
+  await toggleAndWait();
+  await page.reload();
+  await expect(requestToggle).toBeChecked({ checked: !wasChecked });
+  await toggleAndWait();
+  await expect(requestToggle).toBeChecked({ checked: wasChecked });
+}

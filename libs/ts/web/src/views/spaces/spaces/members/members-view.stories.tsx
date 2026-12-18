@@ -386,3 +386,14 @@ export const MemberJoinPromptCopyRefused: Story = {
     ).toHaveTextContent(/Join Crew launch in Rowanfield/u);
   },
 };
+
+export const MembersAsServed: Story = {
+  name: "Members, as served",
+  args: { state: "as-served" },
+};
+
+export const MembersAsServedPhone: Story = {
+  name: "Members, as served on a phone",
+  args: { state: "as-served", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

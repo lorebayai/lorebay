@@ -15,6 +15,16 @@ export const RemoveWork: Story = {
   args: { state: "remove-work" },
 };
 
+export const RemoveWithCounts: Story = {
+  name: "Remove with counts",
+  args: { state: "remove-counts" },
+};
+
+export const RemoveNoAnswer: Story = {
+  name: "Remove, no answer came back",
+  args: { state: "remove-no-answer" },
+};
+
 export const RemoveWorkPhone: Story = {
   name: "Remove Work Phone",
   args: { state: "remove-work", phone: true },

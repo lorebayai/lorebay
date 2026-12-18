@@ -82,9 +82,7 @@ export function Face({
       aria-label={name}
       title={name}
     >
-      <AvatarFallback>
-        {(initial ?? personInitials(name)).toLocaleUpperCase()}
-      </AvatarFallback>
+      <AvatarFallback>{initial ?? personInitials(name)}</AvatarFallback>
     </Avatar>
   );
 }
@@ -199,6 +197,11 @@ function RowRecord({
   attachment,
 }: RowProps & { attachment?: boolean }) {
   const marker = status && <Dot word={status} tone={tone} age={age} />;
+  const hasReason =
+    reason !== undefined &&
+    reason !== null &&
+    reason !== false &&
+    reason !== "";
   const content = (
     <>
       {leading != null && (
@@ -208,7 +211,7 @@ function RowRecord({
       )}
       <span className={css.rowText}>
         <span className={css.rowTitle}>{title}</span>
-        <span className={css.reason}>{reason}</span>
+        {hasReason && <span className={css.reason}>{reason}</span>}
       </span>
       {!role && marker}
       {figure && <span className={css.rowFigure}>{figure}</span>}

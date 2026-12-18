@@ -16,6 +16,7 @@ use sea_orm::{ActiveEnum, DatabaseTransaction, DbErr, DeriveActiveEnum, EnumIter
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, to_value};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::delivery::DIGEST_PURPOSE;
@@ -80,7 +81,10 @@ pub struct DigestUpdates {
 /// Adds no requests or goals to an Inbox digest.
 pub struct NoDigestSections;
 
-#[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, DeriveActiveEnum, Deserialize, EnumIter, Eq, PartialEq, Serialize, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "Text")]
 pub enum DigestFrequency {
     #[sea_orm(string_value = "daily")]
@@ -126,49 +130,57 @@ pub async fn set_digest_setting(
 ) -> Result<(), WriteError<DbErr>> {
     database
         .write(async |tx| {
-            let now = DateTime::from(clock.now());
-            let rows = DigestSettingRows::new(tx);
-            let current = lock_for_setting(&rows, setting.account_id, now).await?;
-            let schedule = DigestSchedule {
-                frequency: setting.frequency,
-                hour: setting.hour,
-                zone: &setting.zone,
-                timer,
-            };
-            let mut progress = DigestProgress::read(&current, now)?;
-            let frequency = setting.frequency.to_value();
-            let hour = i16::from(setting.hour);
-            let next = schedule
-                .after_schedule_change(tx, &current, &progress, now)
-                .await?;
-            let next_slot_at = progress.replace_next(next);
-            let progress = progress.into_value()?;
-            let skip_quiet = setting.quiet_days == QuietDays::Skip;
-            if current.frequency != frequency
-                || current.hour != hour
-                || current.skip_quiet != skip_quiet
-                || current.next_slot_at != next_slot_at
-                || current.progress != progress
-            {
-                rows.update(ActiveModel {
-                    account_id: Unchanged(setting.account_id),
-                    frequency: Set(frequency),
-                    hour: Set(hour),
-                    skip_quiet: Set(skip_quiet),
-                    next_slot_at: Set(next_slot_at),
-                    progress: Set(progress),
-                    updated_at: Set(now.fixed_offset()),
-                    ..Default::default()
-                })
-                .await?;
-            }
-            let choice = match setting.frequency {
-                DigestFrequency::Off => Choice::Off,
-                DigestFrequency::Daily | DigestFrequency::Weekly => Choice::On,
-            };
-            write_preference(tx, setting.account_id, Category::Digest, choice, now).await
+            set_digest_setting_in(tx, setting, DateTime::from(clock.now()), timer).await
         })
         .await
+}
+
+pub(crate) async fn set_digest_setting_in(
+    tx: &DatabaseTransaction,
+    setting: &DigestSetting,
+    now: DateTime<Utc>,
+    timer: Duration,
+) -> Result<(), DbErr> {
+    let rows = DigestSettingRows::new(tx);
+    let current = lock_for_setting(&rows, setting.account_id, now).await?;
+    let schedule = DigestSchedule {
+        frequency: setting.frequency,
+        hour: setting.hour,
+        zone: &setting.zone,
+        timer,
+    };
+    let mut progress = DigestProgress::read(&current, now)?;
+    let frequency = setting.frequency.to_value();
+    let hour = i16::from(setting.hour);
+    let next = schedule
+        .after_schedule_change(tx, &current, &progress, now)
+        .await?;
+    let next_slot_at = progress.replace_next(next);
+    let progress = progress.into_value()?;
+    let skip_quiet = setting.quiet_days == QuietDays::Skip;
+    if current.frequency != frequency
+        || current.hour != hour
+        || current.skip_quiet != skip_quiet
+        || current.next_slot_at != next_slot_at
+        || current.progress != progress
+    {
+        rows.update(ActiveModel {
+            account_id: Unchanged(setting.account_id),
+            frequency: Set(frequency),
+            hour: Set(hour),
+            skip_quiet: Set(skip_quiet),
+            next_slot_at: Set(next_slot_at),
+            progress: Set(progress),
+            updated_at: Set(now.fixed_offset()),
+            ..Default::default()
+        })
+        .await?;
+    }
+    let choice = match setting.frequency {
+        DigestFrequency::Off => Choice::Off,
+        DigestFrequency::Daily | DigestFrequency::Weekly => Choice::On,
+    };
+    write_preference(tx, setting.account_id, Category::Digest, choice, now).await
 }
 
 const DAY_SECONDS: i64 = 86_400;
