@@ -1326,8 +1326,7 @@ def _apply_task_lease_change(
     if task_agent_id:
         task_rec["agent_id"] = task_agent_id
 
-    is_subtask_parent = bare_name == "create_task" and bool(_nonempty_str(tool_input.get("parent")))
-    if is_subtask_parent:
+    if bare_name == "create_task":
         parent_obj = result.get("parent") if isinstance(result, dict) and isinstance(result.get("parent"), dict) else {}
         parent_key = _nonempty_str(parent_obj.get("key"))
         if parent_key and not _nonempty_str(task_rec.get("key")):
@@ -1339,17 +1338,17 @@ def _apply_task_lease_change(
     else:
         key = None
         if result:
-            if bare_name in {"create_task", "claim_task", "update_task", "add_checkpoint"}:
+            if bare_name in {"start_task", "claim_task", "change_task", "add_checkpoint"}:
                 key = _nonempty_str(result.get("key"))
             elif bare_name in {"ask_question", "ask_approval", "propose_knowledge"}:
                 key = _nonempty_str(result.get("from_task_key"))
         if key:
             task_rec["key"] = key
 
-        if bare_name == "create_task":
+        if bare_name == "start_task":
             state = _nonempty_str(result.get("state")) if result else None
             task_rec["state"] = state if state in HELD_TASK_STATES else "working"
-        elif bare_name in {"claim_task", "update_task"} and result:
+        elif bare_name in {"claim_task", "change_task"} and result:
             state = _nonempty_str(result.get("state"))
             if state in HELD_TASK_STATES:
                 task_rec["state"] = state
@@ -1359,7 +1358,7 @@ def _apply_task_lease_change(
 
         if "acquired_at" not in task_rec:
             acq = None
-            if bare_name in {"create_task", "claim_task"} and result:
+            if bare_name in {"start_task", "claim_task"} and result:
                 acq = _parse_timestamp(result.get("started_at")) or _parse_timestamp(result.get("created_at"))
             task_rec["acquired_at"] = acq if acq is not None else now
 
@@ -1369,15 +1368,15 @@ def _apply_task_lease_change(
             cp_obj = result.get("checkpoint") if isinstance(result.get("checkpoint"), dict) else {}
             cp_at = _parse_timestamp(cp_obj.get("at")) or now
             task_rec["checkpoint_at"] = max(prev_cp, cp_at) if prev_cp is not None else cp_at
-        elif bare_name in {"claim_task", "update_task"} and result:
+        elif bare_name in {"start_task", "claim_task", "change_task"} and result:
             lcp = result.get("latest_checkpoint") if isinstance(result.get("latest_checkpoint"), dict) else {}
             cp_at = _parse_timestamp(lcp.get("at"))
             if cp_at is not None:
                 task_rec["checkpoint_at"] = max(prev_cp, cp_at) if prev_cp is not None else cp_at
 
         if (
-            bare_name in {"create_task", "add_checkpoint"}
-            or "needs_checkpoint" not in task_rec
+            bare_name == "add_checkpoint"
+            or "needs_checkpoint" not in prev
             or (
                 bare_name == "claim_task"
                 and (prev.get("needs_checkpoint") is not True or _claim_has_newer_checkpoint(prev, prev_cp, cp_at))
