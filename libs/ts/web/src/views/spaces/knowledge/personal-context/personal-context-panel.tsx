@@ -4,6 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Delayed } from "@lorebay/ui/delayed";
+import { PlainTextDiff } from "@lorebay/ui/diff-view";
 import {
   Field,
   FieldDescription,
@@ -27,6 +28,8 @@ import {
   type PersonalContextAccess,
   type PersonalContextDocument,
   type PersonalContextRemoval,
+  type PersonalContextShare,
+  type PersonalContextSharePreview,
   type PersonalContextSource,
 } from "./personal-context-model";
 import {
@@ -42,6 +45,7 @@ import {
   usePersonalContextSession,
   type PersonalContextSession,
 } from "./personal-context-session";
+import { SentStep, SharePreview, ShareStep } from "./personal-context-share";
 import css from "./personal-context.module.css";
 
 export type PersonalContextProps = {
@@ -67,6 +71,7 @@ function Loading() {
 function ReadStep({
   session,
   access,
+  agents,
   removed,
   moved,
   confirming,
@@ -75,10 +80,14 @@ function ReadStep({
   deleteButtonRef,
   retryButtonRef,
   onEdit,
+  onShare,
   onDelete,
+  onApprove,
+  onDecline,
 }: {
   session: PersonalContextSession;
   access: PersonalContextAccess;
+  agents: LinkToAgents;
   removed: readonly PersonalContextRemoval[];
   moved: boolean;
   confirming: boolean;
@@ -87,7 +96,10 @@ function ReadStep({
   deleteButtonRef: RefObject<HTMLButtonElement | null>;
   retryButtonRef: RefObject<HTMLButtonElement | null>;
   onEdit: () => void;
+  onShare: () => void;
   onDelete: () => void;
+  onApprove: () => void;
+  onDecline: () => void;
 }) {
   const { document, readFailure, pending, readAgain } = session;
   const retryBox = useRef<HTMLDivElement>(null);
@@ -116,11 +128,21 @@ function ReadStep({
     headingRef.current?.focus({ preventScroll: true });
   }, [document, headingRef]);
 
+  const hasProposal = Boolean(document?.proposal);
+  const hadProposal = useRef(hasProposal);
+  useEffect(() => {
+    // Move focus to the section heading if a pending suggestion vanishes before an action bar refocuses.
+    if (hadProposal.current && !hasProposal && !confirming) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+    hadProposal.current = hasProposal;
+  }, [confirming, hasProposal, headingRef]);
+
   const writes = access.kind === "write";
   return (
     <PanelStep
       title="Current text"
-      titleHidden
+      titleHidden={!hasProposal}
       moved={moved && !readFailure}
       headingRef={headingRef}
     >
@@ -157,7 +179,17 @@ function ReadStep({
                   now={now}
                 />
               )}
-              <PlainText>{document.text}</PlainText>
+              {document.proposal ? (
+                <PlainText>
+                  <PlainTextDiff
+                    before={document.text}
+                    after={document.proposal.text}
+                    side="before"
+                  />
+                </PlainText>
+              ) : (
+                <PlainText>{document.text}</PlainText>
+              )}
             </>
           )}
           {(writes || (access.kind === "clear" && document.text !== null)) && (
@@ -171,11 +203,20 @@ function ReadStep({
                   Edit
                 </Button>
               )}
+              {writes && document.text !== null && (
+                <Button
+                  size="page-action"
+                  disabled={Boolean(pending)}
+                  onClick={onShare}
+                >
+                  Propose to Knowledge
+                </Button>
+              )}
               {document.text !== null && (
                 <Button
                   ref={deleteButtonRef}
                   size="page-action"
-                  variant="ghost"
+                  variant="secondary"
                   disabled={Boolean(pending) && pending !== "preview-delete"}
                   loading={pending === "preview-delete"}
                   onClick={onDelete}
@@ -185,10 +226,75 @@ function ReadStep({
               )}
             </div>
           )}
+          {document.proposal && (
+            <div className={css.proposal}>
+              <h3>Proposed text</h3>
+              <WriterLine
+                writer={document.proposal.writer}
+                at={document.proposal.createdAt}
+                now={now}
+              />
+              {document.text === null ? (
+                <PlainText>{document.proposal.text}</PlainText>
+              ) : (
+                <PlainText>
+                  <PlainTextDiff
+                    before={document.text}
+                    after={document.proposal.text}
+                    side="after"
+                  />
+                </PlainText>
+              )}
+            </div>
+          )}
+          {writes && document.proposal && (
+            <SaveDisclosure
+              lead="If you approve:"
+              text={document.disclosure}
+              agents={agents}
+            />
+          )}
           {access.kind !== "write" && (
             <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
           )}
-          {!confirming && <StepOutcome session={session} />}
+          {!confirming && (
+            <StepOutcome
+              session={session}
+              onReadAgain={() => {
+                retried.current = true;
+                headingRef.current?.focus({ preventScroll: true });
+                readAgain();
+              }}
+            />
+          )}
+          {(writes || access.kind === "clear") && document.proposal && (
+            <SidePanelActions
+              onPhone="inline"
+              other={
+                <Button
+                  size="page-action"
+                  disabled={Boolean(pending) && pending !== "decline"}
+                  loading={pending === "decline"}
+                  onClick={onDecline}
+                >
+                  Decline
+                </Button>
+              }
+              main={
+                writes ? (
+                  <Button
+                    size="page-action"
+                    variant="primary"
+                    disabled={Boolean(pending) && pending !== "approve"}
+                    loading={pending === "approve"}
+                    onClick={onApprove}
+                  >
+                    Approve
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
         </>
       )}
     </PanelStep>
@@ -211,8 +317,10 @@ function EditStep({
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(start.text ?? "");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const latestHeading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const { document, pending, run } = session;
+  const { document, pending, run, readAgain } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
   const count = characterCount(draft);
@@ -250,12 +358,30 @@ function EditStep({
     field.current?.focus();
   }, []);
 
+  function readLatestAgain() {
+    readAgain();
+    (latestHeading.current ?? heading.current)?.focus({ preventScroll: true });
+  }
+
   return (
-    <PanelStep title="Edit Personal context" titleHidden moved={false}>
-      {changed && <StepOutcome session={session} onRetry={save} />}
+    <PanelStep
+      title="Edit Personal context"
+      titleHidden
+      moved={false}
+      headingRef={heading}
+    >
+      {changed && (
+        <StepOutcome
+          session={session}
+          onRetry={save}
+          onReadAgain={readLatestAgain}
+        />
+      )}
       {changed && (
         <div className={css.version}>
-          <h3>Latest saved text</h3>
+          <h3 ref={latestHeading} tabIndex={-1}>
+            Latest saved text
+          </h3>
           {current.text === null ? (
             <p className={css.empty}>No Personal context in this space.</p>
           ) : (
@@ -287,7 +413,13 @@ function EditStep({
         {problem && <FieldError match>{problem}</FieldError>}
       </Field>
       <SaveDisclosure text={current.disclosure} agents={agents} />
-      {!changed && <StepOutcome session={session} onRetry={save} />}
+      {!changed && (
+        <StepOutcome
+          session={session}
+          onRetry={save}
+          onReadAgain={readLatestAgain}
+        />
+      )}
       <SidePanelActions
         other={
           <Button size="page-action" disabled={busy} onClick={onCancel}>
@@ -314,7 +446,23 @@ function EditStep({
 
 type Step =
   | { kind: "read"; removed: readonly PersonalContextRemoval[] }
-  | { kind: "edit"; start: PersonalContextDocument };
+  | { kind: "edit"; start: PersonalContextDocument }
+  | {
+      kind: "share";
+      start: PersonalContextDocument;
+      draft?: Partial<Omit<PersonalContextShare, "revision">>;
+    }
+  | {
+      kind: "preview";
+      start: PersonalContextDocument;
+      share: PersonalContextShare;
+      preview: PersonalContextSharePreview;
+    }
+  | {
+      kind: "sent";
+      start: PersonalContextDocument;
+      share: PersonalContextShare;
+    };
 
 /** One opening of the panel. All private text lives here, so unmounting it clears the text. */
 export function PersonalContextPanel({
@@ -334,7 +482,16 @@ export function PersonalContextPanel({
   onClose: () => void;
 }) {
   const session = usePersonalContextSession(source);
-  const { document, pending, outcome, run, clearOutcome, end } = session;
+  const {
+    document,
+    pending,
+    outcome,
+    run,
+    readAgain,
+    reload,
+    clearOutcome,
+    end,
+  } = session;
   const [{ step, moves }, setView] = useState<{ step: Step; moves: number }>({
     step: { kind: "read", removed: [] },
     moves: 0,
@@ -343,11 +500,12 @@ export function PersonalContextPanel({
     revision: string;
     effect: string;
   }>();
-  const readHeading = useRef<HTMLHeadingElement>(null);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const confirming =
-    step.kind === "read" && deletion?.revision === document?.revision
+    (step.kind === "read" || step.kind === "sent") &&
+    deletion?.revision === document?.revision
       ? deletion
       : undefined;
   const agents = { href: myAgentsHref, onNavigate };
@@ -391,11 +549,12 @@ export function PersonalContextPanel({
           key={moves}
           session={session}
           access={access}
+          agents={agents}
           removed={step.removed}
           moved={moves > 0}
           confirming={Boolean(confirming)}
           now={now}
-          headingRef={readHeading}
+          headingRef={stepHeading}
           deleteButtonRef={deleteButton}
           retryButtonRef={retryButton}
           onEdit={() => {
@@ -403,9 +562,36 @@ export function PersonalContextPanel({
             clearOutcome();
             go({ kind: "edit", start: document });
           }}
+          onShare={() => {
+            if (!document || document.text === null || pending) return;
+            clearOutcome();
+            go({ kind: "share", start: document });
+          }}
           onDelete={previewDeletion}
+          onApprove={() => {
+            if (!document?.proposal || pending) return;
+            const { revision, proposal } = document;
+            void run(
+              "approve",
+              () => source.approve({ revision, proposal: proposal.id }),
+              () => {
+                showSaved();
+              },
+            );
+          }}
+          onDecline={() => {
+            if (!document?.proposal || pending) return;
+            const { revision, proposal } = document;
+            void run(
+              "decline",
+              () => source.decline({ revision, proposal: proposal.id }),
+              () => {
+                showSaved();
+              },
+            );
+          }}
         />
-      ) : (
+      ) : step.kind === "edit" ? (
         <EditStep
           key={moves}
           session={session}
@@ -417,6 +603,83 @@ export function PersonalContextPanel({
             clearOutcome();
             showSaved();
           }}
+        />
+      ) : step.kind === "share" ? (
+        <ShareStep
+          key={moves}
+          session={session}
+          source={source}
+          start={step.start}
+          initial={step.draft}
+          moved={moves > 0}
+          onPreview={(preview, share, from) => {
+            go({ kind: "preview", start: from, share, preview });
+          }}
+          onCancel={() => {
+            clearOutcome();
+            showSaved();
+          }}
+        />
+      ) : step.kind === "preview" ? (
+        <SharePreview
+          key={moves}
+          session={session}
+          source={source}
+          start={step.start}
+          share={step.share}
+          preview={step.preview}
+          moved={moves > 0}
+          onSent={(from) => {
+            go({ kind: "sent", start: from, share: step.share });
+          }}
+          onCancel={() => {
+            clearOutcome();
+            go({
+              kind: "share",
+              start: document ?? step.start,
+              draft:
+                document && document.revision !== step.start.revision
+                  ? { path: step.share.path, summary: step.share.summary }
+                  : {
+                      firstLine: step.share.firstLine,
+                      lastLine: step.share.lastLine,
+                      path: step.share.path,
+                      summary: step.share.summary,
+                    },
+            });
+          }}
+          onReadAgain={() => {
+            go({
+              kind: "share",
+              start: document ?? step.start,
+              draft: { path: step.share.path, summary: step.share.summary },
+            });
+            readAgain();
+          }}
+          onReload={() => {
+            setDeletion(undefined);
+            reload();
+            showSaved();
+          }}
+        />
+      ) : (
+        <SentStep
+          key={moves}
+          session={session}
+          source={source}
+          start={step.start}
+          share={step.share}
+          moved={moves > 0}
+          confirming={Boolean(confirming)}
+          agents={agents}
+          headingRef={stepHeading}
+          deleteButtonRef={deleteButton}
+          onKeep={() => {
+            clearOutcome();
+            showSaved();
+          }}
+          onRemoved={showSaved}
+          onDelete={previewDeletion}
         />
       )}
       <OverlayPresence selection={confirming}>
@@ -435,7 +698,7 @@ export function PersonalContextPanel({
                 ? deleteButton.current
                 : retryButton.current?.isConnected
                   ? retryButton.current
-                  : readHeading.current
+                  : stepHeading.current
             }
             onOpenChange={(open, details) => {
               if (open) return;
