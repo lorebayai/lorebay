@@ -54,6 +54,7 @@ export type KnowledgeConflict = {
 export type KnowledgeActionAnswer =
   | {
       kind: "entry";
+      id: string;
       path: string;
       version: number;
       removed: readonly string[];
@@ -91,6 +92,7 @@ function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
   }
   return {
     kind: "entry",
+    id: written.id,
     path: written.path,
     version: written.version ?? 1,
     removed: written.removed,

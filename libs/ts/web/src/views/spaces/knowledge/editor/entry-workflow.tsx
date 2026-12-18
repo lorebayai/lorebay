@@ -53,7 +53,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Entry } from "../library/model";
+import type { Entry, KnowledgeFolderOption } from "../library/model";
 import { hasDraftChanges, ruleImpact, type Draft } from "./entry-draft";
 import { EntryEditor } from "./entry-editor";
 import css from "./entry-workflow.module.css";
@@ -446,7 +446,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   base: Draft;
   draft: Draft;
   entries: readonly Entry[];
-  folders: readonly string[];
+  folders: readonly (string | KnowledgeFolderOption)[];
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;

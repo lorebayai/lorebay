@@ -3,6 +3,7 @@ import type { Entry } from "../library/model";
 
 export type Draft = Pick<Entry, "name" | "summary" | "body" | "rule"> & {
   folder: string;
+  folderPath?: readonly string[];
   reviewBy?: NonNullable<DatePickerProps["value"]>;
   attachment?: string;
   attachmentHref?: string;
@@ -82,12 +83,22 @@ export const cleanPaste = (text: string) => {
   return { value, removed };
 };
 
+function sameFolderPaths(
+  first?: readonly string[],
+  second?: readonly string[],
+): boolean {
+  if (first === undefined && second === undefined) return true;
+  if (!first || !second || first.length !== second.length) return false;
+  return first.every((segment, index) => segment === second[index]);
+}
+
 export function hasDraftChanges(draft: Draft, original: Draft): boolean {
   return (
     draft.name !== original.name ||
     draft.summary !== original.summary ||
     draft.body !== original.body ||
     draft.folder !== original.folder ||
+    !sameFolderPaths(draft.folderPath, original.folderPath) ||
     Boolean(draft.rule) !== Boolean(original.rule) ||
     draft.reviewBy !== original.reviewBy ||
     draft.attachment !== original.attachment ||

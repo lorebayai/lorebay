@@ -129,18 +129,13 @@ function folderLabel(root: Folder, path: readonly string[]): string {
 }
 
 function buildEntryPath(
-  root: Folder,
-  folderChoice: string,
-  name: string,
+  draft: Pick<Draft, "folder" | "folderPath" | "name">,
 ): { ok: true; path: string } | { ok: false; error: string } {
-  const matched = knowledgeFolderOptions(root).find(
-    (option) => option.label === folderChoice,
-  );
   let folderPrefix = "";
-  if (matched) {
-    folderPrefix = matched.path.join("/");
-  } else if (folderChoice.trim() && folderChoice.trim() !== "Knowledge") {
-    const rawParts = folderChoice
+  if (draft.folderPath !== undefined) {
+    folderPrefix = draft.folderPath.join("/");
+  } else if (draft.folder.trim() && draft.folder.trim() !== "Knowledge") {
+    const rawParts = draft.folder
       .split("/")
       .map((part) => part.trim())
       .filter(Boolean);
@@ -156,7 +151,7 @@ function buildEntryPath(
     }
     folderPrefix = cleanParts.join("/");
   }
-  const leaf = slugifySegment(name);
+  const leaf = slugifySegment(draft.name);
   if (!leaf || leaf === "." || leaf === "..") {
     return {
       ok: false,
@@ -244,7 +239,7 @@ function KnowledgeWorkspace({
     [allEntries],
   );
   const folderOptions = useMemo(
-    () => knowledgeFolderOptions(resolved.root).map(({ label }) => label),
+    () => knowledgeFolderOptions(resolved.root),
     [resolved.root],
   );
 
@@ -296,6 +291,10 @@ function KnowledgeWorkspace({
   const attemptRef = useRef<{ marker: string; key: string } | undefined>(
     undefined,
   );
+  const latestEditorRef = useRef(editor);
+  useEffect(() => {
+    latestEditorRef.current = editor;
+  }, [editor]);
 
   const canWrite =
     scene.navigation.permissions?.has("write_content") === true &&
@@ -316,6 +315,7 @@ function KnowledgeWorkspace({
     if (!canWrite) return;
     const base: Draft = {
       folder: folderLabel(resolved.root, resolved.path),
+      folderPath: [...resolved.path],
       name: "",
       summary: "",
       body: "",
@@ -343,6 +343,7 @@ function KnowledgeWorkspace({
     }
     const base: Draft = {
       folder: folderLabel(resolved.root, resolved.path),
+      folderPath: [...resolved.path],
       name: resolved.entry.name,
       summary: resolved.entry.summary,
       body: resolved.entry.body,
@@ -516,23 +517,40 @@ function KnowledgeWorkspace({
           }
           if (dialog !== "publish") return undefined;
 
+          const submitted = editor;
+          const isSameSession = (
+            current: EditorSession | undefined,
+            expected: EditorSession,
+          ) =>
+            Boolean(
+              current &&
+              current.creating === expected.creating &&
+              current.recordId === expected.recordId &&
+              current.version === expected.version,
+            );
+          const isUnchangedDraft = (
+            current: EditorSession | undefined,
+            expected: EditorSession,
+          ) =>
+            Boolean(
+              current &&
+              isSameSession(current, expected) &&
+              !hasDraftChanges(current.draft, expected.draft),
+            );
+
           const marker = [
-            editor.creating ? "create" : editor.recordId,
-            editor.version,
-            editor.draft.folder,
-            editor.draft.name,
-            editor.draft.summary,
-            editor.draft.body,
+            submitted.creating ? "create" : submitted.recordId,
+            submitted.version,
+            (submitted.draft.folderPath ?? [submitted.draft.folder]).join("/"),
+            submitted.draft.name,
+            submitted.draft.summary,
+            submitted.draft.body,
           ].join("|");
           const idempotencyKey = idempotencyKeyFor(marker);
 
           let writePath = "";
-          if (editor.creating) {
-            const built = buildEntryPath(
-              resolved.root,
-              editor.draft.folder,
-              editor.draft.name,
-            );
+          if (submitted.creating) {
+            const built = buildEntryPath(submitted.draft);
             if (!built.ok) {
               return { kind: "refused", message: built.error };
             }
@@ -540,12 +558,12 @@ function KnowledgeWorkspace({
           }
 
           const nameChanged =
-            editor.draft.name.trim() !== editor.base.name.trim();
+            submitted.draft.name.trim() !== submitted.base.name.trim();
           const summaryChanged =
-            editor.draft.summary.trim() !== editor.base.summary.trim();
-          const bodyChanged = editor.draft.body !== editor.base.body;
+            submitted.draft.summary.trim() !== submitted.base.summary.trim();
+          const bodyChanged = submitted.draft.body !== submitted.base.body;
           if (
-            !editor.creating &&
+            !submitted.creating &&
             !nameChanged &&
             !summaryChanged &&
             !bodyChanged
@@ -556,30 +574,33 @@ function KnowledgeWorkspace({
             };
           }
 
-          const result = editor.creating
+          const result = submitted.creating
             ? await writeEntryAction({
                 namespace: scene.namespace,
                 space: scene.spaceSlug,
                 path: writePath,
-                name: editor.draft.name.trim(),
-                summary: editor.draft.summary.trim(),
-                content: editor.draft.body,
+                name: submitted.draft.name.trim(),
+                summary: submitted.draft.summary.trim(),
+                content: submitted.draft.body,
                 idempotencyKey,
               })
             : await editEntryAction({
                 namespace: scene.namespace,
                 space: scene.spaceSlug,
-                entry: editor.recordId,
-                version: editor.version,
-                ...(nameChanged ? { name: editor.draft.name.trim() } : {}),
+                entry: submitted.recordId,
+                version: submitted.version,
+                ...(nameChanged ? { name: submitted.draft.name.trim() } : {}),
                 ...(summaryChanged
-                  ? { summary: editor.draft.summary.trim() }
+                  ? { summary: submitted.draft.summary.trim() }
                   : {}),
-                ...(bodyChanged ? { content: editor.draft.body } : {}),
+                ...(bodyChanged ? { content: submitted.draft.body } : {}),
                 idempotencyKey,
               });
 
           if (!result.ok) {
+            if (!isSameSession(latestEditorRef.current, submitted)) {
+              return undefined;
+            }
             if (result.code !== "unavailable") {
               attemptRef.current = undefined;
               return {
@@ -596,24 +617,34 @@ function KnowledgeWorkspace({
           attemptRef.current = undefined;
 
           if (result.value.kind === "conflict") {
+            const current = latestEditorRef.current;
+            if (!isSameSession(current, submitted)) return undefined;
             setDialog(undefined);
             setConflict(result.value.conflict);
             const nextVersion = result.value.version;
-            setEditor((current) =>
-              current ? { ...current, version: nextVersion } : current,
+            setEditor((active) =>
+              isSameSession(active, submitted) && active
+                ? { ...active, version: nextVersion }
+                : active,
             );
             return undefined;
           }
 
           if (result.value.kind === "proposed") {
             const { removed } = result.value;
-            const backHref = editor.creating ? folderHref : entryHref;
+            const unchanged = isUnchangedDraft(
+              latestEditorRef.current,
+              submitted,
+            );
+            const backHref = submitted.creating ? folderHref : entryHref;
             const title =
               "Sent for approval. Readers still see the current version.";
             const detail = removed.length > 0 ? removed.join(" ") : undefined;
-            setEditor(undefined);
-            setDialog(undefined);
-            setConflict(undefined);
+            if (unchanged) {
+              setEditor(undefined);
+              setDialog(undefined);
+              setConflict(undefined);
+            }
             setReceipt({
               id: ++receiptSeq,
               targetPath: receiptPathKey(currentUrlPath),
@@ -621,8 +652,44 @@ function KnowledgeWorkspace({
               title,
               detail,
               backHref,
-              backLabel: editor.creating ? "Back to folder" : "Back to entry",
+              backLabel: submitted.creating
+                ? "Back to folder"
+                : "Back to entry",
             });
+            router.refresh();
+            return undefined;
+          }
+
+          const current = latestEditorRef.current;
+          const unchanged = isUnchangedDraft(current, submitted);
+          if (!unchanged) {
+            if (isSameSession(current, submitted)) {
+              const saved = result.value;
+              setEditor((active) =>
+                isSameSession(active, submitted) && active
+                  ? {
+                      ...active,
+                      creating: false,
+                      entryPath: saved.path,
+                      recordId: saved.id,
+                      version: saved.version,
+                      base: submitted.draft,
+                    }
+                  : active,
+              );
+              setConflict(undefined);
+              setReceipt({
+                id: ++receiptSeq,
+                targetPath: receiptPathKey(currentUrlPath),
+                tone: saved.removed.length > 0 ? "warning" : "success",
+                title:
+                  saved.removed.length > 0
+                    ? saved.removed.join(" ")
+                    : "Saved earlier version. Your newer edits stay in the editor.",
+              });
+            } else {
+              pendingReceipt = undefined;
+            }
             router.refresh();
             return undefined;
           }

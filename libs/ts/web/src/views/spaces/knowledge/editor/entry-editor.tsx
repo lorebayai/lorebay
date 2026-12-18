@@ -32,8 +32,22 @@ import {
   ruleNote,
   type Draft,
 } from "./entry-draft";
-import type { Entry } from "../library/model";
+import type { Entry, KnowledgeFolderOption } from "../library/model";
 import css from "./entry-editor.module.css";
+
+const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
+
+function sameFolderPath(
+  first?: readonly string[],
+  second?: readonly string[],
+): boolean {
+  return Boolean(
+    first &&
+    second &&
+    first.length === second.length &&
+    first.every((segment, index) => segment === second[index]),
+  );
+}
 
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
@@ -72,7 +86,7 @@ export function EntryEditor({
   canAttach: boolean;
   removedSecrets?: number;
   conflict?: { body: string; who: string; date: string };
-  availableFolders: readonly string[];
+  availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;
   entryHref: (id: string) => string | undefined;
   impact: ReturnType<typeof ruleImpact>;
@@ -95,9 +109,33 @@ export function EntryEditor({
       ? changed
       : undefined;
   const [error, setError] = useState("");
-  const [folders, setFolders] = useState(() => [...availableFolders]);
+  const [customFolders, setCustomFolders] = useState<string[]>([]);
   const [newFolder, setNewFolder] = useState("");
   const [namingFolder, setNamingFolder] = useState(false);
+  const baseOptions = availableFolders.map((item) =>
+    typeof item === "string"
+      ? { key: item, label: item, path: undefined }
+      : { key: optionKey(item.path), label: item.label, path: item.path },
+  );
+  const folderOptions = [
+    ...baseOptions,
+    ...customFolders
+      .filter(
+        (name) =>
+          !baseOptions.some((option) => option.label === name && !option.path),
+      )
+      .map((name) => ({ key: `custom:${name}`, label: name, path: undefined })),
+  ];
+  const labelCounts = new Map<string, number>();
+  for (const option of folderOptions) {
+    labelCounts.set(option.label, (labelCounts.get(option.label) ?? 0) + 1);
+  }
+  const selectedFolderKey = namingFolder
+    ? "new"
+    : draft.folderPath !== undefined
+      ? optionKey(draft.folderPath)
+      : (folderOptions.find((option) => option.label === draft.folder)?.key ??
+        draft.folder);
   const attachmentInput = useRef<HTMLInputElement>(null);
   const similarId = useId();
   const placementId = useId();
@@ -107,9 +145,13 @@ export function EntryEditor({
   const path = draft.folder + " › " + draft.name;
   const folderEntries = creating
     ? entries
-        .filter(
-          ({ id, proposed }) => !proposed && folderOf(id) === draft.folder,
-        )
+        .filter(({ id, proposed, canonicalPath }) => {
+          if (proposed) return false;
+          if (draft.folderPath !== undefined && canonicalPath !== undefined) {
+            return sameFolderPath(canonicalPath, draft.folderPath);
+          }
+          return folderOf(id) === draft.folder;
+        })
         .map(({ name }) => name)
         .sort((a, b) => a.localeCompare(b))
     : [];
@@ -257,12 +299,21 @@ export function EntryEditor({
             <Select
               presentation={phone ? "sheet" : "popover"}
               disabled={!creating && !canMove}
-              value={namingFolder ? "new" : draft.folder}
+              value={selectedFolderKey}
               onValueChange={(value) => {
                 if (value === "new") setNamingFolder(true);
                 else if (typeof value === "string") {
+                  const picked = folderOptions.find(
+                    (option) => option.key === value,
+                  );
                   setNamingFolder(false);
-                  update({ ...draft, folder: value });
+                  if (picked) {
+                    update({
+                      ...draft,
+                      folder: picked.label,
+                      folderPath: picked.path,
+                    });
+                  }
                 }
               }}
             >
@@ -282,9 +333,12 @@ export function EntryEditor({
               </SelectTrigger>
               <SelectContent className={css.sheetInset}>
                 <SelectList>
-                  {folders.map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {name}
+                  {folderOptions.map((option) => (
+                    <SelectItem key={option.key} value={option.key}>
+                      {(labelCounts.get(option.label) ?? 0) > 1 &&
+                      option.path?.length
+                        ? `${option.label} (${option.path.join("/")})`
+                        : option.label}
                     </SelectItem>
                   ))}
                   <SelectItem value="new">New folder…</SelectItem>
@@ -338,8 +392,10 @@ export function EntryEditor({
               disabled={!newFolder.trim()}
               onClick={() => {
                 const name = newFolder.trim();
-                setFolders([...new Set([...folders, name])]);
-                update({ ...draft, folder: name });
+                setCustomFolders((prev) =>
+                  prev.includes(name) ? prev : [...prev, name],
+                );
+                update({ ...draft, folder: name, folderPath: undefined });
                 setNamingFolder(false);
               }}
             >
