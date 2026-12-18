@@ -32,7 +32,10 @@ use lorebay_jobs::{
 };
 use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
-use lorebay_notifications::{NotificationType, TypeRegistry, core_types, default_notifier};
+use lorebay_notifications::{
+    NotificationType, RecipientDirectory, TypeRegistry, core_types, default_notifier,
+    notification_instances,
+};
 use lorebay_problem::ErrorCode;
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
@@ -53,11 +56,12 @@ use utoipa::openapi::OpenApi;
 
 use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
-use crate::consumers::oss_consumers;
+use crate::consumers::{notification_consumers, oss_consumers};
 use crate::data_directory::create_data_directory;
-use crate::jobs::oss_jobs;
+use crate::jobs::{notification_jobs, oss_jobs};
 use crate::library::{library_settings, library_state};
 use crate::listeners::Listeners;
+use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
 use crate::refusals::{
     check_problem_codes, check_public_routes, check_request_kinds, check_routes, check_server_jobs,
@@ -486,7 +490,12 @@ impl ServerBuilder {
     }
 
     /// Registers every change consumer and the wake they share; returns the log consumers' jobs and the wake's.
-    fn register_consumers(&mut self, bus: &Arc<dyn LiveBus>) -> Result<Vec<Arc<dyn Job>>> {
+    async fn register_consumers(
+        &mut self,
+        bus: &Arc<dyn LiveBus>,
+        database: &Database,
+        directory: &Arc<dyn RecipientDirectory>,
+    ) -> Result<Vec<Arc<dyn Job>>> {
         let entitlements = self
             .parts
             .get::<Arc<dyn Entitlements>>()
@@ -495,8 +504,12 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
+        let instances = notification_instances(database.connection()).await?;
+        let notification_log_consumers =
+            notification_consumers(&self.parts, &self.config, bus, directory, &instances)?;
         let consumers = [
             oss_consumers(&self.config, bus, &entitlements, &clock),
+            notification_log_consumers,
             take(&mut self.consumers),
         ]
         .concat();
@@ -574,10 +587,12 @@ impl ServerBuilder {
             .parts
             .get::<ErasureRegistry>()
             .context("missing ErasureRegistry")?;
-        self.build_jobs(blobs, &erasure, root.clone())?;
-        let consumer_jobs = self.register_consumers(&bus)?;
+        let directory: Arc<dyn RecipientDirectory> =
+            Arc::new(ServerNotificationDirectory::new(database.clone()));
+        self.parts.insert(directory.clone());
+        let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;
         self.jobs.extend(consumer_jobs);
-        check_server_jobs(&self.jobs)?;
+        self.build_jobs(blobs, &erasure, root.clone(), (&bus, &directory))?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
         self.parts
             .insert(Hub::start(bus, wake, hub_stop.clone()).await?);
@@ -718,6 +733,7 @@ impl ServerBuilder {
         blobs: &Arc<dyn BlobStore>,
         erasure: &ErasureRegistry,
         root: Root,
+        (bus, directory): (&Arc<dyn LiveBus>, &Arc<dyn RecipientDirectory>),
     ) -> Result<()> {
         let clock = self
             .parts
@@ -729,6 +745,12 @@ impl ServerBuilder {
             root,
             clock,
         ));
+        self.jobs.extend(notification_jobs(
+            &self.parts,
+            &self.config,
+            bus,
+            directory,
+        )?);
         check_server_jobs(&self.jobs)
     }
 

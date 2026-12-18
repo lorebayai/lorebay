@@ -12,11 +12,14 @@ pub const TOOLS: &[&str] = &[
     "add_checkpoint",
     "ask_approval",
     "ask_question",
+    "cancel_task",
+    "change_task",
     "claim_task",
     "propose_knowledge",
     "create_space",
     "create_task",
     "decline_task",
+    "finish_task",
     "get_file",
     "get_file_url",
     "get_knowledge",
@@ -38,8 +41,8 @@ pub const TOOLS: &[&str] = &[
     "return_task",
     "review_task",
     "revise_request",
+    "start_task",
     "withdraw_request",
-    "update_task",
     "upload_file",
     "verify_task",
 ];
@@ -174,14 +177,13 @@ fn arguments(name: &str, target: &Target) -> Value {
         "create_space" => {
             json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})
         }
-        "create_task" => {
-            json!({"space_id":target.space["id"], "parent":target.task["task_id"], "title":"foreign write"})
+        "start_task" | "create_task" | "change_task" | "finish_task" | "cancel_task" => {
+            task_arguments(name, target)
         }
         "get_space" | "list_members" | "list_tasks" | "list_files" | "list_knowledge"
         | "list_requests" => {
             json!({"space_id":target.space["id"]})
         }
-        "update_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
@@ -301,4 +303,18 @@ async fn foreign_stores(
     problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
     ledger.insert("case refuse_foreign_store".to_owned());
     Ok(())
+}
+
+fn task_arguments(name: &str, target: &Target) -> Value {
+    let space_id = &target.space["id"];
+    let task_id = &target.task["task_id"];
+    match name {
+        "start_task" => json!({"space_id":space_id, "title":"foreign write"}),
+        "create_task" => json!({"space_id":space_id, "parent":task_id, "title":"foreign write"}),
+        "change_task" => json!({"task_id":task_id, "title":"foreign write"}),
+        "finish_task" => {
+            json!({"task_id":task_id, "state":"done", "result":{"headline":"foreign write"}})
+        }
+        _ => json!({"task_id":task_id, "reason":{"code":"not_needed", "words":"foreign cancel"}}),
+    }
 }

@@ -90,6 +90,14 @@ export class TaskPage {
     ).toContainText(headline);
   }
 
+  /** Expects the Details tab's closed Next step row to give the result's next step once opened. */
+  async expectNextStep(text: string): Promise<void> {
+    await this.page.getByRole("tab", { name: "Details", exact: true }).click();
+    const row = this.page.getByRole("button", { name: /^Next step/ });
+    await row.click();
+    await expect(row.locator("xpath=..")).toContainText(text);
+  }
+
   async openFiles(): Promise<void> {
     await this.page.getByRole("tab", { name: "Files", exact: true }).click();
   }

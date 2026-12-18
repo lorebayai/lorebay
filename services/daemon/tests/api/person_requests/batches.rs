@@ -686,7 +686,7 @@ async fn create_mcp_task(
     if let Some(session_id) = session_id {
         args["session_id"] = json!(session_id);
     }
-    call(server, tokens, "create_task", args).await
+    call(server, tokens, "start_task", args).await
 }
 
 async fn assert_mcp_arrivals(

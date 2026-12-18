@@ -24,21 +24,23 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
         ] {
             let mut arguments =
                 json!({"space_id":server.space_id(),"title":format!("Work as {state}")});
-            if state == "planned" {
+            let tool = if state == "planned" {
                 arguments["parent"] = parent["task_id"].clone();
-            }
-            let task = call(&server, party, "create_task", arguments).await;
+                "create_task"
+            } else {
+                "start_task"
+            };
+            let task = call(&server, party, tool, arguments).await;
             if state == "working" {
                 parent = task.clone();
             }
-            let changes = state_changes(&task, state);
             if state == "planned" {
                 planned.push(json!({"task_id":task["task_id"],"parent":{"task_id":parent["task_id"],"key":parent["key"]}}));
             } else if state == "waiting" {
                 let spaces = call(&server, party, "list_spaces", json!({})).await;
                 call(&server, party, "ask_question", json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":spaces["items"][0]["caller_person_id"],"question":"Review?","wait":true})).await;
-            } else if state != "working" {
-                call(&server, party, "update_task", changes).await;
+            } else if let Some((tool, changes)) = state_changes(&task, state) {
+                call(&server, party, tool, changes).await;
             }
             if party == &agent && matches!(state, "working" | "waiting") {
                 owned.insert(0, task["task_id"].clone());
@@ -66,17 +68,22 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     server.stop().await;
 }
 
-fn state_changes(task: &Value, state: &str) -> Value {
-    let mut changes = json!({"task_id":task["task_id"],"state":state});
+fn state_changes(task: &Value, state: &str) -> Option<(&'static str, Value)> {
     match state {
-        "done" => changes["result"] = json!({"headline":"Done"}),
-        "failed" => changes["reason"] = json!("Work needs an answer or stops"),
-        "canceled" => {
-            changes["reason"] = json!({"code":"wont_do","words":"Work needs an answer or stops"});
-        }
-        _ => {}
+        "done" => Some((
+            "finish_task",
+            json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"}}),
+        )),
+        "failed" => Some((
+            "finish_task",
+            json!({"task_id":task["task_id"],"state":"failed","reason":"Work needs an answer or stops"}),
+        )),
+        "canceled" => Some((
+            "cancel_task",
+            json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":"Work needs an answer or stops"}}),
+        )),
+        _ => None,
     }
-    changes
 }
 
 async fn assert_owned_pages(server: &Server, agent: &Value, owned: &[Value]) {
@@ -111,7 +118,7 @@ async fn call_list_tasks_returns_callers_working_and_waiting_tasks() {
     call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id":ended["task_id"], "state":"done", "result":{"headline":"Done"}}),
     )
     .await;
@@ -164,7 +171,7 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
     call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id":ended["task_id"],"state":"done","result":{"headline":"Needle in result"}}),
     )
     .await;

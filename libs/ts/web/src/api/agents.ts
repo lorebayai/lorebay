@@ -107,6 +107,7 @@ const agentSignIn = z.object({
   state: z.string(),
   ending: ending.nullable(),
 });
+export type AgentSignIn = z.output<typeof agentSignIn>;
 
 export const listedAgent = z.object({
   id: z.string(),
@@ -230,6 +231,82 @@ export const disconnectAgent = {
     sponsor: z.string().optional(),
   }),
   answer: disconnectedAgentResponse,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const agentWaitingRequest = z.object({
+  id: z.string(),
+  key: z.string(),
+  kind: z.string(),
+  short_link: z.string().nullable(),
+});
+export type AgentWaitingRequest = z.output<typeof agentWaitingRequest>;
+
+export const agentDetail = listedAgent.extend({
+  waiting: z.array(agentWaitingRequest),
+});
+export type AgentDetail = z.output<typeof agentDetail>;
+
+export const getAgent = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/agents/{agent}",
+  input: z.object({
+    namespace: z.string().min(1),
+    agent: z.string().min(1),
+    sponsor: z.string().optional(),
+  }),
+  answer: agentDetail,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const agentPromptKind = z.enum(["stop", "follow_up", "retry", "rename"]);
+export type AgentPromptKind = z.output<typeof agentPromptKind>;
+
+export const agentPromptResponse = z.object({
+  kind: agentPromptKind,
+  prompt: z.string(),
+});
+export type AgentPromptResponse = z.output<typeof agentPromptResponse>;
+
+export const getAgentPrompt = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/agents/{agent}/prompt",
+  input: z.object({
+    namespace: z.string().min(1),
+    agent: z.string().min(1),
+    kind: agentPromptKind,
+    task: z.string().optional(),
+    name: z.string().optional(),
+  }),
+  answer: agentPromptResponse,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const namedAgent = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+
+const agentControlResponse = z.object({
+  outcome: z.enum(["preview", "done"]),
+  agents: z.array(namedAgent),
+  connections: z.array(z.string()),
+  effects: agentEffects.nullable(),
+});
+export type AgentControlResponse = z.output<typeof agentControlResponse>;
+
+export const disconnectSignIn = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
+  input: z.object({
+    namespace: z.string().min(1),
+    sign_in: z.string().min(1),
+    confirm: z.boolean(),
+  }),
+  answer: agentControlResponse,
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

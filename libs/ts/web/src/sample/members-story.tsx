@@ -1860,7 +1860,7 @@ export function OrgMembersStory({
         override === null || (state === "former" && id === "priya");
       const longAgentList =
         id === "miles" && (state === "many-agents" || state === "many-effects");
-      const sponsoredAgents = removed
+      const sponsored = removed
         ? []
         : longAgentList
           ? manyAgents
@@ -1882,6 +1882,7 @@ export function OrgMembersStory({
                     tint === 1 ? "tint-1" : tint === 2 ? "tint-2" : "tint-3",
                 }),
               );
+      const sponsoredAgents = state === "no-agent-tiles" ? [] : sponsored;
       const sampleRole =
         state === "role-saved" && id === "priya" ? "Admin" : role;
       return [
@@ -1894,7 +1895,7 @@ export function OrgMembersStory({
           added_at: `${joined}, 2026`,
           removed_at: removed ? "2026-11-25" : null,
           left: removed ? false : null,
-          agents: sponsoredAgents.length,
+          agents: sponsored.length,
           sponsoredAgents,
           photo: null,
         },

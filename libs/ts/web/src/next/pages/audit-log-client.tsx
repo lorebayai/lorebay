@@ -1,0 +1,192 @@
+"use client";
+
+import { useMedia } from "@lorebay/ui/goal-live-road";
+import { useRouter } from "next/navigation";
+import { useContext } from "react";
+
+import { matchRoute, routes } from "../../routes";
+import { FrameWebBase } from "../../shell/app-frame";
+import { FrameContext } from "../../shell/frame-context";
+import { settingsCompactViewport } from "../../shell/settings-frame";
+import { SettingsSection } from "../../shell/settings-section";
+import { AuditLogExport } from "../../views/people/audit-log/audit-log-export";
+import { AuditLogView } from "../../views/people/audit-log/audit-log-view";
+import type {
+  AuditEvent,
+  AuditFilterChoice,
+  AuditFilters,
+  AuditHidden,
+} from "../../views/people/audit-log/model";
+import type {
+  MembersAvailability,
+  PeopleNamespace,
+} from "../../views/people/members/model";
+import {
+  auditChange,
+  auditFilters,
+  auditSearch,
+  type AuditQuery,
+} from "./audit-query";
+import { auditKinds } from "./audit-words";
+import { useAddressQuery } from "./use-address-query";
+
+function saveCsvBlob(blob: Blob) {
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = "audit-log.csv";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => {
+    URL.revokeObjectURL(href);
+  }, 1000);
+}
+
+export function AuditLogClient({
+  namespace,
+  released,
+  permissions,
+  restrictedTo,
+  spaces,
+  webBase,
+  events,
+  hidden,
+  query,
+  hasNext,
+  who,
+  today,
+  availability,
+  onRetry,
+}: {
+  namespace: PeopleNamespace;
+  released: readonly string[];
+  permissions: readonly string[];
+  restrictedTo: readonly string[] | null;
+  spaces: readonly { id: string; href: string; lead?: boolean }[];
+  webBase: string;
+  events: readonly AuditEvent[];
+  hidden?: AuditHidden;
+  query: AuditQuery;
+  hasNext: boolean;
+  who: readonly AuditFilterChoice[];
+  today: string;
+  availability?: MembersAvailability;
+  onRetry?: () => void;
+}) {
+  const router = useRouter();
+  const phone = useMedia(settingsCompactViewport);
+  const [shown, changeQuery] = useAddressQuery(query, auditSearch);
+  const filters = auditFilters(shown, today);
+  const releasedSet = new Set(released);
+  const permissionsSet = new Set(permissions);
+
+  function handleFiltersChange(next: AuditFilters) {
+    changeQuery({ ...auditChange(next), page: 1 });
+  }
+
+  async function handleExport(nextFilters: AuditFilters) {
+    const params = auditSearch({ ...auditChange(nextFilters), page: 1 });
+    params.set("namespace", namespace.slug);
+    const endpoint = new URL(
+      `${webBase.replace(/\/+$/u, "")}/web/audit-events`,
+      window.location.origin,
+    );
+    endpoint.search = params.toString();
+
+    const response = await fetch(endpoint, { cache: "no-store" });
+    if (response.status === 403) {
+      const body = (await response.json().catch(() => null)) as {
+        detail?: unknown;
+      } | null;
+      return {
+        refusal:
+          typeof body?.detail === "string" && body.detail
+            ? body.detail
+            : `Only admins of ${namespace.name} can export its audit log.`,
+      };
+    }
+    if (!response.ok)
+      throw new Error(`Audit export failed (${String(response.status)})`);
+
+    // Await the entire CSV stream before writing so a dropped connection leaves no partial file.
+    const blob = await response.blob();
+    saveCsvBlob(blob);
+    router.refresh();
+    return undefined;
+  }
+
+  return (
+    <SettingsSection
+      title="Audit log"
+      headerAction={({ compact }) =>
+        !compact && <AuditLogExport filters={filters} onExport={handleExport} />
+      }
+    >
+      <AuditLogView
+        namespace={namespace}
+        released={releasedSet}
+        permissions={permissionsSet}
+        restrictedTo={restrictedTo}
+        spaces={spaces}
+        webBase={webBase}
+        onNavigate={(href) => {
+          router.push(href);
+        }}
+        phone={phone}
+        events={events}
+        hidden={hidden}
+        filters={filters}
+        onFiltersChange={handleFiltersChange}
+        who={who}
+        what={auditKinds}
+        today={today}
+        page={{ number: shown.page, hasNext }}
+        onPageChange={(nextPage) => {
+          changeQuery({ page: nextPage });
+        }}
+        availability={availability}
+        onRetry={onRetry}
+        canReadSettings
+      />
+    </SettingsSection>
+  );
+}
+
+export function AuditLogFailure({
+  query,
+  today,
+}: {
+  query: AuditQuery;
+  today: string;
+}) {
+  const context = useContext(FrameContext);
+  const webBase = useContext(FrameWebBase);
+  const router = useRouter();
+  const match = context
+    ? matchRoute(context.path, context.frame.pageRoutes ?? routes)
+    : undefined;
+  const slug = match?.params.namespace ?? "";
+  const name = context?.frame.namespace.name ?? "";
+  return (
+    <AuditLogClient
+      namespace={{ id: slug, slug, name }}
+      released={[...(context?.frame.released ?? [])]}
+      permissions={[]}
+      restrictedTo={
+        context?.frame.restrictedTo ? [...context.frame.restrictedTo] : null
+      }
+      spaces={context?.frame.spaces ?? []}
+      webBase={webBase}
+      events={[]}
+      query={query}
+      hasNext={false}
+      who={[]}
+      today={today}
+      availability="failed"
+      onRetry={() => {
+        router.refresh();
+      }}
+    />
+  );
+}
