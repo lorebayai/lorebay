@@ -1,5 +1,6 @@
 "use client";
 
+import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
 
 import type { FileDetail, SpaceFileSummary } from "../../api/files";
@@ -18,6 +19,7 @@ import { sizeText } from "../../views/spaces/tasks/task-page/files-model";
 import {
   duplicateStoredFileNames,
   fileBasename,
+  isSameSpacePanelHref,
   linkAudienceText,
   spaceActor,
   spaceFileDownloadHref,
@@ -25,7 +27,9 @@ import {
   spaceFileTargetPath,
   spaceFilesHref,
   spaceFileKindLabel,
+  spaceFileRoleLabel,
 } from "./files-data";
+import { useSpacePanelKept } from "../layouts/space-panel";
 import { usePhone } from "./use-phone";
 
 const noop = () => {};
@@ -34,37 +38,21 @@ const refusedAction = (): FileActionResult => ({
   message: "That change isn’t available here.",
 });
 
-function roleLabelOf(file: SpaceFileSummary): string | undefined {
-  if (file.link) {
-    return file.link.role === "evidence"
-      ? "Evidence"
-      : file.link.role === "produced"
-        ? "Produced"
-        : file.link.role === "used"
-          ? "Used"
-          : undefined;
-  }
-  return file.role === "requested"
-    ? "Requested"
-    : file.role === "supporting"
-      ? "Supporting"
-      : undefined;
-}
-
 function siblingFileRecord(
   sibling: SpaceFileSummary,
+  href: string,
   timeZone: string,
   readAt: number,
 ): FileViewRecord {
   return {
     id: sibling.id,
-    href: "",
+    href,
     title: sibling.title,
     filename: sibling.link
       ? (URL.parse(sibling.link.address)?.host ?? "")
       : fileBasename(sibling.name),
     kind: sibling.link ? "Link" : spaceFileKindLabel(sibling.kind),
-    role: roleLabelOf(sibling),
+    role: spaceFileRoleLabel(sibling),
     scanReason:
       !sibling.link && sibling.scanned === false
         ? "Lorebay doesn’t extract text from this file, so it can’t check it for secrets."
@@ -111,7 +99,11 @@ export function FileClient({
   layout: "page" | "panel";
 }) {
   const router = useRouter();
-  const phone = usePhone();
+  const { panelOpen } = useSpacePanelKept();
+  const sidePanelPhone = useSidePanelPhone();
+  const pagePhone = usePhone();
+  const inPanel = layout === "panel";
+  const phone = inPanel ? sidePanelPhone : pagePhone;
 
   const siblingList =
     siblings && siblings.some(({ id }) => id === file.id) ? siblings : [file];
@@ -136,7 +128,7 @@ export function FileClient({
       ? (URL.parse(file.link.address)?.host ?? "")
       : fileBasename(file.name),
     kind: file.link ? "Link" : spaceFileKindLabel(file.kind),
-    role: roleLabelOf(file),
+    role: spaceFileRoleLabel(file),
     scanReason:
       !file.link && file.scanned === false
         ? "Lorebay doesn’t extract text from this file, so it can’t check it for secrets."
@@ -162,9 +154,6 @@ export function FileClient({
     ],
   };
 
-  const fileRecords = siblingList.map((item) =>
-    item.id === file.id ? record : siblingFileRecord(item, timeZone, readAt),
-  );
   const hrefById = new Map<string, string>();
   for (const item of siblingList) {
     const href = spaceFileHref(
@@ -174,6 +163,11 @@ export function FileClient({
     );
     if (href) hrefById.set(item.id, href);
   }
+  const fileRecords = siblingList.map((item) =>
+    item.id === file.id
+      ? record
+      : siblingFileRecord(item, hrefById.get(item.id) ?? "", timeZone, readAt),
+  );
 
   const linkStatusDate = file.link?.status_at
     ? noticeDate(file.link.status_at, timeZone, readAt)
@@ -232,7 +226,10 @@ export function FileClient({
       navigation={scene.navigation}
       webBase={webBase}
       phone={phone}
-      paneHeader={layout === "panel"}
+      panel={inPanel}
+      headingLevel={inPanel && !phone ? 2 : 1}
+      paneHeader={false}
+      hideBack={inPanel}
       state="ready"
       address={{ record: file.id }}
       files={fileRecords}
@@ -241,15 +238,24 @@ export function FileClient({
       mayReportLink={false}
       showVersions={false}
       viewer={reader}
-      allFilesHref={allFilesHref}
-      tasksHref={tasksHref}
+      allFilesHref={inPanel ? undefined : allFilesHref}
+      tasksHref={inPanel ? undefined : tasksHref}
       onNavigate={(href) => {
-        router.push(href);
+        if (
+          (inPanel || panelOpen) &&
+          isSameSpacePanelHref(webBase, scene, href)
+        ) {
+          router.replace(href, { scroll: false });
+        } else {
+          router.push(href, { scroll: false });
+        }
       }}
       onAddress={(next) => {
         if (next.record === file.id) return;
         const target = hrefById.get(next.record);
-        if (target) router.push(target);
+        if (!target) return;
+        if (inPanel) router.replace(target, { scroll: false });
+        else window.location.assign(target);
       }}
       onDialog={noop}
       onRetry={() => {

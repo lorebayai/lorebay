@@ -235,7 +235,13 @@
 }
 
 .confirmationActions {
-  justify-content: end;
+  justify-content: start;
+}
+
+.confirmationForm {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
 }
 
 .confirmationForm {
@@ -250,4 +256,8 @@
 
 .revision p {
   margin: var(--space-xs) 0 0;
+}
+
+.confirmation + .page[data-workflow="history"] {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }

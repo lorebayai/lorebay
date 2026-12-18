@@ -1,7 +1,12 @@
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import type { FileRecord } from "../views/spaces/tasks/task-page/files-model";
 import type { HistoryChapter } from "../views/spaces/tasks/task-page/history/history";
-import type { Scene } from "../views/spaces/tasks/task-page/model";
+import type { Scene, Tested } from "../views/spaces/tasks/task-page/model";
+import type {
+  EarlierVerdict,
+  ResultChoice,
+  TabId,
+} from "../views/spaces/tasks/task-page/use-task";
 import { routePath } from "../routes";
 import { scenes } from "./task-rows";
 
@@ -17,6 +22,7 @@ const doneScene: Scene = {
   id: "T-61",
   key: "T-61",
   title: "Plan changes for the launch brief",
+  why: "To you, no review asked",
   headline: undefined,
   facts: [agentFact("Lark")],
 };
@@ -33,7 +39,26 @@ const workingScene: Scene = {
 
 const abandonedScene: Scene = {
   ...workingScene,
-  why: "Updated 5 h ago",
+  why: "Updated 5 hours ago",
+};
+
+const waitingHoldsScene: Scene = {
+  ...scenes.waiting,
+  word: "Waiting on Miles",
+  face: "Miles Carter",
+  why: "R-19 · Question · Asked 14 hours ago · 1 more request waiting",
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait-r-21",
+      label: "Waiting on",
+      value: "Priya",
+      sub: "R-21 · Approval · Asked 4 hours ago",
+      keepSub: true,
+      who: "Priya Nair",
+    },
+  ],
+  ask: undefined,
 };
 
 const failedScene: Scene = {
@@ -75,8 +100,151 @@ const rolloutDoneScene: Scene = {
   key: "T-62",
   title: "Rollout notes for support",
   agent: "Harbor",
+  why: "To you, no review asked",
   headline: undefined,
   facts: [agentFact("Harbor")],
+};
+
+const viewerReviewScene: Scene = {
+  id: "T-71",
+  spaceId: "crew",
+  kind: "delivered",
+  status: "to review",
+  word: "To review",
+  tone: "wait",
+  why: "Waiting on Elena · T-71 · Review · 2 h",
+  key: "T-71",
+  title: "Help center navigation and support schedule",
+  space: "crew",
+  viewer: "Dana Brooks",
+  agent: "Harbor",
+  sponsor: "Elena Ortiz",
+  role: "viewer",
+  headline:
+    "Updated help center links and added weekday support hours to the sidebar.",
+  comments: 0,
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "Elena",
+      sub: "T-71 · Review · 2 h",
+      keepSub: true,
+      who: "Elena Ortiz",
+    },
+  ],
+};
+
+const panelNoReviewerScene: Scene = {
+  ...rolloutDoneScene,
+  id: "T-72",
+  key: "T-72",
+  title: "Release checklist for support",
+  word: "Delivered",
+  tone: "ok",
+  why: "Finished on Nov 25",
+  noReviewerReason: "No reviewer has been requested yet for this result.",
+};
+
+const compareV2Scene: Scene = {
+  id: "T-73",
+  spaceId: "crew",
+  kind: "delivered",
+  status: "to review",
+  word: "Waiting on you",
+  tone: "wait",
+  why: "1 h ago · v2 to review",
+  key: "T-73",
+  title: "Onboarding guide and portal redirect",
+  space: "crew",
+  viewer: "Elena Ortiz",
+  agent: "Harbor",
+  sponsor: "Elena Ortiz",
+  role: "owner",
+  headline:
+    "Updated all onboarding guide links and verified the live portal redirect.",
+  comments: 0,
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "you",
+      sub: "T-73 · Review · 1 h",
+      keepSub: true,
+      who: "Elena Ortiz",
+    },
+  ],
+};
+
+const compareV1Scene: Scene = {
+  ...compareV2Scene,
+  status: "returned",
+  word: "Returned",
+  tone: "risk",
+  agent: "Lark",
+  statusBy: "Elena Ortiz",
+  verdictChannel: "on the web",
+  verdictWords: true,
+  why: "Elena Ortiz returned v1 · Needs evidence · Nov 24",
+  headline: "First draft of the onboarding guide and portal redirect notes.",
+  facts: [agentFact("Lark")],
+};
+
+const reworkCurrentScene: Scene = {
+  id: "T-74",
+  spaceId: "crew",
+  kind: "now",
+  status: "working",
+  word: "Working",
+  tone: "live",
+  why: "Updated 4 m ago",
+  key: "T-74",
+  title: "Verify portal staging redirect",
+  space: "crew",
+  viewer: "Elena Ortiz",
+  agent: "Harbor",
+  sponsor: "Elena Ortiz",
+  role: "owner",
+  comments: 0,
+  facts: [agentFact("Harbor")],
+};
+
+const reworkV1Scene: Scene = {
+  ...reworkCurrentScene,
+  kind: "delivered",
+  status: "returned",
+  word: "Returned",
+  tone: "risk",
+  agent: "Lark",
+  statusBy: "Elena Ortiz",
+  verdictChannel: "on the web",
+  verdictWords: true,
+  why: "Elena Ortiz returned v1 · Needs evidence · Nov 24",
+  headline: "Initial staging checklist from Lark.",
+  facts: [agentFact("Lark")],
+};
+
+const checkErrorScene: Scene = {
+  ...compareV2Scene,
+  id: "T-75",
+  key: "T-75",
+  title: "Verify staging portal links",
+  viewer: "Elena Ortiz",
+  why: "1 h ago · to review",
+  headline: "Added staging links across every onboarding note.",
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "you",
+      sub: "T-75 · Review · 1 h",
+      keepSub: true,
+      who: "Elena Ortiz",
+    },
+  ],
 };
 
 export const servedReleased: ReadonlySet<string> = new Set(["space_pages"]);
@@ -85,6 +253,7 @@ export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
   "served-links": doneScene,
   "served-working": workingScene,
+  "served-waiting-holds": waitingHoldsScene,
   "served-failed": failedScene,
   "served-failed-details": failedScene,
   "served-canceled": canceledScene,
@@ -97,6 +266,13 @@ export const servedScenes: Record<string, Scene> = {
   "served-cancel-pending": abandonedScene,
   "served-cancel-confirm": abandonedScene,
   "served-cancel-refused": abandonedScene,
+  "served-viewer": viewerReviewScene,
+  "served-viewer-panel": viewerReviewScene,
+  "served-panel-no-reviewer": panelNoReviewerScene,
+  "served-empty-tested": rolloutDoneScene,
+  "served-compare": compareV2Scene,
+  "served-rework": reworkCurrentScene,
+  "served-check-error": checkErrorScene,
 };
 
 const doneMarkdown = `## What changed
@@ -135,6 +311,14 @@ Support can answer every launch question from these notes.
 - Refund requests: reply with the 14-day window and the portal link
 - Plan questions: point to the table in the FAQ
 - Phone support: Fleet only, 24 hours a day`;
+
+const reviewGuideMarkdown = `## Onboarding notes
+
+Support can share these updated links directly from the sidebar.
+
+- Password resets: send people to the self-serve reset page
+- Portal redirects: point older bookmarks to the live dashboard
+- Hours banner: show weekday support hours in the footer`;
 
 const canceledMarkdown = `Finished two of the five sections before the task was canceled.
 
@@ -548,6 +732,7 @@ export const servedContent: Partial<
       result: canceledMarkdown,
     },
   },
+  "served-waiting-holds": { now: { headline: "Drafting the Fleet email" } },
   "served-checkpoints": { delivered: { markdown: doneMarkdown } },
   "served-more": rolloutSoFar,
   "served-more-loading": rolloutSoFar,
@@ -556,7 +741,314 @@ export const servedContent: Partial<
   "served-cancel-pending": rolloutSoFar,
   "served-cancel-confirm": rolloutSoFar,
   "served-cancel-refused": rolloutSoFar,
+  "served-viewer": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-viewer-panel": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-panel-no-reviewer": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-empty-tested": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-compare": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-rework": {
+    now: {
+      headline: "Re-running staging redirect smoke tests",
+      headlineBy: "Harbor",
+      result: reviewGuideMarkdown,
+      chapters: [
+        {
+          number: 1,
+          when: "Nov 25, 11:05",
+          headline: "Opened staging token environment",
+        },
+        {
+          number: 2,
+          when: "Nov 25, 11:18",
+          headline: "Re-running staging redirect smoke tests",
+          state: "live",
+        },
+      ],
+    },
+  },
+  "served-check-error": { delivered: { markdown: reviewGuideMarkdown } },
 };
+
+const viewerMultiTested: readonly Tested[] = [
+  {
+    id: "V-1",
+    title: "Sidebar navigation order matches help center index",
+    state: "passed",
+    stateLine: "Miles Carter checked this",
+    claimedOutcome: "pass",
+    claimedBy: "Harbor",
+    who: "Miles Carter",
+    when: "Nov 25, 10:15",
+    evidence: "https://checks.rowanfield.example/runs/help-navigation",
+    outcomes: [
+      {
+        id: "o-2",
+        pass: true,
+        by: { kind: "person", id: "miles", name: "Miles Carter" },
+        at: "Nov 25, 10:15",
+        note: "Confirmed against routes.json on staging.",
+        independent: true,
+      },
+    ],
+  },
+  {
+    id: "V-2",
+    title: "Long verification report resolves for all onboarding pages",
+    state: "claimed",
+    stateLine: "Harbor says it passes",
+    claimedOutcome: "pass",
+    claimedBy: "Harbor",
+    who: "Harbor",
+    evidence:
+      "https://checks.rowanfield.example/builds/onboarding-verification-2026-11-25/reports/help-navigation-and-redirects/long-verification-run-report-output.html",
+    outcomes: [],
+  },
+  {
+    id: "V-3",
+    title: "Live production webhook smoke test after deploy",
+    state: "unchecked",
+    stateLine: "not run",
+    claimedOutcome: "not_run",
+    outcomes: [],
+  },
+  {
+    id: "V-4",
+    title: "Support hours banner matches weekday schedule",
+    state: "failed",
+    stateLine: "failure reported by Priya Nair",
+    claimedOutcome: "fail",
+    claimedBy: "Harbor",
+    who: "Priya Nair",
+    when: "Nov 25, 10:22",
+    outcomes: [
+      {
+        id: "o-5",
+        pass: false,
+        by: { kind: "person", id: "priya", name: "Priya Nair" },
+        at: "Nov 25, 10:22",
+        note: "Needs updated weekday hours line.",
+        independent: true,
+      },
+    ],
+  },
+];
+
+const compareV1Tested: readonly Tested[] = [
+  {
+    id: "V-1",
+    title: "Portal redirect resolves cleanly without extra login hop",
+    state: "failed",
+    stateLine: "failure reported by Elena Ortiz",
+    claimedOutcome: "pass",
+    claimedBy: "Lark",
+    who: "Elena Ortiz",
+    when: "Nov 24, 16:02",
+    evidence: "https://checks.rowanfield.example/runs/v1-redirect",
+    outcomes: [
+      {
+        id: "c-2",
+        pass: false,
+        by: { kind: "person", id: "elena", name: "Elena Ortiz" },
+        at: "Nov 24, 16:02",
+        note: "Needs the live staging link instead of localhost.",
+        independent: true,
+      },
+    ],
+  },
+];
+
+const reworkV1Tested: readonly Tested[] = [
+  {
+    id: "V-1",
+    title: "Portal staging link resolves for signed-in support agents",
+    state: "claimed",
+    stateLine: "Lark says it passes",
+    claimedOutcome: "pass",
+    claimedBy: "Lark",
+    who: "Lark",
+    evidence: "https://checks.rowanfield.example/runs/rework-v1",
+    outcomes: [],
+  },
+];
+
+const checkErrorTested: readonly Tested[] = [
+  ...viewerMultiTested.slice(0, 1),
+  {
+    id: "V-2",
+    title: "Staging portal links open for every support role",
+    state: "claimed",
+    stateLine: "Harbor says it passes",
+    claimedOutcome: "pass",
+    claimedBy: "Harbor",
+    who: "Harbor",
+    evidence: "https://checks.rowanfield.example/runs/redirect-routes",
+    outcomes: [],
+  },
+];
+
+const compareV1EarlierVerdicts: readonly EarlierVerdict[] = [
+  {
+    id: "ev-1",
+    review: "changes_requested",
+    who: "Elena Ortiz",
+    version: 1,
+    when: "Nov 24",
+    words: "Elena Ortiz returned v1 · Needs evidence",
+    channel: "on the web",
+    reason: "Needs the live staging link.",
+  },
+];
+
+export interface ServedChoiceSnapshot {
+  scene: Scene;
+  version: number;
+  tested: readonly Tested[];
+  verifiedCount?: string;
+  details: NonNullable<TaskPageViewProps["details"]>;
+  confidence?: TaskPageViewProps["confidence"];
+  taskRecord: TaskPageViewProps["taskRecord"];
+  verdictReason?: string;
+  earlierVerdicts: readonly EarlierVerdict[];
+  content: TaskPageViewProps["content"];
+}
+
+export function servedResultChoices(state: string) {
+  if (state === "served-compare") {
+    return [
+      {
+        key: "saved:2",
+        label: "Attempt 2 · Version 2",
+        version: 2,
+        attempt: 2,
+        kind: "saved" as const,
+      },
+      {
+        key: "saved:1",
+        label: "Version 1",
+        version: 1,
+        attempt: 1,
+        kind: "saved" as const,
+      },
+    ];
+  }
+  if (state === "served-rework") {
+    return [
+      {
+        key: "current",
+        label: "Attempt 2 · Current",
+        version: 1,
+        attempt: 2,
+        kind: "current" as const,
+      },
+      {
+        key: "saved:1",
+        label: "Version 1",
+        version: 1,
+        attempt: 1,
+        kind: "saved" as const,
+      },
+    ];
+  }
+  return undefined;
+}
+
+export function servedChoiceSnapshot(
+  state: string,
+  choiceKey: string,
+): ServedChoiceSnapshot | undefined {
+  if (state === "served-compare") {
+    if (choiceKey === "saved:1") {
+      return {
+        scene: compareV1Scene,
+        version: 1,
+        tested: compareV1Tested,
+        verifiedCount: "0 of 1 checked",
+        details: {
+          next: "Replace the localhost portal URL with staging.",
+          decisions: ["Kept the self-serve reset link wording."],
+          deadEnds: ["Localhost URL failed remote session check."],
+          notes: ["Staging portal token was pending during v1."],
+        },
+        confidence: {
+          level: "Low confidence",
+          words: "Staging redirect URL needs confirmation.",
+        },
+        taskRecord: { attempt: 1, started: "Nov 24", ended: "Nov 24" },
+        verdictReason: "Needs the live staging link.",
+        earlierVerdicts: [],
+        content: {
+          delivered: {
+            markdown: "Initial draft by Lark with localhost URLs.",
+          },
+        },
+      };
+    }
+    return {
+      scene: compareV2Scene,
+      version: 2,
+      tested: viewerMultiTested.slice(0, 2),
+      verifiedCount: "1 of 2 checked",
+      details: {
+        next: "Publish updated onboarding notes on Monday.",
+        decisions: ["Replaced localhost URL with live staging portal address."],
+        deadEnds: [],
+        notes: ["Verified sidebar order against routes.json."],
+      },
+      confidence: {
+        level: "High confidence",
+        words: "All redirect URLs verified against staging.",
+      },
+      taskRecord: { attempt: 2, started: "Nov 25", ended: "Nov 25" },
+      earlierVerdicts: compareV1EarlierVerdicts,
+      content: { delivered: { markdown: reviewGuideMarkdown } },
+    };
+  }
+  if (state === "served-rework") {
+    if (choiceKey === "saved:1") {
+      return {
+        scene: reworkV1Scene,
+        version: 1,
+        tested: reworkV1Tested,
+        verifiedCount: "0 of 1 checked",
+        details: {
+          next: "Attach staging redirect trace.",
+          decisions: ["Used staging hostname from support notes."],
+          deadEnds: [],
+          notes: [],
+        },
+        confidence: {
+          level: "Medium confidence",
+          words: "First attempt covered basic navigation checks.",
+        },
+        taskRecord: { attempt: 1, started: "Nov 24", ended: "Nov 24" },
+        verdictReason: "Needs the live staging link.",
+        earlierVerdicts: [],
+        content: {
+          delivered: {
+            markdown:
+              "Saved Version 1 result by Lark (no live draft mixed in).",
+          },
+        },
+      };
+    }
+    return {
+      scene: reworkCurrentScene,
+      version: 1,
+      tested: reworkV1Tested,
+      verifiedCount: "0 of 1 checked",
+      details: {
+        next: "",
+        decisions: [],
+        deadEnds: [],
+        notes: [],
+      },
+      taskRecord: { attempt: 2, started: "Nov 25" },
+      earlierVerdicts: compareV1EarlierVerdicts,
+      content: servedContent["served-rework"] ?? {},
+    };
+  }
+  return undefined;
+}
 
 const servedFiles: Record<string, FileRecord[]> = {
   "served-done": [doneFile],
@@ -566,15 +1058,54 @@ const servedFiles: Record<string, FileRecord[]> = {
   "served-failed-details": [failedFile],
   "served-canceled": [],
   "served-canceled-side-effects": [],
+  "served-waiting-holds": [],
 };
 
-export function servedSample<T extends object>(state: string, sample: T) {
+export function servedSample<T extends object>(
+  state: string,
+  sample: T,
+): T & {
+  layout?: "panel" | "page";
+  version?: number;
+  latestVersion?: number;
+  returnReason?: string;
+  returnTag?: string;
+  initialCheck?: string;
+  initialTestedRow?: string;
+  verifiedCount?: string;
+  canRequestReview?: boolean;
+  canDecideResult?: boolean;
+  resultChoices?: readonly ResultChoice[];
+} {
   if (!Object.hasOwn(servedScenes, state)) return sample;
+  const tab: TabId =
+    state === "served-links"
+      ? "files"
+      : state === "served-viewer" ||
+          state === "served-viewer-panel" ||
+          state === "served-empty-tested" ||
+          state === "served-check-error"
+        ? "tested"
+        : "result";
+  const isViewer = state === "served-viewer" || state === "served-viewer-panel";
+  const isPanel =
+    state === "served-viewer-panel" || state === "served-panel-no-reviewer";
+  const compareV2 = servedChoiceSnapshot("served-compare", "saved:2");
   return {
     ...sample,
-    version: 1,
-    tab: state === "served-links" ? ("files" as const) : ("result" as const),
-    canAct: false,
+    layout: isPanel ? ("panel" as const) : ("page" as const),
+    version: state === "served-compare" ? 2 : 1,
+    latestVersion: state === "served-compare" ? 2 : 1,
+    returnReason:
+      state === "served-rework" ? "Needs the live staging link." : undefined,
+    returnTag: state === "served-rework" ? "Needs evidence" : undefined,
+    tab,
+    initialCheck: state === "served-check-error" ? "V-2" : undefined,
+    initialTestedRow: state === "served-check-error" ? "V-2" : undefined,
+    canAct:
+      state === "served-check-error" ||
+      state === "served-rework" ||
+      state === "served-compare",
     canAccept: false,
     canRequestReview: false,
     canDecideResult: false,
@@ -582,18 +1113,49 @@ export function servedSample<T extends object>(state: string, sample: T) {
     mode: servedCancels[state] ? ("cancel" as const) : ("ask" as const),
     chapter: servedOutlines[state]?.open,
     reviewers: [] as readonly string[],
-    taskRecord: { started: "Nov 25" },
+    taskRecord:
+      state === "served-compare"
+        ? compareV2?.taskRecord
+        : state === "served-rework"
+          ? { attempt: 2, started: "Nov 25" }
+          : { started: "Nov 25" },
     historyLocations: undefined,
     nextAsk: undefined,
-    tested: [],
+    tested: isViewer
+      ? viewerMultiTested
+      : state === "served-compare"
+        ? (compareV2?.tested ?? [])
+        : state === "served-rework"
+          ? reworkV1Tested
+          : state === "served-check-error"
+            ? checkErrorTested
+            : [],
+    verifiedCount: isViewer
+      ? "1 of 4 checked"
+      : state === "served-compare"
+        ? compareV2?.verifiedCount
+        : state === "served-rework"
+          ? "0 of 1 checked"
+          : state === "served-check-error"
+            ? "1 of 2 checked"
+            : undefined,
     earlierTested: [],
-    earlierVerdicts: [],
+    earlierVerdicts:
+      state === "served-compare" || state === "served-rework"
+        ? compareV1EarlierVerdicts
+        : [],
     reading: undefined,
     documents: [],
     files: servedFiles[state] ?? [],
     planSheet: "",
     fileComments: [],
-    confidence: undefined,
-    details: undefined,
+    confidence: state === "served-compare" ? compareV2?.confidence : undefined,
+    details:
+      state === "served-compare"
+        ? compareV2?.details
+        : state === "served-empty-tested"
+          ? { next: "", decisions: [], deadEnds: [], notes: [] }
+          : undefined,
+    resultChoices: servedResultChoices(state),
   };
 }

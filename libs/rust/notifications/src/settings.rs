@@ -228,6 +228,7 @@ pub(crate) async fn change_settings_keyed(
             let outcome = RecordedOutcome {
                 status: 200_u16,
                 result_ids: vec![caller.account_id],
+                erasure_entry_id: None,
             };
             run.record(&tx, &outcome).await?;
         }

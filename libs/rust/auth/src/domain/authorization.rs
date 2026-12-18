@@ -289,6 +289,7 @@ async fn run_authorization_write(
         let outcome = RecordedOutcome {
             status,
             result_ids: Vec::new(),
+            erasure_entry_id: None,
         };
         run.record(transaction, &outcome).await?;
     }

@@ -8,9 +8,9 @@ codes, purges, migrations and surfaces, then calls `run()` to bind the role list
 until SIGINT or SIGTERM. It drains connections and jobs for at most ten seconds before
 closing the database. It also holds `OrgDirectory`, its default, Core's release table
 and create migration. `build().await?` registers notification `purge_functions`
-before erasure journal replay, opens stores, migrates, loads identity and
-constructs library, auth and Web API states, returning the Public router
-without binding listeners. Both entry points insert absent `server_setting`
+and Core's personal-context purge before journal replay, opens stores, migrates,
+loads identity and builds library, auth and Web API states, returning the
+Public router without binding listeners. Both insert absent `server_setting`
 defaults (unlimited quotas, everyone as creators and admins as ownerless takers,
 keeping existing values and timestamps), include `digest_defaults_consumer` and
 notification consumers and delivery, relay, digest and retention jobs backed by `default_notifier` and `ServerNotificationDirectory`, and backfill missing account digest defaults before directory bootstrap. It adds

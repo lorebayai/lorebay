@@ -8,6 +8,34 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Stored files opened from a space's Files page, All files, or a task's Files
+  tab, and recorded links opened from All files or sibling stepping, open in
+  the space side panel at their file address (with Expand to the full page and
+  Back / ✕ / Escape returning to the underlying page).
+- Claude Code and Codex plugins hold a session `Stop` once per uncheckpointed
+  working task every 30 minutes (passing immediately when Lorebay is
+  unreachable), and add a per-repository `/lorebay:stop-reminder [on|off]` /
+  `$lorebay:stop-reminder [on|off]` command (also listed in `lorebay space
+  join-prompt` connect steps).
+- Serves `/[namespace]/settings/agents` for administrators (`manage_agents`),
+  showing organization agents, live status and connection filters, disconnection
+  reviews (naming sponsors and keeping the runtime line without a stop prompt
+  for multi-agent or another sponsor's disconnection), and past resolved
+  approval requests, and serves `/auth/connector/claude-app` and
+  `/auth/connector/chatgpt` for any visitor with copyable setup values and
+  instructions.
+- **Breaking (schema):** `space_person` adds `context_owner`, `member` adds
+  human-only `context_revision`, `idempotency_run` adds `erasure_entry_id`,
+  storage `erasure_tombstones` and `purge_rows` checks allow
+  `personal_context`, and `m20261201_06_create_knowledge` adds
+  `space_personal_context` and `space_personal_context_proposal`. Recreate
+  development databases.
+- **Breaking (Library):** `lorebay_storage::ScopeKind` adds `PersonalContext`,
+  `PurgeRequest` adds `part`, `ErasureRegistry::new` refuses
+  `PersonalContext`, `RecordedOutcome` adds `erasure_entry_id`, and
+  `FreshItem::record` refuses an erasure entry ID. Adds
+  `ErasureRegistry::with_personal_context`,
+  `lorebay_core::personal_context_purge_function`, and `PersonalContextScope`.
 - A space's Files page now shows its latest results, opens All files
   (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
   stored file pages, renders recorded link cards at `.../files/F-<n>`, and
@@ -74,6 +102,11 @@ that depends on a crate under `libs/rust/` can observe.
 - The Tasks list shows the `To review` and `Returned` groups from live task
   summaries, displaying each review request's wait age, longest group wait,
   returned reasons, and paginated disclosure beyond two rows.
+- Task pages and side panels show attempt and result version selection across
+  `To review`, `Delivered`, `No reviewer yet`, `Accepted`, `Returned`,
+  `Declined`, and rework states, preserve all check outcomes and prior
+  verdicts in history, and record reader verification checks on the latest
+  saved result via `POST .../verified/{item}/verify`.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
@@ -114,6 +147,10 @@ that depends on a crate under `libs/rust/` can observe.
   single or bulk agent disconnection, alongside the 4-group status model
   (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
   empty state.
+- Move, restore, and remove Knowledge entries, review and decide open Knowledge
+  proposals at `?view=review` and `?request=<key>`, and route
+  `/[namespace]/[space]/requests/[key]` across single-entry proposals,
+  multi-proposal batches, and tasks.
 
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
@@ -1873,6 +1910,11 @@ that depends on a crate under `libs/rust/` can observe.
   MCP. Knowledge request decline reasons containing NUL bytes also answer
   `422 validation.failed` over the Web API. These inputs no longer fail on
   Postgres with `500 server.internal`.
+- Web task lists show `Quiet` with the quiet duration for quiet working tasks
+  while non-quiet tasks with lapsed claims stay `Working`; task pages show the
+  server's quiet wording in status, list every active holding request on
+  `Waiting` tasks (oldest in status, remaining holds in `Facts`), and render
+  non-canonical cancel warnings verbatim without extra client consequences.
 
 ### Removed
 

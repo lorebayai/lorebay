@@ -27,9 +27,11 @@ export function AgeLine({
   if (!waits.length) return null;
   const age = waits.reduce((oldest, wait) => Math.max(oldest, wait), 0);
   const oldest =
-    age < 24
-      ? `${String(Math.floor(age))} h`
-      : `${String(Math.floor(age / 24))} d`;
+    age < 1
+      ? `${String(Math.max(1, Math.round(age * 60)))} min`
+      : age < 24
+        ? `${String(Math.floor(age))} h`
+        : `${String(Math.floor(age / 24))} d`;
   const counts = countWaitAges(waits.map((wait) => wait * 60));
   const nonEmpty = Object.entries(counts).filter(([, count]) => count > 0);
   const [oldestWords, ...bucketWords] = ageHistogramWords(counts, oldest).split(

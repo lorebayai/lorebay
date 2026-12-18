@@ -84,12 +84,14 @@ pub struct KeyedWrite {
     pub received_at: SystemTime,
 }
 
-/// The first committed write's status and result IDs.
+/// The first committed write's status, result IDs, and optional erasure journal entry ID.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RecordedOutcome {
     pub status: u16,
     pub result_ids: Vec<Uuid>,
+    #[builder(default = None)]
+    pub erasure_entry_id: Option<Uuid>,
 }
 
 /// Permission to run the write or the committed answer to replay.
@@ -174,6 +176,7 @@ impl FreshRun {
             id: Set(self.run_id),
             status: Set(Some(status)),
             result_ids: Set(Some(ids_json(&outcome.result_ids)?)),
+            erasure_entry_id: Set(outcome.erasure_entry_id),
             ..Default::default()
         }
         .update(transaction)
@@ -304,6 +307,7 @@ pub(super) fn new_run(write: &KeyedWrite, mode: Mode) -> Result<Model, DbErr> {
         request_hash: write.digest.as_bytes().to_vec(),
         status: None,
         result_ids: None,
+        erasure_entry_id: None,
         received_at: utc_time(write.received_at)?.fixed_offset(),
         expires_at: utc_time(expires_at)?.fixed_offset(),
     })
@@ -359,7 +363,11 @@ pub(super) fn check_replay(first: &Model, run: &Model) -> Result<(), Idempotency
 
 fn replayed_outcome(first: Model, run: &Model) -> Result<RecordedOutcome, IdempotencyError> {
     check_replay(&first, run)?;
-    Ok(recorded_outcome(first.status, first.result_ids)?)
+    Ok(recorded_outcome(
+        first.status,
+        first.result_ids,
+        first.erasure_entry_id,
+    )?)
 }
 
 pub(super) fn run_key(caller: IdempotencyCaller, key: IdempotencyKey) -> Condition {
@@ -452,6 +460,7 @@ pub(super) fn ids_json(ids: &[Uuid]) -> Result<serde_json::Value, DbErr> {
 pub(super) fn recorded_outcome(
     status: Option<i16>,
     result_ids: Option<serde_json::Value>,
+    erasure_entry_id: Option<Uuid>,
 ) -> Result<RecordedOutcome, DbErr> {
     let (Some(status), Some(result_ids)) = (status, result_ids) else {
         return Err(DbErr::Custom(
@@ -462,5 +471,6 @@ pub(super) fn recorded_outcome(
         status: u16::try_from(status).map_err(|error| DbErr::Type(error.to_string()))?,
         result_ids: serde_json::from_value(result_ids)
             .map_err(|error| DbErr::Json(error.to_string()))?,
+        erasure_entry_id,
     })
 }

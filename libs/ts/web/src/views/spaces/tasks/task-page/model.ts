@@ -117,14 +117,28 @@ export type Tone =
   "wait" | "new" | "live" | "ok" | "risk" | "off" | "quiet" | "sent";
 export type CheckState = "passed" | "claimed" | "failed" | "unchecked";
 
+export interface TestedOutcome {
+  id: string;
+  pass: boolean;
+  by: { kind: "agent" | "person"; id: string; name: string };
+  at: string;
+  evidence?: string;
+  note?: string;
+  independent: boolean;
+}
+
 export interface Tested {
   id: string;
   title: string;
   state: CheckState;
+  stateLine?: string;
+  claimedOutcome?: "pass" | "fail" | "not_run";
+  claimedBy?: string;
   who?: string;
   when?: string;
   words?: string;
   evidence?: string;
+  outcomes?: readonly TestedOutcome[];
 }
 
 export interface Fact {
@@ -200,9 +214,22 @@ export interface Scene {
   why: string;
   statusBy?: string;
   verdictChannel?: string;
+  /** Standing verdict words formatted server-side (not quoted as free text). */
+  verdictWords?: boolean;
   facts: readonly Fact[];
   ask?: Ask;
   comments: number;
+}
+
+export function isUnrequestedDelivery(
+  scene: Pick<Scene, "kind" | "word" | "status" | "noReviewerReason">,
+) {
+  return (
+    scene.kind === "delivered" &&
+    scene.word === "Delivered" &&
+    (!scene.status || scene.status === "delivered") &&
+    !scene.noReviewerReason
+  );
 }
 
 export interface TaskActor {

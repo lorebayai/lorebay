@@ -33,6 +33,8 @@ Story: Task page, waiting on a person.
 
 - Question open on a phone
 - Ask-first approval
+- Waiting on a question and an approval
+- Waiting on a question and an approval on a phone
 
 ## Task page, a result waiting for review
 
@@ -50,7 +52,7 @@ Story: Task page, a result waiting for review.
 
 ## Check a Verified item
 
-Check this opens from the Verified row. Pass and Fail can use the existing evidence or a note. An item’s key shows on focus.
+Tested shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and None stated when empty. Check this opens from the row with its V-key shown on focus. Pass can reuse the item’s own usable evidence link or send a new link or note; Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and item so V-1 never carries across attempts.
 
 Story: Check a Verified item.
 
@@ -95,3 +97,27 @@ Story: Cancel a task.
 Crew FAQ opens at the requested passage with the notes beneath it. The dock opens Review with Tested and the verdicts stacked at thumb reach.
 
 Story: Phone, a result waiting for review.
+
+## Review as a Viewer
+
+A Viewer sees the full result, attempt context, standing review state, and every saved check outcome with links and notes across page, panel, and phone without Check this or verdict controls.
+
+Story: Review as a Viewer.
+
+## Compare attempts
+
+Switching between saved versions updates the selected attempt, maker, time, deliverables, Details, Tested outcomes, standing review state, and earlier verdicts together, and lets two agents on separate attempts be compared cleanly.
+
+Story: Compare attempts.
+
+## A new attempt in progress
+
+When rework is underway, Attempt 2 shows the return reason and tag beside the active workspace while the selector lets readers inspect Version 1 and record checks on the latest saved result without replacing it with the live draft.
+
+Story: A new attempt in progress.
+
+## Check could not be saved
+
+Submitting Check this locks the form while saving, then keeps typed evidence or note text and focuses the inline error if saving fails so the reader can retry in place.
+
+Story: Check could not be saved.

@@ -1,0 +1,46 @@
+import { host } from "@host";
+import { notFound } from "next/navigation";
+
+import { liveSlug } from "../../live/scope";
+import { gate } from "../../server/gate";
+import { readConnectorCopy } from "../../tables/connector";
+import { ConnectorView } from "../../views/agents/joining/connector-view";
+import {
+  AuthLinkNotice,
+  authRequest,
+  singleQuery,
+  withAuthPageRetry,
+} from "../auth/auth-page";
+
+export { generateMetadata } from "../auth/auth-page";
+
+export default withAuthPageRetry(async function ConnectorPage({
+  params,
+}: {
+  params: Promise<{ tool: string }>;
+}) {
+  const access = await gate("connector");
+  if (access.kind === "notice") return <AuthLinkNotice access={access} />;
+
+  const { tool } = await params;
+  const copy = readConnectorCopy(tool);
+  if (!copy) notFound();
+
+  const { url } = await authRequest();
+  const namespace = liveSlug.safeParse(
+    singleQuery(url.searchParams, "namespace"),
+  );
+  const address = namespace.success
+    ? `${host.bases.mcp.replace(/\/+$/u, "")}/${namespace.data}`
+    : undefined;
+
+  return (
+    <ConnectorView
+      state="ready"
+      title={copy.title}
+      name={copy.name}
+      address={address}
+      diagrams={copy.diagrams}
+    />
+  );
+});

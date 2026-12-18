@@ -13,6 +13,7 @@ import { Tile, type TileProps } from "../../../primitives/tile";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { partClassName } from "../../../styles/part-class-name";
 import { AgentMark } from "../agent-mark";
+import { personInitials } from "../person-initials";
 import styles from "./actor-mark.module.css";
 
 type Tone = Exclude<TileProps["tone"], "inverse">;
@@ -61,7 +62,9 @@ function PersonFace({
       className={styles.face}
     >
       {actor.src && !actor.state && <AvatarImage src={actor.src} alt="" />}
-      <AvatarFallback>{actor.initials ?? initial(actor.name)}</AvatarFallback>
+      <AvatarFallback>
+        {actor.initials ?? personInitials(actor.name)}
+      </AvatarFallback>
     </Avatar>
   );
 }

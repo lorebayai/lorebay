@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "../../../primitives/button";
+import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { Icon } from "../../../icon";
 import {
@@ -10,6 +11,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { partClassName } from "../../../styles/part-class-name";
 import { KindMark, type ActivityKind, type KindActor } from "../kind-mark";
+import { personInitials } from "../../shared/person-initials";
 import { CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import css from "./queue-row.module.css";
@@ -55,12 +57,18 @@ export function QueueRow({
   const content =
     variant === "compact" ? (
       <>
-        <Tile
-          size="sm"
-          tone="tint-1"
-          letter={Array.from(actor.name)[0] ?? ""}
-          aria-hidden="true"
-        />
+        {actor.type === "person" ? (
+          <Avatar size="sm" aria-hidden="true">
+            <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
+          </Avatar>
+        ) : (
+          <Tile
+            size="sm"
+            tone="tint-1"
+            letter={Array.from(actor.name)[0] ?? ""}
+            aria-hidden="true"
+          />
+        )}
         <span className={css.indexInside}>
           <strong className={css.indexWords}>{words}</strong>
           <span className={css.indexAttribution}>{detail}</span>

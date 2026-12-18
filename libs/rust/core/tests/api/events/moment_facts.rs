@@ -192,6 +192,7 @@ async fn purge_fact_scope(
             from: from.as_deref(),
             to: None,
             class: PurgeClass::Hour,
+            part: None,
         };
         let step = db
             .database
@@ -234,6 +235,7 @@ async fn hold_fact_purge(
                         from: None,
                         to: None,
                         class: PurgeClass::Hour,
+                        part: None,
                     },
                 )
                 .await?;
@@ -270,6 +272,7 @@ async fn waiting_fact_purge(
                         from: None,
                         to: None,
                         class: PurgeClass::Hour,
+                        part: None,
                     },
                 )
                 .await

@@ -385,6 +385,7 @@ async fn run_device_decision(
                     &RecordedOutcome {
                         status: 200_u16,
                         result_ids: vec![id],
+                        erasure_entry_id: None,
                     },
                 )
                 .await?;

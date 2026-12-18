@@ -22,37 +22,42 @@ export type AgentDeparture = {
   /** What happens to access beyond leaving every space. */
   access?: readonly string[];
   stays?: readonly string[];
-  stopPrompt: string;
+  stopPrompt?: string;
 };
 
 const agentNames = new Intl.ListFormat("en", { type: "conjunction" });
 const number = new Intl.NumberFormat("en-US");
 
-function StopPrompt({ names, text }: { names: string; text: string }) {
+function StopPrompt({ names, text }: { names: string; text?: string }) {
   const [copyFailed, setCopyFailed] = useState(false);
   const [manualAttempt, setManualAttempt] = useState(0);
   return (
     <div className={css.stopPrompt}>
       <p>Lorebay can’t stop an agent’s own runtime.</p>
-      <CopyButton
-        label="Copy a stop prompt"
-        hideIcon
-        idleAccessibleLabel={`Copy a stop prompt for ${names}`}
-        text={text}
-        size="sm"
-        variant="secondary"
-        failureAnnouncement=""
-        onResult={(result) => {
-          if (result === "failed") setManualAttempt((attempt) => attempt + 1);
-          setCopyFailed(result === "failed");
-        }}
-      />
-      {copyFailed && (
-        <ManualCopy
-          key={manualAttempt}
-          value={text}
-          label="Stop prompt to copy by hand"
-        />
+      {text && (
+        <>
+          <CopyButton
+            label="Copy a stop prompt"
+            hideIcon
+            idleAccessibleLabel={`Copy a stop prompt for ${names}`}
+            text={text}
+            size="sm"
+            variant="secondary"
+            failureAnnouncement=""
+            onResult={(result) => {
+              if (result === "failed")
+                setManualAttempt((attempt) => attempt + 1);
+              setCopyFailed(result === "failed");
+            }}
+          />
+          {copyFailed && (
+            <ManualCopy
+              key={manualAttempt}
+              value={text}
+              label="Stop prompt to copy by hand"
+            />
+          )}
+        </>
       )}
     </div>
   );

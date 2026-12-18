@@ -89,6 +89,7 @@ export function FileListRow({
       data-file={id}
       data-phone={phone || undefined}
       data-openable={Boolean(onOpen) || undefined}
+      data-action={Boolean(action && !secondaryLink) || undefined}
       data-review={Boolean(reviewAge) || undefined}
       data-secondary-link={Boolean(secondaryLink) || undefined}
     >
@@ -131,12 +132,15 @@ export function FileListRow({
             {description}
           </InlineOverflow>
         </span>
-        <span className={css.meta} id={facts}>
-          {reviewAge && <small>{reviewAge}</small>}
-          {mark && <FileStatus warning={Boolean(warning)}>{mark}</FileStatus>}
-        </span>
+        <div className={css.trailing}>
+          <span className={css.meta} id={facts}>
+            {reviewAge && <small>{reviewAge}</small>}
+            {mark && <FileStatus warning={Boolean(warning)}>{mark}</FileStatus>}
+          </span>
+          {!secondaryLink && more}
+        </div>
       </div>
-      {secondaryLink ? (
+      {secondaryLink && (
         <div className={css.actions}>
           <Button
             className={css.secondaryLink}
@@ -149,8 +153,6 @@ export function FileListRow({
           </Button>
           {more}
         </div>
-      ) : (
-        more
       )}
     </li>
   );

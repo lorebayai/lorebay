@@ -117,7 +117,11 @@ export function CancelTaskDialog({
   }, [preview]);
   const trimmedReason = reason.trim();
   const confirmLabel = preview ? "Yes, cancel task" : "Cancel task";
-  const cancelLead = preview?.match(/^Cancel [A-Za-z]+-\d+\?/iu)?.[0];
+  const cancelLead = preview
+    ?.trim()
+    .match(
+      /^(Cancel [A-Za-z]+-\d+\?) This closes its record but cannot stop its agent\. The person it acts for is told why\.$/iu,
+    )?.[1];
   const consequence = (
     <>
       Closes the task. <Name name={agent} /> can keep working.{" "}
@@ -167,7 +171,13 @@ export function CancelTaskDialog({
           </span>
           {preview ? (
             <span ref={sentence} className={css.preview} tabIndex={-1}>
-              {cancelLead ?? preview} {consequence}
+              {cancelLead ? (
+                <>
+                  {cancelLead} {consequence}
+                </>
+              ) : (
+                preview
+              )}
             </span>
           ) : (
             <span>{consequence}</span>

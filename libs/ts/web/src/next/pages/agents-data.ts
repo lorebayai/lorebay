@@ -16,7 +16,9 @@ import {
   type AgentStatusCode,
   type AgentVendorCode,
   type ListedAgent,
+  type ResolvedAgentRequest,
 } from "../../api/agents";
+import type { Person } from "../../api/people";
 import { basedRouteHref } from "../../shell/route-navigation";
 import type { AgentViewRecord } from "../../views/agents/my-agents/agent-detail";
 import type {
@@ -25,6 +27,18 @@ import type {
   AgentSpace,
   AgentStatus,
 } from "../../views/agents/my-agents/model";
+import {
+  registryAge,
+  registryConnectionLabels,
+  registryStatusOrder,
+  type RegistryAgentRecord,
+  type RegistryChoices,
+  type RegistryCounts,
+  type RegistryDisconnection,
+  type RegistryPastRequest,
+} from "../../views/agents/agents-registry/model";
+import { operationVerb } from "./inbox-projection";
+import { oneOf, type Search } from "./query-values";
 
 export type AgentsSearch = Record<
   string,
@@ -151,8 +165,15 @@ function statusDisplay(
   switch (item.status) {
     case "waiting_on_you":
       return { status: "Waiting on you", statusLabel: "Waiting on you" };
-    case "quiet":
-      return { status: "Quiet", statusLabel: "Quiet" };
+    case "quiet": {
+      const age = item.last_write_at
+        ? registryAge(item.last_write_at, nowMs)
+        : undefined;
+      return {
+        status: "Quiet",
+        statusLabel: age && age !== "now" ? `Quiet for ${age}` : "Quiet",
+      };
+    }
     case "waiting_on":
       return {
         status: "Waiting on another person",
@@ -237,26 +258,325 @@ function lineDisplay(
   return "No tasks yet";
 }
 
+function disconnectActorSummary(
+  ending: NonNullable<ListedAgent["disconnected"]>,
+  viewerId: string | undefined,
+  facts: AgentPageFacts | undefined,
+  peopleById?: ReadonlyMap<string, Pick<Person, "id" | "name">>,
+): { by: string | null; label: string } {
+  const actorName = ending.actor
+    ? (facts?.actorNames[ending.actor] ??
+      peopleById?.get(ending.actor)?.name.trim())
+    : undefined;
+  switch (ending.reason) {
+    case "removed":
+      return { by: null, label: "sponsor removed" };
+    case "left":
+      return { by: null, label: "sponsor left" };
+    case "account_deleted":
+      return { by: null, label: "sponsor account deleted" };
+    case "disconnected":
+      if (viewerId && ending.actor === viewerId)
+        return { by: viewerId, label: "by you" };
+      if (actorName) return { by: ending.actor, label: `by ${actorName}` };
+      return {
+        by: ending.actor,
+        label: ending.actor ? "by an admin" : "by Lorebay",
+      };
+    default:
+      return {
+        by: ending.actor,
+        label: actorName ? `by ${actorName}` : "disconnected",
+      };
+  }
+}
+
 function disconnectSummary(
   ending: NonNullable<ListedAgent["disconnected"]>,
   viewerId: string | undefined,
   facts: AgentPageFacts | undefined,
 ): string {
-  const actorName = ending.actor ? facts?.actorNames[ending.actor] : undefined;
-  switch (ending.reason) {
-    case "removed":
-      return "sponsor removed";
-    case "left":
-      return "sponsor left";
-    case "account_deleted":
-      return "sponsor account deleted";
-    case "disconnected":
-      if (viewerId && ending.actor === viewerId) return "by you";
-      if (actorName) return `by ${actorName}`;
-      return ending.actor ? "by an admin" : "by Lorebay";
-    default:
-      return actorName ? `by ${actorName}` : "disconnected";
+  return disconnectActorSummary(ending, viewerId, facts).label;
+}
+
+export function registryDisconnection(
+  ending: NonNullable<ListedAgent["disconnected"]>,
+  viewerId: string | undefined,
+  facts: AgentPageFacts | undefined,
+  peopleById?: ReadonlyMap<string, Pick<Person, "id" | "name">>,
+): RegistryDisconnection {
+  if (
+    ending.reason === "left" ||
+    ending.reason === "removed" ||
+    ending.reason === "account_deleted"
+  ) {
+    return {
+      by: null,
+      reason: "disconnected by Lorebay",
+      at: ending.at,
+    };
   }
+  const { by, label } = disconnectActorSummary(
+    ending,
+    viewerId,
+    facts,
+    peopleById,
+  );
+  return {
+    by,
+    reason: label.startsWith("by ") ? `disconnected ${label}` : label,
+    at: ending.at,
+  };
+}
+
+export type RegistryQuery = {
+  sponsor?: string;
+  status?: AgentStatusCode;
+  connection?: AgentConnectionCode;
+  vendor?: AgentVendorCode;
+  space?: string;
+  q: string;
+};
+
+const registryStatusLabels: Record<AgentStatusCode, string> = {
+  waiting_on_you: "Waiting on you",
+  quiet: "Quiet",
+  waiting_on: "Waiting",
+  working: "Working",
+  idle: "Idle",
+};
+
+export function registryQuery(
+  search: Search,
+  options: {
+    sponsorIds: readonly string[];
+    memberSpaces: readonly Pick<AgentMemberSpace, "id" | "slug">[];
+  },
+): RegistryQuery {
+  const spaceLookup = new Map<string, string>();
+  for (const space of options.memberSpaces) {
+    spaceLookup.set(space.slug, space.slug);
+    spaceLookup.set(space.id, space.slug);
+  }
+  const spaceRaw = typeof search.space === "string" ? search.space : undefined;
+  const qRaw = typeof search.q === "string" ? search.q : search.q?.[0];
+  return {
+    sponsor: oneOf(search.sponsor, options.sponsorIds),
+    status: oneOf(search.status, agentStatus.options),
+    connection: oneOf(search.connection, agentConnection.options),
+    vendor: oneOf(search.vendor, agentVendorCode.options),
+    space: spaceRaw ? spaceLookup.get(spaceRaw) : undefined,
+    q: typeof qRaw === "string" ? qRaw.replaceAll("\0", "") : "",
+  };
+}
+
+export function toRegistrySearch(
+  query: RegistryQuery,
+  preservedNamespace?: string,
+): URLSearchParams {
+  const params = new URLSearchParams();
+  if (preservedNamespace) params.set("namespace", preservedNamespace);
+  if (query.sponsor) params.set("sponsor", query.sponsor);
+  if (query.status) params.set("status", query.status);
+  if (query.connection) params.set("connection", query.connection);
+  if (query.vendor) params.set("vendor", query.vendor);
+  if (query.space) params.set("space", query.space);
+  if (query.q.trim()) params.set("q", query.q);
+  return params;
+}
+
+export function isRegistryQueryNarrowed(query: RegistryQuery): boolean {
+  return Boolean(
+    query.sponsor ||
+    query.status ||
+    query.connection ||
+    query.vendor ||
+    query.space ||
+    query.q.trim(),
+  );
+}
+
+export function registryApiInput(
+  namespace: string,
+  query: RegistryQuery,
+  cursor?: string,
+  resolvedRequestsCursor?: string,
+  limit = 100,
+) {
+  const q = query.q.trim();
+  return {
+    namespace,
+    all: true,
+    ...(query.sponsor ? { sponsor: query.sponsor } : {}),
+    ...(query.status ? { status: [query.status] } : {}),
+    ...(query.connection ? { connection: [query.connection] } : {}),
+    ...(query.vendor ? { vendor: [query.vendor] } : {}),
+    ...(query.space ? { space: [query.space] } : {}),
+    ...(q ? { q } : {}),
+    limit,
+    ...(cursor ? { cursor } : {}),
+    ...(resolvedRequestsCursor
+      ? { resolved_requests_cursor: resolvedRequestsCursor }
+      : {}),
+  } satisfies z.input<typeof listAgents.input>;
+}
+
+export function registryRow(
+  item: ListedAgent,
+  options: {
+    viewerId?: string;
+    facts?: AgentPageFacts;
+    peopleById: ReadonlyMap<string, Pick<Person, "id" | "name">>;
+  },
+): RegistryAgentRecord {
+  const { viewerId, facts, peopleById } = options;
+  const sponsorName =
+    peopleById.get(item.sponsor)?.name.trim() ||
+    item.sponsor_name?.trim() ||
+    "Former member";
+  return {
+    id: item.id,
+    name: item.name,
+    vendor: {
+      code: harnessFor(item),
+      name: item.vendor.name,
+    },
+    sponsor: { id: item.sponsor, name: sponsorName },
+    spaces: item.spaces.map(({ id, name }) => ({ id, name })),
+    private_spaces: item.private_spaces,
+    status: item.status,
+    connection: item.disconnected ? "disconnected" : item.connection,
+    last_task_at: item.last_task_at,
+    last_used_at: item.last_used_at ?? null,
+    sign_ins: item.sign_ins.map(({ last_used_at }) => ({ last_used_at })),
+    disconnected: item.disconnected
+      ? registryDisconnection(item.disconnected, viewerId, facts, peopleById)
+      : null,
+  };
+}
+
+export function registryCountsFromPage(
+  counts?: AgentCounts,
+  disconnected?: number,
+): RegistryCounts {
+  if (!counts) return disconnected !== undefined ? { disconnected } : {};
+  const sponsors = counts.sponsor ? Object.keys(counts.sponsor).length : 0;
+  const knownVendors = new Map<string, string>(
+    agentVendors.map(({ code, name }) => [code, name]),
+  );
+  const vendors = [
+    ...agentVendors.flatMap(({ code, name }) => {
+      const count = counts.vendor[code] ?? 0;
+      return count > 0 ? [{ label: name, count }] : [];
+    }),
+    ...Object.entries(counts.vendor).flatMap(([code, count]) =>
+      count > 0 && !knownVendors.has(code) ? [{ label: code, count }] : [],
+    ),
+  ];
+  const statuses = registryStatusOrder.flatMap((state) => {
+    const count = counts.status[state];
+    return count > 0 ? [{ label: registryStatusLabels[state], count }] : [];
+  });
+  return {
+    sponsors,
+    vendors,
+    statuses,
+    ...(disconnected !== undefined ? { disconnected } : {}),
+  };
+}
+
+export function registryPageChoices({
+  counts,
+  items,
+  knownSponsors,
+  knownVendors,
+  peopleById,
+  spaces,
+  query,
+}: {
+  counts?: AgentCounts;
+  items: readonly ListedAgent[];
+  knownSponsors?: ReadonlyMap<string, string>;
+  knownVendors?: ReadonlySet<string>;
+  peopleById: ReadonlyMap<string, Pick<Person, "id" | "name">>;
+  spaces: readonly Pick<AgentMemberSpace, "id" | "slug" | "name">[];
+  query: RegistryQuery;
+}): RegistryChoices {
+  const sponsorMap = new Map<string, string>();
+  const addSponsor = (id: string, fallbackName?: string) => {
+    if (!id || sponsorMap.has(id)) return;
+    const label =
+      peopleById.get(id)?.name.trim() ||
+      knownSponsors?.get(id)?.trim() ||
+      fallbackName?.trim();
+    if (label) sponsorMap.set(id, label);
+  };
+  if (knownSponsors) {
+    for (const [id, name] of knownSponsors) addSponsor(id, name);
+  }
+  if (counts?.sponsor) {
+    for (const id of Object.keys(counts.sponsor)) addSponsor(id);
+  }
+  for (const item of items) addSponsor(item.sponsor, item.sponsor_name);
+  if (query.sponsor) addSponsor(query.sponsor);
+
+  const vendorCodes = new Set<string>(knownVendors ?? []);
+  for (const item of items) {
+    if (item.vendor.code) vendorCodes.add(item.vendor.code);
+  }
+  const vendorMap = new Map<string, string>();
+  for (const { code, name } of agentVendors) {
+    if (
+      (counts?.vendor[code] ?? 0) > 0 ||
+      vendorCodes.has(code) ||
+      query.vendor === code
+    ) {
+      vendorMap.set(code, name);
+    }
+  }
+
+  return {
+    sponsor: Array.from(sponsorMap, ([value, label]) => ({
+      value,
+      label,
+    })).sort((a, b) => a.label.localeCompare(b.label)),
+    vendor: Array.from(vendorMap, ([value, label]) => ({
+      value,
+      label,
+    })).sort((a, b) => a.label.localeCompare(b.label)),
+    space: [...spaces]
+      .map(({ slug, name }) => ({ value: slug, label: name }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+    status: registryStatusOrder
+      .filter(
+        (state) => (counts?.status[state] ?? 0) > 0 || query.status === state,
+      )
+      .map((state) => ({
+        value: state,
+        label: registryStatusLabels[state],
+      })),
+    connection: Object.entries(registryConnectionLabels).map(
+      ([value, label]) => ({ value, label }),
+    ),
+  };
+}
+
+const resolvedRequestStates = new Set(["approved", "rejected", "resolved"]);
+
+export function pastRequest(item: ResolvedAgentRequest): RegistryPastRequest {
+  const { resolution } = item;
+  const verb =
+    operationVerb(resolution.decision) ??
+    (resolution.outcome.trim() || "Resolved");
+  return {
+    id: item.id,
+    kind: item.kind,
+    state: resolvedRequestStates.has(item.state) ? "resolved" : item.state,
+    title: item.target.title,
+    decision: resolution.by?.name ? `${verb} by ${resolution.by.name}` : verb,
+    ...(item.space ? { spaceId: item.space.id } : {}),
+    ...(item.short_link ? { href: item.short_link } : {}),
+  };
 }
 
 // Invalid parameters are dropped so list_agents never answers validation.failed.
