@@ -42,7 +42,7 @@ test("smoke: discovery, sign-in, a space, a task and an MCP call", async ({
       const agent = await connect(org, person, "Smoke agent");
       await joinSpace(session, agent, space, "Smoke agent");
       const created = toolRecord<{ key: string; task_id: string }>(
-        await toolWrite(agent, "create_task", {
+        await toolWrite(agent, "start_task", {
           space_id: space.id,
           title: "Check the server",
         }),

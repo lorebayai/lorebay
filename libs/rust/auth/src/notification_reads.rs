@@ -9,6 +9,9 @@ use uuid::Uuid;
 use crate::repository::account::{AccountEmailRow, AccountRepository};
 use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::agent::AgentRepository;
+use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::person_sign_in::PersonSignInRepository;
 
 /// The level of account email lookup requested for a notification delivery check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -227,6 +230,46 @@ pub async fn lock_live_accounts_key_share_in(
         locked.extend(accounts.lock_key_share_time_zones(batch).await?);
     }
     Ok(locked)
+}
+
+/// Reads display names by ID for agents across all tenants.
+pub async fn agent_names_in(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, String>, DbErr> {
+    let ids = unique_ids(ids);
+    let agents = AgentRepository::builder().connection(connection).build();
+    let mut names = BTreeMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        names.extend(agents.names_by_ids(batch).await?);
+    }
+    Ok(names)
+}
+
+/// Reads sign-in display names (agent tool names and person sign-in device names) by ID.
+pub async fn sign_in_names_in(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, String>, DbErr> {
+    let ids = unique_ids(ids);
+    let agent_sign_ins = AgentSignInRepository::builder()
+        .connection(connection)
+        .build();
+    let person_sign_ins = PersonSignInRepository::builder()
+        .connection(connection)
+        .build();
+    let mut names = BTreeMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        names.extend(agent_sign_ins.tool_names_by_ids(batch).await?);
+    }
+    let remaining: Vec<_> = ids
+        .into_iter()
+        .filter(|id| !names.contains_key(id))
+        .collect();
+    for batch in remaining.chunks(READ_BATCH) {
+        names.extend(person_sign_ins.device_names_by_ids(batch).await?);
+    }
+    Ok(names)
 }
 
 const READ_BATCH: usize = 500;

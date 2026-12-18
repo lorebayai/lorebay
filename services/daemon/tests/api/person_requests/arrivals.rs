@@ -229,7 +229,7 @@ async fn finish_task_moves_unacknowledged_answer_to_finishing_session() {
     let finished = call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"},"review":false,"session_id":"sess-b"}),
     )
     .await;
@@ -302,7 +302,7 @@ async fn cancel_task_delivers_cancellation_to_holding_session() {
     );
     list_arrivals_mcp(&server, &agent, "sess-a", item["id"].as_str()).await;
     let own = session_task(&server, &agent, "sess-a").await;
-    let canceled = call(&server, &agent, "update_task", json!({"task_id":own["task_id"],"state":"canceled","reason":{"code":"stopped","words":"Self stopped"},"session_id":"sess-a"})).await;
+    let canceled = call(&server, &agent, "cancel_task", json!({"task_id":own["task_id"],"reason":{"code":"stopped","words":"Self stopped"},"session_id":"sess-a"})).await;
     assert!(canceled.get("arrived").is_none());
     assert_eq!(
         list_arrivals_mcp(&server, &agent, "sess-a", None).await["items"],
@@ -497,7 +497,7 @@ async fn finish_task_keeps_held_answer_from_sibling_session() {
     let task = session_task(&server, &agent, "sess-a").await;
     let question = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
     answer_question(&server, &owner, &question).await;
-    let finished = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"},"session_id":"sess-a"})).await;
+    let finished = call(&server, &agent, "finish_task", json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"},"session_id":"sess-a"})).await;
     assert_eq!(
         finished["arrived"]["items"][0]["request_id"],
         question["id"]
@@ -605,7 +605,7 @@ async fn session_task(server: &Server, agent: &Value, session: &str) -> Value {
     call(
         server,
         agent,
-        "create_task",
+        "start_task",
         json!({"space_id":server.space_id(),"title":"Held task","session_id":session}),
     )
     .await

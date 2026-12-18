@@ -3970,7 +3970,7 @@ async fn assert_retry_and_failed_follow_up(
     call_version(
         server,
         agent_tok,
-        "update_task",
+        "change_task",
         json!({"task_id": failed_id, "result": {"next": "Stale result step", "open": [{"kind": "note", "text": "Needs staging key"}]}}),
         "2025-11-25",
     )
@@ -3978,7 +3978,7 @@ async fn assert_retry_and_failed_follow_up(
     call_version(
         server,
         agent_tok,
-        "update_task",
+        "finish_task",
         json!({"task_id": failed_id, "state": "failed", "reason": "Stuck", "next": "Verify imported rows"}),
         "2025-11-25",
     )
@@ -4014,7 +4014,7 @@ async fn assert_reverse_retry_order(
     call_version(
         server,
         agent_tok,
-        "update_task",
+        "change_task",
         json!({"task_id": rev_id, "result": result}),
         "2025-11-25",
     )
