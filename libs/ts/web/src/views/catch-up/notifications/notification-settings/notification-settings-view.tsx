@@ -42,11 +42,13 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
   type Ref,
 } from "react";
 import { EmailPreview } from "./email-preview";
 import {
+  formatDigestHour,
   frequencyLabels,
   type MutedItem,
   type NotificationExample,
@@ -63,10 +65,12 @@ type ViewState =
       state: "ready" | "offline-cached";
       accountId: string;
       capabilities: Pick<Capabilities, "notifier_channels">;
-      preferences: NotificationPreferences;
+      preferences?: NotificationPreferences;
+      alwaysSent?: string;
       example?: NotificationExample;
       mutedItems: readonly MutedItem[];
       canEdit: boolean;
+      saveError?: string;
       onPreferencesChange: (
         preferences: NotificationPreferences,
         preview?: NotificationPreview,
@@ -176,12 +180,16 @@ function LoadingSettings({ compact }: { compact: boolean }) {
   );
 }
 
+const defaultAlwaysSent =
+  "Security notices, answers to your requests and changes to your access, your exports and copies of decisions recorded in your name.";
+
 function Preferences({
   compact,
   mutes,
   feedHref,
   base,
   navigation,
+  recipient,
   props,
 }: {
   compact: boolean;
@@ -189,14 +197,17 @@ function Preferences({
   feedHref?: string;
   base: string;
   navigation: RouteNavigation;
+  recipient?: string;
   props: Extract<ViewState, { state: "ready" | "offline-cached" }>;
 }) {
   const {
     capabilities,
     preferences,
+    alwaysSent: serverAlwaysSent,
     example,
     mutedItems,
     canEdit,
+    saveError,
     onPreferencesChange,
     onUnmute,
     preview,
@@ -205,12 +216,34 @@ function Preferences({
     initialDisclosure,
   } = props;
   const disabled = !canEdit || props.state === "offline-cached";
-  const { digest, requestEmails } = preferences;
+  const activePreferences = emailOffered(capabilities)
+    ? preferences
+    : undefined;
+  const digest = activePreferences?.digest;
+  const requestEmails = activePreferences?.requestEmails ?? false;
   const mode = preview;
-  const email = emailOffered(capabilities);
+  const email = activePreferences !== undefined;
+  const alwaysSentText =
+    serverAlwaysSent !== undefined
+      ? serverAlwaysSent.trim()
+      : defaultAlwaysSent;
   const timeId = useId();
+  const timeErrorId = useId();
   const frequencyId = useId();
   const zoneId = useId();
+  const [timeDraft, setTimeDraft] = useState<number | null>();
+  const [timeError, setTimeError] = useState<string>();
+  const [lastDigestTime, setLastDigestTime] = useState(digest?.time);
+  const [lastDigestEnabled, setLastDigestEnabled] = useState(digest?.enabled);
+  if (
+    lastDigestTime !== digest?.time ||
+    lastDigestEnabled !== digest?.enabled
+  ) {
+    setLastDigestTime(digest?.time);
+    setLastDigestEnabled(digest?.enabled);
+    setTimeDraft(undefined);
+    setTimeError(undefined);
+  }
   const previewTrigger = useRef<HTMLButtonElement>(null);
   const alwaysSent = useRef<HTMLElement>(null);
   const noEmail = useRef<HTMLParagraphElement>(null);
@@ -252,7 +285,7 @@ function Preferences({
     update: Partial<NotificationPreferences["digest"]>,
     showPreview = true,
   ) {
-    if (disabled) return;
+    if (disabled || !preferences || !digest) return;
     onPreferencesChange(
       { ...preferences, digest: { ...digest, ...update } },
       showPreview ? "digest" : undefined,
@@ -277,7 +310,7 @@ function Preferences({
             <Button
               ref={previewTrigger}
               size="touch"
-              variant="ghost"
+              variant="secondary"
               className={styles.previewButton}
               onClick={() => {
                 onPreviewOpenChange(true);
@@ -289,11 +322,16 @@ function Preferences({
         }
       >
         {!email && (
-          <p ref={noEmail} tabIndex={-1}>
+          <p ref={noEmail} tabIndex={-1} className={styles.noEmail}>
             This Lorebay server doesn't support email.
           </p>
         )}
-        {email && (
+        {email && saveError && (
+          <p role="alert" className={styles.saveError}>
+            {saveError}
+          </p>
+        )}
+        {activePreferences && (
           <ToggleSetting
             label="Email me at once when something waits on me"
             description="When off, requests still show in your Inbox and the digest."
@@ -302,13 +340,13 @@ function Preferences({
             onChange={(checked) => {
               if (!disabled)
                 onPreferencesChange(
-                  { ...preferences, requestEmails: checked },
+                  { ...activePreferences, requestEmails: checked },
                   "request",
                 );
             }}
           />
         )}
-        {email && (
+        {email && digest && (
           <ToggleSetting
             label="Send the digest"
             checked={digest.enabled}
@@ -318,7 +356,7 @@ function Preferences({
             }}
           />
         )}
-        {email && digest.enabled && (
+        {email && digest && digest.enabled && (
           <>
             <SettingsRow
               empty
@@ -363,17 +401,60 @@ function Preferences({
                   </div>
                   <TimeInput
                     id={timeId}
-                    aria-describedby={zoneId}
+                    aria-describedby={
+                      timeError ? `${zoneId} ${timeErrorId}` : zoneId
+                    }
+                    aria-invalid={Boolean(timeError) || undefined}
                     className={styles.control}
                     appearance="settings"
                     clock="24"
-                    value={digest.time}
+                    value={timeDraft !== undefined ? timeDraft : digest.time}
                     required
                     disabled={disabled}
                     onValueChange={(value) => {
-                      if (value != null) changeDigest({ time: value });
+                      if (value === null) {
+                        setTimeDraft(null);
+                        setTimeError(
+                          "Enter a whole hour, from 00:00 to 23:00.",
+                        );
+                        return;
+                      }
+                      if (!formatDigestHour(value)) {
+                        setTimeDraft(value);
+                        setTimeError("Choose a whole hour, like 08:00.");
+                        return;
+                      }
+                      setTimeDraft(undefined);
+                      setTimeError(undefined);
+                      changeDigest({ time: value });
+                    }}
+                    onInvalidChange={(invalid) => {
+                      if (invalid) {
+                        setTimeError(
+                          "Enter a whole hour, from 00:00 to 23:00.",
+                        );
+                      } else if (timeDraft === undefined) {
+                        setTimeError(undefined);
+                      } else {
+                        setTimeError(
+                          timeDraft === null
+                            ? "Enter a whole hour, from 00:00 to 23:00."
+                            : formatDigestHour(timeDraft)
+                              ? undefined
+                              : "Choose a whole hour, like 08:00.",
+                        );
+                      }
                     }}
                   />
+                  {timeError && (
+                    <p
+                      id={timeErrorId}
+                      role="alert"
+                      className={styles.fieldError}
+                    >
+                      {timeError}
+                    </p>
+                  )}
                 </div>
               }
             />
@@ -447,21 +528,17 @@ function Preferences({
             )}
           </Fold>
         )}
-        {email && (
+        {email && alwaysSentText && (
           <Fold
             label="Always sent"
             initiallyOpen={initialDisclosure === "always-sent"}
             summaryRef={alwaysSent}
           >
-            <p>
-              Security notices, answers to your requests and changes to your
-              access, your exports and copies of decisions recorded in your
-              name.
-            </p>
+            <p>{alwaysSentText}</p>
           </Fold>
         )}
       </SettingsTray>
-      {!email ? null : compact ? (
+      {!activePreferences ? null : compact ? (
         <SettingsSheet
           title="Email preview"
           open={previewOpen}
@@ -470,8 +547,9 @@ function Preferences({
         >
           <EmailPreview
             mode={mode}
-            preferences={preferences}
+            preferences={activePreferences}
             example={example}
+            recipient={recipient}
             base={base}
             navigation={navigation}
           />
@@ -480,8 +558,9 @@ function Preferences({
         <div className={styles.stickyPreview}>
           <EmailPreview
             mode={mode}
-            preferences={preferences}
+            preferences={activePreferences}
             example={example}
+            recipient={recipient}
             caption
             base={base}
             navigation={navigation}
@@ -493,7 +572,7 @@ function Preferences({
 }
 
 export function NotificationSettingsView(props: NotificationSettingsViewProps) {
-  const { frame, state, compact } = props;
+  const { frame, compact } = props;
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const namespace = currentSettingsNamespace(frame);
@@ -518,40 +597,46 @@ export function NotificationSettingsView(props: NotificationSettingsViewProps) {
     "feed",
     { selectNamespace: true },
   );
-  return (
-    <FrameWebBase.Provider value={base}>
-      {(() => {
-        if (state === "loading") return <LoadingSettings compact={compact} />;
-        if (props.state === "unknown" || props.state === "no-access") {
-          const backHref = allowedRouteHref(
-            base,
-            navigation,
-            props.backHref ??
-              frame.personalLinks.profile ??
-              basedRouteHref(base, "settings_profile"),
-          );
-          return (
-            <AddressStateView
-              phone={compact}
-              state={props.state}
-              backHref={backHref}
-              onNavigate={props.onBack ?? navigation.onNavigate}
-            />
-          );
-        }
-        if (state === "offline")
-          return (
-            <AddressStateView
-              phone={compact}
-              state={state}
-              onRetry={props.onRetry}
-              detail="Reconnect to load this page."
-            />
-          );
-        if (!("preferences" in props)) return null;
-        return (
+  let content: ReactNode = null;
+  switch (props.state) {
+    case "loading":
+      content = <LoadingSettings compact={compact} />;
+      break;
+    case "unknown":
+    case "no-access": {
+      const backHref = allowedRouteHref(
+        base,
+        navigation,
+        props.backHref ??
+          frame.personalLinks.profile ??
+          basedRouteHref(base, "settings_profile"),
+      );
+      content = (
+        <AddressStateView
+          phone={compact}
+          state={props.state}
+          backHref={backHref}
+          onNavigate={props.onBack ?? navigation.onNavigate}
+        />
+      );
+      break;
+    }
+    case "offline":
+      content = (
+        <AddressStateView
+          phone={compact}
+          state={props.state}
+          onRetry={props.onRetry}
+          detail="Reconnect to load this page."
+        />
+      );
+      break;
+    case "ready":
+    case "offline-cached":
+      if (!emailOffered(props.capabilities) || props.preferences) {
+        content = (
           <>
-            {state === "offline-cached" && (
+            {props.state === "offline-cached" && (
               <OfflineNotice onRetry={props.onRetry} />
             )}
             <Preferences
@@ -561,11 +646,14 @@ export function NotificationSettingsView(props: NotificationSettingsViewProps) {
               feedHref={feedHref}
               base={base}
               navigation={navigation}
+              recipient={frame.viewer.email || frame.viewer.name}
               props={props}
             />
           </>
         );
-      })()}
-    </FrameWebBase.Provider>
-  );
+      }
+      break;
+  }
+
+  return <FrameWebBase.Provider value={base}>{content}</FrameWebBase.Provider>;
 }

@@ -50,6 +50,28 @@
   max-inline-size: 100%;
 }
 
+.fieldError,
+.saveError {
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+}
+
+.fieldError {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.saveError {
+  margin: 0;
+  padding-block: var(--space-2xs);
+}
+
+.noEmail {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
 .previewButton {
   --button-padding: calc(var(--space-xs) - var(--space-border));
 }
@@ -285,5 +307,17 @@
 
   .muteList button {
     justify-self: start;
+  }
+}
+
+:global(:root[data-theme="dark"]) .layout[data-compact] .previewButton {
+  --color-outline: var(--color-outline-strong);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"]))
+    .layout[data-compact]
+    .previewButton {
+    --color-outline: var(--color-outline-strong);
   }
 }

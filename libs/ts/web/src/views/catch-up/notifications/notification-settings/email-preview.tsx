@@ -11,16 +11,118 @@ import { Link } from "@lorebay/ui/link";
 import { Tile } from "@lorebay/ui/tile";
 import { Mail, MailX } from "lucide-react";
 import {
+  digestTime,
   type NotificationExample,
   type NotificationPreferences,
   type NotificationPreview,
 } from "./model";
 import styles from "./notification-settings-view.module.css";
 
+function digestScheduleSummary(preferences: NotificationPreferences): string {
+  const { digest } = preferences;
+  if (!digest.enabled) return "Digest: Off";
+  const cadence = digest.frequency === "weekly" ? "Weekly on Monday" : "Daily";
+  const quiet = digest.skipQuiet ? " · skips quiet days" : "";
+  return `Digest: ${cadence} at ${digestTime(digest.time)} (${digest.timeZone})${quiet}`;
+}
+
+function IllustrativeEmailPreview({
+  mode,
+  preferences,
+  recipient,
+  caption,
+}: {
+  mode: NotificationPreview;
+  preferences: NotificationPreferences;
+  recipient?: string;
+  caption?: boolean;
+}) {
+  const sends =
+    mode === "request" ? preferences.requestEmails : preferences.digest.enabled;
+  const scheduleSummary = digestScheduleSummary(preferences);
+  const label = "Example · Sample wording only (no live links)";
+  return (
+    <figure
+      className={styles.preview}
+      aria-label={caption ? undefined : "Example email preview"}
+    >
+      {caption && (
+        <figcaption>
+          <Icon icon={sends ? Mail : MailX} /> Email preview · Example
+        </figcaption>
+      )}
+      <div className={styles.mail}>
+        {sends ? (
+          <>
+            <div className={styles.sender}>
+              <Tile letter="L" size="sm" />
+              <div>
+                <strong>Lorebay</strong>
+                <p>To {recipient || "you"}</p>
+              </div>
+            </div>
+            <div className={styles.message}>
+              {mode === "request" ? (
+                <>
+                  <p className={styles.provenance}>
+                    Agent in your space · Active task
+                  </p>
+                  <blockquote className={styles.quote}>
+                    “Should we apply this change before wrapping up?”
+                  </blockquote>
+                  <p>Sent because an agent request is waiting on you.</p>
+                </>
+              ) : (
+                <>
+                  <h2>
+                    {preferences.digest.frequency === "weekly"
+                      ? "Your weekly Lorebay digest"
+                      : "Your daily Lorebay digest"}
+                  </h2>
+                  <div className={styles.digestItem}>
+                    <span className={styles.digestBlocking}>Blocking</span>{" "}
+                    <strong>Open review request</strong>
+                    <span className={styles.digestWait}> · waiting</span>
+                    <p className={styles.digestDetail}>
+                      Summary of items waiting on you since your last digest.
+                    </p>
+                  </div>
+                </>
+              )}
+              <footer className={styles.mailFoot}>
+                <p>{scheduleSummary}</p>
+                <p>{label}</p>
+              </footer>
+            </div>
+          </>
+        ) : (
+          <div className={styles.message}>
+            <h2>
+              {mode === "request"
+                ? "Request emails are off"
+                : "The digest is off"}
+            </h2>
+            <footer className={styles.mailFoot}>
+              <p>
+                {mode === "request"
+                  ? "Requests still appear in your Inbox."
+                  : "Turn the digest back on to pick a schedule."}
+              </p>
+              <p>{scheduleSummary}</p>
+              <p>{label}</p>
+            </footer>
+          </div>
+        )}
+      </div>
+    </figure>
+  );
+}
+
 export function EmailPreview({
   mode,
   preferences,
   example,
+  recipient,
   caption,
   base,
   navigation,
@@ -28,27 +130,19 @@ export function EmailPreview({
   mode: NotificationPreview;
   preferences: NotificationPreferences;
   example?: NotificationExample;
+  recipient?: string;
   caption?: boolean;
   base: string;
   navigation: RouteNavigation;
 }) {
   if (!example) {
     return (
-      <figure
-        className={styles.preview}
-        aria-label={caption ? undefined : "Email preview"}
-      >
-        {caption && (
-          <figcaption>
-            <Icon icon={Mail} /> Email preview
-          </figcaption>
-        )}
-        <div className={styles.mail}>
-          <div className={styles.message}>
-            <p>No email to preview yet.</p>
-          </div>
-        </div>
-      </figure>
+      <IllustrativeEmailPreview
+        mode={mode}
+        preferences={preferences}
+        recipient={recipient}
+        caption={caption}
+      />
     );
   }
   const {
@@ -56,7 +150,7 @@ export function EmailPreview({
     request,
     digest,
     organization,
-    recipient,
+    recipient: exampleRecipient,
     space,
     blockingSince,
     hasAgentChat,
@@ -93,7 +187,7 @@ export function EmailPreview({
               <Tile letter="L" size="sm" />
               <div>
                 <strong>Lorebay</strong>
-                <p>To {recipient}</p>
+                <p>To {exampleRecipient}</p>
               </div>
             </div>
             <div className={styles.message}>

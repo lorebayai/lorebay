@@ -6,6 +6,7 @@ import { matchRoute, pageRoute, routes } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
 import { AccountSkeleton } from "../../views/account/accounts/account-page";
 import { ProfileLoading } from "../../views/account/accounts/profile/profile-view";
+import { NotificationSettingsView } from "../../views/catch-up/notifications/notification-settings/notification-settings-view";
 import { PersonalSection } from "./personal-section";
 
 export default function PersonalSettingsLoadingPage() {
@@ -18,7 +19,7 @@ export default function PersonalSettingsLoadingPage() {
 
   return (
     <PersonalSection title={title}>
-      {({ compact }) => {
+      {({ compact, frame }) => {
         switch (routeId) {
           case "settings":
           case "settings_profile":
@@ -27,6 +28,14 @@ export default function PersonalSettingsLoadingPage() {
             return (
               <AccountSkeleton
                 screen="sign-in-and-security"
+                compact={compact}
+              />
+            );
+          case "settings_notifications":
+            return (
+              <NotificationSettingsView
+                state="loading"
+                frame={frame}
                 compact={compact}
               />
             );
