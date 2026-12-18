@@ -53,6 +53,7 @@ export type SettingsSectionProps = Pick<
   >;
 };
 const screens: Partial<Record<RouteId, SettingsFrameProps["screen"]>> = {
+  settings: "profile",
   settings_profile: "profile",
   settings_security: "sign-in-and-security",
   settings_notifications: "notifications",

@@ -646,6 +646,9 @@ export function SecurityStory({
       case "sign-out":
         summary = "Sign out everywhere else";
         break;
+      case "sign-out-browser":
+        summary = `Sign out ${change.session.name}`;
+        break;
       case "remove":
         summary = "Remove two-step sign-in";
         break;
@@ -686,6 +689,8 @@ export function SecurityStory({
     else if (change.kind === "new" || change.kind === "remove")
       setDialog({ kind: change.kind, codeRule: authenticatorCodeRule });
     else if (change.kind === "sign-out") setDialog({ kind: "sign-out" });
+    else if (change.kind === "sign-out-browser")
+      setDialog({ kind: "sign-out-browser", session: change.session });
     else if ("isNew" in change) setDialog(change);
   }
   function finish(message: string) {
@@ -783,6 +788,14 @@ export function SecurityStory({
           setTokenCount(0);
         }
         finish("Signed out everywhere else.");
+        return;
+      case "sign-out-browser":
+        setBrowsers((items) =>
+          items.map((item) =>
+            item.id === action.id ? { ...item, live: false } : item,
+          ),
+        );
+        finish("Browser signed out.");
         return;
       case "password": {
         if (dialog.kind !== "password") return;

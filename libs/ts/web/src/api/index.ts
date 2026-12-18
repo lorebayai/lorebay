@@ -7,6 +7,7 @@ export * from "./keys";
 export * from "./notifications";
 export * from "./objects";
 export * from "./requests";
+export * from "./space-settings";
 export * from "./spaces";
 export * from "./namespaces";
 export * from "./tasks";

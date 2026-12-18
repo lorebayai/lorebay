@@ -279,6 +279,17 @@ export const SpaceSettings: Story = {
   args: { state: "default" },
 };
 
+export const AsServed: Story = {
+  name: "Space settings, as served",
+  args: { state: "as-served" },
+};
+
+export const AsServedPhone: Story = {
+  name: "Space settings, as served on a phone",
+  args: { state: "as-served", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const ArchiveASpace: Story = {
   name: "Archive a space",
   args: { state: "archive" },

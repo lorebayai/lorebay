@@ -2,15 +2,26 @@
 
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import type { ActionResult } from "../../../../shell/action-result";
 import type {
   PersonalContextDocument,
+  PersonalContextResult,
   PersonalContextSource,
 } from "./personal-context-model";
 
-type Action = "save" | "preview-delete" | "delete";
+type Action =
+  | "save"
+  | "preview-delete"
+  | "delete"
+  | "approve"
+  | "decline"
+  | "preview-share"
+  | "share";
 
-type Outcome = WriteOutcome & { retry?: () => void };
+type Outcome = WriteOutcome & {
+  retry?: () => void;
+  readAgain?: boolean;
+  fields?: Partial<Record<"path" | "summary", string>>;
+};
 
 function isOver({ signal }: AbortController) {
   return signal.aborted;
@@ -24,6 +35,7 @@ export function usePersonalContextSession(source: PersonalContextSource) {
   const [readFailure, setReadFailure] = useState<WriteOutcome>();
   const [pending, setPending] = useState<Action>();
   const [outcome, setOutcome] = useState<Outcome>();
+  const [shareUncertain, setShareUncertain] = useState(false);
 
   async function fetchDocument({ signal }: AbortController) {
     return source.read(signal).catch(() => undefined);
@@ -55,7 +67,7 @@ export function usePersonalContextSession(source: PersonalContextSource) {
 
   async function run<T>(
     action: Action,
-    call: () => Promise<ActionResult<T>>,
+    call: () => Promise<PersonalContextResult<T>>,
     done: (value: T) => void,
   ) {
     const current = opening.current;
@@ -66,11 +78,17 @@ export function usePersonalContextSession(source: PersonalContextSource) {
     try {
       const result = await call().catch(() => undefined);
       if (isOver(current)) return;
-      if (
-        result?.ok
-          ? action !== "preview-delete"
-          : result?.code === "knowledge.context_changed"
-      ) {
+      const keepsText =
+        action === "preview-delete" ||
+        action === "preview-share" ||
+        action === "share";
+      const outdated =
+        result != null &&
+        !result.ok &&
+        (result.code === "knowledge.context_changed" ||
+          ((action === "approve" || action === "decline") &&
+            result.code === "not_found.generic"));
+      if (result?.ok ? !keepsText : outdated) {
         // One render takes the fresh text and the next step together.
         const fresh = await fetchDocument(current);
         if (isOver(current)) return;
@@ -79,8 +97,21 @@ export function usePersonalContextSession(source: PersonalContextSource) {
       busy.current = false;
       setPending(undefined);
       if (result?.ok) done(result.value);
-      else if (result) setOutcome({ kind: "refused", message: result.detail });
-      else
+      else if (result)
+        setOutcome({
+          kind: "refused",
+          message: result.detail,
+          readAgain: result.code === "knowledge.context_changed" || undefined,
+          fields: result.fields,
+        });
+      else if (action === "share") {
+        setShareUncertain(true);
+        setOutcome({
+          kind: "unknown",
+          message:
+            "No answer came back. It may have gone through — reload before trying again.",
+        });
+      } else
         setOutcome({
           kind: "failed",
           message: "No answer came back.",
@@ -96,11 +127,22 @@ export function usePersonalContextSession(source: PersonalContextSource) {
     readFailure,
     pending,
     outcome,
+    shareUncertain,
     run,
     readAgain: () => {
       const current = opening.current;
       if (!current || isOver(current) || busy.current) return;
+      setOutcome(undefined);
       setReadFailure(undefined);
+      void read();
+    },
+    reload: () => {
+      const current = opening.current;
+      if (!current || isOver(current) || busy.current) return;
+      setOutcome(undefined);
+      setReadFailure(undefined);
+      setShareUncertain(false);
+      setDocument(undefined);
       void read();
     },
     clearOutcome: () => {
