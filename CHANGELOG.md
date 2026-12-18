@@ -8,6 +8,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Serves `/[namespace]/settings/agents` for administrators (`manage_agents`),
+  showing organization agents, live status and connection filters, disconnection
+  reviews (naming sponsors and keeping the runtime line without a stop prompt
+  for multi-agent or another sponsor's disconnection), and past resolved
+  approval requests, and serves `/auth/connector/claude-app` and
+  `/auth/connector/chatgpt` for any visitor with copyable setup values and
+  instructions.
 - **Breaking (schema):** `space_person` adds `context_owner`, `member` adds
   human-only `context_revision`, `idempotency_run` adds `erasure_entry_id`,
   storage `erasure_tombstones` and `purge_rows` checks allow

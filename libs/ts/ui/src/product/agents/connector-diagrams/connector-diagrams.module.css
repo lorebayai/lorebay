@@ -32,6 +32,16 @@
   text-wrap: pretty;
 }
 
+.caption strong {
+  font-weight: 600;
+}
+
+@container (width > 500px) {
+  .caption strong {
+    white-space: nowrap;
+  }
+}
+
 .number,
 .marker {
   display: grid;
@@ -50,10 +60,10 @@
 
 .marker {
   position: absolute;
-  inset-block-start: -10px;
-  inset-inline-end: -10px;
-  inline-size: 18px;
-  block-size: 18px;
+  inset-block-start: -8px;
+  inset-inline-end: -8px;
+  inline-size: 17px;
+  block-size: 17px;
   box-shadow: 0 0 0 2px var(--color-surface-raised);
 }
 
@@ -124,10 +134,15 @@
   flex: none;
   flex-direction: column;
   gap: 3px;
-  inline-size: 104px;
+  inline-size: 100px;
   padding: 9px 7px;
   border-inline-end: 1px solid var(--color-outline-subtle);
   background: var(--color-surface);
+}
+
+.menu[data-compact] {
+  inline-size: 62px;
+  padding-inline: 5px;
 }
 
 .menu b {
@@ -162,18 +177,20 @@
   flex-direction: column;
   gap: 14px;
   min-inline-size: 0;
-  padding: 14px 16px 12px 14px;
+  padding: 14px 13px 12px 12px;
 }
 
 .head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  min-inline-size: 0;
+  gap: 6px;
 }
 
 .heading {
-  inline-size: 34%;
+  flex: 0 1 32%;
+  min-inline-size: 8px;
   block-size: 7px;
   border-radius: var(--radius-sm);
   background: var(--color-outline-strong);
@@ -188,6 +205,13 @@
   padding: 0 9px;
   border-radius: 5px;
   white-space: nowrap;
+}
+
+@container (width > 500px) {
+  .head .button {
+    padding-inline: 7px;
+    font-size: 10px;
+  }
 }
 
 .button {
@@ -264,11 +288,37 @@
   overflow-wrap: anywhere;
 }
 
+.confirm {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-block-start: 2px;
+  color: var(--color-on-surface);
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.check {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 3px;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.check svg {
+  inline-size: 9px;
+  block-size: 9px;
+}
+
 .dialogActions {
   display: flex;
   justify-content: flex-end;
   gap: 7px;
-  margin-block-start: 4px;
+  margin-block-start: 6px;
 }
 
 .quiet {
@@ -292,4 +342,11 @@
   color: var(--color-inverse-on-surface);
   outline: 1.5px solid var(--color-primary);
   outline-offset: 2px;
+}
+
+.note {
+  margin: var(--space-sm) 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-wrap: pretty;
 }

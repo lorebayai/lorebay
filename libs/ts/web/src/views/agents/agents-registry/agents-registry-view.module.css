@@ -21,11 +21,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-xs) var(--space-2xs);
 }
 
 .search {
-  inline-size: min(100%, 12rem);
+  flex: 1 1 9.25rem;
+  min-inline-size: min(100%, 8.75rem);
+  max-inline-size: min(100%, 12rem);
 }
 
 .filter {
@@ -66,7 +68,8 @@
   max-inline-size: 24rem;
 }
 
-.loadingCheckbox {
+.loadingCheckbox,
+.selectionSpacer {
   inline-size: var(--checkbox-size);
   block-size: var(--checkbox-size);
 }
@@ -75,8 +78,8 @@
   display: grid;
   grid-area: 1 / 2;
   grid-template-columns:
-    auto minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.4fr)
-    minmax(0, 0.75fr);
+    auto minmax(0, 0.95fr) minmax(0, 0.75fr) minmax(0, 1.55fr)
+    minmax(0, 0.7fr);
   align-items: center;
   gap: var(--space-md);
   min-block-size: 4rem;
