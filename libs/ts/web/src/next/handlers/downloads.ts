@@ -36,6 +36,7 @@ export async function GET(
   const url = new URL(request.url);
   const address =
     request.headers.get(addressHeader) ?? `${url.pathname}${url.search}`;
+  let target: { version: string; namespace: string; space: string } | undefined;
 
   try {
     if (!(await getViewer())) {
@@ -49,6 +50,9 @@ export async function GET(
     const search = url.searchParams;
     if (
       !version ||
+      version === "." ||
+      version === ".." ||
+      /[/\\\p{Cc}]/u.test(version) ||
       search.getAll("namespace").length > 1 ||
       search.getAll("space").length > 1
     ) {
@@ -58,6 +62,12 @@ export async function GET(
     const query = querySchema.safeParse(Object.fromEntries(search));
     if (!query.success) return emptyResponse(400);
 
+    target = {
+      version,
+      namespace: query.data.namespace,
+      space: query.data.space,
+    };
+
     if (!isReleased("space_pages", await readReleasedSurfaces())) {
       return emptyResponse(404);
     }
@@ -65,9 +75,9 @@ export async function GET(
     const upstream = await stream(
       getFileContent,
       {
-        namespace: query.data.namespace,
-        space: query.data.space,
-        file: version,
+        namespace: target.namespace,
+        space: target.space,
+        file: target.version,
       },
       request,
     );
@@ -90,28 +100,23 @@ export async function GET(
       });
     }
 
-    const { version } = await params;
-    const namespace = url.searchParams.get("namespace") ?? "";
-    const space = url.searchParams.get("space") ?? "";
-    const query = querySchema.safeParse({ namespace, space });
     if (
-      query.success &&
-      version &&
+      target &&
       error instanceof WebApiError &&
       error.kind === "problem" &&
       (error.code === "not_found.generic" ||
         error.status === 403 ||
         (error.status === 409 && error.code === "file.version_deleted"))
     ) {
-      const target = webAddress(
+      const redirectTarget = webAddress(
         host.bases,
         routePath("file", {
-          namespace: query.data.namespace,
-          space: query.data.space,
-          path: version,
+          namespace: target.namespace,
+          space: target.space,
+          path: target.version,
         }),
       );
-      return NextResponse.redirect(target, {
+      return NextResponse.redirect(redirectTarget, {
         status: 303,
         headers: privateHeaders,
       });

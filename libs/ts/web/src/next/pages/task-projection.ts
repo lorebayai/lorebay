@@ -261,6 +261,7 @@ function taskStatus(
 function taskFile(
   file: TaskFile,
   task: TaskDetail,
+  duplicateNames?: ReadonlySet<string>,
   fileHref?: (name: string) => string | undefined,
 ): FileRecord {
   const record = {
@@ -280,11 +281,14 @@ function taskFile(
       url: address,
     };
   }
+  const targetPath = duplicateNames?.has(file.file_name)
+    ? file.key
+    : `${task.key}/${file.file_name}`;
   return {
     ...record,
     title: file.file_name,
     filename: file.file_name,
-    href: fileHref?.(`${task.key}/${file.file_name}`),
+    href: fileHref?.(targetPath),
     kind: fileNameKind(file.file_name),
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
@@ -488,6 +492,18 @@ export function projectTask(
   const actors: Record<string, TaskActor> = Object.fromEntries(
     agents.map((name) => [name, { agent: true }]),
   );
+  const storedNameCounts = new Map<string, number>();
+  for (const file of task.files) {
+    if ("link" in file) continue;
+    storedNameCounts.set(
+      file.file_name,
+      (storedNameCounts.get(file.file_name) ?? 0) + 1,
+    );
+  }
+  const duplicateNames = new Set<string>();
+  for (const [name, count] of storedNameCounts) {
+    if (count > 1) duplicateNames.add(name);
+  }
   return {
     scene,
     isSponsor,
@@ -496,7 +512,9 @@ export function projectTask(
       ...taskContent(task, checkpoints, resultText(result)),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
-    files: task.files.map((file) => taskFile(file, task, fileHref)),
+    files: task.files.map((file) =>
+      taskFile(file, task, duplicateNames, fileHref),
+    ),
     taskRecord: {
       created: day(task.created_at, clock),
       started: task.started_at ? day(task.started_at, clock) : undefined,

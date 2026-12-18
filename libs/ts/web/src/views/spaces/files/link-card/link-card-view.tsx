@@ -83,6 +83,7 @@ export interface LinkCardRecord {
   date: string;
   summary: string;
   live?: boolean;
+  versionLabel?: string;
   status: string;
   statusAge?: string;
   access: string;
@@ -274,7 +275,7 @@ function LinkCard({
       trailingIcon={ExternalLink}
       render={<a href={href} target="_blank" rel="noopener noreferrer" />}
     >
-      Open in {record.source}
+      {record.source ? `Open in ${record.source}` : "Open link"}
       <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
     </Button>
   );
@@ -401,8 +402,8 @@ function LinkCard({
           <span className={fileStyles.thumbnail}>
             <FileThumbnail fit="wide" preview={fileContext.preview} />
           </span>
-          <strong>{record.source}</strong>
-          <span>{record.access}</span>
+          {record.source && <strong>{record.source}</strong>}
+          {record.access && <span>{record.access}</span>}
           <CapabilityLine cause="unsupported">
             Lorebay does not preview links.
           </CapabilityLine>
@@ -413,9 +414,11 @@ function LinkCard({
           icon={FileText}
           heading={
             <div className={css.linkSource}>
-              <span>
-                {record.source}&nbsp;·&nbsp;{record.kind}
-              </span>
+              {(record.source || record.kind) && (
+                <span>
+                  {[record.source, record.kind].filter(Boolean).join(" · ")}
+                </span>
+              )}
               <span className={css.linkHost}>
                 {record.host.split(/(?<=\.)/u).map((part, index) => (
                   <Fragment key={part}>
@@ -441,45 +444,57 @@ function LinkCard({
                 </span>
               </dd>
             </div>
-            <div>
-              <dt>{record.author.name}’s summary</dt>
-              <dd>
-                <blockquote>“{record.summary}”</blockquote>
-              </dd>
-            </div>
-            {record.sampleCopy.length > 0 && (
+            {record.summary && (
               <div>
-                <dt>Version</dt>
+                <dt>{record.author.name}’s summary</dt>
                 <dd>
-                  {record.live && (
-                    <span>Live link&nbsp;·&nbsp;follows the latest</span>
-                  )}
-                  <Link
-                    className={css.linkCopy}
-                    render={<button type="button" />}
-                    onClick={() => {
-                      setShowCopy(true);
-                    }}
-                  >
-                    Copy as of {record.date}
-                    <Icon icon={ChevronRight} />
-                  </Link>
+                  <blockquote>“{record.summary}”</blockquote>
                 </dd>
               </div>
             )}
-            <div>
-              <dt>Status</dt>
-              <dd>
-                {record.status}
-                {record.statusAge && (
-                  <span className={css.linkAge}> ({record.statusAge})</span>
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>Who can open it</dt>
-              <dd>{record.access}</dd>
-            </div>
+            {(record.live ||
+              record.versionLabel ||
+              record.sampleCopy.length > 0) && (
+              <div>
+                <dt>Version</dt>
+                <dd>
+                  {record.live ? (
+                    <span>Live link&nbsp;·&nbsp;follows the latest</span>
+                  ) : record.versionLabel ? (
+                    <span>{record.versionLabel}</span>
+                  ) : null}
+                  {record.sampleCopy.length > 0 && (
+                    <Link
+                      className={css.linkCopy}
+                      render={<button type="button" />}
+                      onClick={() => {
+                        setShowCopy(true);
+                      }}
+                    >
+                      Copy as of {record.date}
+                      <Icon icon={ChevronRight} />
+                    </Link>
+                  )}
+                </dd>
+              </div>
+            )}
+            {record.status && (
+              <div>
+                <dt>Status</dt>
+                <dd>
+                  {record.status}
+                  {record.statusAge && (
+                    <span className={css.linkAge}> ({record.statusAge})</span>
+                  )}
+                </dd>
+              </div>
+            )}
+            {record.access && (
+              <div>
+                <dt>Who can open it</dt>
+                <dd>{record.access}</dd>
+              </div>
+            )}
             {fileContext?.role && (
               <div>
                 <dt>Role</dt>
@@ -541,7 +556,9 @@ function LinkCard({
           )}
           {!fileContext?.preview && (
             <CapabilityLine cause="unsupported" className={css.linkLocation}>
-              Lives in {record.source}. Lorebay does not preview it.
+              {record.source
+                ? `Lives in ${record.source}. Lorebay does not preview it.`
+                : "Lorebay does not preview links."}
             </CapabilityLine>
           )}
           {!phone && (

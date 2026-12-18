@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import type { z } from "zod";
 
 import type { FileGroup, LinkAudience, listSpaceFiles } from "../../api/files";
+import type { TaskDetail, TaskSummary } from "../../api/tasks";
 import type { FileActor } from "../../views/spaces/files/file-view/file-record";
 import {
   allowedRouteHref,
@@ -170,6 +171,71 @@ export function spaceFileDownloadHref(
   return `${base.replace(/\/+$/u, "")}/web/downloads/${encodeURIComponent(fileId)}?${params.toString()}`;
 }
 
+export interface TaskDelivery {
+  readonly review:
+    "to-review" | "delivered" | "accepted" | "returned" | "declined";
+  readonly deliveredAt: string;
+  readonly waitsOnId?: string;
+}
+
+export function taskDeliveryFromRecord(
+  task: Pick<
+    TaskSummary,
+    "state" | "group" | "review" | "review_request" | "state_changed_at"
+  > & {
+    readonly result?: TaskDetail["result"];
+    readonly ended_at?: string | null;
+  },
+): TaskDelivery | undefined {
+  const deliveredAt = task.ended_at ?? task.state_changed_at;
+  if (task.group === "to_review" || task.review === "unreviewed") {
+    return {
+      review: "to-review",
+      deliveredAt: task.state_changed_at,
+      waitsOnId: task.review_request?.waits_on?.id ?? undefined,
+    };
+  }
+  if (task.review === "accepted") {
+    return { review: "accepted", deliveredAt };
+  }
+  if (task.review === "changes_requested") {
+    return { review: "returned", deliveredAt: task.state_changed_at };
+  }
+  if (task.review === "declined") {
+    return { review: "declined", deliveredAt: task.state_changed_at };
+  }
+  if (task.state === "done" || task.result != null) {
+    return { review: "delivered", deliveredAt };
+  }
+  return undefined;
+}
+
+export function duplicateStoredFileNames(
+  files: readonly { readonly name: string; readonly link?: unknown }[],
+): Set<string> {
+  const counts = new Map<string, number>();
+  for (const file of files) {
+    if (file.link) continue;
+    counts.set(file.name, (counts.get(file.name) ?? 0) + 1);
+  }
+  const duplicates = new Set<string>();
+  for (const [name, count] of counts) {
+    if (count > 1) duplicates.add(name);
+  }
+  return duplicates;
+}
+
+export function spaceFileTargetPath(
+  file: {
+    readonly key: string;
+    readonly name: string;
+    readonly link?: unknown;
+  },
+  duplicates: ReadonlySet<string>,
+): string {
+  return file.link || duplicates.has(file.name) ? file.key : file.name;
+}
+
 export function countFileItems(
   items: readonly { readonly link?: unknown }[],
 ): string {
@@ -186,7 +252,7 @@ export function countFileItems(
   if (links > 0) {
     parts.push(`${String(links)} ${links === 1 ? "link" : "links"}`);
   }
-  return parts.length > 0 ? parts.join(" · ") : "0 files";
+  return parts.join(" · ");
 }
 
 export function countFilesSummary(groups: readonly FileGroup[]): string {

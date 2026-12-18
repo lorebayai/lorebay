@@ -23,11 +23,29 @@ export const taskStates = [
   "canceled",
 ] as const;
 
+const taskReviewState = z.enum([
+  "accepted",
+  "changes_requested",
+  "declined",
+  "unreviewed",
+]);
+
 const taskSummary = z.object({
   task_id: z.string(),
   key: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
+  review: taskReviewState.nullable().optional(),
+  review_request: z
+    .object({
+      id: z.string(),
+      key: z.string(),
+      kind: z.string(),
+      waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
+      asked_at: z.string(),
+    })
+    .nullable()
+    .optional(),
   state_reason: z.string().nullable(),
   state_changed_at: z.string(),
   group: z.enum(taskGroupNames).nullable(),

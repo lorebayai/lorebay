@@ -1319,6 +1319,12 @@ function FileRecordView({
     return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
   }
 
+  const textPreview = (text: string) => (
+    <div className={css.sourceText}>
+      <pre>{text}</pre>
+    </div>
+  );
+
   if (!opening) {
     preview = previewMoment(
       file.removed
@@ -1331,9 +1337,7 @@ function FileRecordView({
   } else if (!previews) {
     preview =
       file.text !== undefined ? (
-        <div className={css.sourceText}>
-          <pre>{file.text}</pre>
-        </div>
+        textPreview(file.text)
       ) : (
         <div
           className={[css.previewMoment, css.previewUnsupported]
@@ -1460,6 +1464,7 @@ function FileRecordView({
         }
       />
     );
+  else if (file.text !== undefined) preview = textPreview(file.text);
 
   const taskBackHref = routeHref(tasksHref, "tasks") ?? taskHref;
   const backHref =

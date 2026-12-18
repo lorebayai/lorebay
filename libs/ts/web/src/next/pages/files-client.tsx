@@ -39,14 +39,17 @@ import {
   calendarDayInZone,
   countFileItems,
   countFilesSummary,
+  duplicateStoredFileNames,
   filesSearchParams,
   spaceActor,
   spaceFileDownloadHref,
   spaceFileHref,
+  spaceFileTargetPath,
   spaceFilesHref,
   spaceFileKindLabel,
   type FilesAnswer,
   type FilesQuery,
+  type TaskDelivery,
 } from "./files-data";
 import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
 import { useTasksPhone } from "./tasks-loading";
@@ -179,6 +182,7 @@ export function FilesClient({
   space,
   query,
   first,
+  deliveries = {},
   readAt,
   timeZone,
 }: {
@@ -193,6 +197,7 @@ export function FilesClient({
   space: { name: string; role: TaskSpaceAccess["role"] };
   query: FilesQuery;
   first: FilesAnswer;
+  deliveries?: Readonly<Record<string, TaskDelivery>>;
   readAt: number;
   timeZone: string;
 }) {
@@ -272,58 +277,65 @@ export function FilesClient({
     }
   }
 
-  const latestCards: LatestResult[] = first.items.flatMap((group) => {
-    const chosen =
-      group.files.find((file) => !file.link && file.role === "requested") ??
-      group.files.find((file) => !file.link);
-    if (!chosen) return [];
-    const href = spaceFileHref(webBase, scene, chosen.name);
-    if (!href) return [];
-    const minutes = Math.max(
-      0,
-      Math.floor((current.now - Date.parse(chosen.completed_at)) / 60_000),
-    );
-    const actor = spaceActor(chosen.agent_name);
-    const kindLabel = spaceFileKindLabel(chosen.kind);
-    const facts = chosen.size !== undefined ? sizeText(chosen.size) : "";
-    const isImage =
-      chosen.kind === "image" || fileNameKind(chosen.title) === "image";
-    return [
-      {
-        id: chosen.id,
-        taskKey: group.task.key,
-        title: group.task.title,
-        href,
-        space: { id: scene.spaceId, name: space.name },
-        goal: "",
-        agent: {
-          name: actor.name,
-          letter: actor.letter,
-          tone: actor.tone,
+  const latestCards: LatestResult[] = first.items
+    .flatMap((group) => {
+      const delivery = deliveries[group.task.task_id];
+      if (!delivery) return [];
+      const chosen =
+        group.files.find((file) => !file.link && file.role === "requested") ??
+        group.files.find((file) => !file.link);
+      if (!chosen) return [];
+      const duplicateNames = duplicateStoredFileNames(group.files);
+      const targetPath = spaceFileTargetPath(chosen, duplicateNames);
+      const href = spaceFileHref(webBase, scene, targetPath);
+      if (!href) return [];
+      const minutes = Math.max(
+        0,
+        Math.floor((current.now - Date.parse(delivery.deliveredAt)) / 60_000),
+      );
+      const actor = spaceActor(chosen.agent_name);
+      const kindLabel = spaceFileKindLabel(chosen.kind);
+      const facts = chosen.size !== undefined ? sizeText(chosen.size) : "";
+      const isImage =
+        chosen.kind === "image" || fileNameKind(chosen.title) === "image";
+      return [
+        {
+          id: chosen.id,
+          taskKey: group.task.key,
+          title: group.task.title,
+          href,
+          space: { id: scene.spaceId, name: space.name },
+          goal: "",
+          agent: {
+            name: actor.name,
+            letter: actor.letter,
+            tone: actor.tone,
+          },
+          file: {
+            name: chosen.title,
+            kind: kindLabel,
+            facts,
+            preview: isImage
+              ? {
+                  kind: "image" as const,
+                  src: spaceFileDownloadHref(webBase, scene, chosen.id),
+                }
+              : {
+                  kind: "kind" as const,
+                  icon: fileKindIcon(chosen.kind),
+                  extension: kindLabel,
+                  size: facts,
+                },
+          },
+          review: delivery.review,
+          waitsOnId: delivery.waitsOnId,
+          age: ageText(minutes),
+          ageMinutes: minutes,
+          deliveredOn: calendarDayInZone(delivery.deliveredAt, timeZone),
         },
-        file: {
-          name: chosen.title,
-          kind: kindLabel,
-          facts,
-          preview: isImage
-            ? {
-                kind: "image" as const,
-                src: spaceFileDownloadHref(webBase, scene, chosen.id),
-              }
-            : {
-                kind: "kind" as const,
-                icon: fileKindIcon(chosen.kind),
-                extension: kindLabel,
-                size: facts,
-              },
-        },
-        review: "delivered",
-        age: ageText(minutes),
-        ageMinutes: minutes,
-        deliveredOn: calendarDayInZone(chosen.completed_at, timeZone),
-      },
-    ];
-  });
+      ];
+    })
+    .sort((a, b) => a.ageMinutes - b.ageMinutes);
 
   const emptySpace = first.items.length === 0 && !query.task && !query.name;
   const prompt =
@@ -345,7 +357,9 @@ export function FilesClient({
       : task.title;
 
   const selectedTask = query.task
-    ? current.groups.find(({ task }) => task.key === query.task)?.task
+    ? current.groups.find(
+        ({ task }) => task.key === query.task || task.task_id === query.task,
+      )?.task
     : undefined;
   const taskOptions = query.task
     ? [
@@ -385,7 +399,7 @@ export function FilesClient({
   const filteredGroups = filterGroupsBySearch(current.groups, search);
   const filteredCount =
     current.nextCursor === null || search.trim()
-      ? countFilesSummary(filteredGroups)
+      ? countFilesSummary(filteredGroups) || "0 files"
       : "";
 
   const moreLabel =
@@ -433,12 +447,13 @@ export function FilesClient({
         groups: filteredGroups.map(({ task, files }) => {
           const shownAll = Boolean(expanded[task.task_id]);
           const visible = shownAll ? files : files.slice(0, 5);
+          const duplicateNames = duplicateStoredFileNames(files);
           return {
             id: task.task_id,
             title: `${task.key} · ${task.title}`,
-            summary: countFileItems(files),
+            summary: countFileItems(files) || "0 files",
             rows: visible.map((file) => {
-              const targetPath = file.link ? file.key : file.name;
+              const targetPath = spaceFileTargetPath(file, duplicateNames);
               const href = spaceFileHref(webBase, scene, targetPath);
               const coverKind = file.link
                 ? ("link" as const)
@@ -453,6 +468,7 @@ export function FilesClient({
                   ]
                     .filter(Boolean)
                     .join(" · ");
+              const unscanned = !file.link && file.scanned === false;
               return {
                 id: file.id,
                 title: file.title,
@@ -465,12 +481,14 @@ export function FilesClient({
                       ? spaceFileDownloadHref(webBase, scene, file.id)
                       : undefined,
                 },
-                mark:
-                  file.role === "requested"
+                mark: unscanned
+                  ? "Not scanned for secrets"
+                  : file.role === "requested"
                     ? "Requested"
                     : file.role === "supporting"
                       ? "Supporting"
                       : undefined,
+                warning: unscanned,
                 phone,
                 onOpen: href
                   ? () => {

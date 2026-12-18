@@ -11,6 +11,7 @@ import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { FileClient } from "./file-client";
+import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import {
@@ -38,10 +39,18 @@ async function readFileRoute({ namespace, space, path }: Params) {
       readFrameTimeZone(),
     ]);
     if (file.space.id !== page.space.id || !file.task) notFound();
+    const taskFiles = await call(listSpaceFiles, {
+      namespace,
+      space,
+      task: file.task.key,
+      limit: 1,
+    });
+    const siblings = taskFiles.items[0]?.files ?? [file];
     return {
       kind: "open",
       ...page,
       file,
+      siblings,
       rawPath,
       readAt: Date.now(),
       timeZone,
@@ -53,7 +62,9 @@ async function readFileRoute({ namespace, space, path }: Params) {
     call(listSpaceFiles, { namespace, space, name: rawPath, limit: 1 }),
     readFrameTimeZone(),
   ]);
-  const summary = listed.items[0]?.files[0];
+  const summary = listed.items[0]?.files.find(
+    (item) => !item.link && item.name === rawPath,
+  );
   if (!summary) notFound();
 
   const file = await call(getSpaceFile, {
@@ -69,10 +80,19 @@ async function readFileRoute({ namespace, space, path }: Params) {
   )
     notFound();
 
+  const taskFiles = await call(listSpaceFiles, {
+    namespace,
+    space,
+    task: file.task.key,
+    limit: 1,
+  });
+  const siblings = taskFiles.items[0]?.files ?? [file];
+
   return {
     kind: "open",
     ...page,
     file,
+    siblings,
     rawPath,
     readAt: Date.now(),
     timeZone,
@@ -97,10 +117,19 @@ export async function FileRoute({
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
-  const { namespace, space, navigation, file, rawPath, readAt, timeZone } =
-    result.value;
+  const {
+    namespace,
+    space,
+    navigation,
+    file,
+    siblings,
+    rawPath,
+    readAt,
+    timeZone,
+  } = result.value;
 
-  const canonicalPath = file.link ? file.key : file.name;
+  const duplicates = duplicateStoredFileNames(siblings);
+  const canonicalPath = spaceFileTargetPath(file, duplicates);
   if (rawPath !== canonicalPath) {
     const target = webAddress(
       host.bases,
@@ -136,6 +165,7 @@ export async function FileRoute({
         webBase={host.bases.web}
         reader={namespace.person_id ?? space.caller_person}
         file={file}
+        siblings={siblings}
         readAt={readAt}
         timeZone={timeZone}
         layout={layout}

@@ -176,8 +176,8 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       ).toBeVisible();
       if (spacePagesReleased) {
         const card = session.page
-          .locator(`a[href$="/${encodeURIComponent(key)}/bugs.txt"]`)
-          .first();
+          .getByRole("list", { name: "Latest results" })
+          .getByRole("link", { name: /Write the bug report/ });
         await expect(card).toBeVisible();
         await expect(
           session.page.getByText("Write the bug report", { exact: true }),
