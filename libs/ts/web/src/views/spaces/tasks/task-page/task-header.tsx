@@ -97,8 +97,11 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       />
       {(view.verdictConflict?.kind === "already_decided" ||
         (view.verdictConflict?.kind === "version_changed" &&
-          !view.decisionAsk &&
-          !view.verdictDialog)) && (
+          !view.verdictDialog &&
+          !(
+            view.decisionAsk?.kind === "verdict" &&
+            (!phone || view.showDecision)
+          ))) && (
         <OutcomeLine
           outcome={{
             kind: "refused",

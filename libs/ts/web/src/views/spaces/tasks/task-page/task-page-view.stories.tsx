@@ -495,6 +495,11 @@ async function submitCancel({
   const reason = await page.findByRole("textbox", {
     name: "Reason (required)",
   });
+  await waitFor(async () => {
+    await expect(
+      page.getByRole("button", { name: "Keep the task" }),
+    ).toHaveFocus();
+  });
   await userEvent.type(reason, cancelReason);
   await userEvent.click(page.getByRole("button", { name: "Cancel task" }));
   await expect(reason).toHaveValue(cancelReason);
@@ -1229,9 +1234,9 @@ export const TaskDeclineDuplicate: Story = {
     await expect(
       await decisions.findByText(
         "Choose a reason and enter another task in this space for a duplicate.",
-        { selector: "[data-outcome='refused'] *" },
       ),
     ).toBeVisible();
+    await expect(duplicate).toBeInvalid();
     await expect(receipt).toHaveTextContent("No Task review recorded");
     await userEvent.clear(duplicate);
     await userEvent.type(duplicate, "T-22");
@@ -1718,7 +1723,8 @@ export const CompareAttempts: Story = {
       await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
         1,
       );
-      await expect(view.getByText("Waiting on you")).toBeVisible();
+      await expect(view.getByText("To review")).toBeVisible();
+      await expect(view.getByText(/Waiting on you/u)).toBeVisible();
     });
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
@@ -1828,7 +1834,8 @@ export const CheckCouldNotBeSaved: Story = {
   args: { state: "served-check-error" },
   async play(context) {
     const { view } = await submitFailedCheck(context);
-    await expect(view.getByText("Waiting on you")).toBeVisible();
+    await expect(view.getByText("To review")).toBeVisible();
+    await expect(view.getByText(/Waiting on you/u)).toBeVisible();
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
       view.queryByRole("region", { name: "No review asked" }),
@@ -2010,7 +2017,7 @@ export const OwnAgentContributor: Story = {
     const view = within(canvasElement);
     await expect(
       await view.findByText(
-        "An owner or admin of Support launch may accept it.",
+        /Version 1\. An owner or admin of Crew launch may accept it\./u,
       ),
     ).toBeVisible();
     await expect(

@@ -195,6 +195,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   waitingOnReviewer?: string;
   pendingVerdict?: boolean;
   decisionError?: string;
+  onClearDecisionError?: () => void;
   verdictConflict?: {
     kind: "already_decided" | "version_changed";
     message: string;
@@ -528,12 +529,29 @@ export function useTask(
   const allowed =
     chosenMode === "cancel"
       ? canCancelTask
-      : chosenMode === "changes" || chosenMode === "decline"
-        ? canDecideResult
-        : canAct;
+      : chosenMode === "changes"
+        ? canDecideResult && canRequestChanges
+        : chosenMode === "decline"
+          ? canDecideResult
+          : canAct;
   const mode = allowed ? chosenMode : "ask";
-  const setMode = props.onModeChange ?? setDraftMode;
-  const openDecision = props.onDecisionOpenChange;
+  const [decisionErrorState, setDecisionErrorState] = useState<{
+    key: string;
+    message: string;
+  }>();
+  const clearVerdictError = () => {
+    if (decisionErrorState !== undefined) setDecisionErrorState(undefined);
+    props.onClearDecisionError?.();
+  };
+  const rawSetMode = props.onModeChange ?? setDraftMode;
+  const setMode = (next: Mode) => {
+    clearVerdictError();
+    rawSetMode(next);
+  };
+  const openDecision = (next: boolean) => {
+    if (next !== decisionOpen) clearVerdictError();
+    props.onDecisionOpenChange(next);
+  };
   const setShowComments = props.onShowCommentsChange;
   const setTab = props.onTabChange;
   const canRequestReview =
@@ -543,9 +561,7 @@ export function useTask(
     request?.kind !== "verdict";
   const decisionAsk =
     canAct &&
-    (canAnswer ||
-      request?.kind === "prompt" ||
-      (request?.kind === "verdict" && canDecideResult)) &&
+    (canAnswer || request?.kind === "prompt") &&
     (request?.kind !== "verdict" || canDecideResult) &&
     (!props.canTakeBackVerdict || props.voidedVerdict)
       ? request
@@ -770,6 +786,7 @@ export function useTask(
       ? display
       : { ...display, facts: resolvedFacts };
   const scene =
+    base.kind !== "delivered" &&
     !canAnswer &&
     request?.kind === "verdict" &&
     request.answerer &&
@@ -805,10 +822,6 @@ export function useTask(
     props.onLatest();
   }
 
-  const [decisionErrorState, setDecisionErrorState] = useState<{
-    key: string;
-    message: string;
-  }>();
   const attempted = useRef<string | undefined>(undefined);
   const permissionKey = props.navigation.permissions
     ? [...props.navigation.permissions].sort().join(",")
@@ -821,9 +834,21 @@ export function useTask(
     currentVerdict,
     canDecideResult,
     canAccept,
+    canRequestChanges,
     props.availability,
     permissionKey,
+    base.viewer,
   );
+  const [trackedEditorKey, setTrackedEditorKey] = useState(resultEditorKey);
+  if (trackedEditorKey !== resultEditorKey) {
+    setTrackedEditorKey(resultEditorKey);
+    if (draftMode === "changes" || draftMode === "decline") {
+      setDraftMode("ask");
+    }
+    if (decisionErrorState !== undefined) {
+      setDecisionErrorState(undefined);
+    }
+  }
   const decisionError =
     decisionErrorState?.key === resultEditorKey
       ? decisionErrorState.message
@@ -831,17 +856,35 @@ export function useTask(
   useEffect(() => {
     attempted.current = undefined;
   }, [resultEditorKey]);
-  const { onDialogChange, onModeChange } = props;
+  const prevEditorKey = useRef(resultEditorKey);
+  const { onClearDecisionError, onDialogChange, onModeChange } = props;
   useEffect(() => {
-    if (canDecideResult) return;
-    if (verdictDialog !== null) onDialogChange(null);
-    if (props.mode === "changes" || props.mode === "decline") {
+    const changed = prevEditorKey.current !== resultEditorKey;
+    prevEditorKey.current = resultEditorKey;
+    if (changed) onClearDecisionError?.();
+    const dialogBlocked =
+      !canDecideResult ||
+      (verdictDialog === "accepted" && !canAccept) ||
+      (verdictDialog === "changes" && !canRequestChanges);
+    if (verdictDialog !== null && (changed || dialogBlocked)) {
+      onDialogChange(null);
+    }
+    const modeBlocked =
+      !canDecideResult || (props.mode === "changes" && !canRequestChanges);
+    if (
+      (props.mode === "changes" || props.mode === "decline") &&
+      (changed || modeBlocked)
+    ) {
       onModeChange?.("ask");
     }
   }, [
+    resultEditorKey,
     canDecideResult,
+    canAccept,
+    canRequestChanges,
     verdictDialog,
     props.mode,
+    onClearDecisionError,
     onDialogChange,
     onModeChange,
   ]);
@@ -856,6 +899,7 @@ export function useTask(
         ? taskDeclineDetails(details, scene.key, props.duplicateTaskKeys)
         : undefined;
     if (next === "declined" && !decline && canDecideResult) {
+      props.onClearDecisionError?.();
       setDecisionErrorState({
         key: resultEditorKey,
         message:
@@ -874,7 +918,7 @@ export function useTask(
     )
       return;
     attempted.current = resultEditorKey;
-    setDecisionErrorState(undefined);
+    clearVerdictError();
     const finishSuccess = () => {
       setAnimateVerdict(!document.activeElement?.matches(":focus-visible"));
       setMode("ask");
@@ -916,6 +960,8 @@ export function useTask(
           return;
         }
         if (answer.conflict === "version_changed") {
+          setMode("ask");
+          props.onDialogChange(null);
           return;
         }
         setDecisionErrorState({
@@ -995,7 +1041,8 @@ export function useTask(
     ...props,
     result,
     resultEditorKey,
-    decisionError: props.decisionError ?? decisionError,
+    decisionError: decisionError ?? props.decisionError,
+    clearDecisionError: clearVerdictError,
     requestError: requestFailure,
     approvalPending: paymentAccepted,
     phone,

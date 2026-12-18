@@ -93,6 +93,7 @@ export type VerdictConflict = {
 type ScopedVerdictState = {
   taskId: string;
   version: number;
+  reviewRevision?: number;
   conflict?: VerdictConflict;
   error?: string;
 };
@@ -109,6 +110,7 @@ export function useTaskReview(
   source: TaskSource,
   allowedCheck: boolean,
   checkVersion: number,
+  viewedVersion: number,
   callbacks: {
     liveResult?: LiveTaskResultBinding;
     onVerified: (
@@ -127,10 +129,6 @@ export function useTaskReview(
   >(undefined);
   const [trackedTask, setTrackedTask] = useState(source.task);
   const [checkRecovery, setCheckRecovery] = useState<TaskCheckRecovery>();
-  if (trackedTask !== source.task) {
-    setTrackedTask(source.task);
-    if (checkRecovery !== undefined) setCheckRecovery(undefined);
-  }
   const checkScope = `${source.task}:${String(checkVersion)}`;
   const activeTask = useRef(source.task);
   const activeCheckScope = useRef(checkScope);
@@ -143,6 +141,12 @@ export function useTaskReview(
   const [verdictPending, setVerdictPending] = useState(false);
   const [decidedNow, setDecidedNow] = useState(false);
   const [verdictState, setVerdictState] = useState<ScopedVerdictState>();
+  if (trackedTask !== source.task) {
+    setTrackedTask(source.task);
+    if (checkRecovery !== undefined) setCheckRecovery(undefined);
+    if (decidedNow) setDecidedNow(false);
+    if (verdictState !== undefined) setVerdictState(undefined);
+  }
   const verdictAttempt = useRef<
     { signature: string; key: string; uncertain: boolean } | undefined
   >(undefined);
@@ -304,6 +308,7 @@ export function useTaskReview(
         setVerdictState({
           taskId: source.task,
           version: submittedVersion,
+          reviewRevision: revision,
           error: message,
         });
         return { ok: false, error: message };
@@ -321,6 +326,7 @@ export function useTaskReview(
         setVerdictState({
           taskId: source.task,
           version: submittedVersion,
+          reviewRevision: revision,
           error: message,
         });
         return { ok: false, error: message };
@@ -350,16 +356,20 @@ export function useTaskReview(
       };
     }
     const { key } = verdictAttempt.current;
+    const callTask = source.task;
     const callScope = `${binding.taskId}:${String(binding.version)}:${String(binding.reviewRevision)}`;
 
     verdictPendingRef.current = true;
     setVerdictPending(true);
     setDecidedNow(false);
     setVerdictState((prior) =>
-      prior?.conflict && prior.taskId === source.task
+      prior?.conflict &&
+      prior.taskId === callTask &&
+      prior.version === submittedVersion
         ? {
-            taskId: source.task,
+            taskId: callTask,
             version: submittedVersion,
+            reviewRevision: revision,
             conflict: prior.conflict,
           }
         : undefined,
@@ -371,7 +381,7 @@ export function useTaskReview(
           decideTaskResultAction({
             namespace: source.namespace,
             space: source.space,
-            task: source.task,
+            task: callTask,
             version: submittedVersion,
             reviewRevision: revision,
             idempotencyKey: key,
@@ -379,27 +389,17 @@ export function useTaskReview(
           }),
         verdictUnavailable,
       );
-      if (activeVerdictScope.current !== callScope) {
+      if (activeTask.current !== callTask) {
         return { ok: false, error: verdictUnavailable };
       }
       if (!answer.ok) {
-        if (answer.code === "unavailable") {
-          verdictAttempt.current = { signature, key, uncertain: true };
-          const message = answer.detail ?? verdictUnavailable;
-          setVerdictState({
-            taskId: source.task,
-            version: submittedVersion,
-            error: message,
-          });
-          return { ok: false, error: message };
-        }
-        verdictAttempt.current = undefined;
         if (answer.code === "request.already_decided") {
+          verdictAttempt.current = undefined;
           const message =
             answer.detail ??
             "Nothing new was recorded. Another reviewer already decided this result.";
           setVerdictState({
-            taskId: source.task,
+            taskId: callTask,
             version: submittedVersion,
             conflict: {
               kind: "already_decided",
@@ -412,12 +412,13 @@ export function useTaskReview(
           return { ok: false, error: message, conflict: "already_decided" };
         }
         if (answer.code === "request.version_changed") {
+          verdictAttempt.current = undefined;
           const message =
             answer.detail ??
             "Nothing was recorded. A newer result version is available.";
           const latestVersion = parseLatestVersionFromDetail(answer.detail);
           setVerdictState({
-            taskId: source.task,
+            taskId: callTask,
             version: submittedVersion,
             conflict: {
               kind: "version_changed",
@@ -430,11 +431,27 @@ export function useTaskReview(
           callbacks.onRefresh();
           return { ok: false, error: message, conflict: "version_changed" };
         }
+        if (answer.code === "unavailable") {
+          verdictAttempt.current =
+            activeVerdictScope.current === callScope
+              ? { signature, key, uncertain: true }
+              : undefined;
+          const message = answer.detail ?? verdictUnavailable;
+          setVerdictState({
+            taskId: callTask,
+            version: submittedVersion,
+            reviewRevision: revision,
+            error: message,
+          });
+          return { ok: false, error: message };
+        }
+        verdictAttempt.current = undefined;
         const message =
           answer.detail ?? "Lorebay couldn’t save this verdict. Try again.";
         setVerdictState({
-          taskId: source.task,
+          taskId: callTask,
           version: submittedVersion,
+          reviewRevision: revision,
           error: message,
         });
         if (STATE_CHANGE_REFUSALS.has(answer.code)) {
@@ -446,7 +463,7 @@ export function useTaskReview(
       setVerdictState(undefined);
       setDecidedNow(true);
       if (
-        answer.value.task_id === source.task &&
+        answer.value.task_id === callTask &&
         answer.value.version === submittedVersion
       ) {
         callbacks.onVerdictApplied?.(answer.value);
@@ -454,12 +471,19 @@ export function useTaskReview(
       callbacks.onRefresh();
       return { ok: true };
     } catch {
-      if (verdictAttempt.current?.signature === signature) {
+      if (activeTask.current !== callTask) {
+        return { ok: false, error: verdictUnavailable };
+      }
+      if (
+        activeVerdictScope.current === callScope &&
+        verdictAttempt.current?.signature === signature
+      ) {
         verdictAttempt.current.uncertain = true;
       }
       setVerdictState({
-        taskId: source.task,
+        taskId: callTask,
         version: submittedVersion,
+        reviewRevision: revision,
         error: verdictUnavailable,
       });
       return { ok: false, error: verdictUnavailable };
@@ -469,10 +493,18 @@ export function useTaskReview(
     }
   }
 
+  const currentRevision = callbacks.liveResult?.reviewRevision;
   const activeConflict =
-    verdictState?.taskId === source.task ? verdictState.conflict : undefined;
+    verdictState?.taskId === source.task &&
+    verdictState.version === viewedVersion
+      ? verdictState.conflict
+      : undefined;
   const activeError =
-    verdictState?.taskId === source.task ? verdictState.error : undefined;
+    verdictState?.taskId === source.task &&
+    verdictState.version === viewedVersion &&
+    verdictState.reviewRevision === currentRevision
+      ? verdictState.error
+      : undefined;
 
   return {
     onTest,
@@ -483,8 +515,23 @@ export function useTaskReview(
     onVerdict,
     pendingVerdict: verdictPending,
     decidedNow,
+    clearDecidedNow: () => {
+      setDecidedNow(false);
+    },
     conflict: activeConflict,
     decisionError: activeError,
+    clearError: () => {
+      setVerdictState((prior) =>
+        prior?.conflict
+          ? {
+              taskId: prior.taskId,
+              version: prior.version,
+              reviewRevision: prior.reviewRevision,
+              conflict: prior.conflict,
+            }
+          : undefined,
+      );
+    },
     clearConflict: () => {
       setVerdictState(undefined);
     },

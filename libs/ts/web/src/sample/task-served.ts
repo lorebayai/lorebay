@@ -156,9 +156,9 @@ const compareV2Scene: Scene = {
   spaceId: "crew",
   kind: "delivered",
   status: "to review",
-  word: "Waiting on you",
+  word: "To review",
   tone: "wait",
-  why: "1 h ago · v2 to review",
+  why: "Waiting on you · 1 h ago · v2 to review",
   key: "T-73",
   title: "Onboarding guide and portal redirect",
   space: "crew",
@@ -236,7 +236,7 @@ const checkErrorScene: Scene = {
   key: "T-75",
   title: "Verify staging portal links",
   viewer: "Elena Ortiz",
-  why: "1 h ago · to review",
+  why: "Waiting on you · 1 h ago · to review",
   headline: "Added staging links across every onboarding note.",
   facts: [
     agentFact("Harbor"),
@@ -258,7 +258,7 @@ const verdictWaitingBase: Omit<
   spaceId: "crew",
   kind: "delivered",
   status: "to review",
-  word: "Waiting on you",
+  word: "To review",
   tone: "wait",
   why: "Waiting on you · 20 m ago · ready for review",
   space: "crew",
@@ -339,6 +339,7 @@ const versionChangedSceneV1: Scene = {
   id: "T-78",
   key: "T-78",
   title: "Onboarding sidebar accessibility check",
+  why: "Waiting on you · 1 h ago · ready for review",
   facts: [
     agentFact("Lark"),
     {
@@ -1342,7 +1343,7 @@ export function servedSample<T extends object>(
     nameVerdictVersion: isVerdictStory ? true : undefined,
     acceptanceAuthority:
       state === "served-own-party-contributor"
-        ? "An owner or admin of Support launch may accept it."
+        ? "An owner or admin of Crew launch may accept it."
         : undefined,
     liveResult:
       isVerdictStory && sceneForState

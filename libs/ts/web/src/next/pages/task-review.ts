@@ -184,10 +184,12 @@ function taskVerdictAuthority(
   reader: string | undefined,
   space: TaskSpaceAccess,
   {
+    writable,
     selected,
     review,
     version,
   }: {
+    writable: boolean;
     selected: TaskResultVersion | undefined;
     review: TaskReviewState | null;
     version: number;
@@ -198,6 +200,7 @@ function taskVerdictAuthority(
     ? selected.review_revision
     : (task.review_revision ?? null);
   const writableLatest =
+    writable &&
     !selected &&
     task.state === "done" &&
     task.result !== null &&
@@ -241,6 +244,7 @@ export function projectCompletedReview(
     selected,
     reader,
     space,
+    writable,
     isSponsor,
     clock,
     taskHref,
@@ -248,6 +252,7 @@ export function projectCompletedReview(
     selected: TaskResultVersion | undefined;
     reader: string | undefined;
     space: TaskSpaceAccess;
+    writable: boolean;
     isSponsor: boolean;
     clock: TaskClock;
     taskHref?: string;
@@ -270,6 +275,7 @@ export function projectCompletedReview(
     standing?.reason ??
     undefined;
   const authority = taskVerdictAuthority(task, reader, space, {
+    writable,
     selected,
     review,
     version,
@@ -371,7 +377,7 @@ export function projectCompletedReview(
     const waitAge = age(activeRequest.asked_at, clock);
     const waitsOnYou = Boolean(reader && waiter?.id === reader);
     const waiterText = waitsOnYou
-      ? undefined
+      ? "Waiting on you"
       : waiter
         ? `Waiting on ${firstName(waiter.name)}`
         : "Waiting for reviewer";
@@ -385,8 +391,10 @@ export function projectCompletedReview(
       ...authority,
       canAnswer: authority.canDecideResult && waitsOnYou,
       waitingOnReviewer:
-        authority.canDecideResult && !waitsOnYou && waiter
-          ? `Waiting on ${firstName(waiter.name)}`
+        authority.canDecideResult && !waitsOnYou
+          ? waiter
+            ? `Waiting on ${firstName(waiter.name)}`
+            : "Waiting for reviewer"
           : undefined,
       ask: {
         taskId: task.task_id,
@@ -405,7 +413,7 @@ export function projectCompletedReview(
       status: {
         kind: "delivered",
         tone: "wait",
-        word: waitsOnYou ? "Waiting on you" : "To review",
+        word: "To review",
         face: !waitsOnYou ? waiter?.name : undefined,
         why: [waiterText, waitAge && `${waitAge} ago`, reviewWords]
           .filter(Boolean)

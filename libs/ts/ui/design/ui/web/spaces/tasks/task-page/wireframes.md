@@ -60,13 +60,13 @@ Story: Request changes.
 
 ## Task page, delivered with no review
 
-Lark delivers the launch week summary to Elena. For an eligible owner or admin, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review`, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks).
+Lark delivers the launch week summary to Elena. For a reader who may accept, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review`, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks).
 
 Story: Task page, delivered with no review.
 
 ## Task page, returned
 
-Elena’s reason appears in status. Miles can copy the next-attempt prompt. The task menu (`More`) gives `Accept result…` (for an eligible owner or admin) and `Decline…` allowed for the current version on page, panel, and phone.
+Elena’s reason appears in status. Miles can copy the next-attempt prompt. The task menu (`More`) gives `Accept result…` (for a reader who may accept) and `Decline…` allowed for the current version on page, panel, and phone.
 
 Story: Task page, returned.
 

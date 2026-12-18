@@ -60,6 +60,7 @@ import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
 import { Header } from "./task-header";
 import {
+  AcceptanceAuthorityNotice,
   AskSponsor,
   currentAction,
   decisionReceipt,
@@ -405,6 +406,7 @@ function TaskPage({
     <div className={css.phoneFacts}>
       <NoReviewerCard view={view} />
       <DeliveredActs view={view} />
+      <AcceptanceAuthorityNotice view={view} />
       <Facts view={view} />
     </div>
   );
@@ -669,11 +671,29 @@ function TaskPage({
     return (
       <article ref={page} className={css.panelBody} data-task-panel="">
         <Header view={view} level={2} />
+        {!view.historyRequest &&
+          view.stale &&
+          !view.verdictDialog &&
+          view.decisionAsk?.kind !== "verdict" &&
+          (view.latestVersion !== undefined ||
+            view.verdictConflict?.kind === "version_changed") && (
+            <Button
+              className={css.latestVersion}
+              variant="primary"
+              size={view.buttonSize}
+              onClick={view.latest}
+            >
+              {view.latestVersion === undefined
+                ? "Review latest version"
+                : `Review version ${String(view.latestVersion)}`}
+            </Button>
+          )}
         <TaskBody view={view} compact />
         {!view.historyRequest && (
           <>
             <NoReviewerCard view={view} />
             <DeliveredActs view={view} />
+            <AcceptanceAuthorityNotice view={view} />
             <Facts view={view} />
           </>
         )}
@@ -689,7 +709,11 @@ function TaskPage({
       <Header view={view} />
       {props.spaceBanner}
       {view.stale &&
-        !view.decisionAsk &&
+        !view.verdictDialog &&
+        !(
+          view.decisionAsk?.kind === "verdict" &&
+          (!phone || view.showDecision)
+        ) &&
         (view.latestVersion !== undefined ||
           view.verdictConflict?.kind === "version_changed") && (
           <Button

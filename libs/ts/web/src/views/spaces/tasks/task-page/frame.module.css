@@ -2,7 +2,7 @@
   min-inline-size: 0;
 }
 
-.status:focus {
+.status:focus:not(:focus-visible) {
   outline: none;
 }
 

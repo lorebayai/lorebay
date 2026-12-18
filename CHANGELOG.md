@@ -79,7 +79,7 @@ that depends on a crate under `libs/rust/` can observe.
   verdicts in history, and record reader verification checks on the latest
   saved result via `POST .../verified/{item}/verify`.
 - Live task pages and side panels record review verdicts (`Accept`, `Request
-  changes`, and `Decline`) against the reviewed result version and holding
+  changes`, and `Decline`) against the reviewed result version and review
   request via `POST .../tasks/{task}/accept`, `return`, and `decline`, enforce
   space acceptance authority, show version-changed and already-decided
   conflicts without silently mutating stale forms, and keep `Earlier verdicts`
@@ -87,7 +87,7 @@ that depends on a crate under `libs/rust/` can observe.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
-  omitted when absent) on `waiting` tasks with an active holding request;
+  omitted when absent) on `waiting` tasks with an active review request;
   OpenAPI `TaskSummaryResponse` and `TaskResponse` expose optional
   `waiting_request`. **Breaking (Library):** `lorebay_core::Task` and
   `lorebay_core::TaskSummary` add the public field `waiting_request:

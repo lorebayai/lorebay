@@ -644,6 +644,7 @@ export function projectTask(
   {
     reader,
     space,
+    writable,
     clock,
     checkpoints,
     result,
@@ -658,6 +659,7 @@ export function projectTask(
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
     space: TaskSpaceAccess;
+    writable: boolean;
     clock: TaskClock;
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
@@ -697,6 +699,7 @@ export function projectTask(
       selected: selectedRow,
       reader,
       space,
+      writable,
       isSponsor,
       clock,
       taskHref,
@@ -752,8 +755,7 @@ export function projectTask(
             ? "returned"
             : review.status.word === "Declined"
               ? "declined"
-              : review.status.word === "To review" ||
-                  review.status.word === "Waiting on you"
+              : review.status.word === "To review"
                 ? "to review"
                 : "delivered",
       ...review.status,

@@ -654,6 +654,15 @@ export function useResultVersions(
         void onChoose(task.result_version);
       }
     },
+    pinVersion: (version: number) => {
+      if (!Number.isInteger(version) || version <= 0) return;
+      setFollowLatest(false);
+      setFailure(undefined);
+      setChosen(version);
+      if (task.state !== "done" || version !== newest) {
+        void onChoose(version);
+      }
+    },
     applyVerifiedItem,
   };
 }

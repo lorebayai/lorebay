@@ -140,6 +140,7 @@ export function TaskClient({
     onVersionChange,
     onSelectChoice,
     selectLatest,
+    pinVersion,
     applyVerifiedItem,
   } = useResultVersions(source, task, tab);
   const permissions = scene.navigation.permissions;
@@ -188,6 +189,7 @@ export function TaskClient({
   const projected = projectTask(task, {
     reader,
     space,
+    writable,
     clock,
     checkpoints,
     result,
@@ -204,24 +206,38 @@ export function TaskClient({
     fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
     downloadUrl,
   });
-  const review = useTaskReview(source, allowCheck, task.result_version, {
-    liveResult: projected.liveResult,
-    onVerified: applyVerifiedItem,
-    onVerdictApplied: (applied) => {
-      setVerdictOverride(applied);
+  const review = useTaskReview(
+    source,
+    allowCheck,
+    task.result_version,
+    version,
+    {
+      liveResult: projected.liveResult,
+      onVerified: applyVerifiedItem,
+      onVerdictApplied: (applied) => {
+        setVerdictOverride(applied);
+      },
+      onVersionChanged: (fromVersion) => {
+        if (fromVersion > 0) pinVersion(fromVersion);
+      },
+      onRefresh: () => {
+        router.refresh();
+      },
     },
-    onVersionChanged: (fromVersion) => {
-      if (fromVersion > 0) onSelectChoice(`saved:${String(fromVersion)}`);
-    },
-    onRefresh: () => {
-      router.refresh();
-    },
-  });
+  );
   const versionConflict = review.conflict;
   const staleVersion =
     versionConflict?.kind === "version_changed" &&
     versionConflict.fromVersion === version
       ? versionConflict
+      : undefined;
+  const newerResultVersion =
+    task.result_version > version ? task.result_version : undefined;
+  const latestVersion = staleVersion
+    ? Math.max(newerResultVersion ?? 0, staleVersion.latestVersion ?? 0) ||
+      undefined
+    : task.result_version > 0
+      ? task.result_version
       : undefined;
   const activeAskKey = projected.scene.ask
     ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
@@ -243,10 +259,7 @@ export function TaskClient({
       device={phone ? "phone" : "desktop"}
       availability="ready"
       version={version}
-      latestVersion={
-        (task.result_version > 0 ? task.result_version : undefined) ??
-        staleVersion?.latestVersion
-      }
+      latestVersion={latestVersion}
       resultVersions={
         task.state === "planned"
           ? undefined
@@ -260,6 +273,7 @@ export function TaskClient({
       onSelectChoice={(choiceKey) => {
         review.clearCheckRecovery();
         review.clearConflict();
+        review.clearDecidedNow();
         onSelectChoice(choiceKey);
       }}
       versionPage={versionPage}
@@ -267,6 +281,7 @@ export function TaskClient({
       onVersionChange={(nextVersion) => {
         review.clearCheckRecovery();
         review.clearConflict();
+        review.clearDecidedNow();
         onVersionChange(nextVersion);
       }}
       tab={tab}
@@ -281,9 +296,12 @@ export function TaskClient({
       onModeChange={(next) => {
         cancel.setOpen(next === "cancel");
         if (next !== "cancel") setMode(next);
+        review.clearError();
+        review.clearDecidedNow();
       }}
       pendingVerdict={review.pendingVerdict}
       decisionError={review.decisionError}
+      onClearDecisionError={review.clearError}
       verdictConflict={versionConflict}
       decidedNow={review.decidedNow}
       cancelPending={cancel.pending}
@@ -306,14 +324,23 @@ export function TaskClient({
       onPreviewFileChange={setPreviewFile}
       onResultFileChange={noop}
       decisionOpen={decisionOpen}
-      onDecisionOpenChange={setDecisionOpen}
+      onDecisionOpenChange={(next) => {
+        setDecisionOpen(next);
+        review.clearError();
+        if (next) review.clearDecidedNow();
+      }}
       dialog={dialog}
-      onDialogChange={setDialog}
+      onDialogChange={(next) => {
+        setDialog(next);
+        review.clearError();
+        if (next !== null) review.clearDecidedNow();
+      }}
       onShowCommentsChange={noop}
       onStepUpChange={noop}
       onLatest={() => {
         review.clearCheckRecovery();
         review.clearConflict();
+        review.clearDecidedNow();
         if (
           staleVersion?.latestVersion &&
           staleVersion.latestVersion > task.result_version

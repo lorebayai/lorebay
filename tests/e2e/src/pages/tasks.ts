@@ -37,10 +37,15 @@ export class TaskPage {
     return panel;
   }
 
-  async closePanel(panel: Locator, expected: string): Promise<void> {
-    await this.page.keyboard.press("Escape");
-    await expect(panel).toBeHidden();
-    await this.expectAt(expected);
+  async closePanel(panel?: Locator, expected?: string): Promise<void> {
+    if (panel) {
+      await this.page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      if (expected !== undefined) await this.expectAt(expected);
+      return;
+    }
+    await this.panel().getByRole("button", { name: /Close/u }).click();
+    await expect(this.panel()).toHaveCount(0);
   }
 
   async openList(namespace: string, space: string): Promise<void> {
@@ -161,11 +166,6 @@ export class TaskPage {
     await scope
       .getByRole("button", { name: /^(Send|Request) changes$/u })
       .click();
-  }
-
-  async closePanel(): Promise<void> {
-    await this.panel().getByRole("button", { name: /Close/u }).click();
-    await expect(this.panel()).toHaveCount(0);
   }
 
   async selectResultVersion(label: string): Promise<void> {

@@ -100,7 +100,6 @@ import {
   servedChoiceSnapshot,
   servedReleased,
   servedScenes,
-  versionChangedSceneV2,
 } from "./task-served";
 import { useServedCancel, useServedOutline } from "./task-served-session";
 import styles from "./task-story.module.css";
@@ -1171,7 +1170,12 @@ function TaskState({
           ? `Waiting on ${task.waiter}${record.canAccept ? " · You can also decide" : ""}`
           : sample.waitingOnReviewer
       }
-      nameVerdictVersion={record ? true : undefined}
+      nameVerdictVersion={
+        ("nameVerdictVersion" in sample &&
+        typeof sample.nameVerdictVersion === "boolean"
+          ? sample.nameVerdictVersion
+          : undefined) ?? (record || scene.kind === "result" ? true : undefined)
+      }
       canAct={canAct}
       canAccept={
         servedVerdictConflict?.kind === "already_decided"
@@ -1194,7 +1198,12 @@ function TaskState({
           scene.viewer === scene.sponsor)
       }
       canDecideResult={
-        record?.canReview ?? sample.canDecideResult ?? sample.canAct
+        record?.canReview ??
+        ("canDecideResult" in sample &&
+        typeof sample.canDecideResult === "boolean"
+          ? sample.canDecideResult
+          : undefined) ??
+        sample.canAct
       }
       liveResult={
         sample.liveResult &&
@@ -1202,9 +1211,26 @@ function TaskState({
           activeVersion === servedLatestVersion)
           ? { ...sample.liveResult, version: activeVersion }
           : sample.liveResult
+            ? sample.liveResult
+            : !record &&
+                !served &&
+                (scene.kind === "delivered" || scene.kind === "result") &&
+                !historical &&
+                !sample.stale &&
+                activeVersion > 0
+              ? {
+                  spaceId: scene.spaceId,
+                  taskId: scene.id,
+                  version: activeVersion,
+                  reviewRevision: 0,
+                }
+              : undefined
       }
       pendingVerdict={servedPendingVerdict}
       decisionError={servedDecisionError}
+      onClearDecisionError={() => {
+        setServedDecisionError(undefined);
+      }}
       verdictConflict={servedVerdictConflict}
       content={{
         ...(servedSnapshot?.content ?? sample.content),
@@ -1235,6 +1261,7 @@ function TaskState({
         setServedVerdictConflict(undefined);
         setServedDecisionError(undefined);
         setServedSceneOverride(undefined);
+        setDecidedNow(false);
         setSelectedChoice(choiceKey);
         const choices = servedChoicesOverride ?? sample.resultChoices;
         const choice = choices?.find(({ key }) => key === choiceKey);
@@ -1277,23 +1304,39 @@ function TaskState({
       resultFile={resultFile}
       onResultFileChange={setResultFile}
       version={activeVersion}
-      onVersionChange={setVersion}
+      onVersionChange={(next) => {
+        setServedVerdictConflict(undefined);
+        setServedDecisionError(undefined);
+        setServedSceneOverride(undefined);
+        setDecidedNow(false);
+        setVersion(next);
+      }}
       chapter={chapter}
       onChapterChange={setChapter}
       historyPage={outline?.historyPage}
       mode={mode}
       onModeChange={(next) => {
         servedCancel?.reset();
+        setServedDecisionError(undefined);
+        setDecidedNow(false);
         setMode(next);
       }}
       dialog={dialog}
       onDialogChange={(next) => {
-        if (next) setVerdictBasis(readBasis);
+        if (next) {
+          setVerdictBasis(readBasis);
+          setDecidedNow(false);
+        }
+        setServedDecisionError(undefined);
         setDialog(next);
       }}
       decisionOpen={decisionOpen}
       onDecisionOpenChange={(open) => {
-        if (open) setVerdictBasis(readBasis);
+        if (open) {
+          setVerdictBasis(readBasis);
+          setDecidedNow(false);
+        }
+        setServedDecisionError(undefined);
         setDecisionOpen(open);
       }}
       stepUp={stepUp}
@@ -1489,7 +1532,32 @@ function TaskState({
               ask: undefined,
             });
           } else if (next === "accepted") {
-            setServedSceneOverride(versionChangedSceneV2);
+            setServedSceneOverride({
+              ...baseScene,
+              status: "accepted",
+              word: "Accepted",
+              tone: "ok",
+              statusBy: scene.viewer,
+              verdictChannel: "on the web",
+              verdictWords: true,
+              why: `${scene.viewer.split(" ")[0] ?? scene.viewer}, on the web · just now`,
+              ask: undefined,
+            });
+          } else {
+            const cleanReason = (note ?? taskVerdictReason(details))?.trim();
+            setServedSceneOverride({
+              ...baseScene,
+              status: "returned",
+              word: "Returned",
+              tone: "risk",
+              statusBy: scene.viewer,
+              verdictChannel: "on the web",
+              verdictWords: true,
+              why: cleanReason
+                ? `returned by ${scene.viewer} · just now · ${cleanReason}`
+                : `returned by ${scene.viewer} · just now`,
+              ask: undefined,
+            });
           }
           setDecidedNow(true);
           return { ok: true };
