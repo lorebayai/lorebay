@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, JoinType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -87,7 +87,14 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .filter(proposal::Column::RequestId.is_in(requests.iter().copied()))
             .order_by_asc(proposal::Column::CreatedAt)
             .order_by_asc(proposal::Column::Id)
-            .find_also_related(entry::Entity)
+            .select_also(entry::Entity)
+            .join(
+                JoinType::LeftJoin,
+                proposal::Entity::belongs_to(entry::Entity)
+                    .from(proposal::Column::KnowledgeId)
+                    .to(entry::Column::Id)
+                    .into(),
+            )
             .all(self.connection)
             .await
     }

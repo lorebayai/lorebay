@@ -46,6 +46,16 @@ pub struct StepUpWait {
     pub detail: String,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct LockedProposalChild {
+    pub parent: person_request::Model,
+    pub proposal: proposal::Model,
+    pub identity: SpaceIdentity,
+    pub entry: entry::Model,
+    pub duplicate: Option<entry::Model>,
+}
+
 pub async fn approve_person_request(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -61,12 +71,17 @@ pub async fn approve_person_request(
         )
         .await??;
     validate_proposal_hash(&hash)?;
-    let (parent, model, _, _, entry) = decision_person_request(
+    let LockedProposalChild {
+        parent,
+        proposal: model,
+        entry,
+        ..
+    } = decision_person_request(
         write,
         caller,
         space,
         proposal_id,
-        WriteOperation::ApprovePersonRequest,
+        (WriteOperation::ApprovePersonRequest, None),
     )
     .await?;
     let parent_space_id = parent
@@ -118,8 +133,20 @@ pub async fn reject_person_request(
     write
         .begin_operation(caller, operation, CallTarget::Space(space))
         .await??;
-    let (parent, mut model, _, _, entry) =
-        decision_person_request(write, caller, space, proposal_id, operation).await?;
+    let LockedProposalChild {
+        parent,
+        proposal: mut model,
+        entry,
+        duplicate: duplicate_entry,
+        ..
+    } = decision_person_request(
+        write,
+        caller,
+        space,
+        proposal_id,
+        (operation, rejection.duplicate_of.as_ref()),
+    )
+    .await?;
     let parent_space_id = parent
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
@@ -127,12 +154,11 @@ pub async fn reject_person_request(
         .number
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no key number"))?;
     check_hash(write, caller, &parent, &model, &rejection.hash).await?;
-    let duplicate = resolve_duplicate_entry(
-        write.transaction(),
+    let duplicate = validate_duplicate_entry(
         parent_space_id,
         rejection.duplicate_of.as_ref(),
-    )
-    .await?;
+        duplicate_entry,
+    )?;
     model.decline_duplicate_of = duplicate;
     model.decline_reason = rejection.reason.map(|reason| reason.as_str().into());
     let (rejection, removed) = clean_rejection(rejection, &format_key(KeyKind::Request, number))?;
@@ -223,17 +249,8 @@ async fn decision_person_request(
     caller: &Caller,
     space: &str,
     proposal_id: &str,
-    operation: WriteOperation,
-) -> Result<
-    (
-        person_request::Model,
-        proposal::Model,
-        SpaceIdentity,
-        SpaceRole,
-        entry::Model,
-    ),
-    PersonRequestError,
-> {
+    (operation, duplicate_of): (WriteOperation, Option<&super::KnowledgeTarget>),
+) -> Result<LockedProposalChild, PersonRequestError> {
     let space = super::space_access::check_space(write.access(), caller, space, READ_ROLES).await?;
     caller.person()?;
     let observed = KnowledgeProposalRepository::builder()
@@ -243,12 +260,14 @@ async fn decision_person_request(
         .await?
         .filter(|proposal| proposal.space_id == space.space.id)
         .ok_or(PersonRequestError::NotFound)?;
+    let duplicate_id =
+        resolve_candidate_duplicate_id(write.transaction(), space.space.id, duplicate_of).await?;
     lock_parent_child(
         write,
         caller,
         &space.space.id.to_string(),
         ItemRef::Id(&observed.request_id.to_string()),
-        (&observed.id.to_string(), operation),
+        (&observed.id.to_string(), operation, duplicate_id),
     )
     .await
 }
@@ -258,17 +277,8 @@ pub(super) async fn lock_parent_child(
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
-    (child, operation): (&str, WriteOperation),
-) -> Result<
-    (
-        person_request::Model,
-        proposal::Model,
-        SpaceIdentity,
-        SpaceRole,
-        entry::Model,
-    ),
-    PersonRequestError,
-> {
+    (child, operation, duplicate_id): (&str, WriteOperation, Option<Uuid>),
+) -> Result<LockedProposalChild, PersonRequestError> {
     let space = lock_request_space(write, caller, space, READ_ROLES).await?;
     if space.role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());
@@ -295,15 +305,25 @@ pub(super) async fn lock_parent_child(
         .await?
         .filter(|child| child.request_id == observed.id)
         .ok_or(PersonRequestError::NotFound)?;
-    let (parent, entry) =
-        lock_proposal_parent(write, &observed, &child_observed, operation).await?;
+    let (parent, entry, duplicate) = lock_proposal_parent(
+        write,
+        space.space.tenant_id,
+        (&observed, &child_observed),
+        (operation, duplicate_id),
+    )
+    .await?;
     let child = proposals
         .locked(parent.id, child)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     check_parent_child_state(write, caller, (&space, &parent, &child, &entry), operation).await?;
-    let role = space.role;
-    Ok((parent, child, space.into(), role, entry))
+    Ok(LockedProposalChild {
+        parent,
+        proposal: child,
+        identity: space.into(),
+        entry,
+        duplicate,
+    })
 }
 
 async fn check_parent_child_state(
@@ -633,7 +653,7 @@ async fn apply_bound_proposal(
     Ok(BoundProposalApply::Applied(entry))
 }
 
-async fn resolve_duplicate_entry(
+async fn resolve_candidate_duplicate_id(
     tx: &DatabaseTransaction,
     space: Uuid,
     target: Option<&super::KnowledgeTarget>,
@@ -641,36 +661,89 @@ async fn resolve_duplicate_entry(
     let Some(target) = target else {
         return Ok(None);
     };
+    Ok(KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .target(&space.to_string(), target, false)
+        .await?
+        .map(|entry| entry.id))
+}
+
+fn validate_duplicate_entry(
+    space: Uuid,
+    requested: Option<&super::KnowledgeTarget>,
+    locked: Option<entry::Model>,
+) -> Result<Option<Uuid>, PersonRequestError> {
+    if requested.is_none() {
+        return Ok(None);
+    }
     Ok(Some(
-        KnowledgeRepository::builder()
-            .connection(tx)
-            .build()
-            .target(&space.to_string(), target, false)
-            .await?
-            .filter(|entry| entry.latest_version.is_some() && entry.deleted_at.is_none())
+        locked
+            .filter(|entry| {
+                entry.space_id == space
+                    && entry.latest_version.is_some()
+                    && entry.deleted_at.is_none()
+            })
             .ok_or(PersonRequestError::InvalidDuplicateOf)?
             .id,
     ))
 }
 
+async fn lock_knowledge_entries(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    entry_id: Uuid,
+    duplicate_id: Option<Uuid>,
+) -> Result<(entry::Model, Option<entry::Model>), PersonRequestError> {
+    let knowledge = KnowledgeRepository::builder()
+        .connection(transaction)
+        .build();
+    let Some(dup_id) = duplicate_id.filter(|&id| id != entry_id) else {
+        let entry = knowledge
+            .lock_by_id(&entry_id.to_string())
+            .await?
+            .ok_or(PersonRequestError::NotFound)?;
+        let dup = duplicate_id.map(|_| entry.clone());
+        return Ok((entry, dup));
+    };
+    // Lock same-table knowledge rows in ascending UUID order so cross-duplicate rejections cannot deadlock.
+    let (entry, dup) = if dup_id < entry_id {
+        let dup = knowledge.lock_key_share_by_id(tenant_id, dup_id).await?;
+        let entry = knowledge
+            .lock_by_id(&entry_id.to_string())
+            .await?
+            .ok_or(PersonRequestError::NotFound)?;
+        (entry, dup)
+    } else {
+        let entry = knowledge
+            .lock_by_id(&entry_id.to_string())
+            .await?
+            .ok_or(PersonRequestError::NotFound)?;
+        let dup = knowledge.lock_key_share_by_id(tenant_id, dup_id).await?;
+        (entry, dup)
+    };
+    Ok((entry, dup))
+}
+
 async fn lock_proposal_parent(
     write: &Write<'_>,
-    observed: &person_request::Model,
-    child_observed: &proposal::Model,
-    operation: WriteOperation,
-) -> Result<(person_request::Model, entry::Model), PersonRequestError> {
+    tenant_id: Uuid,
+    (observed, child_observed): (&person_request::Model, &proposal::Model),
+    (operation, duplicate_id): (WriteOperation, Option<Uuid>),
+) -> Result<(person_request::Model, entry::Model, Option<entry::Model>), PersonRequestError> {
     let proposals = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build();
     let requests = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let entry = KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_by_id(&child_observed.knowledge_id.to_string())
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
+    let (entry, duplicate) = lock_knowledge_entries(
+        write.transaction(),
+        tenant_id,
+        child_observed.knowledge_id,
+        duplicate_id,
+    )
+    .await?;
     let mut ids =
         if child_observed.action == "delete" && operation == WriteOperation::ApprovePersonRequest {
             proposals.pending_parent_ids_for_entry(entry.id).await?
@@ -687,7 +760,7 @@ async fn lock_proposal_parent(
     if operation == WriteOperation::ApprovePersonRequest {
         proposals.pending_for_entry_locked(entry.id).await?;
     }
-    Ok((parent, entry))
+    Ok((parent, entry, duplicate))
 }
 
 fn clean_rejection(

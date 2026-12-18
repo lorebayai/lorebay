@@ -7,6 +7,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    pub tenant_id: Uuid,
     pub space_id: Uuid,
     pub request_id: Uuid,
     #[sea_orm(column_type = "Text")]
@@ -52,24 +53,56 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space::Entity",
-        from = "Column::SpaceId",
-        to = "super::space::Column::Id",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     Space,
     #[sea_orm(
         belongs_to = "super::space_knowledge::Entity",
-        from = "Column::KnowledgeId",
-        to = "super::space_knowledge::Column::Id",
+        from = "(Column::TenantId, Column::DeclineDuplicateOf)",
+        to = "(super::space_knowledge::Column::TenantId, super::space_knowledge::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
-    SpaceKnowledge,
+    SpaceKnowledge2,
+    #[sea_orm(
+        belongs_to = "super::space_knowledge::Entity",
+        from = "(Column::TenantId, Column::KnowledgeId)",
+        to = "(super::space_knowledge::Column::TenantId, super::space_knowledge::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceKnowledge1,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::DecidedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson3,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::RequestedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson2,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::RevisedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson1,
     #[sea_orm(
         belongs_to = "super::space_person_request::Entity",
-        from = "Column::RequestId",
-        to = "super::space_person_request::Column::Id",
+        from = "(Column::TenantId, Column::RequestId)",
+        to = "(super::space_person_request::Column::TenantId, super::space_person_request::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
@@ -79,12 +112,6 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
-    }
-}
-
-impl Related<super::space_knowledge::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpaceKnowledge.def()
     }
 }
 
