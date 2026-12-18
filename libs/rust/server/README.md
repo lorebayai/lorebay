@@ -13,7 +13,7 @@ constructs library, auth and Web API states, returning the Public router
 without binding listeners. Both entry points insert absent `server_setting`
 defaults (unlimited quotas, everyone as creators and admins as ownerless takers,
 keeping existing values and timestamps), include `digest_defaults_consumer` and
-backfill missing account digest defaults before directory bootstrap. It adds
+notification consumers and delivery, relay, digest and retention jobs backed by `default_notifier` and `ServerNotificationDirectory`, and backfill missing account digest defaults before directory bootstrap. It adds
 health, readiness, discovery, OpenAPI and problem fallback routes. With
 `org.bootstrap` on, `finish_write` creates or renames the org (empty batch when
 unchanged; `users_file` needs `users_file_accounts` without custom `account_store`).

@@ -8,6 +8,22 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Notification log consumption and email delivery in `lorebay-server`:
+  `ServerBuilder::build` now constructs the configured `Notifier` (`NoNotifier`
+  or `MailgunNotifier` when `notifier.adapter` is `"mailgun"`, falling back to
+  `NoNotifier` and logging errors on invalid credentials or keys without key
+  material), runs one `NotificationConsumer` per active or building generation
+  instance over Core and Auth stores, and registers `DeliveryWorker`,
+  `RelayCopyJob`, `DigestJob` and `NotificationRetentionJob` while keeping the
+  `notifications`, `unsubscribe` and `inbox` release surfaces off by default;
+  adds `lorebay_core::{read_notifications_in, notification_names_in,
+  namespace_slugs_in, NotificationReadCandidate, NotificationObjectKind,
+  NotificationReadDecision, RelayDecisionRead}`, `lorebay_auth::{agent_names_in,
+  sign_in_names_in}` and `lorebay_testkit::MailStub`.
+- **Breaking (Library):** `lorebay_notifications::consumers` now takes
+  `(registry, settings, instances)` and `lorebay_notifications::jobs` now takes
+  `(registry, settings, bus, digest_timer)`.
+
 - Task result verdicts (`accept`, `return`, and `decline`) across the Web API,
   MCP (`accept_task`, `return_task`, and `decline_task` refusing agents on
   reachable spaces with `caller.person_only`), and CLI

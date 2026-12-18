@@ -43,7 +43,6 @@ pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 10;
 pub const INBOX_KIND: &str = "inbox";
 
-// TODO(#597): register with the server's types, directory, bus and release gates.
 /// Turns events into Inbox updates and delivery intents for each moment's recipients.
 /// Its Inbox hints drain after commit, and recovery resyncs from committed scopes.
 pub struct NotificationConsumer {

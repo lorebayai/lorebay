@@ -47,6 +47,8 @@ chrono.workspace = true
 jiff.workspace = true
 lorebay-core.workspace = true
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
+lorebay-notifications.workspace = true
+lorebay-storage.workspace = true
 lorebay-testkit.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
