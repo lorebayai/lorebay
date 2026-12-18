@@ -159,7 +159,7 @@ export function ShareStep({
         </Field>
       )}
       <Field invalid={Boolean(pathError)}>
-        <FieldLabel>Where in Knowledge</FieldLabel>
+        <FieldLabel>Path</FieldLabel>
         <Input
           ref={pathField}
           dir="auto"
@@ -177,11 +177,11 @@ export function ShareStep({
         {pathError && <FieldError match>{pathError}</FieldError>}
       </Field>
       <Field invalid={Boolean(summaryError)}>
-        <FieldLabel>One-line summary</FieldLabel>
+        <FieldLabel>Summary</FieldLabel>
         <Input
           ref={summaryField}
           dir="auto"
-          placeholder="Why this rule should move into Knowledge"
+          placeholder="One-line summary for reviewers"
           readOnly={previewing}
           value={summary}
           onValueChange={(next) => {
@@ -209,7 +209,7 @@ export function ShareStep({
               loading={previewing}
               onClick={preview}
             >
-              Next
+              Preview
             </Button>
           )
         }
@@ -249,8 +249,8 @@ export function SharePreview({
       <Removals removed={preview.removed} />
       <DescriptionList
         items={[
-          { term: "Proposed entry", description: preview.name },
-          { term: "Where in Knowledge", description: preview.path },
+          { term: "Name", description: preview.name },
+          { term: "Path", description: preview.path },
           { term: "Summary", description: preview.summary },
         ]}
       />

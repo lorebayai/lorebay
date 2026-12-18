@@ -262,6 +262,255 @@ export const WorstCasePhone: Story = {
   name: "Worst case on a phone",
 };
 
+async function pickLines(panel: Panel, first: number, last: number) {
+  const list = await panel.findByRole("listbox", { name: "Lines to share" });
+  const options = await within(list).findAllByRole("option");
+  const start = options.at(first - 1);
+  const end = options.at(last - 1);
+  if (!start || !end) {
+    throw new Error(`Expected lines ${String(first)}..${String(last)}`);
+  }
+  await userEvent.click(start);
+  if (last !== first) await userEvent.click(end);
+}
+
+async function fillShare(
+  panel: Panel,
+  {
+    first = 1,
+    last = 2,
+    path,
+    summary,
+  }: { first?: number; last?: number; path: string; summary: string },
+) {
+  await press(panel, "Propose to Knowledge");
+  await pickLines(panel, first, last);
+  await userEvent.type(await panel.findByLabelText("Path"), path);
+  await userEvent.type(await panel.findByLabelText("Summary"), summary);
+}
+
+export const Suggestion: Story = {
+  ...story("suggestion", async (panel) => {
+    await panel.findByText("Proposed text");
+    await panel.findByRole("button", { name: "Approve" });
+  }),
+  name: "Suggestion waiting",
+};
+export const SuggestionPhone: Story = {
+  ...onPhone(Suggestion),
+  name: "Suggestion waiting on a phone",
+};
+
+export const FirstSuggestion: Story = {
+  ...story("suggestion-empty", async (panel) => {
+    await panel.findByText("No Personal context in this space.");
+    await panel.findByText("Proposed text");
+  }),
+  name: "Suggestion with no saved text",
+};
+export const FirstSuggestionPhone: Story = {
+  ...onPhone(FirstSuggestion),
+  name: "Suggestion with no saved text on a phone",
+};
+
+export const ReadOnlySpaceSuggestion: Story = {
+  ...story(
+    "archived-suggestion",
+    async (panel) => {
+      await panel.findByText("Proposed text");
+      await panel.findByRole("button", { name: "Decline" });
+      await expect(panel.queryByRole("button", { name: "Approve" })).toBeNull();
+    },
+    "readonly",
+  ),
+  name: "Suggestion in a read-only space",
+};
+export const ReadOnlySpaceSuggestionPhone: Story = {
+  ...onPhone(ReadOnlySpaceSuggestion),
+  name: "Suggestion in a read-only space on a phone",
+};
+
+export const ReadOnlySpaceFirstSuggestion: Story = {
+  ...story(
+    "archived-suggestion-empty",
+    async (panel) => {
+      await panel.findByText("No Personal context in this space.");
+      await panel.findByRole("button", { name: "Decline" });
+      await expect(panel.queryByRole("button", { name: "Approve" })).toBeNull();
+    },
+    "readonly",
+  ),
+  name: "Suggestion with no saved text in a read-only space",
+};
+export const ReadOnlySpaceFirstSuggestionPhone: Story = {
+  ...onPhone(ReadOnlySpaceFirstSuggestion),
+  name: "Suggestion with no saved text in a read-only space on a phone",
+};
+
+export const ChoosingLines: Story = {
+  ...story("saved", async (panel) => {
+    await fillShare(panel, {
+      first: 1,
+      last: 3,
+      path: "pricing/partner-rules",
+      summary: "Pricing rules and product naming for partners.",
+    });
+    await panel.findByText("Lines 1 to 3 selected.");
+  }),
+  name: "Choosing lines",
+};
+export const ChoosingLinesPhone: Story = {
+  ...onPhone(ChoosingLines),
+  name: "Choosing lines on a phone",
+};
+
+export const PathTaken: Story = {
+  ...story("saved", async (panel) => {
+    await fillShare(panel, {
+      path: "pricing/discounts",
+      summary: "Quote partner prices in whole euros.",
+    });
+    await press(panel, "Preview");
+    await panel.findByText('The path "pricing/discounts" already exists.');
+  }),
+  name: "Path already taken",
+};
+export const PathTakenPhone: Story = {
+  ...onPhone(PathTaken),
+  name: "Path already taken on a phone",
+};
+
+export const BeforeSending: Story = {
+  ...story("saved", async (panel) => {
+    await fillShare(panel, {
+      first: 2,
+      last: 3,
+      path: "pricing/prices-and-names",
+      summary: "How we write prices and name the field app.",
+    });
+    await press(panel, "Preview");
+    await panel.findByText("Review before sending");
+    await panel.findByRole("button", { name: "Send for review" });
+  }),
+  name: "Review before sending",
+};
+export const BeforeSendingPhone: Story = {
+  ...onPhone(BeforeSending),
+  name: "Review before sending on a phone",
+};
+
+export const SummarySecretRemoved: Story = {
+  ...story("saved", async (panel) => {
+    await fillShare(panel, {
+      first: 5,
+      last: 5,
+      path: "pricing/partner-review",
+      summary: "Partner rule password: harvest-42-lantern",
+    });
+    await press(panel, "Preview");
+    await panel.findByText("1 secret removed from the summary. Rotate it.");
+  }),
+  name: "Review with a secret removed from the summary",
+};
+export const SummarySecretRemovedPhone: Story = {
+  ...onPhone(SummarySecretRemoved),
+  name: "Review with a secret removed from the summary on a phone",
+};
+
+export const AfterSending: Story = {
+  ...story("saved", async (panel) => {
+    await fillShare(panel, {
+      first: 2,
+      last: 3,
+      path: "pricing/prices-and-names",
+      summary: "How we write prices and name the field app.",
+    });
+    await press(panel, "Preview");
+    await press(panel, "Send for review");
+    await panel.findByText("Sent for review");
+    await panel.findByText("What stays");
+  }),
+  name: "After sending",
+};
+export const AfterSendingPhone: Story = {
+  ...onPhone(AfterSending),
+  name: "After sending on a phone",
+};
+
+export const RemovingEverything: Story = {
+  ...story("saved", async (panel) => {
+    await fillShare(panel, {
+      first: 1,
+      last: 6,
+      path: "pricing/crew-rules",
+      summary: "Move all Crew guidance into Knowledge.",
+    });
+    await press(panel, "Preview");
+    await press(panel, "Send for review");
+    await panel.findByRole("button", { name: "Remove everything" });
+  }),
+  name: "Removing every line",
+};
+export const RemovingEverythingPhone: Story = {
+  ...onPhone(RemovingEverything),
+  name: "Removing every line on a phone",
+};
+
+export const ChangedWhileChoosing: Story = {
+  ...story("changed", async (panel) => {
+    await fillShare(panel, {
+      path: "pricing/prices-and-names",
+      summary: "How we write prices and name the field app.",
+    });
+    await press(panel, "Preview");
+    await panel.findByText(
+      "Your Personal context changed. Read it again before continuing.",
+    );
+    await panel.findByText("Choose the first line.");
+  }),
+  name: "Changed while choosing lines",
+};
+export const ChangedWhileChoosingPhone: Story = {
+  ...onPhone(ChangedWhileChoosing),
+  name: "Changed while choosing lines on a phone",
+};
+
+export const WorstCaseSuggestion: Story = {
+  ...story("worst-suggestion", async (panel) => {
+    await panel.findByText("Proposed text");
+    await panel.findByText(/unbedingt vorab/u);
+  }),
+  name: "Worst case suggestion",
+};
+export const WorstCaseSuggestionPhone: Story = {
+  ...onPhone(WorstCaseSuggestion),
+  name: "Worst case suggestion on a phone",
+};
+
+export const WorstCaseSending: Story = {
+  ...story("worst", async (panel) => {
+    await press(panel, "Propose to Knowledge");
+    await pickLines(panel, 1, 3);
+    const pathField = await panel.findByLabelText("Path");
+    await userEvent.click(pathField);
+    await userEvent.paste(
+      "operations/onboarding/global-revenue-operations/partner-settlement-and-rebate-schedules/quarterly-reconciliation-exception-handling-procedures",
+    );
+    const summaryField = await panel.findByLabelText("Summary");
+    await userEvent.click(summaryField);
+    await userEvent.paste(
+      "Schadensersatzansprüche-Rückerstattungsbedingungen-Ausnahmeregelung: https://rowanfield.example/handbook/partner-refunds/outside-the-eu/before-the-holiday-cutoff/approval-thresholds",
+    );
+    await press(panel, "Preview");
+    await panel.findByText("Review before sending");
+  }),
+  name: "Worst case review before sending",
+};
+export const WorstCaseSendingPhone: Story = {
+  ...onPhone(WorstCaseSending),
+  name: "Worst case review before sending on a phone",
+};
+
 export const ClearsOnClose: Story = {
   ...story("saved", async (panel, page) => {
     await write(panel, revised);

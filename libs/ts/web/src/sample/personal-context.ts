@@ -1,11 +1,12 @@
 import { agent, world } from "@lorebay/ui/story-data";
-import type { PersonalContextProps } from "../views/spaces/knowledge/personal-context/personal-context-panel";
-import type {
-  PersonalContextAccess,
-  PersonalContextDocument,
-  PersonalContextRemoval,
-  PersonalContextWriter,
+import {
+  textIn,
+  type PersonalContextAccess,
+  type PersonalContextDocument,
+  type PersonalContextRemoval,
+  type PersonalContextWriter,
 } from "../views/spaces/knowledge/personal-context/personal-context-model";
+import type { PersonalContextProps } from "../views/spaces/knowledge/personal-context/personal-context-panel";
 import { requiredFixture } from "./required-fixture";
 
 const spaceName = "Crew launch";
@@ -14,12 +15,13 @@ const disclosure =
   "Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in My agents. Each tool's own data terms apply. Anyone with database access can read the stored text.";
 const changedText =
   "Your Personal context changed. Read it again before continuing.";
+const proposalChangedText = "That suggestion is no longer waiting.";
 const withheld = "[secret removed by Lorebay]";
 
 const reader = { id: "elena", name: world.me.name };
 const person: PersonalContextWriter = { kind: "person", ...reader };
 
-function writerFor(name: string): PersonalContextWriter {
+function agentFor(name: string): PersonalContextWriter {
   const record = requiredFixture(agent(name), `agent ${name}`);
   return {
     kind: "agent",
@@ -37,6 +39,16 @@ const savedText = [
   "I review anything about partner pricing before it goes out.",
   "Meeting notes: decisions first, then who does what.",
 ].join("\n");
+
+const suggestedText = [
+  "Keep replies to three bullets, then the numbers.",
+  "Quote prices in euros, including cents.",
+  "Call the field app “Crew” in internal notes, never “the scheduler”.",
+  "",
+  "Flag renewals 30 days ahead.",
+  "I review anything about partner pricing before it goes out.",
+].join("\n");
+
 const otherToolText = savedText.replace(
   "without cents",
   "with cents on invoices",
@@ -50,16 +62,38 @@ const worstText = Array.from(
   .slice(0, 2000)
   .join("");
 
+const worstSuggestion = Array.from(
+  Array.from({ length: 12 }, (_, index) =>
+    index === 1
+      ? worstLine.replace("zuerst", "unbedingt vorab")
+      : index === 3
+        ? worstLine.replace("approval-thresholds", "escalations-and-approvals")
+        : index === 5
+          ? `${worstLine} — Bitte Freigabe durch Rechtsabteilung einholen.`
+          : worstLine,
+  ).join("\n"),
+)
+  .slice(0, 2000)
+  .join("");
+
 function documentFor(state: string): PersonalContextDocument {
   const empty = state.endsWith("empty");
-  const worst = state === "worst";
+  const worst = state.startsWith("worst");
+  const hasSuggestion = state.includes("suggestion");
   return {
     revision: "r-1",
     text: empty ? null : worst ? worstText : savedText,
+    ...(hasSuggestion && {
+      proposal: {
+        text: worst ? worstSuggestion : suggestedText,
+        writer: agentFor("harbor"),
+        at: "2026-11-25T15:10:00Z",
+      },
+    }),
     writer: empty
       ? null
       : state === "approved" || worst
-        ? writerFor("quill")
+        ? agentFor("quill")
         : person,
     approvedBy: worst
       ? { id: "aleksandra", name: world.worstCase.long.name }
@@ -82,20 +116,46 @@ function accessFor(state: string): PersonalContextAccess {
   return { kind: "write" };
 }
 
+function stripSecrets(text: string, field: "text" | "summary") {
+  const removed: PersonalContextRemoval[] = [];
+  const cleanText = text
+    .split("\n")
+    .map((line, index) => {
+      const clean = line.replace(/(password:\s*)\S+/iu, `$1${withheld}`);
+      if (clean !== line)
+        removed.push({ field, kind: "secret", count: 1, line: index + 1 });
+      return clean;
+    })
+    .join("\n");
+  return { text: cleanText, removed };
+}
+
+function entryNameFor(path: string) {
+  const last = path.split("/").filter(Boolean).at(-1) ?? path;
+  const spaced = last.replace(/[-_]+/gu, " ").trim();
+  const initial = spaced.charAt(0);
+  return initial ? initial.toUpperCase() + spaced.slice(1) : "Proposed entry";
+}
+
 /** One person's text in Crew launch, held in memory by the rules the server applies. */
 export function samplePersonalContext(state: string): PersonalContextProps {
   let document = documentFor(state);
   let revisions = 1;
   let reads = 0;
 
-  function keep(text: string | null, writer = person) {
+  function keep(
+    text: string | null,
+    writer = person,
+    approvedBy: { id: string; name: string } | null = null,
+  ) {
     revisions += 1;
     document = {
       ...document,
       revision: `r-${String(revisions)}`,
       text,
+      proposal: undefined,
       writer: text === null ? null : writer,
-      approvedBy: null,
+      approvedBy,
       updatedAt: text === null ? null : new Date(now).toISOString(),
     };
   }
@@ -104,7 +164,7 @@ export function samplePersonalContext(state: string): PersonalContextProps {
   function outdated(revision: string) {
     if (!interrupted) {
       interrupted = true;
-      keep(otherToolText, writerFor("quill"));
+      keep(otherToolText, agentFor("quill"));
     }
     return revision !== document.revision;
   }
@@ -128,23 +188,9 @@ export function samplePersonalContext(state: string): PersonalContextProps {
       },
       save: ({ revision, text }) => {
         if (outdated(revision)) return Promise.resolve(changed);
-        const removed: PersonalContextRemoval[] = [];
-        const kept = text
-          .split("\n")
-          .map((line, index) => {
-            const clean = line.replace(/(password:\s*)\S+/iu, `$1${withheld}`);
-            if (clean !== line)
-              removed.push({
-                field: "text",
-                kind: "secret",
-                count: 1,
-                line: index + 1,
-              });
-            return clean;
-          })
-          .join("\n");
-        keep(kept);
-        return Promise.resolve({ ok: true, value: { removed } });
+        const clean = stripSecrets(text, "text");
+        keep(clean.text);
+        return Promise.resolve({ ok: true, value: { removed: clean.removed } });
       },
       previewDelete: ({ revision }) =>
         Promise.resolve(
@@ -162,21 +208,68 @@ export function samplePersonalContext(state: string): PersonalContextProps {
         keep(null);
         return Promise.resolve({ ok: true, value: undefined });
       },
-      approve: () => Promise.resolve({ ok: true, value: undefined }),
-      decline: () => Promise.resolve({ ok: true, value: undefined }),
-      previewShare: ({ path, summary }) =>
-        Promise.resolve({
+      approve: ({ revision }) => {
+        if (outdated(revision)) return Promise.resolve(changed);
+        const proposal = document.proposal;
+        if (!proposal) {
+          return Promise.resolve({
+            ok: false,
+            code: "knowledge.proposal_changed",
+            detail: proposalChangedText,
+          });
+        }
+        keep(proposal.text, proposal.writer, reader);
+        return Promise.resolve({ ok: true, value: undefined });
+      },
+      decline: ({ revision }) => {
+        if (outdated(revision)) return Promise.resolve(changed);
+        if (!document.proposal) {
+          return Promise.resolve({
+            ok: false,
+            code: "knowledge.proposal_changed",
+            detail: proposalChangedText,
+          });
+        }
+        revisions += 1;
+        document = {
+          ...document,
+          revision: `r-${String(revisions)}`,
+          proposal: undefined,
+        };
+        return Promise.resolve({ ok: true, value: undefined });
+      },
+      previewShare: ({ revision, firstLine, lastLine, path, summary }) => {
+        if (outdated(revision)) return Promise.resolve(changed);
+        const normalizedPath = path.trim();
+        if (normalizedPath.toLowerCase() === "pricing/discounts") {
+          return Promise.resolve({
+            ok: false,
+            code: "knowledge.path_taken",
+            detail: `The path "${normalizedPath}" already exists.`,
+            fields: {
+              path: `The path "${normalizedPath}" already exists.`,
+            },
+          });
+        }
+        const cleanSummary = stripSecrets(summary.trim(), "summary");
+        return Promise.resolve({
           ok: true,
           value: {
-            name: path,
-            path,
-            summary,
-            body: "",
-            audience: "",
-            removed: [],
+            name: entryNameFor(normalizedPath),
+            path: normalizedPath,
+            summary: cleanSummary.text,
+            body: textIn(document.text ?? "", firstLine, lastLine),
+            audience: `Reviewers in ${spaceName} see this proposal first. Everyone with access to ${spaceName} can read it once approved.`,
+            removed: cleanSummary.removed,
           },
-        }),
-      share: () => Promise.resolve({ ok: true, value: undefined }),
+        });
+      },
+      share: ({ revision }) => {
+        if (state === "unanswered")
+          return Promise.reject(new TypeError("Failed to fetch"));
+        if (outdated(revision)) return Promise.resolve(changed);
+        return Promise.resolve({ ok: true, value: undefined });
+      },
     },
   };
 }

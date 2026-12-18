@@ -71,6 +71,7 @@ function Loading() {
 function ReadStep({
   session,
   access,
+  agents,
   removed,
   moved,
   confirming,
@@ -86,6 +87,7 @@ function ReadStep({
 }: {
   session: PersonalContextSession;
   access: PersonalContextAccess;
+  agents: LinkToAgents;
   removed: readonly PersonalContextRemoval[];
   moved: boolean;
   confirming: boolean;
@@ -216,7 +218,7 @@ function ReadStep({
           )}
           {document.proposal && (
             <div className={css.proposal}>
-              <h3>Suggested update</h3>
+              <h3>Proposed text</h3>
               <WriterLine
                 writer={document.proposal.writer}
                 at={document.proposal.at}
@@ -235,11 +237,14 @@ function ReadStep({
               )}
             </div>
           )}
+          {writes && document.proposal && (
+            <SaveDisclosure text={document.disclosure} agents={agents} />
+          )}
           {access.kind !== "write" && (
             <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
           )}
           {!confirming && <StepOutcome session={session} />}
-          {writes && document.proposal && (
+          {(writes || access.kind === "clear") && document.proposal && (
             <SidePanelActions
               onPhone="inline"
               other={
@@ -253,14 +258,16 @@ function ReadStep({
                 </Button>
               }
               main={
-                <Button
-                  size="page-action"
-                  disabled={Boolean(pending) && pending !== "approve"}
-                  loading={pending === "approve"}
-                  onClick={onApprove}
-                >
-                  Approve
-                </Button>
+                writes ? (
+                  <Button
+                    size="page-action"
+                    disabled={Boolean(pending) && pending !== "approve"}
+                    loading={pending === "approve"}
+                    onClick={onApprove}
+                  >
+                    Approve
+                  </Button>
+                ) : undefined
               }
             />
           )}
@@ -483,6 +490,7 @@ export function PersonalContextPanel({
           key={moves}
           session={session}
           access={access}
+          agents={agents}
           removed={step.removed}
           moved={moves > 0}
           confirming={Boolean(confirming)}
