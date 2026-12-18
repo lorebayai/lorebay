@@ -84,7 +84,7 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `jobs.leases` | `in_process` | `in_process` or `postgres`; use `postgres` across several processes |
 | `telemetry.log_filter`, `telemetry.log_format` | `info`, `json` | Tracing filter and `json` or `text` stdout logs |
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
-| `notifier`, `notifications`, `previews` | Empty | Owning crate's configuration |
+| `notifier`, `notifications`, `previews` | Empty | Email delivery, unsubscribe keys (`notifications`/`unsubscribe` default on) and previews ([notifications](../../libs/rust/notifications/README.md#configuration)) |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days (`sign_in_retention` defaults with diagnostics) |
 

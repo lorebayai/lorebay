@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::fs::{self, File};
 use std::str::from_utf8;
 use std::sync::{Arc, OnceLock};
 
@@ -14,19 +16,21 @@ use lorebay_core::{
     moment_fact_purge_functions,
 };
 use lorebay_jobs::{Job, ProcessRole};
-use lorebay_notifications::core_types;
+use lorebay_notifications::{NotifierAdapter, core_types};
 use lorebay_problem::ErrorCode;
 use lorebay_server::{HostRoute, Listener, Server, ServerCommand, ServerConfig, ServerError};
 use lorebay_storage::purge_functions;
 use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use tower::ServiceExt;
+use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
 use crate::helpers::{Fixture, host_job, write_users_file};
 
 const MOUNTED_PATHS: &[&str] = &[
     "/v1/discovery",
+    "/v1/me/notification-settings",
     "/v1/namespaces/team",
     "/v1/sign-in",
     "/oauth/token",
@@ -437,15 +441,17 @@ async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key(
     };
     let mut config = fixture.config.clone();
     config.data_directory = fixture.directory.path().join("refused");
-    let core = Server::builder(config.clone())
-        .problem_codes(vec![declared("not_found.generic")])
-        .build()
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(core.downcast_ref::<ServerError>(), Some(ServerError::HostProblemCodeInCoreCategory { code }) if code == "not_found.generic")
-    );
-    assert!(core.to_string().contains("not_found.generic"));
+    for code in ["not_found.generic", "notifications.taken"] {
+        let core = Server::builder(config.clone())
+            .problem_codes(vec![declared(code)])
+            .build()
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(core.downcast_ref::<ServerError>(), Some(ServerError::HostProblemCodeInCoreCategory { code: actual }) if actual == code)
+        );
+        assert!(core.to_string().contains(code));
+    }
     let twice = Server::builder(config)
         .problem_codes(vec![declared("ref.taken"), declared("ref.taken")])
         .build()
@@ -756,4 +762,39 @@ async fn assert_request_kind_registrations(fixture: &Fixture) {
         assert_eq!(error.to_string(), format!("duplicate request kind {name}"));
         assert!(!fixture.directory.path().join("refused").exists());
     }
+}
+
+#[tokio::test]
+async fn bad_unsubscribe_key_starts_server_and_disables_unsubscribe() {
+    let mut fixture = Fixture::new().await;
+    let secret = "bad-short-secret";
+    fixture.config.notifications.unsubscribe_keys = BTreeMap::from([(1, secret.to_owned().into())]);
+    fixture.config.notifier.adapter = NotifierAdapter::Mailgun;
+    fixture.config.notifier.activity_from = Some("act@act.example.com".into());
+    fixture.config.notifier.activity_key = Some("act-k".to_owned().into());
+    fixture.config.notifier.mailgun_api_url = Some("http://127.0.0.1:9".parse().unwrap());
+    let log = fixture.directory.path().join("bad-unsubscribe-key.log");
+    let sub = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(File::create(&log).unwrap())
+        .finish();
+    let router = Server::builder(fixture.config.clone())
+        .build()
+        .with_subscriber(sub)
+        .await
+        .unwrap();
+    let out = fs::read_to_string(&log).unwrap();
+    assert_eq!(out.matches("notifications.unsubscribe_keys.1").count(), 1);
+    assert!(!out.contains(secret));
+    let req = Request::patch("/api/v1/me/notification-settings")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"unsubscribe_token":"tok"}"#))
+        .unwrap();
+    let res = router.oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(res.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "notifications.unsubscribe_token_invalid");
+    fixture.close().await;
 }

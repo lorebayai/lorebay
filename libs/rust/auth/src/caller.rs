@@ -16,10 +16,10 @@ use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD};
 /// An authenticated person's account, in no tenant.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct PersonAccount {
-    pub(crate) account_id: Uuid,
-    pub(crate) session_id: Uuid,
-    pub(crate) cli_tenant_id: Option<String>,
+pub struct PersonAccount {
+    pub account_id: Uuid,
+    pub session_id: Uuid,
+    pub cli_tenant_id: Option<String>,
 }
 
 impl<S> FromRequestParts<S> for PersonAccount

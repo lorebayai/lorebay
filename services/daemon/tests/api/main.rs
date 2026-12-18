@@ -11,6 +11,7 @@ mod idempotency;
 mod inbox;
 mod knowledge;
 mod mcp;
+mod notification_settings;
 mod oauth;
 mod oauth_token;
 mod person_requests;

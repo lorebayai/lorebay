@@ -10,7 +10,6 @@ use lorebay_notifications::{
     UnsubscribeKeys, jobs as build_notification_jobs,
 };
 use lorebay_types::{Bases, Clock, Parts, Released, Surface};
-use tracing::error;
 
 use crate::ServerConfig;
 use crate::previews;
@@ -42,13 +41,9 @@ pub(crate) fn notification_jobs(
     let released = parts.get::<Released>().context("missing Released")?;
     let bases = parts.get::<Bases>().context("missing Bases")?;
     let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
-    let unsubscribe_keys = match UnsubscribeKeys::from_config(&config.notifications) {
-        Ok(keys) => keys,
-        Err(err) => {
-            error!(error = %err, "could not load notification unsubscribe keys; category unsubscribes are disabled");
-            None
-        }
-    };
+    let unsubscribe_keys = parts
+        .get::<Option<UnsubscribeKeys>>()
+        .context("missing parsed UnsubscribeKeys")?;
     let settings = DeliverySettings::builder()
         .notifier(notifier)
         .directory(directory.clone())
