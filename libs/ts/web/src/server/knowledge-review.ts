@@ -14,6 +14,7 @@ import {
 import { noticeDate } from "../tables/notice-change";
 import { initials } from "../views/people/members/model";
 import {
+  deriveFolderName,
   folderPathLabel,
   type Folder,
   type Waiting,
@@ -80,6 +81,13 @@ const hidesRule = (req: SpaceRequest) =>
 const parentSegments = (path: string | null | undefined) =>
   path ? path.split("/").filter(Boolean).slice(0, -1) : [];
 
+const leafOf = (path: string | null | undefined) =>
+  path?.split("/").filter(Boolean).at(-1) ?? "";
+
+// Core derives an entry's name from its path's last segment when no name is set.
+const derivedNameOf = (path: string | null | undefined) =>
+  deriveFolderName(leafOf(path));
+
 const entryRefOf = (item: KnowledgeProposalItem) =>
   item.target.id || item.base_path || item.target.path;
 
@@ -100,20 +108,14 @@ function ageAndHours(createdAt: string, nowMs: number) {
 function changeKindOf(
   item: KnowledgeProposalItem,
   bodyChanged: boolean,
+  renamed: boolean,
 ): ReviewChange["kind"] {
   if (item.action === "create") return "new";
   if (item.action === "delete") return "remove";
   if (item.rule_change && item.new_rule) return "rule";
-  const from = parentSegments(item.base_path ?? item.target.path).join("/");
-  if (item.new_path && parentSegments(item.new_path).join("/") !== from)
-    return "move";
-  if (
-    !bodyChanged &&
-    item.new_name &&
-    item.base_name &&
-    item.new_name !== item.base_name
-  )
-    return "rename";
+  const basePath = item.base_path ?? item.target.path;
+  if (item.new_path && item.new_path !== basePath) return "move";
+  if (!bodyChanged && renamed) return "rename";
   return "edit";
 }
 
@@ -432,14 +434,25 @@ export async function readKnowledgeReviewData({
       const baseContent = baseEntry?.content ?? "";
       const bodyChanged =
         item.new_content !== undefined && item.new_content !== baseContent;
-      const kind = changeKindOf(item, bodyChanged);
+      const basePath = item.base_path ?? item.target.path;
       const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
-      const newName = item.new_name ?? baseName;
+      const proposedPath = item.new_path ?? basePath;
+      // Approval derives the name from the proposed path when the name is cleared, or was never set and the path's last segment changes.
+      const nameFollowsPath =
+        item.clear_name === true ||
+        (!item.new_name &&
+          proposedPath !== basePath &&
+          baseName === derivedNameOf(basePath));
+      const newName =
+        item.new_name ??
+        (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
       const renamed = newName !== baseName;
-      const fromSegments = parentSegments(item.base_path ?? item.target.path);
-      const targetSegments = parentSegments(
-        item.new_path ?? item.base_path ?? item.target.path,
-      );
+      const kind = changeKindOf(item, bodyChanged, renamed);
+      const baseLeaf = leafOf(basePath);
+      const newLeaf = leafOf(proposedPath);
+      const leafChanged = newLeaf !== baseLeaf;
+      const fromSegments = parentSegments(basePath);
+      const targetSegments = parentSegments(proposedPath);
       const placementFolder = folderPathLabel(nextRoot, targetSegments);
       const decision = mapDecision(item, req, timeZone);
       if (decision) decisions[item.id] = decision;
@@ -463,8 +476,8 @@ export async function readKnowledgeReviewData({
         before = baseName;
         after = newName;
       } else if (!bodyChanged && kind === "move") {
-        before = `${folderPathLabel(nextRoot, fromSegments)} / ${baseName}`;
-        after = `${placementFolder} / ${newName}`;
+        before = `${folderPathLabel(nextRoot, fromSegments)} / ${leafChanged ? baseLeaf : baseName}`;
+        after = `${placementFolder} / ${leafChanged ? newLeaf : newName}`;
       } else {
         before = withName(baseName, baseContent);
         after = withName(newName, item.new_content ?? baseContent);
@@ -478,10 +491,10 @@ export async function readKnowledgeReviewData({
       const summary = item.new_summary ?? undefined;
       return {
         id: item.id,
-        title: item.new_name ?? item.base_name ?? item.target.title,
+        title: newName,
         entryId: item.target.id || item.target.key || item.target.path,
         kind,
-        ...(item.new_name ? { name: item.new_name } : {}),
+        ...(item.new_name || renamed ? { name: newName } : {}),
         ...(summary !== undefined
           ? { summary, summaryBefore: baseSummary }
           : {}),
@@ -493,12 +506,15 @@ export async function readKnowledgeReviewData({
           : {}),
         folderPath: targetSegments,
         placement:
-          kind === "move" ? `Moves to ${placementFolder}.` : placementFolder,
+          kind === "move"
+            ? `Moves to ${placementFolder}${leafChanged ? ` / ${newLeaf}` : ""}.`
+            : placementFolder,
         effects: [],
         ...(kind === "move"
           ? {
               destinationPath: targetSegments,
               destinationFolder: placementFolder,
+              ...(leafChanged ? { destinationSlug: newLeaf } : {}),
             }
           : {}),
         ...(item.status === "stale"

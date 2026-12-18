@@ -34,6 +34,9 @@ function applyApproved(entry: Entry, { change, decision }: Approved): Entry {
         : {}),
     ...(change.kind === "new" ? { proposed: false } : {}),
     ...(destination ? { canonicalPath: destination } : {}),
+    ...(change.kind === "move" && change.destinationSlug
+      ? { slug: change.destinationSlug }
+      : {}),
   };
 }
 
@@ -90,7 +93,7 @@ export function previewLibrary(
 ): Folder {
   const approved = proposal.changes.flatMap((change): Approved[] => {
     const decision = decisionFor(change, decisions);
-    return !change.stale && decision?.kind === "approved"
+    return !change.stale && !change.withdrawn && decision?.kind === "approved"
       ? [{ change, decision }]
       : [];
   });

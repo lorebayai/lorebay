@@ -46,6 +46,8 @@ export interface ReviewChange {
   staleRevision?: string;
   destinationFolder?: string;
   destinationPath?: readonly string[];
+  /** The entry's new last path segment, when a move changes it. */
+  destinationSlug?: string;
   /** The entry's whole text once approved, when the change rewrites it. */
   body?: string;
   /** The folder the entry sits in once approved. */
@@ -203,6 +205,7 @@ export function previewApprovals(
     ...Object.fromEntries(
       proposal.changes.flatMap((change) =>
         !change.stale &&
+        !change.withdrawn &&
         (!selectedId || selectedId === change.id) &&
         !standing[change.id]
           ? [
