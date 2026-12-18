@@ -183,7 +183,7 @@ export function TasksClient({
   const router = useRouter();
   const { key: openTask } = useParams<{ key?: string }>();
   const phone = usePhone();
-  const { keptRecord, clearKeptRecord } = useSpacePanelKept();
+  const { keptRecord, clearKeptRecord, panelOpen } = useSpacePanelKept();
   const [optimistic, showQuery] = useOptimistic(query);
   const [searchDraft, setSearchDraft] = useState({
     source: optimistic.q,
@@ -279,8 +279,8 @@ export function TasksClient({
     const href = sceneRouteHref(webBase, scene, "task", key);
     if (!href || key === openTask) return;
     clearKeptRecord();
-    if (openTask === undefined) router.push(href, { scroll: false });
-    else router.replace(href, { scroll: false });
+    if (panelOpen) router.replace(href, { scroll: false });
+    else router.push(href, { scroll: false });
   }
 
   const { paging, cursors, counts, rows, now } = current;

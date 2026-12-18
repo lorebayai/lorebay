@@ -70,12 +70,25 @@ for field in shared_fields:
         errors.append(f"{claude_path} and {codex_path} differ on {field}")
 
 for path, manifest in ((claude_path, claude), (codex_path, codex)):
-    if manifest.get("name") != "lorebay" or manifest.get("skills") != ["./lorebay"]:
-        errors.append(f"{path}: is not the plugin lorebay with the skill ./lorebay")
+    if manifest.get("name") != "lorebay" or manifest.get("skills") != ["./lorebay", "./stop-reminder"]:
+        errors.append(f"{path}: is not the plugin lorebay with skills ./lorebay and ./stop-reminder")
     if manifest.get("hooks") != "./hooks/hooks.json":
         errors.append(f"{path}: hooks is not ./hooks/hooks.json")
     if "version" in manifest:
         errors.append(f"{path}: has version")
+
+for skill_rel in ("./lorebay", "./stop-reminder"):
+    skill_md = Path("skill") / skill_rel.removeprefix("./") / "SKILL.md"
+    if not skill_md.is_file():
+        errors.append(f"{skill_md}: missing")
+
+openai_yaml = Path("skill/stop-reminder/agents/openai.yaml")
+if not openai_yaml.is_file():
+    errors.append(f"{openai_yaml}: missing")
+else:
+    yaml_text = openai_yaml.read_text(encoding="utf-8")
+    if not re.search(r"(?m)^\s*allow_implicit_invocation:\s*false\s*$", yaml_text):
+        errors.append(f"{openai_yaml}: does not set allow_implicit_invocation: false")
 
 for key in ("mcpServers", "userConfig"):
     if key in codex:

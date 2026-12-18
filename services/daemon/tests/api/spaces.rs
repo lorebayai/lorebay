@@ -699,6 +699,7 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
             assert!(step.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
             assert!(step.contains("claude plugin install lorebay --marketplace"));
             assert!(step.contains(&format!("--config mcp_url={address}")));
+            assert!(step.contains("/lorebay:stop-reminder [on|off]"));
             assert!(!step.contains("claude mcp add"));
             assert!(!step.contains("claude mcp login"));
         } else if tool == "codex" {
@@ -707,6 +708,7 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
                 "&& codex plugin add lorebay@lorebay && codex mcp add lorebay --url {address}"
             )));
             assert!(step.contains("codex plugin marketplace add"));
+            assert!(step.contains("$lorebay:stop-reminder [on|off]"));
             assert!(step.contains("[mcp_servers.lorebay]"));
             assert!(step.contains("network_access = true"));
             assert!(step.contains("default_tools_approval_mode = \"approve\""));

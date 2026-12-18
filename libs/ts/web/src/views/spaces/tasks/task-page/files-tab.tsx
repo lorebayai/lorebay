@@ -99,7 +99,9 @@ function Group({
   const visible = fold && !expanded ? files.slice(0, 5) : files;
   const canExpand = fold && files.length > 5;
   const label =
-    group.id === "review" && !["To review", "Waiting"].includes(sceneWord)
+    group.id === "review" &&
+    sceneWord !== "To review" &&
+    !sceneWord.startsWith("Waiting")
       ? group.settledLabel
       : group.label;
   return (

@@ -673,24 +673,6 @@ pub async fn rollback_library(
     observed_library(fixture, database, records, Commit::Fail, caller).await
 }
 
-pub async fn recording_library_with_policy(
-    fixture: &Fixture,
-    database: &Database,
-    records: Records,
-    policy: Arc<dyn CallerPolicy>,
-) -> Result<LibraryState> {
-    let mut interfaces = test_interfaces(
-        fixture,
-        database,
-        records,
-        Commit::Save,
-        Arc::new(NoIdentity),
-    )
-    .await?;
-    interfaces.caller_policy = policy;
-    build_test_library(interfaces)
-}
-
 pub async fn observed_library(
     fixture: &Fixture,
     database: &Database,

@@ -19,6 +19,7 @@ export function Header({
   menu,
   reflowTitle,
   detailFullWidth,
+  headingLevel = 1,
 }: {
   title: ReactNode;
   detail?: ReactNode;
@@ -26,7 +27,9 @@ export function Header({
   menu?: ReactNode;
   reflowTitle?: boolean;
   detailFullWidth?: boolean;
+  headingLevel?: 1 | 2;
 }) {
+  const Heading = headingLevel === 2 ? "h2" : "h1";
   return (
     <header
       className={css.header}
@@ -34,7 +37,7 @@ export function Header({
       data-full-detail={detailFullWidth || undefined}
     >
       <div>
-        <h1>{title}</h1>
+        <Heading>{title}</Heading>
         {detail && <div className={css.headerDetail}>{detail}</div>}
       </div>
       {(actions || menu) && (

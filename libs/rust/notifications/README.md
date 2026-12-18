@@ -33,17 +33,18 @@ The digest skips accounts undergoing deletion and covers one namespace.
 Held-only relay copies are due at the end of the decision's local day.
 Each copy has 24 hours to send from its original slot.
 
-`list_inbox` lists tenant and account candidates by descending ID, with exact
-space, kind key and agent filters. Stored kinds outlive their declarations.
-`unread_count` takes visible spaces, with account updates and space removals;
-`inbox_routes()` serves browser-session counts; `settings_routes()` serves
-`GET`/`PATCH /me/notification-settings` (bearer settings and signed-out
-`unsubscribe_token`; `501` without email, `422 notifications.unsubscribe_token_invalid`
-when unaccepted); `openapi()` describes them. `state(parts)` reads Config and
-`DigestTimer`. `find_update` finds canonical codes across namespaces; check access
-before exposing or marking updates. Render fields in `RenderContext` with
-`with_moment_facts`, Profile zone, release gates, email capability, web base and
-namespace slugs.
+`list_inbox` and `unread_count` serve library-level queries; `routes()` serves `GET
+/namespaces/{namespace}/inbox` (keyset paging by ID in `newest`/`oldest`, `after`
+code or `position`, filters, omitting `read` for non-browser callers) and `GET
+/namespaces/{namespace}/inbox/{update}` (with live, removed or key-only record
+facts; leaves unread), `inbox_routes()` serves counts via `inbox_scope` with
+90-day retention and visibility checks, `settings_routes()` serves `GET`/`PATCH
+/me/notification-settings` (`501` without email, `422
+notifications.unsubscribe_token_invalid` when unaccepted), and `openapi()`
+describes all five operations. `state(parts)` reads Config, `DigestTimer`,
+`LiveBus`, `RecipientDirectory` and `Bases`. `find_update` finds canonical codes
+across namespaces; check access before exposing updates. Render in
+`RenderContext` with `with_moment_facts`, zone, gates, email, web base and slugs.
 
 Use `mark_read` and `mark_unread` with account, update IDs and bus. Read and
 set Digest and Waiting on You with `notification_preferences` and
