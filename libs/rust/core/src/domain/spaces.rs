@@ -737,7 +737,15 @@ pub async fn authorize_repeat(
 ) -> Result<(), SpaceError> {
     state
         .run_read(caller, operation, target, async |handle| {
-            let roles = repeat_roles(caller, operation)?;
+            let roles = match repeat_roles(caller, operation)? {
+                RepeatAccess::Roles(roles) => roles,
+                RepeatAccess::PersonalContext(action) => {
+                    return super::personal_context::authorize_personal_context_repeat(
+                        state, handle, caller, action, target,
+                    )
+                    .await;
+                }
+            };
             if operation == WriteOperation::WithdrawRequest
                 && let CallTarget::Object(crate::TargetKind::Request, id) = target
             {
@@ -1063,31 +1071,51 @@ pub async fn create_space_for_agent(
         .await
 }
 
-fn repeat_roles(
-    caller: &Caller,
-    operation: WriteOperation,
-) -> Result<&'static [SpaceRole], CallerError> {
+enum RepeatAccess {
+    PersonalContext(super::personal_context::PersonalContextAction),
+    Roles(&'static [SpaceRole]),
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive write-operation registry keeps every operation explicit"
+)]
+fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
+    use super::personal_context::PersonalContextAction;
     use WriteOperation::{
-        AcceptTask, AddCheckpoint, AddMember, ApprovePersonRequest, ChangeKnowledgeEntry,
-        ChangeMember, ChangeSpace, ClaimTask, CompleteAgentFile, CreateKnowledgeEntry, CreateSpace,
-        CreateTask, DeclineAgent, DeclineTask, DeleteKnowledgeEntry, FinishTask, LinkFile, OkAgent,
-        RegisterAgentFile, RejectPersonRequest, RemoveMember, ReturnTask, ReviewTask,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, StartTask, VerifyTask,
+        AcceptTask, AddCheckpoint, AddMember, AddPerson, AddRequestReminders, AnswerRequest,
+        ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, AskApproval,
+        AskQuestion, BindAgentSession, CancelTask, ChangeKnowledgeEntry, ChangeLapsedClaims,
+        ChangeMember, ChangeNotificationSettings, ChangePerson, ChangePersonGrants, ChangeProfile,
+        ChangeQuietFlags, ChangeSpace, ChangeTask, ChangeTenant, ClaimTask, CompleteAgentFile,
+        CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateKnowledgeEntry, CreateSession,
+        CreateSetupLink, CreateSpace, CreateTask, CreateTenant, DeclineAgent,
+        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
+        DeleteAgentFile, DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
+        DeletePersonalContext, DeleteReplacedRefreshTokens, DeleteSession, DeleteTask,
+        DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EndAbandonedStores,
+        FinishTask, JoinSpace, LinkFile, MarkUnusedAgentSignIn, OkAgent, PassPersonRequest,
+        ProposePersonalContext, RecordRequestPickup, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, ReturnTask, ReviewTask,
+        RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             caller.person()?;
-            Ok(CHANGE_ROLES)
+            Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
-        WriteOperation::AnswerRequest
-        | WriteOperation::ApproveRequest
-        | WriteOperation::DeclineRequest
+        AcceptTask
+        | AnswerRequest
         | ApprovePersonRequest
+        | ApproveRequest
         | ChangeKnowledgeEntry
         | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent
-        | AcceptTask
+        | DeclineRequest
         | DeclineTask
         | DeleteKnowledgeEntry
         | OkAgent
@@ -1096,23 +1124,70 @@ fn repeat_roles(
         | RollBackKnowledgeEntry
         | RuleKnowledge => {
             caller.person()?;
-            Ok(WRITE_ROLES)
+            Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
-        WriteOperation::AskApproval
-        | AddCheckpoint
-        | ClaimTask
-        | CompleteAgentFile
-        | CreateTask
-        | FinishTask
-        | LinkFile
-        | RegisterAgentFile
-        | StartTask => {
+        AddCheckpoint | AskApproval | ClaimTask | CompleteAgentFile | CreateTask | FinishTask
+        | LinkFile | RegisterAgentFile | StartTask => {
             caller.agent()?;
-            Ok(WRITE_ROLES)
+            Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
-        WriteOperation::WithdrawRequest => Ok(READ_ROLES),
-        ReviewTask | VerifyTask => Ok(WRITE_ROLES),
-        _ => Ok(WRITE_ROLES),
+        WithdrawRequest => Ok(RepeatAccess::Roles(READ_ROLES)),
+        ApprovePersonalContextProposal => Ok(RepeatAccess::PersonalContext(
+            PersonalContextAction::ApproveProposal,
+        )),
+        DeclinePersonalContextProposal => Ok(RepeatAccess::PersonalContext(
+            PersonalContextAction::DeclineProposal,
+        )),
+        DeletePersonalContext => Ok(RepeatAccess::PersonalContext(PersonalContextAction::Delete)),
+        ProposePersonalContext => Ok(RepeatAccess::PersonalContext(
+            PersonalContextAction::Propose,
+        )),
+        SetPersonalContext => Ok(RepeatAccess::PersonalContext(PersonalContextAction::Set)),
+        AddPerson
+        | AddRequestReminders
+        | AskQuestion
+        | BindAgentSession
+        | CancelTask
+        | ChangeLapsedClaims
+        | ChangeNotificationSettings
+        | ChangePerson
+        | ChangePersonGrants
+        | ChangeProfile
+        | ChangeQuietFlags
+        | ChangeTask
+        | ChangeTenant
+        | CreateAccount
+        | CreateAgentSignIn
+        | CreateCliSignIn
+        | CreateSession
+        | CreateSetupLink
+        | CreateTenant
+        | DeleteAccount
+        | DeleteAgentFile
+        | DeleteExpiredAuthorizationCodes
+        | DeleteExpiredConsentHandOffs
+        | DeleteExpiredDeviceSignInRequests
+        | DeleteExpiredSignIns
+        | DeleteReplacedRefreshTokens
+        | DeleteSession
+        | DeleteTask
+        | DeleteTenant
+        | DeleteUnusedClients
+        | DisconnectAgent
+        | DisconnectSignIn
+        | EndAbandonedStores
+        | JoinSpace
+        | MarkUnusedAgentSignIn
+        | PassPersonRequest
+        | RecordRequestPickup
+        | RefuseAgentFile
+        | RemoveAgent
+        | RemovePerson
+        | ReviewTask
+        | RevisePersonRequest
+        | SubmitPersonRequest
+        | VerifyTask
+        | WithdrawPersonRequest => Ok(RepeatAccess::Roles(WRITE_ROLES)),
     }
 }
 

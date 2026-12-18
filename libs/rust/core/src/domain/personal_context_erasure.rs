@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
-    ErasureCause, KeyRange, PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
+    Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, KeyRange, PurgeClass,
+    PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, erase,
 };
 use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
@@ -45,6 +46,20 @@ pub fn personal_context_purge_function() -> Arc<dyn PurgeFunction> {
     Arc::new(PersonalContextPurge)
 }
 
+pub(super) async fn erase_personal_context(
+    tx: &DatabaseTransaction,
+    registry: &ErasureRegistry,
+    scopes: &[PersonalContextScope],
+    class: PurgeClass,
+) -> Result<ErasureRecord, StorageError> {
+    let erasures: Vec<_> = scopes.iter().map(|scope| scope.erasure(class)).collect();
+    let parts = ErasureParts::from([(
+        PERSONAL_CONTEXT_FUNCTION.to_owned(),
+        serde_json::to_value(scopes).map_err(anyhow::Error::from)?,
+    )]);
+    erase(tx, registry, &erasures, &parts).await
+}
+
 const DELETE_CHUNK: usize = 1_000;
 const DOC_PREFIX: &str = "d/";
 const MAX_STEP_ROWS: u64 = 1_000;
@@ -63,6 +78,32 @@ impl PersonalContextScope {
         match self {
             Self::Owner { id, .. } | Self::Proposal { id, .. } | Self::Revision { id, .. } => id,
         }
+    }
+
+    fn erasure(self, class: PurgeClass) -> Erasure {
+        let (tenant_id, space_id) = match self {
+            Self::Owner { tenant_id, .. } => (tenant_id, None),
+            Self::Proposal {
+                tenant_id,
+                space_id,
+                ..
+            }
+            | Self::Revision {
+                tenant_id,
+                space_id,
+                ..
+            } => (tenant_id, Some(space_id)),
+        };
+        Erasure::builder()
+            .scope(Scope {
+                kind: ScopeKind::PersonalContext,
+                id: self.id(),
+            })
+            .tenant_id(tenant_id)
+            .space_id(space_id)
+            .cause(ErasureCause::Erasure)
+            .class(class)
+            .build()
     }
 }
 

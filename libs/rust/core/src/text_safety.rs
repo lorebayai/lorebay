@@ -1,12 +1,173 @@
 use std::cmp::Reverse;
-use std::iter::from_fn;
+use std::collections::BTreeMap;
+use std::iter::{from_fn, once, repeat_n};
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
+use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::domain::format_count;
 use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length};
+
+pub const PERSONAL_CONTEXT_MAX_CHARACTERS: usize = 2_000;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovedTextKind {
+    Hidden,
+    Secret,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RemovedTextItem {
+    pub count: usize,
+    pub field: &'static str,
+    pub kind: RemovedTextKind,
+    pub line: usize,
+}
+
+impl RemovedTextItem {
+    /// Human-readable line-scoped removal warning; never echoes removed bytes.
+    pub fn warning(&self) -> String {
+        match (self.kind, self.count) {
+            (RemovedTextKind::Hidden, 1) => {
+                format!("1 hidden character removed on line {}.", self.line)
+            }
+            (RemovedTextKind::Hidden, count) => {
+                format!("{count} hidden characters removed on line {}.", self.line)
+            }
+            (RemovedTextKind::Secret, 1) => format!(
+                "1 secret removed from Personal context on line {}. Rotate it.",
+                self.line
+            ),
+            (RemovedTextKind::Secret, count) => format!(
+                "{count} secrets removed from Personal context on line {}. Rotate them.",
+                self.line
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SanitizedPersonalContext {
+    pub removed: Vec<RemovedTextItem>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PersonalContextTextError {
+    Blank {
+        removed: Vec<RemovedTextItem>,
+    },
+    NulByte,
+    TooManyCharacters {
+        actual: usize,
+        removed: Vec<RemovedTextItem>,
+    },
+}
+
+impl PersonalContextTextError {
+    pub fn detail(&self) -> String {
+        match self {
+            Self::Blank { removed } => append_warnings("Enter some text.".to_owned(), removed),
+            Self::NulByte => "Remove the null character.".to_owned(),
+            Self::TooManyCharacters { actual, removed } => append_warnings(
+                format!(
+                    "Personal context is {} characters. The limit is {}.",
+                    format_count(*actual),
+                    format_count(PERSONAL_CONTEXT_MAX_CHARACTERS),
+                ),
+                removed,
+            ),
+        }
+    }
+
+    pub const fn field_code(&self) -> &'static str {
+        match self {
+            Self::Blank { .. } => "required",
+            Self::NulByte => "invalid",
+            Self::TooManyCharacters { .. } => "too_long",
+        }
+    }
+
+    pub fn removed(&self) -> &[RemovedTextItem] {
+        match self {
+            Self::Blank { removed } | Self::TooManyCharacters { removed, .. } => removed,
+            Self::NulByte => &[],
+        }
+    }
+}
+
+/// Validates and cleans Personal context across the full normalized document, tracking 1-based lines.
+pub fn sanitize_personal_context(
+    text: &str,
+) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
+    if text.contains('\0') {
+        return Err(PersonalContextTextError::NulByte);
+    }
+    let norm = normalize_line_endings(text);
+    let line_starts: Vec<usize> = once(0)
+        .chain(norm.match_indices('\n').map(|(index, _)| index + 1))
+        .collect();
+    let mut cleaned = norm;
+    let mut orig: Vec<usize> = (0..cleaned.len()).collect();
+    let mut counts: BTreeMap<(usize, RemovedTextKind), usize> = BTreeMap::new();
+    let mut record = |orig_at: usize, kind: RemovedTextKind| {
+        let line = line_starts.partition_point(|&start| start <= orig_at);
+        *counts.entry((line, kind)).or_default() += 1;
+    };
+    strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
+        record(at, RemovedTextKind::Hidden);
+    });
+    strip_html_comments_with(&mut cleaned, Some(&mut orig), &mut record);
+    let replaced = replace_secrets_with(&mut cleaned, Some(&mut orig), |at| {
+        record(at, RemovedTextKind::Secret);
+    });
+    if replaced > 0 {
+        strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
+            record(at, RemovedTextKind::Hidden);
+        });
+    }
+    let removed: Vec<_> = counts
+        .into_iter()
+        .map(|((line, kind), count)| RemovedTextItem {
+            count,
+            field: "text",
+            kind,
+            line,
+        })
+        .collect();
+    if cleaned.trim().is_empty() {
+        return Err(PersonalContextTextError::Blank { removed });
+    }
+    let actual = cleaned.chars().count();
+    if actual > PERSONAL_CONTEXT_MAX_CHARACTERS {
+        return Err(PersonalContextTextError::TooManyCharacters { actual, removed });
+    }
+    Ok(SanitizedPersonalContext {
+        removed,
+        text: cleaned,
+    })
+}
+
+fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
+    for item in removed {
+        base.push(' ');
+        base.push_str(&item.warning());
+    }
+    base
+}
+
+fn normalize_line_endings(text: &str) -> String {
+    if !text.contains('\r') {
+        return text.to_owned();
+    }
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
 
 #[derive(Clone, Debug)]
 pub struct SecretMatch {
@@ -121,19 +282,40 @@ impl RemovalCounts {
 }
 
 fn replace_secrets(text: &mut String) -> usize {
+    replace_secrets_with(text, None, |_| {})
+}
+
+fn replace_secrets_with(
+    text: &mut String,
+    orig: Option<&mut Vec<usize>>,
+    mut on_secret: impl FnMut(usize),
+) -> usize {
     let ranges = merged_secret_ranges(text);
     if ranges.is_empty() {
         return 0;
     }
     let count = ranges.len();
     let mut cleaned = String::with_capacity(text.len());
+    let mut cleaned_orig = orig.as_ref().map(|_| Vec::with_capacity(text.len()));
     let mut start = 0;
     for (range, _) in ranges {
         cleaned.push_str(&text[start..range.start]);
+        if let (Some(dst), Some(src)) = (&mut cleaned_orig, orig.as_deref()) {
+            dst.extend_from_slice(&src[start..range.start]);
+        }
+        let orig_at = orig.as_deref().map_or(range.start, |map| map[range.start]);
+        on_secret(orig_at);
         cleaned.push_str(PLACEHOLDER);
+        if let Some(dst) = &mut cleaned_orig {
+            dst.extend(repeat_n(orig_at, PLACEHOLDER.len()));
+        }
         start = range.end;
     }
     cleaned.push_str(&text[start..]);
+    if let (Some(mut dst), Some(src)) = (cleaned_orig, orig) {
+        dst.extend_from_slice(&src[start..]);
+        *src = dst;
+    }
     *text = cleaned;
     count
 }
@@ -158,51 +340,103 @@ fn merged_secret_ranges(text: &str) -> Vec<(Range<usize>, usize)> {
 }
 
 fn strip_hidden_chars(text: &mut String, counts: &mut RemovalCounts) {
+    strip_hidden_chars_with(text, None, |_, kind| match kind {
+        HiddenTextKind::BidiControl => counts.bidi += 1,
+        HiddenTextKind::ZeroWidth => counts.zero_width += 1,
+    });
+}
+
+fn strip_hidden_chars_with(
+    text: &mut String,
+    orig: Option<&mut Vec<usize>>,
+    mut on_remove: impl FnMut(usize, HiddenTextKind),
+) {
     let mut ranges = hidden_chars(text).peekable();
     if ranges.peek().is_none() {
         return;
     }
     let mut cleaned = String::with_capacity(text.len());
+    let mut cleaned_orig = orig.as_ref().map(|_| Vec::with_capacity(text.len()));
     let mut start = 0;
     for (range, kind) in ranges {
         cleaned.push_str(&text[start..range.start]);
-        start = range.end;
-        match kind {
-            HiddenTextKind::BidiControl => counts.bidi += 1,
-            HiddenTextKind::ZeroWidth => counts.zero_width += 1,
+        if let (Some(dst), Some(src)) = (&mut cleaned_orig, orig.as_deref()) {
+            dst.extend_from_slice(&src[start..range.start]);
         }
+        let orig_at = orig.as_deref().map_or(range.start, |map| map[range.start]);
+        on_remove(orig_at, kind);
+        start = range.end;
     }
     cleaned.push_str(&text[start..]);
+    if let (Some(mut dst), Some(src)) = (cleaned_orig, orig) {
+        dst.extend_from_slice(&src[start..]);
+        *src = dst;
+    }
     *text = cleaned;
 }
 
 fn strip_html_comments(text: &mut String, counts: &mut RemovalCounts) {
+    strip_html_comments_with(text, None, &mut |_, kind| match kind {
+        RemovedTextKind::Hidden => counts.html_comments += 1,
+        RemovedTextKind::Secret => counts.secrets += 1,
+    });
+}
+
+fn strip_html_comments_with(
+    text: &mut String,
+    orig: Option<&mut Vec<usize>>,
+    on_remove: &mut impl FnMut(usize, RemovedTextKind),
+) {
     if !text.contains(COMMENT_OPEN) {
         return;
     }
     let mut cleaned = String::with_capacity(text.len());
-    let mut remaining = text.as_str();
-    while !remaining.is_empty() {
-        if let Some((left, right)) = COMMENT_SPLIT_OPENERS
+    let mut cleaned_orig = orig.as_ref().map(|_| Vec::with_capacity(text.len()));
+    let mut pos = 0;
+    while pos < text.len() {
+        let remaining = &text[pos..];
+        let comment_orig = if let Some((left, right)) = COMMENT_SPLIT_OPENERS
             .iter()
             .find(|(left, right)| cleaned.ends_with(left) && remaining.starts_with(right))
         {
-            cleaned.truncate(cleaned.len() - left.len());
-            remaining = &remaining[right.len()..];
+            let keep = cleaned.len() - left.len();
+            let orig_at = cleaned_orig.as_ref().map_or(keep, |map| map[keep]);
+            cleaned.truncate(keep);
+            if let Some(map) = &mut cleaned_orig {
+                map.truncate(keep);
+            }
+            pos += right.len();
+            orig_at
         } else if let Some(open) = remaining.find(COMMENT_OPEN) {
             cleaned.push_str(&remaining[..open]);
-            remaining = &remaining[open + COMMENT_OPEN.len()..];
+            if let (Some(dst), Some(src)) = (&mut cleaned_orig, orig.as_deref()) {
+                dst.extend_from_slice(&src[pos..pos + open]);
+            }
+            let opener_pos = pos + open;
+            pos = opener_pos + COMMENT_OPEN.len();
+            orig.as_deref().map_or(opener_pos, |map| map[opener_pos])
         } else {
             cleaned.push_str(remaining);
+            if let (Some(dst), Some(src)) = (&mut cleaned_orig, orig.as_deref()) {
+                dst.extend_from_slice(&src[pos..]);
+            }
             break;
+        };
+        let body_all = &text[pos..];
+        let length = html_comment_length(body_all);
+        let body = body_all[..length].trim_end_matches(['-', '!', '>']);
+        for (secret_range, _) in merged_secret_ranges(body) {
+            let secret_pos = pos + secret_range.start;
+            let secret_orig = orig.as_deref().map_or(secret_pos, |map| map[secret_pos]);
+            on_remove(secret_orig, RemovedTextKind::Secret);
         }
-        let length = html_comment_length(remaining);
-        let body = &remaining[..length];
-        counts.secrets += merged_secret_ranges(body.trim_end_matches(['-', '!', '>'])).len();
-        remaining = &remaining[length..];
-        counts.html_comments += 1;
+        pos += length;
+        on_remove(comment_orig, RemovedTextKind::Hidden);
     }
     *text = cleaned;
+    if let (Some(dst), Some(src)) = (cleaned_orig, orig) {
+        *src = dst;
+    }
 }
 
 const COMMENT_OPEN: &str = "<!--";

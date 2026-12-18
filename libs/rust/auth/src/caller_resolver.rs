@@ -7,8 +7,8 @@ use anyhow::{Context, Result, ensure};
 use axum::http::{Extensions, HeaderMap};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, Caller, CallerError, CallerResolver, PersonalContextAccess, RequestAudience,
-    ServerWords,
+    ActorChannel, Caller, CallerError, CallerResolver, PersonalContextAccess,
+    PersonalContextAgentWriter, PersonalContextVendor, RequestAudience, ServerWords,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -389,6 +389,32 @@ impl CallerResolver for SignInResolver {
                 personal_context_access_in_transaction(transaction, caller, self.clock.as_ref())
                     .await?,
             )
+        })
+    }
+    fn agent_writer_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> BoxFuture<'a, Result<Option<PersonalContextAgentWriter>>> {
+        Box::pin(async move {
+            let agents = crate::repository::agent::AgentRepository::builder()
+                .connection(transaction)
+                .build()
+                .by_ids(tenant_id, &[agent_id])
+                .await?;
+            Ok(agents.into_iter().next().map(|agent| {
+                PersonalContextAgentWriter::builder()
+                    .name(agent.name)
+                    .sponsor_id(agent.sponsor_person_id.to_string())
+                    .vendor(
+                        PersonalContextVendor::builder()
+                            .code(agent.vendor_code)
+                            .name(agent.vendor_name)
+                            .build(),
+                    )
+                    .build()
+            }))
         })
     }
     fn resolve<'a>(

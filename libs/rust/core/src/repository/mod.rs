@@ -26,6 +26,7 @@ pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepositor
 pub(crate) use person_request::{
     PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
 };
+pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use space::SpaceRepository;
 pub(crate) use space_slug::SpaceSlugRepository;
 pub(crate) use task::{NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository};
@@ -53,6 +54,7 @@ mod knowledge_version;
 mod member;
 mod person;
 mod person_request;
+mod personal_context;
 mod space;
 mod space_slug;
 mod task;

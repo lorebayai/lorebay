@@ -243,6 +243,14 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .await
     }
 
+    pub async fn share_by_id(&self, tenant: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Share);
+        }
+        query.one(self.connection).await
+    }
+
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }

@@ -505,9 +505,10 @@ async fn try_join_with_code(
         JoinExecution::Completed(_) => {
             state
                 .library
-                .finish_write(
+                .finish_write_with_erasures(
                     transaction,
                     &outcome.records,
+                    &outcome.erasure_records,
                     outcome.rate_limit_reservation,
                 )
                 .await?;
@@ -661,9 +662,10 @@ async fn finish_role_refresh_attempt<T>(
         Ok(outcome) => {
             state
                 .library
-                .finish_write(
+                .finish_write_with_erasures(
                     transaction,
                     &outcome.records,
+                    &outcome.erasure_records,
                     outcome.rate_limit_reservation,
                 )
                 .await?;
@@ -869,9 +871,10 @@ pub async fn bind_agent_session(
         .await?;
     state
         .library
-        .finish_write(
+        .finish_write_with_erasures(
             transaction,
             &outcome.records,
+            &outcome.erasure_records,
             outcome.rate_limit_reservation,
         )
         .await?;
@@ -1104,9 +1107,10 @@ pub(crate) async fn decide_hand_off_keyed(
         Ok(outcome) => {
             state
                 .library
-                .finish_write(
+                .finish_write_with_erasures(
                     transaction,
                     &outcome.records,
+                    &outcome.erasure_records,
                     outcome.rate_limit_reservation,
                 )
                 .await

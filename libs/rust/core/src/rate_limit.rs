@@ -23,10 +23,12 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::FinishTask
         | WriteOperation::JoinSpace
         | WriteOperation::LinkFile
+        | WriteOperation::ProposePersonalContext
         | WriteOperation::RegisterAgentFile
         | WriteOperation::ReviewTask
         | WriteOperation::WithdrawRequest
         | WriteOperation::RevisePersonRequest
+        | WriteOperation::SetPersonalContext
         | WriteOperation::StartTask
         | WriteOperation::SubmitPersonRequest
         | WriteOperation::VerifyTask => true,
@@ -38,6 +40,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AddPerson
         | WriteOperation::AddRequestReminders
         | WriteOperation::ApprovePersonRequest
+        | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::BindAgentSession
         | WriteOperation::ChangeKnowledgeEntry
         | WriteOperation::ChangeMember
@@ -57,6 +60,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateTenant
         | WriteOperation::AcceptTask
         | WriteOperation::DeclineAgent
+        | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeclineTask
         | WriteOperation::DeleteAccount
         | WriteOperation::DeleteAgentFile
@@ -65,6 +69,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::DeleteExpiredDeviceSignInRequests
         | WriteOperation::DeleteExpiredSignIns
         | WriteOperation::DeleteKnowledgeEntry
+        | WriteOperation::DeletePersonalContext
         | WriteOperation::DeleteSession
         | WriteOperation::DeleteReplacedRefreshTokens
         | WriteOperation::DeleteTask

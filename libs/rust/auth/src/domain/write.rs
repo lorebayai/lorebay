@@ -1,10 +1,14 @@
-use lorebay_core::{AgentWriteReservation, LibraryState, OperationWriteRecord, WriteOutcome};
+use lorebay_core::{
+    AgentWriteReservation, ErasureRecord, LibraryState, OperationWriteRecord, WriteOutcome,
+};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 
 #[derive(Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PreparedWrite<T> {
+    #[builder(default = Vec::new())]
+    pub erasure_records: Vec<ErasureRecord>,
     #[builder(default = None)]
     pub rate_limit_reservation: Option<AgentWriteReservation>,
     pub value: T,
@@ -16,6 +20,7 @@ impl<T> PreparedWrite<T> {
     pub(crate) fn empty(value: T) -> Self {
         Self {
             value,
+            erasure_records: Vec::new(),
             records: Vec::new(),
             rate_limit_reservation: None,
         }
@@ -24,6 +29,7 @@ impl<T> PreparedWrite<T> {
     pub(crate) fn records(value: T, records: Vec<OperationWriteRecord>) -> Self {
         Self {
             value,
+            erasure_records: Vec::new(),
             records,
             rate_limit_reservation: None,
         }
@@ -32,6 +38,7 @@ impl<T> PreparedWrite<T> {
     pub(crate) fn with_value<U>(self, value: U) -> PreparedWrite<U> {
         PreparedWrite {
             value,
+            erasure_records: self.erasure_records,
             records: self.records,
             rate_limit_reservation: self.rate_limit_reservation,
         }
@@ -42,6 +49,7 @@ impl<T> From<WriteOutcome<T>> for PreparedWrite<T> {
     fn from(outcome: WriteOutcome<T>) -> Self {
         Self {
             value: outcome.value,
+            erasure_records: outcome.erasure_records,
             records: outcome.records,
             rate_limit_reservation: outcome.rate_limit_reservation,
         }
@@ -60,9 +68,10 @@ where
     match result {
         Ok(prepared) => {
             library
-                .finish_write(
+                .finish_write_with_erasures(
                     transaction,
                     &prepared.records,
+                    &prepared.erasure_records,
                     prepared.rate_limit_reservation,
                 )
                 .await?;

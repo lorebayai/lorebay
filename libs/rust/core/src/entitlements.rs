@@ -414,6 +414,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddPerson
         | WriteOperation::AddRequestReminders
         | WriteOperation::ApprovePersonRequest
+        | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::ChangeKnowledgeEntry
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
@@ -432,12 +433,14 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::CreateSetupLink
         | WriteOperation::CreateTask
         | WriteOperation::CreateTenant
+        | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeleteAccount
         | WriteOperation::DeleteAgentFile
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredDeviceSignInRequests
         | WriteOperation::DeleteExpiredSignIns
         | WriteOperation::DeleteKnowledgeEntry
+        | WriteOperation::DeletePersonalContext
         | WriteOperation::DeleteSession
         | WriteOperation::DeleteReplacedRefreshTokens
         | WriteOperation::DeleteTask
@@ -450,6 +453,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::FinishTask
         | WriteOperation::LinkFile
         | WriteOperation::PassPersonRequest
+        | WriteOperation::ProposePersonalContext
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RegisterAgentFile
         | WriteOperation::RejectPersonRequest
@@ -462,6 +466,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::WithdrawRequest
         | WriteOperation::RevisePersonRequest
         | WriteOperation::RollBackKnowledgeEntry
+        | WriteOperation::SetPersonalContext
         | WriteOperation::StartTask
         | WriteOperation::SubmitPersonRequest
         | WriteOperation::VerifyTask => false,
