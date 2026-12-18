@@ -78,6 +78,7 @@ const shellMetadataHints: ReadonlySet<HintKind> = new Set([
   "spaces",
   "members",
   "display",
+  "tenant",
 ]);
 
 const shellHints: ReadonlySet<HintKind> = new Set([
@@ -89,6 +90,7 @@ const shellHints: ReadonlySet<HintKind> = new Set([
 
 const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
   inbox: ["requests", "tasks", "goals", "knowledge", "files"],
+  namespace: ["spaces", "knowledge", "requests", "members", "agents"],
   my_agents: ["tasks"],
   agent: ["tasks"],
   agent_registry: ["requests"],

@@ -71,6 +71,12 @@
   border-block-end: var(--space-border) solid var(--color-outline);
 }
 
+.loadingOverview[data-solo] {
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: auto;
+  padding-block: var(--space-xs) var(--space-md);
+}
+
 .loadingLines {
   display: grid;
   gap: var(--space-xs);
@@ -102,6 +108,10 @@
 
 .loadingSearch {
   flex: 1 1 var(--space-sidebar);
+}
+
+.loadingSearch[data-solo] {
+  flex: 0 1 20rem;
 }
 
 .loadingFilters {
@@ -137,6 +147,10 @@
   flex: 1 0 7rem;
   max-inline-size: 8rem;
   margin-inline-start: var(--space-2xs);
+}
+
+.loadingPeople[data-solo] .loadingPeopleCount {
+  margin-inline-start: 0;
 }
 
 @container space-ledger (inline-size < 640px) {

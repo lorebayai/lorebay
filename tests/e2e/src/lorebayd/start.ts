@@ -8,6 +8,7 @@ import {
   addresses,
   builds,
   requireFreePort,
+  serverAdmin,
   startServer,
   type Server,
 } from "./server";
@@ -29,10 +30,14 @@ async function writeUsers(folder: string, lorebayd: string): Promise<string> {
   // Every hash in a users file must share Argon2 parameters, so one hash serves the whole pool.
   const passwordHash = hashPassword(lorebayd, password);
   const users = join(folder, "users.json");
+  // The Server admin stays out of the pool, so no journey signs in as an admin it didn't ask for.
   await writeFile(
     users,
     JSON.stringify(
-      usernames.map((username) => ({ username, password_hash: passwordHash })),
+      [...usernames, serverAdmin].map((username) => ({
+        username,
+        password_hash: passwordHash,
+      })),
     ),
     {
       mode: 0o600,

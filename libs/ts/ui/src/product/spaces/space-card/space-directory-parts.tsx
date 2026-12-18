@@ -213,7 +213,13 @@ export function SpaceHolding({
   return (
     <div className={[css.holding, className].filter(Boolean).join(" ")}>
       <BookOpen size={24} aria-hidden="true" />
-      <p>Knowledge · {count(space.entries ?? 0, "entry", "entries")}</p>
+      <p>
+        Knowledge{" "}
+        <span className={css.dot} aria-hidden="true">
+          ·
+        </span>{" "}
+        {count(space.entries ?? 0, "entry", "entries")}
+      </p>
     </div>
   );
 }

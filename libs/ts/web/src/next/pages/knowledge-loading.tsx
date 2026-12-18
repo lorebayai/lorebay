@@ -2,14 +2,10 @@
 
 import { SpacePageLoading } from "@lorebay/ui/space-list";
 
-import { useTasksPhone } from "./tasks-loading";
+import { usePhone } from "./use-phone";
 
 export default function KnowledgeLoading() {
   return (
-    <SpacePageLoading
-      page="knowledge-entry"
-      release={1}
-      phone={useTasksPhone()}
-    />
+    <SpacePageLoading page="knowledge-entry" release={1} phone={usePhone()} />
   );
 }

@@ -24,8 +24,8 @@ moon run tests/skill:skill -- /path/to/config.json
 The direct equivalent is `python3 -B tests/skill/run.py CONFIG.json`.
 Add `--start-server SERVER.json` to manage a local server. Its users file and
 data directory must match the authorized homes, `bases.web` the suite origin,
-and it must set `database_url`, `identity.hash_key`, `internal_listen_address`
-and `render_listen_address`. `--database-url POSTGRES_URL` selects
+and it must set `database_url`, `identity.hash_key`, `internal_listen_address`,
+`render_listen_address` and `server_admins` (a user in its users file). `--database-url POSTGRES_URL` selects
 a provisioned Postgres database. `--server PATH` selects the executable
 (default `target/debug/lorebayd`). Server data and sign-ins persist.
 People use the compiled CLI with their persistent `LOREBAY_HOME`. Script

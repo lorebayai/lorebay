@@ -55,7 +55,7 @@ import {
   writeEntryAction,
   type KnowledgeConflict,
 } from "../actions/knowledge";
-import { useTasksPhone } from "./tasks-loading";
+import { usePhone } from "./use-phone";
 
 export interface KnowledgeClientProps {
   scene: {
@@ -195,7 +195,7 @@ function KnowledgeWorkspace({
 }: KnowledgeClientProps) {
   const router = useRouter();
   const navigate = useAppNavigate();
-  const phone = useTasksPhone();
+  const phone = usePhone();
   const formId = useId();
 
   const knowledgeBase = useMemo(

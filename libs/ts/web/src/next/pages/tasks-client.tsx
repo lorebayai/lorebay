@@ -30,7 +30,7 @@ import {
   type TasksAnswer,
   type TasksQuery,
 } from "./tasks-data";
-import { useTasksPhone } from "./tasks-loading";
+import { usePhone } from "./use-phone";
 
 type Option = { value: string; label?: string };
 type Paging = { kind: "loading" | "failed" | "offline"; group: TaskGroup };
@@ -178,7 +178,7 @@ export function TasksClient({
   people: readonly Option[];
 }) {
   const router = useRouter();
-  const phone = useTasksPhone();
+  const phone = usePhone();
   const [optimistic, showQuery] = useOptimistic(query);
   const [searchDraft, setSearchDraft] = useState({
     source: optimistic.q,
