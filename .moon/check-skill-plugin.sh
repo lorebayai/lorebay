@@ -69,7 +69,7 @@ for field in shared_fields:
     if field in claude and field in codex and claude[field] != codex[field]:
         errors.append(f"{claude_path} and {codex_path} differ on {field}")
 
-required_skills = {"./lorebay", "./stop-reminder", "./choose", "./clear-choice"}
+required_skills = {"./lorebay", "./stop-reminder", "./choose", "./clear-choice", "./status"}
 for path, manifest in ((claude_path, claude), (codex_path, codex)):
     skills = manifest.get("skills")
     if (

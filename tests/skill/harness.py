@@ -259,6 +259,37 @@ class Harness:
                                 "type": "codex_stop_hook", "turn": self.turn_count,
                                 "session_id": self.session, "status": run.get("status"), "entries": entries,
                             }, self.clean))
+                    item = ev_payload.get("item") if isinstance(ev_payload, dict) else None
+                    if (
+                        isinstance(ev_payload, dict)
+                        and ev_payload.get("type") == "item_completed"
+                        and isinstance(item, dict)
+                        and item.get("type") == "HookPrompt"
+                        and isinstance(item.get("fragments"), list)
+                    ):
+                        hook_prompt_id = item.get("id") or f"hook_prompt:{rollout_path}:{line_no}"
+                        if hook_prompt_id not in self._seen_codex_hook_items:
+                            self._seen_codex_hook_items.add(hook_prompt_id)
+                            text = "\n".join(
+                                part["text"] if isinstance(part, dict) else part
+                                for part in item["fragments"]
+                                if (isinstance(part, dict) and isinstance(part.get("text"), str))
+                                or isinstance(part, str)
+                            ).strip()
+                            if text:
+                                scrubbed = self.clean(text)
+                                self.stop_hooks.append({
+                                    "turn": self.turn_count,
+                                    "session_id": self.session,
+                                    "type": "codex_hook_prompt",
+                                    "text": scrubbed,
+                                })
+                                self.events.append({
+                                    "type": "codex_hook_prompt",
+                                    "turn": self.turn_count,
+                                    "session_id": self.session,
+                                    "text": scrubbed,
+                                })
                     continue
                 if entry.get("type") != "response_item":
                     continue

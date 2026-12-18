@@ -60,6 +60,15 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
             status, payload = responder(query, auth, count)
             self._send_json(status, payload)
             return
+        if parsed.path.startswith("/api/v1/namespaces/"):
+            ns_tail = parsed.path.removeprefix("/api/v1/namespaces/")
+            if ns_tail and "/" not in ns_tail:
+                with state["lock"]:
+                    state["namespace_requests"].append({"path": parsed.path, "auth": auth})
+                ns_responder = state.get("namespace_responder")
+                status, payload = ns_responder(parsed.path, auth) if ns_responder else (404, {"detail": "Unknown route."})
+                self._send_json(status, payload)
+                return
         self._send_json(404, {"detail": "Unknown route."})
 
     def do_POST(self):
@@ -120,6 +129,15 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
                 }
             self._send_json(status, payload)
             return
+        if parsed.path.startswith("/api/v1/namespaces/"):
+            ns_tail = parsed.path.removeprefix("/api/v1/namespaces/")
+            if ns_tail and "/" not in ns_tail:
+                with state["lock"]:
+                    state["namespace_requests"].append({"path": parsed.path, "auth": auth})
+                ns_responder = state.get("namespace_responder")
+                status, payload = ns_responder(parsed.path, auth) if ns_responder else (404, {"detail": "Unknown route."})
+                self._send_json(status, payload)
+                return
         self._send_json(404, {"detail": "Unknown route."})
 
     def _send_json(self, status: int, body: dict):
@@ -143,6 +161,7 @@ def _start_fake_server(
     arrivals_responder=None,
     renewal_token_responder=None,
     claim_renewals_responder=None,
+    namespace_responder=None,
 ):
     server = _start_fake_server_base(
         responder,
@@ -150,6 +169,7 @@ def _start_fake_server(
         arrivals_responder=arrivals_responder,
         renewal_token_responder=renewal_token_responder,
         claim_renewals_responder=claim_renewals_responder,
+        namespace_responder=namespace_responder,
     )
     return server
 
@@ -160,12 +180,14 @@ def _start_fake_server_base(
     arrivals_responder=None,
     renewal_token_responder=None,
     claim_renewals_responder=None,
+    namespace_responder=None,
 ):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeLorebayHandler)
     port = server.server_address[1]
     server.state = {
         "api_base": f"http://127.0.0.1:{port}/api",
         "requests": [],
+        "namespace_requests": [],
         "arrivals_requests": [],
         "mcp_requests": [],
         "renewal_token_requests": [],
@@ -176,6 +198,7 @@ def _start_fake_server_base(
         "mcp_responder": mcp_responder,
         "renewal_token_responder": renewal_token_responder,
         "claim_renewals_responder": claim_renewals_responder,
+        "namespace_responder": namespace_responder,
         "lock": threading.Lock(),
     }
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -342,6 +365,7 @@ def _fake_server_ctx(
     arrivals_responder=None,
     renewal_token_responder=None,
     claim_renewals_responder=None,
+    namespace_responder=None,
 ):
     server = _start_fake_server(
         responder,
@@ -349,6 +373,7 @@ def _fake_server_ctx(
         arrivals_responder=arrivals_responder,
         renewal_token_responder=renewal_token_responder,
         claim_renewals_responder=claim_renewals_responder,
+        namespace_responder=namespace_responder,
     )
     try:
         yield server
@@ -3888,6 +3913,100 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 sessions_path = _seed_session(harness, state_dir, "s1", "https://old.lorebay.example.com/mcp/acme", start_cwd="/old/repo")
                 _run_hook("post-tool-use", _post_tool("s1", new_repo, "mcp__lorebay__get_session_start", {}, {"agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}), env)
                 self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["start_cwd"], str(new_repo))
+
+    def test_status_prints_session_agent_space_org_server_saved_scope_and_last_reached(self):
+        ss_body = {"agent": {"id": "a1", "name": "Harbor"}, "space": {"id": "sp1", "slug": "annual-plans", "name": "Annual plans"}, "text": "ok"}
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            with (
+                self.subTest(harness=harness),
+                _fake_server_ctx(
+                    lambda _q, _a, _n: (200, ss_body),
+                    renewal_token_responder=lambda _a, _b, _c: (200, {"renewal_token": "rt-1", "sign_in_id": "si-1", "generation": 1}),
+                    namespace_responder=lambda _p, _a: (200, {"id": "n1", "slug": "acme", "name": "Acme"}),
+                ) as server,
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                env, state_dir = setup_fn(root, mcp_url)
+                repo = _init_git_repo(root / "acme" / "refunds")
+                _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)
+                _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__get_session_start", {}, ss_body), env)
+                choices_doc = json.loads(_state_file(harness, state_dir, "choices").read_text(encoding="utf-8"))
+                self.assertNotIn("space_name", choices_doc["repositories"][str(repo)])
+                self.assertNotIn("org_name", choices_doc["repositories"][str(repo)])
+                _write_circuit(harness, state_dir, mcp_url, time.time() + 60.0)
+                cred = Path(env["CLAUDE_CONFIG_DIR"] if harness == "claude" else env["CODEX_HOME"]) / ".credentials.json"
+                cred.unlink()
+                tracked = [p for k in ("sessions", "choices", "circuit", "discovery", "renewal") if (p := _state_file(harness, state_dir, k)).is_file()]
+                before_bytes = {p: p.read_bytes() for p in tracked}
+                before_reqs = (len(server.state["requests"]), len(server.state["namespace_requests"]), len(server.state["arrivals_requests"]))
+                res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status"}, env)
+                ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+                hh_mm = time.strftime("%H:%M", time.localtime(json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["last_reached"][mcp_url]))
+                self.assertIn(f"Lorebay status: Harbor · Annual plans · Acme · 127.0.0.1:{server.server_address[1]} · saved for ~/acme/refunds · reached Lorebay at {hh_mm}", ctx)
+                self.assertIn("Repeat that single line verbatim and make no tool calls.", ctx)
+                bad = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status extra"}, env)
+                self.assertIn(f"Usage: {prefix}lorebay:status", json.loads(bad.stdout)["hookSpecificOutput"]["additionalContext"])
+                self.assertEqual((len(server.state["requests"]), len(server.state["namespace_requests"]), len(server.state["arrivals_requests"])), before_reqs)
+                self.assertEqual({p: p.read_bytes() for p in tracked}, before_bytes)
+
+    def test_status_uses_start_cwd_deepest_saved_folder_and_preserves_live_agent(self):
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            with self.subTest(harness=harness), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                mcp_url = "https://lorebay.example.com/mcp/acme"
+                env, state_dir = setup_fn(root, mcp_url, token=None)
+                repo = _init_git_repo(root / "acme" / "refunds")
+                folder_saved = repo / "client" / "tests"
+                unit_dir = folder_saved / "unit"
+                unit_dir.mkdir(parents=True)
+                _state_file(harness, state_dir, "choices").write_text(json.dumps({
+                    "version": 1,
+                    "repositories": {str(repo): {"agent_id": "a2", "agent_name": "Tern", "space_slug": "ops", "server": mcp_url, "confirmed": True}},
+                    "folders": {str(folder_saved): {"agent_id": "a1", "agent_name": "Harbor", "space_slug": "annual-plans", "server": mcp_url, "confirmed": True}},
+                }), encoding="utf-8")
+                _seed_session(harness, state_dir, "s1", mcp_url, start_cwd=str(unit_dir), agent_id="a1", agent_name="Harbor", space_id="sp1", space_slug="annual-plans", space_name="Annual plans", org_name="Acme", tenant="acme")
+                res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status"}, env)
+                ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("Harbor · Annual plans · Acme · lorebay.example.com · saved for ~/acme/refunds/client/tests · has not reached Lorebay yet", ctx)
+                _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(folder_saved), "prompt": f"{prefix}lorebay:clear-choice --folder"}, env)
+                _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:clear-choice"}, env)
+                res2 = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status"}, env)
+                self.assertIn("Harbor · Annual plans · Acme · lorebay.example.com · no saved choice · has not reached Lorebay yet", json.loads(res2.stdout)["hookSpecificOutput"]["additionalContext"])
+
+    def test_status_advances_last_reached_and_keeps_it_on_failure(self):
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            mode = {"ss": (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "ok"}), "arr": (500, {"detail": "err"})}
+            with (
+                self.subTest(harness=harness),
+                _fake_server_ctx(lambda _q, _a, _n: mode["ss"], arrivals_responder=lambda _p, _q, _a, _n: mode["arr"]) as server,
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                env, state_dir = setup_fn(root, mcp_url)
+                repo = _init_git_repo(root / "repo")
+                initial = _run_hook("user-prompt-submit", {"session_id": "s0", "cwd": str(repo), "prompt": f"{prefix}lorebay:status"}, env)
+                self.assertIn(f"no agent · no space · acme · 127.0.0.1:{server.server_address[1]} · no saved choice · has not reached Lorebay yet", json.loads(initial.stdout)["hookSpecificOutput"]["additionalContext"])
+                _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)
+                sessions_path = _state_file(harness, state_dir, "sessions")
+                prior_ts = time.time() - 86400
+                doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                self.assertIn(mcp_url, doc["last_reached"])
+                doc["last_reached"][mcp_url] = prior_ts
+                sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                prior_out = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status"}, env)
+                self.assertIn(f"reached Lorebay {time.strftime('%Y-%m-%d %H:%M', time.localtime(prior_ts))}", json.loads(prior_out.stdout)["hookSpecificOutput"]["additionalContext"])
+                _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": "hi"}, env)
+                self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["last_reached"][mcp_url], prior_ts)
+                _state_file(harness, state_dir, "circuit").unlink()
+                mode["arr"] = (401, {"detail": "expired"})
+                _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": "hi"}, env)
+                after_401 = json.loads(sessions_path.read_text(encoding="utf-8"))["last_reached"][mcp_url]
+                self.assertGreater(after_401, prior_ts)
+                _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__start_task", {}, {"task_id": "t1", "key": "T-1", "state": "working"}), env)
+                self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["last_reached"][mcp_url], after_401)
 
 
 if __name__ == "__main__":

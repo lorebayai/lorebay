@@ -899,6 +899,101 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                     self.assertNotIn("Lorebay space:", (folder / "AGENTS.md").read_text(encoding="utf-8"))
                     self.assertEqual(os.readlink(folder / "CLAUDE.md"), "AGENTS.md")
 
+    def test_attempt_clears_stale_circuit_before_admit_agents(self):
+        class _Clients:
+            secrets, redact, close = (), staticmethod(lambda t: t), staticmethod(lambda: None)
+            cli = staticmethod(lambda *a, **_k: {"id": "s1", "slug": "sp"} if a[:2] == ("space", "create") else [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir, cfg_dir, ev = root / "data", root / "cfg", root / "ev"
+            for d in (data_dir, cfg_dir, ev):
+                d.mkdir()
+            mcp_url = "http://127.0.0.1:1/mcp/acme"
+            circuit_path = data_dir / "circuit.json"
+            circuit_path.write_text(
+                json.dumps({"version": 1, "servers": {mcp_url: {"skip_until": time.time() + 60.0}}}),
+                encoding="utf-8",
+            )
+            seen = {}
+
+            def check_admit(*_args):
+                seen["servers"] = json.loads(circuit_path.read_text(encoding="utf-8"))["servers"]
+
+            cfg = {
+                "people": {k: {"username": k} for k in ("owner", "other", "admin")},
+                "homes": {"claude": {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md",
+                                     "environment": {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(cfg_dir),
+                                                     "CLAUDE_PLUGIN_DATA": str(data_dir)}},
+                          "codex": {"agent": "C"}, "other": {"agent": "O"}},
+                "mcp": mcp_url, "namespace": "acme",
+            }
+            sc = {"starting_state": [], "steps": [{"turn": "go", "expect": []}]}
+            fake_harness = mock.MagicMock()
+            fake_harness.return_value.tools = {"start_task"}
+            fake_harness.return_value.loaded = True
+            fake_harness.return_value.skill = "SKILL.md"
+            fake_harness.return_value.digest = "sha"
+            fake_harness.return_value.record.return_value = {"session": "s-0", "loaded": True, "skill": "SKILL.md"}
+            with mock.patch.multiple(
+                _run, Harness=fake_harness, admit_agents=check_admit, server_tools=lambda _a: {"start_task"},
+            ):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    _run.attempt(
+                        cfg, sc, "claude", root, ev,
+                        lambda *_a: types.SimpleNamespace(clients=_Clients(), agents={"owner": None}, locks={}),
+                    )
+            self.assertNotIn(mcp_url, seen["servers"])
+
+    def test_codex_turn_collects_scrubbed_hook_prompt_text_from_rollout(self):
+        session_id = "01a2837f-134c-7960-81a8-15a23f8fa520"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            codex_dir = root / "codex-home"
+            rollout = (
+                codex_dir / "sessions" / "2026" / "12" / "18"
+                / f"rollout-2026-12-18T17-36-12-{session_id}.jsonl"
+            )
+            fake_codex = root / "fake-codex.py"
+            fake_codex.write_text(
+                f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+sys.stdin.read()
+rollout = Path({str(rollout)!r})
+rollout.parent.mkdir(parents=True, exist_ok=True)
+if not rollout.exists():
+    row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
+        "id": "hp-1", "type": "HookPrompt",
+        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 17:36. token=secret-tok-123"}}],
+    }}}}}}
+    rollout.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
+""",
+                encoding="utf-8",
+            )
+            fake_codex.chmod(0o700)
+            home = {
+                "harness": "codex",
+                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "command": [str(fake_codex)],
+                "environment": {
+                    "HOME": str(root),
+                    "CODEX_HOME": str(codex_dir),
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+            }
+            harness = Harness(home, project, timeout=10, clean=lambda text: sanitize(text, ["secret-tok-123"]))
+            harness.turn("first")
+            harness.turn("second")
+            self.assertEqual(harness.stop_hooks, [{
+                "turn": 1, "session_id": session_id, "type": "codex_hook_prompt",
+                "text": "T-1 has no checkpoint since 17:36. token=<redacted>",
+            }])
+            self.assertNotIn("secret-tok-123", json.dumps(harness.events))
+
 
 if __name__ == "__main__":
     unittest.main()

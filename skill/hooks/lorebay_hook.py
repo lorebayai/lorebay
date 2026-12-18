@@ -50,6 +50,7 @@ LOREBAY_TOOL_RE = re.compile(r"^mcp__.*lorebay__.*$")
 STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CHOOSE_CMD_RE = re.compile(r"^\s*[/$]lorebay:choose(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CLEAR_CHOICE_CMD_RE = re.compile(r"^\s*[/$]lorebay:clear-choice(?:\s+(.*?))?\s*$", re.IGNORECASE)
+STATUS_CMD_RE = re.compile(r"^\s*[/$]lorebay:status(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CHOICE_FIELDS = (
     "agent_id",
     "agent_name",
@@ -102,8 +103,10 @@ SERVER_SCOPED_FIELDS = (
     "agent_name",
     "space_id",
     "space_slug",
+    "space_name",
     "tenant",
     "namespace",
+    "org_name",
     "confirmed",
     "tasks",
     "last_renewed_at",
@@ -111,7 +114,7 @@ SERVER_SCOPED_FIELDS = (
     "renewal_cursor",
     "last_seen_arrival_id",
 )
-AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug", "last_seen_arrival_id")
+AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug", "space_name", "last_seen_arrival_id")
 
 
 class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -760,6 +763,28 @@ def _sessions_doc(doc: dict[str, Any], current: dict[str, Any]) -> dict[str, Any
     return {**doc, "version": 1, "sessions": prune_sessions(current)}
 
 
+def _choice_only_fields(fields: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in fields.items() if k in CHOICE_FIELDS}
+
+
+def _note_reached(sessions_path: Path, mcp_url: str, at: float | None = None) -> None:
+    now = time.time() if at is None else at
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        raw_reached = doc.get("last_reached")
+        last_reached = dict(raw_reached) if isinstance(raw_reached, dict) else {}
+        prev = _parse_timestamp(last_reached.get(mcp_url))
+        if prev is not None and prev >= now:
+            return doc
+        last_reached[mcp_url] = now
+        next_doc = dict(doc)
+        next_doc["last_reached"] = last_reached
+        return _sessions_doc(next_doc, current)
+
+    update_json_file(sessions_path, mutate)
+
+
 def _prune_repo_agents(repo_agents: dict[str, Any]) -> dict[str, Any]:
     items = [(k, v) for k, v in repo_agents.items() if isinstance(k, str) and isinstance(v, dict)]
     if len(items) <= MAX_REPO_AGENTS:
@@ -956,6 +981,7 @@ def _get_api_json(
     if status >= 500:
         _trip_circuit(paths["circuit"], mcp_url)
         return None
+    _note_reached(paths["sessions"], mcp_url)
     return status, body
 
 
@@ -1067,6 +1093,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
 
         def init_session(doc: dict[str, Any]) -> dict[str, Any]:
             current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+            org_names = doc.get("org_names") if isinstance(doc.get("org_names"), dict) else {}
             entry = {
                 "start_cwd": start_cwd,
                 "agent_id": effective_choice.get("agent_id"),
@@ -1074,6 +1101,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
                 "space_id": effective_choice.get("space_id"),
                 "space_slug": effective_choice.get("space_slug"),
                 "tenant": effective_choice.get("tenant") or namespace,
+                "org_name": _nonempty_str(org_names.get(mcp_url)),
                 "server": mcp_url,
                 "updated_at": time.time(),
             }
@@ -1191,6 +1219,8 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             fields["space_id"] = space_obj["id"]
         if isinstance(space_obj.get("slug"), str) and space_obj["slug"]:
             fields["space_slug"] = space_obj["slug"]
+        if isinstance(space_obj.get("name"), str) and space_obj["name"]:
+            fields["space_name"] = space_obj["name"]
 
     has_resolved_agent = isinstance(body.get("agent"), dict) and bool(_nonempty_str(body["agent"].get("id")))
     if has_resolved_agent and repo_root is None and (deadline - time.monotonic()) > 0.1:
@@ -1201,6 +1231,10 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
         updated = _merge_entry(entry, fields, namespace, mcp_url)
+        org_names = doc.get("org_names") if isinstance(doc.get("org_names"), dict) else {}
+        cached_org = _nonempty_str(org_names.get(mcp_url))
+        if cached_org and not _nonempty_str(updated.get("org_name")):
+            updated["org_name"] = cached_org
         raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
         updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
         now = time.time()
@@ -1213,7 +1247,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         current[session_id] = updated
         return _sessions_doc(next_doc, current)
 
-    update_json_file(paths["sessions"], update_session)
+    sessions_doc = update_json_file(paths["sessions"], update_session)
 
     if manually_edited and found is not None and has_resolved_agent:
         scope, raw_key, _ = found
@@ -1231,7 +1265,9 @@ def handle_session_start(payload: dict[str, Any]) -> int:
                 or live_snapshots.get(scope_key) != startup_snap
             ):
                 return doc
-            normalized = _merge_entry(live_entry, fields, namespace, mcp_url)
+            normalized = _merge_entry(live_entry, _choice_only_fields(fields), namespace, mcp_url)
+            normalized.pop("space_name", None)
+            normalized.pop("org_name", None)
             normalized["confirmed"] = True
             next_container = dict(raw_container)
             next_container[raw_key] = normalized
@@ -1246,6 +1282,35 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         update_json_file(paths["choices"], persist_manual_edit)
 
     _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+
+    org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
+    if not _nonempty_str(org_names.get(mcp_url)) and (deadline - time.monotonic()) > 0.1:
+        ns_resp = _get_api_json(
+            mcp_url,
+            paths,
+            token,
+            deadline,
+            lambda api_base: f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}",
+        )
+        if ns_resp is not None and ns_resp[0] == 200 and isinstance(ns_resp[1], dict):
+            fetched_org = _nonempty_str(ns_resp[1].get("name"))
+            if fetched_org:
+                def save_org_name(doc: dict[str, Any]) -> dict[str, Any]:
+                    current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+                    raw_org_names = doc.get("org_names")
+                    next_org_names = dict(raw_org_names) if isinstance(raw_org_names, dict) else {}
+                    next_org_names[mcp_url] = fetched_org
+                    next_doc = dict(doc)
+                    next_doc["org_names"] = next_org_names
+                    sess = current.get(session_id)
+                    if isinstance(sess, dict) and _normalize_url(sess.get("server")) == mcp_url:
+                        next_sess = dict(sess)
+                        next_sess["org_name"] = fetched_org
+                        current = dict(current)
+                        current[session_id] = next_sess
+                    return _sessions_doc(next_doc, current)
+
+                update_json_file(paths["sessions"], save_org_name)
 
     binding = body.get("binding") if isinstance(body.get("binding"), dict) else {}
     current_sid = _jwt_claim(token, "sid") or _nonempty_str(binding.get("connection"))
@@ -1267,6 +1332,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
                         deadline,
                         ssl_ctx,
                         fallback_sid=current_sid,
+                        sessions_path=paths["sessions"],
                     )
                 elif discovery_failed:
                     _trip_circuit(paths["circuit"], mcp_url)
@@ -1660,6 +1726,117 @@ def _handle_clear_choice_command(payload: dict[str, Any], raw_args: str | None) 
     return _emit_command_result("clear-choice", f"{cleared_desc}; {fb_desc}.")
 
 
+def _server_display(mcp_url: str) -> str:
+    parts = urllib.parse.urlsplit(mcp_url)
+    host = (parts.hostname or "").lower()
+    if not host:
+        return mcp_url
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        return parts.netloc or host
+    if port is not None and not (
+        (parts.scheme == "https" and port == 443) or (parts.scheme == "http" and port == 80)
+    ):
+        return f"{host}:{port}"
+    return host
+
+
+def _format_display_path(raw_key: str) -> str:
+    try:
+        resolved_key = Path(os.path.realpath(raw_key))
+        resolved_home = Path(os.path.realpath(Path.home()))
+    except (RuntimeError, OSError):
+        return raw_key
+    if resolved_key == resolved_home:
+        return "~"
+    if resolved_key.is_relative_to(resolved_home):
+        return f"~/{resolved_key.relative_to(resolved_home)}"
+    return raw_key
+
+
+def _format_last_reached(reached_ts: float | None) -> str:
+    if reached_ts is None:
+        return "has not reached Lorebay yet"
+    try:
+        reached_local = time.localtime(reached_ts)
+        today_local = time.localtime()
+    except (OverflowError, OSError, ValueError):
+        return "has not reached Lorebay yet"
+    if (reached_local.tm_year, reached_local.tm_mon, reached_local.tm_mday) == (
+        today_local.tm_year,
+        today_local.tm_mon,
+        today_local.tm_mday,
+    ):
+        return f"reached Lorebay at {time.strftime('%H:%M', reached_local)}"
+    return f"reached Lorebay {time.strftime('%Y-%m-%d %H:%M', reached_local)}"
+
+
+def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int:
+    harness = detect_harness()
+    if not harness:
+        return 0
+    prefix = "/" if harness == "claude" else "$"
+    if _nonempty_str(raw_args) is not None:
+        return _emit_command_result("status", f"Usage: {prefix}lorebay:status")
+
+    mcp_url = read_mcp_url(harness)
+    namespace = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
+    if not mcp_url or not namespace:
+        return _emit_command_result("status", "No valid Lorebay MCP server is configured.")
+
+    paths = state_paths(harness)
+    sessions_doc = read_json(paths["sessions"])
+    choices_doc = read_json(paths["choices"])
+
+    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    raw_session = sessions.get(session_id) if session_id else None
+    session_rec = (
+        raw_session
+        if isinstance(raw_session, dict) and _normalize_url(raw_session.get("server")) == mcp_url
+        else None
+    )
+
+    agent = (
+        (_nonempty_str(session_rec.get("agent_name")) or _nonempty_str(session_rec.get("agent_id")))
+        if session_rec
+        else None
+    ) or "no agent"
+    space = (
+        (
+            _nonempty_str(session_rec.get("space_name"))
+            or _nonempty_str(session_rec.get("space_slug"))
+            or _nonempty_str(session_rec.get("space_id"))
+        )
+        if session_rec
+        else None
+    ) or "no space"
+    org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
+    org = (
+        (_nonempty_str(session_rec.get("org_name")) if session_rec else None)
+        or _nonempty_str(org_names.get(mcp_url))
+        or (_nonempty_str(session_rec.get("tenant")) if session_rec else None)
+        or namespace
+    )
+
+    raw_cwd = session_rec.get("start_cwd") if session_rec else None
+    if not isinstance(raw_cwd, str) or not raw_cwd.strip():
+        raw_cwd = payload.get("cwd")
+    cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd.strip() else os.getcwd()
+    real_cwd = os.path.realpath(cwd)
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    matched = resolve_saved_choice_entry(choices_doc, real_cwd, mcp_url, deadline=deadline)
+    saved_part = f"saved for {_format_display_path(matched[1])}" if matched is not None else "no saved choice"
+
+    last_reached = sessions_doc.get("last_reached") if isinstance(sessions_doc.get("last_reached"), dict) else {}
+    reached_part = _format_last_reached(_parse_timestamp(last_reached.get(mcp_url)))
+    line = " · ".join((agent, space, org, _server_display(mcp_url), saved_part, reached_part))
+    return _emit_command_result("status", line)
+
+
 def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     prompt = payload.get("prompt")
     if isinstance(prompt, str):
@@ -1681,6 +1858,9 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
         clear_match = CLEAR_CHOICE_CMD_RE.match(prompt)
         if clear_match:
             return _handle_clear_choice_command(payload, clear_match.group(1))
+        status_match = STATUS_CMD_RE.match(prompt)
+        if status_match:
+            return _handle_status_command(payload, status_match.group(1))
 
     ctx = _session_hook_context(payload)
     if ctx is None:
@@ -1813,26 +1993,38 @@ def _extract_fields(
     result: dict[str, Any],
     session_rec: dict[str, Any] | None,
 ) -> dict[str, str] | None:
-    agent_id = agent_name = space_id = space_slug = None
+    agent_id = agent_name = space_id = space_slug = space_name = None
     if bare_name == "join_space":
         if result.get("join") != "joined":
             return None
         agent = result.get("agent") if isinstance(result.get("agent"), dict) else {}
         admission = result.get("admission") if isinstance(result.get("admission"), dict) else {}
+        space_obj = result.get("space") if isinstance(result.get("space"), dict) else {}
         agent_id, agent_name = agent.get("id"), agent.get("name")
-        space_id = admission.get("space_id")
+        space_id = admission.get("space_id") or space_obj.get("id")
+        space_slug = space_obj.get("slug")
+        space_name = space_obj.get("name")
     elif bare_name == "create_space":
         space_wrap = result.get("space") if isinstance(result.get("space"), dict) else {}
         space_obj = space_wrap.get("space") if isinstance(space_wrap.get("space"), dict) else space_wrap
         ss = result.get("session_start") if isinstance(result.get("session_start"), dict) else {}
         agent = ss.get("agent") if isinstance(ss.get("agent"), dict) else {}
+        ss_space = ss.get("space") if isinstance(ss.get("space"), dict) else {}
         agent_id, agent_name = agent.get("id"), agent.get("name")
         space_id, space_slug = space_obj.get("id"), space_obj.get("slug")
+        space_name = space_obj.get("name") or ss_space.get("name")
     elif bare_name == "get_session_start":
         agent = result.get("agent") if isinstance(result.get("agent"), dict) else {}
         space_obj = result.get("space") if isinstance(result.get("space"), dict) else {}
         agent_id, agent_name = agent.get("id"), agent.get("name")
-        space_id, space_slug = space_obj.get("id"), space_obj.get("slug")
+        space_id, space_slug, space_name = space_obj.get("id"), space_obj.get("slug"), space_obj.get("name")
+        if not _nonempty_str(space_name) and (space_id or space_slug) and isinstance(result.get("spaces"), list):
+            for candidate in result["spaces"]:
+                if not isinstance(candidate, dict):
+                    continue
+                if (space_id and candidate.get("id") == space_id) or (space_slug and candidate.get("slug") == space_slug):
+                    space_name = candidate.get("name")
+                    break
     elif bare_name in WORK_TOOLS:
         explicit_agent = tool_input.get("agent_id")
         if isinstance(explicit_agent, str) and explicit_agent.strip():
@@ -1844,16 +2036,28 @@ def _extract_fields(
         )
         if same_session_agent:
             agent_name = session_rec.get("agent_name")
+        result_space = result.get("space") if isinstance(result.get("space"), dict) else None
         if isinstance(tool_input.get("space_id"), str) and tool_input["space_id"].strip():
             space_id = tool_input["space_id"].strip()
-        elif isinstance(result.get("space"), dict):
-            space_id = result["space"].get("id")
-            space_slug = result["space"].get("slug")
+            if result_space and result_space.get("id") == space_id:
+                space_slug = result_space.get("slug")
+                space_name = result_space.get("name")
+            elif same_session_agent and space_id == session_rec.get("space_id"):
+                space_slug = session_rec.get("space_slug")
+                space_name = session_rec.get("space_name")
+        elif result_space:
+            space_id = result_space.get("id")
+            space_slug = result_space.get("slug")
+            space_name = result_space.get("name")
         elif isinstance(result.get("space_id"), str) and result["space_id"].strip():
             space_id = result["space_id"].strip()
+            if same_session_agent and space_id == session_rec.get("space_id"):
+                space_slug = session_rec.get("space_slug")
+                space_name = session_rec.get("space_name")
         elif same_session_agent:
             space_id = session_rec.get("space_id")
             space_slug = session_rec.get("space_slug")
+            space_name = session_rec.get("space_name")
     else:
         return None
 
@@ -1866,6 +2070,8 @@ def _extract_fields(
         fields["space_id"] = space_id
     if isinstance(space_slug, str) and space_slug:
         fields["space_slug"] = space_slug
+    if isinstance(space_name, str) and space_name:
+        fields["space_name"] = space_name
     return fields
 
 
@@ -1891,12 +2097,20 @@ def _merge_entry(entry: dict[str, Any], fields: dict[str, str], namespace: str, 
     old_space_slug = merged.get("space_slug")
     if "space_id" in fields:
         merged["space_id"] = fields["space_id"]
-        if old_space_id != fields["space_id"] and "space_slug" not in fields:
-            merged.pop("space_slug", None)
+        if old_space_id != fields["space_id"]:
+            if "space_slug" not in fields:
+                merged.pop("space_slug", None)
+            if "space_name" not in fields:
+                merged.pop("space_name", None)
     if "space_slug" in fields:
         merged["space_slug"] = fields["space_slug"]
-        if old_space_slug != fields["space_slug"] and "space_id" not in fields:
-            merged.pop("space_id", None)
+        if old_space_slug != fields["space_slug"]:
+            if "space_id" not in fields:
+                merged.pop("space_id", None)
+            if "space_name" not in fields:
+                merged.pop("space_name", None)
+    if "space_name" in fields:
+        merged["space_name"] = fields["space_name"]
     merged["tenant"] = namespace
     merged["server"] = mcp_url
     return merged
@@ -2233,6 +2447,8 @@ def _record_lorebay_tool_use(
     if fields is None:
         return
 
+    choice_fields = _choice_only_fields(fields)
+
     def update_choices(doc: dict[str, Any]) -> dict[str, Any]:
         repos = dict(doc.get("repositories")) if isinstance(doc.get("repositories"), dict) else {}
         folders = dict(doc.get("folders")) if isinstance(doc.get("folders"), dict) else {}
@@ -2253,7 +2469,7 @@ def _record_lorebay_tool_use(
                     if found_folder is not None
                     else ("folders", save_cwd, {})
                 )
-            written = _merge_entry(existing, fields, namespace, mcp_url)
+            written = _merge_entry(existing, choice_fields, namespace, mcp_url)
             written["confirmed"] = True
         else:
             matched = longest_folder_match(folders, save_cwd, min_root=worktree_root, require_choice=True)
@@ -2281,39 +2497,41 @@ def _record_lorebay_tool_use(
                 if is_confirmed:
                     if manually_edited:
                         return doc
-                    if fields["agent_id"] != _nonempty_str(existing.get("agent_id")):
+                    if choice_fields["agent_id"] != _nonempty_str(existing.get("agent_id")):
                         return doc
                     written = dict(existing)
-                    if not _nonempty_str(written.get("agent_name")) and _nonempty_str(fields.get("agent_name")):
-                        written["agent_name"] = fields["agent_name"]
+                    if not _nonempty_str(written.get("agent_name")) and _nonempty_str(choice_fields.get("agent_name")):
+                        written["agent_name"] = choice_fields["agent_name"]
                     has_space = bool(_nonempty_str(written.get("space_id")) or _nonempty_str(written.get("space_slug")))
                     if not has_space:
-                        if _nonempty_str(fields.get("space_id")):
-                            written["space_id"] = fields["space_id"]
-                        if _nonempty_str(fields.get("space_slug")):
-                            written["space_slug"] = fields["space_slug"]
+                        if _nonempty_str(choice_fields.get("space_id")):
+                            written["space_id"] = choice_fields["space_id"]
+                        if _nonempty_str(choice_fields.get("space_slug")):
+                            written["space_slug"] = choice_fields["space_slug"]
                     elif (
                         _nonempty_str(written.get("space_id"))
-                        and _nonempty_str(written.get("space_id")) == _nonempty_str(fields.get("space_id"))
+                        and _nonempty_str(written.get("space_id")) == _nonempty_str(choice_fields.get("space_id"))
                         and not _nonempty_str(written.get("space_slug"))
-                        and _nonempty_str(fields.get("space_slug"))
+                        and _nonempty_str(choice_fields.get("space_slug"))
                     ):
-                        written["space_slug"] = fields["space_slug"]
+                        written["space_slug"] = choice_fields["space_slug"]
                     elif (
                         _nonempty_str(written.get("space_slug"))
-                        and _nonempty_str(written.get("space_slug")) == _nonempty_str(fields.get("space_slug"))
+                        and _nonempty_str(written.get("space_slug")) == _nonempty_str(choice_fields.get("space_slug"))
                         and not _nonempty_str(written.get("space_id"))
-                        and _nonempty_str(fields.get("space_id"))
+                        and _nonempty_str(choice_fields.get("space_id"))
                     ):
-                        written["space_id"] = fields["space_id"]
+                        written["space_id"] = choice_fields["space_id"]
                     written["confirmed"] = True
                 else:
-                    written = _merge_entry(existing, fields, namespace, mcp_url)
+                    written = _merge_entry(existing, choice_fields, namespace, mcp_url)
                     written["confirmed"] = False
             else:
-                written = _merge_entry(existing, fields, namespace, mcp_url)
+                written = _merge_entry(existing, choice_fields, namespace, mcp_url)
                 written["confirmed"] = False
 
+        written.pop("space_name", None)
+        written.pop("org_name", None)
         if target_scope == "repositories":
             repos[target_key] = written
         else:
@@ -2579,6 +2797,7 @@ def _mint_renewal_token(
     deadline: float,
     ssl_ctx: ssl.SSLContext,
     fallback_sid: str | None = None,
+    sessions_path: Path | None = None,
 ) -> tuple[str | None, bool]:
     remaining = deadline - time.monotonic()
     if remaining <= 0.05:
@@ -2598,6 +2817,8 @@ def _mint_renewal_token(
     if status >= 500:
         _clear_mint_in_flight(renewal_path, mcp_url)
         return None, True
+    if sessions_path is not None:
+        _note_reached(sessions_path, mcp_url)
     if status != 200 or not isinstance(body, dict):
         _clear_mint_in_flight(renewal_path, mcp_url)
         return None, False
@@ -2697,6 +2918,7 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
                     deadline,
                     ssl_ctx,
                     fallback_sid=fallback_sid,
+                    sessions_path=paths["sessions"],
                 )
             else:
                 network_failed = discovery_failed
@@ -2796,6 +3018,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                             mint_deadline,
                             ssl_ctx,
                             fallback_sid=current_sid,
+                            sessions_path=paths["sessions"],
                         )
                 except _DeadlineExceeded:
                     mint_failed = True
@@ -2816,6 +3039,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     failed_idx: int | None = None
     budget_idx: int | None = None
     retried_401 = False
+    reached = False
 
     def _try_refresh_renewal(dead_token: str) -> str | None:
         nonlocal access_token, current_sid, network_failed, renewal_sid
@@ -2842,6 +3066,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                     mint_deadline,
                     ssl_ctx,
                     fallback_sid=current_sid,
+                    sessions_path=paths["sessions"],
                 )
         except _DeadlineExceeded:
             network_failed = True
@@ -2876,6 +3101,8 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                 }
                 with _alarm_budget(REQUEST_DEADLINE_SECONDS):
                     status, body = http_post_json(renew_url, payload, REQUEST_DEADLINE_SECONDS, headers, ssl_ctx)
+                if status < 500:
+                    reached = True
                 if status == 401 and isinstance(body, dict) and not retried_401:
                     code = body.get("code")
                     should_retry = code == "auth.unauthorized"
@@ -2946,6 +3173,8 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         next_cursor = next((tid for tid, _agent in ordered if tid not in pruned), None)
     if network_failed:
         _trip_circuit(paths["circuit"], mcp_url)
+    if reached:
+        _note_reached(paths["sessions"], mcp_url)
     _finish_renewal(
         paths["sessions"],
         session_id,
