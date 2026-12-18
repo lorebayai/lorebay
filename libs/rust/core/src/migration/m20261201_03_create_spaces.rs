@@ -89,7 +89,7 @@ fn space() -> TableCreateStatement {
 }
 
 fn member() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(Member::Table)
         .col(uuid(Member::Id).primary_key())
         .col(uuid(Member::TenantId))
@@ -97,28 +97,46 @@ fn member() -> TableCreateStatement {
         .col(uuid(Member::AccountId))
         .col(uuid_null(Member::AgentId))
         .col(text_null(Member::AgentName))
+        .col(text(Member::State))
+        .col(text(Member::Role))
+        .col(timestamp_with_time_zone_null(Member::AdmittedAt))
+        .col(timestamp_with_time_zone_null(Member::RemovedAt))
+        .col(text_null(Member::RemovedCause))
+        .col(text_null(Member::RemovedActorName))
+        .col(timestamp_with_time_zone(Member::CreatedAt))
+        .col(timestamp_with_time_zone(Member::UpdatedAt))
+        .col(uuid_null(Member::ContextRevision))
+        .to_owned();
+    member_checks_and_keys(&mut table);
+    table
+}
+
+fn member_checks_and_keys(table: &mut TableCreateStatement) {
+    table
         .check((
             "member_agent_name_check",
             Expr::col(Member::AgentName)
                 .is_null()
                 .or(length(Member::AgentName).between(1, 100)),
         ))
-        .col(text(Member::State))
         .check((
             "member_state_check",
             Expr::col(Member::State).is_in(["active", "pending", "declined", "removed"]),
         ))
-        .col(text(Member::Role))
-        .col(timestamp_with_time_zone_null(Member::AdmittedAt))
-        .col(timestamp_with_time_zone_null(Member::RemovedAt))
-        .col(text_null(Member::RemovedCause))
-        .col(text_null(Member::RemovedActorName))
         .check((
             "member_removed_cause_check",
             Expr::col(Member::RemovedCause).is_in(DEPARTURE_CAUSES),
         ))
-        .col(timestamp_with_time_zone(Member::CreatedAt))
-        .col(timestamp_with_time_zone(Member::UpdatedAt))
+        .check((
+            "member_context_revision_check",
+            Expr::col(Member::AgentId)
+                .is_null()
+                .and(Expr::col(Member::ContextRevision).is_not_null())
+                .or(Expr::col(Member::AgentId)
+                    .is_not_null()
+                    .and(Expr::col(Member::ContextRevision).is_null())),
+        ))
+        .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
         .index(
             Index::create()
                 .name("member_tenant_id_id_key")
@@ -133,7 +151,6 @@ fn member() -> TableCreateStatement {
                 .col(Member::SpaceId)
                 .col(Member::AgentId),
         )
-        .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
         .foreign_key(&mut composite_fk(
             "member_tenant_id_space_id_fkey",
             Member::Table,
@@ -147,8 +164,7 @@ fn member() -> TableCreateStatement {
             (Member::TenantId, Member::AccountId),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
-        ))
-        .to_owned()
+        ));
 }
 
 fn space_slug() -> TableCreateStatement {

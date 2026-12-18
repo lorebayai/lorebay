@@ -12,6 +12,18 @@ that depends on a crate under `libs/rust/` can observe.
   or a task's Files tab now displays it in the space side panel at its file
   address (with Expand to the full page and Back / ✕ / Escape returning to the
   underlying page).
+- **Breaking (schema):** `space_person` adds `context_owner`, `member` adds
+  human-only `context_revision`, `idempotency_run` adds `erasure_entry_id`,
+  storage `erasure_tombstones` and `purge_rows` checks allow
+  `personal_context`, and `m20261201_06_create_knowledge` adds
+  `space_personal_context` and `space_personal_context_proposal`. Recreate
+  development databases.
+- **Breaking (Library):** `lorebay_storage::ScopeKind` adds `PersonalContext`,
+  `PurgeRequest` adds `part`, `ErasureRegistry::new` refuses
+  `PersonalContext`, `RecordedOutcome` adds `erasure_entry_id`, and
+  `FreshItem::record` refuses an erasure entry ID. Adds
+  `ErasureRegistry::with_personal_context`,
+  `lorebay_core::personal_context_purge_function`, and `PersonalContextScope`.
 - A space's Files page now shows its latest results, opens All files
   (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
   stored file pages, renders recorded link cards at `.../files/F-<n>`, and
@@ -105,6 +117,10 @@ that depends on a crate under `libs/rust/` can observe.
   single or bulk agent disconnection, alongside the 4-group status model
   (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
   empty state.
+- Move, restore, and remove Knowledge entries, review and decide open Knowledge
+  proposals at `?view=review` and `?request=<key>`, and route
+  `/[namespace]/[space]/requests/[key]` across single-entry proposals,
+  multi-proposal batches, and tasks.
 
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP

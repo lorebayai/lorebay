@@ -11,7 +11,7 @@ use futures_util::future::{BoxFuture, join_all, pending};
 use lorebay_storage::{
     Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey, KeyMaterial,
     KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location, PurgeClass,
-    PurgeJob, RootCache, Scope, ScopeKey, ScopeKeys, ScopeKind, StorageError,
+    PurgeJob, RootCache, Scope, ScopeChain, ScopeKey, ScopeKeys, ScopeKind, StorageError,
     TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, erase, lock_scope_for_publish, open,
     purge_functions, seal,
 };
@@ -796,6 +796,7 @@ async fn scope_key_ranges_page_by_kind_and_keep_pending_ancestors() {
         from: Some(first_to),
         to: None,
         class: PurgeClass::Hour,
+        part: None,
     };
     let step = function.purge(&tx, &ancestors).await.unwrap();
     assert!(!step.done);
@@ -815,6 +816,7 @@ async fn scope_key_ranges_page_by_kind_and_keep_pending_ancestors() {
             from: None,
             to: None,
             class: PurgeClass::Hour,
+            part: None,
         };
         let step = function.purge(&tx, &request).await.unwrap();
         tx.commit().await.unwrap();
@@ -921,4 +923,30 @@ async fn key_creation_rechecks_ancestor_tombstones_in_write() {
     ));
     assert_eq!(count(&fixture.database, "scope_keys", None).await, 4);
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn scope_chain_refuses_personal_context_scopes() {
+    let tenant = Scope {
+        kind: ScopeKind::Tenant,
+        id: Uuid::now_v7(),
+    };
+    let space = Scope {
+        kind: ScopeKind::Space,
+        id: Uuid::now_v7(),
+    };
+    let private = Scope {
+        kind: ScopeKind::PersonalContext,
+        id: Uuid::now_v7(),
+    };
+    for scopes in [
+        vec![private],
+        vec![tenant, private],
+        vec![tenant, space, private],
+    ] {
+        assert!(matches!(
+            ScopeChain::new(scopes),
+            Err(StorageError::InvalidScope(_))
+        ));
+    }
 }

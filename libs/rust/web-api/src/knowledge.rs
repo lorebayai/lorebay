@@ -1211,6 +1211,7 @@ pub(super) fn record_write_outcome<T, R>(
             let recorded = RecordedOutcome {
                 status: direct_status,
                 result_ids: vec![Uuid::parse_str(id(&entry)).map_err(anyhow::Error::from)?],
+                erasure_entry_id: None,
             };
             Ok((KnowledgeOutcome::Direct(map(entry)?), recorded))
         }
@@ -1239,6 +1240,7 @@ pub(super) fn proposed_outcome(
             Uuid::parse_str(&submitted.person_request.details.id).map_err(anyhow::Error::from)?,
             Uuid::parse_str(proposal_id).map_err(anyhow::Error::from)?,
         ],
+        erasure_entry_id: None,
     })
 }
 

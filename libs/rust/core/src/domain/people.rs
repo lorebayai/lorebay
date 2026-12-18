@@ -809,6 +809,7 @@ async fn add_person_in_tenant(
         created_at: stored_time(now_millis()?)?,
         removed_at: None,
         left: false,
+        context_owner: Uuid::now_v7(),
         takes_ownerless: None,
     };
     if repository.insert(model.clone().into_active_model()).await? == 0 {

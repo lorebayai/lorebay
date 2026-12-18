@@ -56,6 +56,7 @@ fn idempotency_run_table() -> TableCreateStatement {
         .col(blob(IdempotencyRun::RequestHash))
         .col(small_integer_null(IdempotencyRun::Status))
         .col(json_binary_null(IdempotencyRun::ResultIds))
+        .col(uuid_null(IdempotencyRun::ErasureEntryId))
         .col(timestamp_with_time_zone(IdempotencyRun::ReceivedAt))
         .col(timestamp_with_time_zone(IdempotencyRun::ExpiresAt))
         .primary_key(
@@ -193,6 +194,7 @@ enum IdempotencyItem {
 enum IdempotencyRun {
     CallerId,
     CallerKind,
+    ErasureEntryId,
     ExpiresAt,
     Id,
     Key,

@@ -7,7 +7,12 @@ import {
 } from "@lorebay/ui/markdown-view";
 import { useContext, useLayoutEffect, useRef } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
-import { entriesIn, entryAddress, knowledgeLinks } from "../library/model";
+import {
+  entriesIn,
+  entryAddress,
+  knowledgeFolderOptions,
+  knowledgeLinks,
+} from "../library/model";
 import {
   folderLabel,
   decisionFor,
@@ -15,6 +20,7 @@ import {
   previewApprovals,
   reviewAfter,
   reviewChangeKey,
+  summaryRevision,
   type Decisions,
   type ReviewContext,
   type ReviewDrafts,
@@ -49,11 +55,15 @@ export function ResultPreview({
     base: context.webBase ?? inheritedBase,
     navigation: context.navigation,
   });
+  const previewFolders = knowledgeFolderOptions(root);
   const ids = [...new Set(changes.map(({ entryId }) => entryId))];
   const subjects = ids.map((id) => {
     const entry = entries.find((item) => item.id === id);
     const location = entryAddress(root, id);
-    const folder = location && folderLabel(context.folders, location.path);
+    const folder =
+      location &&
+      (folderLabel(context.folders, location.path) ??
+        folderLabel(previewFolders, location.path));
     const removed =
       entry?.removed ||
       changes.some(
@@ -82,12 +92,15 @@ export function ResultPreview({
           {removed ? (
             <p>Removed from {place}.</p>
           ) : entry && !entry.proposed ? (
-            <MarkdownView
-              markdown={entry.body}
-              entries={markdown}
-              headingLevel={4}
-              variant="compact"
-            />
+            <>
+              {entry.summary && <p className={css.meta}>{entry.summary}</p>}
+              <MarkdownView
+                markdown={entry.body}
+                entries={markdown}
+                headingLevel={4}
+                variant="compact"
+              />
+            </>
           ) : (
             <p>No new entry in {place}.</p>
           )}
@@ -169,6 +182,12 @@ export function ChangeEvidence({
     Math.max(change.before.split(/\s+/u).length, after.split(/\s+/u).length) >
       200;
 
+  const summary = summaryRevision(change);
+  const omitBody =
+    summary !== undefined &&
+    change.before === after &&
+    !isRuleChange(change, context);
+
   if (result) {
     return (
       <ResultPreview
@@ -191,10 +210,8 @@ export function ChangeEvidence({
         changes={[
           {
             byline: null,
-            body: {
-              before: change.before,
-              after,
-            },
+            ...(omitBody ? {} : { body: { before: change.before, after } }),
+            ...(summary ? { summary } : {}),
           },
         ]}
         entries={links}

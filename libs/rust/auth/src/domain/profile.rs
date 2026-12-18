@@ -126,6 +126,7 @@ pub(crate) async fn change_profile_keyed(
                 &RecordedOutcome {
                     status: 200_u16,
                     result_ids: vec![account_id],
+                    erasure_entry_id: None,
                 },
             )
             .await?;

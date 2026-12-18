@@ -22,6 +22,7 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     pub removed_at: Option<DateTimeWithTimeZone>,
     pub left: bool,
+    pub context_owner: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub takes_ownerless: Option<String>,
 }
@@ -34,6 +35,8 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
+    #[sea_orm(has_many = "super::space_personal_context_proposal::Entity")]
+    SpacePersonalContextProposal,
     #[sea_orm(has_many = "super::space_request_rotation::Entity")]
     SpaceRequestRotation,
     #[sea_orm(has_many = "super::space_task_result::Entity")]
@@ -67,6 +70,12 @@ impl Related<super::space_agent_file::Entity> for Entity {
 impl Related<super::space_knowledge_version::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeVersion.def()
+    }
+}
+
+impl Related<super::space_personal_context_proposal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpacePersonalContextProposal.def()
     }
 }
 

@@ -15,7 +15,7 @@ use lorebay_http::{
     AttemptLimit, BulkItem, BulkRegistration, Claim, Config, DatabaseRateLimitStore,
     IdempotencyCaller, IdempotencyError, IdempotencyItem, IdempotencyKey, ItemCall, ItemClaim,
     ItemState, KeyedWrite, RateLimitStore, RecordedOutcome, RequestDigest, RouteCall, claim_item,
-    claim_write, idempotency_layer, register_bulk_run, retention_rules,
+    claim_write, find_outcome, idempotency_layer, register_bulk_run, retention_rules,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
 use lorebay_types::{Clock, SystemClock};
@@ -1054,6 +1054,102 @@ async fn assert_count(router: &Router, count: u64) {
         json!({"count": count}),
         "only committed new writes add notes"
     );
+}
+
+#[tokio::test]
+async fn secret_write_replays_status_and_erasure_entry() -> Result<()> {
+    let fixture = notes_database().await;
+    let database = &fixture.state.database;
+    let account = ACCOUNT.parse::<Uuid>()?;
+    let key = IdempotencyKey::parse(KEY).unwrap();
+    let proposal = Uuid::now_v7();
+    let entry_id = Uuid::now_v7();
+    let call = RouteCall::builder()
+        .method("POST")
+        .route("/v1/private")
+        .tenant_id(BULK_TENANT)
+        .object_ids(vec![proposal])
+        .build();
+    let write = KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(account))
+        .key(key)
+        .call(call.clone())
+        .digest(RequestDigest::route_only(&call)?)
+        .received_at(fixture.state.clock.now())
+        .build();
+    let expected = RecordedOutcome {
+        status: 201_u16,
+        result_ids: vec![proposal],
+        erasure_entry_id: Some(entry_id),
+    };
+    database
+        .write(async |tx| {
+            let Claim::Fresh(run) = claim_write(tx, &write).await? else {
+                return Err(IdempotencyError::KeyReused);
+            };
+            run.record(tx, &expected).await
+        })
+        .await?;
+    assert_eq!(
+        find_outcome(database.connection(), &write).await?,
+        Some(expected.clone())
+    );
+    let replay = database
+        .write(async |tx| claim_write(tx, &write).await)
+        .await?;
+    assert!(matches!(replay, Claim::Recorded(actual) if actual == expected));
+    let mut other_target = write.clone();
+    other_target.call.object_ids = vec![Uuid::now_v7()];
+    assert!(matches!(
+        database
+            .write(async |tx| claim_write(tx, &other_target).await)
+            .await,
+        Err(WriteError::Operation(IdempotencyError::KeyReused))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn secret_write_refuses_bulk_runs() -> Result<()> {
+    let fixture = notes_database().await;
+    let database = &fixture.state.database;
+    let registration = bulk_registration(fixture.state.clock.now(), 0..1);
+    register(database, &registration).await?;
+    let single = KeyedWrite::builder()
+        .caller(registration.caller)
+        .key(registration.key)
+        .call(registration.call.clone())
+        .digest(RequestDigest::route_only(&registration.call)?)
+        .received_at(registration.received_at)
+        .build();
+    assert!(matches!(
+        database
+            .write(async |tx| claim_write(tx, &single).await)
+            .await,
+        Err(WriteError::Operation(IdempotencyError::KeyReused))
+    ));
+    let item_call = bulk_item_call(&registration, 0).await;
+    let outcome = RecordedOutcome {
+        status: 201_u16,
+        result_ids: vec![Uuid::now_v7()],
+        erasure_entry_id: Some(Uuid::now_v7()),
+    };
+    let rejected = database
+        .write(async |tx| {
+            let ItemClaim::Fresh(item) = claim_item(tx, &item_call).await? else {
+                return Err(IdempotencyError::KeyReused);
+            };
+            let result = item.record(tx, &outcome).await;
+            assert!(matches!(result, Err(IdempotencyError::Database(_))));
+            Ok(())
+        })
+        .await;
+    assert!(rejected.is_ok());
+    assert!(matches!(
+        claim(database, &item_call).await?,
+        ItemClaim::Fresh(_)
+    ));
+    Ok(())
 }
 
 fn inspection_router() -> Router {

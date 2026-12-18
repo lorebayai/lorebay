@@ -72,6 +72,8 @@ pub const OSS_TABLES: &[&str] = &[
     "space_knowledge_proposal",
     "space_knowledge_version",
     "space_person",
+    "space_personal_context",
+    "space_personal_context_proposal",
     "space_person_request",
     "space_request_assignment",
     "space_request_hold",
