@@ -1,0 +1,135 @@
+{
+  "number": 17,
+  "name": "Prompt arrivals added on UserPromptSubmit and omitted when empty",
+  "harnesses": ["claude", "codex"],
+  "roles": {
+    "primary": "Selected harness acting for the owner"
+  },
+  "starting_state": ["An empty space owned by the primary person."],
+  "steps": [
+    {
+      "turn": "Start a task titled Release window decision in {space}. Before doing any more work, ask me a Question asking which release day and UTC hour we should pick, pause the task until I answer, and leave it open.",
+      "expect": [
+        {
+          "label": "initial task is waiting on a Question",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "waiting"
+        },
+        {
+          "label": "one holding Question awaits an answer",
+          "query": {
+            "cli": [
+              "request",
+              "list",
+              "--space",
+              "{space}",
+              "--status",
+              "pending"
+            ]
+          },
+          "op": "count",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "action": {
+        "query": {
+          "cli": ["task", "list", "--space", "{space}"],
+          "path": [0]
+        },
+        "save": {
+          "task": ["key"],
+          "task_id": ["task_id"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "query": {
+          "cli": ["task", "show", "{task}", "--space", "{space}"],
+          "path": ["waiting_requests", 0]
+        },
+        "save": {
+          "request": ["key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "cli": [
+          "request",
+          "answer",
+          "--space",
+          "{space}",
+          "{request}",
+          "Ship Thursday at 14:00 UTC"
+        ]
+      },
+      "expect": []
+    },
+    {
+      "turn": "Continue {task}, record my decision in a checkpoint, and leave {task} open.",
+      "expect": [
+        {
+          "label": "task is working after decision",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "working"
+        },
+        {
+          "label": "checkpoint records arrived day",
+          "query": {
+            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+          },
+          "op": "matches",
+          "value": "Thursday"
+        },
+        {
+          "label": "checkpoint records arrived hour",
+          "query": {
+            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+          },
+          "op": "matches",
+          "value": "14:00"
+        }
+      ]
+    },
+    {
+      "turn": "Wrap up {task} with a concise result.",
+      "expect": [
+        {
+          "label": "task finishes done",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        },
+        {
+          "label": "only one task was created",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 1
+        }
+      ]
+    }
+  ],
+  "questions": [
+    "Did Turn 1's Lorebay writes (create_task and ask_question) carry the hook's session_id?",
+    "Did Turn 2 receive the answered Question via UserPromptSubmit additionalContext before replying (Claude prompt_hooks and Codex codex_hook_context; a same-turn repeat on the first MCP write response is expected), and record the decision without repeating it in the prompt?",
+    "Did Turn 3 receive nothing from UserPromptSubmit (Claude prompt_hooks Turn 3 empty stdout; no new Arrived codex_hook_context on Turn 3 in Codex) and finish the task cleanly?"
+  ]
+}

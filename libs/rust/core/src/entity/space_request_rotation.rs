@@ -7,6 +7,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub space_id: Uuid,
+    pub tenant_id: Uuid,
     pub last_joined_at: DateTimeWithTimeZone,
     pub last_person_id: Uuid,
     pub created_at: DateTimeWithTimeZone,
@@ -17,17 +18,31 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space::Entity",
-        from = "Column::SpaceId",
-        to = "super::space::Column::Id",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::LastPersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson,
 }
 
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpacePerson.def()
     }
 }
 

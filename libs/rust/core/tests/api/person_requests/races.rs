@@ -1,15 +1,19 @@
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
-    Caller, CreatedTask, DisplayNameChange, KnowledgeChanges, KnowledgeTarget, LibraryState,
-    NewKnowledgeEntry, PersonGrantChanges, PersonRequestContent, PersonRequestError,
-    PersonRequestFilters, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
-    SpaceRole, SubmittedPersonRequest, TaskTarget, TenantKind, VersionedKnowledgeTarget,
+    Caller, CreatedTask, DeclineReason, DisplayNameChange, KnowledgeChanges, KnowledgeTarget,
+    KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, PersonGrantChanges,
+    PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, SpaceRole,
+    SubmittedPersonRequest, TaskTarget, TenantKind, VersionedKnowledgeTarget,
     approve_person_request, change_person_grants, change_space_member_role, create_knowledge_entry,
     delete_knowledge_entry, list_person_requests, read_knowledge_entry, read_person_request,
     read_person_request_by_proposal_id, reject_person_request, remove_person, remove_space_member,
     revise_person_request, submit_person_request,
 };
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use tokio::{task::JoinHandle, time::timeout};
+use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
@@ -1200,4 +1204,183 @@ async fn concurrent_disjoint_approvals_rebase_and_refuse_the_old_hash() {
         assert_eq!(entry.content.as_deref(), Some("Proposed"));
     })
     .await;
+}
+
+struct DuplicateRaceSubject {
+    bob: Caller,
+    d_id: String,
+    e_id: String,
+    prop_d: String,
+    hash_d: String,
+    prop_e: String,
+    hash_e: String,
+}
+
+#[tokio::test]
+async fn concurrent_cross_duplicate_rejections_preserve_knowledge_lock_order() {
+    with_postgres(async |fixture| {
+        assert_cross_duplicate_lock_order(fixture).await.unwrap();
+    })
+    .await;
+}
+
+async fn assert_cross_duplicate_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    let sub = cross_duplicate_subject(fixture).await;
+    let d_uuid = Uuid::parse_str(&sub.d_id)?;
+    let e_uuid = Uuid::parse_str(&sub.e_id)?;
+    let held = fixture.database.begin().await?;
+    lock_knowledge_row(&held, d_uuid).await?;
+    let (second, mut pid) = fixture.state_reporting_pid();
+    let second_task = reject_duplicate(
+        second,
+        sub.bob.clone(),
+        sub.prop_e.clone(),
+        sub.hash_e.clone(),
+        sub.d_id.clone(),
+    );
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    // Rejecting P(E) with duplicate D locks D before E; acquiring E under held proves it.
+    lock_knowledge_row(&held, e_uuid).await?;
+    held.rollback().await?;
+    timeout(TIMEOUT, second_task).await???;
+    let first_task = reject_duplicate(
+        fixture.state.clone(),
+        fixture.person.clone(),
+        sub.prop_d.clone(),
+        sub.hash_d.clone(),
+        sub.e_id.clone(),
+    );
+    timeout(TIMEOUT, first_task).await???;
+    assert_cross_duplicate_outcome(fixture, &sub).await;
+    Ok(())
+}
+
+async fn lock_knowledge_row(tx: &DatabaseTransaction, id: Uuid) -> anyhow::Result<()> {
+    tx.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("space_knowledge"))
+            .and_where(Expr::col(Alias::new("id")).eq(id))
+            .lock_exclusive(),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn cross_duplicate_subject(fixture: &Fixture) -> DuplicateRaceSubject {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Admin).await.unwrap();
+    let mut entries = Vec::new();
+    for path in ["Dup D", "Dup E"] {
+        let outcome = fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    NewKnowledgeEntry::new(path.into(), None, "Summary".into(), "Body".into())?,
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let created = match outcome {
+            KnowledgeWriteOutcome::Direct(created) => Some(created),
+            KnowledgeWriteOutcome::Proposed(_) => None,
+        }
+        .unwrap();
+        entries.push((
+            Uuid::parse_str(&created.entry.id).unwrap(),
+            created.entry.id,
+        ));
+    }
+    entries.sort_by_key(|(uuid, _)| *uuid);
+    let (_, d_id) = entries.remove(0);
+    let (_, e_id) = entries.remove(0);
+    let (prop_d, hash_d) = submit_entry_change(fixture, &d_id, "Change D").await;
+    let (prop_e, hash_e) = submit_entry_change(fixture, &e_id, "Change E").await;
+    DuplicateRaceSubject {
+        bob,
+        d_id,
+        e_id,
+        prop_d,
+        hash_d,
+        prop_e,
+        hash_e,
+    }
+}
+
+async fn submit_entry_change(fixture: &Fixture, entry_id: &str, summary: &str) -> (String, String) {
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::from_reference(entry_id.into())?,
+                        1,
+                    )?,
+                    changes: KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        Some(summary.into()),
+                        None,
+                        None,
+                    )?,
+                    rationale: Some("Update entry".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let hash = submitted_hash(&submitted, 0);
+    (submitted.proposal_ids[0].clone(), hash)
+}
+
+fn reject_duplicate(
+    state: LibraryState,
+    caller: Caller,
+    proposal_id: String,
+    hash: String,
+    duplicate_id: String,
+) -> JoinHandle<Result<(), PersonRequestError>> {
+    tokio::spawn(async move {
+        let target = KnowledgeTarget::from_reference(duplicate_id)?;
+        let rejection =
+            PersonRequestRejection::new(hash, Some(DeclineReason::Duplicate), Some(target), None)?;
+        state
+            .run_write(async |write| {
+                reject_person_request(write, &caller, SPACE, &proposal_id, rejection).await
+            })
+            .await?;
+        Ok(())
+    })
+}
+
+async fn assert_cross_duplicate_outcome(fixture: &Fixture, sub: &DuplicateRaceSubject) {
+    for (prop_id, expected_dup) in [(&sub.prop_d, &sub.e_id), (&sub.prop_e, &sub.d_id)] {
+        let (req, _) = read_person_request_by_proposal_id(&fixture.state, &fixture.person, prop_id)
+            .await
+            .unwrap();
+        let proposal = req
+            .details
+            .proposals
+            .iter()
+            .find(|child| child.id == *prop_id)
+            .unwrap();
+        assert_eq!(proposal.status, PersonRequestStatus::Rejected);
+        assert_eq!(
+            proposal
+                .decline_duplicate_of
+                .as_ref()
+                .map(|dup| dup.id.as_str()),
+            Some(expected_dup.as_str())
+        );
+    }
 }

@@ -58,8 +58,8 @@ pub enum Relation {
     SpacePerson1,
     #[sea_orm(
         belongs_to = "super::space_person_request::Entity",
-        from = "Column::RequestId",
-        to = "super::space_person_request::Column::Id",
+        from = "(Column::TenantId, Column::RequestId)",
+        to = "(super::space_person_request::Column::TenantId, super::space_person_request::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

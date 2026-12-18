@@ -6,7 +6,7 @@ use sea_orm_migration::schema::{
 use sea_orm_migration::sea_orm::DbBackend;
 
 use super::identifiers::*;
-use super::length;
+use super::{composite_fk, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -29,6 +29,7 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceKnowledge::Table)
         .col(uuid(SpaceKnowledge::Id).primary_key())
+        .col(uuid(SpaceKnowledge::TenantId))
         .col(uuid(SpaceKnowledge::SpaceId))
         .col(big_integer(SpaceKnowledge::Number))
         .col(text(SpaceKnowledge::Path))
@@ -39,6 +40,13 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(SpaceKnowledge::DeletedAt))
         .col(timestamp_with_time_zone(SpaceKnowledge::CreatedAt))
         .col(timestamp_with_time_zone(SpaceKnowledge::UpdatedAt))
+        .index(
+            Index::create()
+                .name("space_knowledge_tenant_id_id_key")
+                .unique()
+                .col(SpaceKnowledge::TenantId)
+                .col(SpaceKnowledge::Id),
+        )
         .index(
             Index::create()
                 .name("space_knowledge_space_number")
@@ -53,6 +61,14 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
                 .col(SpaceKnowledge::SpaceId)
                 .col(SpaceKnowledge::PathKey),
         )
+        .to_owned();
+    knowledge_checks_and_keys(&mut table);
+    knowledge_text_checks(&mut table);
+    table
+}
+
+fn knowledge_checks_and_keys(table: &mut TableCreateStatement) {
+    table
         .check(
             Cond::any()
                 .add(Expr::col(SpaceKnowledge::LatestVersion).is_null())
@@ -71,14 +87,13 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
                         .add(Expr::col(SpaceKnowledge::DeletedAt).is_not_null()),
                 ),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpaceKnowledge::Table, SpaceKnowledge::SpaceId)
-                .to(Space::Table, Space::Id),
-        )
-        .to_owned();
-    knowledge_text_checks(&mut table);
-    table
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_tenant_id_space_id_fkey",
+            SpaceKnowledge::Table,
+            (SpaceKnowledge::TenantId, SpaceKnowledge::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ));
 }
 
 fn knowledge_text_checks(table: &mut TableCreateStatement) {
