@@ -259,6 +259,7 @@ function SpaceSettingsScenario({
 }) {
   const routeScope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const personal = state.startsWith("personal");
+  const served = state === "as-served";
   const linkSession = useSpaceStorySession();
   const [opening] = useState(() =>
     seed(state, activeCrewAgents(linkSession), linkSession.personalHolder),
@@ -833,7 +834,6 @@ function SpaceSettingsScenario({
         },
     joinCode: {
       value: code,
-      defaultValue: "Issued when the space is created",
       onReissue: writable
         ? () => {
             setConfirmation("code");
@@ -1218,9 +1218,16 @@ function SpaceSettingsScenario({
               spaceId={personal ? personalScope.space.id : "crew"}
               spaceSlug={space.slug}
               personal={personal}
-              general={sections[0]?.rows ?? []}
+              general={
+                served
+                  ? (sections[0]?.rows ?? []).filter(
+                      ({ id }) =>
+                        id === "name" || id === "slug" || id === "about",
+                    )
+                  : (sections[0]?.rows ?? [])
+              }
               access={
-                personal
+                personal || served
                   ? undefined
                   : {
                       visibility: space.visibility,
@@ -1235,8 +1242,14 @@ function SpaceSettingsScenario({
                       rows: sections[1]?.rows,
                     }
               }
-              agents={sections[2]?.rows ?? []}
-              danger={sections[3]?.rows ?? []}
+              agents={
+                served
+                  ? (sections[2]?.rows ?? []).filter(
+                      ({ id }) => id === "join" || id === "tool",
+                    )
+                  : (sections[2]?.rows ?? [])
+              }
+              danger={served ? [] : (sections[3]?.rows ?? [])}
               advanced={advancedSettings}
               advancedOpen={advanced}
               onAdvanced={setAdvanced}
