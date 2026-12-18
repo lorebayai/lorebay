@@ -16,11 +16,13 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, MemoryRateLimitStore, RateLimitReservation, RateLimitStore,
     TransactionHit,
 };
+pub use lorebay_storage::ErasureRecord;
+use lorebay_storage::ErasureRegistry;
 use lorebay_types::{Clock, HashKey, SystemClock};
 
-use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::SelectStatement;
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -51,6 +53,44 @@ use crate::{
 pub enum RequestAudience {
     Direct,
     SharedChannel,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonalContextVendor {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PersonalContextWriter {
+    Agent {
+        id: String,
+        name: String,
+        sponsor_id: String,
+        vendor: PersonalContextVendor,
+    },
+    Person {
+        id: String,
+        name: String,
+    },
+}
+
+/// Trusted agent metadata resolved from live storage for Personal context attribution.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonalContextAgentWriter {
+    pub name: String,
+    pub sponsor_id: String,
+    pub vendor: PersonalContextVendor,
+}
+
+/// Journal barrier and purge registry required by Personal context mutations and departures.
+pub trait PersonalContextJournal: Send + Sync {
+    fn registry(&self) -> &ErasureRegistry;
+    fn journal<'a>(&'a self, record: &'a ErasureRecord) -> BoxFuture<'a, InterfaceResult<()>>;
 }
 
 /// Why a caller's sign-in can't receive Personal context.
@@ -199,6 +239,15 @@ pub trait CallerResolver: Send + Sync {
             ))
         })
     }
+    /// Reads trusted writer attribution for a Personal context agent writer in the operation's transaction.
+    fn agent_writer_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _agent_id: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<Option<PersonalContextAgentWriter>>> {
+        Box::pin(async { Ok(None) })
+    }
     fn select_agent<'a>(
         &'a self,
         caller: &'a Caller,
@@ -302,6 +351,7 @@ pub struct LibraryState {
     database: Arc<dyn DatabaseTransactions>,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
+    personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
     clock: Arc<dyn Clock>,
     rate_limits: Arc<dyn RateLimitStore>,
     hash_key: HashKey,
@@ -378,7 +428,33 @@ impl LibraryState {
             database: interfaces.database,
             entitlements: interfaces.entitlements,
             events: interfaces.events,
+            personal_context_erasure: interfaces.personal_context_erasure,
         })
+    }
+
+    pub(crate) fn personal_context_erasure(&self) -> Option<&dyn PersonalContextJournal> {
+        self.personal_context_erasure.as_deref()
+    }
+
+    pub(crate) async fn personal_context_access(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<PersonalContextAccess> {
+        self.caller
+            .personal_context_access_in_transaction(transaction, caller)
+            .await
+    }
+
+    pub(crate) async fn agent_writer(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> InterfaceResult<Option<PersonalContextAgentWriter>> {
+        self.caller
+            .agent_writer_in_transaction(transaction, tenant_id, agent_id)
+            .await
     }
 
     pub(crate) async fn connected_agent_in_space(
@@ -484,9 +560,10 @@ impl LibraryState {
                 return Err(error);
             }
         };
-        self.finish_write(
+        self.finish_write_with_erasures(
             transaction,
             &outcome.records,
+            &outcome.erasure_records,
             outcome.rate_limit_reservation,
         )
         .await?;
@@ -500,34 +577,66 @@ impl LibraryState {
         records: &[OperationWriteRecord],
         reservation: Option<AgentWriteReservation>,
     ) -> InterfaceResult<()> {
+        self.finish_write_with_erasures(transaction, records, &[], reservation)
+            .await
+    }
+
+    /// Appends events, commits the transaction with its rate-limit reservation, and journals any Personal context erasures.
+    pub async fn finish_write_with_erasures(
+        &self,
+        transaction: DatabaseTransaction,
+        records: &[OperationWriteRecord],
+        erasures: &[ErasureRecord],
+        reservation: Option<AgentWriteReservation>,
+    ) -> InterfaceResult<()> {
+        if !erasures.is_empty() && self.personal_context_erasure.is_none() {
+            self.abandon_on_error(transaction).await;
+            return Err(anyhow::anyhow!(
+                "personal context erasure journal is not configured"
+            ));
+        }
         if let Err(error) = append_write_events(self, &transaction, records).await {
-            if let Err(cause) = self.database.abandon_write(transaction).await {
-                tracing::error!(%cause, "could not abandon write");
-            }
+            self.abandon_on_error(transaction).await;
             return Err(error);
         }
-        let Some(reservation) = reservation else {
-            let records: Vec<_> = records
-                .iter()
-                .map(OperationWriteRecord::as_record)
-                .collect();
-            return self.database.commit_write(transaction, &records).await;
-        };
-        let database = self.database.clone();
-        let records = records.to_vec();
-        // Commit and release stay together if the request future is dropped.
-        tokio::spawn(async move {
-            let refs: Vec<_> = records
-                .iter()
-                .map(OperationWriteRecord::as_record)
-                .collect();
-            let result = database.commit_write(transaction, &refs).await;
-            if result.is_ok() {
-                reservation.commit();
+        let journal = (!erasures.is_empty())
+            .then(|| self.personal_context_erasure.clone())
+            .flatten();
+        match reservation {
+            None => {
+                let refs: Vec<_> = records
+                    .iter()
+                    .map(OperationWriteRecord::as_record)
+                    .collect();
+                self.database.commit_write(transaction, &refs).await?;
+                journal_erasures(journal.as_deref(), erasures).await
             }
-            result
-        })
-        .await?
+            Some(reservation) => {
+                let database = self.database.clone();
+                let records = records.to_vec();
+                let erasures = erasures.to_vec();
+                // Commit, release, and erasure journaling stay together if the request future is dropped.
+                tokio::spawn(async move {
+                    let refs: Vec<_> = records
+                        .iter()
+                        .map(OperationWriteRecord::as_record)
+                        .collect();
+                    let result = database.commit_write(transaction, &refs).await;
+                    if result.is_ok() {
+                        reservation.commit();
+                    }
+                    result?;
+                    journal_erasures(journal.as_deref(), &erasures).await
+                })
+                .await?
+            }
+        }
+    }
+
+    async fn abandon_on_error(&self, transaction: DatabaseTransaction) {
+        if let Err(cause) = self.database.abandon_write(transaction).await {
+            tracing::error!(%cause, "could not abandon write");
+        }
     }
 
     /// The product owns commit/rollback and must roll back on error.
@@ -550,7 +659,10 @@ impl LibraryState {
             task_time: OnceLock::new(),
             first_authorized_caller: None,
             records: Vec::new(),
+            erasure_records: Vec::new(),
             rate_limit_reservation: None,
+            rate_limit_savepoint: None,
+            deferred_agent_write_limit: None,
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
@@ -558,13 +670,24 @@ impl LibraryState {
             pending_arrivals: Vec::new(),
         };
         // Domain callbacks must not inflate every enclosing transaction future.
-        let value = Box::pin(write(&mut context)).await?;
+        let value = match Box::pin(write(&mut context)).await {
+            Ok(value) => value,
+            Err(error) => {
+                context.abandon_rate_limit_savepoint().await;
+                return Err(error);
+            }
+        };
         if !matches!(context.progress, WriteProgress::Completed) {
+            context.abandon_rate_limit_savepoint().await;
             return Err(anyhow::anyhow!("A write must complete every library operation").into());
         }
-        flush_pending_arrivals(&mut context).await?;
+        if let Err(error) = flush_pending_arrivals(&mut context).await {
+            context.abandon_rate_limit_savepoint().await;
+            return Err(error.into());
+        }
         Ok(WriteOutcome {
             value,
+            erasure_records: context.erasure_records,
             records: context.records,
             rate_limit_reservation: context.rate_limit_reservation,
         })
@@ -871,6 +994,8 @@ pub struct LibraryInterfaces {
     pub entitlements: Arc<dyn Entitlements>,
     #[builder(default = EventLog::new(Vec::new(), EventWake::default()))]
     pub events: EventLog,
+    #[builder(default = None, setter(strip_option))]
+    pub personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
 }
 
 #[derive(Clone, Copy)]
@@ -950,6 +1075,8 @@ pub struct MembershipPage<'a> {
 
 pub struct Write<'a> {
     rate_limit_reservation: Option<AgentWriteReservation>,
+    rate_limit_savepoint: Option<DatabaseTransaction>,
+    deferred_agent_write_limit: Option<CallerError>,
     write_limit_charged: bool,
     state: &'a LibraryState,
     transaction: &'a DatabaseTransaction,
@@ -957,6 +1084,7 @@ pub struct Write<'a> {
     created_spaces: HashSet<String>,
     created_tenants: HashSet<String>,
     progress: WriteProgress,
+    erasure_records: Vec<ErasureRecord>,
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
@@ -1227,9 +1355,25 @@ impl Write<'_> {
         if entitled.is_ok()
             && counts_toward_agent_write_limit(operation)
             && let Some(agent) = &caller.agent
-            && let Err(refused) = self.charge_agent_write(&agent.id, &agent.name).await?
         {
-            return Ok(Err(refused));
+            let charged = if operation == WriteOperation::SetPersonalContext {
+                match self
+                    .charge_agent_write_in_savepoint(&agent.id, &agent.name)
+                    .await?
+                {
+                    Ok(()) => Ok(()),
+                    Err(refused) => {
+                        // Defer quota refusal until the locked document is known to change.
+                        self.deferred_agent_write_limit = Some(refused);
+                        Ok(())
+                    }
+                }
+            } else {
+                self.charge_agent_write(&agent.id, &agent.name).await?
+            };
+            if let Err(refused) = charged {
+                return Ok(Err(refused));
+            }
         }
         if self.operations == 1 && entitled.is_ok() {
             self.first_authorized_caller = Some(caller.clone());
@@ -1268,6 +1412,48 @@ impl Write<'_> {
         if self.write_limit_charged {
             return Ok(Ok(()));
         }
+        self.charge_agent_write_on(self.transaction, agent_id, agent_name)
+            .await
+    }
+
+    async fn charge_agent_write_in_savepoint(
+        &mut self,
+        agent_id: &str,
+        agent_name: &str,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        if self.write_limit_charged || self.deferred_agent_write_limit.is_some() {
+            return Ok(Ok(()));
+        }
+        let savepoint = self
+            .transaction
+            .begin()
+            .await
+            .map_err(anyhow::Error::from)?;
+        match self
+            .charge_agent_write_on(&savepoint, agent_id, agent_name)
+            .await
+        {
+            Ok(Ok(())) => {
+                self.rate_limit_savepoint = Some(savepoint);
+                Ok(Ok(()))
+            }
+            Ok(Err(refused)) => {
+                rollback_rate_limit_savepoint(savepoint).await;
+                Ok(Err(refused))
+            }
+            Err(error) => {
+                rollback_rate_limit_savepoint(savepoint).await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn charge_agent_write_on(
+        &mut self,
+        transaction: &DatabaseTransaction,
+        agent_id: &str,
+        agent_name: &str,
+    ) -> InterfaceResult<Result<(), CallerError>> {
         let key = self
             .state
             .hash_key
@@ -1276,7 +1462,7 @@ impl Write<'_> {
             .attempts(NonZeroU32::new(AGENT_WRITE_LIMIT).context("agent write limit is positive")?)
             .build();
         let hit = match self.state.rate_limits.hit_in_transaction(
-            self.transaction,
+            transaction,
             key.as_str(),
             AGENT_WRITE_WINDOW,
             &limit,
@@ -1291,11 +1477,13 @@ impl Write<'_> {
                 )
                 .build(),
         };
-        let reservation = hit.reservation.map(|reservation| AgentWriteReservation {
-            store: self.state.rate_limits.clone(),
-            reservation: Some(reservation),
-        });
         if let Decision::Limited { retry_after } = hit.decision {
+            if let Some(reservation) = hit.reservation {
+                self.state
+                    .rate_limits
+                    .release_reservation(reservation)
+                    .await?;
+            }
             return Ok(Err(CallerError::AgentTooManyWrites {
                 agent: agent_name.to_owned(),
                 retry_after,
@@ -1303,8 +1491,40 @@ impl Write<'_> {
             }));
         }
         self.write_limit_charged = true;
-        self.rate_limit_reservation = reservation;
+        self.rate_limit_reservation = hit.reservation.map(|reservation| AgentWriteReservation {
+            store: self.state.rate_limits.clone(),
+            reservation: Some(reservation),
+        });
         Ok(Ok(()))
+    }
+
+    pub(crate) async fn commit_agent_write_charge(
+        &mut self,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        if let Some(refused) = self.deferred_agent_write_limit.take() {
+            return Ok(Err(refused));
+        }
+        if let Some(savepoint) = self.rate_limit_savepoint.take() {
+            savepoint.commit().await.map_err(anyhow::Error::from)?;
+        }
+        Ok(Ok(()))
+    }
+
+    pub(crate) async fn rollback_agent_write_charge(&mut self) -> InterfaceResult<()> {
+        self.deferred_agent_write_limit = None;
+        if let Some(savepoint) = self.rate_limit_savepoint.take() {
+            savepoint.rollback().await.map_err(anyhow::Error::from)?;
+            self.rate_limit_reservation = None;
+            self.write_limit_charged = false;
+        }
+        Ok(())
+    }
+
+    async fn abandon_rate_limit_savepoint(&mut self) {
+        self.deferred_agent_write_limit = None;
+        if let Some(savepoint) = self.rate_limit_savepoint.take() {
+            rollback_rate_limit_savepoint(savepoint).await;
+        }
     }
 
     async fn allow_write(
@@ -1335,6 +1555,7 @@ impl Write<'_> {
 
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
+        self.deferred_agent_write_limit = None;
         self.unchanged_person = None;
         self.join_new_agent = false;
         let can_begin = !matches!(self.progress, WriteProgress::Pending);
@@ -1805,6 +2026,16 @@ impl Write<'_> {
         self.state
     }
 
+    pub(crate) fn personal_context_erasure(&self) -> InterfaceResult<&dyn PersonalContextJournal> {
+        self.state
+            .personal_context_erasure()
+            .context("personal context erasure journal is not configured")
+    }
+
+    pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {
+        self.erasure_records.push(record);
+    }
+
     fn check_space(&self, space_id: &str) -> InterfaceResult<()> {
         anyhow::ensure!(
             self.operations <= 1
@@ -1828,6 +2059,7 @@ pub enum WriteOperation {
     AddRequestReminders,
     AnswerRequest,
     ApprovePersonRequest,
+    ApprovePersonalContextProposal,
     ApproveRequest,
     AskApproval,
     AskQuestion,
@@ -1856,6 +2088,7 @@ pub enum WriteOperation {
     CreateTask,
     CreateTenant,
     DeclineAgent,
+    DeclinePersonalContextProposal,
     DeclineRequest,
     DeclineTask,
     DeleteAccount,
@@ -1865,6 +2098,7 @@ pub enum WriteOperation {
     DeleteExpiredDeviceSignInRequests,
     DeleteExpiredSignIns,
     DeleteKnowledgeEntry,
+    DeletePersonalContext,
     DeleteReplacedRefreshTokens,
     DeleteSession,
     DeleteTask,
@@ -1880,6 +2114,7 @@ pub enum WriteOperation {
     MarkUnusedAgentSignIn,
     OkAgent,
     PassPersonRequest,
+    ProposePersonalContext,
     RecordRequestPickup,
     RefuseAgentFile,
     RegisterAgentFile,
@@ -1893,6 +2128,7 @@ pub enum WriteOperation {
     RollBackKnowledgeEntry,
     RotateJoinCode,
     RuleKnowledge,
+    SetPersonalContext,
     StartTask,
     SubmitPersonRequest,
     VerifyTask,
@@ -1951,4 +2187,23 @@ pub(crate) fn object_refs(kind: &str, id: Uuid, space_id: Option<Uuid>) -> Refs 
 
 pub(crate) fn object_ref(kind: &str, id: Uuid) -> RecordRef {
     RecordRef::builder().kind(kind).id(id).build()
+}
+
+async fn journal_erasures(
+    journal: Option<&dyn PersonalContextJournal>,
+    erasures: &[ErasureRecord],
+) -> InterfaceResult<()> {
+    let Some(journal) = journal else {
+        return Ok(());
+    };
+    for record in erasures {
+        journal.journal(record).await?;
+    }
+    Ok(())
+}
+
+async fn rollback_rate_limit_savepoint(savepoint: DatabaseTransaction) {
+    if let Err(cause) = savepoint.rollback().await {
+        tracing::error!(%cause, "could not roll back rate-limit savepoint");
+    }
 }

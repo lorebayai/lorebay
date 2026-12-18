@@ -1,6 +1,11 @@
-use lorebay_problem::{ErrorCode, InvalidField, Problem};
+use std::collections::BTreeMap;
 
-use crate::{AgentMembershipError, CallerError, RefusalKind, SpaceAccessError};
+use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
+use serde_json::json;
+
+use crate::{
+    AgentMembershipError, CallerError, PersonalContextError, RefusalKind, SpaceAccessError,
+};
 
 impl CallerError {
     /// The common refusal document used by Hosts and HTTP adapters.
@@ -128,6 +133,51 @@ impl AgentMembershipError {
             )),
             _ => None,
         }
+    }
+}
+
+impl PersonalContextError {
+    /// Converts structured Personal context domain failures into Lorebay HTTP/CLI problems.
+    pub fn problem(&self) -> Option<Problem> {
+        let (code, status, title, exit_code) = match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => return Some(error.problem()),
+            Self::Archived(_) => (self.code(), 409, "Conflict", 1),
+            Self::ConfirmRequired(preview) => {
+                let mut problem = join_validation("confirm", "required", self.to_string());
+                problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
+                    ("space".to_owned(), json!(preview.space)),
+                    ("effect".to_owned(), json!(preview.effect)),
+                ]))]);
+                return Some(problem);
+            }
+            Self::Database(_) | Self::Internal(_) => return None,
+            Self::Held { .. } => (self.code(), 409, "Conflict", 1),
+            Self::NotFound => ("not_found.generic", 404, "Not found", 4),
+            Self::ProposalNotFound => {
+                return Some(
+                    Problem::builder()
+                        .code(ErrorCode {
+                            code: "not_found.generic",
+                            status: 404,
+                            title: "Not found",
+                            exit_code: 4,
+                        })
+                        .detail(self.to_string())
+                        .build(),
+                );
+            }
+            Self::ProposalPending { .. } | Self::RevisionChanged => {
+                (self.code(), 409, "Conflict", 1)
+            }
+            Self::Validation {
+                code,
+                detail,
+                field,
+                ..
+            } => return Some(join_validation(field, code, detail.clone())),
+        };
+        Some(refusal(code, status, title, exit_code, self.to_string()))
     }
 }
 

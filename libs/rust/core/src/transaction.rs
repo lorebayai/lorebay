@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use lorebay_storage::ErasureRecord;
+
 use crate::{
     AgentWriteReservation, Caller, EventKind, FactName, Refs, States, WriteOperation, WriteRecord,
     WriteScope,
@@ -31,6 +33,8 @@ pub struct OperationWriteRecord {
 #[derive(Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct WriteOutcome<T> {
+    #[builder(default = Vec::new())]
+    pub erasure_records: Vec<ErasureRecord>,
     #[builder(default = None)]
     pub rate_limit_reservation: Option<AgentWriteReservation>,
     pub value: T,
