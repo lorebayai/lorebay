@@ -12,6 +12,10 @@ that depends on a crate under `libs/rust/` can observe.
   (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
   stored file pages, renders recorded link cards at `.../files/F-<n>`, and
   serves signed-in file downloads through `/web/downloads/<id>`.
+- Serve a space's Knowledge pages on the web, including landing and folder
+  navigation, entry reading with `?r=<version>` revision notices, version
+  history with diffs, and role-based entry creation and editing (queuing
+  Contributor changes as approval requests).
 - Serves `/agents/<name>` both directly as a full page and in an overlay side
   panel from in-app agent links, showing waiting entries, connected and
   private spaces, live and disconnected sign-ins (with unverified mark and

@@ -564,6 +564,7 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
+    spacePageLayout: section === "knowledge",
     scrollPhoneWorkspace: true,
     onNavigate: navigate,
     onSignOut: () => {

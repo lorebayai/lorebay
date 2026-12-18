@@ -34,6 +34,9 @@ export interface Entry {
   linksTo?: readonly { name: string; entryId?: string }[];
 }
 
+/** Reserved identity containing `/` so no real single-level folder segment can collide. */
+export const syntheticRulesFolderId = "view/rules";
+
 export interface Folder {
   id: string;
   slug?: string;
@@ -152,7 +155,7 @@ export function knowledgeFolderOptions(root: Folder): KnowledgeFolderOption[] {
     ancestors: readonly string[],
   ): KnowledgeFolderOption[] {
     return folder.folders
-      .filter(({ id }) => path.length > 0 || id !== "rules")
+      .filter(({ id }) => path.length > 0 || id !== syntheticRulesFolderId)
       .toSorted(compareNames)
       .flatMap((child) => {
         const nextPath = [...path, child.id];
