@@ -24,8 +24,8 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use lorebay_core::{
-    CallTarget, Caller, FileStreams, INLINE_STORE_LIMIT, LibraryState,
-    check_unreceived_agent_target_space, read_space_knowledge_part5, request_arrivals,
+    ArrivalItem, CallTarget, Caller, FileStreams, INLINE_STORE_LIMIT, LibraryState,
+    check_unreceived_agent_target_space, deliver_ordinary_arrivals, read_space_knowledge_part5,
 };
 use lorebay_problem::InvalidField;
 use lorebay_types::Released;
@@ -128,7 +128,7 @@ impl ServerHandler for McpServer {
         }
         let skip_arrivals = matches!(
             tool.definition.name.as_ref(),
-            "join_space" | "get_session_start"
+            "join_space" | "get_session_start" | "list_arrivals"
         ) || is_claim_renew(&request);
         let skip_part5 = matches!(
             tool.definition.name.as_ref(),
@@ -318,22 +318,27 @@ impl McpServer {
         caller: &Caller,
         mut result: CallToolResult,
     ) -> Result<CallToolResult, ErrorData> {
-        let arrivals = match request_arrivals(&self.state, caller).await {
+        let arrivals = match deliver_ordinary_arrivals(&self.state, caller).await {
             Ok(arrivals) => arrivals,
             Err(error) => {
                 tracing::warn!(%error, "Could not attach request arrivals");
                 return Ok(result);
             }
         };
-        if arrivals.is_empty() {
+        if arrivals.items.is_empty() {
             return Ok(result);
         }
+        let agent_name = caller
+            .agent
+            .as_ref()
+            .map_or("this agent", |agent| agent.name.as_str());
         let words = arrivals
+            .items
             .iter()
-            .map(|arrival| arrival.words.as_str())
+            .map(|arrival| arrival_text_line(arrival, agent_name))
             .collect::<Vec<_>>()
             .join("\n");
-        let arrived = serde_json::json!({"items":arrivals});
+        let arrived = serde_json::json!(arrivals);
         attach_field(&mut result, "arrived", arrived);
         result
             .content
@@ -461,6 +466,19 @@ fn with_departure_notice(mut result: CallToolResult, notice: String) -> CallTool
     attach_field(&mut result, "notice", serde_json::json!(notice));
     result.content.insert(0, ContentBlock::text(notice));
     result
+}
+
+fn arrival_text_line(arrival: &ArrivalItem, agent_name: &str) -> String {
+    if let Some(words) = &arrival.words {
+        return words.clone();
+    }
+    match arrival.count {
+        Some(1) => format!("1 request waits on you in a space {agent_name} hasn't joined."),
+        Some(count) => {
+            format!("{count} requests wait on you in spaces {agent_name} hasn't joined.")
+        }
+        None => arrival.kind.clone(),
+    }
 }
 
 fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {

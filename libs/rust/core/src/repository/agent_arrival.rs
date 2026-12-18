@@ -1,0 +1,450 @@
+use std::collections::BTreeSet;
+
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Expr, LockType, OnConflict};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::entity::agent_arrival::{ActiveModel, Column, Entity, Model};
+use crate::entity::{agent_arrival_ack, agent_arrival_counter};
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AckSessionKey<'a> {
+    pub tenant_id: Uuid,
+    pub agent_id: Uuid,
+    pub sign_in_id: Uuid,
+    pub session_key: &'a str,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentArrivalRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
+    pub async fn allocate_seq(&self, tenant_id: Uuid, count: i64) -> Result<i64, DbErr> {
+        if count <= 0 {
+            return Ok(0);
+        }
+        agent_arrival_counter::Entity::insert(agent_arrival_counter::ActiveModel {
+            tenant_id: Set(tenant_id),
+            last_seq: Set(0),
+        })
+        .on_conflict(
+            OnConflict::column(agent_arrival_counter::Column::TenantId)
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(self.connection)
+        .await?;
+        let mut query = agent_arrival_counter::Entity::find_by_id(tenant_id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        let counter = query
+            .one(self.connection)
+            .await?
+            .ok_or_else(|| DbErr::RecordNotFound("Arrival sequence counter is missing".into()))?;
+        let start = counter
+            .last_seq
+            .checked_add(1)
+            .ok_or_else(|| DbErr::Custom("Arrival sequence overflow".into()))?;
+        let next = counter
+            .last_seq
+            .checked_add(count)
+            .ok_or_else(|| DbErr::Custom("Arrival sequence overflow".into()))?;
+        let mut active = counter.into_active_model();
+        active.last_seq = Set(next);
+        active.update(self.connection).await?;
+        Ok(start)
+    }
+
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+        if models.is_empty() {
+            return Ok(());
+        }
+        Entity::insert_many(models)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn max_seq(&self, tenant_id: Uuid) -> Result<i64, DbErr> {
+        Ok(Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .select_only()
+            .column_as(Column::Seq.max(), "max_seq")
+            .into_tuple::<Option<i64>>()
+            .one(self.connection)
+            .await?
+            .flatten()
+            .unwrap_or(0))
+    }
+
+    pub async fn open_ack(
+        &self,
+        key: AckSessionKey<'_>,
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        let exists = agent_arrival_ack::Entity::find()
+            .filter(agent_arrival_ack::Column::TenantId.eq(key.tenant_id))
+            .filter(agent_arrival_ack::Column::AgentId.eq(key.agent_id))
+            .filter(agent_arrival_ack::Column::SignInId.eq(key.sign_in_id))
+            .filter(agent_arrival_ack::Column::SessionKey.eq(key.session_key))
+            .one(self.connection)
+            .await?;
+        if exists.is_none() {
+            let floor = self.max_seq(key.tenant_id).await?;
+            self.insert_ack_if_absent(key, (floor, floor), now).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn resolve_seen(
+        &self,
+        key: AckSessionKey<'_>,
+        person_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<i64>, DbErr> {
+        Ok(Entity::find_by_id(id)
+            .filter(Column::TenantId.eq(key.tenant_id))
+            .filter(
+                Condition::any()
+                    .add(session_scope(key))
+                    .add(audience_scope(key.agent_id, person_id)),
+            )
+            .one(self.connection)
+            .await?
+            .map(|row| row.seq))
+    }
+
+    pub async fn lock_session_rows(
+        &self,
+        key: AckSessionKey<'_>,
+        seen_seq: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.lock_rows(
+            Condition::all()
+                .add(session_scope(key))
+                .add(Column::Acknowledged.eq(false))
+                .add(Column::Seq.gt(seen_seq)),
+        )
+        .await
+    }
+
+    pub async fn audience_rows(
+        &self,
+        key: AckSessionKey<'_>,
+        person_id: Uuid,
+        seen_seq: i64,
+        request_floor_seq: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(key.tenant_id))
+            .filter(Column::Seq.gt(seen_seq))
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(Column::Route.eq("agent"))
+                            .add(Column::AgentId.eq(key.agent_id)),
+                    )
+                    .add(
+                        Condition::all()
+                            .add(Column::Route.eq("person"))
+                            .add(Column::PersonId.eq(person_id))
+                            .add(Column::Seq.gt(request_floor_seq)),
+                    ),
+            )
+            .order_by_asc(Column::Seq)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn acknowledge_session_upto(
+        &self,
+        key: AckSessionKey<'_>,
+        seq: i64,
+    ) -> Result<(), DbErr> {
+        let rows = self
+            .lock_rows(
+                Condition::all()
+                    .add(session_scope(key))
+                    .add(Column::Acknowledged.eq(false))
+                    .add(Column::Seq.lte(seq)),
+            )
+            .await?;
+        self.acknowledge_ids(key, &rows.iter().map(|row| row.id).collect::<Vec<_>>())
+            .await
+    }
+
+    pub async fn acknowledge_ids(&self, key: AckSessionKey<'_>, ids: &[Uuid]) -> Result<(), DbErr> {
+        if !ids.is_empty() {
+            Entity::update_many()
+                .col_expr(Column::Acknowledged, Expr::value(true))
+                .filter(session_scope(key))
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn lock_movable(
+        &self,
+        scopes: &[(Uuid, Uuid, Uuid, Uuid, String)],
+    ) -> Result<Vec<Model>, DbErr> {
+        if scopes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut scope = Condition::any();
+        for (tenant, agent, task, sign_in, session) in scopes {
+            scope = scope.add(
+                Condition::all()
+                    .add(Column::TenantId.eq(*tenant))
+                    .add(Column::AgentId.eq(*agent))
+                    .add(Column::TaskId.eq(*task))
+                    .add(Column::Route.is_in(["session", "task"]))
+                    .add(
+                        Condition::any()
+                            .add(Column::Route.eq("task"))
+                            .add(Column::TargetSignInId.ne(*sign_in))
+                            .add(Column::TargetSessionKey.ne(session.clone())),
+                    ),
+            );
+        }
+        self.lock_rows(
+            Condition::all()
+                .add(scope)
+                .add(Column::Acknowledged.eq(false)),
+        )
+        .await
+    }
+
+    async fn lock_rows(&self, scope: Condition) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find().filter(scope).order_by_asc(Column::Seq);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        query.all(self.connection).await
+    }
+
+    pub async fn move_rows(
+        &self,
+        row: &Model,
+        seq: i64,
+        target: (Uuid, &str),
+    ) -> Result<(), DbErr> {
+        // A moved row takes a fresh id: its old id must not acknowledge unseen rows after a bounce.
+        Entity::update_many()
+            .col_expr(Column::Id, Expr::value(Uuid::now_v7()))
+            .col_expr(Column::Route, Expr::value("session"))
+            .col_expr(Column::TargetSignInId, Expr::value(target.0))
+            .col_expr(Column::TargetSessionKey, Expr::value(target.1))
+            .col_expr(Column::Seq, Expr::value(seq))
+            .filter(Column::Id.eq(row.id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn advance_ack(
+        &self,
+        ack: agent_arrival_ack::Model,
+        new_seen_seq: i64,
+        now: DateTimeWithTimeZone,
+    ) -> Result<agent_arrival_ack::Model, DbErr> {
+        if new_seen_seq <= ack.seen_seq {
+            return Ok(ack);
+        }
+        let mut active = ack.into_active_model();
+        active.seen_seq = Set(new_seen_seq);
+        active.updated_at = Set(now);
+        active.update(self.connection).await
+    }
+
+    pub async fn lock_for_task_and_requests(
+        &self,
+        tenant_id: Uuid,
+        task_id: Uuid,
+        request_ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        let ids = unique_ids(request_ids);
+        let scope = if ids.is_empty() {
+            Condition::all().add(Column::TaskId.eq(task_id))
+        } else {
+            Condition::any()
+                .add(Column::TaskId.eq(task_id))
+                .add(Column::RequestId.is_in(ids))
+        };
+        self.lock_matching(tenant_id, scope).await
+    }
+
+    pub async fn clear_or_delete_for_task(
+        &self,
+        tenant_id: Uuid,
+        task_id: Uuid,
+    ) -> Result<(), DbErr> {
+        self.lock_matching(tenant_id, Condition::all().add(Column::TaskId.eq(task_id)))
+            .await?;
+        Entity::delete_many()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::TaskId.eq(task_id))
+            .filter(
+                Condition::any()
+                    .add(Column::RequestId.is_null())
+                    .add(Column::Route.eq("task")),
+            )
+            .exec(self.connection)
+            .await?;
+        Entity::update_many()
+            .col_expr(Column::TaskId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::TaskId.eq(task_id))
+            .filter(Column::RequestId.is_not_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_for_requests(
+        &self,
+        tenant_id: Uuid,
+        request_ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        let ids = unique_ids(request_ids);
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.lock_matching(
+            tenant_id,
+            Condition::all().add(Column::RequestId.is_in(ids.clone())),
+        )
+        .await?;
+        for chunk in ids.chunks(500) {
+            Entity::delete_many()
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::RequestId.is_in(chunk.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn lock_matching(&self, tenant_id: Uuid, scope: Condition) -> Result<(), DbErr> {
+        if self.connection.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(scope)
+            .order_by_asc(Column::Seq)
+            .lock(LockType::Update)
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_for_tenant(&self, tenant_id: Uuid) -> Result<(), DbErr> {
+        agent_arrival_ack::Entity::delete_many()
+            .filter(agent_arrival_ack::Column::TenantId.eq(tenant_id))
+            .exec(self.connection)
+            .await?;
+        Entity::delete_many()
+            .filter(Column::TenantId.eq(tenant_id))
+            .exec(self.connection)
+            .await?;
+        agent_arrival_counter::Entity::delete_many()
+            .filter(agent_arrival_counter::Column::TenantId.eq(tenant_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn lock_ack(
+        &self,
+        key: AckSessionKey<'_>,
+    ) -> Result<Option<agent_arrival_ack::Model>, DbErr> {
+        let mut query = agent_arrival_ack::Entity::find()
+            .filter(agent_arrival_ack::Column::TenantId.eq(key.tenant_id))
+            .filter(agent_arrival_ack::Column::AgentId.eq(key.agent_id))
+            .filter(agent_arrival_ack::Column::SignInId.eq(key.sign_in_id))
+            .filter(agent_arrival_ack::Column::SessionKey.eq(key.session_key));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        query.one(self.connection).await
+    }
+
+    async fn insert_ack_if_absent(
+        &self,
+        key: AckSessionKey<'_>,
+        (seen_seq, request_floor_seq): (i64, i64),
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        agent_arrival_ack::Entity::insert(agent_arrival_ack::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            tenant_id: Set(key.tenant_id),
+            agent_id: Set(key.agent_id),
+            sign_in_id: Set(key.sign_in_id),
+            session_key: Set(key.session_key.to_owned()),
+            seen_seq: Set(seen_seq),
+            request_floor_seq: Set(request_floor_seq),
+            updated_at: Set(now),
+            created_at: Set(now),
+        })
+        .on_conflict(
+            OnConflict::columns([
+                agent_arrival_ack::Column::TenantId,
+                agent_arrival_ack::Column::AgentId,
+                agent_arrival_ack::Column::SignInId,
+                agent_arrival_ack::Column::SessionKey,
+            ])
+            .do_nothing()
+            .to_owned(),
+        )
+        .exec_without_returning(self.connection)
+        .await?;
+        Ok(())
+    }
+}
+
+fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
+    ids.iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn session_scope(key: AckSessionKey<'_>) -> Condition {
+    Condition::all()
+        .add(Column::TenantId.eq(key.tenant_id))
+        .add(Column::AgentId.eq(key.agent_id))
+        .add(Column::Route.eq("session"))
+        .add(Column::TargetSignInId.eq(key.sign_in_id))
+        .add(Column::TargetSessionKey.eq(key.session_key))
+}
+
+fn audience_scope(agent: Uuid, person: Uuid) -> Condition {
+    Condition::any()
+        .add(
+            Condition::all()
+                .add(Column::Route.eq("agent"))
+                .add(Column::AgentId.eq(agent)),
+        )
+        .add(
+            Condition::all()
+                .add(Column::Route.eq("person"))
+                .add(Column::PersonId.eq(person)),
+        )
+}

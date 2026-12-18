@@ -1,35 +1,40 @@
 use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
-    ApprovePersonRequestOutcome, Caller, CancelTaskInput, CreatedTask, DeclineReason,
-    DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
-    KnowledgeWriteOutcome, LibraryState, NewCheckpoint, NewKnowledgeEntry, NewSpace, PageOptions,
-    PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction, PersonRequestContent,
-    PersonRequestError, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
-    PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest, SpaceAccessError,
-    SpaceMemberError, SpaceRole, SubmittedPersonRequest, TaskCancelCode, TaskCancelReason,
-    TaskChanges, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTimers,
-    TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person,
-    add_space_member, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
+    AgentIdentity, ApprovePersonRequestOutcome, Caller, CancelTaskInput, CreatedTask,
+    DeclineReason, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
+    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewCheckpoint, NewKnowledgeEntry,
+    NewSpace, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction,
+    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, ReviewTaskInput,
+    ReviewerRef, RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole,
+    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTimers, TenantKind,
+    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
+    add_space_member_in, approve_person_request, ask_question, cancel_task, change_knowledge_entry,
     change_lapsed_claims, change_person, change_person_grants, change_space_member_role,
-    change_task, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
-    delete_knowledge_entry, finish_task, list_knowledge_versions, move_knowledge_entry,
-    person_by_id, plan_task, read_events, read_knowledge_entry, read_person_request, read_role,
-    reject_person_request, remove_person, remove_person_as, remove_space_member, request_arrivals,
-    revise_person_request, roll_back_knowledge_entry, submit_person_request,
-    submit_person_requests, withdraw_person_request,
+    change_space_member_role_in, change_task, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_space_as_owner_in, create_task, decode_task_id,
+    delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, finish_task, list_arrivals,
+    list_knowledge_versions, move_knowledge_entry, person_by_id, plan_task, read_events,
+    read_knowledge_entry, read_person_request, read_role, read_space, read_task,
+    record_session_start_floor, reject_person_request, remove_person, remove_person_as,
+    remove_space_member, review_task, revise_person_request, roll_back_knowledge_entry,
+    rule_knowledge, submit_person_request, submit_person_requests, withdraw_person_request,
 };
-use sea_orm::TransactionTrait;
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Records, SPACE, complete, page, put, register, target, with_postgres,
-    with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, admit_agent, complete, page, put, register, target,
+    wait_for_database_lock_waiters, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 
@@ -1424,6 +1429,12 @@ async fn passing_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
         asked.person_request.details.waits_on.as_ref().unwrap().id,
         bob.person_id
     );
+    assert!(
+        list_arrivals(&fixture.state, &fixture.agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
     change_space_member_role(
         &fixture.state,
         &fixture.person,
@@ -1432,21 +1443,30 @@ async fn passing_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
         SpaceRole::Viewer,
     )
     .await?;
-    let arrivals = lorebay_core::request_arrivals(&fixture.state, &fixture.agent).await?;
-    assert_eq!(arrivals.len(), 1);
-    assert_eq!(arrivals[0].request_id, asked.person_request.details.id);
-    assert_eq!(arrivals[0].kind, "handoff");
+    let arrivals = deliver_ordinary_arrivals(&fixture.state, &fixture.agent).await?;
+    assert_eq!(arrivals.items.len(), 1);
     assert_eq!(
-        arrivals[0].waits_on.as_ref().unwrap().id,
+        arrivals.items[0].request_id.as_deref(),
+        Some(asked.person_request.details.id.as_str())
+    );
+    assert_eq!(arrivals.items[0].kind, "handoff");
+    assert_eq!(
+        arrivals.items[0].waits_on.as_ref().unwrap().id,
         fixture.person.person_id
     );
-    assert!(arrivals[0].words.contains("now waits on alice"));
-    let repeated = lorebay_core::request_arrivals(&fixture.state, &fixture.agent).await?;
-    assert_eq!(arrivals[0].id, repeated[0].id);
+    assert!(
+        arrivals.items[0]
+            .words
+            .as_deref()
+            .is_some_and(|words| words.contains("now waits on alice"))
+    );
+    let repeated = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    assert!(repeated.items.is_empty());
     let peer = fixture.agent_named(&fixture.agent, "Other agent").await;
     assert!(
-        lorebay_core::request_arrivals(&fixture.state, &peer)
+        list_arrivals(&fixture.state, &peer, None)
             .await?
+            .items
             .is_empty()
     );
     assert_inaccessible_arrivals(fixture, &asked).await
@@ -1467,8 +1487,9 @@ async fn assert_inaccessible_arrivals(
     )
     .await?;
     assert!(
-        lorebay_core::request_arrivals(&fixture.state, &fixture.agent)
+        list_arrivals(&fixture.state, &fixture.agent, None)
             .await?
+            .items
             .is_empty()
     );
     let current = read_person_request(
@@ -1518,12 +1539,19 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
+    assert!(
+        list_arrivals(&fixture.state, &agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
     fixture
         .state
         .run_write(async |write| {
             remove_person(write, &fixture.person.tenant_id, &fixture.person.person_id).await
         })
         .await?;
+    assert_removed_sponsor_arrivals_refused(&fixture.state, &fixture.agent).await?;
     let current = read_person_request(
         &fixture.state,
         &bob,
@@ -1533,21 +1561,54 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     assert_ownerless_visibility(fixture, &viewer, &current).await?;
     assert_ownerless_waiting(fixture, (&bob, &decider, &viewer), &current).await?;
-    let arrivals = lorebay_core::request_arrivals(&fixture.state, &agent).await?;
-    assert_eq!(arrivals.len(), 1);
-    assert!(arrivals[0].waits_on.is_none());
-    assert!(arrivals[0].words.contains("no Owner remains"));
-    assert_agent_task_state(fixture, &agent, &task, "working").await?;
-    let approved = decide(fixture, &decider, &request.proposal_ids[0]).await?;
+    let arrivals = deliver_ordinary_arrivals(&fixture.state, &agent).await?;
+    assert_eq!(arrivals.items.len(), 1);
+    assert!(arrivals.items[0].waits_on.is_none());
+    assert!(
+        arrivals.items[0]
+            .words
+            .as_deref()
+            .is_some_and(|words| words.contains("no Owner remains"))
+    );
+    assert_unassigned_arrivals(fixture, (&agent, &decider), &task, &request).await
+}
+
+async fn assert_removed_sponsor_arrivals_refused(
+    state: &LibraryState,
+    agent: &Caller,
+) -> anyhow::Result<()> {
+    let list_err = list_arrivals(state, agent, None).await.unwrap_err();
+    assert_eq!(list_err.code(), "not_found.generic");
+    let deliver_err = deliver_ordinary_arrivals(state, agent).await.unwrap_err();
+    assert_eq!(deliver_err.code(), "not_found.generic");
+    let floor_err = record_session_start_floor(state, agent, 0)
+        .await
+        .unwrap_err();
+    assert_eq!(floor_err.code(), "not_found.generic");
+    Ok(())
+}
+
+async fn assert_unassigned_arrivals(
+    fixture: &Fixture,
+    (agent, decider): (&Caller, &Caller),
+    task: &CreatedTask,
+    request: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    assert_agent_task_state(fixture, agent, task, "working").await?;
+    let approved = decide(fixture, decider, &request.proposal_ids[0]).await?;
     assert_eq!(approved.details.status, PersonRequestStatus::Resolved);
     assert!(approved.details.waits_on.is_none());
+    let after_decide = deliver_ordinary_arrivals(&fixture.state, agent).await?;
+    assert_eq!(after_decide.items.len(), 1);
+    assert_eq!(after_decide.items[0].kind, "answer");
     assert!(
-        lorebay_core::request_arrivals(&fixture.state, &agent)
+        list_arrivals(&fixture.state, agent, None)
             .await?
+            .items
             .is_empty()
     );
-    assert_agent_task_state(fixture, &agent, &task, "working").await?;
-    let next = proposal(fixture, &agent, "Next ownerless proposal").await?;
+    assert_agent_task_state(fixture, agent, task, "working").await?;
+    let next = proposal(fixture, agent, "Next ownerless proposal").await?;
     assert!(next.person_request.details.waits_on.is_none());
     Ok(())
 }
@@ -2946,6 +3007,9 @@ async fn task_session_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
     let sign_in = Uuid::now_v7().to_string();
     let sess_1 = session_caller(fixture, &sign_in, "sess-1");
     let sess_2 = session_caller(fixture, &sign_in, "sess-2");
+    for caller in [&sess_1, &sess_2] {
+        list_arrivals(&state, caller, None).await?;
+    }
     let task_1 = start_session_task(&state, &sess_1, "Session 1 work").await?;
     let task_2 = start_session_task(&state, &sess_2, "Session 2 work").await?;
     let req_1 = submit_task_proposal(&state, &sess_1, &task_1, "Task 1 entry").await?;
@@ -3073,10 +3137,10 @@ async fn assert_lapsed_and_ended_task_arrivals(
     (req_1, req_2, erin): (&str, &str, &Caller),
 ) -> anyhow::Result<()> {
     end_session_tasks(state, (sess_1, sess_2), (task_1, task_2)).await?;
-    for caller in [sess_1, sess_2] {
+    for (caller, own, sibling) in [(sess_1, req_1, req_2), (sess_2, req_2, req_1)] {
         let ids = arrival_request_ids(state, caller).await?;
-        assert!(ids.contains(req_1), "{ids:?}");
-        assert!(ids.contains(req_2), "{ids:?}");
+        assert!(ids.contains(own), "{ids:?}");
+        assert!(!ids.contains(sibling), "{ids:?}");
     }
 
     state
@@ -3098,10 +3162,16 @@ async fn assert_lapsed_and_ended_task_arrivals(
 
     clock.advance(41);
     while state.run_write(change_lapsed_claims).await? {}
-    for caller in [sess_1, sess_2] {
-        let ids = arrival_request_ids(state, caller).await?;
-        assert!(!ids.contains(&lapsed_req), "{ids:?}");
-    }
+    assert!(
+        arrival_request_ids(state, sess_1)
+            .await?
+            .contains(&lapsed_req)
+    );
+    assert!(
+        !arrival_request_ids(state, sess_2)
+            .await?
+            .contains(&lapsed_req)
+    );
 
     state
         .run_write(async |write| claim_task(write, sess_2, target(planned)).await)
@@ -3244,10 +3314,11 @@ async fn arrival_request_ids(
     state: &LibraryState,
     caller: &Caller,
 ) -> anyhow::Result<BTreeSet<String>> {
-    Ok(request_arrivals(state, caller)
+    Ok(list_arrivals(state, caller, None)
         .await?
+        .items
         .into_iter()
-        .map(|arrival| arrival.request_id)
+        .filter_map(|arrival| arrival.request_id)
         .collect())
 }
 
@@ -3264,5 +3335,1175 @@ async fn assert_session_arrivals(
         arrival_request_ids(state, sess_2).await?,
         expected_2.iter().map(|id| (*id).to_owned()).collect()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_arrivals_serializes_with_ordinary_delivery_on_session_ack() {
+    with_postgres(async |fixture| {
+        assert_ack_serialization(fixture, true).await.unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_ack_serialization(fixture, false).await.unwrap();
+    })
+    .await;
+}
+
+async fn assert_ack_serialization(fixture: &Fixture, observe_lock: bool) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let sess = session_caller(fixture, &Uuid::now_v7().to_string(), "sess-lock");
+    let task = start_session_task(&fixture.state, &sess, "Lock ack task").await?;
+    let q1 = ask_task_question(&fixture.state, &sess, &task, &bob.person_id, "First?").await?;
+    let q2 = ask_task_question(&fixture.state, &sess, &task, &bob.person_id, "Second?").await?;
+    assert!(
+        list_arrivals(&fixture.state, &sess, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    let _ = answer(&fixture.state, &bob, &q1, "One").await?;
+    let _ = answer(&fixture.state, &bob, &q2, "Two").await?;
+    let seen = list_arrivals(&fixture.state, &sess, None).await?;
+    assert_eq!(seen.items.len(), 2);
+
+    if observe_lock {
+        let pause = Pause::default();
+        let gated = fixture.state_with(Gates {
+            before_commit: Some(pause.gate()),
+            ..Gates::default()
+        });
+        let first_id = seen.items[0].id.clone();
+        let delivery = tokio::spawn({
+            let sess = sess.clone();
+            async move { deliver_ordinary_arrivals(&gated, &sess).await }
+        });
+        pause.reached().await;
+        let reader = tokio::spawn({
+            let state = fixture.state.clone();
+            let sess = sess.clone();
+            async move { list_arrivals(&state, &sess, Some(&first_id)).await }
+        });
+        wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+            queries[0].contains("agent_arrival_ack")
+        })
+        .await?;
+        pause.release();
+        let delivered = delivery.await??;
+        let after = reader.await??;
+        assert_eq!(delivered.items.len(), 2);
+        assert!(after.items.is_empty(), "{after:?}");
+    } else {
+        let delivered = deliver_ordinary_arrivals(&fixture.state, &sess).await?;
+        let after = list_arrivals(&fixture.state, &sess, Some(&seen.items[0].id)).await?;
+        assert_eq!(delivered.items.len(), 2);
+        assert!(after.items.is_empty(), "{after:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn arrival_counter_orders_concurrent_producers_by_commit() {
+    with_postgres(async |fixture| {
+        assert_counter_commit_order(fixture, true).await.unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_counter_commit_order(fixture, false).await.unwrap();
+    })
+    .await;
+}
+
+async fn assert_counter_commit_order(fixture: &Fixture, observe_lock: bool) -> anyhow::Result<()> {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(TaskTimers {
+            claim_lease: Duration::from_secs(10),
+            lapse: Duration::from_secs(30),
+            quiet: Duration::from_secs(2),
+            quiet_early: Duration::from_secs(2),
+        }),
+        ..Gates::default()
+    });
+    let (charlie, sess_b, task_1, q1, q2) = seed_counter_tasks(fixture, &state, &clock).await?;
+
+    if observe_lock {
+        race_counter_writers(fixture, &state, clock, (&charlie, &sess_b, &task_1, &q2)).await?;
+    } else {
+        state
+            .run_write(async |write| claim_task(write, &sess_b, target(&task_1)).await)
+            .await?;
+        answer(&state, &charlie, &q2, "Second answer").await?;
+    }
+
+    let ordered = list_arrivals(&state, &sess_b, None).await?;
+    let ids: Vec<_> = ordered
+        .items
+        .iter()
+        .filter_map(|item| item.request_id.as_deref())
+        .collect();
+    assert_eq!(ids, vec![q1.as_str(), q2.as_str()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn plan_task_does_not_hold_arrival_counter_while_waiting_on_space() {
+    with_postgres(async |fixture| {
+        assert_plan_task_lock_order(fixture).await.unwrap();
+    })
+    .await;
+}
+
+async fn assert_plan_task_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    let (space_a_id, other_space_id, bob, sess_b, parent, q_parent, q_other) =
+        seed_plan_task_lock_race(fixture).await?;
+    let space_uuid = Uuid::parse_str(&space_a_id)?;
+    let held = fixture.database.begin().await?;
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("space"))
+            .and_where(Expr::col(Alias::new("id")).eq(space_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+
+    let child_title = "Child under lock".to_owned().try_into()?;
+    let planner = tokio::spawn({
+        let state = fixture.state.clone();
+        let sess_b = sess_b.clone();
+        let parent_id = parent.task_id.expose().to_owned();
+        async move {
+            state
+                .run_write(async |write| {
+                    plan_task(write, &sess_b, SPACE, &parent_id, child_title).await
+                })
+                .await
+        }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("next_task_number")
+    })
+    .await?;
+
+    timeout(Duration::from_secs(5), async {
+        let input = serde_json::from_value(json!({"text": "Unblocked"}))?;
+        fixture
+            .state
+            .run_write(async |write| {
+                lorebay_core::answer_request(write, &bob, &other_space_id, &q_other, input).await
+            })
+            .await?;
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+
+    held.rollback().await?;
+    planner.await??;
+
+    let arrived = list_arrivals(&fixture.state, &sess_b, None).await?;
+    assert_eq!(arrived.items.len(), 1, "{arrived:?}");
+    assert_eq!(
+        arrived.items[0].request_id.as_deref(),
+        Some(q_parent.as_str())
+    );
+    Ok(())
+}
+
+type PlanTaskRaceSeed = (String, String, Caller, Caller, CreatedTask, String, String);
+
+async fn seed_plan_task_lock_race(fixture: &Fixture) -> anyhow::Result<PlanTaskRaceSeed> {
+    fixture.space().await;
+    let space_a = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let other_space = create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Other space".into(), None)?,
+    )
+    .await?;
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        &other_space.id,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await?;
+
+    let sign_in = Uuid::now_v7().to_string();
+    let sess_a = session_caller(fixture, &sign_in, "sess-lock-a");
+    let sess_b = session_caller(fixture, &sign_in, "sess-lock-b");
+    for sess in [&sess_a, &sess_b] {
+        assert!(
+            list_arrivals(&fixture.state, sess, None)
+                .await?
+                .items
+                .is_empty()
+        );
+    }
+    let parent = start_session_task(&fixture.state, &sess_a, "Locked parent").await?;
+    let q_parent =
+        ask_task_question(&fixture.state, &sess_a, &parent, &bob.person_id, "Parent?").await?;
+    let _ = answer(&fixture.state, &bob, &q_parent, "Parent answered").await?;
+
+    let other_agent = Caller {
+        account_id: None,
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Other agent".into(),
+        }),
+        ..fixture.person.clone()
+    };
+    fixture.join_agent(&other_agent, &other_space.id).await;
+    let q_other = ask_question_in_space(
+        &fixture.state,
+        &other_agent,
+        &other_space.id,
+        &bob.person_id,
+    )
+    .await?;
+    Ok((
+        space_a.id,
+        other_space.id,
+        bob,
+        sess_b,
+        parent,
+        q_parent,
+        q_other,
+    ))
+}
+
+async fn ask_question_in_space(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    to: &str,
+) -> anyhow::Result<String> {
+    let input = serde_json::from_value(json!({"to": to, "question": "Other?", "wait": false}))?;
+    Ok(state
+        .run_write(async |write| ask_question(write, caller, space, input).await)
+        .await?
+        .request
+        .details
+        .id)
+}
+
+async fn race_counter_writers(
+    fixture: &Fixture,
+    state: &LibraryState,
+    clock: Arc<StepClock>,
+    (charlie, sess_b, task_1, q2): (&Caller, &Caller, &CreatedTask, &str),
+) -> anyhow::Result<()> {
+    let pause = Pause::default();
+    let gated = fixture.state_with(Gates {
+        clock: Some(clock),
+        before_commit: Some(pause.gate()),
+        ..Gates::default()
+    });
+    let first = tokio::spawn({
+        let sess_b = sess_b.clone();
+        let claimed_target = task_1.clone();
+        async move {
+            gated
+                .run_write(async |write| claim_task(write, &sess_b, target(&claimed_target)).await)
+                .await
+        }
+    });
+    pause.reached().await;
+    let second = tokio::spawn({
+        let state = state.clone();
+        let charlie = charlie.clone();
+        let q2 = q2.to_owned();
+        async move { answer(&state, &charlie, &q2, "Second answer").await }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("agent_arrival_counter")
+    })
+    .await?;
+    let mid_read = list_arrivals(state, sess_b, None).await?;
+    assert!(mid_read.items.is_empty(), "{mid_read:?}");
+    pause.release();
+    first.await??;
+    second.await??;
+    Ok(())
+}
+
+async fn seed_counter_tasks(
+    fixture: &Fixture,
+    state: &LibraryState,
+    clock: &StepClock,
+) -> anyhow::Result<(Caller, Caller, CreatedTask, String, String)> {
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let charlie = person(fixture, "charlie").await?;
+    member(fixture, "charlie", SpaceRole::Admin).await?;
+    let sign_in = Uuid::now_v7().to_string();
+    let sess_a = session_caller(fixture, &sign_in, "sess-seq-a");
+    let sess_b = session_caller(fixture, &sign_in, "sess-seq-b");
+    let seed_task = start_session_task(state, &sess_a, "Counter parent").await?;
+    let planned_title = "Counter task 1".to_owned().try_into()?;
+    let task_1 = state
+        .run_write(async |write| {
+            plan_task(
+                write,
+                &sess_a,
+                SPACE,
+                seed_task.task_id.expose(),
+                planned_title,
+            )
+            .await
+        })
+        .await?;
+    state
+        .run_write(async |write| claim_task(write, &sess_a, target(&task_1)).await)
+        .await?;
+    let q1 = ask_task_question(state, &sess_a, &task_1, &bob.person_id, "First?").await?;
+    for sess in [&sess_a, &sess_b] {
+        assert!(list_arrivals(state, sess, None).await?.items.is_empty());
+    }
+    answer(state, &bob, &q1, "First answer").await?;
+    clock.advance(41);
+    while state.run_write(change_lapsed_claims).await? {}
+    let task_2 = start_session_task(state, &sess_b, "Counter task 2").await?;
+    let q2 = ask_task_question(state, &sess_b, &task_2, &charlie.person_id, "Second?").await?;
+    Ok((charlie, sess_b, task_1, q1, q2))
+}
+
+async fn answer(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+    body: &str,
+) -> anyhow::Result<lorebay_core::DecidedRequest> {
+    let input = serde_json::from_value(json!({"text": body}))?;
+    Ok(state
+        .run_write(async |write| {
+            lorebay_core::answer_request(write, caller, SPACE, request_id, input).await
+        })
+        .await?)
+}
+
+#[tokio::test]
+async fn rule_knowledge_does_not_deadlock_with_task_submission_on_postgres() {
+    with_postgres(async |fixture| {
+        assert_rule_knowledge_submission_lock_order(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rule_knowledge_does_not_deadlock_with_task_lock_and_arrival_counter_on_postgres() {
+    with_postgres(async |fixture| {
+        assert_rule_knowledge_task_lock_order(fixture, RuleKnowledgeTaskLockTarget::ArrivalCounter)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rule_knowledge_does_not_deadlock_with_task_delete_cascade_on_postgres() {
+    with_postgres(async |fixture| {
+        assert_rule_knowledge_task_lock_order(fixture, RuleKnowledgeTaskLockTarget::ParentFromTask)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn claim_task_move_does_not_deadlock_with_request_settlement_on_postgres() {
+    with_postgres(async |fixture| {
+        assert_claim_task_move_settlement_lock_order(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+enum RuleKnowledgeTaskLockTarget {
+    ArrivalCounter,
+    ParentFromTask,
+}
+
+async fn assert_rule_knowledge_task_lock_order(
+    fixture: &Fixture,
+    second: RuleKnowledgeTaskLockTarget,
+) -> anyhow::Result<()> {
+    let (_sess_a, task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
+    let task_random_uuid =
+        decode_task_id(task.task_id.expose()).ok_or_else(|| anyhow::anyhow!("invalid task id"))?;
+    let tenant_uuid = Uuid::parse_str(&fixture.person.tenant_id)?;
+
+    let held = fixture.database.begin().await?;
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("space_task"))
+            .and_where(Expr::col(Alias::new("random_id")).eq(task_random_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+
+    let marking = tokio::spawn({
+        let state = fixture.state.clone();
+        let owner = fixture.person.clone();
+        let key = key.clone();
+        async move {
+            state
+                .run_write(async |write| {
+                    rule_knowledge(write, &owner, SPACE, versioned_target(&key, 1)?, true).await
+                })
+                .await
+        }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("space_task") || queries[0].contains("agent_arrival")
+    })
+    .await?;
+
+    take_rule_knowledge_second_lock(&held, second, tenant_uuid, parent_uuid).await?;
+    held.rollback().await?;
+    let mark_outcome = timeout(Duration::from_secs(5), marking).await???;
+    assert!(matches!(mark_outcome, KnowledgeWriteOutcome::Direct(_)));
+    Ok(())
+}
+
+async fn take_rule_knowledge_second_lock(
+    held: &sea_orm::DatabaseTransaction,
+    second: RuleKnowledgeTaskLockTarget,
+    tenant_uuid: Uuid,
+    parent_uuid: Uuid,
+) -> anyhow::Result<()> {
+    match second {
+        RuleKnowledgeTaskLockTarget::ArrivalCounter => {
+            held.query_one(
+                Query::select()
+                    .column(Asterisk)
+                    .from(Alias::new("agent_arrival_counter"))
+                    .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_uuid))
+                    .lock_exclusive(),
+            )
+            .await?;
+        }
+        RuleKnowledgeTaskLockTarget::ParentFromTask => {
+            held.execute(
+                Query::update()
+                    .table(Alias::new("space_person_request"))
+                    .value(Alias::new("from_task_id"), Option::<Uuid>::None)
+                    .and_where(Expr::col(Alias::new("id")).eq(parent_uuid)),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn assert_claim_task_move_settlement_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    let (sess_a, task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            rule_knowledge(
+                write,
+                &fixture.person,
+                SPACE,
+                versioned_target(&key, 1)?,
+                true,
+            )
+            .await
+        })
+        .await?;
+    let tenant_uuid = Uuid::parse_str(&fixture.person.tenant_id)?;
+    let sess_b = Caller {
+        agent_session_key: Some("sess-rule-b".into()),
+        ..sess_a
+    };
+
+    list_arrivals(&fixture.state, &sess_b, None).await?;
+    let held = fixture.database.begin().await?;
+    held.execute(
+        Query::update()
+            .table(Alias::new("space_person_request"))
+            .value(Alias::new("open_task_id"), Option::<Uuid>::None)
+            .and_where(Expr::col(Alias::new("id")).eq(parent_uuid)),
+    )
+    .await?;
+
+    let claiming = tokio::spawn({
+        let state = fixture.state.clone();
+        let claimed_target = task.clone();
+        let sess_b = sess_b.clone();
+        async move {
+            state
+                .run_write(async |write| claim_task(write, &sess_b, target(&claimed_target)).await)
+                .await
+        }
+    });
+    let claimed = timeout(Duration::from_secs(5), claiming).await???;
+
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("agent_arrival_counter"))
+            .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+
+    held.rollback().await?;
+    assert_eq!(claimed.task.task_id.expose(), task.task_id.expose());
+    let arrived = list_arrivals(&fixture.state, &sess_b, None).await?;
+    assert_eq!(arrived.items.len(), 1);
+    assert_eq!(arrived.items[0].request_id, Some(parent_uuid.to_string()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_task_clears_pending_arrivals_from_same_transaction() {
+    with_postgres(async |fixture| {
+        assert_delete_task_clears_same_tx_pending_arrivals(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_delete_task_clears_same_tx_pending_arrivals(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+async fn assert_delete_task_clears_same_tx_pending_arrivals(
+    fixture: &Fixture,
+) -> anyhow::Result<()> {
+    assert_cancel_then_delete_discards_arrival(fixture).await?;
+    assert_answer_then_delete_clears_task_id(fixture).await
+}
+
+async fn assert_cancel_then_delete_discards_arrival(fixture: &Fixture) -> anyhow::Result<()> {
+    let timers = TaskTimers {
+        claim_lease: Duration::ZERO,
+        ..Default::default()
+    };
+    let state = fixture.state_with(Gates {
+        task_timers: Some(timers),
+        ..Default::default()
+    });
+    let cancel_input = CancelTaskInput {
+        reason: TaskCancelReason::Person("No longer needed".to_owned().try_into()?),
+        side_effects: None,
+        confirm: true,
+    };
+    let cancel_tx = fixture.database.begin().await?;
+    state
+        .run_write_in_transaction(&cancel_tx, async |write| {
+            let space = create_space_as_owner_in(
+                write,
+                &fixture.person,
+                NewSpace::new("Cancel delete space".into(), None)?,
+            )
+            .await?;
+            admit_agent(write, &fixture.agent, &space.slug).await?;
+            let canceled_task = create_task(
+                write,
+                &fixture.agent,
+                &space.slug,
+                "Canceled then deleted".to_owned().try_into()?,
+            )
+            .await?;
+            cancel_task(write, &fixture.person, target(&canceled_task), cancel_input).await?;
+            delete_task(write, &fixture.person, target(&canceled_task)).await?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await?;
+    cancel_tx.commit().await?;
+    assert!(
+        list_arrivals(&state, &fixture.agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn assert_answer_then_delete_clears_task_id(fixture: &Fixture) -> anyhow::Result<()> {
+    let sess_a = session_caller(fixture, &Uuid::now_v7().to_string(), "sess-answer-delete");
+    let empty = list_arrivals(&fixture.state, &sess_a, None).await?;
+    assert!(empty.items.is_empty(), "{empty:?}");
+    let answer_tx = fixture.database.begin().await?;
+    let request_id = fixture
+        .state
+        .run_write_in_transaction(&answer_tx, async |write| {
+            answer_then_delete_in_tx(write, &fixture.person, &sess_a).await
+        })
+        .await?;
+    answer_tx.commit().await?;
+    let answers = list_arrivals(&fixture.state, &sess_a, None).await?;
+    assert_eq!(answers.items.len(), 1, "{answers:?}");
+    assert_eq!(answers.items[0].kind, "answer");
+    assert_eq!(
+        answers.items[0].request_id.as_deref(),
+        Some(request_id.value.as_str())
+    );
+    assert_eq!(answers.items[0].task_id, None);
+    Ok(())
+}
+
+async fn answer_then_delete_in_tx(
+    write: &mut lorebay_core::Write<'_>,
+    owner: &Caller,
+    sess_a: &Caller,
+) -> anyhow::Result<String> {
+    let space = create_space_as_owner_in(
+        write,
+        owner,
+        NewSpace::new("Answer delete space".into(), None)?,
+    )
+    .await?;
+    admit_agent(write, sess_a, &space.slug).await?;
+    let req_task = create_task(
+        write,
+        sess_a,
+        &space.slug,
+        "Answered then deleted".to_owned().try_into()?,
+    )
+    .await?;
+    let question = serde_json::from_value(json!({
+        "to": owner.person_id,
+        "task_id": req_task.task_id,
+        "question": "Clear task id on delete?",
+        "wait": false
+    }))?;
+    let asked = ask_question(write, sess_a, &space.slug, question).await?;
+    let answer = serde_json::from_value(json!({"text": "Yes"}))?;
+    lorebay_core::answer_request(write, owner, &space.slug, &asked.request.details.id, answer)
+        .await?;
+    delete_task(write, owner, target(&req_task)).await?;
+    Ok(asked.request.details.id)
+}
+
+#[tokio::test]
+async fn delete_task_with_result_request_arrival_clears_request_arrivals() {
+    with_postgres(async |fixture| {
+        assert_delete_task_with_result_request_arrival(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_delete_task_with_result_request_arrival(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+async fn assert_delete_task_with_result_request_arrival(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let carol = person(fixture, "carol").await?;
+    member(fixture, "carol", SpaceRole::Contributor).await?;
+    assert_committed_result_arrival_delete_task(fixture, &bob, &carol).await?;
+    assert_pending_result_arrival_delete_task(fixture, &bob, &carol).await
+}
+
+async fn assert_committed_result_arrival_delete_task(
+    fixture: &Fixture,
+    bob: &Caller,
+    carol: &Caller,
+) -> anyhow::Result<()> {
+    let carol_agent = fixture.agent_named(carol, "Carol review requester").await;
+    let bob_agent = fixture.agent_named(bob, "Bob reviewer agent").await;
+    for agent in [&fixture.agent, &bob_agent, &carol_agent] {
+        let initial = list_arrivals(&fixture.state, agent, None).await?;
+        assert!(initial.items.is_empty(), "{initial:?}");
+    }
+    assert_finish_task_opens_result_arrival(fixture, &carol_agent, &bob_agent, &bob.person_id)
+        .await?;
+
+    let delivered = finish_task_and_ask_review(
+        &fixture.state,
+        &carol_agent,
+        SPACE,
+        &bob.person_id,
+        "Result request task",
+    )
+    .await?;
+    assert_result_request_arrival(&fixture.state, &bob_agent, &carol_agent).await?;
+    demote_to_viewer(fixture, &["bob"]).await?;
+
+    let arrived = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    assert_eq!(arrived.items.len(), 1, "{arrived:?}");
+    assert_eq!(arrived.items[0].kind, "request");
+
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&delivered)).await)
+        .await?;
+    assert!(
+        list_arrivals(&fixture.state, &fixture.agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    let err = read_task(&fixture.state, &fixture.person, SPACE, &delivered.key, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "task.not_found");
+    Ok(())
+}
+
+async fn assert_finish_task_opens_result_arrival(
+    fixture: &Fixture,
+    carol_agent: &Caller,
+    bob_agent: &Caller,
+    reviewer_id: &str,
+) -> anyhow::Result<()> {
+    let finished =
+        finish_task_opening_review(&fixture.state, carol_agent, SPACE, reviewer_id).await?;
+    assert_result_request_arrival(&fixture.state, bob_agent, carol_agent).await?;
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&finished)).await)
+        .await?;
+    assert!(
+        list_arrivals(&fixture.state, bob_agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn assert_result_request_arrival(
+    state: &LibraryState,
+    reviewer_agent: &Caller,
+    requester_agent: &Caller,
+) -> anyhow::Result<()> {
+    let arrivals = list_arrivals(state, reviewer_agent, None).await?;
+    assert_eq!(arrivals.items.len(), 1, "{arrivals:?}");
+    assert_eq!(arrivals.items[0].kind, "request");
+    assert_eq!(arrivals.items[0].request_kind.as_deref(), Some("result"));
+    assert!(
+        list_arrivals(state, requester_agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn finish_task_opening_review(
+    state: &LibraryState,
+    agent: &Caller,
+    space: &str,
+    reviewer_id: &str,
+) -> anyhow::Result<CreatedTask> {
+    let task_title: lorebay_core::TaskTitle = "Finish with review task".to_owned().try_into()?;
+    let created = state
+        .run_write(async |write| create_task(write, agent, space, task_title).await)
+        .await?;
+    let done = TaskFinishInput::builder()
+        .result(Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Direct review headline".to_owned()))
+                .build(),
+        )?))
+        .review(Some(true))
+        .reviewer(Some(ReviewerRef::IdOrUsername(reviewer_id.to_owned())))
+        .ending(TaskEnding::Done)
+        .build();
+    let written = state
+        .run_write(async |write| finish_task(write, agent, target(&created), done).await)
+        .await?;
+    assert!(written.read.task.review_request.is_some());
+    Ok(created)
+}
+
+async fn assert_pending_result_arrival_delete_task(
+    fixture: &Fixture,
+    bob: &Caller,
+    carol: &Caller,
+) -> anyhow::Result<()> {
+    let tx = fixture.database.begin().await?;
+    fixture
+        .state
+        .run_write_in_transaction(&tx, async |write| {
+            pending_result_arrival_delete_in_tx(write, &fixture.person, bob, carol).await
+        })
+        .await?;
+    tx.commit().await?;
+    assert!(
+        list_arrivals(&fixture.state, &fixture.agent, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn pending_result_arrival_delete_in_tx(
+    write: &mut lorebay_core::Write<'_>,
+    owner: &Caller,
+    bob: &Caller,
+    carol: &Caller,
+) -> anyhow::Result<()> {
+    let space = create_space_as_owner_in(
+        write,
+        owner,
+        NewSpace::new("Pending result delete".into(), None)?,
+    )
+    .await?;
+    add_space_member_in(write, owner, &space.slug, ("bob", None), SpaceRole::Admin).await?;
+    add_space_member_in(
+        write,
+        owner,
+        &space.slug,
+        ("carol", None),
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let carol_tx = Caller {
+        account_id: None,
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Carol tx agent".into(),
+        }),
+        ..carol.clone()
+    };
+    admit_agent(write, &carol_tx, &space.slug).await?;
+    let delivered = finish_task_and_ask_review_in(
+        write,
+        &carol_tx,
+        &space.slug,
+        &bob.person_id,
+        "Same tx result delete",
+    )
+    .await?;
+    change_space_member_role_in(write, owner, &space.slug, ("bob", None), SpaceRole::Viewer)
+        .await?;
+    delete_task(write, owner, target(&delivered)).await?;
+    Ok(())
+}
+
+async fn finish_task_and_ask_review(
+    state: &LibraryState,
+    agent: &Caller,
+    space: &str,
+    reviewer_id: &str,
+    title: &str,
+) -> anyhow::Result<CreatedTask> {
+    let task_title: lorebay_core::TaskTitle = title.to_owned().try_into()?;
+    let created = state
+        .run_write(async |write| create_task(write, agent, space, task_title).await)
+        .await?;
+    let done = TaskFinishInput::builder()
+        .result(Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Result headline".to_owned()))
+                .build(),
+        )?))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| finish_task(write, agent, target(&created), done).await)
+        .await?;
+    let asked = state
+        .run_write(async |write| {
+            review_task(
+                write,
+                agent,
+                target(&created),
+                ReviewTaskInput {
+                    reviewer: ReviewerRef::IdOrUsername(reviewer_id.to_owned()),
+                },
+            )
+            .await
+        })
+        .await?;
+    assert!(asked.request.is_some());
+    Ok(created)
+}
+
+async fn finish_task_and_ask_review_in(
+    write: &mut lorebay_core::Write<'_>,
+    agent: &Caller,
+    space: &str,
+    reviewer_id: &str,
+    title: &str,
+) -> anyhow::Result<CreatedTask> {
+    let created = create_task(write, agent, space, title.to_owned().try_into()?).await?;
+    let done = TaskFinishInput::builder()
+        .result(Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Result headline".to_owned()))
+                .build(),
+        )?))
+        .ending(TaskEnding::Done)
+        .build();
+    finish_task(write, agent, target(&created), done).await?;
+    let asked = review_task(
+        write,
+        agent,
+        target(&created),
+        ReviewTaskInput {
+            reviewer: ReviewerRef::IdOrUsername(reviewer_id.to_owned()),
+        },
+    )
+    .await?;
+    anyhow::ensure!(asked.request.is_some(), "expected review request");
+    Ok(created)
+}
+
+async fn assert_rule_knowledge_submission_lock_order(fixture: &Fixture) -> anyhow::Result<()> {
+    let (sess_a, task, key, parent_uuid) = seed_rule_submission_lock_race(fixture).await?;
+
+    let held = fixture.database.begin().await?;
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("space_person_request"))
+            .and_where(Expr::col(Alias::new("id")).eq(parent_uuid))
+            .lock_exclusive(),
+    )
+    .await?;
+
+    let marking = tokio::spawn({
+        let state = fixture.state.clone();
+        let owner = fixture.person.clone();
+        let key = key.clone();
+        async move {
+            state
+                .run_write(async |write| {
+                    rule_knowledge(write, &owner, SPACE, versioned_target(&key, 1)?, true).await
+                })
+                .await
+        }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("space_person_request")
+    })
+    .await?;
+
+    let submitting = tokio::spawn({
+        let state = fixture.state.clone();
+        async move { submit_concurrent_rule_change(&state, &sess_a, &task, &key).await }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 2, |queries| {
+        queries
+            .iter()
+            .any(|query| query.contains("space_person_request"))
+            && queries
+                .iter()
+                .any(|query| query.contains("space_knowledge") || query.contains("member"))
+    })
+    .await?;
+
+    held.rollback().await?;
+    let mark_outcome = timeout(Duration::from_secs(5), marking).await???;
+    assert!(matches!(mark_outcome, KnowledgeWriteOutcome::Direct(_)));
+    let submit_outcome = timeout(Duration::from_secs(5), submitting).await??;
+    assert_eq!(
+        submit_outcome.unwrap_err().code(),
+        "knowledge.version_changed"
+    );
+    Ok(())
+}
+
+async fn submit_concurrent_rule_change(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    key: &str,
+) -> Result<SubmittedPersonRequest, PersonRequestError> {
+    state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                caller,
+                PersonRequestSource::Task(target(task)),
+                PersonRequestContent::Change {
+                    target: versioned_target(key, 1)?,
+                    changes: KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        Some("Concurrent proposal".into()),
+                        None,
+                        None,
+                    )?,
+                    rationale: Some("Concurrent proposal".into()),
+                },
+            )
+            .await
+        })
+        .await
+}
+
+async fn seed_rule_submission_lock_race(
+    fixture: &Fixture,
+) -> anyhow::Result<(Caller, CreatedTask, String, Uuid)> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let entry = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                NewKnowledgeEntry::new("RuleEntry".into(), None, "Summary".into(), "Body".into())?,
+            )
+            .await
+        })
+        .await?;
+    let KnowledgeWriteOutcome::Direct(entry) = entry else {
+        anyhow::bail!("expected owner knowledge creation to apply directly");
+    };
+    let sess_a = session_caller(fixture, &Uuid::now_v7().to_string(), "sess-rule-a");
+    let task = start_session_task(&fixture.state, &sess_a, "Rule conflict task").await?;
+    let parent_uuid =
+        seed_bob_pending_proposal(fixture, &sess_a, &task, &entry.entry.key, &bob).await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    Ok((sess_a, task, entry.entry.key, parent_uuid))
+}
+
+async fn seed_bob_pending_proposal(
+    fixture: &Fixture,
+    sess_a: &Caller,
+    task: &CreatedTask,
+    key: &str,
+    bob: &Caller,
+) -> anyhow::Result<Uuid> {
+    for attempt in ["Seed proposal", "Task proposal"] {
+        let submitted = fixture
+            .state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    sess_a,
+                    PersonRequestSource::Task(target(task)),
+                    PersonRequestContent::Change {
+                        target: versioned_target(key, 1)?,
+                        changes: KnowledgeChanges::new(
+                            None,
+                            DisplayNameChange::Keep,
+                            Some(attempt.into()),
+                            None,
+                            None,
+                        )?,
+                        rationale: Some(attempt.into()),
+                    },
+                )
+                .await
+            })
+            .await?;
+        let waits_on = submitted
+            .person_request
+            .details
+            .waits_on
+            .as_ref()
+            .map(|person| person.id.as_str());
+        if waits_on == Some(bob.person_id.as_str()) {
+            return Ok(Uuid::parse_str(&submitted.person_request.details.id)?);
+        }
+        let id = submitted.person_request.details.id;
+        fixture
+            .state
+            .run_write(async |write| {
+                withdraw_person_request(
+                    write,
+                    sess_a,
+                    PersonRequestTarget::Space {
+                        space: SPACE,
+                        request: &id,
+                    },
+                    None,
+                )
+                .await
+            })
+            .await?;
+    }
+    anyhow::bail!("expected bob waiter")
+}
+
+#[tokio::test]
+async fn claim_task_does_not_move_row_acknowledged_while_waiting() {
+    with_postgres(async |fixture| {
+        mover_waits_for_reader(fixture).await.unwrap();
+    })
+    .await;
+}
+
+async fn mover_waits_for_reader(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let sign_in = Uuid::now_v7().to_string();
+    let a = session_caller(fixture, &sign_in, "mover-a");
+    let b = session_caller(fixture, &sign_in, "mover-b");
+    for caller in [&a, &b] {
+        list_arrivals(&fixture.state, caller, None).await?;
+    }
+    let task = start_session_task(&fixture.state, &a, "Reader race").await?;
+    let question = ask_task_question(&fixture.state, &a, &task, &bob.person_id, "Proceed?").await?;
+    answer(&fixture.state, &bob, &question, "Yes").await?;
+    let arrivals = list_arrivals(&fixture.state, &a, None).await?;
+    let id = Uuid::parse_str(&arrivals.items[0].id)?;
+    let reader = fixture.database.begin().await?;
+    reader
+        .query_one(
+            Query::select()
+                .column(Asterisk)
+                .from(Alias::new("agent_arrival"))
+                .and_where(Expr::col(Alias::new("id")).eq(id))
+                .lock_exclusive(),
+        )
+        .await?;
+    let moving = tokio::spawn({
+        let state = fixture.state.clone();
+        let caller = b.clone();
+        async move {
+            state
+                .run_write(async |write| claim_task(write, &caller, target(&task)).await)
+                .await
+        }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("agent_arrival")
+    })
+    .await?;
+    reader
+        .execute(
+            Query::update()
+                .table(Alias::new("agent_arrival"))
+                .value(Alias::new("acknowledged"), true)
+                .and_where(Expr::col(Alias::new("id")).eq(id)),
+        )
+        .await?;
+    reader.commit().await?;
+    moving.await??;
+    let delivered = deliver_ordinary_arrivals(&fixture.state, &b).await?;
+    assert!(delivered.items.is_empty());
+    let listed = list_arrivals(&fixture.state, &b, None).await?;
+    assert!(listed.items.is_empty());
     Ok(())
 }

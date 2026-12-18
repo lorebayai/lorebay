@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::{index, length};
+use super::{composite_fk, index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -38,6 +38,9 @@ impl MigrationTrait for Migration {
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
         manager.create_table(knowledge_version()).await?;
+        manager.create_table(arrival_counter()).await?;
+        manager.create_table(arrival()).await?;
+        manager.create_table(arrival_ack()).await?;
         manager
             .create_index(index(
                 "space_person_request_space_status",
@@ -758,7 +761,284 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     ] {
         manager.create_index(definition).await?;
     }
+    arrival_indexes(manager).await
+}
+
+async fn arrival_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
+        index(
+            "agent_arrival_tenant_target_seq_idx",
+            AgentArrival::Table,
+            [
+                AgentArrival::TenantId,
+                AgentArrival::AgentId,
+                AgentArrival::TargetSignInId,
+                AgentArrival::TargetSessionKey,
+                AgentArrival::Seq,
+            ],
+        ),
+        index(
+            "agent_arrival_tenant_agent_seq_idx",
+            AgentArrival::Table,
+            [
+                AgentArrival::TenantId,
+                AgentArrival::AgentId,
+                AgentArrival::Seq,
+            ],
+        ),
+        index(
+            "agent_arrival_tenant_person_seq_idx",
+            AgentArrival::Table,
+            [
+                AgentArrival::TenantId,
+                AgentArrival::PersonId,
+                AgentArrival::Seq,
+            ],
+        ),
+        index(
+            "agent_arrival_task_id_idx",
+            AgentArrival::Table,
+            [
+                AgentArrival::TenantId,
+                AgentArrival::TaskId,
+                AgentArrival::Seq,
+            ],
+        ),
+    ] {
+        manager.create_index(definition).await?;
+    }
     Ok(())
+}
+
+fn arrival_counter() -> TableCreateStatement {
+    Table::create()
+        .table(AgentArrivalCounter::Table)
+        .col(uuid(AgentArrivalCounter::TenantId).primary_key())
+        .col(big_integer(AgentArrivalCounter::LastSeq))
+        .check((
+            "agent_arrival_counter_seq_check",
+            Expr::col(AgentArrivalCounter::LastSeq).gte(0),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_arrival_counter_tenant_id_fkey")
+                .from(AgentArrivalCounter::Table, AgentArrivalCounter::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .to_owned()
+}
+
+fn arrival() -> TableCreateStatement {
+    let mut table = Table::create();
+    table
+        .table(AgentArrival::Table)
+        .col(uuid(AgentArrival::Id).primary_key())
+        .col(uuid(AgentArrival::TenantId))
+        .col(big_integer(AgentArrival::Seq))
+        .col(uuid_null(AgentArrival::SpaceId))
+        .col(uuid_null(AgentArrival::AgentId))
+        .col(uuid_null(AgentArrival::PersonId))
+        .col(text(AgentArrival::Kind))
+        .col(text(AgentArrival::Route))
+        .col(uuid_null(AgentArrival::RequestId))
+        .col(uuid_null(AgentArrival::TaskId))
+        .col(uuid_null(AgentArrival::SourceId))
+        .col(uuid_null(AgentArrival::ActorPersonId))
+        .col(big_integer_null(AgentArrival::Version))
+        .col(uuid_null(AgentArrival::TargetSignInId))
+        .col(text_null(AgentArrival::TargetSessionKey))
+        .col(boolean(AgentArrival::Acknowledged).default(false))
+        .col(timestamp_with_time_zone(AgentArrival::CreatedAt))
+        .index(
+            Index::create()
+                .name("agent_arrival_tenant_seq_key")
+                .unique()
+                .col(AgentArrival::TenantId)
+                .col(AgentArrival::Seq),
+        );
+    arrival_checks_and_keys(&mut table);
+    table
+}
+
+fn arrival_checks_and_keys(table: &mut TableCreateStatement) {
+    arrival_checks(table);
+    arrival_foreign_keys(table);
+}
+
+fn arrival_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "agent_arrival_seq_check",
+            Expr::col(AgentArrival::Seq).gte(1),
+        ))
+        .check((
+            "agent_arrival_kind_check",
+            Expr::col(AgentArrival::Kind).is_in([
+                "handoff",
+                "answer",
+                "cancellation",
+                "request",
+                "acceptance",
+            ]),
+        ))
+        .check((
+            "agent_arrival_version_check",
+            Expr::col(AgentArrival::Version)
+                .is_null()
+                .or(Expr::col(AgentArrival::Version).gte(1)),
+        ))
+        .check((
+            "agent_arrival_target_session_key_check",
+            Expr::col(AgentArrival::TargetSessionKey)
+                .is_null()
+                .or(length(AgentArrival::TargetSessionKey).lte(256)),
+        ))
+        .check((
+            "agent_arrival_audience_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(AgentArrival::Kind).eq("request"))
+                        .add(Expr::col(AgentArrival::PersonId).is_not_null())
+                        .add(Expr::col(AgentArrival::AgentId).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(AgentArrival::Kind).ne("request"))
+                        .add(Expr::col(AgentArrival::AgentId).is_not_null())
+                        .add(Expr::col(AgentArrival::PersonId).is_null()),
+                ),
+        ))
+        .check(("agent_arrival_route_check", arrival_route_condition()))
+        .check((
+            "agent_arrival_acknowledged_check",
+            Expr::col(AgentArrival::Acknowledged)
+                .eq(false)
+                .or(Expr::col(AgentArrival::Route).eq("session")),
+        ));
+}
+
+fn arrival_route_condition() -> Condition {
+    let untargeted = Cond::all()
+        .add(Expr::col(AgentArrival::TargetSignInId).is_null())
+        .add(Expr::col(AgentArrival::TargetSessionKey).is_null());
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(AgentArrival::Route).eq("session"))
+                .add(Expr::col(AgentArrival::TargetSignInId).is_not_null())
+                .add(Expr::col(AgentArrival::TargetSessionKey).is_not_null())
+                .add(Expr::col(AgentArrival::AgentId).is_not_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(AgentArrival::Route).eq("task"))
+                .add(Expr::col(AgentArrival::TaskId).is_not_null())
+                .add(Expr::col(AgentArrival::AgentId).is_not_null())
+                .add(untargeted.clone()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(AgentArrival::Route).eq("agent"))
+                .add(Expr::col(AgentArrival::AgentId).is_not_null())
+                .add(untargeted.clone()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(AgentArrival::Route).eq("person"))
+                .add(Expr::col(AgentArrival::Kind).eq("request"))
+                .add(untargeted),
+        )
+}
+
+fn arrival_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_arrival_tenant_id_fkey")
+                .from(AgentArrival::Table, AgentArrival::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_space_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_arrival_request_id_fkey")
+                .from(AgentArrival::Table, AgentArrival::RequestId)
+                .to(SpacePersonRequest::Table, SpacePersonRequest::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_task_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_person_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_actor_person_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::ActorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
+}
+
+fn arrival_ack() -> TableCreateStatement {
+    Table::create()
+        .table(AgentArrivalAck::Table)
+        .col(uuid(AgentArrivalAck::Id).primary_key())
+        .col(uuid(AgentArrivalAck::TenantId))
+        .col(uuid(AgentArrivalAck::AgentId))
+        .col(uuid(AgentArrivalAck::SignInId))
+        .col(text(AgentArrivalAck::SessionKey))
+        .col(big_integer(AgentArrivalAck::SeenSeq))
+        .col(big_integer(AgentArrivalAck::RequestFloorSeq))
+        .col(timestamp_with_time_zone(AgentArrivalAck::UpdatedAt))
+        .col(timestamp_with_time_zone(AgentArrivalAck::CreatedAt))
+        .check((
+            "agent_arrival_ack_session_key_check",
+            length(AgentArrivalAck::SessionKey).lte(256),
+        ))
+        .check((
+            "agent_arrival_ack_seen_seq_check",
+            Expr::col(AgentArrivalAck::SeenSeq).gte(0),
+        ))
+        .check((
+            "agent_arrival_ack_request_floor_seq_check",
+            Expr::col(AgentArrivalAck::RequestFloorSeq).gte(0),
+        ))
+        .index(
+            Index::create()
+                .name("agent_arrival_ack_session_key")
+                .unique()
+                .col(AgentArrivalAck::TenantId)
+                .col(AgentArrivalAck::AgentId)
+                .col(AgentArrivalAck::SignInId)
+                .col(AgentArrivalAck::SessionKey),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_arrival_ack_tenant_id_fkey")
+                .from(AgentArrivalAck::Table, AgentArrivalAck::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .to_owned()
 }
 
 fn knowledge_proposal_decline_checks(table: &mut TableCreateStatement) {
