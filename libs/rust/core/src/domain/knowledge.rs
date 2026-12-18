@@ -777,10 +777,24 @@ async fn apply_direct_change(
     Ok(result)
 }
 
+pub(super) enum SpaceWriteLock {
+    Exclusive,
+    Share,
+}
+
 pub(super) async fn knowledge_write_space(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,
+) -> Result<(String, SpaceRole), KnowledgeError> {
+    knowledge_write_space_with_lock(write, caller, space, SpaceWriteLock::Share).await
+}
+
+pub(super) async fn knowledge_write_space_with_lock(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    lock: SpaceWriteLock,
 ) -> Result<(String, SpaceRole), KnowledgeError> {
     write.check_tenant(&caller.tenant_id)?;
     let transaction = write.transaction();
@@ -797,11 +811,11 @@ pub(super) async fn knowledge_write_space(
     let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
     let id = space.id.to_string();
     write.access().check_space(&id)?;
-    MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .share_space(&id)
-        .await?;
+    let members = MemberRepository::builder().connection(transaction).build();
+    match lock {
+        SpaceWriteLock::Exclusive => members.lock_space(&id).await?,
+        SpaceWriteLock::Share => members.share_space(&id).await?,
+    }
     let role = super::space_access::role_in_space(transaction, caller, &id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;

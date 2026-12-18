@@ -31,16 +31,14 @@ import styles from "./setup-card.module.css";
 
 export type SetupCardProps = Pick<
   SetupStepsProps,
-  | "data"
-  | "goalHref"
-  | "connectHref"
-  | "setupCardLine"
-  | "defaultBringYourOwnOpen"
+  "data" | "plain" | "setupCardLine" | "defaultBringYourOwnOpen"
 > & {
   /** Pass the current step from the reader's setup records. */
   step: "connect" | "join" | "optional" | "complete";
-  joinPrompt: string;
-  focusAfterExit: RefObject<HTMLElement | null>;
+  goalHref?: string;
+  connectHref?: string;
+  joinPrompt?: string;
+  focusAfterExit?: RefObject<HTMLElement | null>;
   onConnect?: () => void | Promise<void>;
   onJoinPromptCopied?: () => void;
   onHiddenChange?: (hidden: boolean) => void;
@@ -50,7 +48,7 @@ export type SetupCardProps = Pick<
 
 function afterFoldFocus(
   fold: HTMLElement | null,
-  target: RefObject<HTMLElement | null>,
+  target: RefObject<HTMLElement | null> | undefined,
   stillApplies?: () => boolean,
 ) {
   const start = document.activeElement;
@@ -66,7 +64,7 @@ function afterFoldFocus(
   function finish() {
     cancel();
     if (!moved && (stillApplies?.() ?? true)) {
-      target.current?.focus({ preventScroll: true });
+      target?.current?.focus({ preventScroll: true });
     }
   }
   function finishFold(event: TransitionEvent) {
@@ -89,13 +87,16 @@ function afterFoldFocus(
 
 export function SetupCard({
   step,
-  joinPrompt,
+  joinPrompt = "",
+  goalHref = "",
+  connectHref = "",
   focusAfterExit,
   onConnect,
   onJoinPromptCopied,
   onHiddenChange,
   defaultHidden = false,
   headingLevel = 2,
+  plain = false,
   ...steps
 }: SetupCardProps) {
   const [displayedStep, setDisplayedStep] = useState(
@@ -128,7 +129,7 @@ export function SetupCard({
     setAnnouncement("");
   }
   const complete = step === "complete";
-  const collapsed = hidden || complete;
+  const collapsed = !plain && (hidden || complete);
 
   useLayoutEffect(() => {
     currentPrompt.current = copyPrompt;
@@ -279,7 +280,7 @@ export function SetupCard({
 
   const count = displayedStep === "join" ? "1" : "0";
   const heading =
-    displayedStep === "optional"
+    plain || displayedStep === "optional"
       ? "Get started"
       : `Get started · ${count} of 2`;
   const Heading = `h${String(headingLevel)}` as `h${typeof headingLevel}`;
@@ -298,26 +299,32 @@ export function SetupCard({
               icon={Flag}
               heading={<Heading className={styles.heading}>{heading}</Heading>}
               actions={
-                <Button
-                  ref={hideButton}
-                  variant="ghost"
-                  size="sm"
-                  onClick={hide}
-                >
-                  Hide
-                </Button>
+                !plain && (
+                  <Button
+                    ref={hideButton}
+                    variant="ghost"
+                    size="sm"
+                    onClick={hide}
+                  >
+                    Hide
+                  </Button>
+                )
               }
             />
             <Card>
               <SetupStepsContent
                 {...steps}
+                goalHref={goalHref}
+                connectHref={connectHref}
+                plain={plain}
                 step={displayedStep}
                 activity={activity}
                 onConnect={
-                  onConnect &&
-                  (() => {
-                    void connect();
-                  })
+                  plain || !onConnect
+                    ? undefined
+                    : () => {
+                        void connect();
+                      }
                 }
                 joinAction={
                   <ClipboardCompletion value={finishCopy}>

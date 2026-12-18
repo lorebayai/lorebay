@@ -367,7 +367,11 @@ function useOwnedSpaceStorySession(
               connection: "live",
               signsIn: [],
               status:
-                entry.state === "Waiting" ? "Waiting on you" : entry.state,
+                entry.state === "Waiting"
+                  ? "Waiting on you"
+                  : entry.state === "Failed"
+                    ? "Quiet"
+                    : entry.state,
               line: entry.task?.update ?? "No current work",
               tone: ("tint-" + String(entry.tint)) as
                 "tint-1" | "tint-2" | "tint-3",

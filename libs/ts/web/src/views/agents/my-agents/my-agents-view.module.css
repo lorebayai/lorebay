@@ -8,7 +8,8 @@
   overflow-wrap: anywhere;
 }
 
-.workspace[data-empty] {
+.workspace[data-empty],
+.workspace[data-single] {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -138,11 +139,7 @@
   background: var(--color-accent);
 }
 
-.countChip:is(
-    [data-mark="Failed or quiet"],
-    [data-mark="failed"],
-    [data-mark="quiet"]
-  )::before {
+.countChip:is([data-mark="Quiet"], [data-mark="quiet"])::before {
   background: var(--color-dot-warning);
 }
 
@@ -189,6 +186,19 @@
 
 .list > li:not(.groupHeading) + li:not(.groupHeading) {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.rowShell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.rowMenu.rowMenu {
+  --icon-button-size: var(--space-target-touch);
+
+  color: var(--color-on-surface-muted);
 }
 
 .answers,
@@ -270,6 +280,30 @@
 
 .setupCard h2 {
   font: var(--type-headline-sm);
+}
+
+.sampleSection {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.sampleHeading {
+  padding-inline: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.sampleCard {
+  --color-on-surface: var(--color-on-surface-muted);
+  --color-primary: var(--color-on-surface-muted);
+  --color-agent-tint-1: var(--color-surface-sunken);
+  --color-agent-tint-2: var(--color-surface-sunken);
+  --color-agent-tint-3: var(--color-surface-sunken);
+
+  border-style: dashed;
+  border-color: var(--color-outline-strong);
+  background: var(--color-surface);
 }
 
 .loadingRow {
@@ -400,21 +434,7 @@
 }
 
 .workspace[data-phone] .counts {
-  --counts-edge: calc(
-    (
-        var(--shell-inset-left) + var(--shell-inset-right) +
-          var(--inline-direction-sign) *
-          (var(--shell-inset-right) - var(--shell-inset-left))
-      ) /
-      2
-  );
-
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  margin-inline-end: calc(-1 * var(--counts-edge));
-  padding-block: var(--space-3xs);
-  padding-inline: var(--space-3xs) var(--counts-edge);
+  flex-wrap: wrap;
 }
 
 .workspace[data-phone] .countButton {
@@ -471,4 +491,17 @@
 
 .workspace[data-phone] .widgetBand > * {
   flex-basis: 100%;
+}
+
+.toastRegion {
+  --my-agents-dock-offset: calc(
+    var(--space-target-touch) + var(--space-sm) +
+      max(var(--space-xs), env(safe-area-inset-bottom))
+  );
+}
+
+@media (width <= 640px) {
+  :global(body:has(nav[aria-label="Phone navigation"])) .toastRegion {
+    --toast-bottom-offset: var(--my-agents-dock-offset);
+  }
 }

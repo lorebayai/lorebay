@@ -147,13 +147,14 @@ async fn call_list_members_returns_grouped_members_with_filters_and_refusals() {
     pending_agent(&server, &person, "Waiting agent").await;
     let web = with_millis(list_page(&server, &person, &members_path(), &[]).await);
     for caller in [&agent, &viewer] {
-        let members = call(
+        let mut members = call(
             &server,
             caller,
             "list_members",
             json!({"space_id":space_id}),
         )
         .await;
+        members.as_object_mut().unwrap().remove("arrived");
         assert_eq!(members, web);
         assert_eq!(
             call(&server, caller, "get_space", json!({"space_id":space_id})).await["role"],

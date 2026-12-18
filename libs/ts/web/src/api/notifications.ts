@@ -30,6 +30,8 @@ const settings = z.object({
   always_sent: z.string(),
 });
 
+export type NotificationSettings = z.output<typeof settings>;
+
 const inboxUpdate = update.extend({ position: z.string(), read: z.boolean() });
 export type InboxUpdate = z.output<typeof inboxUpdate>;
 

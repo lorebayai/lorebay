@@ -91,6 +91,11 @@
   border-top: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.steps[data-plain] > li {
+  grid-template-columns: var(--setup-card-marker-size) minmax(0, 1fr);
+  color: var(--color-on-surface);
+}
+
 .steps > li[aria-current="step"] {
   color: var(--color-on-surface);
 }

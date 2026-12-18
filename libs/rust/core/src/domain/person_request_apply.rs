@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -167,10 +168,10 @@ async fn finish_decision(
     caller: &Caller,
     parent: person_request::Model,
     refs: Vec<Refs>,
-    (operation, non_final_kind, decision, reason): (
+    (operation, non_final_kind, (decision, decision_at), reason): (
         WriteOperation,
         EventKind,
-        Uuid,
+        (Uuid, DateTimeWithTimeZone),
         Option<super::DeclineReason>,
     ),
 ) -> Result<PersonRequest, PersonRequestError> {
@@ -202,6 +203,18 @@ async fn finish_decision(
         }
     }
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
+    if let Some(agent_id) = parent.requester_agent_id {
+        write.queue_arrival(
+            parent.tenant_id,
+            super::request_arrivals::NewArrival::answer(
+                (parent.space_id, agent_id),
+                (parent.id, parent.from_task_id),
+                Some(decision),
+                stored_id(caller.person_id()),
+                decision_at,
+            ),
+        );
+    }
     Ok(result)
 }
 
@@ -343,8 +356,9 @@ async fn save_decision(
     model: proposal::Model,
     status: &str,
     reason: Option<String>,
-) -> Result<Uuid, PersonRequestError> {
+) -> Result<(Uuid, DateTimeWithTimeZone), PersonRequestError> {
     let decision = Uuid::now_v7();
+    let decided_at = stored_time(now_millis()?)?;
     let (reason_code, duplicate) = (model.decline_reason.clone(), model.decline_duplicate_of);
     let mut model = model.into_active_model();
     model.decline_reason = Set(reason_code);
@@ -352,14 +366,14 @@ async fn save_decision(
     model.decision_id = Set(Some(decision));
     model.status = Set(status.to_owned());
     model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
-    model.decided_at = Set(Some(stored_time(now_millis()?)?));
+    model.decided_at = Set(Some(decided_at));
     model.reject_reason = Set(reason);
     KnowledgeProposalRepository::builder()
         .connection(transaction)
         .build()
         .update(model)
         .await?;
-    Ok(decision)
+    Ok((decision, decided_at))
 }
 
 async fn close_if_decided(

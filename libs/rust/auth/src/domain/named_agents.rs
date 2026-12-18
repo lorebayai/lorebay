@@ -88,6 +88,8 @@ pub enum NamedAgentError {
     SpaceFailure(SpaceError),
     #[error("This operation needs the agent's sponsor.")]
     SponsorRequired,
+    #[error("{detail}")]
+    Validation { field: &'static str, detail: String },
     #[error("The tool's vendor does not match this agent's vendor.")]
     VendorMismatch,
 }
@@ -150,6 +152,11 @@ impl From<lorebay_core::PersonRequestError> for NamedAgentError {
         match error {
             lorebay_core::PersonRequestError::Caller(error) => Self::Caller(error),
             lorebay_core::PersonRequestError::Access(error) => Self::Space(error),
+            lorebay_core::PersonRequestError::Database(error) => Self::Database(error),
+            lorebay_core::PersonRequestError::NotFound => Self::NotFound,
+            lorebay_core::PersonRequestError::Validation { field, detail } => {
+                Self::Validation { field, detail }
+            }
             error => Self::Internal(error.into()),
         }
     }
@@ -330,7 +337,7 @@ pub async fn join_space(
         caller,
         &name,
         rename_of.as_deref(),
-        inferred.as_ref(),
+        (inferred.as_ref(), session.as_deref()),
     )
     .await?;
     let input = NamedJoinInput {
@@ -339,6 +346,7 @@ pub async fn join_space(
         target_space,
         rename_of,
         new_agent,
+        session: session.clone(),
     };
     let mut answer = join_with_code(state, caller, (input, inferred), keyed)
         .await
@@ -346,7 +354,7 @@ pub async fn join_space(
     if let Some(agent) = &answer.agent
         && established.as_ref().map(|agent| &agent.id) != Some(&agent.id)
     {
-        record_named_call(state, caller, agent).await?;
+        record_named_call(state, caller, agent, session.as_deref()).await?;
     }
     answer.notice = notice.map(|notice| notice.sentence);
     attach_join_part5(state, caller, session.as_deref(), &mut answer).await?;
@@ -846,6 +854,10 @@ pub async fn bind_agent_session(
                 unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
             )
             .await?;
+            let mut session_caller = library_caller.clone();
+            session_caller.agent = Some(identity(&agent));
+            session_caller.agent_session_key = session.map(str::to_owned);
+            lorebay_core::open_session_cursor(write, &session_caller).await?;
             write.record(
                 WriteOperation::BindAgentSession,
                 &caller.tenant_id,
@@ -862,7 +874,7 @@ pub async fn bind_agent_session(
             outcome.rate_limit_reservation,
         )
         .await?;
-    record_named_call(state, caller, &outcome.value).await?;
+    record_named_call(state, caller, &outcome.value, session).await?;
     Ok(outcome.value)
 }
 
@@ -1541,6 +1553,7 @@ struct NamedJoinInput {
     target_space: Option<String>,
     rename_of: Option<String>,
     new_agent: bool,
+    session: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -2069,6 +2082,7 @@ async fn prepare_hand_off(
         target_space: Some(discovered.space_id.to_string()),
         rename_of: None,
         new_agent: false,
+        session: None,
     };
     Ok((agent_caller, input))
 }
@@ -2582,6 +2596,10 @@ async fn attach_and_admit(
         },
     ))
     .await?;
+    let mut session_caller = library_caller.clone();
+    session_caller.agent = Some(identity(&named));
+    session_caller.agent_session_key = input.session;
+    lorebay_core::open_session_cursor(write, &session_caller).await?;
     if first {
         super::agent_notices::new_connection(write, caller, &named, now).await?;
     }
@@ -3504,7 +3522,7 @@ async fn departure_for_join(
     caller: &AgentCaller,
     name: &str,
     rename_of: Option<&str>,
-    inferred: Option<&AgentIdentity>,
+    (inferred, session): (Option<&AgentIdentity>, Option<&str>),
 ) -> Result<
     (
         Option<lorebay_core::ConsumedDeparture>,
@@ -3521,6 +3539,7 @@ async fn departure_for_join(
             .as_ref()
             .map(identity)
     };
+    library_caller.agent_session_key = session.map(str::to_owned);
     lorebay_core::record_agent_call(&state.library, &library_caller).await?;
     let notice = lorebay_core::consume_departure_notice(&state.library, &library_caller).await?;
     Ok((notice, library_caller.agent))
@@ -3614,9 +3633,11 @@ async fn record_named_call(
     state: &AuthState,
     caller: &AgentCaller,
     agent: &AgentIdentity,
+    session: Option<&str>,
 ) -> Result<(), NamedAgentError> {
     let mut caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     caller.agent = Some(agent.clone());
+    caller.agent_session_key = session.map(str::to_owned);
     lorebay_core::record_agent_call(&state.library, &caller).await?;
     Ok(())
 }

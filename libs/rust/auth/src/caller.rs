@@ -163,7 +163,10 @@ async fn agent_namespace_boundary(
         slug,
     )
     .await?;
-    if path.ends_with("/session-start") || path.ends_with("/join") {
+    if path.ends_with("/session-start")
+        || path.ends_with("/join")
+        || route.as_str().ends_with("/agents/{agent}/arrivals")
+    {
         return Ok(VerifiedCaller::Agent(connection));
     }
     let selected = state
