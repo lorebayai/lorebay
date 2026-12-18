@@ -22,6 +22,16 @@ import {
   stateRequests,
 } from "./inbox";
 import { knowledgeSample, projectLibrary, reviewFixture } from "./knowledge";
+import { recordsFor } from "./task-files";
+import {
+  confidence,
+  decisions,
+  headline,
+  nextStep,
+  otherNote,
+  scenes,
+  tested,
+} from "./task-rows";
 
 function required<T>(value: T | undefined, key: string): T {
   if (value === undefined) throw new Error(`Missing Step-up sample: ${key}`);
@@ -333,33 +343,136 @@ export const stepUpRecords = {
           },
           result: {
             version: resultVersion,
-            headline: required(result.result.name, result.id),
-            deliverables: world.files
-              .filter(({ directory }) => directory === resultTaskId)
-              .map((file) => ({
+            headline,
+            deliverables: recordsFor("review", false)
+              .filter(({ kind }) => kind !== "link")
+              .map((file, index) => ({
                 id: file.id,
-                key: file.name,
+                key: `F-${String(index + 1)}`,
                 short_link: routePath("file", {
                   namespace: world.org.slug,
-                  space: file.space,
-                  path: `${file.directory}/${file.name}`,
+                  space: "crew",
+                  path: `${resultTaskId}/${file.filename ?? file.title}`,
                 }),
-                name: file.name,
-                kind: "document",
-                role: "requested",
+                name: file.filename ?? file.title,
+                kind: file.kind,
+                role:
+                  file.group === "review"
+                    ? ("requested" as const)
+                    : ("supporting" as const),
                 hidden: [],
               })),
-            decisions: [],
-            verified: [],
-            open: [],
-            next: "Review answers 4 and 9 before support uses this copy.",
+            decisions: decisions.map((text, index) => ({
+              text,
+              checkpoint: `decision-${String(index)}`,
+            })),
+            verified: tested.map((item) => {
+              const priya = required(
+                world.people.find(({ name }) => name.startsWith("Priya")),
+                "Priya",
+              );
+              const harbor = required(agent("Harbor"), "Harbor");
+              const evidence = item.evidence
+                ? {
+                    label: item.evidence,
+                    href: routePath("file", {
+                      namespace: world.org.slug,
+                      space: "crew",
+                      path: `${resultTaskId}/${item.evidence}`,
+                    }),
+                    attached: null,
+                  }
+                : null;
+              const state =
+                item.state === "passed"
+                  ? ("checked" as const)
+                  : item.state === "claimed"
+                    ? ("claimed_pass" as const)
+                    : item.state === "failed"
+                      ? ("failed" as const)
+                      : ("not_run" as const);
+              const outcome =
+                item.state === "passed"
+                  ? "Passed"
+                  : item.state === "claimed"
+                    ? "Agent claimed pass"
+                    : item.state === "failed"
+                      ? "Failed"
+                      : "Not run";
+              const outcomes =
+                item.state === "unchecked"
+                  ? []
+                  : [
+                      item.state === "passed"
+                        ? {
+                            pass: true,
+                            by: {
+                              id: priya.id,
+                              name: priya.name,
+                              kind: "person" as const,
+                            },
+                            evidence: null,
+                            note: item.words ?? null,
+                            at: "2026-11-24T10:41:00Z",
+                            independent: true,
+                          }
+                        : {
+                            pass: item.state !== "failed",
+                            by: {
+                              id: harbor.id,
+                              name: harbor.name,
+                              kind: "agent" as const,
+                            },
+                            evidence: null,
+                            note: item.words ?? null,
+                            at: "2026-11-24T10:30:00Z",
+                            independent: false,
+                          },
+                    ];
+              return {
+                key: item.id,
+                what: item.title,
+                outcome,
+                evidence,
+                outcomes,
+                state,
+                checkpoint: item.id,
+              };
+            }),
+            open: [{ text: otherNote, checkpoint: "question" }],
+            next: nextStep,
             confidence: {
               level: "medium",
-              reason: "The public help page still needs a review.",
+              reason: confidence.words,
             },
           },
-          verified_count: "2 of 3",
-          related_tasks: [],
+          verified_count: "1 of 3 checked",
+          related_tasks: [
+            {
+              task_id: "T-22",
+              key: "T-22",
+              title: scenes.waiting.title,
+              review: "unreviewed",
+            },
+            {
+              task_id: "T-29",
+              key: "T-29",
+              title: scenes.failed.title,
+              review: "declined",
+            },
+            {
+              task_id: "T-51",
+              key: "T-51",
+              title: scenes.delivered.title,
+              review: "unreviewed",
+            },
+            {
+              task_id: "T-44",
+              key: "T-44",
+              title: "Merge discount rules",
+              review: "accepted",
+            },
+          ],
         },
       },
     },

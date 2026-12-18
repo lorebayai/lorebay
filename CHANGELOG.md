@@ -8,6 +8,26 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (Web API, OpenAPI, MCP, CLI, Library):**
+  `lorebay_core::ResultDeliverableTombstone` adds `name: String` and
+  `role: lorebay_core::TombstoneDeliverableRole` (`Link`, `Requested`,
+  `Supporting`) so deleted-file deliverables preserve their display name and
+  role (`"link"`, `"requested"`, or `"supporting"`). Web API/OpenAPI
+  `DeliverableTombstoneResponse` (in task and task-result reads) and MCP
+  `get_task` serialize `name` and `role`, and `lorebay task show` renders
+  deleted deliverables as `<key> <name> — <tombstone>`.
+- **Breaking (schema):** `space_task_result_deliverable` in migration
+  `m20261201_08_create_files` adds nullable `deleted_name` (checked
+  `1..=2048` chars) and `deleted_role` (`"requested"`, `"supporting"`, or
+  `"link"`) columns paired with `file_id` and `tombstone_line` by
+  `space_task_result_deliverable_tombstone_pair_check`. Recreate development
+  databases.
+- Serves `/agents` ("My agents") from the merged web host, listing the signed-in
+  person's sponsored agents with server-backed status, space, tool, connection,
+  search, and sort controls, cursor paging, multi-namespace agent counts, and
+  single or bulk agent disconnection, alongside the 4-group status model
+  (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
+  empty state.
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
   `upload_file` completion responses include `task_id` so `PostToolUse` tracks

@@ -29,6 +29,8 @@ export type SetupStepsProps = {
   activity?: SetupActivity;
   /** Omit the size to use the standalone card layout. */
   size?: "S" | "M" | "L";
+  /** Renders plain step words and descriptions without links or buttons. */
+  plain?: boolean;
   goalHref: string;
   connectHref: string;
   setupCardLine?: ReactNode;
@@ -135,6 +137,7 @@ export function SetupStepsContent({
     activity,
     data,
     size,
+    plain = false,
     goalHref,
     setupCardLine,
     onConnect,
@@ -143,7 +146,7 @@ export function SetupStepsContent({
     message,
     manualPrompt,
   } = props;
-  if (step === "optional")
+  if (step === "optional" && !plain)
     return (
       <div className={styles.contents} data-size={size}>
         <OptionalSteps {...props} />
@@ -151,9 +154,9 @@ export function SetupStepsContent({
       </div>
     );
 
-  const joining = step === "join";
+  const joining = !plain && step === "join";
   const copied = activity === "copied";
-  const waiting = !size && (copied || activity === "waiting");
+  const waiting = !plain && !size && (copied || activity === "waiting");
   const joinDescription = waiting ? (
     <>
       <Spinner aria-hidden="true" className={styles.spinner} />
@@ -167,29 +170,37 @@ export function SetupStepsContent({
   const connectDescription = "Claude app, Claude Code or Codex";
   return (
     <div className={styles.contents} data-size={size}>
-      <div
-        className={styles.progress}
-        role="img"
-        aria-label={`${joining ? "1" : "0"} of 2 required steps done`}
+      {!plain && (
+        <div
+          className={styles.progress}
+          role="img"
+          aria-label={`${joining ? "1" : "0"} of 2 required steps done`}
+        >
+          <span data-done={joining ? "" : undefined} />
+          <span />
+        </div>
+      )}
+      <ol
+        role="list"
+        className={styles.steps}
+        data-plain={plain ? "" : undefined}
       >
-        <span data-done={joining ? "" : undefined} />
-        <span />
-      </div>
-      <ol role="list" className={styles.steps}>
-        {(size !== "S" || !joining) && (
+        {(plain || size !== "S" || !joining) && (
           <Step
             number={1}
-            current={!joining}
+            current={!plain && !joining}
             done={joining}
             description={
-              size === "S"
-                ? undefined
-                : joining
-                  ? size && `${data.tool} is connected`
-                  : connectDescription
+              plain
+                ? connectDescription
+                : size === "S"
+                  ? undefined
+                  : joining
+                    ? size && `${data.tool} is connected`
+                    : connectDescription
             }
             action={
-              joining ? (
+              plain ? undefined : joining ? (
                 !size && (
                   <span className={styles.note}>{data.tool} is connected</span>
                 )
@@ -217,16 +228,17 @@ export function SetupStepsContent({
             Connect your tool
           </Step>
         )}
-        {(size !== "S" || joining) && (
+        {(plain || size !== "S" || joining) && (
           <Step
             number={2}
-            current={joining}
+            current={!plain && joining}
             description={
-              size !== "S" && (joining || size === "L")
+              plain || (size !== "S" && (joining || size === "L"))
                 ? joinDescription
                 : undefined
             }
             action={
+              !plain &&
               joining &&
               (joinAction ?? (
                 <Button
@@ -248,11 +260,11 @@ export function SetupStepsContent({
             Paste the join prompt
           </Step>
         )}
-        {size !== "S" && (
+        {(plain || size !== "S") && (
           <Step
             number={3}
             description={
-              size === "L"
+              plain || size === "L"
                 ? "Done once any goal exists in your spaces."
                 : undefined
             }
@@ -261,18 +273,18 @@ export function SetupStepsContent({
           </Step>
         )}
       </ol>
-      {!joining && !size && goalHref && (
+      {!plain && !joining && !size && goalHref && (
         <p className={styles.alternative}>
           <NextLink href={goalHref}>Or set a goal first</NextLink>
         </p>
       )}
       {setupCardLine}
-      {message && (
+      {!plain && message && (
         <p className={styles.message} role="status">
           {message}
         </p>
       )}
-      {manualPrompt && (
+      {!plain && manualPrompt && (
         <ManualCopy value={manualPrompt} label="Join prompt to copy by hand" />
       )}
     </div>

@@ -54,6 +54,23 @@ export function Row({
   );
 }
 
+export function StaticRow({
+  name,
+  meta,
+}: {
+  name: ReactNode;
+  meta: ReactNode;
+}) {
+  return (
+    <li>
+      <div className={css.staticRow}>
+        <span className={css.name}>{name}</span>
+        <span className={css.meta}>{meta}</span>
+      </div>
+    </li>
+  );
+}
+
 export function Says({
   words,
   about,

@@ -116,7 +116,7 @@
     background: color-mix(
       in oklab,
       var(--button-danger-background-color) 88%,
-      var(--color-on-surface)
+      var(--color-inverse-surface)
     );
   }
 }

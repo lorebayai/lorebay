@@ -1,13 +1,26 @@
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
+import { Link } from "@lorebay/ui/link";
 import { Textarea } from "@lorebay/ui/textarea";
 import { Check, FileText, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  allowedRouteHref,
+  allowedSourceHref,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
 import type { FileRecord } from "./files-model";
-import { Disc, Named, Who } from "./frame";
+import { Disc, Named, Pips, TaskLink, TaskNavigation, Who } from "./frame";
 import type { Tested } from "./model";
-import { Row, Says, WhenAppeared } from "./tabs";
-import type { TaskView } from "./use-task";
+import { Row, StaticRow, WhenAppeared } from "./tabs";
+import { checkedWords, type TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
 function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
@@ -179,6 +192,99 @@ function testedMeta(item: Tested): ReactNode {
   );
 }
 
+function safeEvidenceHref(
+  raw: string,
+  scope: SceneNavigation | undefined,
+): { href: string; external: boolean } | undefined {
+  if (scope) {
+    const base = scope.webBase ?? "";
+    const internal = allowedRouteHref(base, scope.navigation, raw, undefined, {
+      spaceId: scope.spaceId,
+    });
+    if (internal) return { href: internal, external: false };
+    const external = allowedSourceHref(base, scope.navigation, raw, undefined, {
+      spaceId: scope.spaceId,
+    });
+    return external ? { href: external, external: true } : undefined;
+  }
+  const parsed = URL.parse(raw);
+  if (
+    parsed &&
+    raw === raw.trim() &&
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    !parsed.username &&
+    !parsed.password
+  ) {
+    return { href: parsed.href, external: true };
+  }
+  return undefined;
+}
+
+const URL_IN_TEXT = /(https?:\/\/[^\s<>"'`]+)/gu;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/u;
+
+function renderLinkedText(
+  text: string,
+  scope: SceneNavigation | undefined,
+): ReactNode {
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(URL_IN_TEXT)) {
+    const index = match.index;
+    let rawUrl = match[0];
+    const trailing = rawUrl.match(TRAILING_PUNCTUATION)?.[0] ?? "";
+    if (trailing) rawUrl = rawUrl.slice(0, -trailing.length);
+    const resolved = rawUrl ? safeEvidenceHref(rawUrl, scope) : undefined;
+    if (!resolved) continue;
+    if (index > last) parts.push(text.slice(last, index));
+    parts.push(
+      resolved.external ? (
+        <Link
+          key={index}
+          variant="prose"
+          href={resolved.href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {rawUrl}
+        </Link>
+      ) : (
+        <TaskLink key={index} variant="prose" href={resolved.href}>
+          {rawUrl}
+        </TaskLink>
+      ),
+    );
+    if (trailing) parts.push(trailing);
+    last = index + rawUrl.length + trailing.length;
+  }
+  if (parts.length === 0) return text;
+  if (last < text.length) parts.push(text.slice(last));
+  return <Fragment>{parts}</Fragment>;
+}
+
+function EvidenceText({ evidence }: { evidence: string }) {
+  const scope = useContext(TaskNavigation);
+  const direct = safeEvidenceHref(evidence, scope);
+  if (direct) {
+    return direct.external ? (
+      <Link
+        variant="prose"
+        className={css.evidenceLink}
+        href={direct.href}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {evidence}
+      </Link>
+    ) : (
+      <TaskLink variant="prose" className={css.evidenceLink} href={direct.href}>
+        {evidence}
+      </TaskLink>
+    );
+  }
+  return <span>{renderLinkedText(evidence, scope)}</span>;
+}
+
 function Evidence({
   item,
   view,
@@ -188,6 +294,7 @@ function Evidence({
   view: TaskView;
   onOpenEvidence?: (file: FileRecord) => void;
 }) {
+  const scope = useContext(TaskNavigation);
   const { evidence } = item;
   const file = evidence
     ? view.files.find(
@@ -198,7 +305,7 @@ function Evidence({
     <>
       {item.words && (
         <p>
-          <q>{item.words}</q>
+          <q>{renderLinkedText(item.words, scope)}</q>
         </p>
       )}
       {file ? (
@@ -216,7 +323,7 @@ function Evidence({
           {file.tombstone && <p>{file.tombstone}</p>}
         </>
       ) : (
-        evidence && <span>{evidence}</span>
+        evidence && <EvidenceText evidence={evidence} />
       )}
       <WhenAppeared view={view} id={item.id} />
       {view.canCheck && <CheckThis item={item} view={view} />}
@@ -255,16 +362,23 @@ export function TestedRows({
 }
 
 export function TestedTab({ view }: { view: TaskView }) {
+  if (!view.tested.length) {
+    return (
+      <ul className={css.list}>
+        <StaticRow name="Tested" meta="None stated" />
+      </ul>
+    );
+  }
   return (
     <>
+      <p className={css.testedSummary}>
+        <span className={css.testedLabel}>Tested</span>
+        <span className={css.testedFigure}>
+          <Pips items={view.tested} />
+          <bdi>{checkedWords(view.tested)}</bdi>
+        </span>
+      </p>
       <TestedRows view={view} />
-      {view.confidence?.words && (
-        <Says
-          words={view.confidence.words}
-          about={`, ${view.confidence.level.toLowerCase()}`}
-          agent={view.scene.agent}
-        />
-      )}
     </>
   );
 }
