@@ -1,0 +1,468 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { Delayed } from "@lorebay/ui/delayed";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@lorebay/ui/field";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { SidePanel, SidePanelActions } from "@lorebay/ui/side-panel";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { Textarea } from "@lorebay/ui/textarea";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
+import { OverlayPresence } from "../../../../shell/overlay-presence";
+import {
+  characterCount,
+  hasText,
+  normalizeText,
+  personalContextLimit,
+  textProblem,
+  type PersonalContextAccess,
+  type PersonalContextDocument,
+  type PersonalContextRemoval,
+  type PersonalContextSource,
+} from "./personal-context-model";
+import {
+  PanelStep,
+  PlainText,
+  Removals,
+  SaveDisclosure,
+  StepOutcome,
+  WriterLine,
+  type LinkToAgents,
+} from "./personal-context-parts";
+import {
+  usePersonalContextSession,
+  type PersonalContextSession,
+} from "./personal-context-session";
+import css from "./personal-context.module.css";
+
+export type PersonalContextProps = {
+  /** Names the signed-in session. A change closes the panel and drops its text. */
+  sessionKey: string;
+  source: PersonalContextSource;
+  access: PersonalContextAccess;
+  /** A fixed reference time in milliseconds. */
+  now?: number;
+};
+
+function Loading() {
+  return (
+    <div role="status" aria-label="Loading Personal context">
+      <Delayed className={css.loading}>
+        <Skeleton />
+        <Skeleton shape="block" />
+      </Delayed>
+    </div>
+  );
+}
+
+function ReadStep({
+  session,
+  access,
+  removed,
+  moved,
+  confirming,
+  now,
+  headingRef,
+  deleteButtonRef,
+  retryButtonRef,
+  onEdit,
+  onDelete,
+}: {
+  session: PersonalContextSession;
+  access: PersonalContextAccess;
+  removed: readonly PersonalContextRemoval[];
+  moved: boolean;
+  confirming: boolean;
+  now?: number;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  deleteButtonRef: RefObject<HTMLButtonElement | null>;
+  retryButtonRef: RefObject<HTMLButtonElement | null>;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const { document, readFailure, pending, readAgain } = session;
+  const retryBox = useRef<HTMLDivElement>(null);
+  const retried = useRef(false);
+  const hadDocument = useRef(Boolean(document));
+
+  useEffect(() => {
+    if (document) hadDocument.current = true;
+  }, [document]);
+
+  useEffect(() => {
+    if (!readFailure) return;
+    const replacedText = hadDocument.current;
+    hadDocument.current = false;
+    if (moved || retried.current || replacedText) {
+      retried.current = false;
+      const button = retryBox.current?.querySelector("button") ?? null;
+      retryButtonRef.current = button;
+      button?.focus({ preventScroll: true });
+    }
+  }, [moved, readFailure, retryButtonRef]);
+
+  useEffect(() => {
+    if (!document || !retried.current) return;
+    retried.current = false;
+    headingRef.current?.focus({ preventScroll: true });
+  }, [document, headingRef]);
+
+  const writes = access.kind === "write";
+  return (
+    <PanelStep
+      title="Current text"
+      titleHidden
+      moved={moved && !readFailure}
+      headingRef={headingRef}
+    >
+      {readFailure ? (
+        <div
+          ref={(element) => {
+            retryBox.current = element;
+            retryButtonRef.current = element?.querySelector("button") ?? null;
+          }}
+        >
+          <OutcomeLine
+            outcome={readFailure}
+            onRetry={() => {
+              retried.current = true;
+              headingRef.current?.focus({ preventScroll: true });
+              readAgain();
+            }}
+          />
+        </div>
+      ) : !document ? (
+        <Loading />
+      ) : (
+        <>
+          <Removals removed={removed} />
+          {document.text === null ? (
+            <p className={css.empty}>No Personal context in this space.</p>
+          ) : (
+            <>
+              {document.writer && document.updatedAt && (
+                <WriterLine
+                  writer={document.writer}
+                  at={document.updatedAt}
+                  approvedBy={document.approvedBy?.name}
+                  now={now}
+                />
+              )}
+              <PlainText>{document.text}</PlainText>
+            </>
+          )}
+          {(writes || (access.kind === "clear" && document.text !== null)) && (
+            <div className={css.actions}>
+              {writes && (
+                <Button
+                  size="page-action"
+                  disabled={Boolean(pending)}
+                  onClick={onEdit}
+                >
+                  Edit
+                </Button>
+              )}
+              {document.text !== null && (
+                <Button
+                  ref={deleteButtonRef}
+                  size="page-action"
+                  variant="ghost"
+                  disabled={Boolean(pending) && pending !== "preview-delete"}
+                  loading={pending === "preview-delete"}
+                  onClick={onDelete}
+                >
+                  Delete
+                </Button>
+              )}
+            </div>
+          )}
+          {access.kind !== "write" && (
+            <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
+          )}
+          {!confirming && <StepOutcome session={session} />}
+        </>
+      )}
+    </PanelStep>
+  );
+}
+
+function EditStep({
+  session,
+  source,
+  start,
+  agents,
+  onDone,
+  onCancel,
+}: {
+  session: PersonalContextSession;
+  source: PersonalContextSource;
+  start: PersonalContextDocument;
+  agents: LinkToAgents;
+  onDone: (removed: readonly PersonalContextRemoval[]) => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(start.text ?? "");
+  const field = useRef<HTMLTextAreaElement>(null);
+  const { document, pending, run } = session;
+  const current = document ?? start;
+  const changed = current.revision !== start.revision;
+  const count = characterCount(draft);
+  const blank = !hasText(draft);
+  const excess = count - personalContextLimit;
+  const unavailable = blank || excess > 0;
+  const problem = excess > 0 ? textProblem(draft) : undefined;
+  const saveLabel = blank
+    ? "Write some text first"
+    : excess > 0
+      ? `Cut ${excess.toLocaleString("en-US")} character${excess === 1 ? "" : "s"}`
+      : "Save";
+  const busy = Boolean(pending);
+  const saving = pending === "save";
+
+  function save() {
+    if (unavailable) {
+      field.current?.focus();
+      return;
+    }
+    void run(
+      "save",
+      () =>
+        source.save({
+          revision: current.revision,
+          text: normalizeText(draft),
+        }),
+      ({ removed }) => {
+        onDone(removed);
+      },
+    );
+  }
+
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
+
+  return (
+    <PanelStep title="Edit Personal context" titleHidden moved={false}>
+      {changed && <StepOutcome session={session} onRetry={save} />}
+      {changed && (
+        <div className={css.version}>
+          <h3>Latest saved text</h3>
+          {current.text === null ? (
+            <p className={css.empty}>No Personal context in this space.</p>
+          ) : (
+            <PlainText>{current.text}</PlainText>
+          )}
+        </div>
+      )}
+      <Field invalid={Boolean(problem)}>
+        <FieldLabel>
+          {changed ? (
+            "Your unsent edits"
+          ) : (
+            <VisuallyHidden>Personal context</VisuallyHidden>
+          )}
+        </FieldLabel>
+        <Textarea
+          ref={field}
+          dir="auto"
+          rows={10}
+          maxRows={18}
+          readOnly={saving}
+          value={draft}
+          onValueChange={setDraft}
+        />
+        <FieldDescription className={css.count}>
+          {count.toLocaleString("en-US")} of{" "}
+          {personalContextLimit.toLocaleString("en-US")} characters
+        </FieldDescription>
+        {problem && <FieldError match>{problem}</FieldError>}
+      </Field>
+      <SaveDisclosure text={current.disclosure} agents={agents} />
+      {!changed && <StepOutcome session={session} onRetry={save} />}
+      <SidePanelActions
+        other={
+          <Button size="page-action" disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+        }
+        main={
+          <Button
+            size="page-action"
+            variant="primary"
+            disabled={busy && !saving}
+            aria-disabled={unavailable || undefined}
+            data-disabled={unavailable || undefined}
+            loading={saving}
+            onClick={save}
+          >
+            {saveLabel}
+          </Button>
+        }
+      />
+    </PanelStep>
+  );
+}
+
+type Step =
+  | { kind: "read"; removed: readonly PersonalContextRemoval[] }
+  | { kind: "edit"; start: PersonalContextDocument };
+
+/** One opening of the panel. All private text lives here, so unmounting it clears the text. */
+export function PersonalContextPanel({
+  source,
+  access,
+  myAgentsHref,
+  now,
+  lifecycle,
+  returnFocus,
+  onNavigate,
+  onClose,
+}: Omit<PersonalContextProps, "sessionKey"> & {
+  myAgentsHref?: string;
+  lifecycle: OverlayLifecycle;
+  returnFocus: RefObject<HTMLElement | null>;
+  onNavigate?: (href: string) => void;
+  onClose: () => void;
+}) {
+  const session = usePersonalContextSession(source);
+  const { document, pending, outcome, run, clearOutcome, end } = session;
+  const [{ step, moves }, setView] = useState<{ step: Step; moves: number }>({
+    step: { kind: "read", removed: [] },
+    moves: 0,
+  });
+  const [deletion, setDeletion] = useState<{
+    revision: string;
+    effect: string;
+  }>();
+  const readHeading = useRef<HTMLHeadingElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const confirming =
+    step.kind === "read" && deletion?.revision === document?.revision
+      ? deletion
+      : undefined;
+  const agents = { href: myAgentsHref, onNavigate };
+
+  function go(next: Step) {
+    setView((view) => ({ step: next, moves: view.moves + 1 }));
+  }
+  function showSaved(removed: readonly PersonalContextRemoval[] = []) {
+    go({ kind: "read", removed });
+  }
+  function previewDeletion() {
+    if (!document) return;
+    const { revision } = document;
+    void run(
+      "preview-delete",
+      () => source.previewDelete({ revision }),
+      ({ effect }) => {
+        setDeletion({ revision, effect });
+      },
+    );
+  }
+
+  return (
+    <SidePanel
+      variant="record"
+      className={css.panel}
+      label="Personal context"
+      closeLabel="Close Personal context"
+      open={lifecycle.open}
+      onOpenChange={(open) => {
+        if (!open) {
+          end();
+          onClose();
+        }
+      }}
+      onOpenChangeComplete={lifecycle.onOpenChangeComplete}
+      returnFocus={returnFocus}
+    >
+      {step.kind === "read" ? (
+        <ReadStep
+          key={moves}
+          session={session}
+          access={access}
+          removed={step.removed}
+          moved={moves > 0}
+          confirming={Boolean(confirming)}
+          now={now}
+          headingRef={readHeading}
+          deleteButtonRef={deleteButton}
+          retryButtonRef={retryButton}
+          onEdit={() => {
+            if (!document || pending) return;
+            clearOutcome();
+            go({ kind: "edit", start: document });
+          }}
+          onDelete={previewDeletion}
+        />
+      ) : (
+        <EditStep
+          key={moves}
+          session={session}
+          source={source}
+          start={step.start}
+          agents={agents}
+          onDone={showSaved}
+          onCancel={() => {
+            clearOutcome();
+            showSaved();
+          }}
+        />
+      )}
+      <OverlayPresence selection={confirming}>
+        {({ revision, effect }, presence) => (
+          <ConfirmDialog
+            {...presence}
+            tone="danger"
+            title="Delete Personal context?"
+            description={effect}
+            cancelLabel="Cancel"
+            confirmLabel="Delete"
+            dismissible={pending !== "delete"}
+            confirmLoading={pending === "delete"}
+            finalFocus={() =>
+              deleteButton.current?.isConnected
+                ? deleteButton.current
+                : retryButton.current?.isConnected
+                  ? retryButton.current
+                  : readHeading.current
+            }
+            onOpenChange={(open, details) => {
+              if (open) return;
+              if (pending === "delete" || details.reason === "action")
+                details.cancel();
+              else {
+                clearOutcome();
+                setDeletion(undefined);
+              }
+            }}
+            onConfirm={() => {
+              void run(
+                "delete",
+                () => source.delete({ revision }),
+                () => {
+                  setDeletion(undefined);
+                  showSaved();
+                },
+              );
+            }}
+          >
+            {presence.open && (
+              <OutcomeLine outcome={outcome} onRetry={outcome?.retry} />
+            )}
+          </ConfirmDialog>
+        )}
+      </OverlayPresence>
+    </SidePanel>
+  );
+}

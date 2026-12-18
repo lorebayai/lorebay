@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Button } from "../../primitives/button";
+import { SidePanel, SidePanelActions } from "./side-panel";
 import { PanelExample } from "./side-panel.examples";
 
 const meta = {
@@ -30,6 +32,32 @@ export const OverlayFooter: Story = {
 };
 export const PhoneFooter: Story = {
   args: { footer: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const OverlayStepActions: Story = {
+  render: () => (
+    <SidePanel
+      variant="overlay"
+      open
+      onOpenChange={() => undefined}
+      label="Answer Harbor"
+    >
+      <p>Refund order #4821 in full? The customer returned both items.</p>
+      <SidePanelActions
+        other={<Button size="page-action">Cancel</Button>}
+        main={
+          <Button size="page-action" variant="primary">
+            Send answer
+          </Button>
+        }
+      />
+    </SidePanel>
+  ),
+};
+
+export const PhoneStepActions: Story = {
+  ...OverlayStepActions,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

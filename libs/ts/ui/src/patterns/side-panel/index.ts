@@ -1,1 +1,6 @@
-export { SidePanel, type SidePanelProps } from "./side-panel";
+export {
+  SidePanel,
+  SidePanelActions,
+  type SidePanelActionsProps,
+  type SidePanelProps,
+} from "./side-panel";

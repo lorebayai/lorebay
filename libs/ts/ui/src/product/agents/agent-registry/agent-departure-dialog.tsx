@@ -98,7 +98,7 @@ export function AgentDepartureDialog({
       ? `${names} leaves every space in ${organization}. Each sign-in that carries no other agent ends.`
       : `${few ? names : "They"} leave every space in ${organization}. Each of their sign-ins that carries no other agent ends.`;
   const stays = departure.stays ?? [
-    "Every record they wrote, marked with the agent and its sponsor.",
+    "Every shared record they wrote, marked with the agent and its sponsor.",
   ];
   return (
     <ConfirmDialog

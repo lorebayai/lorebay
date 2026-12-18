@@ -32,6 +32,10 @@ import {
   OverlayPresence,
   type OverlayLifecycle,
 } from "../../../../shell/overlay-presence";
+import {
+  PersonalContextPanel,
+  type PersonalContextProps,
+} from "../personal-context/personal-context-panel";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   NoListMatches,
@@ -87,6 +91,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   readOnlyNotice?: React.ReactNode;
   spaceBanner?: React.ReactNode;
   limitLineEnd?: React.ReactNode;
+  /** Offered on the landing page, closed. Nothing here may tell whether the reader has any. */
+  personalContext?: PersonalContextProps;
   onBackToSpaces?: () => void;
   entryEditor?: React.ReactNode;
   entryHistory?: React.ReactNode;
@@ -226,6 +232,35 @@ function KnowledgeLibrary(
   const results = searching
     ? searchKnowledge(at, levels, shownQuery, canSeeProposed)
     : undefined;
+  const personalContext =
+    isReleased("space_pages", navigation.released) &&
+    !listBlocked &&
+    !invalidAddress &&
+    !searching &&
+    !path.length &&
+    !entry &&
+    !props.entryEditor &&
+    !props.entryHistory
+      ? props.personalContext
+      : undefined;
+  const myAgentsHref = allowedRouteHref(
+    webBase,
+    navigation,
+    routePath("my_agents"),
+    "my_agents",
+    { selectNamespace: true },
+  );
+  const contextLauncher = useRef<HTMLButtonElement>(null);
+  const [contextOpenings, setContextOpenings] = useState(0);
+  const [contextOpening, setContextOpening] = useState<{
+    id: number;
+    sessionKey: string;
+  }>();
+  if (
+    contextOpening &&
+    contextOpening.sessionKey !== personalContext?.sessionKey
+  )
+    setContextOpening(undefined);
   const pageRef = useRef<HTMLElement>(null);
   const trailRef = useRef<HTMLDivElement>(null);
   const focus = useRef<{ id?: string; column?: string } | undefined>(undefined);
@@ -697,6 +732,18 @@ function KnowledgeLibrary(
       canEdit={canEdit && canWrite && !props.entryEditor}
       canReview={canReview && canWrite}
       root={path.length === 0}
+      contextLauncherRef={contextLauncher}
+      contextOpen={contextOpening !== undefined}
+      onContext={
+        personalContext &&
+        (() => {
+          setContextOpenings(contextOpenings + 1);
+          setContextOpening({
+            id: contextOpenings,
+            sessionKey: personalContext.sessionKey,
+          });
+        })
+      }
       places={placeWords}
       activity={activity}
       order={order}
@@ -1054,6 +1101,26 @@ function KnowledgeLibrary(
           }
         </OverlayPresence>
       )}
+      <OverlayPresence
+        selection={contextOpening}
+        selectionKey={contextOpening && String(contextOpening.id)}
+        canShow={({ sessionKey }) => sessionKey === personalContext?.sessionKey}
+      >
+        {(_, lifecycle) =>
+          personalContext && (
+            <PersonalContextPanel
+              {...personalContext}
+              myAgentsHref={myAgentsHref}
+              lifecycle={lifecycle}
+              returnFocus={contextLauncher}
+              onNavigate={navigation.onNavigate}
+              onClose={() => {
+                setContextOpening(undefined);
+              }}
+            />
+          )
+        }
+      </OverlayPresence>
     </article>
   );
 }

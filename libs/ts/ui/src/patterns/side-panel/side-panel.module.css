@@ -295,12 +295,16 @@
   transition: none;
 }
 
-.overlay[data-record][data-phone] .footer {
+:is(.overlay[data-record][data-phone] .footer, .overlay[data-phone] .actions) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   padding-block: var(--space-md)
     max(var(--space-md), env(safe-area-inset-bottom));
   --button-touch-height: var(--space-2xl);
+}
+
+.overlay.overlay[data-variant="overlay"] .actions:empty {
+  display: none;
 }
 
 .recordTitle {

@@ -132,7 +132,7 @@ stay, the confirmation stays open with only those, and says why.
 │   2 requests withdrawn                                                   │
 │                                                                          │
 │ WHAT STAYS                                                               │
-│ Every record they wrote, marked with the agent and Ana.                  │
+│ Every shared record they wrote, marked with the agent and Ana.           │
 │                                                                          │
 │ Lorebay can't stop an agent's own runtime.                               │
 │ [ Copy a stop prompt ]                                                   │
