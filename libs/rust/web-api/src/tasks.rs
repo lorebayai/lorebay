@@ -673,6 +673,9 @@ pub(crate) struct TaskSummaryResponse {
     review_reason: Option<String>,
     #[schema(required = true)]
     review_request: Option<TaskWaitingRequestResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    waiting_request: Option<TaskWaitingRequestResponse>,
     person: String,
     #[schema(required = true)]
     agent_id: Option<String>,
@@ -1481,6 +1484,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .review_words(task.review_words)
             .review_reason(task.review_reason)
             .review_request(task.review_request.map(Into::into))
+            .waiting_request(task.waiting_request.map(Into::into))
             .person(task.person)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)

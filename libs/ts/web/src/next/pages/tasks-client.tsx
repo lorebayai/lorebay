@@ -14,6 +14,7 @@ import {
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
+import { useSpacePanelKept } from "../layouts/space-panel";
 import { stylesFor } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
   groupNames,
@@ -164,6 +165,7 @@ export function TasksClient({
   scene,
   webBase,
   reader,
+  readerId,
   query,
   first,
   readAt,
@@ -172,6 +174,7 @@ export function TasksClient({
   scene: SceneNavigation;
   webBase: string;
   reader: string;
+  readerId?: string;
   query: TasksQuery;
   first: TasksAnswer;
   readAt: number;
@@ -180,6 +183,7 @@ export function TasksClient({
   const router = useRouter();
   const { key: openTask } = useParams<{ key?: string }>();
   const phone = useTasksPhone();
+  const { keptRecord, clearKeptRecord } = useSpacePanelKept();
   const [optimistic, showQuery] = useOptimistic(query);
   const [searchDraft, setSearchDraft] = useState({
     source: optimistic.q,
@@ -217,6 +221,7 @@ export function TasksClient({
     const updated = queryFromAddress({ ...next, query: keyword });
     const search = searchParams(updated).toString();
     if (search === searchParams(optimistic).toString()) return;
+    clearKeptRecord();
     const href = sceneRouteHref(webBase, scene, "tasks");
     if (!href) return;
     const url = new URL(href);
@@ -273,6 +278,7 @@ export function TasksClient({
   function onOpen(key: string) {
     const href = sceneRouteHref(webBase, scene, "task", key);
     if (!href || key === openTask) return;
+    clearKeptRecord();
     if (openTask === undefined) router.push(href, { scroll: false });
     else router.replace(href, { scroll: false });
   }
@@ -288,6 +294,7 @@ export function TasksClient({
       presentation="page"
       state={state}
       reader={reader}
+      readerId={readerId}
       agentNames={[]}
       folds={{}}
       onFolds={noop}
@@ -311,6 +318,7 @@ export function TasksClient({
       }}
       filterFields={taskFilters(rows, people, optimistic)}
       address={address}
+      keptTask={keptRecord}
       onAddress={onAddress}
       onOpen={onOpen}
       onRetry={() => {

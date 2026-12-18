@@ -404,8 +404,16 @@
 .root[data-pinned] {
   --side-panel-width: var(--side-panel-pinned-width);
 
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   block-size: auto;
   margin-inline-end: calc(-1 * var(--shell-inset-right, 0px));
+}
+
+.root[data-pinned][data-open] {
+  margin-block: calc(-1 * var(--shell-inset-top, 0px))
+    calc(-1 * var(--shell-inset-bottom, 0px));
 }
 
 /* A closed panel leaves no box, so the page lays out as if the panel weren't there. */
@@ -420,24 +428,37 @@
 }
 
 .root[data-pinned] > .split {
+  flex: 1;
   block-size: auto;
+  min-block-size: 100%;
   overflow: visible;
   transition: none;
 }
 
 .root[data-pinned] > .split > .list {
   overflow: visible;
+  padding-block: var(--shell-inset-top, 0px) var(--shell-inset-bottom, 0px);
   padding-inline-end: var(--shell-inset-right, 0px);
   border-inline-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .root[data-pinned] > .split > .pushPanel {
   position: sticky;
-  inset-block-start: var(--space-md);
+  inset-block-start: var(--shell-pinned-top, 0px);
   align-self: start;
-  block-size: max(30rem, calc(100dvh - 7rem));
+  block-size: max(
+    30rem,
+    calc(100dvh - 2 * var(--space-xs) - 2 * var(--space-border))
+  );
   transform: none;
   transition: none;
+}
+
+.root[data-pinned]
+  > .split
+  > .pushPanel:has([data-side-panel-no-expand])
+  .expand {
+  display: none;
 }
 
 .root[data-pinned] > .split > .pushPanel::before {

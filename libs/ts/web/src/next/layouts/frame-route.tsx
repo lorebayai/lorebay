@@ -532,6 +532,7 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
+    scrollPhoneWorkspace: true,
     onNavigate: navigate,
     onSignOut: () => {
       if (signingOut.current) return;

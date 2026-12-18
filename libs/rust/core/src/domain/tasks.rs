@@ -212,6 +212,8 @@ pub struct Task {
     pub review_reason: Option<String>,
     #[builder(default = None)]
     pub review_request: Option<TaskWaitingRequest>,
+    #[builder(default = None)]
+    pub waiting_request: Option<TaskWaitingRequest>,
     pub person: String,
     pub person_id: String,
     pub agent_id: Option<String>,
@@ -529,6 +531,8 @@ pub struct TaskSummary {
     pub review_reason: Option<String>,
     #[builder(default = None)]
     pub review_request: Option<TaskWaitingRequest>,
+    #[builder(default = None)]
+    pub waiting_request: Option<TaskWaitingRequest>,
     pub person: String,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
@@ -561,6 +565,7 @@ impl From<Task> for TaskSummary {
             review_words: task.review_words,
             review_reason: task.review_reason,
             review_request: task.review_request,
+            waiting_request: task.waiting_request,
             person: task.person,
             agent_id: task.agent_id.map(|id| id.to_string()),
             holder_id: task.holder_id,
@@ -594,6 +599,9 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("review_words", &task.review_words)?;
         row.serialize_entry("review_reason", &task.review_reason)?;
         row.serialize_entry("review_request", &task.review_request)?;
+        if let Some(waiting_request) = &task.waiting_request {
+            row.serialize_entry("waiting_request", waiting_request)?;
+        }
         row.serialize_entry("person", &task.person)?;
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;

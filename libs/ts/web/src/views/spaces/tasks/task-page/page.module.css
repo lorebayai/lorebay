@@ -425,6 +425,9 @@
 }
 
 .panelBody {
+  --fact-list-padding-inline: 0px;
+  --fact-list-row-padding-inline: 0px;
+
   container: page / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);

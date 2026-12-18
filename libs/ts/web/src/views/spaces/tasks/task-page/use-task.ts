@@ -452,7 +452,7 @@ export function useTask(
     canAct && props.canRequestReview === true && request?.kind !== "verdict";
   const decisionAsk =
     canAct &&
-    canAnswer &&
+    (canAnswer || request?.kind === "prompt") &&
     (request?.kind !== "verdict" || canDecideResult) &&
     (!props.canTakeBackVerdict || props.voidedVerdict)
       ? request

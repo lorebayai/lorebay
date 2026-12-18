@@ -160,6 +160,7 @@ type RowProps = {
   controls?: ReactNode;
   role?: ReactNode;
   selected?: boolean;
+  kept?: boolean;
   keepEnd?: boolean;
   wrapReason?: boolean;
   openLabel?: string;
@@ -188,6 +189,7 @@ function RowRecord({
   controls,
   role,
   selected,
+  kept,
   keepEnd,
   wrapReason,
   openLabel,
@@ -227,6 +229,7 @@ function RowRecord({
       className={cx(css.row, attachment && css.attachmentRow)}
       data-space-list-row
       data-selected={selected || undefined}
+      data-kept={(!selected && kept) || undefined}
       data-keep-end={keepEnd || undefined}
       data-no-leading={leading == null || undefined}
       data-has-figure={!!figure || undefined}

@@ -18,6 +18,7 @@ export default function TaskPanelError({
       state="error"
       headingLevel={2}
       phone={useSidePanelPhone()}
+      title="This task didn’t load"
       onRetry={
         retry ??
         reset ??
@@ -36,6 +37,7 @@ export function TaskPanelFailure({ detail }: { detail?: string }) {
       state="error"
       headingLevel={2}
       phone={useSidePanelPhone()}
+      title="This task didn’t load"
       detail={detail}
       onRetry={() => {
         router.refresh();

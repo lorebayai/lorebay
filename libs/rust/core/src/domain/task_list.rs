@@ -155,14 +155,29 @@ pub(super) async fn summaries(
         .filter(|row| row.state == "done")
         .map(|row| row.id)
         .collect();
-    let mut open_results: HashMap<Uuid, _> = PersonRequestRepository::builder()
+    let waiting_ids: Vec<_> = records
+        .iter()
+        .filter(|row| row.state == "waiting")
+        .map(|row| row.id)
+        .collect();
+    let requests = PersonRequestRepository::builder()
         .connection(handle.transaction())
-        .build()
+        .build();
+    let mut open_results: HashMap<Uuid, _> = requests
         .open_results_for_tasks(&done_ids)
         .await?
         .into_iter()
         .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
         .collect();
+    let mut waiting_holding = HashMap::new();
+    for row in requests
+        .effective_holding(&waiting_ids, stored_time(now)?.with_timezone(&chrono::Utc))
+        .await?
+    {
+        if let Some(task_id) = row.from_task_id {
+            waiting_holding.entry(task_id).or_insert(row);
+        }
+    }
     let review_flags = TaskResultRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -174,6 +189,7 @@ pub(super) async fn summaries(
         &records,
         open_results
             .values()
+            .chain(waiting_holding.values())
             .filter_map(|row| row.waits_on.map(|id| id.to_string())),
     )
     .await?;
@@ -183,6 +199,9 @@ pub(super) async fn summaries(
         .map(|record| {
             let id = record.id;
             let mut task = named_task(record, &names, now, true, &parents)?;
+            if let Some(request) = waiting_holding.remove(&id) {
+                task.waiting_request = Some(super::tasks::waiting_request_record(request, &names)?);
+            }
             apply_task_review(
                 &mut task,
                 (

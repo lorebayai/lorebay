@@ -28,6 +28,7 @@ export type AddressStateViewProps =
       phone?: boolean;
       headingLevel?: 1 | 2;
       status?: string;
+      title?: string;
       detail?: string;
     } & (
       | { onRetry: () => void; retryHref?: never }
@@ -114,6 +115,7 @@ export function AddressStateView(props: AddressStateViewProps) {
               <ErrorState
                 variant={props.state}
                 appearance="shell"
+                title={props.title}
                 detail={props.detail}
                 action={retry("page-action")}
               />
@@ -187,6 +189,7 @@ export function AddressStateView(props: AddressStateViewProps) {
         headingLevel={props.headingLevel}
         appearance="shell"
         size={props.phone ? "compact" : "full"}
+        title={props.title}
         detail={detail}
         action={retry("lg")}
       />

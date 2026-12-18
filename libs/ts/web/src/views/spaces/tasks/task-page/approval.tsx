@@ -17,21 +17,28 @@ function ApprovalEvidence({
   confirmation?: boolean;
 }) {
   const { amount, payee, period, goal, goalHref, gate } = approval;
+  const subline = [payee, period].filter(Boolean).join(" · ");
   return (
     <div
       className={approvalCss.evidence}
       data-confirmation={confirmation || undefined}
     >
-      <div className={approvalCss.terms}>
-        <strong>{amount}</strong>
-        <span>
-          {payee} · {period}
-        </span>
-      </div>
-      <p className={approvalCss.policy}>
-        <Link href={goalHref}>{goal}</Link> · Ask before:{" "}
-        {gate ? <q>{gate}</q> : "not listed"}
-      </p>
+      {(amount || subline) && (
+        <div className={approvalCss.terms}>
+          {amount && <strong>{amount}</strong>}
+          {subline && <span>{subline}</span>}
+        </div>
+      )}
+      {(goal || gate) && (
+        <p className={approvalCss.policy}>
+          {goal && (
+            <>
+              <Link href={goalHref}>{goal}</Link> ·{" "}
+            </>
+          )}
+          Ask before: {gate ? <q>{gate}</q> : "not listed"}
+        </p>
+      )}
     </div>
   );
 }

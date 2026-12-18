@@ -61,6 +61,7 @@ import type { FoldPreference, GroupBy } from "../tasks-board/kanban-board";
 import type { ShelfGoalRecord } from "../tasks-board/shelves";
 import { TasksBoardView } from "../tasks-board/tasks-board-view";
 import {
+  isWaitingOnReader,
   oldestWait,
   statusWord,
   TaskAgent,
@@ -100,6 +101,7 @@ interface TasksListCommonProps extends SceneNavigation {
   readOnlyNotice?: ReactNode;
   spaceBanner?: ReactNode;
   reader: string;
+  readerId?: string;
   tasks: readonly Task[];
   /** Server-paged groups: the server already filtered, ordered and counted. */
   served?: {
@@ -115,6 +117,7 @@ interface TasksListCommonProps extends SceneNavigation {
   sample?: readonly Task[];
   goals?: Readonly<Record<string, ShelfGoalRecord>>;
   address: TasksListAddress;
+  keptTask?: string;
   prompt?:
     | { kind: "copy"; label: string; text: string }
     | { kind: "connect"; onOpen: () => void };
@@ -375,6 +378,7 @@ export function orderedTasks(
   tasks: readonly Task[],
   address: Pick<TasksListAddress, "filters" | "query" | "sort">,
   reader: string,
+  readerId?: string,
 ) {
   const search = address.query.trim().toLocaleLowerCase();
   const goalKeys = goalFilterKeys(tasks);
@@ -388,7 +392,8 @@ export function orderedTasks(
         return order.indexOf(a.group) - order.indexOf(b.group);
       if (a.group === "waiting" || a.group === "review") {
         return (
-          Number(b.waiter === reader) - Number(a.waiter === reader) ||
+          Number(isWaitingOnReader(b, reader, readerId)) -
+            Number(isWaitingOnReader(a, reader, readerId)) ||
           (b.minutes ?? 0) - (a.minutes ?? 0)
         );
       }
@@ -536,11 +541,13 @@ function ScopedTasksList(props: TasksListViewProps) {
     readOnlyNotice,
     spaceBanner,
     reader,
+    readerId,
     tasks,
     served,
     sample = [],
     goals,
     address,
+    keptTask,
     prompt,
     connect,
     workspaceDock,
@@ -656,7 +663,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     ? group
       ? tasks.filter((task) => groupNames[task.group] === group)
       : tasks
-    : orderedTasks(tasks, address, reader);
+    : orderedTasks(tasks, address, reader, readerId);
   const folded = ordered.filter(({ key }) => foldedResults.includes(key));
   const groupCounts = order.flatMap((key) => {
     const loaded = (served ? tasks : ordered).filter(
@@ -707,10 +714,11 @@ function ScopedTasksList(props: TasksListViewProps) {
           </span>
         }
         wrapReason
-        status={statusWord(task, reader)}
+        status={statusWord(task, reader, readerId)}
         age={task.age}
         tone={taskTone(task)}
         selected={selected?.key === task.key}
+        kept={selected?.key !== task.key && keptTask === task.key}
         href={sceneRouteHref(webBase, props, "task", task.key)}
         onOpen={
           canOpen(task.key)
@@ -889,7 +897,7 @@ function ScopedTasksList(props: TasksListViewProps) {
                 title={task.title}
                 leading={<TaskAgent name={task.agent} {...task.agentInfo} />}
                 reason={task.reason}
-                status={statusWord(task, reader)}
+                status={statusWord(task, reader, readerId)}
                 age={task.age}
                 tone={taskTone(task)}
               />
@@ -1186,6 +1194,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         selected={selected?.key}
         unseen={unseen}
         currentReader={reader}
+        currentReaderId={readerId}
         dragEnabled={!!canUseVerdicts && !unavailable}
         preview={previewDrag}
         initiallyFolded={initiallyFolded}

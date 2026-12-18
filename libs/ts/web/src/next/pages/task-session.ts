@@ -11,8 +11,18 @@ import {
   type TaskResultVersion,
 } from "../../api/tasks";
 import { newIdempotencyKey } from "../../shell/action-result";
+import type { Ask } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
-import { cancelTaskAction } from "../actions/task";
+import type {
+  AnswerRecord,
+  TaskAnswer,
+  TaskApproval,
+} from "../../views/spaces/tasks/task-page/use-task";
+import {
+  answerTaskRequestAction,
+  cancelTaskAction,
+  decideTaskApprovalAction,
+} from "../actions/task";
 import { networkResult } from "./network-result";
 
 /** The task whose record the browser reads and changes. */
@@ -343,6 +353,142 @@ export function useTaskCancel(
     },
     onCancel: (reason: string) => {
       void onCancel(reason);
+    },
+  };
+}
+
+export function useTaskDecision(
+  source: Pick<TaskSource, "namespace" | "space">,
+  allowed: boolean,
+  initialAnswer: AnswerRecord | null,
+  onDone: () => void,
+) {
+  const [localAnswer, setLocalAnswer] = useState<AnswerRecord | null>(
+    initialAnswer,
+  );
+  const [syncedId, setSyncedId] = useState<string | undefined>(
+    initialAnswer?.id,
+  );
+  const pending = useRef(false);
+
+  if (initialAnswer?.id !== syncedId) {
+    setSyncedId(initialAnswer?.id);
+    setLocalAnswer(initialAnswer);
+  }
+
+  async function answer(ask: Ask, input: TaskAnswer, channel: string) {
+    if (!allowed || pending.current || !ask.version) return;
+    pending.current = true;
+    const optionId = "optionId" in input ? input.optionId : undefined;
+    const words =
+      "text" in input
+        ? input.text.trim()
+        : ask.options?.find(({ id }) => id === optionId)?.label;
+    if (!words) {
+      pending.current = false;
+      return;
+    }
+    try {
+      const result = await answerTaskRequestAction({
+        namespace: source.namespace,
+        space: source.space,
+        request: ask.id,
+        version: ask.version,
+        ...(optionId !== undefined ? { option: optionId } : { text: words }),
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!result.ok) {
+        onDone();
+        return;
+      }
+      const hold = result.value.hold;
+      const due =
+        hold && hold.kind === "pick" && hold.state === "held"
+          ? Date.now() +
+            Math.max(
+              0,
+              Date.parse(hold.deadline) - Date.parse(hold.server_time),
+            )
+          : undefined;
+      setLocalAnswer({
+        id: ask.id,
+        taskId: ask.taskId,
+        spaceId: ask.spaceId,
+        requestVersion: ask.version,
+        optionId,
+        words,
+        date: "just now",
+        due,
+        channel,
+      });
+      onDone();
+    } finally {
+      pending.current = false;
+    }
+  }
+
+  async function undo(ask: Ask, record: AnswerRecord) {
+    if (!allowed || pending.current) return;
+    const version = record.requestVersion ?? ask.version;
+    if (!version) return;
+    pending.current = true;
+    try {
+      const result = await answerTaskRequestAction({
+        namespace: source.namespace,
+        space: source.space,
+        request: ask.id,
+        version,
+        undo: true,
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (result.ok) setLocalAnswer(null);
+      onDone();
+    } finally {
+      pending.current = false;
+    }
+  }
+
+  async function approve(ask: Ask, decision: TaskApproval) {
+    if (!allowed || pending.current) return;
+    pending.current = true;
+    try {
+      const result = await decideTaskApprovalAction({
+        namespace: source.namespace,
+        space: source.space,
+        request: ask.id,
+        operation: decision.operation,
+        version: decision.version,
+        reason: "reason" in decision ? decision.reason : undefined,
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (result.ok) {
+        setLocalAnswer({
+          id: ask.id,
+          taskId: ask.taskId,
+          spaceId: ask.spaceId,
+          requestVersion: decision.version,
+          words:
+            decision.operation === "approve_request" ? "Approved" : "Declined",
+          date: "just now",
+          channel: "on the web",
+        });
+      }
+      onDone();
+    } finally {
+      pending.current = false;
+    }
+  }
+
+  return {
+    answerRecord: localAnswer,
+    onAnswer: (ask: Ask, input: TaskAnswer, channel: string) => {
+      void answer(ask, input, channel);
+    },
+    onUndoAnswer: (ask: Ask, record: AnswerRecord) => {
+      void undo(ask, record);
+    },
+    onApproval: (ask: Ask, decision: TaskApproval) => {
+      void approve(ask, decision);
     },
   };
 }

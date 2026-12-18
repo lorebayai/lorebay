@@ -286,11 +286,16 @@ function focusFirst(...targets: (HTMLElement | null | undefined)[]) {
 /** An open panel narrows the list and rewraps its rows; scrolls the page so `item` stays put. */
 function keepInPlace(root: HTMLElement | null, item: HTMLElement | null) {
   if (!root || !item?.isConnected) return;
-  const narrowed = item.getBoundingClientRect().top;
+  const rect = item.getBoundingClientRect();
+  if (window.scrollY === 0 && rect.bottom <= window.innerHeight) return;
+  const narrowed = rect.top;
   root.removeAttribute("data-open");
   const before = item.getBoundingClientRect().top;
   root.setAttribute("data-open", "");
-  window.scrollBy({ top: narrowed - before, behavior: "instant" });
+  window.scrollBy({
+    top: Math.max(-window.scrollY, narrowed - before),
+    behavior: "instant",
+  });
 }
 
 function PushPanel({
@@ -330,7 +335,12 @@ function PushPanel({
     onOpenChange(false);
   };
   const closeFromPage = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === "Escape" && event.target === document.body) close();
+    if (
+      !event.defaultPrevented &&
+      event.key === "Escape" &&
+      event.target === document.body
+    )
+      close();
   });
 
   // A control that leaves the panel, such as Try again, drops focus on the page, out of the panel's own handler.

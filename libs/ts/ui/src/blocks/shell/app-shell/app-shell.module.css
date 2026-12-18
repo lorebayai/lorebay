@@ -175,6 +175,7 @@
   margin-inline-end: max(var(--space-xs), var(--shell-workspace-inset));
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-xl);
+  overflow: clip;
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
 }
@@ -201,11 +202,16 @@
 }
 
 .content {
+  --shell-inset-top: 6px;
+  --shell-inset-bottom: 32px;
+
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 20px;
   min-width: 0;
-  padding: 6px var(--shell-inset-right) 32px var(--shell-inset-left);
+  padding: var(--shell-inset-top) var(--shell-inset-right)
+    var(--shell-inset-bottom) var(--shell-inset-left);
 }
 
 .dock {
@@ -397,9 +403,12 @@ a:is(.area, .tab, .section) {
   }
 
   .content {
+    --shell-inset-top: 4px;
+    --shell-inset-bottom: 24px;
+
     flex: 1;
     gap: 14px;
-    padding-block: 4px 24px;
+    padding-block: var(--shell-inset-top) var(--shell-inset-bottom);
   }
 
   .content:has([data-slot="settings-handoff"]) {
@@ -445,7 +454,15 @@ a:is(.area, .tab, .section) {
 
 /* A full-screen side panel covers the shell, so its controls must not take focus. */
 .frame:has([data-side-panel-screen])
-  :is(.rail, .sidebar, .topStart, .search, .phoneSections, .dock) {
+  :is(
+    .rail,
+    .sidebar,
+    .topStart,
+    .search,
+    .phoneSections,
+    .dock,
+    .workspaceFooter
+  ) {
   visibility: hidden;
 }
 
