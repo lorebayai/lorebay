@@ -87,7 +87,7 @@ const moreAgents: readonly (Pick<RegistryAgentRecord, "name" | "status"> & {
     vendor: "Codex",
     sponsor: "Bo Li",
     spaces: 5,
-    status: "failed",
+    status: "quiet",
   },
   ...["Moss", "Tern", "Cedar", "Briar", "Ledger", "Finch", "Wren"].map(
     (name, index) => ({

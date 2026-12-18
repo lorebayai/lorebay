@@ -8,12 +8,17 @@ import {
   DisconnectBlocked,
   type DisconnectSelection,
 } from "../../views/agents/disconnect/disconnect-dialog";
+import type {
+  RegistryDisconnectPreview,
+  RegistryDisconnectResult,
+  RegistryTarget,
+} from "../../views/agents/agents-registry/model";
 import {
   disconnectAgentAction,
   disconnectSignInAction,
   type DisconnectTaskDetail,
 } from "../actions/agents";
-import { taskTitleKey } from "./agents-data";
+import { registryDisconnection, taskTitleKey } from "./agents-data";
 import { networkResult } from "./network-result";
 
 type TaskRef = { spaceId: string; key: string };
@@ -506,4 +511,177 @@ export function useAgentDisconnect({
   );
 
   return { selection, openOne, openAll, openSignIn };
+}
+
+function formatStopTasks(
+  count: number,
+  entries: readonly { key: string }[],
+  label: string,
+): string {
+  const keys = entries.map(({ key }) => key);
+  if (!keys.length) return `${String(count)} ${label}`;
+  const hidden = count - keys.length;
+  const suffix = hidden > 0 ? `, +${String(hidden)} private` : "";
+  return `${String(count)} ${label}: ${keys.join(", ")}${suffix}`;
+}
+
+function registryStops(effects: AgentEffects | null): string[] {
+  if (!effects) return [];
+  const stops: string[] = [];
+  if (effects.working_tasks > 0) {
+    stops.push(
+      formatStopTasks(
+        effects.working_tasks,
+        effects.canceled_task_keys,
+        effects.working_tasks === 1
+          ? "working task canceled"
+          : "working tasks canceled",
+      ),
+    );
+  }
+  if (effects.planned_assignments > 0) {
+    stops.push(
+      formatStopTasks(
+        effects.planned_assignments,
+        effects.returned_task_keys,
+        effects.planned_assignments === 1
+          ? "planned task returned for another agent"
+          : "planned tasks returned for another agent",
+      ),
+    );
+  }
+  if (effects.requests > 0) {
+    stops.push(
+      `${String(effects.requests)} ${
+        effects.requests === 1 ? "request withdrawn" : "requests withdrawn"
+      }`,
+    );
+  }
+  return stops;
+}
+
+export function useRegistryDisconnect({
+  namespaceSlug,
+  viewerId,
+  reloadRoster,
+}: {
+  namespaceSlug: string;
+  viewerId: string;
+  reloadRoster: () => Promise<void>;
+}) {
+  const confirmKeys = useRef(new Map<string, string>());
+
+  const preview = useCallback(
+    async (
+      targets: readonly RegistryTarget[],
+    ): Promise<RegistryDisconnectPreview> => {
+      const nextKeys = new Map<string, string>();
+      for (const { id } of targets) nextKeys.set(id, newIdempotencyKey());
+      confirmKeys.current = nextKeys;
+
+      const singleOwn =
+        targets.length === 1 && targets[0]?.sponsorId === viewerId;
+      const responses = await runPool(targets, 5, async (target) => ({
+        target,
+        result: await networkResult(
+          () =>
+            disconnectAgentAction({
+              namespace: namespaceSlug,
+              agent: target.id,
+              sponsor: target.sponsorId,
+              confirm: false,
+              ...(singleOwn ? { stopPrompt: true } : {}),
+              idempotencyKey: newIdempotencyKey(),
+            }),
+          "Couldn’t check what disconnecting changes.",
+        ),
+      }));
+
+      for (const { result } of responses) {
+        if (!result.ok || result.value.outcome !== "preview") {
+          throw new Error(
+            result.ok
+              ? "Couldn’t check what disconnecting changes."
+              : (result.detail ?? "Couldn’t check what disconnecting changes."),
+          );
+        }
+      }
+
+      const agents = responses.map(({ target, result }) => ({
+        id: target.id,
+        stops: result.ok ? registryStops(result.value.effects) : [],
+      }));
+      const first = responses[0]?.result;
+      const stopPrompt =
+        singleOwn && first?.ok ? first.value.stopPrompt : undefined;
+      return {
+        agents,
+        ...(stopPrompt ? { stopPrompt } : {}),
+      };
+    },
+    [namespaceSlug, viewerId],
+  );
+
+  const confirm = useCallback(
+    async (
+      targets: readonly RegistryTarget[],
+    ): Promise<readonly RegistryDisconnectResult[]> => {
+      const results: RegistryDisconnectResult[] = [];
+      let succeededCount = 0;
+
+      for (let offset = 0; offset < targets.length; offset += 100) {
+        const batch = targets.slice(offset, offset + 100);
+        const outcomes = await runPool(batch, 4, async (target) => {
+          const confirmKey =
+            confirmKeys.current.get(target.id) ?? newIdempotencyKey();
+          confirmKeys.current.set(target.id, confirmKey);
+          const confirmed = await networkResult(
+            () =>
+              disconnectAgentAction({
+                namespace: namespaceSlug,
+                agent: target.id,
+                sponsor: target.sponsorId,
+                confirm: true,
+                idempotencyKey: confirmKey,
+              }),
+            "Couldn’t disconnect. Try again.",
+          );
+          return { target, confirmed };
+        });
+
+        for (const { target, confirmed } of outcomes) {
+          if (confirmed.ok && confirmed.value.outcome === "done") {
+            succeededCount += 1;
+            const ending = confirmed.value.agent.disconnected;
+            results.push({
+              id: target.id,
+              disconnected: ending
+                ? registryDisconnection(ending, viewerId, undefined)
+                : {
+                    by: viewerId,
+                    reason: "disconnected by you",
+                    at: new Date().toISOString(),
+                  },
+            });
+          } else if (confirmed.ok || confirmed.code !== "unavailable") {
+            confirmKeys.current.set(target.id, newIdempotencyKey());
+            results.push({
+              id: target.id,
+              refusal: confirmed.ok
+                ? "Couldn’t disconnect this agent."
+                : (confirmed.detail ?? "Couldn’t disconnect this agent."),
+            });
+          }
+        }
+      }
+
+      if (succeededCount > 0) {
+        await reloadRoster().catch(() => undefined);
+      }
+      return results;
+    },
+    [namespaceSlug, reloadRoster, viewerId],
+  );
+
+  return { preview, confirm };
 }

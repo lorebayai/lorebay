@@ -13,9 +13,11 @@ import {
   agentPageFactsSchema,
   emptyAgentPageFacts,
   mergeAgentPageFacts,
+  toRegistrySearch,
   toSearch,
   type AgentPageFacts,
   type AgentsQuery,
+  type RegistryQuery,
 } from "./agents-data";
 
 const agentsPageResponse = z.object({
@@ -32,6 +34,7 @@ type RosterState = {
   facts: AgentPageFacts;
   counts: AgentCounts | undefined;
   total: number | undefined;
+  resolvedRequests: AgentListPage["resolved_requests"];
   nextCursor: string | null;
   nowMs: number;
   phase: "ready" | "loading" | "failed" | "offline";
@@ -51,6 +54,7 @@ function makeState(
     facts,
     counts: page.counts,
     total: page.total,
+    resolvedRequests: page.resolved_requests,
     nextCursor: page.next_cursor,
     nowMs,
     phase: "ready",
@@ -60,10 +64,14 @@ function makeState(
 function webAgentsUrl(
   webBase: string,
   namespace: string,
-  query: AgentsQuery,
+  query: AgentsQuery | RegistryQuery,
+  all: boolean,
   cursor?: string,
 ): URL {
-  const params = toSearch(query, namespace);
+  const params = all
+    ? toRegistrySearch(query as RegistryQuery, namespace)
+    : toSearch(query as AgentsQuery, namespace);
+  if (all) params.set("all", "true");
   if (cursor) params.set("cursor", cursor);
   const url = new URL(
     webBase.replace(/\/+$/u, "") + "/web/agents",
@@ -81,14 +89,16 @@ export function useAgentRoster({
   namespace,
   query,
   webBase,
+  all = false,
 }: {
   source: string;
   initialPage: AgentListPage;
   initialFacts?: AgentPageFacts;
   initialNowMs: number;
   namespace: string;
-  query: AgentsQuery;
+  query: AgentsQuery | RegistryQuery;
   webBase: string;
+  all?: boolean;
 }) {
   const seedFacts = initialFacts ?? emptyAgentPageFacts();
   const [state, setState] = useState<RosterState>(() =>
@@ -125,7 +135,7 @@ export function useAgentRoster({
     );
     try {
       const response = await fetch(
-        webAgentsUrl(webBase, namespace, query, cursor),
+        webAgentsUrl(webBase, namespace, query, all, cursor),
       );
       if (!response.ok) throw new Error("Couldn’t load more agents.");
       const payload = agentsPageResponse.parse(await response.json());
@@ -159,11 +169,11 @@ export function useAgentRoster({
     } finally {
       if (inFlight.current === token) inFlight.current = undefined;
     }
-  }, [namespace, query, state.generation, state.nextCursor, webBase]);
+  }, [all, namespace, query, state.generation, state.nextCursor, webBase]);
 
   const reloadFirstPage = useCallback(async () => {
     const requestGeneration = activeGeneration.current;
-    const response = await fetch(webAgentsUrl(webBase, namespace, query));
+    const response = await fetch(webAgentsUrl(webBase, namespace, query, all));
     if (!response.ok) throw new Error("Couldn’t refresh agents.");
     const payload = agentsPageResponse.parse(await response.json());
     if (activeGeneration.current !== requestGeneration) return;
@@ -178,29 +188,32 @@ export function useAgentRoster({
             facts: payload.facts ?? emptyAgentPageFacts(),
             counts: payload.page.counts,
             total: payload.page.total,
+            resolvedRequests: payload.page.resolved_requests,
             nextCursor: payload.page.next_cursor,
             nowMs: payload.nowMs,
             phase: "ready",
           }
         : current,
     );
-  }, [namespace, query, webBase]);
+  }, [all, namespace, query, webBase]);
 
   const readUnfilteredAll = useCallback(async (): Promise<ListedAgent[]> => {
-    const emptyQuery: AgentsQuery = {
-      status: [],
-      connection: [],
-      vendor: [],
-      space: [],
-      q: "",
-      sort: "attention",
-    };
+    const emptyQuery: AgentsQuery | RegistryQuery = all
+      ? { q: "" }
+      : {
+          status: [],
+          connection: [],
+          vendor: [],
+          space: [],
+          q: "",
+          sort: "attention",
+        };
     const items: ListedAgent[] = [];
     const seen = new Set<string>();
     let cursor: string | undefined;
     do {
       const response = await fetch(
-        webAgentsUrl(webBase, namespace, emptyQuery, cursor),
+        webAgentsUrl(webBase, namespace, emptyQuery, all, cursor),
       );
       if (!response.ok) throw new Error("Couldn’t read agents.");
       const payload = agentsPageResponse.parse(await response.json());
@@ -213,7 +226,7 @@ export function useAgentRoster({
       cursor = payload.page.next_cursor ?? undefined;
     } while (cursor !== undefined);
     return items;
-  }, [namespace, webBase]);
+  }, [all, namespace, webBase]);
 
   const liveItems = state.items.filter((item) => item.disconnected === null);
   const historyItems = state.items
@@ -225,11 +238,13 @@ export function useAgentRoster({
     });
 
   return {
+    items: state.items,
     liveItems,
     historyItems,
     facts: state.facts,
     counts: state.counts,
     total: state.total ?? liveItems.length,
+    resolvedRequests: state.resolvedRequests,
     nowMs: state.nowMs,
     continuationKind: state.nextCursor
       ? state.phase === "loading"

@@ -226,11 +226,14 @@ function RegistrySummary({
   );
 }
 
+const sponsorList = new Intl.ListFormat("en", { type: "conjunction" });
+
 const menus = [
   { id: "sponsor", label: "Sponsor", any: "Anyone", search: "Find a sponsor" },
   { id: "vendor", label: "Vendor", any: "Any", search: undefined },
   { id: "space", label: "Space", any: "Any", search: "Find a space" },
   { id: "status", label: "Status", any: "Any", search: undefined },
+  { id: "connection", label: "Connection", any: "Any", search: undefined },
 ] as const;
 
 function RegistryFiltersBar({
@@ -529,6 +532,7 @@ function RegistryScope({
           vendor: listedFilter("vendor"),
           space: listedFilter("space"),
           status: listedFilter("status"),
+          connection: listedFilter("connection"),
         };
   // A page holds only its matches, so an agent picked before a search keeps its own record.
   const selected = picked.flatMap((agent) => {
@@ -550,8 +554,10 @@ function RegistryScope({
   const stale = availability === "stale";
   const narrowed =
     query.trim() !== "" || Object.values(filters).some((value) => value);
-  // Every agent has a sponsor, so a sponsor choice means the org has agents a search may hide.
-  const noAgents = shown && agents.length === 0 && options.sponsor.length === 0;
+  // Unpaged sample lists treat missing sponsors as empty; paged lists trust the query.
+  const noAgents = page
+    ? shown && !narrowed && agents.length === 0
+    : shown && agents.length === 0 && options.sponsor.length === 0;
   const past = pastRequests?.filter(
     ({ kind, state }) => kind === "approval" && state === "resolved",
   );
@@ -886,7 +892,15 @@ function RegistryScope({
                   ?.stops ?? [],
             })),
             access: currentReview.effects.access,
-            stays: currentReview.effects.stays,
+            stays: currentReview.effects.stays ?? [
+              `Every shared record they wrote, marked with the agent and ${sponsorList.format(
+                Array.from(
+                  new Set(
+                    currentReview.agents.map(({ sponsor }) => sponsor.name),
+                  ),
+                ),
+              )}.`,
+            ],
             stopPrompt: currentReview.effects.stopPrompt,
           }}
           outcome={currentReview.outcome}

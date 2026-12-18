@@ -106,7 +106,12 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         "read_audit_log",
         "Audit log",
       ],
-      [`/${org.slug}/settings/agents`, "agent_registry", "manage_agents"],
+      [
+        `/${org.slug}/settings/agents`,
+        "agent_registry",
+        "manage_agents",
+        "Agents",
+      ],
     ] as const;
     for (const [path, surface, permission, servedHeading] of rows) {
       if (permission && discovery.surfaces.includes(surface)) {

@@ -1,0 +1,139 @@
+import { host } from "@host";
+import { notFound } from "next/navigation";
+
+import { listAgents } from "../../api/agents";
+import { requestAddress } from "../../server/address";
+import { call } from "../../server/caller";
+import { readDiscovery } from "../../server/discovery";
+import { readAllSpaces } from "../../server/frame";
+import { frameAvailability } from "../../server/frame-counts";
+import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
+import { readAllPeople } from "../../server/people-data";
+import { SettingsReadFailure } from "../../shell/settings-section";
+import { filled, slotContext } from "../../slots";
+import { DrawnNamespace } from "../layouts/current-namespace";
+import { AgentRegistryClient } from "./agent-registry-client";
+import { registryApiInput, registryQuery } from "./agents-data";
+import { readAgentPageFacts } from "./agents-enrichment";
+import LinkNoticePage from "./link-notice";
+import type { Search } from "./query-values";
+import { guardedRead } from "./read-guard";
+
+async function loadRegistry(address: string, search: Search) {
+  return guardedRead(address, async () => {
+    const access = await gate("agent_registry");
+    if (access.kind === "notice") return { kind: "notice" } as const;
+
+    const [namespace, discovery] = await Promise.all([
+      pageNamespace(),
+      readDiscovery(),
+    ]);
+    if (
+      namespace.kind === "personal" ||
+      !namespace.permissions.has("manage_agents")
+    ) {
+      return { kind: "forbidden" } as const;
+    }
+
+    const [people, memberSpaces] = await Promise.all([
+      readAllPeople(namespace.slug),
+      readAllSpaces(namespace.slug),
+    ]);
+    const query = registryQuery(search, {
+      sponsorIds: people.map(({ id }) => id),
+      memberSpaces,
+    });
+    const page = await call(
+      listAgents,
+      registryApiInput(namespace.slug, query),
+    );
+    const nowMs = Date.now();
+    const viewerId = namespace.person_id ?? "";
+    const facts = await readAgentPageFacts(
+      namespace.slug,
+      page.items,
+      viewerId,
+    );
+    const { released, restrictedTo } = frameAvailability(discovery, namespace);
+    const ctx = slotContext(discovery, namespace, null);
+    const top = host.slots.agentRegistryTop?.(ctx);
+    const agentRegistryRowEnd = Object.fromEntries(
+      page.items.flatMap(({ id, name }) => {
+        const end = host.slots.agentRegistryRowEnd?.(ctx, { id, name });
+        return filled(end) ? [[id, end]] : [];
+      }),
+    );
+
+    return {
+      kind: "ready",
+      namespace,
+      viewerId,
+      released: [...released],
+      restrictedTo,
+      permissions: [...namespace.permissions],
+      query,
+      page,
+      facts,
+      nowMs,
+      people: people.map(({ id, name }) => ({ id, name })),
+      spaces: memberSpaces.map(({ id, slug, name }) => ({ id, slug, name })),
+      agentRegistryTop: filled(top) ? top : undefined,
+      agentRegistryRowEnd,
+    } as const;
+  });
+}
+
+export default async function AgentRegistryPage({
+  searchParams,
+}: {
+  searchParams: Promise<Search>;
+}) {
+  const address = await requestAddress();
+  const full = new URL(address, host.bases.web);
+  const search = await searchParams;
+  const result = await loadRegistry(address, search);
+
+  if (result.kind === "failed") {
+    return (
+      <SettingsReadFailure
+        detail={result.detail}
+        retryHref={full.href}
+        sectionTitle="Agents"
+      />
+    );
+  }
+  if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "forbidden") notFound();
+
+  const data = result.value;
+  return (
+    <>
+      <DrawnNamespace id={data.namespace.id} address={address} />
+      <AgentRegistryClient
+        namespace={{
+          id: data.namespace.id,
+          slug: data.namespace.slug,
+          name: data.namespace.name,
+        }}
+        viewerId={data.viewerId}
+        released={data.released}
+        restrictedTo={data.restrictedTo}
+        permissions={data.permissions}
+        webBase={host.bases.web}
+        query={data.query}
+        initialPage={data.page}
+        initialFacts={data.facts}
+        initialNowMs={data.nowMs}
+        people={data.people}
+        spaces={data.spaces}
+        agentRegistryTop={data.agentRegistryTop}
+        agentRegistryRowEnd={
+          Object.keys(data.agentRegistryRowEnd).length > 0
+            ? data.agentRegistryRowEnd
+            : undefined
+        }
+      />
+    </>
+  );
+}

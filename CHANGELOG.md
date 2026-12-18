@@ -8,6 +8,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Serves `/[namespace]/settings/agents` for administrators (`manage_agents`),
+  showing organization agents, live status and connection filters, disconnection
+  reviews (naming sponsors and keeping the runtime line without a stop prompt
+  for multi-agent or another sponsor's disconnection), and past resolved
+  approval requests, and serves `/auth/connector/claude-app` and
+  `/auth/connector/chatgpt` for any visitor with copyable setup values and
+  instructions.
 - Serves `/agents/<name>` both directly as a full page and in an overlay side
   panel from in-app agent links, showing waiting entries, connected and
   private spaces, live and disconnected sign-ins (with unverified mark and

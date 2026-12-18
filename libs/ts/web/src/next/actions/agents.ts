@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   disconnectAgent,
   disconnectSignIn,
+  getAgentPrompt,
   listAgents,
   type AgentControlResponse,
   type DisconnectedAgentResponse,
@@ -36,6 +37,7 @@ export type DisconnectTaskDetail = {
 
 export type DisconnectActionValue = DisconnectedAgentResponse & {
   taskDetails?: Readonly<Record<string, DisconnectTaskDetail>>;
+  stopPrompt?: string;
 };
 
 export type DisconnectSignInActionValue = AgentControlResponse & {
@@ -121,6 +123,7 @@ const disconnectSchema = z.strictObject({
   agent: z.string().min(1),
   confirm: z.boolean(),
   sponsor: z.string().min(1).optional(),
+  stopPrompt: z.boolean().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
@@ -185,19 +188,40 @@ export async function disconnectAgentAction(
 ): Promise<ActionResult<DisconnectActionValue>> {
   const checked = disconnectSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, ...payload } = checked.data;
+  const {
+    idempotencyKey,
+    stopPrompt: wantStopPrompt,
+    ...payload
+  } = checked.data;
+  const entries =
+    payload.sponsor !== undefined
+      ? [{ surface: "agent_registry" as const, entryId: "agent_registry" }]
+      : [
+          { surface: "my_agents" as const, entryId: "my_agents" },
+          { surface: "agent_view" as const, entryId: "agent" },
+        ];
   return runGatedAgentAction(
     payload.namespace,
-    [
-      { surface: "my_agents", entryId: "my_agents" },
-      { surface: "agent_view", entryId: "agent" },
-    ],
+    entries,
     "Couldn’t disconnect. Try again.",
     async () => {
       const response = await call(disconnectAgent, payload, { idempotencyKey });
-      return payload.confirm
-        ? response
-        : resolvePreviewTaskDetails(payload.namespace, response);
+      if (payload.confirm) return response;
+      const detailed = await resolvePreviewTaskDetails(
+        payload.namespace,
+        response,
+      );
+      if (!wantStopPrompt) return detailed;
+      try {
+        const prompt = await call(getAgentPrompt, {
+          namespace: payload.namespace,
+          agent: payload.agent,
+          kind: "stop",
+        });
+        return { ...detailed, stopPrompt: prompt.prompt };
+      } catch {
+        return detailed;
+      }
     },
   );
 }
