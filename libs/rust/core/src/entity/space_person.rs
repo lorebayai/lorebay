@@ -34,6 +34,8 @@ pub enum Relation {
     SpaceAgentFile,
     #[sea_orm(has_many = "super::space_task_result::Entity")]
     SpaceTaskResult,
+    #[sea_orm(has_many = "super::space_task_verdict::Entity")]
+    SpaceTaskVerdict,
     #[sea_orm(has_many = "super::space_task_verified_outcome::Entity")]
     SpaceTaskVerifiedOutcome,
     #[sea_orm(
@@ -61,6 +63,12 @@ impl Related<super::space_agent_file::Entity> for Entity {
 impl Related<super::space_task_result::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTaskResult.def()
+    }
+}
+
+impl Related<super::space_task_verdict::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskVerdict.def()
     }
 }
 

@@ -1,11 +1,12 @@
 use lorebay_core::{
-    CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState,
-    ListedDirectoryPerson, Page, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite,
-    Write, WriteOperation, add_checkpoint, cancel_task, change_task, claim_task, create_task,
+    AcceptTaskInput, CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, DeclineTaskInput,
+    FileStreams, LibraryState, ListedDirectoryPerson, Page, ReturnTaskInput, TaskError, TaskGroups,
+    TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation,
+    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_directory_people,
     list_space_members, list_spaces, list_task_groups, plan_task, read_checkpoint,
-    read_review_outcome, read_space, read_task_by_id, read_task_history, read_verified_item,
-    renew_task_claim, review_task, verify_task,
+    read_review_outcome, read_space, read_task_by_id, read_task_history, read_task_verdict,
+    read_verified_item, renew_task_claim, return_task, review_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -40,6 +41,9 @@ pub(super) async fn call(
         ToolName::CreateTask => create(state, caller, &arguments).await,
         ToolName::ClaimTask => hold(state, caller, &arguments).await,
         ToolName::ReviewTask => review(state, caller, &arguments).await,
+        ToolName::AcceptTask => verdict(state, caller, &arguments, name).await,
+        ToolName::ReturnTask => verdict(state, caller, &arguments, name).await,
+        ToolName::DeclineTask => verdict(state, caller, &arguments, name).await,
         ToolName::VerifyTask => verify(state, caller, &arguments).await,
         ToolName::UpdateTask => update(state, caller, &arguments).await,
         ToolName::ListTasks => {
@@ -343,6 +347,69 @@ async fn review(
         }
     };
     value(WriteResult::done(reviewed))
+}
+
+enum VerdictCall {
+    Accept(AcceptTaskInput),
+    Decline(DeclineTaskInput),
+    Return(ReturnTaskInput),
+}
+
+impl VerdictCall {
+    const fn operation(&self) -> WriteOperation {
+        match self {
+            Self::Accept(_) => WriteOperation::AcceptTask,
+            Self::Return(_) => WriteOperation::ReturnTask,
+            Self::Decline(_) => WriteOperation::DeclineTask,
+        }
+    }
+}
+
+async fn verdict(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+    tool: ToolName,
+) -> Result<Value, ToolError> {
+    let (task_id, input) = match tool {
+        ToolName::AcceptTask => {
+            let (id, input) = arguments.accept_task()?;
+            (id, VerdictCall::Accept(input))
+        }
+        ToolName::ReturnTask => {
+            let (id, input) = arguments.return_task()?;
+            (id, VerdictCall::Return(input))
+        }
+        ToolName::DeclineTask => {
+            let (id, input) = arguments.decline_task()?;
+            (id, VerdictCall::Decline(input))
+        }
+        _ => return Err(ToolError::internal()),
+    };
+    let call = arguments.write_call(caller, input.operation(), target(&task_id));
+    let written = write_once(state, call, async |write| {
+        let outcome = match input {
+            VerdictCall::Accept(input) => {
+                accept_task(write, caller, target(&task_id), input).await?
+            }
+            VerdictCall::Return(input) => {
+                return_task(write, caller, target(&task_id), input).await?
+            }
+            VerdictCall::Decline(input) => {
+                decline_task(write, caller, target(&task_id), input).await?
+            }
+        };
+        let id = Uuid::parse_str(&outcome.verdict.id).map_err(|_| ToolError::internal())?;
+        Ok::<_, ToolError>((outcome, recorded(id)))
+    })
+    .await?;
+    let outcome: TaskVerdictOutcome = match written {
+        Written::First(outcome) => outcome,
+        Written::Repeated(recorded) => {
+            read_task_verdict(state, caller, &task_id, first_id(&recorded)?).await?
+        }
+    };
+    value(outcome)
 }
 
 fn target(task_id: &str) -> TaskTarget<'_> {

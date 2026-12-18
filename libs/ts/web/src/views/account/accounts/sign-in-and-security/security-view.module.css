@@ -43,27 +43,63 @@
   overscroll-behavior: contain;
 }
 
+.browsers[data-phone]
+  .browserRow[data-has-action]
+  [data-slot="settings-row-content"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "label"
+    "value"
+    "action"
+    "reason";
+  row-gap: var(--space-xs);
+}
+
+.browsers[data-phone]
+  .browserRow[data-has-action]
+  [data-slot="settings-row-action"] {
+  justify-self: stretch;
+  justify-content: stretch;
+  max-inline-size: 100%;
+  margin-block-start: var(--space-3xs);
+  padding-inline-start: 0;
+}
+
+.browserSignOut,
+.sessionsFoot[data-phone] .sessionsFootAction {
+  inline-size: 100%;
+}
+
 .sessionsFoot {
   display: grid;
-  justify-items: end;
-  gap: var(--space-2xs);
+  justify-items: start;
+  gap: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
   padding-block-start: var(--space-sm);
-  text-align: end;
+  text-align: start;
 }
 
 .sessionsFoot[data-phone] {
   justify-items: stretch;
-  text-align: start;
+}
+
+.signOutConsequences {
+  --consequence-list-label-width: max-content;
 }
 
 .sessionsFoot p,
 .securityEmails,
+.onlyBrowser,
 .muted {
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   text-wrap: pretty;
+}
+
+.onlyBrowser {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-sm);
 }
 
 .securityEmails {

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -56,7 +57,29 @@ class _DummyHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         state = self.server.state
         state["requests"].append(self.path)
-        body = json.dumps({"ok": True}).encode("utf-8")
+        if self.path.startswith("/.well-known/oauth-protected-resource"):
+            body = json.dumps({"authorization_servers": [f"http://127.0.0.1:{self.server.server_port}/api"]}).encode()
+        elif "/session-start" in self.path:
+            body = json.dumps({"text": "ok", "agent": {"id": "a1", "name": "Harbor"}}).encode("utf-8")
+        else:
+            body = json.dumps({"ok": True}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        state = self.server.state
+        length = int(self.headers.get("Content-Length", "0"))
+        if length:
+            self.rfile.read(length)
+        state["post_requests"].append(self.path)
+        body = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"structuredContent": {"state": "working"}},
+        }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -137,9 +160,9 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
 
     def test_unreachable_home_preserves_server_identity_and_records_circuit(self):
         live = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
-        live.state = {"requests": []}
+        live.state = {"requests": [], "post_requests": []}
         other = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
-        other.state = {"requests": []}
+        other.state = {"requests": [], "post_requests": []}
         live_thread = threading.Thread(target=live.serve_forever, daemon=True)
         other_thread = threading.Thread(target=other.serve_forever, daemon=True)
         live_thread.start()
@@ -210,6 +233,81 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                 self.assertEqual(live.state["requests"], [])
                 circuit = json.loads((codex_dir / "lorebay-circuit.json").read_text(encoding="utf-8"))
                 self.assertGreaterEqual(circuit["servers"].get(live_url, {}).get("skip_until", 0), turn_start + 50)
+
+                # With renewal_due on an existing session, SessionStart(resume) passes through before renewal stalls.
+                backdated = time.time() - 600.0
+                (codex_dir / "lorebay-sessions.json").write_text(
+                    json.dumps({
+                        "version": 1,
+                        "sessions": {
+                            "s-resume": {
+                                "server": live_url,
+                                "agent_id": "a1",
+                                "updated_at": backdated,
+                                "last_renewed_at": backdated,
+                                "tasks": {"t-1": {"touched_at": backdated, "agent_id": "a1"}},
+                            }
+                        },
+                    }),
+                    encoding="utf-8",
+                )
+                _run._clear_circuit_entry(home, live_url)
+                cleared_circuit = json.loads((codex_dir / "lorebay-circuit.json").read_text(encoding="utf-8"))
+                self.assertNotIn(live_url, cleared_circuit.get("servers", {}))
+
+                resume_start = time.time()
+                with _unreachable_home(
+                    home,
+                    live_url,
+                    stall_when=lambda: _run._session_updated_since(home, "s-resume", resume_start),
+                ) as target_url:
+                    resume_env = {
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        **home["environment"],
+                        "CLAUDE_PLUGIN_ROOT": str(REPO_ROOT / "skill"),
+                    }
+                    res_ss = subprocess.run(
+                        [str(RUN_SH), "session-start"],
+                        input=json.dumps({"session_id": "s-resume", "cwd": str(workdir), "source": "resume"}),
+                        text=True,
+                        capture_output=True,
+                        env=resume_env,
+                        timeout=6.0,
+                        check=False,
+                    )
+                    self.assertEqual(res_ss.returncode, 0, res_ss.stderr)
+                    self.assertTrue(any("/session-start" in p for p in live.state["requests"]))
+                    after_ss_circuit = json.loads((codex_dir / "lorebay-circuit.json").read_text(encoding="utf-8"))
+                    self.assertNotIn(live_url, after_ss_circuit.get("servers", {}))
+
+                    res_tool = subprocess.run(
+                        [str(RUN_SH), "post-tool-use"],
+                        input=json.dumps({
+                            "session_id": "s-resume",
+                            "cwd": str(workdir),
+                            "tool_name": "shell_command",
+                            "tool_input": {},
+                        }),
+                        text=True,
+                        capture_output=True,
+                        env=resume_env,
+                        timeout=6.0,
+                        check=False,
+                    )
+                    self.assertEqual(res_tool.returncode, 0, res_tool.stderr)
+                    _run._wait_circuit_trip(
+                        home,
+                        target_url,
+                        resume_start,
+                        session_id="s-resume",
+                        backdated_at=backdated,
+                    )
+                sess_after_resume = json.loads((codex_dir / "lorebay-sessions.json").read_text(encoding="utf-8"))[
+                    "sessions"
+                ]["s-resume"]
+                self.assertEqual(live.state["post_requests"], [])
+                self.assertEqual(sess_after_resume["last_renewed_at"], backdated)
+                self.assertNotIn("renewal_in_flight_until", sess_after_resume)
 
                 # Claude HTTPS home with CONNECT also preserves authorized server identity.
                 claude_cfg = root / "claude-cfg"
@@ -561,6 +659,53 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             self.assertNotIn("secret-tok-123", serialized)
             self.assertNotIn("eyJhbGciOiJIUzI1NiJ9", serialized)
             self.assertNotIn("lorebay.example.com", serialized)
+
+    def test_unreachable_home_honors_no_proxy_for_passthrough(self):
+        live = ThreadingHTTPServer(("127.0.0.1", 0), _DummyHandler)
+        live.state = {"requests": [], "post_requests": []}
+        live_thread = threading.Thread(target=live.serve_forever, daemon=True)
+        live_thread.start()
+        dead = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        dead.bind(("127.0.0.1", 0))
+        dead_port = dead.getsockname()[1]
+        dead.close()
+        try:
+            live_url = f"http://127.0.0.1:{live.server_address[1]}/mcp/acme"
+            dead_proxy = f"http://127.0.0.1:{dead_port}"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                codex_dir = root / "codex"
+                codex_dir.mkdir()
+                (codex_dir / "config.toml").write_text(
+                    f'[mcp_servers.lorebay]\nurl = "{live_url}"\n',
+                    encoding="utf-8",
+                )
+                home = {
+                    "harness": "codex",
+                    "environment": {
+                        "HOME": str(root),
+                        "CODEX_HOME": str(codex_dir),
+                        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                        "HTTP_PROXY": dead_proxy,
+                        "HTTPS_PROXY": dead_proxy,
+                        "NO_PROXY": "127.0.0.1,localhost,lorebay.test",
+                    },
+                }
+                with _unreachable_home(home, live_url, stall_when=lambda: False):
+                    import urllib.request
+
+                    opener = urllib.request.build_opener(
+                        urllib.request.ProxyHandler({"http": home["environment"]["HTTP_PROXY"]})
+                    )
+                    discovery_url = f"http://127.0.0.1:{live.server_address[1]}/api/v1/discovery"
+                    with opener.open(discovery_url, timeout=3.0) as resp:
+                        self.assertEqual(resp.status, 200)
+                self.assertTrue(_run._proxy_bypass("lorebay.test", 443, "localhost,lorebay.test"))
+                self.assertTrue(_run._proxy_bypass("api.lorebay.test", 443, "localhost,.lorebay.test"))
+                self.assertFalse(_run._proxy_bypass("example.com", 443, "localhost,lorebay.test"))
+        finally:
+            live.shutdown()
+            live.server_close()
 
 
 if __name__ == "__main__":

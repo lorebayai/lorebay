@@ -163,6 +163,7 @@ pub fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
 macro_rules! isolation_sweep {
     ($start:path $(, $assert:path)?) => {
         $crate::__isolation_write_cases! {
+            AcceptTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept"),
             AddCheckpoint => $crate::IsolationWriteDriver::Tool("add_checkpoint"),
             AddMember => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
             AddPerson => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/people"),
@@ -191,6 +192,7 @@ macro_rules! isolation_sweep {
             CreateSpace => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces"),
             CreateTask => $crate::IsolationWriteDriver::Tool("create_task"),
             CreateTenant => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
+            DeclineTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline"),
             DeclineAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteAccount => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             DeleteAgentFile => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
@@ -219,6 +221,7 @@ macro_rules! isolation_sweep {
             RemoveAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RemoveMember => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),
             RemovePerson => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
+            ReturnTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return"),
             ReviewTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review"),
             RevisePersonRequest => $crate::IsolationWriteDriver::Tool("revise_request"),
             RollBackKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore"),

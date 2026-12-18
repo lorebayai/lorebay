@@ -1610,13 +1610,16 @@ get /v1/namespaces/{namespace}/spaces/{space}/tasks web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task} web_api public
 patch /v1/namespaces/{namespace}/spaces/{space}/tasks/{task} web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/history web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/review web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify web_api public

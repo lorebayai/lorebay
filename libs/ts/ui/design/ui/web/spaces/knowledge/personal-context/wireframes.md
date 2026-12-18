@@ -75,31 +75,15 @@ Stories in Storybook
 The saved and proposed texts both show in full, each under its own label.
 A changed line has a tint and a bar at its start in both. Words taken out are
 struck through in the current text, and words added are underlined in the
-proposed one. Approve and Decline look alike, and neither is chosen for the
-person. On a phone they follow the proposed text instead of staying at the
-foot of the screen. Approve replaces the saved text.
+proposed one. Approve is the main action. On a phone Approve and Decline follow
+the proposed text instead of staying at the foot of the screen. Approve replaces
+the saved text.
 
-```text
-┌ Personal context ────────────────────────────────────────────────────────┐
-│ Current text                                                             │
-│ ◉ Elena Ortiz  2 h ago                                                   │
-│ ▌ Keep replies to three bullets, then the numbers.                       │
-│   Quote prices in euros, without cents.                                  │
-│ [ Edit ]  [ Propose to Knowledge ]  Delete                               │
-│                                                                          │
-│ Proposed text                                                            │
-│ ◆ Quill · Codex  12 min ago                                              │
-│ ▌ Keep replies to three bullets, numbers first.                          │
-│   Quote prices in euros, without cents.                                  │
-│                                                                          │
-│ Tools that post only to you in this space receive this text              │
-│ automatically, including tools already connected. Review or disconnect   │
-│ them in My agents. Each tool's own data terms apply. Anyone with         │
-│ database access can read the stored text.                                │
-├──────────────────────────────────────────────────────────────────────────┤
-│                                                 [ Decline ]  [ Approve ] │
-└──────────────────────────────────────────────────────────────────────────┘
-```
+Stories in Storybook
+
+- Suggestion waiting
+- Suggestion with no saved text
+- Worst case suggestion
 
 ## Choosing lines
 
@@ -107,68 +91,32 @@ The saved text becomes numbered lines. One press sets the first line and the
 next press the last, with a pointer, a finger or the keyboard. The person
 names the new entry's path and gives its one-line summary.
 
-```text
-┌ Personal context ────────────────────────────────────────────────────────┐
-│ Propose to Knowledge                                                     │
-│ Lines 2 to 3 selected.                                                   │
-│    1  Keep replies to three bullets, then the numbers.                   │
-│ ▌  2  Quote prices in euros, without cents.                            ✓ │
-│ ▌  3  Call the field app “Crew”, never “the scheduler”.                ✓ │
-│    4                                                                     │
-│    5  I review anything about partner pricing before it goes out.        │
-│                                                                          │
-│ Path                                                                     │
-│ [ brand/prices-and-names                                             ]   │
-│ Summary                                                                  │
-│ [ How we write prices and name the field app.                        ]   │
-├──────────────────────────────────────────────────────────────────────────┤
-│                                                  [ Cancel ]  [ Preview ] │
-└──────────────────────────────────────────────────────────────────────────┘
-```
+Stories in Storybook
+
+- Choosing lines
+- Path already taken
+- Changed while choosing lines
 
 ## Review before sending
 
 The preview shows the exact copy and who can read it. Cancel returns to the
 lines with the choices kept.
 
-```text
-┌ Personal context ────────────────────────────────────────────────────────┐
-│ Review before sending                                                    │
-│ Name      prices-and-names                                               │
-│ Path      brand/prices-and-names                                         │
-│ Summary   How we write prices and name the field app.                    │
-│                                                                          │
-│   Quote prices in euros, without cents.                                  │
-│   Call the field app “Crew”, never “the scheduler”.                      │
-│                                                                          │
-│ ⓘ Your party and people who can decide the change can review it when you │
-│   send it. Everyone in Crew launch can read it after approval.           │
-├──────────────────────────────────────────────────────────────────────────┤
-│                                          [ Cancel ]  [ Send for review ] │
-└──────────────────────────────────────────────────────────────────────────┘
-```
+Stories in Storybook
+
+- Review before sending
+- Review with a secret removed from the summary
+- Worst case review before sending
 
 ## After sending
 
 The saved text is unchanged. Removing the lines is a separate save, or a
 deletion when nothing would be left.
 
-```text
-┌ Personal context ────────────────────────────────────────────────────────┐
-│ Sent for review                                                          │
-│ Remove these lines from Personal context?                                │
-│                                                                          │
-│   Quote prices in euros, without cents.                                  │
-│   Call the field app “Crew”, never “the scheduler”.                      │
-│                                                                          │
-│ Tools that post only to you in this space receive this text              │
-│ automatically, including tools already connected. Review or disconnect   │
-│ them in My agents. Each tool's own data terms apply. Anyone with         │
-│ database access can read the stored text.                                │
-├──────────────────────────────────────────────────────────────────────────┤
-│                                         [ Keep lines ]  [ Remove lines ] │
-└──────────────────────────────────────────────────────────────────────────┘
-```
+Stories in Storybook
+
+- After sending
+- Removing every line
 
 ## Viewer
 
@@ -189,6 +137,8 @@ Stories in Storybook
 
 - Read-only space
 - Viewer in a read-only space
+- Suggestion in a read-only space
+- Suggestion with no saved text in a read-only space
 
 ## Loading and failure
 

@@ -264,6 +264,42 @@ function wordDiff(
   return merged;
 }
 
+export type LineRow =
+  | { kind: "unchanged" | "added" | "removed"; text: string }
+  | { kind: "changed"; spans: Span[] };
+
+function textLines(text: string) {
+  const lines = text.replace(/\r\n?/gu, "\n").split("\n");
+  return lines.at(-1) === "" ? lines.slice(0, -1) : lines;
+}
+
+/** Compares plain text line by line, reading no Markdown. */
+export function diffLines(previous: string, next: string) {
+  const budget = { remaining: maxAlignmentCells };
+  const before = textLines(previous);
+  const after = textLines(next);
+  const matches = matchingItems(before, after, budget);
+  matches.push({ before: before.length, after: after.length });
+  const rows: LineRow[] = [];
+  let i = 0;
+  let j = 0;
+  for (const match of matches) {
+    while (i < match.before || j < match.after) {
+      const left = i < match.before ? before[i++] : undefined;
+      const right = j < match.after ? after[j++] : undefined;
+      if (left !== undefined && right !== undefined)
+        rows.push({ kind: "changed", spans: wordDiff(left, right, budget) });
+      else if (left !== undefined) rows.push({ kind: "removed", text: left });
+      else if (right !== undefined) rows.push({ kind: "added", text: right });
+    }
+    const same = before[match.before];
+    if (same !== undefined) rows.push({ kind: "unchanged", text: same });
+    i = match.before + 1;
+    j = match.after + 1;
+  }
+  return rows;
+}
+
 export type DiffRow =
   | { kind: "unchanged"; blocks: Block[] }
   | { kind: "changed"; before: Block; after: Block; spans: Span[] }

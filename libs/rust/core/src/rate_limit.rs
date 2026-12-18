@@ -54,7 +54,9 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateSession
         | WriteOperation::CreateSetupLink
         | WriteOperation::CreateTenant
+        | WriteOperation::AcceptTask
         | WriteOperation::DeclineAgent
+        | WriteOperation::DeclineTask
         | WriteOperation::DeleteAccount
         | WriteOperation::DeleteAgentFile
         | WriteOperation::DeleteExpiredAuthorizationCodes
@@ -80,6 +82,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RemoveAgent
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
+        | WriteOperation::ReturnTask
         | WriteOperation::RollBackKnowledgeEntry
         | WriteOperation::RotateJoinCode
         | WriteOperation::RuleKnowledge
