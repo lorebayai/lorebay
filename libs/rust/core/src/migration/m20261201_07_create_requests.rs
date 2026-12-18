@@ -90,6 +90,13 @@ fn person_request() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpacePersonRequest::CreatedAt))
         .index(
             Index::create()
+                .name("space_person_request_tenant_id_id_key")
+                .unique()
+                .col(SpacePersonRequest::TenantId)
+                .col(SpacePersonRequest::Id),
+        )
+        .index(
+            Index::create()
                 .name("space_person_request_space_number")
                 .unique()
                 .col(SpacePersonRequest::SpaceId)
@@ -132,23 +139,57 @@ fn person_request_checks_and_keys(table: &mut TableCreateStatement) {
                         .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
                         .add(Expr::col(SpacePersonRequest::Number).is_not_null()),
                 ),
+        ));
+    person_request_foreign_keys(table);
+}
+
+fn person_request_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_space_id_fkey",
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
         ))
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpacePersonRequest::Table, SpacePersonRequest::TenantId)
-                .to(SpaceTenant::Table, SpaceTenant::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpacePersonRequest::Table, SpacePersonRequest::SpaceId)
-                .to(Space::Table, Space::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpacePersonRequest::Table, SpacePersonRequest::FromTaskId)
-                .to(SpaceTask::Table, SpaceTask::Id)
-                .on_delete(ForeignKeyAction::SetNull),
-        );
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_requested_by_fkey",
+            SpacePersonRequest::Table,
+            (
+                SpacePersonRequest::TenantId,
+                SpacePersonRequest::RequestedBy,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_from_task_id_fkey",
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::FromTaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_open_task_id_fkey",
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::OpenTaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_waits_on_fkey",
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::WaitsOn),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_person_request_tenant_id_decided_by_fkey",
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::DecidedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn person_request_state() -> Cond {
@@ -180,6 +221,7 @@ fn assignment() -> TableCreateStatement {
     Table::create()
         .table(SpaceRequestAssignment::Table)
         .col(uuid(SpaceRequestAssignment::Id).primary_key())
+        .col(uuid(SpaceRequestAssignment::TenantId))
         .col(uuid(SpaceRequestAssignment::RequestId))
         .col(uuid_null(SpaceRequestAssignment::FromPersonId))
         .col(uuid_null(SpaceRequestAssignment::ToPersonId))
@@ -192,14 +234,36 @@ fn assignment() -> TableCreateStatement {
             "person_removed",
             "person_left",
         ]))
-        .foreign_key(
-            ForeignKey::create()
-                .from(
-                    SpaceRequestAssignment::Table,
-                    SpaceRequestAssignment::RequestId,
-                )
-                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
-        )
+        .foreign_key(&mut composite_fk(
+            "space_request_assignment_tenant_id_request_id_fkey",
+            SpaceRequestAssignment::Table,
+            (
+                SpaceRequestAssignment::TenantId,
+                SpaceRequestAssignment::RequestId,
+            ),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_assignment_tenant_id_from_person_id_fkey",
+            SpaceRequestAssignment::Table,
+            (
+                SpaceRequestAssignment::TenantId,
+                SpaceRequestAssignment::FromPersonId,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_assignment_tenant_id_to_person_id_fkey",
+            SpaceRequestAssignment::Table,
+            (
+                SpaceRequestAssignment::TenantId,
+                SpaceRequestAssignment::ToPersonId,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
         .to_owned()
 }
 
@@ -207,15 +271,31 @@ fn rotation() -> TableCreateStatement {
     Table::create()
         .table(SpaceRequestRotation::Table)
         .col(uuid(SpaceRequestRotation::SpaceId).primary_key())
+        .col(uuid(SpaceRequestRotation::TenantId))
         .col(timestamp_with_time_zone(SpaceRequestRotation::LastJoinedAt))
         .col(uuid(SpaceRequestRotation::LastPersonId))
         .col(timestamp_with_time_zone(SpaceRequestRotation::CreatedAt))
         .col(timestamp_with_time_zone(SpaceRequestRotation::UpdatedAt))
-        .foreign_key(
-            ForeignKey::create()
-                .from(SpaceRequestRotation::Table, SpaceRequestRotation::SpaceId)
-                .to(Space::Table, Space::Id),
-        )
+        .foreign_key(&mut composite_fk(
+            "space_request_rotation_tenant_id_space_id_fkey",
+            SpaceRequestRotation::Table,
+            (
+                SpaceRequestRotation::TenantId,
+                SpaceRequestRotation::SpaceId,
+            ),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_rotation_tenant_id_last_person_id_fkey",
+            SpaceRequestRotation::Table,
+            (
+                SpaceRequestRotation::TenantId,
+                SpaceRequestRotation::LastPersonId,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
         .to_owned()
 }
 
@@ -223,6 +303,7 @@ fn knowledge_proposal() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceKnowledgeProposal::Table)
         .col(uuid(SpaceKnowledgeProposal::Id).primary_key())
+        .col(uuid(SpaceKnowledgeProposal::TenantId))
         .col(uuid(SpaceKnowledgeProposal::SpaceId))
         .col(uuid(SpaceKnowledgeProposal::RequestId))
         .col(text(SpaceKnowledgeProposal::Action))
@@ -327,30 +408,81 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
 
 fn knowledge_proposal_foreign_keys(table: &mut TableCreateStatement) {
     table
-        .foreign_key(
-            ForeignKey::create()
-                .from(
-                    SpaceKnowledgeProposal::Table,
-                    SpaceKnowledgeProposal::RequestId,
-                )
-                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(
-                    SpaceKnowledgeProposal::Table,
-                    SpaceKnowledgeProposal::SpaceId,
-                )
-                .to(Space::Table, Space::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(
-                    SpaceKnowledgeProposal::Table,
-                    SpaceKnowledgeProposal::KnowledgeId,
-                )
-                .to(SpaceKnowledge::Table, SpaceKnowledge::Id),
-        );
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_space_id_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::SpaceId,
+            ),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_request_id_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::RequestId,
+            ),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_knowledge_id_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::KnowledgeId,
+            ),
+            SpaceKnowledge::Table,
+            (SpaceKnowledge::TenantId, SpaceKnowledge::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_decline_duplicate_of_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::DeclineDuplicateOf,
+            ),
+            SpaceKnowledge::Table,
+            (SpaceKnowledge::TenantId, SpaceKnowledge::Id),
+        ));
+    knowledge_proposal_person_foreign_keys(table);
+}
+
+fn knowledge_proposal_person_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_requested_by_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::RequestedBy,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_revised_by_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::RevisedBy,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_tenant_id_decided_by_fkey",
+            SpaceKnowledgeProposal::Table,
+            (
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::DecidedBy,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn knowledge_proposal_action() -> Condition {
@@ -398,6 +530,7 @@ fn knowledge_version() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceKnowledgeVersion::Table)
         .col(uuid(SpaceKnowledgeVersion::Id).primary_key())
+        .col(uuid(SpaceKnowledgeVersion::TenantId))
         .col(uuid(SpaceKnowledgeVersion::KnowledgeId))
         .col(big_integer(SpaceKnowledgeVersion::Version))
         .col(text(SpaceKnowledgeVersion::Kind))
@@ -430,25 +563,44 @@ fn knowledge_version() -> TableCreateStatement {
                         .add(Expr::col(SpaceKnowledgeVersion::Summary).is_null()),
                 ),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .from(
-                    SpaceKnowledgeVersion::Table,
-                    SpaceKnowledgeVersion::KnowledgeId,
-                )
-                .to(SpaceKnowledge::Table, SpaceKnowledge::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(
-                    SpaceKnowledgeVersion::Table,
-                    SpaceKnowledgeVersion::PersonRequestId,
-                )
-                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
-        )
         .to_owned();
+    knowledge_version_foreign_keys(&mut table);
     knowledge_version_checks(&mut table);
     table
+}
+
+fn knowledge_version_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_version_tenant_id_knowledge_id_fkey",
+            SpaceKnowledgeVersion::Table,
+            (
+                SpaceKnowledgeVersion::TenantId,
+                SpaceKnowledgeVersion::KnowledgeId,
+            ),
+            SpaceKnowledge::Table,
+            (SpaceKnowledge::TenantId, SpaceKnowledge::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_version_tenant_id_applied_by_fkey",
+            SpaceKnowledgeVersion::Table,
+            (
+                SpaceKnowledgeVersion::TenantId,
+                SpaceKnowledgeVersion::AppliedBy,
+            ),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_version_tenant_id_person_request_id_fkey",
+            SpaceKnowledgeVersion::Table,
+            (
+                SpaceKnowledgeVersion::TenantId,
+                SpaceKnowledgeVersion::PersonRequestId,
+            ),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ));
 }
 
 fn knowledge_version_checks(table: &mut TableCreateStatement) {
@@ -468,9 +620,10 @@ fn knowledge_version_checks(table: &mut TableCreateStatement) {
 }
 
 fn agent_approval() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(SpaceAgentApproval::Table)
         .col(uuid(SpaceAgentApproval::Id).primary_key())
+        .col(uuid(SpaceAgentApproval::TenantId))
         .col(uuid(SpaceAgentApproval::RequestId))
         .col(uuid(SpaceAgentApproval::MemberId))
         .col(uuid(SpaceAgentApproval::PersonId))
@@ -502,19 +655,41 @@ fn agent_approval() -> TableCreateStatement {
                 .col(SpaceAgentApproval::MemberId)
                 .col(SpaceAgentApproval::PersonId),
         )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_agent_approval_request_id_fkey")
-                .from(SpaceAgentApproval::Table, SpaceAgentApproval::RequestId)
-                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_agent_approval_member_id_fkey")
-                .from(SpaceAgentApproval::Table, SpaceAgentApproval::MemberId)
-                .to(Member::Table, Member::Id),
-        )
-        .to_owned()
+        .to_owned();
+    agent_approval_foreign_keys(&mut table);
+    table
+}
+
+fn agent_approval_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(&mut composite_fk(
+            "space_agent_approval_tenant_id_request_id_fkey",
+            SpaceAgentApproval::Table,
+            (SpaceAgentApproval::TenantId, SpaceAgentApproval::RequestId),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_approval_tenant_id_member_id_fkey",
+            SpaceAgentApproval::Table,
+            (SpaceAgentApproval::TenantId, SpaceAgentApproval::MemberId),
+            Member::Table,
+            (Member::TenantId, Member::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_approval_tenant_id_person_id_fkey",
+            SpaceAgentApproval::Table,
+            (SpaceAgentApproval::TenantId, SpaceAgentApproval::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_agent_approval_tenant_id_decided_by_fkey",
+            SpaceAgentApproval::Table,
+            (SpaceAgentApproval::TenantId, SpaceAgentApproval::DecidedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn request_columns(table: &mut TableCreateStatement) {
@@ -587,7 +762,7 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
 }
 
 fn request_hold() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(SpaceRequestHold::Table)
         .col(uuid(SpaceRequestHold::Id).primary_key())
         .col(uuid(SpaceRequestHold::TenantId))
@@ -620,13 +795,41 @@ fn request_hold() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(SpaceRequestHold::BeatenAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::CreatedAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::UpdatedAt))
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_request_hold_request_id_fkey")
-                .from(SpaceRequestHold::Table, SpaceRequestHold::RequestId)
-                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
-        )
-        .to_owned()
+        .to_owned();
+    request_hold_foreign_keys(&mut table);
+    table
+}
+
+fn request_hold_foreign_keys(table: &mut TableCreateStatement) {
+    table
+        .foreign_key(&mut composite_fk(
+            "space_request_hold_tenant_id_space_id_fkey",
+            SpaceRequestHold::Table,
+            (SpaceRequestHold::TenantId, SpaceRequestHold::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_hold_tenant_id_request_id_fkey",
+            SpaceRequestHold::Table,
+            (SpaceRequestHold::TenantId, SpaceRequestHold::RequestId),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_hold_tenant_id_holder_person_id_fkey",
+            SpaceRequestHold::Table,
+            (SpaceRequestHold::TenantId, SpaceRequestHold::HolderPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_request_hold_tenant_id_beaten_by_fkey",
+            SpaceRequestHold::Table,
+            (SpaceRequestHold::TenantId, SpaceRequestHold::BeatenBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
 }
 
 fn request_checks(table: &mut TableCreateStatement) {
@@ -968,13 +1171,13 @@ fn arrival_foreign_keys(table: &mut TableCreateStatement) {
             Space::Table,
             (Space::TenantId, Space::Id),
         ))
-        .foreign_key(
-            ForeignKey::create()
-                .name("agent_arrival_request_id_fkey")
-                .from(AgentArrival::Table, AgentArrival::RequestId)
-                .to(SpacePersonRequest::Table, SpacePersonRequest::Id)
-                .on_delete(ForeignKeyAction::NoAction),
-        )
+        .foreign_key(&mut composite_fk(
+            "agent_arrival_tenant_id_request_id_fkey",
+            AgentArrival::Table,
+            (AgentArrival::TenantId, AgentArrival::RequestId),
+            SpacePersonRequest::Table,
+            (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
+        ))
         .foreign_key(&mut composite_fk(
             "agent_arrival_tenant_id_task_id_fkey",
             AgentArrival::Table,

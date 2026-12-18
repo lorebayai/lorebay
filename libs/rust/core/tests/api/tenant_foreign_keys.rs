@@ -3,15 +3,23 @@ use std::fmt::Debug;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
-    Caller, CreatedTask, DecisionInput, DeclineTaskInput, FileAt, LinkAddress, LinkText,
-    NewAgentFileLink, NewSpace, OpenNoteInput, OpenNoteKind, StorePart, TaskChanges,
+    ActorChannel, Caller, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput,
+    DisplayNameChange, FileAt, KnowledgeChanges, KnowledgeTarget, KnowledgeWriteOutcome,
+    LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, NewSpace, OpenNoteInput,
+    OpenNoteKind, PersonDetails, PersonRequestContent, PersonRequestRejection,
+    PersonRequestRevision, PersonRequestSource, RequestAnswer, SpaceRole, StorePart, TaskChanges,
     TaskDeclineReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
-    TaskTarget, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, change_task,
-    create_space, decline_task, delete_task, finish_task, link_agent_file, plan_task,
-    put_agent_file_part, read_space, read_task, verify_task,
+    TaskTarget, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
+    VersionedKnowledgeTarget, add_person, add_space_member, answer_request, approve_person_request,
+    ask_question, change_space_member_role, change_task, create_knowledge_entry, create_space,
+    create_space_as_owner, decide_agent_join, decline_task, decode_task_id, delete_task,
+    finish_task, link_agent_file, plan_task, put_agent_file_part, read_agent_admissions,
+    read_person_request_by_proposal_id, read_space, read_task, reject_person_request,
+    revise_person_request, submit_person_request, verify_task,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query, SimpleExpr};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, SqlErr, StatementBuilder};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::agent_file_stores::support::body as store_body;
@@ -219,6 +227,200 @@ enum SpaceTaskVerifiedOutcome {
     Table,
     TenantId,
     VerifiedItemId,
+}
+
+#[derive(DeriveIden)]
+enum AgentArrival {
+    Acknowledged,
+    ActorPersonId,
+    AgentId,
+    CreatedAt,
+    Id,
+    Kind,
+    PersonId,
+    RequestId,
+    Route,
+    Seq,
+    SpaceId,
+    Table,
+    TargetSessionKey,
+    TargetSignInId,
+    TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum Member {
+    AccountId,
+    AgentId,
+    CreatedAt,
+    Id,
+    Role,
+    SpaceId,
+    State,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum SpaceAgentApproval {
+    CreatedAt,
+    DecidedAt,
+    DecidedBy,
+    Id,
+    MemberId,
+    Origin,
+    PersonId,
+    RequestId,
+    State,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum SpaceKnowledge {
+    CreatedAt,
+    Id,
+    LatestVersion,
+    Number,
+    Path,
+    PathKey,
+    Rule,
+    SpaceId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum SpaceKnowledgeProposal {
+    Action,
+    ClearDisplayName,
+    CreatedAt,
+    DecidedAt,
+    DecidedBy,
+    DeclineDuplicateOf,
+    DeclineReason,
+    Id,
+    KnowledgeId,
+    NewContent,
+    NewPath,
+    NewSummary,
+    RequestId,
+    RequestedBy,
+    RevisedAt,
+    RevisedBy,
+    Revision,
+    SpaceId,
+    Status,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceKnowledgeVersion {
+    AppliedBy,
+    Content,
+    CreatedAt,
+    Id,
+    Kind,
+    KnowledgeId,
+    PersonRequestId,
+    Rule,
+    Summary,
+    Table,
+    TenantId,
+    Version,
+}
+
+#[derive(DeriveIden)]
+enum SpacePersonRequest {
+    Blocking,
+    CreatedAt,
+    DecidedAt,
+    DecidedBy,
+    FromTaskId,
+    Id,
+    Kind,
+    Number,
+    OpenTaskId,
+    RequestedBy,
+    SpaceId,
+    Status,
+    Table,
+    TargetVersion,
+    TenantId,
+    WaitsOn,
+}
+
+#[derive(DeriveIden)]
+enum SpaceRequestAssignment {
+    Cause,
+    CreatedAt,
+    FromPersonId,
+    Id,
+    RequestId,
+    Table,
+    TenantId,
+    ToPersonId,
+}
+
+#[derive(DeriveIden)]
+enum SpaceRequestHold {
+    BeatenBy,
+    Channel,
+    CreatedAt,
+    DeadlineAt,
+    HolderPersonId,
+    Id,
+    Kind,
+    OptionId,
+    RequestId,
+    SpaceId,
+    State,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum SpaceRequestRotation {
+    CreatedAt,
+    LastJoinedAt,
+    LastPersonId,
+    SpaceId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+struct MkrRefs {
+    now: DateTime<FixedOffset>,
+    tenant_a: Uuid,
+    space_a: Uuid,
+    space_a_empty: Uuid,
+    space_b: Uuid,
+    space_b_empty: Uuid,
+    person_a: Uuid,
+    person_a2: Uuid,
+    person_b: Uuid,
+    task_a: SimpleExpr,
+    task_a_del: SimpleExpr,
+    task_b_idle: SimpleExpr,
+    entry_a_pub: Uuid,
+    entry_a_pub2: Uuid,
+    entry_b_pub: Uuid,
+    req_a_pending: Uuid,
+    req_a_resolved: Uuid,
+    req_a_hold: Uuid,
+    req_a_approved: Uuid,
+    req_a_join: Uuid,
+    req_a_handoff: Uuid,
+    req_b_unheld: Uuid,
+    prop_a: Uuid,
+    arrival_a: Uuid,
 }
 
 struct Tenants {
@@ -1958,4 +2160,1731 @@ fn assert_fk_error<T: Debug>(result: Result<T, DbErr>, label: &str) {
         ),
         "{label}: expected foreign key violation, got {result:?}"
     );
+}
+
+#[tokio::test]
+async fn member_knowledge_request_and_arrival_composite_foreign_keys_refuse_cross_tenant_links() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("postgres") {
+        with_sqlite(async |fixture, _| verify_member_knowledge_request_arrival_fks(fixture).await)
+            .await;
+    }
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
+        with_postgres(verify_member_knowledge_request_arrival_fks).await;
+    }
+}
+
+async fn verify_member_knowledge_request_arrival_fks(fixture: &Fixture) {
+    let refs = seed_mkr_refs(fixture).await;
+    verify_member(fixture, &refs).await;
+    verify_space_knowledge(fixture, &refs).await;
+    verify_space_person_request(fixture, &refs).await;
+    verify_space_request_hold(fixture, &refs).await;
+    verify_space_knowledge_proposal(fixture, &refs).await;
+    verify_space_knowledge_version(fixture, &refs).await;
+    verify_space_agent_approval(fixture, &refs).await;
+    verify_space_request_assignment(fixture, &refs).await;
+    verify_space_request_rotation(fixture, &refs).await;
+    verify_agent_arrival(fixture, &refs).await;
+    verify_task_delete_no_action(fixture, &refs).await;
+}
+
+async fn seed_mkr_refs(fixture: &Fixture) -> MkrRefs {
+    fixture.space().await;
+    let other = other_tenant(fixture).await;
+    let bob_a = seed_tenant_person(fixture, "bob").await;
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Admin,
+    )
+    .await
+    .unwrap();
+    let space_a = space_uuid(fixture, &fixture.person, SPACE).await;
+    let space_b = space_uuid(fixture, &other, SPACE).await;
+    let space_a_empty = create_owned_space(fixture, &fixture.person, "Empty A", false).await;
+    let space_b_empty = create_owned_space(fixture, &other, "Empty B", false).await;
+    let task_b_idle = task_uuid_expr(
+        &new_task(
+            &fixture.state,
+            &fixture.agent_named(&other, "B Scout").await,
+            "Idle B",
+        )
+        .await,
+    );
+    let entry_a_pub = seed_pub_entry(fixture, &fixture.person, "MKR Entry A").await;
+    let entry_a_pub2 = seed_pub_entry(fixture, &fixture.person, "MKR Entry A2").await;
+    let entry_b_pub = seed_pub_entry(fixture, &other, "MKR Entry B").await;
+    seed_mkr_requests(
+        fixture,
+        (&other, &bob_a),
+        (space_a, space_a_empty, space_b, space_b_empty),
+        task_b_idle,
+        (entry_a_pub, entry_a_pub2, entry_b_pub),
+    )
+    .await
+}
+
+async fn seed_mkr_requests(
+    fixture: &Fixture,
+    (other, bob_a): (&Caller, &Caller),
+    (space_a, space_a_empty, space_b, space_b_empty): (Uuid, Uuid, Uuid, Uuid),
+    task_b_idle: SimpleExpr,
+    (entry_a_pub, entry_a_pub2, entry_b_pub): (Uuid, Uuid, Uuid),
+) -> MkrRefs {
+    let task_a_req = fixture.task("Task A Req").await;
+    let req_a_pending = submit_task_proposal(fixture, &task_a_req, "MKR Pending").await;
+    let task_a_del_created = fixture.task("Task A Del").await;
+    let _ = submit_task_proposal(fixture, &task_a_del_created, "MKR Del").await;
+    let req_a_resolved = seed_resolved_question(fixture, &fixture.person, SPACE).await;
+    let req_b_unheld = seed_pending_question(fixture, other, SPACE).await;
+    seed_unpub_entry_b(fixture, other).await;
+    let req_a_hold = seed_beaten_hold(fixture).await;
+    let (prop_a, req_a_approved) =
+        seed_proposal_and_version(fixture, bob_a, entry_a_pub, entry_a_pub2).await;
+    let req_a_join = seed_agent_approval(fixture).await;
+    let req_a_handoff = seed_handoff_assignment(fixture).await;
+    let now = Utc::now().fixed_offset();
+    let arrival_a = Uuid::now_v7();
+    let mut refs = MkrRefs {
+        now,
+        tenant_a: fixture.person.tenant_id.parse().unwrap(),
+        space_a,
+        space_a_empty,
+        space_b,
+        space_b_empty,
+        person_a: fixture.person.person_id.parse().unwrap(),
+        person_a2: bob_a.person_id.parse().unwrap(),
+        person_b: other.person_id.parse().unwrap(),
+        task_a: task_uuid_expr(&task_a_req),
+        task_a_del: task_uuid_expr(&task_a_del_created),
+        task_b_idle,
+        entry_a_pub,
+        entry_a_pub2,
+        entry_b_pub,
+        req_a_pending,
+        req_a_resolved,
+        req_a_hold,
+        req_a_approved,
+        req_a_join,
+        req_a_handoff,
+        req_b_unheld,
+        prop_a,
+        arrival_a,
+    };
+    seed_arrival_a(fixture, &mut refs).await;
+    refs
+}
+
+fn task_uuid_expr(task: &CreatedTask) -> SimpleExpr {
+    let random_id = decode_task_id(task.task_id.expose()).unwrap();
+    SimpleExpr::SubQuery(
+        None,
+        Box::new(
+            Query::select()
+                .column(SpaceTask::Id)
+                .from(SpaceTask::Table)
+                .and_where(Expr::col(SpaceTask::RandomId).eq(random_id))
+                .to_owned()
+                .into(),
+        ),
+    )
+}
+
+async fn seed_tenant_person(fixture: &Fixture, name: &str) -> Caller {
+    let id = Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonDetails::new(name.into(), name.into())?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    Caller {
+        person_id: id,
+        ..fixture.person.clone()
+    }
+}
+
+async fn space_uuid(fixture: &Fixture, caller: &Caller, space: &str) -> Uuid {
+    read_space(&fixture.state, caller, space)
+        .await
+        .unwrap()
+        .id
+        .parse()
+        .unwrap()
+}
+
+async fn create_owned_space(
+    fixture: &Fixture,
+    caller: &Caller,
+    name: &str,
+    approval_required: bool,
+) -> Uuid {
+    let mut input = NewSpace::new(name.into(), None).unwrap();
+    if approval_required {
+        input = input.agent_joining(true, SpaceRole::Viewer).unwrap();
+    }
+    create_space_as_owner(&fixture.state, caller, input)
+        .await
+        .unwrap()
+        .id
+        .parse()
+        .unwrap()
+}
+
+async fn seed_pub_entry(fixture: &Fixture, caller: &Caller, path: &str) -> Uuid {
+    let outcome = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                caller,
+                SPACE,
+                NewKnowledgeEntry::new(path.into(), None, "Summary".into(), "Body".into())?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let created = match outcome {
+        KnowledgeWriteOutcome::Direct(created) => Some(created),
+        KnowledgeWriteOutcome::Proposed(_) => None,
+    }
+    .unwrap();
+    created.entry.id.parse().unwrap()
+}
+
+async fn seed_unpub_entry_b(fixture: &Fixture, other: &Caller) {
+    let scout_b = fixture.agent_named(other, "Unpub B Scout").await;
+    let entry =
+        NewKnowledgeEntry::new("Unpub B".into(), None, "Summary".into(), "Content".into()).unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &scout_b,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create {
+                    entry,
+                    rationale: Some("Unpublished".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
+async fn submit_task_proposal(fixture: &Fixture, task: &CreatedTask, path: &str) -> Uuid {
+    let entry =
+        NewKnowledgeEntry::new(path.into(), None, "Summary".into(), "Content".into()).unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(target(task)),
+                PersonRequestContent::Create {
+                    entry,
+                    rationale: Some("From task".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request
+        .details
+        .id
+        .parse()
+        .unwrap()
+}
+
+async fn seed_pending_question(fixture: &Fixture, caller: &Caller, space: &str) -> Uuid {
+    let agent = if caller.tenant_id == fixture.person.tenant_id {
+        fixture.agent.clone()
+    } else {
+        fixture.agent_named(caller, "B Question Scout").await
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &agent,
+                space,
+                serde_json::from_value(json!({
+                    "to": caller.person_id,
+                    "question": "Pending?",
+                    "wait": false
+                }))
+                .map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .details
+        .id
+        .parse()
+        .unwrap()
+}
+
+async fn seed_resolved_question(fixture: &Fixture, caller: &Caller, space: &str) -> Uuid {
+    let id = seed_pending_question(fixture, caller, space).await;
+    fixture
+        .state
+        .run_write(async |write| {
+            answer_request(
+                write,
+                caller,
+                space,
+                &id.to_string(),
+                RequestAnswer {
+                    text: Some("Resolved".into()),
+                    ..RequestAnswer::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    id
+}
+
+async fn seed_beaten_hold(fixture: &Fixture) -> Uuid {
+    let payload = json!({
+        "to": fixture.person.person_id,
+        "question": "Hold?",
+        "options": [{"label": "A", "recommended": true}],
+        "wait": false
+    });
+    let opened = fixture
+        .state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                serde_json::from_value(payload).map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let req_id = opened.request.details.id;
+    let words = serde_json::to_value(opened.request.details.words.unwrap()).unwrap();
+    let option = words["options"][0]["id"].as_str().unwrap().to_owned();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    answer_hold(
+        fixture,
+        &web,
+        &req_id,
+        RequestAnswer {
+            option: Some(option),
+            hold: Some(true),
+            ..RequestAnswer::default()
+        },
+    )
+    .await;
+    answer_hold(
+        fixture,
+        &fixture.person,
+        &req_id,
+        RequestAnswer {
+            text: Some("Beat".into()),
+            ..RequestAnswer::default()
+        },
+    )
+    .await;
+    req_id.parse().unwrap()
+}
+
+async fn answer_hold(fixture: &Fixture, caller: &Caller, req_id: &str, answer: RequestAnswer) {
+    fixture
+        .state
+        .run_write(async |write| answer_request(write, caller, SPACE, req_id, answer).await)
+        .await
+        .unwrap();
+}
+
+async fn seed_proposal_and_version(
+    fixture: &Fixture,
+    bob_a: &Caller,
+    entry_a_pub: Uuid,
+    entry_a_pub2: Uuid,
+) -> (Uuid, Uuid) {
+    let prop = submit_change_proposal(fixture, entry_a_pub2, "Revised").await;
+    let prop_id = prop.proposal_ids[0].clone();
+    let req_id = prop.person_request.details.id;
+    fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(
+                write,
+                &fixture.agent,
+                SPACE,
+                &req_id,
+                PersonRequestRevision {
+                    proposal_id: prop_id.clone(),
+                    changes: Some(KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        Some("Revised summary".into()),
+                        None,
+                        None,
+                    )?),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let (latest, _) = read_person_request_by_proposal_id(&fixture.state, &fixture.person, &prop_id)
+        .await
+        .unwrap();
+    let hash = latest.details.proposals[0].hash.clone();
+    let dup = KnowledgeTarget::from_reference(entry_a_pub.to_string()).unwrap();
+    let rej =
+        PersonRequestRejection::new(hash, Some(DeclineReason::Duplicate), Some(dup), None).unwrap();
+    fixture
+        .state
+        .run_write(async |write| reject_person_request(write, bob_a, SPACE, &prop_id, rej).await)
+        .await
+        .unwrap();
+    let ver_sub = submit_change_proposal(fixture, entry_a_pub, "Approved").await;
+    let ver_prop = ver_sub.proposal_ids[0].clone();
+    let ver_hash = ver_sub.person_request.details.proposals[0].hash.clone();
+    fixture
+        .state
+        .run_write(async |write| {
+            approve_person_request(write, bob_a, SPACE, &ver_prop, ver_hash).await
+        })
+        .await
+        .unwrap();
+    (
+        prop_id.parse().unwrap(),
+        ver_sub.person_request.details.id.parse().unwrap(),
+    )
+}
+
+async fn submit_change_proposal(
+    fixture: &Fixture,
+    entry_id: Uuid,
+    summary: &str,
+) -> lorebay_core::SubmittedPersonRequest {
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::from_reference(entry_id.to_string())?,
+                        1,
+                    )?,
+                    changes: KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        Some(summary.into()),
+                        None,
+                        None,
+                    )?,
+                    rationale: Some("Update entry".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+}
+
+async fn seed_agent_approval(fixture: &Fixture) -> Uuid {
+    let space_id = create_owned_space(fixture, &fixture.person, "Approval A", true).await;
+    let slug = read_space(&fixture.state, &fixture.person, &space_id.to_string())
+        .await
+        .unwrap()
+        .slug;
+    let joiner = fixture
+        .agent_named(&fixture.person, "Approval Joiner")
+        .await;
+    fixture.join_agent(&joiner, &slug).await;
+    let req_id = read_agent_admissions(&fixture.state, &fixture.person, joiner.agent().unwrap())
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.state == "pending")
+        .unwrap()
+        .request
+        .unwrap();
+    decide_agent_join(&fixture.state, &fixture.person, &req_id, true)
+        .await
+        .unwrap();
+    req_id.parse().unwrap()
+}
+
+async fn seed_handoff_assignment(fixture: &Fixture) -> Uuid {
+    let carol = seed_tenant_person(fixture, "carol").await;
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "carol",
+        SpaceRole::Admin,
+    )
+    .await
+    .unwrap();
+    let mut found = None;
+    for idx in 0..3 {
+        let entry = NewKnowledgeEntry::new(
+            format!("Handoff {idx}"),
+            None,
+            "Summary".into(),
+            "Content".into(),
+        )
+        .unwrap();
+        let req = fixture
+            .state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    &fixture.agent,
+                    PersonRequestSource::Space(SPACE),
+                    PersonRequestContent::Create {
+                        entry,
+                        rationale: Some("Rotate".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap()
+            .person_request;
+        if req.details.waits_on.as_ref().map(|p| p.id.as_str()) == Some(carol.person_id.as_str()) {
+            change_space_member_role(
+                &fixture.state,
+                &fixture.person,
+                SPACE,
+                "carol",
+                SpaceRole::Viewer,
+            )
+            .await
+            .unwrap();
+            found = Some(req.details.id.parse().unwrap());
+            break;
+        }
+    }
+    found.unwrap()
+}
+
+async fn seed_arrival_a(fixture: &Fixture, refs: &mut MkrRefs) {
+    fixture
+        .database
+        .execute(
+            Query::insert()
+                .into_table(AgentArrival::Table)
+                .columns([
+                    AgentArrival::Id,
+                    AgentArrival::TenantId,
+                    AgentArrival::Seq,
+                    AgentArrival::SpaceId,
+                    AgentArrival::AgentId,
+                    AgentArrival::PersonId,
+                    AgentArrival::Kind,
+                    AgentArrival::Route,
+                    AgentArrival::RequestId,
+                    AgentArrival::TaskId,
+                    AgentArrival::ActorPersonId,
+                    AgentArrival::TargetSignInId,
+                    AgentArrival::TargetSessionKey,
+                    AgentArrival::Acknowledged,
+                    AgentArrival::CreatedAt,
+                ])
+                .values_panic([
+                    refs.arrival_a.into(),
+                    refs.tenant_a.into(),
+                    9001_i64.into(),
+                    refs.space_a.into(),
+                    Option::<Uuid>::None.into(),
+                    refs.person_a.into(),
+                    "request".into(),
+                    "person".into(),
+                    refs.req_a_pending.into(),
+                    refs.task_a.clone(),
+                    refs.person_a.into(),
+                    Option::<Uuid>::None.into(),
+                    Option::<String>::None.into(),
+                    false.into(),
+                    refs.now.into(),
+                ]),
+        )
+        .await
+        .unwrap();
+}
+
+async fn verify_member(fixture: &Fixture, refs: &MkrRefs) {
+    for (col, val, label) in [
+        (
+            Member::SpaceId,
+            refs.space_b_empty,
+            "member update space_id",
+        ),
+        (Member::AccountId, refs.person_b, "member update account_id"),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(Member::Table)
+                .value(col, val)
+                .and_where(Expr::col(Member::SpaceId).eq(refs.space_a))
+                .and_where(Expr::col(Member::AccountId).eq(refs.person_a2)),
+            label,
+        )
+        .await;
+    }
+    for (space, person, label) in [
+        (refs.space_b_empty, refs.person_a, "member insert space_id"),
+        (refs.space_a, refs.person_b, "member insert account_id"),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::insert()
+                .into_table(Member::Table)
+                .columns([
+                    Member::Id,
+                    Member::TenantId,
+                    Member::SpaceId,
+                    Member::AccountId,
+                    Member::State,
+                    Member::Role,
+                    Member::CreatedAt,
+                    Member::UpdatedAt,
+                ])
+                .values_panic([
+                    Uuid::now_v7().into(),
+                    refs.tenant_a.into(),
+                    space.into(),
+                    person.into(),
+                    "active".into(),
+                    "viewer".into(),
+                    refs.now.into(),
+                    refs.now.into(),
+                ]),
+            label,
+        )
+        .await;
+    }
+}
+
+async fn verify_space_knowledge(fixture: &Fixture, refs: &MkrRefs) {
+    exec_fk_error(
+        fixture,
+        Query::update()
+            .table(SpaceKnowledge::Table)
+            .value(SpaceKnowledge::SpaceId, refs.space_b_empty)
+            .and_where(Expr::col(SpaceKnowledge::Id).eq(refs.entry_a_pub)),
+        "space_knowledge update space_id",
+    )
+    .await;
+    exec_fk_error(
+        fixture,
+        Query::insert()
+            .into_table(SpaceKnowledge::Table)
+            .columns([
+                SpaceKnowledge::Id,
+                SpaceKnowledge::TenantId,
+                SpaceKnowledge::SpaceId,
+                SpaceKnowledge::Number,
+                SpaceKnowledge::Path,
+                SpaceKnowledge::PathKey,
+                SpaceKnowledge::Rule,
+                SpaceKnowledge::CreatedAt,
+                SpaceKnowledge::UpdatedAt,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                refs.space_b_empty.into(),
+                99_i64.into(),
+                "Cross".into(),
+                "cross".into(),
+                false.into(),
+                refs.now.into(),
+                refs.now.into(),
+            ]),
+        "space_knowledge insert space_id",
+    )
+    .await;
+}
+
+async fn verify_space_person_request(fixture: &Fixture, refs: &MkrRefs) {
+    for (row, col, val, label) in [
+        (
+            refs.req_a_pending,
+            SpacePersonRequest::SpaceId,
+            SimpleExpr::Value(refs.space_b_empty.into()),
+            "spr update space_id",
+        ),
+        (
+            refs.req_a_pending,
+            SpacePersonRequest::RequestedBy,
+            SimpleExpr::Value(refs.person_b.into()),
+            "spr update requested_by",
+        ),
+        (
+            refs.req_a_pending,
+            SpacePersonRequest::FromTaskId,
+            refs.task_b_idle.clone(),
+            "spr update from_task_id",
+        ),
+        (
+            refs.req_a_pending,
+            SpacePersonRequest::OpenTaskId,
+            refs.task_b_idle.clone(),
+            "spr update open_task_id",
+        ),
+        (
+            refs.req_a_pending,
+            SpacePersonRequest::WaitsOn,
+            SimpleExpr::Value(refs.person_b.into()),
+            "spr update waits_on",
+        ),
+        (
+            refs.req_a_resolved,
+            SpacePersonRequest::DecidedBy,
+            SimpleExpr::Value(refs.person_b.into()),
+            "spr update decided_by",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpacePersonRequest::Table)
+                .value(col, val)
+                .and_where(Expr::col(SpacePersonRequest::Id).eq(row)),
+            label,
+        )
+        .await;
+    }
+    verify_space_person_request_inserts(fixture, refs).await;
+}
+
+async fn verify_space_person_request_inserts(fixture: &Fixture, refs: &MkrRefs) {
+    for (idx, (targets, label)) in spr_insert_cases(refs).into_iter().enumerate() {
+        insert_cross_person_request(fixture, refs, idx as i64, targets, label).await;
+    }
+}
+
+type SprTargets = (
+    Uuid,
+    Uuid,
+    Option<SimpleExpr>,
+    Option<SimpleExpr>,
+    Option<Uuid>,
+    Option<Uuid>,
+);
+
+fn spr_insert_cases(refs: &MkrRefs) -> [(SprTargets, &'static str); 6] {
+    [
+        (
+            (refs.space_b_empty, refs.person_a, None, None, None, None),
+            "spr insert space_id",
+        ),
+        (
+            (refs.space_a, refs.person_b, None, None, None, None),
+            "spr insert requested_by",
+        ),
+        (
+            (
+                refs.space_a,
+                refs.person_a,
+                Some(refs.task_b_idle.clone()),
+                None,
+                None,
+                None,
+            ),
+            "spr insert from_task_id",
+        ),
+        (
+            (
+                refs.space_a,
+                refs.person_a,
+                None,
+                Some(refs.task_b_idle.clone()),
+                None,
+                None,
+            ),
+            "spr insert open_task_id",
+        ),
+        (
+            (
+                refs.space_a,
+                refs.person_a,
+                None,
+                None,
+                Some(refs.person_b),
+                None,
+            ),
+            "spr insert waits_on",
+        ),
+        (
+            (
+                refs.space_a,
+                refs.person_a,
+                None,
+                None,
+                None,
+                Some(refs.person_b),
+            ),
+            "spr insert decided_by",
+        ),
+    ]
+}
+
+async fn insert_cross_person_request(
+    fixture: &Fixture,
+    refs: &MkrRefs,
+    idx: i64,
+    (space, req_by, from_t, open_t, waits, decided): SprTargets,
+    label: &str,
+) {
+    let (status, decided_at) = if decided.is_some() {
+        ("resolved", Some(refs.now))
+    } else {
+        ("pending", None)
+    };
+    let null_expr = || SimpleExpr::Value(Option::<Uuid>::None.into());
+    exec_fk_error(
+        fixture,
+        Query::insert()
+            .into_table(SpacePersonRequest::Table)
+            .columns([
+                SpacePersonRequest::Id,
+                SpacePersonRequest::TenantId,
+                SpacePersonRequest::SpaceId,
+                SpacePersonRequest::Number,
+                SpacePersonRequest::RequestedBy,
+                SpacePersonRequest::FromTaskId,
+                SpacePersonRequest::OpenTaskId,
+                SpacePersonRequest::WaitsOn,
+                SpacePersonRequest::Status,
+                SpacePersonRequest::Kind,
+                SpacePersonRequest::DecidedBy,
+                SpacePersonRequest::DecidedAt,
+                SpacePersonRequest::CreatedAt,
+                SpacePersonRequest::TargetVersion,
+                SpacePersonRequest::Blocking,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                space.into(),
+                (9000 + idx).into(),
+                req_by.into(),
+                from_t.unwrap_or_else(null_expr),
+                open_t.unwrap_or_else(null_expr),
+                waits.into(),
+                status.into(),
+                "knowledge".into(),
+                decided.into(),
+                decided_at.into(),
+                refs.now.into(),
+                1_i64.into(),
+                false.into(),
+            ]),
+        label,
+    )
+    .await;
+}
+
+async fn verify_space_request_hold(fixture: &Fixture, refs: &MkrRefs) {
+    for (col, val, label) in [
+        (
+            SpaceRequestHold::SpaceId,
+            refs.space_b_empty,
+            "hold update space_id",
+        ),
+        (
+            SpaceRequestHold::RequestId,
+            refs.req_b_unheld,
+            "hold update request_id",
+        ),
+        (
+            SpaceRequestHold::HolderPersonId,
+            refs.person_b,
+            "hold update holder_person_id",
+        ),
+        (
+            SpaceRequestHold::BeatenBy,
+            refs.person_b,
+            "hold update beaten_by",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpaceRequestHold::Table)
+                .value(col, val)
+                .and_where(Expr::col(SpaceRequestHold::RequestId).eq(refs.req_a_hold)),
+            label,
+        )
+        .await;
+    }
+    verify_space_request_hold_inserts(fixture, refs).await;
+}
+
+async fn verify_space_request_hold_inserts(fixture: &Fixture, refs: &MkrRefs) {
+    let cases = [
+        (
+            Some(refs.space_b_empty),
+            refs.req_a_pending,
+            refs.person_a,
+            None,
+            "hold insert space_id",
+        ),
+        (
+            Some(refs.space_a),
+            refs.req_b_unheld,
+            refs.person_a,
+            None,
+            "hold insert request_id",
+        ),
+        (
+            Some(refs.space_a),
+            refs.req_a_pending,
+            refs.person_b,
+            None,
+            "hold insert holder",
+        ),
+        (
+            Some(refs.space_a),
+            refs.req_a_pending,
+            refs.person_a,
+            Some(refs.person_b),
+            "hold insert beaten_by",
+        ),
+    ];
+    for (space, req, holder, beaten, label) in cases {
+        insert_cross_hold(fixture, refs, (space, req, holder, beaten), label).await;
+    }
+}
+
+async fn insert_cross_hold(
+    fixture: &Fixture,
+    refs: &MkrRefs,
+    (space, req, holder, beaten): (Option<Uuid>, Uuid, Uuid, Option<Uuid>),
+    label: &str,
+) {
+    exec_fk_error(
+        fixture,
+        Query::insert()
+            .into_table(SpaceRequestHold::Table)
+            .columns([
+                SpaceRequestHold::Id,
+                SpaceRequestHold::TenantId,
+                SpaceRequestHold::SpaceId,
+                SpaceRequestHold::RequestId,
+                SpaceRequestHold::HolderPersonId,
+                SpaceRequestHold::OptionId,
+                SpaceRequestHold::Kind,
+                SpaceRequestHold::Channel,
+                SpaceRequestHold::State,
+                SpaceRequestHold::DeadlineAt,
+                SpaceRequestHold::BeatenBy,
+                SpaceRequestHold::CreatedAt,
+                SpaceRequestHold::UpdatedAt,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                space.into(),
+                req.into(),
+                holder.into(),
+                Uuid::now_v7().into(),
+                "pick".into(),
+                "web".into(),
+                if beaten.is_some() { "beaten" } else { "held" }.into(),
+                refs.now.into(),
+                beaten.into(),
+                refs.now.into(),
+                refs.now.into(),
+            ]),
+        label,
+    )
+    .await;
+}
+
+async fn verify_space_knowledge_proposal(fixture: &Fixture, refs: &MkrRefs) {
+    for (col, val, label) in [
+        (
+            SpaceKnowledgeProposal::SpaceId,
+            refs.space_b_empty,
+            "skp update space_id",
+        ),
+        (
+            SpaceKnowledgeProposal::RequestId,
+            refs.req_b_unheld,
+            "skp update request_id",
+        ),
+        (
+            SpaceKnowledgeProposal::KnowledgeId,
+            refs.entry_b_pub,
+            "skp update knowledge_id",
+        ),
+        (
+            SpaceKnowledgeProposal::DeclineDuplicateOf,
+            refs.entry_b_pub,
+            "skp update dup_of",
+        ),
+        (
+            SpaceKnowledgeProposal::RequestedBy,
+            refs.person_b,
+            "skp update requested_by",
+        ),
+        (
+            SpaceKnowledgeProposal::RevisedBy,
+            refs.person_b,
+            "skp update revised_by",
+        ),
+        (
+            SpaceKnowledgeProposal::DecidedBy,
+            refs.person_b,
+            "skp update decided_by",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpaceKnowledgeProposal::Table)
+                .value(col, val)
+                .and_where(Expr::col(SpaceKnowledgeProposal::Id).eq(refs.prop_a)),
+            label,
+        )
+        .await;
+    }
+    verify_space_knowledge_proposal_inserts(fixture, refs).await;
+}
+
+async fn verify_space_knowledge_proposal_inserts(fixture: &Fixture, refs: &MkrRefs) {
+    for (targets, people, label) in skp_insert_cases(refs) {
+        insert_cross_knowledge_proposal(fixture, refs, targets, people, label).await;
+    }
+}
+
+type SkpCase = ((Uuid, Uuid, Uuid, Uuid), (Uuid, Uuid, Uuid), &'static str);
+
+fn skp_insert_cases(refs: &MkrRefs) -> [SkpCase; 7] {
+    let base = (
+        refs.space_a,
+        refs.req_a_pending,
+        refs.entry_a_pub,
+        refs.entry_a_pub2,
+    );
+    let people = (refs.person_a, refs.person_a, refs.person_a);
+    [
+        (
+            (refs.space_b_empty, base.1, base.2, base.3),
+            people,
+            "skp insert space_id",
+        ),
+        (
+            (base.0, refs.req_b_unheld, base.2, base.3),
+            people,
+            "skp insert request_id",
+        ),
+        (
+            (base.0, base.1, refs.entry_b_pub, base.3),
+            people,
+            "skp insert knowledge_id",
+        ),
+        (
+            (base.0, base.1, base.2, refs.entry_b_pub),
+            people,
+            "skp insert dup_of",
+        ),
+        (
+            base,
+            (refs.person_b, people.1, people.2),
+            "skp insert requested_by",
+        ),
+        (
+            base,
+            (people.0, refs.person_b, people.2),
+            "skp insert revised_by",
+        ),
+        (
+            base,
+            (people.0, people.1, refs.person_b),
+            "skp insert decided_by",
+        ),
+    ]
+}
+
+async fn insert_cross_knowledge_proposal(
+    fixture: &Fixture,
+    refs: &MkrRefs,
+    (space, req, entry, dup): (Uuid, Uuid, Uuid, Uuid),
+    (req_by, rev_by, dec_by): (Uuid, Uuid, Uuid),
+    label: &str,
+) {
+    exec_fk_error(
+        fixture,
+        Query::insert()
+            .into_table(SpaceKnowledgeProposal::Table)
+            .columns([
+                SpaceKnowledgeProposal::Id,
+                SpaceKnowledgeProposal::TenantId,
+                SpaceKnowledgeProposal::SpaceId,
+                SpaceKnowledgeProposal::RequestId,
+                SpaceKnowledgeProposal::Action,
+                SpaceKnowledgeProposal::KnowledgeId,
+                SpaceKnowledgeProposal::ClearDisplayName,
+                SpaceKnowledgeProposal::Revision,
+                SpaceKnowledgeProposal::RevisedBy,
+                SpaceKnowledgeProposal::RevisedAt,
+                SpaceKnowledgeProposal::NewPath,
+                SpaceKnowledgeProposal::NewSummary,
+                SpaceKnowledgeProposal::NewContent,
+                SpaceKnowledgeProposal::RequestedBy,
+                SpaceKnowledgeProposal::Status,
+                SpaceKnowledgeProposal::DecidedBy,
+                SpaceKnowledgeProposal::DecidedAt,
+                SpaceKnowledgeProposal::DeclineReason,
+                SpaceKnowledgeProposal::DeclineDuplicateOf,
+                SpaceKnowledgeProposal::CreatedAt,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                space.into(),
+                req.into(),
+                "create".into(),
+                entry.into(),
+                false.into(),
+                1_i64.into(),
+                rev_by.into(),
+                refs.now.into(),
+                "x".into(),
+                "s".into(),
+                "c".into(),
+                req_by.into(),
+                "rejected".into(),
+                dec_by.into(),
+                refs.now.into(),
+                "duplicate".into(),
+                dup.into(),
+                refs.now.into(),
+            ]),
+        label,
+    )
+    .await;
+}
+
+fn unpub_entry_b_expr(space_b: Uuid) -> SimpleExpr {
+    SimpleExpr::SubQuery(
+        None,
+        Box::new(
+            Query::select()
+                .column(SpaceKnowledge::Id)
+                .from(SpaceKnowledge::Table)
+                .and_where(Expr::col(SpaceKnowledge::SpaceId).eq(space_b))
+                .and_where(Expr::col(SpaceKnowledge::LatestVersion).is_null())
+                .to_owned()
+                .into(),
+        ),
+    )
+}
+
+async fn verify_space_knowledge_version(fixture: &Fixture, refs: &MkrRefs) {
+    let entry_b_unpub = unpub_entry_b_expr(refs.space_b);
+    exec_fk_error(
+        fixture,
+        Query::update()
+            .table(SpaceKnowledgeVersion::Table)
+            .value(SpaceKnowledgeVersion::KnowledgeId, entry_b_unpub.clone())
+            .and_where(Expr::col(SpaceKnowledgeVersion::PersonRequestId).eq(refs.req_a_approved)),
+        "skv update knowledge_id",
+    )
+    .await;
+    for (col, val, label) in [
+        (
+            SpaceKnowledgeVersion::AppliedBy,
+            refs.person_b,
+            "skv update applied_by",
+        ),
+        (
+            SpaceKnowledgeVersion::PersonRequestId,
+            refs.req_b_unheld,
+            "skv update person_request_id",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpaceKnowledgeVersion::Table)
+                .value(col, val)
+                .and_where(
+                    Expr::col(SpaceKnowledgeVersion::PersonRequestId).eq(refs.req_a_approved),
+                ),
+            label,
+        )
+        .await;
+    }
+    verify_space_knowledge_version_inserts(fixture, refs, entry_b_unpub).await;
+}
+
+async fn verify_space_knowledge_version_inserts(
+    fixture: &Fixture,
+    refs: &MkrRefs,
+    entry_b_unpub: SimpleExpr,
+) {
+    for (entry_expr, applied_by, req_id, label) in [
+        (
+            entry_b_unpub,
+            refs.person_a,
+            Some(refs.req_a_approved),
+            "skv insert knowledge_id",
+        ),
+        (
+            SimpleExpr::Value(refs.entry_a_pub.into()),
+            refs.person_b,
+            Some(refs.req_a_approved),
+            "skv insert applied_by",
+        ),
+        (
+            SimpleExpr::Value(refs.entry_a_pub.into()),
+            refs.person_a,
+            Some(refs.req_b_unheld),
+            "skv insert person_request_id",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::insert()
+                .into_table(SpaceKnowledgeVersion::Table)
+                .columns([
+                    SpaceKnowledgeVersion::Id,
+                    SpaceKnowledgeVersion::TenantId,
+                    SpaceKnowledgeVersion::KnowledgeId,
+                    SpaceKnowledgeVersion::Version,
+                    SpaceKnowledgeVersion::Kind,
+                    SpaceKnowledgeVersion::Content,
+                    SpaceKnowledgeVersion::Summary,
+                    SpaceKnowledgeVersion::Rule,
+                    SpaceKnowledgeVersion::AppliedBy,
+                    SpaceKnowledgeVersion::PersonRequestId,
+                    SpaceKnowledgeVersion::CreatedAt,
+                ])
+                .values_panic([
+                    Uuid::now_v7().into(),
+                    refs.tenant_a.into(),
+                    entry_expr,
+                    99_i64.into(),
+                    "content".into(),
+                    "Body".into(),
+                    "Summary".into(),
+                    false.into(),
+                    applied_by.into(),
+                    req_id.into(),
+                    refs.now.into(),
+                ]),
+            label,
+        )
+        .await;
+    }
+}
+
+fn member_id_expr(space_id: Uuid, person_id: Uuid) -> SimpleExpr {
+    SimpleExpr::SubQuery(
+        None,
+        Box::new(
+            Query::select()
+                .column(Member::Id)
+                .from(Member::Table)
+                .and_where(Expr::col(Member::SpaceId).eq(space_id))
+                .and_where(Expr::col(Member::AccountId).eq(person_id))
+                .and_where(Expr::col(Member::AgentId).is_null())
+                .to_owned()
+                .into(),
+        ),
+    )
+}
+
+async fn verify_space_agent_approval(fixture: &Fixture, refs: &MkrRefs) {
+    let member_b_expr = member_id_expr(refs.space_b, refs.person_b);
+    let member_a_expr = member_id_expr(refs.space_a, refs.person_a);
+    exec_fk_error(
+        fixture,
+        Query::update()
+            .table(SpaceAgentApproval::Table)
+            .value(SpaceAgentApproval::MemberId, member_b_expr.clone())
+            .and_where(Expr::col(SpaceAgentApproval::RequestId).eq(refs.req_a_join)),
+        "saa update member_id",
+    )
+    .await;
+    for (col, val, label) in [
+        (
+            SpaceAgentApproval::RequestId,
+            refs.req_b_unheld,
+            "saa update request_id",
+        ),
+        (
+            SpaceAgentApproval::PersonId,
+            refs.person_b,
+            "saa update person_id",
+        ),
+        (
+            SpaceAgentApproval::DecidedBy,
+            refs.person_b,
+            "saa update decided_by",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpaceAgentApproval::Table)
+                .value(col, val)
+                .and_where(Expr::col(SpaceAgentApproval::RequestId).eq(refs.req_a_join)),
+            label,
+        )
+        .await;
+    }
+    verify_space_agent_approval_inserts(fixture, refs, member_a_expr, member_b_expr).await;
+}
+
+async fn verify_space_agent_approval_inserts(
+    fixture: &Fixture,
+    refs: &MkrRefs,
+    member_a_expr: SimpleExpr,
+    member_b_expr: SimpleExpr,
+) {
+    let cases = [
+        (
+            refs.req_b_unheld,
+            member_a_expr.clone(),
+            refs.person_a,
+            None,
+            "saa insert request_id",
+        ),
+        (
+            refs.req_a_pending,
+            member_b_expr,
+            refs.person_a,
+            None,
+            "saa insert member_id",
+        ),
+        (
+            refs.req_a_pending,
+            member_a_expr.clone(),
+            refs.person_b,
+            None,
+            "saa insert person_id",
+        ),
+        (
+            refs.req_a_pending,
+            member_a_expr,
+            refs.person_a,
+            Some(refs.person_b),
+            "saa insert decided_by",
+        ),
+    ];
+    for (req, mem_expr, person, decided, label) in cases {
+        insert_cross_agent_approval(fixture, refs, (req, mem_expr, person, decided), label).await;
+    }
+}
+
+async fn insert_cross_agent_approval(
+    fixture: &Fixture,
+    refs: &MkrRefs,
+    (req, mem_expr, person, decided): (Uuid, SimpleExpr, Uuid, Option<Uuid>),
+    label: &str,
+) {
+    exec_fk_error(
+        fixture,
+        Query::insert()
+            .into_table(SpaceAgentApproval::Table)
+            .columns([
+                SpaceAgentApproval::Id,
+                SpaceAgentApproval::TenantId,
+                SpaceAgentApproval::RequestId,
+                SpaceAgentApproval::MemberId,
+                SpaceAgentApproval::PersonId,
+                SpaceAgentApproval::State,
+                SpaceAgentApproval::Origin,
+                SpaceAgentApproval::DecidedBy,
+                SpaceAgentApproval::DecidedAt,
+                SpaceAgentApproval::CreatedAt,
+                SpaceAgentApproval::UpdatedAt,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                req.into(),
+                mem_expr,
+                person.into(),
+                if decided.is_some() {
+                    "approved"
+                } else {
+                    "pending"
+                }
+                .into(),
+                "lead".into(),
+                decided.into(),
+                decided.map(|_| refs.now).into(),
+                refs.now.into(),
+                refs.now.into(),
+            ]),
+        label,
+    )
+    .await;
+}
+
+async fn verify_space_request_assignment(fixture: &Fixture, refs: &MkrRefs) {
+    for (col, val, label) in [
+        (
+            SpaceRequestAssignment::RequestId,
+            refs.req_b_unheld,
+            "sra update request_id",
+        ),
+        (
+            SpaceRequestAssignment::FromPersonId,
+            refs.person_b,
+            "sra update from_person_id",
+        ),
+        (
+            SpaceRequestAssignment::ToPersonId,
+            refs.person_b,
+            "sra update to_person_id",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpaceRequestAssignment::Table)
+                .value(col, val)
+                .and_where(Expr::col(SpaceRequestAssignment::RequestId).eq(refs.req_a_handoff)),
+            label,
+        )
+        .await;
+    }
+    verify_space_request_assignment_inserts(fixture, refs).await;
+}
+
+async fn verify_space_request_assignment_inserts(fixture: &Fixture, refs: &MkrRefs) {
+    for (req, from, to, label) in [
+        (
+            refs.req_b_unheld,
+            Some(refs.person_a),
+            Some(refs.person_a2),
+            "sra insert request_id",
+        ),
+        (
+            refs.req_a_pending,
+            Some(refs.person_b),
+            Some(refs.person_a),
+            "sra insert from_person_id",
+        ),
+        (
+            refs.req_a_pending,
+            Some(refs.person_a),
+            Some(refs.person_b),
+            "sra insert to_person_id",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::insert()
+                .into_table(SpaceRequestAssignment::Table)
+                .columns([
+                    SpaceRequestAssignment::Id,
+                    SpaceRequestAssignment::TenantId,
+                    SpaceRequestAssignment::RequestId,
+                    SpaceRequestAssignment::FromPersonId,
+                    SpaceRequestAssignment::ToPersonId,
+                    SpaceRequestAssignment::Cause,
+                    SpaceRequestAssignment::CreatedAt,
+                ])
+                .values_panic([
+                    Uuid::now_v7().into(),
+                    refs.tenant_a.into(),
+                    req.into(),
+                    from.into(),
+                    to.into(),
+                    "role_changed".into(),
+                    refs.now.into(),
+                ]),
+            label,
+        )
+        .await;
+    }
+}
+
+async fn verify_space_request_rotation(fixture: &Fixture, refs: &MkrRefs) {
+    for (col, val, label) in [
+        (
+            SpaceRequestRotation::SpaceId,
+            refs.space_b_empty,
+            "srr update space_id",
+        ),
+        (
+            SpaceRequestRotation::LastPersonId,
+            refs.person_b,
+            "srr update last_person_id",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpaceRequestRotation::Table)
+                .value(col, val)
+                .and_where(Expr::col(SpaceRequestRotation::SpaceId).eq(refs.space_a)),
+            label,
+        )
+        .await;
+    }
+    for (space, person, label) in [
+        (refs.space_b_empty, refs.person_a, "srr insert space_id"),
+        (
+            refs.space_a_empty,
+            refs.person_b,
+            "srr insert last_person_id",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::insert()
+                .into_table(SpaceRequestRotation::Table)
+                .columns([
+                    SpaceRequestRotation::SpaceId,
+                    SpaceRequestRotation::TenantId,
+                    SpaceRequestRotation::LastJoinedAt,
+                    SpaceRequestRotation::LastPersonId,
+                    SpaceRequestRotation::CreatedAt,
+                    SpaceRequestRotation::UpdatedAt,
+                ])
+                .values_panic([
+                    space.into(),
+                    refs.tenant_a.into(),
+                    refs.now.into(),
+                    person.into(),
+                    refs.now.into(),
+                    refs.now.into(),
+                ]),
+            label,
+        )
+        .await;
+    }
+}
+
+async fn verify_agent_arrival(fixture: &Fixture, refs: &MkrRefs) {
+    for (col, val, label) in [
+        (
+            AgentArrival::SpaceId,
+            SimpleExpr::Value(refs.space_b_empty.into()),
+            "arrival update space_id",
+        ),
+        (
+            AgentArrival::RequestId,
+            SimpleExpr::Value(refs.req_b_unheld.into()),
+            "arrival update request_id",
+        ),
+        (
+            AgentArrival::TaskId,
+            refs.task_b_idle.clone(),
+            "arrival update task_id",
+        ),
+        (
+            AgentArrival::PersonId,
+            SimpleExpr::Value(refs.person_b.into()),
+            "arrival update person_id",
+        ),
+        (
+            AgentArrival::ActorPersonId,
+            SimpleExpr::Value(refs.person_b.into()),
+            "arrival update actor_person_id",
+        ),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(AgentArrival::Table)
+                .value(col, val)
+                .and_where(Expr::col(AgentArrival::Id).eq(refs.arrival_a)),
+            label,
+        )
+        .await;
+    }
+    verify_agent_arrival_inserts(fixture, refs).await;
+}
+
+async fn verify_agent_arrival_inserts(fixture: &Fixture, refs: &MkrRefs) {
+    let cases = [
+        (
+            (
+                refs.space_b_empty,
+                refs.req_a_pending,
+                refs.task_a.clone(),
+                refs.person_a,
+                refs.person_a,
+            ),
+            "arrival insert space_id",
+        ),
+        (
+            (
+                refs.space_a,
+                refs.req_b_unheld,
+                refs.task_a.clone(),
+                refs.person_a,
+                refs.person_a,
+            ),
+            "arrival insert request_id",
+        ),
+        (
+            (
+                refs.space_a,
+                refs.req_a_pending,
+                refs.task_b_idle.clone(),
+                refs.person_a,
+                refs.person_a,
+            ),
+            "arrival insert task_id",
+        ),
+        (
+            (
+                refs.space_a,
+                refs.req_a_pending,
+                refs.task_a.clone(),
+                refs.person_b,
+                refs.person_a,
+            ),
+            "arrival insert person_id",
+        ),
+        (
+            (
+                refs.space_a,
+                refs.req_a_pending,
+                refs.task_a.clone(),
+                refs.person_a,
+                refs.person_b,
+            ),
+            "arrival insert actor_person_id",
+        ),
+    ];
+    for (idx, (targets, label)) in cases.into_iter().enumerate() {
+        insert_cross_arrival(fixture, refs, idx as i64, targets, label).await;
+    }
+    verify_agent_arrival_nonexistent_tenant(fixture, refs).await;
+}
+
+async fn insert_cross_arrival(
+    fixture: &Fixture,
+    refs: &MkrRefs,
+    idx: i64,
+    (space, req, task, person, actor): (Uuid, Uuid, SimpleExpr, Uuid, Uuid),
+    label: &str,
+) {
+    exec_fk_error(
+        fixture,
+        Query::insert()
+            .into_table(AgentArrival::Table)
+            .columns([
+                AgentArrival::Id,
+                AgentArrival::TenantId,
+                AgentArrival::Seq,
+                AgentArrival::SpaceId,
+                AgentArrival::AgentId,
+                AgentArrival::PersonId,
+                AgentArrival::Kind,
+                AgentArrival::Route,
+                AgentArrival::RequestId,
+                AgentArrival::TaskId,
+                AgentArrival::ActorPersonId,
+                AgentArrival::Acknowledged,
+                AgentArrival::CreatedAt,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                (9002 + idx).into(),
+                space.into(),
+                Option::<Uuid>::None.into(),
+                person.into(),
+                "request".into(),
+                "person".into(),
+                req.into(),
+                task,
+                actor.into(),
+                false.into(),
+                refs.now.into(),
+            ]),
+        label,
+    )
+    .await;
+}
+
+async fn verify_agent_arrival_nonexistent_tenant(fixture: &Fixture, refs: &MkrRefs) {
+    exec_fk_error(
+        fixture,
+        Query::insert()
+            .into_table(AgentArrival::Table)
+            .columns([
+                AgentArrival::Id,
+                AgentArrival::TenantId,
+                AgentArrival::Seq,
+                AgentArrival::AgentId,
+                AgentArrival::Kind,
+                AgentArrival::Route,
+                AgentArrival::Acknowledged,
+                AgentArrival::CreatedAt,
+            ])
+            .values_panic([
+                Uuid::now_v7().into(),
+                Uuid::now_v7().into(),
+                9007_i64.into(),
+                Uuid::now_v7().into(),
+                "answer".into(),
+                "agent".into(),
+                false.into(),
+                refs.now.into(),
+            ]),
+        "arrival insert nonexistent tenant_id",
+    )
+    .await;
+}
+
+async fn verify_task_delete_no_action(fixture: &Fixture, refs: &MkrRefs) {
+    fixture
+        .database
+        .execute(
+            Query::delete()
+                .from_table(AgentArrival::Table)
+                .and_where(Expr::col(AgentArrival::TaskId).eq(refs.task_a_del.clone())),
+        )
+        .await
+        .unwrap();
+    exec_fk_error(
+        fixture,
+        Query::delete()
+            .from_table(SpaceTask::Table)
+            .and_where(Expr::col(SpaceTask::Id).eq(refs.task_a_del.clone())),
+        "space_task raw delete refused by space_person_request NO ACTION",
+    )
+    .await;
 }
