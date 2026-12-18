@@ -54,7 +54,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         undefined,
         "Sign-in & security",
       ],
-      ["/settings/notifications", "notifications"],
+      ["/settings/notifications", "notifications", undefined, "Notifications"],
       ["/settings/appearance", "appearance"],
       ["/settings/tokens", "tokens"],
       ["/settings/webhooks", "webhooks"],

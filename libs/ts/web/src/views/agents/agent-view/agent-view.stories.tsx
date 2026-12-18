@@ -64,11 +64,6 @@ export const DisconnectedPhone: Story = {
   ...story("disconnected", true),
   name: "Recently disconnected on a phone",
 };
-export const Failed: Story = { ...story("failed"), name: "Failed" };
-export const FailedPhone: Story = {
-  ...story("failed", true),
-  name: "Failed on a phone",
-};
 export const HeldByPolicy: Story = {
   ...story("held-by-policy"),
   name: "Held by a policy",

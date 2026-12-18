@@ -12,6 +12,7 @@ colors:
   surface-overlay: "#ffffff"
   outline-subtle: "#e6e2db"
   outline: "#d8d3cb"
+  button-outline: "#d8d3cb"
   outline-strong: "#898279"
   outline-hover: "#898279"
   on-surface: "#10262c"
@@ -62,6 +63,7 @@ colors:
   surface-overlay-dark: "#182224"
   outline-subtle-dark: "#1e2729"
   outline-dark: "#283436"
+  button-outline-dark: "#627276"
   outline-strong-dark: "#627276"
   outline-hover-dark: "#74848a"
   on-surface-dark: "#e4edef"
@@ -289,7 +291,8 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `button-hover` | Hovered secondary, ghost and icon buttons and disabled secondary icon buttons. |
 | `surface-overlay` | Menus, popovers, dialogs. |
 | `outline-subtle` | Dividers and card borders. |
-| `outline` | Stronger dividers, table borders and secondary button borders. |
+| `outline` | Stronger dividers and table borders. |
+| `button-outline` | Secondary button borders (`outline` in light, lifted to at least 3:1 in dark). |
 | `outline-strong` | Borders of inputs and checkboxes. |
 | `outline-hover` | Control borders on a hovered `surface-hover` fill, at 3:1 in both themes. |
 | `on-surface` | Primary text. |
@@ -318,7 +321,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `dot-warning` | The dot of an at-risk state chip. |
 | `dot-danger` | The dot of an off or failed state chip. |
 | `agent-tint-1`, `agent-tint-2`, `agent-tint-3` | The fills of agent tiles, one tint per agent. |
-| `danger-fill` | Error meter fills. |
+| `danger-fill` | Destructive buttons and error meter fills. |
 | `on-danger-fill` | Text and icons on danger-fill. |
 | `inverse-surface` | Tooltips and toasts. |
 | `inverse-on-surface` | Primary text on inverse-surface. |
@@ -352,9 +355,8 @@ colors come from Google's spec and appear only on sign-in buttons.
 - Status colors are green `success`, ochre `warning` and crimson `danger`,
   each shown with an icon and a word. `danger` sits apart from `accent` in
   hue, so an error never reads as brand. The strong color is for icons and
-  text; its `-subtle` fill goes behind them. Destructive buttons use `danger`
-  with `surface-raised` text. Error meters use `danger-fill` with
-  `on-danger-fill` text and icons.
+  text; its `-subtle` fill goes behind them. Destructive buttons and error
+  meters use `danger-fill` with `on-danger-fill` text and icons.
 - In the dark theme, surfaces get lighter as they rise: `surface-tray`,
   `surface-sunken`, `surface`, `surface-raised`, `surface-overlay`. Text on `primary` turns
   dark. Tooltips and toasts use the dark teal `inverse-surface` with light
@@ -687,7 +689,7 @@ doesn't set from that one. The format has no borders, so they are described
 here.
 
 - **Buttons.** Primary, secondary, ghost and danger, with at most one primary
-  per view. Secondary buttons have an `outline` border. Ghost labels start
+  per view. Secondary buttons have a `button-outline` border. Ghost labels start
   muted and take `on-surface` on hover. A disabled text button has
   `surface-hover` behind `on-surface-muted` text and a transparent border.
   Put its reason below the action by default, or name the missing step in the
@@ -2805,7 +2807,7 @@ components:
   button-secondary-hover: {backgroundColor: "{colors.button-hover}"}
   button-ghost: {backgroundColor: transparent, textColor: "{colors.on-surface-muted}"}
   button-ghost-hover: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface}"}
-  button-danger: {backgroundColor: "{colors.danger}", textColor: "{colors.surface-raised}"}
+  button-danger: {backgroundColor: "{colors.danger-fill}", textColor: "{colors.on-danger-fill}"}
   button-disabled: {backgroundColor: "{colors.surface-hover}", textColor: "{colors.on-surface-muted}"}
   icon-button: {size: "{spacing.control-md}", rounded: "{rounded.md}", textColor: "{colors.on-surface-muted}"}
   icon-button-hover: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface}"}

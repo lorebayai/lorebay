@@ -3087,7 +3087,8 @@ async fn assert_join_withdrawal(
         first
     );
     let args = json!({"request_id":id,"idempotency_key":Uuid::now_v7()});
-    let replay = call(server, agent, "withdraw_request", args.clone()).await;
+    let mut replay = call(server, agent, "withdraw_request", args.clone()).await;
+    replay.as_object_mut().unwrap().remove("arrived");
     assert_eq!(replay["status"], "withdrawn");
     assert_eq!(
         call(server, agent, "withdraw_request", args.clone()).await,

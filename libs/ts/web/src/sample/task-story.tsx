@@ -541,7 +541,12 @@ export function addressedSample(
     confidence: sameResult ? sample.confidence : { level: "", words: "" },
     details: sameResult
       ? sample.details
-      : { next: "", decisions: [], deadEnd: "", note: task.reviewReason ?? "" },
+      : {
+          next: "",
+          decisions: [],
+          deadEnds: [],
+          notes: task.reviewReason ? [task.reviewReason] : [],
+        },
     tab: !sameResult && file ? "files" : sample.tab,
     documents: deliveredDocument
       ? [deliveredDocument]

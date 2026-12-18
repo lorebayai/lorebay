@@ -18,7 +18,9 @@ use uuid::Uuid;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{agent_activity, space_tenant};
 use crate::operation::object_refs;
-use crate::repository::{AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository};
+use crate::repository::{
+    AgentArrivalRepository, AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository,
+};
 use crate::{
     CREATOR_ACCOUNT_ID, CallTarget, Caller, CallerError, TENANT_KIND, TenantKind, Write,
     WriteOperation, WriteSubject,
@@ -327,13 +329,26 @@ async fn delete_tenant_with_target(
         DeletionTarget::Guarded(_) => PurgeClass::Day,
         DeletionTarget::PersonalNamespace => PurgeClass::Hour,
     };
+    delete_tenant_agent_state(write, tenant.id).await?;
+    erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
+}
+
+async fn delete_tenant_agent_state(
+    write: &mut Write<'_>,
+    tenant_id: Uuid,
+) -> Result<(), TenantError> {
     AgentDepartureNoticeRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_for_tenant(tenant.id)
+        .delete_for_tenant(tenant_id)
         .await?;
-    delete_agent_activity(write, tenant.id).await?;
-    erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
+    AgentArrivalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_for_tenant(tenant_id)
+        .await?;
+    write.clear_pending_arrivals_for_tenant(tenant_id);
+    delete_agent_activity(write, tenant_id).await
 }
 
 async fn erase_deleted_tenant(

@@ -16,6 +16,26 @@ that depends on a crate under `libs/rust/` can observe.
   `waiting_request`. **Breaking (Library):** `lorebay_core::Task` and
   `lorebay_core::TaskSummary` add the public field `waiting_request:
   Option<TaskWaitingRequest>`.
+- **Breaking (Web API, OpenAPI, MCP, CLI, Library):**
+  `lorebay_core::ResultDeliverableTombstone` adds `name: String` and
+  `role: lorebay_core::TombstoneDeliverableRole` (`Link`, `Requested`,
+  `Supporting`) so deleted-file deliverables preserve their display name and
+  role (`"link"`, `"requested"`, or `"supporting"`). Web API/OpenAPI
+  `DeliverableTombstoneResponse` (in task and task-result reads) and MCP
+  `get_task` serialize `name` and `role`, and `lorebay task show` renders
+  deleted deliverables as `<key> <name> — <tombstone>`.
+- **Breaking (schema):** `space_task_result_deliverable` in migration
+  `m20261201_08_create_files` adds nullable `deleted_name` (checked
+  `1..=2048` chars) and `deleted_role` (`"requested"`, `"supporting"`, or
+  `"link"`) columns paired with `file_id` and `tombstone_line` by
+  `space_task_result_deliverable_tombstone_pair_check`. Recreate development
+  databases.
+- Serves `/agents` ("My agents") from the merged web host, listing the signed-in
+  person's sponsored agents with server-backed status, space, tool, connection,
+  search, and sort controls, cursor paging, multi-namespace agent counts, and
+  single or bulk agent disconnection, alongside the 4-group status model
+  (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
+  empty state.
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
   `upload_file` completion responses include `task_id` so `PostToolUse` tracks
@@ -29,6 +49,23 @@ that depends on a crate under `libs/rust/` can observe.
   person, recording `person.changed` with no actor, and demotes no one. Docker
   points `CONFIG_FILE` at a copy of `deploy/docker/lorebayd.json` with
   `server_admins`, and the native installer takes `--admin <username>`.
+- Session arrivals through Web API `GET
+  /v1/namespaces/{namespace}/agents/{agent}/arrivals` and MCP `list_arrivals`,
+  ordered by commit and replayed until `seen`. Answers and handoffs follow the
+  holding session; a claim or holder write moves its unacknowledged arrivals.
+  Person cancellations reach the former holding session, requests outside
+  readable spaces appear as a count, and accepting an agent's result emits
+  one acceptance even when a Result request also resolves.
+- **Breaking (MCP):** Ordinary responses' Arrived items have arrival `id` and
+  RFC 3339 `at` fields and are acknowledged on delivery.
+- **Breaking (schema):** The requests create migration adds
+  `agent_arrival_counter`, `agent_arrival` with a persisted recipient route,
+  and `agent_arrival_ack`. Recreate development databases.
+- **Breaking (Library):** Core removes `request_arrivals` and `RequestArrival`,
+  and adds `list_arrivals`, `deliver_ordinary_arrivals`, `open_session_cursor`,
+  `record_session_start_floor`, `ArrivalItem`, and `ArrivalsList`;
+  `AgentWaiting` adds `arrival_floor_seq`. Auth adds `list_agent_arrivals` and
+  `NamedAgentError::Validation`.
 - Task result verdicts (`accept`, `return`, and `decline`) across the Web API,
   MCP (`accept_task`, `return_task`, and `decline_task` refusing agents on
   reachable spaces with `caller.person_only`), and CLI

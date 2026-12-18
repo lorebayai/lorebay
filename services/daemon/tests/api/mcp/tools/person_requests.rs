@@ -351,12 +351,13 @@ async fn call_list_person_requests_matches_keyword() {
     let mut arguments = json!({"space_id":server.space_id(), "keyword":"NEEDLE", "limit":1});
     let mut rows = Vec::new();
     loop {
-        let page = call(&server, &agent, "list_requests", arguments.clone()).await;
+        let mut page = call(&server, &agent, "list_requests", arguments.clone()).await;
         let mut query = vec![("keyword", "NEEDLE"), ("limit", "1")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
         let web = with_millis(list_page(&server, &agent, &path, &query).await);
+        page.as_object_mut().unwrap().remove("arrived");
         assert_eq!(page, web);
         let item = &page["items"][0];
         for field in [

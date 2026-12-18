@@ -58,21 +58,20 @@ async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
         write.finish_without_record();
         return Ok(false);
     };
+    lock_tenant_for_write(write.transaction(), &hold.tenant_id.to_string()).await?;
     if PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .by_id(&hold.request_id.to_string())
         .await?
         .is_some_and(|row| row.host_kind.is_some())
+        && let Some(space_id) = hold.space_id
     {
-        lock_tenant_for_write(write.transaction(), &hold.tenant_id.to_string()).await?;
-        if let Some(space_id) = hold.space_id {
-            MemberRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .share_space(&space_id.to_string())
-                .await?;
-        }
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_space(&space_id.to_string())
+            .await?;
     }
     let mut row = match hold.space_id {
         Some(space_id) => {
