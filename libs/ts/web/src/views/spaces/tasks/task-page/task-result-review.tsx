@@ -127,7 +127,7 @@ function TestedLabel({ view }: { view: TaskView }) {
       <span>Tested</span>
       <span className={decisionCss.figure}>
         <Pips items={view.tested} />
-        {checkedWords(view.tested)}
+        {view.verifiedCount ?? checkedWords(view.tested)}
       </span>
     </span>
   );

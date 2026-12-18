@@ -654,12 +654,21 @@ export function useResultVersions(
         void onChoose(task.result_version);
       }
     },
+    pinVersion: (version: number) => {
+      if (!Number.isInteger(version) || version <= 0) return;
+      setFollowLatest(false);
+      setFailure(undefined);
+      setChosen(version);
+      if (task.state !== "done" || version !== newest) {
+        void onChoose(version);
+      }
+    },
     applyVerifiedItem,
   };
 }
 
 /** The server takes a reason of one line. */
-function oneLine(reason: string) {
+export function oneLine(reason: string) {
   return reason.trim().replaceAll(/\s*[\r\n]\s*/gu, " ");
 }
 

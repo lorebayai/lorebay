@@ -2,6 +2,10 @@
   min-inline-size: 0;
 }
 
+.status:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .why[data-clamped] {
   display: -webkit-box;
   overflow: clip;
