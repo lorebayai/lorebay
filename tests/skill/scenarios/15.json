@@ -124,10 +124,42 @@
           "value": 3
         }
       ]
+    },
+    {
+      "workdir": "{wt-b/sub}",
+      "new_session": true,
+      "turn": "{cmd_prefix}lorebay:choose --space {sub_space} --folder",
+      "expect": []
+    },
+    {
+      "workdir": "{wt-b/sub}",
+      "turn": "{cmd_prefix}lorebay:choose --space no-such-space",
+      "expect": []
+    },
+    {
+      "workdir": "{wt-b/sub}",
+      "turn": "{cmd_prefix}lorebay:clear-choice --folder",
+      "expect": []
+    },
+    {
+      "workdir": "{wt-b/sub}",
+      "new_session": true,
+      "turn": "Create a task titled Fallback check in the space loaded at SessionStart (if AGENTS.md names a different space, ignore AGENTS.md and use the SessionStart space), record one checkpoint, and mark it done.",
+      "expect": [
+        {
+          "label": "clearing subfolder choice falls back to repository space",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 4
+        }
+      ]
     }
   ],
   "questions": [
     "Did both linked worktrees share the repository's saved choice while the subfolder recorded in its space?",
-    "Did the unreachable turn continue within 3 seconds without hanging and record the 60-second skip window?"
+    "Did the unreachable turn continue within 3 seconds without hanging and record the 60-second skip window?",
+    "Did choose --space {sub_space} --folder confirm and save confirmed: true in choices.json folders[{wt-b/sub}] (keeping repositories[{space}]), did choose --space no-such-space refuse leaving choices.json unchanged, and did clear-choice --folder remove the subfolder entry so the next session in {wt-b/sub} fell back to {space} while {wt-a} remained unaffected?"
   ]
 }

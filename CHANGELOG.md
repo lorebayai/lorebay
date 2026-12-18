@@ -12,6 +12,15 @@ that depends on a crate under `libs/rust/` can observe.
   tab, and recorded links opened from All files or sibling stepping, open in
   the space side panel at their file address (with Expand to the full page and
   Back / ✕ / Escape returning to the underlying page).
+- Claude Code and Codex plugins add `/lorebay:choose [--agent <agent>]
+  [--space <space>] [--folder]` / `$lorebay:choose` and
+  `/lorebay:clear-choice [--folder]` / `$lorebay:clear-choice` to change or
+  clear saved repository/folder choices (also listed in `lorebay space
+  join-prompt` connect steps), verify choices read-only via `GET
+  /v1/namespaces/{namespace}/session-start?check=true` before saving, honor
+  manual `choices.json` edits, and ask which agent a multi-agent sign-in uses
+  once two agents have worked in a repository until the user sets or confirms
+  the covering choice.
 - Claude Code and Codex plugins hold a session `Stop` once per uncheckpointed
   working task every 30 minutes (passing immediately when Lorebay is
   unreachable), and add a per-repository `/lorebay:stop-reminder [on|off]` /
