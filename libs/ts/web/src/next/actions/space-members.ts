@@ -365,7 +365,9 @@ export async function previewViewerRoleAction(
           ? taskByAgent.get(request.task.task_id)
           : undefined;
         const requesterAgent =
-          request.requester_agent_id && agentSet.has(request.requester_agent_id)
+          !request.task &&
+          request.requester_agent_id &&
+          agentSet.has(request.requester_agent_id)
             ? request.requester_agent_id
             : undefined;
         const agentId = requesterAgent ?? taskAgent;
