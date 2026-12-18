@@ -77,13 +77,15 @@ function projectTarget(
   };
   if (target.kind === "person") {
     const member = people.get(target.id);
-    const memberHref = member
-      ? peopleHref(
-          "member",
-          { namespace: organization, username: member.username },
-          { ...nav, webBase },
-        )
-      : undefined;
+    // A removed person's username may belong to another active person now; the member route resolves by username.
+    const memberHref =
+      member && !member.removed_at
+        ? peopleHref(
+            "member",
+            { namespace: organization, username: member.username },
+            { ...nav, webBase },
+          )
+        : undefined;
     const href = memberHref
       ? allowedRouteHref(webBase, nav, memberHref)
       : undefined;
