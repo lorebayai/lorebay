@@ -126,16 +126,28 @@
   font: var(--type-body-md);
 }
 
+.receiptBlock {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
 .receiptLine {
   margin: 0;
   font: var(--type-body-md);
   overflow-wrap: anywhere;
 }
 
+.receiptReason {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
 .readOnlyOptions {
   display: grid;
   gap: var(--space-2xs);
-  margin: 0;
+  margin: var(--space-2xs) 0 var(--space-xs);
   padding-inline-start: var(--space-md);
   color: var(--color-on-surface);
   font: var(--type-body-sm);

@@ -127,6 +127,7 @@ export interface AnswerRecord {
   requestVersion?: number;
   optionId?: string;
   words: string;
+  reason?: string;
   date: string;
   due?: number;
   channel: string;

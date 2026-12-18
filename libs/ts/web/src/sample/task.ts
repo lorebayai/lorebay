@@ -410,7 +410,7 @@ Object.assign(variants, {
     word: "Working",
     why: "Send date confirmed",
     ask: undefined,
-    answerAlready: "Already answered by Elena in chat at 10:24",
+    answerAlready: "Already answered by you in chat at 10:24",
   },
   "retry-started": retriedTask,
   "follow-up-started": followedUpTask,
