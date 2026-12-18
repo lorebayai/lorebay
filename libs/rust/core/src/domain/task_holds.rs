@@ -1,13 +1,16 @@
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
+use super::key::{KeyKind, format_key};
+use super::people::people_names;
 use super::task_access::{TaskAction, check_task, claim_state_error};
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, full_task};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
+use crate::events::REQUEST_STALE;
 use crate::operation::object_refs;
-use crate::repository::TaskRepository;
+use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
 use crate::{Caller, Write, WriteOperation};
 
 pub async fn claim_task(
@@ -28,6 +31,7 @@ pub async fn claim_task(
             task.started_at = task.started_at.or(Some(stored_time(time)?));
             task.claimed_at = Some(stored_time(time)?);
         }
+        "done" => claim_returned_task(write, caller, &mut task).await?,
         "working" | "waiting" => {}
         _ => return Err(claim_state_error(&task, caller).into()),
     }
@@ -35,12 +39,12 @@ pub async fn claim_task(
     task.agent_id = Some(agent);
     set_holding_session(&mut task, caller);
     let unchanged = task == original;
-    if original.state == "planned" {
+    if matches!(original.state.as_str(), "planned" | "done") {
         task.claim_lapsed_at = None;
         task.lapsed_holder = None;
     }
     super::task_leases::renew(write, caller, &mut task).await?;
-    if original.state == "planned" {
+    if matches!(original.state.as_str(), "planned" | "done") {
         super::task_leases::flag_event(
             write,
             &caller.tenant_id,
@@ -71,6 +75,9 @@ pub async fn renew_task_claim(
     target: TaskTarget<'_>,
 ) -> Result<TaskRead, TaskError> {
     let (agent, mut task) = begin_claim(write, caller, target).await?;
+    if task.state == "done" {
+        return Err(claim_state_error(&task, caller).into());
+    }
     let same_session = task.holder == Some(agent)
         && task
             .holding_sign_in_id
@@ -133,4 +140,81 @@ async fn save_hold(
     .await?;
     write.record(operation, tenant, vec![refs]);
     Ok(result)
+}
+
+async fn claim_returned_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &mut space_task::Model,
+) -> Result<(), TaskError> {
+    let latest = TaskResultRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_task_version(task.id, task.result_version)
+        .await?;
+    if !latest
+        .as_ref()
+        .is_some_and(|row| row.review_state == "changes_requested")
+    {
+        return Err(claim_state_error(task, caller).into());
+    }
+    let caller_person = require_stored_id(&caller.person_id)?;
+    if task.person_id != caller_person {
+        let mut names = people_names(
+            write.transaction(),
+            &caller.tenant_id,
+            &[task.person_id.to_string()],
+        )
+        .await?;
+        let sponsor = names
+            .remove(&task.person_id.to_string())
+            .ok_or_else(|| anyhow::anyhow!("Missing task sponsor name"))?;
+        let key = format_key(KeyKind::Task, task.number);
+        return Err(TaskError::OtherSponsor(format!(
+            "Only {sponsor}'s agents may take {key}'s next attempt."
+        )));
+    }
+    let time = write.now_millis()?;
+    stale_open_result_request(write, caller, task, time).await?;
+    record_state_change(task, caller, time)?;
+    task.state = "working".to_owned();
+    task.state_reason = None;
+    task.ended_at = None;
+    task.result_headline = None;
+    task.result_changed_at = None;
+    task.claimed_at = Some(stored_time(time)?);
+    Ok(())
+}
+
+async fn stale_open_result_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+    time: i64,
+) -> Result<(), TaskError> {
+    let Some(mut req) = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_open_result_for_task(task.id)
+        .await?
+    else {
+        return Ok(());
+    };
+    req.status = "stale".into();
+    req.decided_at = Some(stored_time(time)?);
+    req.open_task_id = None;
+    let saved = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(req.into_active_model().reset_all())
+        .await?;
+    let (refs, mut metadata) = super::request_decide::event_parts(&saved, "pending");
+    metadata.insert("version".into(), serde_json::json!(task.result_version));
+    write.record_kind_metadata(
+        WriteOperation::ClaimTask,
+        REQUEST_STALE,
+        &caller.tenant_id,
+        (refs, metadata),
+    );
+    Ok(())
 }

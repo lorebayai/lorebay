@@ -1,4 +1,5 @@
 .step,
+.proposal,
 .version,
 .loading {
   display: grid;
@@ -22,8 +23,14 @@
   outline: none;
 }
 
+.proposal,
 .version {
   gap: var(--space-xs);
+}
+
+.proposal {
+  padding-block-start: var(--space-md);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .writer {
@@ -72,9 +79,8 @@
   gap: var(--space-xs);
 }
 
-/* A lone quiet button lines its label up with the text above it. */
-.actions > [data-variant="ghost"]:only-child {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+.sharePicker {
+  --line-picker-max-height: 18rem;
 }
 
 .outcome {
@@ -95,8 +101,8 @@
     display: grid;
   }
 
-  .actions > [data-variant="ghost"]:only-child {
-    margin-inline-start: 0;
+  .sharePicker {
+    --line-picker-max-height: min(12.5rem, 28dvh);
   }
 
   .text,

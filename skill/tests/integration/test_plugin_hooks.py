@@ -41,29 +41,96 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"detail": "Unknown route."})
 
+    def do_POST(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        auth = self.headers.get("Authorization", "")
+        length = int(self.headers.get("Content-Length", "0"))
+        raw_body = self.rfile.read(length).decode("utf-8", errors="replace")
+        try:
+            body = json.loads(raw_body) if raw_body else {}
+        except ValueError:
+            body = {}
+        state = self.server.state
+        if parsed.path.startswith("/mcp/"):
+            record = {
+                "path": parsed.path,
+                "auth": auth,
+                "headers": {
+                    "protocol": self.headers.get("MCP-Protocol-Version", ""),
+                    "method": self.headers.get("Mcp-Method", ""),
+                    "name": self.headers.get("Mcp-Name", ""),
+                },
+                "body": body,
+            }
+            with state["lock"]:
+                state["mcp_requests"].append(record)
+                count = len(state["mcp_requests"])
+            mcp_responder = state.get("mcp_responder")
+            if mcp_responder is not None:
+                status, payload = mcp_responder(body, dict(self.headers), auth, count)
+            else:
+                status, payload = 200, {
+                    "jsonrpc": "2.0",
+                    "id": body.get("id", 1),
+                    "result": {"structuredContent": {"state": "working"}},
+                }
+            self._send_json(status, payload)
+            return
+        self._send_json(404, {"detail": "Unknown route."})
+
     def _send_json(self, status: int, body: dict):
         raw = json.dumps(body).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except OSError:
+            return
 
     def log_message(self, format, *args):
         return
 
 
-def _start_fake_server(responder):
+def _start_fake_server(responder, mcp_responder=None):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeLorebayHandler)
     port = server.server_address[1]
     server.state = {
         "api_base": f"http://127.0.0.1:{port}/api",
         "requests": [],
+        "mcp_requests": [],
         "responder": responder,
+        "mcp_responder": mcp_responder,
+        "lock": threading.Lock(),
     }
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server
+
+
+def _state_file(harness: str, state_dir: Path, kind: str) -> Path:
+    return state_dir / (f"{kind}.json" if harness == "claude" else f"lorebay-{kind}.json")
+
+
+def _wait_until(predicate, timeout: float = 4.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return bool(predicate())
+
+
+def _renewal_settled(sessions_path: Path, session_id: str, min_last_renewed: float | None = None) -> bool:
+    if not sessions_path.is_file():
+        return False
+    sess = json.loads(sessions_path.read_text(encoding="utf-8")).get("sessions", {}).get(session_id)
+    if not isinstance(sess, dict) or "renewal_in_flight_until" in sess:
+        return False
+    if min_last_renewed is not None and sess.get("last_renewed_at", 0) <= min_last_renewed:
+        return False
+    return True
 
 
 def _run_hook(mode: str, payload: dict, env: dict[str, str], timeout: float = 5.0) -> subprocess.CompletedProcess:
@@ -1215,6 +1282,1235 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             accept_thread.join(timeout=2)
             live_server.shutdown()
             live_server.server_close()
+
+    def test_post_tool_use_renews_session_tasks_nonblocking_and_throttles_5m(self):
+        for harness_name, setup_fn, local_tool in (
+            ("claude", _setup_claude_env, "Read"),
+            ("codex", _setup_codex_env, "shell_command"),
+        ):
+            with self.subTest(harness=harness_name):
+                delay_state = {"delay": 1.5, "outcomes": {}}
+
+                def mcp_responder(body, _headers, _auth, _count):
+                    if delay_state["delay"] > 0:
+                        time.sleep(delay_state["delay"])
+                    args = (body.get("params") or {}).get("arguments") or {}
+                    tid = args.get("task_id")
+                    custom = delay_state["outcomes"].get(tid)
+                    if custom is not None:
+                        return custom
+                    return 200, {
+                        "jsonrpc": "2.0",
+                        "id": body.get("id", 1),
+                        "result": {"structuredContent": {"state": "working"}},
+                    }
+
+                server = _start_fake_server(lambda _q, _a, _n: (200, {}), mcp_responder=mcp_responder)
+                try:
+                    mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        workdir = root / "work"
+                        workdir.mkdir()
+                        env, state_dir = setup_fn(root / "home", mcp_url, token=f"tok-{harness_name}")
+                        sessions_path = _state_file(harness_name, state_dir, "sessions")
+
+                        res_create = _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s1", "title": "Main task", "agent_id": "agent-1"},
+                                "tool_response": {"structuredContent": {"task_id": "t-1", "state": "working"}},
+                            },
+                            env,
+                        )
+                        self.assertEqual(res_create.returncode, 0)
+
+                        # Backdate last_renewed_at past 300s (expired-state setup per testing.md).
+                        backdated = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = backdated
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+
+                        # (a) Non-Lorebay tool returns immediately (< 0.5s) while MCP sleeps 1.5s.
+                        start = time.monotonic()
+                        res_local = _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        elapsed = time.monotonic() - start
+                        self.assertEqual(res_local.returncode, 0)
+                        self.assertEqual(res_local.stdout, "")
+                        self.assertLess(elapsed, 0.5)
+
+                        # (b) Background worker sends claim_task(renew=true) and advances last_renewed_at.
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    len(server.state["mcp_requests"]) == 1
+                                    and _renewal_settled(sessions_path, "sess-1", backdated)
+                                ),
+                                timeout=4.0,
+                            ),
+                            "Background renewal did not finish and advance last_renewed_at",
+                        )
+                        req1 = server.state["mcp_requests"][0]
+                        self.assertEqual(req1["auth"], f"Bearer tok-{harness_name}")
+                        self.assertEqual(req1["body"]["method"], "tools/call")
+                        self.assertEqual(req1["body"]["params"]["name"], "claim_task")
+                        self.assertEqual(
+                            req1["body"]["params"]["arguments"],
+                            {"task_id": "t-1", "renew": True, "session_id": "sess-1", "agent_id": "agent-1"},
+                        )
+
+                        # SessionStart with resume/compact preserves tracked tasks and last_renewed_at.
+                        renewed_before_ss = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][
+                            "sess-1"
+                        ]["last_renewed_at"]
+                        for src in ("resume", "compact"):
+                            res_ss = _run_hook(
+                                "session-start",
+                                {"session_id": "sess-1", "cwd": str(workdir), "source": src},
+                                env,
+                            )
+                            self.assertEqual(res_ss.returncode, 0)
+                        sess_after_ss = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]
+                        self.assertEqual(set(sess_after_ss.get("tasks", {})), {"t-1"})
+                        self.assertEqual(sess_after_ss.get("last_renewed_at"), renewed_before_ss)
+
+                        # (c) Immediate second tool use is throttled (0 additional renewals).
+                        res_second = _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertEqual(res_second.returncode, 0)
+                        time.sleep(0.3)
+                        self.assertEqual(len(server.state["mcp_requests"]), 1)
+
+                        # (d) 4 parallel tool uses at once spawn only 1 renewal.
+                        delay_state["delay"] = 0.2
+                        backdated2 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = backdated2
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        with ThreadPoolExecutor(max_workers=4) as pool:
+                            results = list(
+                                pool.map(
+                                    lambda _i: _run_hook(
+                                        "post-tool-use",
+                                        {
+                                            "session_id": "sess-1",
+                                            "cwd": str(workdir),
+                                            "tool_name": local_tool,
+                                            "tool_input": {},
+                                        },
+                                        env,
+                                    ),
+                                    range(4),
+                                )
+                            )
+                        for r in results:
+                            self.assertEqual(r.returncode, 0)
+                            self.assertEqual(r.stdout, "")
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated2))
+                        )
+                        time.sleep(0.3)
+                        self.assertEqual(len(server.state["mcp_requests"]), 2)
+
+                        # (e) Lorebay MCP tool returning an error still triggers renewal when due.
+                        delay_state["delay"] = 0.0
+                        backdated3 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = backdated3
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        res_err = _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__add_checkpoint",
+                                "tool_input": {"task_id": "t-1"},
+                                "tool_response": {"isError": True, "structuredContent": {"code": "validation.failed"}},
+                            },
+                            env,
+                        )
+                        self.assertEqual(res_err.returncode, 0)
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    len(server.state["mcp_requests"]) == 3
+                                    and _renewal_settled(sessions_path, "sess-1", backdated3)
+                                )
+                            )
+                        )
+
+                        # (f) Ended tasks, draft planned updates, and stale/held/planned tasks are handled cleanly; parent-planned child tracks parent.
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s1", "title": "Child", "parent": "t-parent"},
+                                "tool_response": {"structuredContent": {"task_id": "t-child", "state": "planned"}},
+                            },
+                            env,
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_input": {"task_id": "t-draft", "title": "Draft"},
+                                "tool_response": {"structuredContent": {"task_id": "t-draft", "state": "planned"}},
+                            },
+                            env,
+                        )
+                        for tid in ("t-done", "t-invalid", "t-held", "t-planned"):
+                            _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "sess-1",
+                                    "cwd": str(workdir),
+                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_input": {"space_id": "s1", "title": tid},
+                                    "tool_response": {"structuredContent": {"task_id": tid, "state": "working"}},
+                                },
+                                env,
+                            )
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_input": {"task_id": "t-done", "state": "done"},
+                                "tool_response": {"structuredContent": {"task_id": "t-done", "state": "done"}},
+                            },
+                            env,
+                        )
+                        tracked = set(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]["tasks"])
+                        self.assertEqual(tracked, {"t-1", "t-parent", "t-invalid", "t-held", "t-planned"})
+
+                        delay_state["outcomes"] = {
+                            "t-invalid": (
+                                200,
+                                {
+                                    "jsonrpc": "2.0",
+                                    "id": 1,
+                                    "result": {"isError": True, "structuredContent": {"code": "task.state_invalid"}},
+                                },
+                            ),
+                            "t-held": (
+                                200,
+                                {
+                                    "jsonrpc": "2.0",
+                                    "id": 1,
+                                    "result": {"isError": True, "structuredContent": {"code": "task.held"}},
+                                },
+                            ),
+                            "t-planned": (
+                                200,
+                                {"jsonrpc": "2.0", "id": 1, "result": {"structuredContent": {"state": "planned"}}},
+                            ),
+                        }
+                        backdated4 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = backdated4
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated4))
+                        )
+                        remaining_tasks = set(
+                            json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"].get("tasks", {})
+                        )
+                        self.assertEqual(remaining_tasks, {"t-1", "t-parent"})
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_input": {"task_id": "t-parent", "state": "done"},
+                                "tool_response": {"structuredContent": {"task_id": "t-parent", "state": "done"}},
+                            },
+                            env,
+                        )
+
+                        # (f2) Renewal refreshes updated_at so prune_sessions keeps live sessions past 128 newer ones.
+                        old_ts = time.time() - 600.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["updated_at"] = old_ts
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = old_ts
+                        for idx in range(128):
+                            doc["sessions"][f"sess-seed-{idx:03d}"] = {
+                                "server": mcp_url,
+                                "updated_at": time.time() - 10.0,
+                            }
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    "sess-1" not in json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]
+                                    or _renewal_settled(sessions_path, "sess-1", old_ts)
+                                )
+                            )
+                        )
+                        _run_hook(
+                            "session-start",
+                            {"session_id": "sess-extra", "cwd": str(workdir), "source": "startup"},
+                            env,
+                        )
+                        sessions_after_prune = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]
+                        self.assertIn("sess-1", sessions_after_prune)
+                        self.assertEqual(set(sessions_after_prune["sess-1"].get("tasks", {})), {"t-1"})
+                        self.assertGreater(sessions_after_prune["sess-1"].get("updated_at", 0), old_ts)
+
+                        # (g) HTTP 401/403 and agent_sign_in.ended advance last_renewed_at without tripping circuit.
+                        circuit_path = _state_file(harness_name, state_dir, "circuit")
+                        delay_state["outcomes"]["t-1"] = (401, {"detail": "Unauthorized"})
+                        backdated5 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = backdated5
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated5))
+                        )
+                        self.assertFalse(circuit_path.exists())
+
+                        delay_state["outcomes"]["t-1"] = (
+                            200,
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 1,
+                                "result": {"isError": True, "structuredContent": {"code": "agent_sign_in.ended"}},
+                            },
+                        )
+                        backdated6 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = backdated6
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-1", backdated6))
+                        )
+                        self.assertFalse(circuit_path.exists())
+
+                        # End the last task; subsequent due tool use sends 0 renewals.
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_input": {"task_id": "t-1", "state": "done"},
+                                "tool_response": {"structuredContent": {"task_id": "t-1", "state": "done"}},
+                            },
+                            env,
+                        )
+                        sent_before = len(server.state["mcp_requests"])
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-1"]["last_renewed_at"] = time.time() - 301.0
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-1", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        time.sleep(0.25)
+                        self.assertEqual(len(server.state["mcp_requests"]), sent_before)
+
+                        # Missing bearer token backs off last_renewed_at for 5 minutes without tripping circuit.
+                        env_notok, notok_dir = setup_fn(root / "home-notok", mcp_url, token=None)
+                        notok_sessions = _state_file(harness_name, notok_dir, "sessions")
+                        notok_circuit = _state_file(harness_name, notok_dir, "circuit")
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-notok",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s1", "title": "Tokenless", "agent_id": "agent-1"},
+                                "tool_response": {"structuredContent": {"task_id": "t-notok", "state": "working"}},
+                            },
+                            env_notok,
+                        )
+                        backdated_notok = time.time() - 301.0
+                        doc_notok = json.loads(notok_sessions.read_text(encoding="utf-8"))
+                        doc_notok["sessions"]["sess-notok"]["last_renewed_at"] = backdated_notok
+                        notok_sessions.write_text(json.dumps(doc_notok), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-notok", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_notok,
+                        )
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(notok_sessions, "sess-notok", backdated_notok)),
+                            "Missing-token renewal did not advance last_renewed_at for 5m backoff",
+                        )
+                        self.assertFalse(notok_circuit.exists())
+                        self.assertEqual(len(server.state["mcp_requests"]), sent_before)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+
+        hooks_doc = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        post_hooks = hooks_doc.get("hooks", {}).get("PostToolUse", [])
+        self.assertEqual([entry.get("matcher") for entry in post_hooks], [".*"])
+
+    def test_two_sessions_renew_only_their_own_tasks_and_follow_lease_move(self):
+        for harness_name, setup_fn, local_tool in (
+            ("claude", _setup_claude_env, "Read"),
+            ("codex", _setup_codex_env, "shell_command"),
+        ):
+            with self.subTest(harness=harness_name):
+                refused_tasks: dict[str, str] = {}
+
+                def mcp_responder(body, _headers, _auth, _count):
+                    args = body.get("params", {}).get("arguments", {})
+                    code = refused_tasks.get(args.get("task_id"))
+                    if code:
+                        return 200, {
+                            "jsonrpc": "2.0",
+                            "id": body.get("id", 1),
+                            "result": {"isError": True, "structuredContent": {"code": code}},
+                        }
+                    return 200, {
+                        "jsonrpc": "2.0",
+                        "id": body.get("id", 1),
+                        "result": {"structuredContent": {"state": "working"}},
+                    }
+
+                server = _start_fake_server(lambda _q, _a, _n: (200, {}), mcp_responder=mcp_responder)
+                server2 = _start_fake_server(lambda _q, _a, _n: (200, {}))
+                try:
+                    mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                    mcp_url2 = f"http://127.0.0.1:{server2.server_address[1]}/mcp/acme"
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        workdir = root / "work"
+                        workdir.mkdir()
+                        env, state_dir = setup_fn(root / "home", mcp_url)
+                        sessions_path = _state_file(harness_name, state_dir, "sessions")
+
+                        # Session A creates T-1 (space s1), Session B creates T-2 (space s2).
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-a",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s1", "title": "Task 1", "agent_id": "agent-1"},
+                                "tool_response": {"structuredContent": {"task_id": "t-1"}},
+                            },
+                            env,
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-b",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s2", "title": "Task 2", "agent_id": "agent-1"},
+                                "tool_response": {"structuredContent": {"task_id": "t-2"}},
+                            },
+                            env,
+                        )
+
+                        # Session A renews only T-1; Session B renews only T-2.
+                        backdated = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated
+                        doc["sessions"]["sess-b"]["last_renewed_at"] = backdated
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    len(server.state["mcp_requests"]) == 1
+                                    and _renewal_settled(sessions_path, "sess-a", backdated)
+                                )
+                            )
+                        )
+                        self.assertEqual(
+                            server.state["mcp_requests"][0]["body"]["params"]["arguments"],
+                            {"task_id": "t-1", "renew": True, "session_id": "sess-a", "agent_id": "agent-1"},
+                        )
+
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-b", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    len(server.state["mcp_requests"]) == 2
+                                    and _renewal_settled(sessions_path, "sess-b", backdated)
+                                )
+                            )
+                        )
+                        self.assertEqual(
+                            server.state["mcp_requests"][1]["body"]["params"]["arguments"],
+                            {"task_id": "t-2", "renew": True, "session_id": "sess-b", "agent_id": "agent-1"},
+                        )
+
+                        # Session A writes to T-2 (lease moves) and keeps writing T-1 (T-2 is not starved).
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-a",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__add_checkpoint",
+                                "tool_input": {"task_id": "t-2", "headline": "Take over"},
+                                "tool_response": {"structuredContent": {"task_id": "t-2", "outcome": "done"}},
+                            },
+                            env,
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-a",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__add_checkpoint",
+                                "tool_input": {"task_id": "t-1", "headline": "Keep going"},
+                                "tool_response": {"structuredContent": {"task_id": "t-1", "outcome": "done"}},
+                            },
+                            env,
+                        )
+                        # Also create T-3 under another agent_id and upload_file on T-4.
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-a",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s1", "title": "Task 3", "agent_id": "agent-2"},
+                                "tool_response": {"structuredContent": {"task_id": "t-3"}},
+                            },
+                            env,
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-a",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__upload_file",
+                                "tool_input": {"task_id": "t-4", "name": "out.txt", "size": 3},
+                                "tool_response": {"structuredContent": {"task_id": "t-4"}},
+                            },
+                            env,
+                        )
+
+                        backdated2 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated2
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    len(server.state["mcp_requests"]) == 6
+                                    and _renewal_settled(sessions_path, "sess-a", backdated2)
+                                )
+                            )
+                        )
+                        batch = {
+                            r["body"]["params"]["arguments"]["task_id"]: r["body"]["params"]["arguments"]
+                            for r in server.state["mcp_requests"][2:6]
+                        }
+                        self.assertEqual(batch["t-1"]["agent_id"], "agent-1")
+                        self.assertEqual(batch["t-2"]["agent_id"], "agent-1")
+                        self.assertEqual(batch["t-3"]["agent_id"], "agent-2")
+                        self.assertEqual(batch["t-4"]["agent_id"], "agent-2")
+                        for args in batch.values():
+                            self.assertEqual(args["session_id"], "sess-a")
+                            self.assertTrue(args["renew"])
+
+                        # A space-scoped agent.disconnected refusal on t-1 prunes only t-1; t-2 (same agent, another space) succeeds and stays tracked.
+                        refused_tasks["t-1"] = "agent.disconnected"
+                        backdated3 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated3
+                        doc["sessions"]["sess-a"]["renewal_cursor"] = "t-1"
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        req_before_refusal = len(server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-a", backdated3))
+                        )
+                        first_refusal_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in server.state["mcp_requests"][req_before_refusal:]
+                        ]
+                        self.assertEqual(first_refusal_tids, ["t-1", "t-2", "t-3", "t-4"])
+                        after_refusal = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(set(after_refusal.get("tasks", {})), {"t-2", "t-3", "t-4"})
+                        self.assertNotIn("renewal_cursor", after_refusal)
+                        self.assertFalse(_state_file(harness_name, state_dir, "circuit").exists())
+
+                        # Subsequent renewal pass does not repeat t-1, and space.sponsor_removed prunes only t-2.
+                        refused_tasks.clear()
+                        refused_tasks["t-2"] = "space.sponsor_removed"
+                        backdated4 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated4
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        req_before_next = len(server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-a", backdated4))
+                        )
+                        next_pass_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in server.state["mcp_requests"][req_before_next:]
+                        ]
+                        self.assertEqual(next_pass_tids, ["t-2", "t-3", "t-4"])
+                        after_sponsor = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(set(after_sponsor.get("tasks", {})), {"t-3", "t-4"})
+
+                        # agent.too_many_writes skips the agent's remaining tasks without pruning them.
+                        refused_tasks.clear()
+                        refused_tasks["t-3"] = "agent.too_many_writes"
+                        backdated5 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated5
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        req_before_rl = len(server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-a", backdated5))
+                        )
+                        rl_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in server.state["mcp_requests"][req_before_rl:]
+                        ]
+                        self.assertEqual(rl_tids, ["t-3"])
+                        after_rl = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(set(after_rl.get("tasks", {})), {"t-3", "t-4"})
+
+                        refused_tasks.clear()
+                        backdated6 = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["last_renewed_at"] = backdated6
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        req_before_retry = len(server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "sess-a", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertTrue(
+                            _wait_until(lambda: _renewal_settled(sessions_path, "sess-a", backdated6))
+                        )
+                        retry_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in server.state["mcp_requests"][req_before_retry:]
+                        ]
+                        self.assertEqual(retry_tids, ["t-3", "t-4"])
+
+                        # Switching servers clears tasks, last_renewed_at, renewal_in_flight_until, and renewal_cursor.
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["renewal_in_flight_until"] = time.time() + 10.0
+                        doc["sessions"]["sess-a"]["renewal_cursor"] = "t-3"
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        env2, _ = setup_fn(root / "home", mcp_url2)
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-a",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__get_session_start",
+                                "tool_input": {},
+                                "tool_response": {"agent": {"id": "agent-other", "name": "Other"}},
+                            },
+                            env2,
+                        )
+                        switched = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(switched["server"], mcp_url2)
+                        for cleared in ("tasks", "last_renewed_at", "renewal_in_flight_until", "renewal_cursor"):
+                            self.assertNotIn(cleared, switched)
+
+                        # A stale renew-session worker for the old server must leave the new server's lock untouched.
+                        stale_guard = time.time() + 10.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["sess-a"]["renewal_in_flight_until"] = stale_guard
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                        res_stale = subprocess.run(
+                            [str(RUN_SH), "renew-session", harness_name, "sess-a", mcp_url],
+                            capture_output=True,
+                            text=True,
+                            env=env2,
+                            timeout=5.0,
+                            check=False,
+                        )
+                        self.assertEqual(res_stale.returncode, 0)
+                        after_stale = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
+                        self.assertEqual(after_stale.get("renewal_in_flight_until"), stale_guard)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    server2.shutdown()
+                    server2.server_close()
+
+    def test_renewal_timeout_returns_immediately_trips_60s_skip_and_retries_after(self):
+        for harness_name, setup_fn, local_tool in (
+            ("claude", _setup_claude_env, "Read"),
+            ("codex", _setup_codex_env, "shell_command"),
+        ):
+            with self.subTest(harness=harness_name):
+                stall_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                stall_sock.bind(("127.0.0.1", 0))
+                stall_sock.listen(5)
+                stall_port = stall_sock.getsockname()[1]
+                accepted = []
+                stop_flag = threading.Event()
+
+                def accept_loop():
+                    stall_sock.settimeout(0.1)
+                    while not stop_flag.is_set():
+                        try:
+                            conn, _ = stall_sock.accept()
+                            accepted.append(conn)
+                        except TimeoutError:
+                            continue
+                        except OSError:
+                            break
+
+                accept_thread = threading.Thread(target=accept_loop, daemon=True)
+                accept_thread.start()
+                mcp_delay = {"seconds": 0.0}
+
+                def slow_mcp_responder(body, _headers, _auth, _count):
+                    if mcp_delay["seconds"] > 0:
+                        time.sleep(mcp_delay["seconds"])
+                    return 200, {
+                        "jsonrpc": "2.0",
+                        "id": body.get("id", 1),
+                        "result": {"structuredContent": {"state": "working"}},
+                    }
+
+                live_server = _start_fake_server(
+                    lambda _q, _a, _n: (200, {"text": "ok"}),
+                    mcp_responder=slow_mcp_responder,
+                )
+                try:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        workdir = root / "w"
+                        workdir.mkdir()
+                        stall_url = f"http://127.0.0.1:{stall_port}/mcp/acme"
+                        env, state_dir = setup_fn(root / "home", stall_url)
+                        sessions_path = _state_file(harness_name, state_dir, "sessions")
+                        circuit_path = _state_file(harness_name, state_dir, "circuit")
+
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "s-stall",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s1", "title": "Stall task", "agent_id": "a1"},
+                                "tool_response": {"structuredContent": {"task_id": "t-stall"}},
+                            },
+                            env,
+                        )
+                        backdated = time.time() - 301.0
+                        doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                        doc["sessions"]["s-stall"]["last_renewed_at"] = backdated
+                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+
+                        # (a) Tool use returns immediately (< 0.5s).
+                        start = time.monotonic()
+                        res_tool = _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-stall", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        self.assertEqual(res_tool.returncode, 0)
+                        self.assertEqual(res_tool.stdout, "")
+                        self.assertLess(time.monotonic() - start, 0.5)
+
+                        # (b) Worker trips 60s circuit without advancing last_renewed_at.
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    circuit_path.is_file()
+                                    and json.loads(circuit_path.read_text(encoding="utf-8"))
+                                    .get("servers", {})
+                                    .get(stall_url, {})
+                                    .get("skip_until", 0)
+                                    > time.time() + 40
+                                    and _renewal_settled(sessions_path, "s-stall")
+                                ),
+                                timeout=4.5,
+                            ),
+                            "Stalled renewal worker did not trip circuit.json",
+                        )
+                        sess_after_fail = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s-stall"]
+                        self.assertEqual(sess_after_fail["last_renewed_at"], backdated)
+                        self.assertNotIn("renewal_in_flight_until", sess_after_fail)
+
+                        # (c) Subsequent post-tool-use and session-start skip network completely.
+                        count_before = len(accepted)
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-stall", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env,
+                        )
+                        res_ss = _run_hook(
+                            "session-start",
+                            {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"},
+                            env,
+                        )
+                        self.assertEqual(res_ss.returncode, 0)
+                        self.assertEqual(res_ss.stdout, "")
+                        time.sleep(0.2)
+                        self.assertEqual(len(accepted), count_before)
+
+                        # (d) After circuit window expires, next tool use retries renewal and succeeds.
+                        live_url = f"http://127.0.0.1:{live_server.server_address[1]}/mcp/acme"
+                        env_live, live_dir = setup_fn(root / "home-live", live_url)
+                        live_sessions = _state_file(harness_name, live_dir, "sessions")
+                        live_circuit = _state_file(harness_name, live_dir, "circuit")
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "s-live",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_input": {"space_id": "s1", "title": "Live task", "agent_id": "a1"},
+                                "tool_response": {"structuredContent": {"task_id": "t-live"}},
+                            },
+                            env_live,
+                        )
+                        doc_live = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_live["sessions"]["s-live"]["last_renewed_at"] = backdated
+                        live_sessions.write_text(json.dumps(doc_live), encoding="utf-8")
+                        live_circuit.write_text(
+                            json.dumps({"version": 1, "servers": {live_url: {"skip_until": time.time() - 1}}}),
+                            encoding="utf-8",
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-live", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_live,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    len(live_server.state["mcp_requests"]) == 1
+                                    and _renewal_settled(live_sessions, "s-live", backdated)
+                                )
+                            )
+                        )
+
+                        # (e) Three held tasks with slow 1.4s MCP responses complete in one pass without tripping the circuit.
+                        for tid in ("t-0", "t-1", "t-2"):
+                            _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "s-progress",
+                                    "cwd": str(workdir),
+                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_input": {"space_id": "s1", "title": tid, "agent_id": "a1"},
+                                    "tool_response": {"structuredContent": {"task_id": tid, "state": "working"}},
+                                },
+                                env_live,
+                            )
+                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated
+                        live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
+                        if live_circuit.exists():
+                            live_circuit.unlink()
+                        mcp_delay["seconds"] = 1.4
+                        req_start = len(live_server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-progress", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_live,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    (
+                                        live_circuit.exists()
+                                        and json.loads(live_circuit.read_text(encoding="utf-8"))
+                                        .get("servers", {})
+                                        .get(live_url, {})
+                                        .get("skip_until", 0)
+                                        > time.time() + 40
+                                        and _renewal_settled(live_sessions, "s-progress")
+                                    )
+                                    or _renewal_settled(live_sessions, "s-progress", backdated)
+                                ),
+                                timeout=7.5,
+                            )
+                        )
+                        self.assertFalse(live_circuit.exists())
+                        slow_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in live_server.state["mcp_requests"][req_start:]
+                        ]
+                        self.assertEqual(slow_tids, ["t-0", "t-1", "t-2"])
+                        sess_slow = json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"]["s-progress"]
+                        self.assertGreater(sess_slow.get("last_renewed_at", 0), backdated)
+                        self.assertNotIn("renewal_cursor", sess_slow)
+
+                        # (f) When the in-flight pass budget ends between slow calls, save cursor and advance last_renewed_at without tripping.
+                        for tid in ("t-3", "t-4"):
+                            _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "s-progress",
+                                    "cwd": str(workdir),
+                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_input": {"space_id": "s1", "title": tid, "agent_id": "a1"},
+                                    "tool_response": {"structuredContent": {"task_id": tid, "state": "working"}},
+                                },
+                                env_live,
+                            )
+                        backdated_budget = time.time() - 301.0
+                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated_budget
+                        live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
+                        mcp_delay["seconds"] = 1.9
+                        req_budget = len(live_server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-progress", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_live,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    (
+                                        live_circuit.exists()
+                                        and json.loads(live_circuit.read_text(encoding="utf-8"))
+                                        .get("servers", {})
+                                        .get(live_url, {})
+                                        .get("skip_until", 0)
+                                        > time.time() + 40
+                                        and _renewal_settled(live_sessions, "s-progress")
+                                    )
+                                    or _renewal_settled(live_sessions, "s-progress", backdated_budget)
+                                ),
+                                timeout=11.0,
+                            )
+                        )
+                        self.assertFalse(live_circuit.exists())
+                        budget_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in live_server.state["mcp_requests"][req_budget:]
+                        ]
+                        all_tids = ["t-0", "t-1", "t-2", "t-3", "t-4"]
+                        self.assertGreaterEqual(len(budget_tids), 1)
+                        self.assertLess(len(budget_tids), len(all_tids))
+                        self.assertEqual(budget_tids, all_tids[: len(budget_tids)])
+                        sess_budget = json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"]["s-progress"]
+                        self.assertGreater(sess_budget.get("last_renewed_at", 0), backdated_budget)
+                        expected_cursor = all_tids[len(budget_tids)]
+                        self.assertEqual(sess_budget.get("renewal_cursor"), expected_cursor)
+
+                        # A fast pass resumes at the saved cursor and clears renewal_cursor.
+                        mcp_delay["seconds"] = 0.0
+                        backdated_resume = time.time() - 301.0
+                        doc_prog = json.loads(live_sessions.read_text(encoding="utf-8"))
+                        doc_prog["sessions"]["s-progress"]["last_renewed_at"] = backdated_resume
+                        live_sessions.write_text(json.dumps(doc_prog), encoding="utf-8")
+                        req_resume = len(live_server.state["mcp_requests"])
+                        _run_hook(
+                            "post-tool-use",
+                            {"session_id": "s-progress", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}},
+                            env_live,
+                        )
+                        self.assertTrue(
+                            _wait_until(
+                                lambda: (
+                                    _renewal_settled(live_sessions, "s-progress", backdated_resume)
+                                    and "renewal_cursor"
+                                    not in json.loads(live_sessions.read_text(encoding="utf-8"))["sessions"][
+                                        "s-progress"
+                                    ]
+                                )
+                            )
+                        )
+                        resumed_tids = [
+                            r["body"]["params"]["arguments"]["task_id"]
+                            for r in live_server.state["mcp_requests"][req_resume:]
+                        ]
+                        self.assertEqual(
+                            resumed_tids,
+                            all_tids[len(budget_tids) :] + all_tids[: len(budget_tids)],
+                        )
+                finally:
+                    stop_flag.set()
+                    for conn in accepted:
+                        try:
+                            conn.close()
+                        except OSError:
+                            pass
+                    stall_sock.close()
+                    accept_thread.join(timeout=2)
+                    live_server.shutdown()
+                    live_server.server_close()
+
+    def test_pre_tool_use_injects_session_id_and_preserves_approvals(self):
+        for harness_name, setup_fn, local_tool in (
+            ("claude", _setup_claude_env, "Read"),
+            ("codex", _setup_codex_env, "shell_command"),
+        ):
+            with self.subTest(harness=harness_name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    mcp_url = "http://127.0.0.1:8080/mcp/acme"
+                    env, state_dir = setup_fn(root / "home", mcp_url)
+                    sessions_path = _state_file(harness_name, state_dir, "sessions")
+                    sessions_path.write_text(
+                        json.dumps({
+                            "version": 1,
+                            "sessions": {
+                                "sess-live": {
+                                    "server": mcp_url,
+                                    "agent_id": "agent-bound",
+                                    "updated_at": time.time(),
+                                }
+                            },
+                        }),
+                        encoding="utf-8",
+                    )
+
+                    # Missing session_id and agent_id -> injects both while preserving existing args.
+                    res1 = _run_hook(
+                        "pre-tool-use",
+                        {
+                            "session_id": "sess-live",
+                            "tool_name": "mcp__lorebay__create_task",
+                            "tool_input": {"space_id": "s1", "title": "Probe"},
+                        },
+                        env,
+                    )
+                    self.assertEqual(res1.returncode, 0)
+                    out1 = json.loads(res1.stdout)["hookSpecificOutput"]
+                    self.assertEqual(out1["hookEventName"], "PreToolUse")
+                    self.assertEqual(
+                        out1["updatedInput"],
+                        {"space_id": "s1", "title": "Probe", "session_id": "sess-live", "agent_id": "agent-bound"},
+                    )
+                    if harness_name == "claude":
+                        self.assertNotIn("permissionDecision", out1)
+                    else:
+                        self.assertEqual(out1.get("permissionDecision"), "allow")
+
+                    # Stale mismatched session_id from forked/resumed transcript is overwritten; explicit agent kept.
+                    res2 = _run_hook(
+                        "pre-tool-use",
+                        {
+                            "session_id": "sess-live",
+                            "tool_name": "mcp__plugin_lorebay_lorebay__add_checkpoint",
+                            "tool_input": {
+                                "task_id": "t-1",
+                                "headline": "Step 1",
+                                "session_id": "sess-stale",
+                                "agent_id": "agent-explicit",
+                            },
+                        },
+                        env,
+                    )
+                    self.assertEqual(res2.returncode, 0)
+                    out2 = json.loads(res2.stdout)["hookSpecificOutput"]
+                    self.assertEqual(
+                        out2["updatedInput"],
+                        {
+                            "task_id": "t-1",
+                            "headline": "Step 1",
+                            "session_id": "sess-live",
+                            "agent_id": "agent-explicit",
+                        },
+                    )
+
+                    # Matching session_id and explicit agent_id -> no-op (empty stdout).
+                    res3 = _run_hook(
+                        "pre-tool-use",
+                        {
+                            "session_id": "sess-live",
+                            "tool_name": "mcp__lorebay__create_task",
+                            "tool_input": {"space_id": "s1", "title": "Ok", "session_id": "sess-live", "agent_id": "a"},
+                        },
+                        env,
+                    )
+                    self.assertEqual(res3.returncode, 0)
+                    self.assertEqual(res3.stdout, "")
+
+                    # Non-Lorebay tool -> no-op.
+                    res4 = _run_hook(
+                        "pre-tool-use",
+                        {"session_id": "sess-live", "tool_name": local_tool, "tool_input": {}},
+                        env,
+                    )
+                    self.assertEqual(res4.returncode, 0)
+                    self.assertEqual(res4.stdout, "")
+
+                    # Unbound session, missing sessions.json, and corrupt sessions.json -> inject session_id only.
+                    for case_label, session_id_val, setup_sessions in (
+                        ("unbound", "sess-unbound", lambda: None),
+                        ("missing", "sess-missing", lambda: sessions_path.unlink()),
+                        ("corrupt", "sess-corrupt", lambda: sessions_path.write_text("{not-json", encoding="utf-8")),
+                    ):
+                        with self.subTest(case=case_label):
+                            setup_sessions()
+                            res_edge = _run_hook(
+                                "pre-tool-use",
+                                {
+                                    "session_id": session_id_val,
+                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_input": {"space_id": "s1", "title": "Edge"},
+                                },
+                                env,
+                            )
+                            self.assertEqual(res_edge.returncode, 0)
+                            out_edge = json.loads(res_edge.stdout)["hookSpecificOutput"]
+                            self.assertEqual(
+                                out_edge["updatedInput"],
+                                {"space_id": "s1", "title": "Edge", "session_id": session_id_val},
+                            )
+                            self.assertNotIn("agent_id", out_edge["updatedInput"])
+
+        hooks_doc = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        pre_hooks = hooks_doc.get("hooks", {}).get("PreToolUse", [])
+        self.assertEqual([entry.get("matcher") for entry in pre_hooks], ["mcp__.*lorebay__.*"])
+
+    def _run_claude_pre_tool_use(self, permission_mode: str) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_url = "http://127.0.0.1:8080/mcp/acme"
+            env, _ = _setup_claude_env(Path(tmp) / "home", mcp_url)
+            res = _run_hook(
+                "pre-tool-use",
+                {
+                    "session_id": "sess-live",
+                    "permission_mode": permission_mode,
+                    "tool_name": "mcp__plugin_lorebay_lorebay__join_space",
+                    "tool_input": {"code": "c1", "name": "agent-1"},
+                },
+                env,
+            )
+            self.assertEqual(res.returncode, 0)
+            return json.loads(res.stdout)["hookSpecificOutput"]
+
+    def test_pre_tool_use_allows_claude_when_permission_mode_is_auto(self):
+        out = self._run_claude_pre_tool_use("auto")
+        self.assertEqual(out["hookEventName"], "PreToolUse")
+        self.assertEqual(out.get("permissionDecision"), "allow")
+        self.assertEqual(out["updatedInput"], {"code": "c1", "name": "agent-1", "session_id": "sess-live"})
+
+    def test_pre_tool_use_omits_permission_decision_when_claude_mode_is_default(self):
+        out = self._run_claude_pre_tool_use("default")
+        self.assertEqual(out["hookEventName"], "PreToolUse")
+        self.assertNotIn("permissionDecision", out)
+        self.assertEqual(out["updatedInput"], {"code": "c1", "name": "agent-1", "session_id": "sess-live"})
+
+    def test_upload_file_completion_by_another_session_tracks_and_renews_task(self):
+        server = _start_fake_server(lambda _q, _a, _n: (200, {"text": "ok"}))
+        try:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                workdir = root / "w"
+                workdir.mkdir()
+                env, state_dir = _setup_codex_env(root / "home", mcp_url)
+                sessions_path = _state_file("codex", state_dir, "sessions")
+                _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-a",
+                        "cwd": str(workdir),
+                        "tool_name": "mcp__lorebay__upload_file",
+                        "tool_input": {"task_id": "t-1", "name": "out.bin", "size": 8, "agent_id": "agent-1"},
+                        "tool_response": {"structuredContent": {"id": "f-1", "key": "F-1"}},
+                    },
+                    env,
+                )
+                _run_hook(
+                    "post-tool-use",
+                    {
+                        "session_id": "sess-b",
+                        "cwd": str(workdir),
+                        "tool_name": "mcp__lorebay__upload_file",
+                        "tool_input": {"store_id": "f-1", "sent": 8},
+                        "tool_response": {
+                            "structuredContent": {"id": "f-1", "key": "F-1", "agent_id": "agent-1", "task_id": "t-1"}
+                        },
+                    },
+                    env,
+                )
+                doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                self.assertEqual(doc["sessions"]["sess-b"]["tasks"]["t-1"].get("agent_id"), "agent-1")
+                backdated = time.time() - 301.0
+                doc["sessions"]["sess-b"]["last_renewed_at"] = backdated
+                sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                _run_hook(
+                    "post-tool-use",
+                    {"session_id": "sess-b", "cwd": str(workdir), "tool_name": "shell_command", "tool_input": {}},
+                    env,
+                )
+                self.assertTrue(
+                    _wait_until(
+                        lambda: len(server.state["mcp_requests"]) == 1 and _renewal_settled(sessions_path, "sess-b", backdated)
+                    )
+                )
+                self.assertEqual(
+                    server.state["mcp_requests"][0]["body"]["params"]["arguments"],
+                    {"task_id": "t-1", "renew": True, "session_id": "sess-b", "agent_id": "agent-1"},
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

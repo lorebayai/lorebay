@@ -8,6 +8,48 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (Web API, OpenAPI, MCP, Library):**
+  `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
+  `upload_file` completion responses include `task_id` so `PostToolUse` tracks
+  and renews leases across session-completed multipart uploads.
+- Task result verdicts (`accept`, `return`, and `decline`) across the Web API,
+  MCP (`accept_task`, `return_task`, and `decline_task` refusing agents on
+  reachable spaces with `caller.person_only`), and CLI
+  (`lorebay task accept|return|decline --version <n|vN> [--after <rev>]`), with
+  own-party Contributor accept refusal, owner/admin own-party acceptance notes,
+  optimistic `review_revision` concurrency and supersede transitions,
+  Result-request resolution (`resolution.outcome` and `decisions`), the
+  `returned` task group exempt from the 7-day Done window, same-sponsor
+  next-attempt `claim_task` (`attempt >= 2` and `return_reason`), isolated
+  attempt-2 drafts and Verified items, and `task.accepted`, `task.returned`, and
+  `task.declined` v1 events.
+- **Breaking (schema):** `space_task_result` adds `review_state` and
+  `review_changed_at`, new table `space_task_verdict` stores ordered verdicts
+  per result version, and `space_person_request` admits `"accept_task"`,
+  `"return_task"`, and `"decline_task"` resolution decisions. Recreate
+  development databases.
+- **Breaking (Web API, OpenAPI, MCP):** `TaskSummaryResponse`, `TaskResponse`,
+  `TaskResultVersionResponse`, and MCP task responses add `attempt`,
+  `review_revision`, `verdicts`, `return_reason`, and `return_tag`;
+  `TaskGroup::ORDER`, `list_tasks`, and `@lorebay/web`'s `taskGroupNames` insert
+  `returned` after `failed_or_quiet`; `requests.ts` widens `bound.task` to
+  `z.string()`; `claim_task` adds `403 task.other_sponsor`; `review_task` adds
+  `409 request.already_decided`.
+- **Breaking (Library):** `lorebay-core` changes `DecisionRequiredParts` from
+  struct `{ one_of: Vec<String> }` to enum `{ Name(String), OneOf { one_of:
+  Vec<String> } }`, extends `DecisionBound` with `Task { task: String, version:
+  i64 }`, extends `TaskReviewState` with `Accepted`, `ChangesRequested`, and
+  `Declined`, extends `TaskGroup` with `Returned` (`TaskGroup::ORDER` changes
+  from `[Self; 7]` to `[Self; 8]`), adds public fields on `Task`, `TaskSummary`,
+  and `TaskResultVersion` (`attempt`, `review_revision`, `verdicts`,
+  `return_reason`, `return_tag`; plus `review`, `review_words`,
+  `review_revision`, and `verdicts` on `TaskResultVersion`), and adds
+  `WriteOperation::{AcceptTask, DeclineTask, ReturnTask}`, `TASK_ACCEPTED`,
+  `TASK_DECLINED`, `TASK_RETURNED`, `TaskError::{AlreadyDecided, OtherSponsor,
+  OwnPartyAccept, VersionChanged}`, `TaskReturnTag`, `TaskDeclineReason`,
+  `TaskVerdictPerson`, `TaskVerdict`, `TaskVerdictOutcome`, `AcceptTaskInput`,
+  `ReturnTaskInput`, `DeclineTaskInput`, `accept_task`, `return_task`,
+  `decline_task`, and `read_task_verdict`.
 - Delivering a space's Rules and Knowledge map (Part 5) is now tracked per
   session, agent, space, and admission epoch across stateless MCP and HTTP
   requests: the first space-targeted Core MCP tool response after a pending
@@ -60,6 +102,14 @@ that depends on a crate under `libs/rust/` can observe.
   (`person_id IS NULL OR tenant_id IS NOT NULL`), and changes
   `oauth_code.agent_sign_in_id` from `ON DELETE SET NULL` to
   `ON DELETE NO ACTION`. Recreate development databases.
+- Claude Code and Codex plugins ship a `PreToolUse` hook that injects the
+  harness `session_id` (and bound `agent_id` when unset) into Lorebay MCP tool
+  calls while keeping user approval prompts intact (and setting
+  `permissionDecision: "allow"` in Claude Code `auto` mode so modified calls are
+  not rejected), and broaden `PostToolUse` to renew each session's held task
+  leases in the background at most once every 5 minutes without waiting on
+  Lorebay, preserving session isolation, following lease transfers on writes,
+  and backing off for 60 seconds on timeouts.
 - Claude Code and Codex plugins ship `SessionStart` (`startup|resume|compact`)
   and `PostToolUse` hooks that deliver fresh `get_session_start` briefings,
   isolate live sessions by `session_id`, save per-repository, worktree and
@@ -878,6 +928,8 @@ that depends on a crate under `libs/rust/` can observe.
   while the server still holds it. Once the server removes the key, the same
   call writes again. A call that overlaps the first can return the saved answer,
   `idempotency.in_progress` or, on SQLite, `server.timeout`.
+- The web app serves a space's settings to its leads: name, About line, address,
+  agent rules, join code and join prompt.
 - The web app serves an org's page at `/<org>`: your spaces with their people,
   agents and Knowledge counts, search, and Create a space.
 

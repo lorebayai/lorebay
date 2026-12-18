@@ -86,6 +86,32 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn lock_open_result_for_task(&self, task_id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::FromTaskId.eq(task_id))
+            .filter(Column::Kind.eq("result"))
+            .filter(Column::Status.eq("pending"));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn latest_result_for_task_version(
+        &self,
+        task_id: Uuid,
+        version: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::FromTaskId.eq(task_id))
+            .filter(Column::Kind.eq("result"))
+            .filter(Column::TargetVersion.eq(version))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .one(self.connection)
+            .await
+    }
+
     pub async fn open_results_for_tasks(&self, task_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if task_ids.is_empty() {
             return Ok(Vec::new());

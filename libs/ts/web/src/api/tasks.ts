@@ -8,6 +8,7 @@ export const taskGroupNames = [
   "waiting_on_people",
   "to_review",
   "failed_or_quiet",
+  "returned",
   "working",
   "planned",
   "done",

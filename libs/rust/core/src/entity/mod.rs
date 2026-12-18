@@ -26,6 +26,7 @@ pub mod space_task_result;
 pub mod space_task_result_decision;
 pub mod space_task_result_deliverable;
 pub mod space_task_result_open_note;
+pub mod space_task_verdict;
 pub mod space_task_verified_item;
 pub mod space_task_verified_outcome;
 pub mod space_tenant;

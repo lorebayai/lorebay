@@ -1,0 +1,87 @@
+import { z } from "zod";
+
+import { endpoint } from "./endpoint";
+
+const scope = z.object({ namespace: z.string(), space: z.string() });
+const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
+const agentRole = z.enum(["contributor", "viewer"]);
+const writeOutcome = z.enum(["done", "partly_done", "waiting"]);
+
+export const joinPromptToolCodes = [
+  "claude-app",
+  "chatgpt",
+  "claude-code",
+  "codex",
+  "cursor",
+  "copilot-cli",
+  "gemini-cli",
+  "other",
+] as const;
+
+export const joinPromptTool = z.enum(joinPromptToolCodes);
+export type JoinPromptTool = z.infer<typeof joinPromptTool>;
+
+export const joinPromptAnswer = z.object({
+  space: z.object({
+    id: z.string(),
+    slug: z.string(),
+    name: z.string(),
+  }),
+  join_code: z.string(),
+  mcp_address: z.string(),
+  prompt: z.string(),
+  connect_step: z.string().nullable(),
+  connected_tool: z.string().nullable(),
+});
+
+export type JoinPromptAnswer = z.infer<typeof joinPromptAnswer>;
+
+export const changeSpace = endpoint({
+  method: "PATCH",
+  path: "/v1/namespaces/{namespace}/spaces/{space}",
+  input: scope.extend({
+    name: z.string().optional(),
+    about: z.string().nullable().optional(),
+    slug: z.string().optional(),
+    agent_ok: z.boolean().optional(),
+    agent_role: agentRole.optional(),
+  }),
+  answer: z.object({
+    outcome: writeOutcome,
+    id: z.string(),
+    slug: z.string(),
+    name: z.string(),
+    role: spaceRole.nullish(),
+    caller_person: z.string(),
+    about: z.string().nullish(),
+    agent_ok: z.boolean().optional(),
+    agent_role: spaceRole.optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export type ChangeSpaceInput = z.input<typeof changeSpace.input>;
+export type ChangedSpace = z.infer<typeof changeSpace.answer>;
+
+export const getJoinPrompt = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
+  input: scope.extend({
+    tool: joinPromptTool.optional(),
+  }),
+  answer: joinPromptAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const rotateJoinCode = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",
+  input: scope,
+  answer: joinPromptAnswer.extend({
+    outcome: writeOutcome,
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});

@@ -24,8 +24,9 @@ use crate::entity::{
 };
 use crate::repository::MemberRepository;
 use crate::{
-    Caller, LibraryState, OperationWriteRecord, SpaceRole, TASK_FINISHED, TASK_FLAGS_CHANGED,
-    TASK_ITEM_VERIFIED, TASK_REVIEW_ASKED, WriteOperation, WriteScope, read_role,
+    Caller, LibraryState, OperationWriteRecord, SpaceRole, TASK_ACCEPTED, TASK_DECLINED,
+    TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED,
+    WriteOperation, WriteScope, read_role,
 };
 
 /// A lead's decline of a pending agent join.
@@ -302,15 +303,18 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_WITHDRAWN,
     SPACE_CHANGED,
     SPACE_CREATED,
+    TASK_ACCEPTED,
     TASK_CANCELED,
     TASK_UNCLAIMED,
     TASK_CHANGED,
     TASK_CHECKPOINT_ADDED,
+    TASK_DECLINED,
     TASK_FINISHED,
     TASK_FLAGS_CHANGED,
     TASK_ITEM_VERIFIED,
     TASK_CLAIMED,
     TASK_PLANNED,
+    TASK_RETURNED,
     TASK_REVIEW_ASKED,
     TASK_STARTED,
     TENANT_CHANGED,
@@ -337,6 +341,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
+        WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddMember => "AddMember",
         WriteOperation::AddPerson => "AddPerson",
@@ -366,6 +371,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::CreateTask => "CreateTask",
         WriteOperation::CreateTenant => "CreateTenant",
         WriteOperation::DeclineAgent => "DeclineAgent",
+        WriteOperation::DeclineTask => "DeclineTask",
         WriteOperation::DeleteAccount => "DeleteAccount",
         WriteOperation::DeleteAgentFile => "DeleteAgentFile",
         WriteOperation::DeleteExpiredAuthorizationCodes => "DeleteExpiredAuthorizationCodes",
@@ -395,6 +401,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RemoveAgent => "RemoveAgent",
         WriteOperation::RemoveMember => "RemoveMember",
         WriteOperation::RemovePerson => "RemovePerson",
+        WriteOperation::ReturnTask => "ReturnTask",
         WriteOperation::ReviewTask => "ReviewTask",
         WriteOperation::RevisePersonRequest => "RevisePersonRequest",
         WriteOperation::RollBackKnowledgeEntry => "RollBackKnowledgeEntry",
@@ -412,6 +419,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
 )]
 const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
     match operation {
+        WriteOperation::AcceptTask => Some(TASK_ACCEPTED),
         WriteOperation::AskQuestion | WriteOperation::AskApproval => Some(REQUEST_CREATED),
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
@@ -444,6 +452,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::CreateTask => Some(TASK_PLANNED),
         WriteOperation::CreateTenant => Some(TENANT_CREATED),
         WriteOperation::DeclineAgent => Some(AGENT_DECLINED),
+        WriteOperation::DeclineTask => Some(TASK_DECLINED),
         WriteOperation::DeleteAccount => None,
         WriteOperation::DeleteAgentFile => Some(FILE_VERSION_DELETED),
         WriteOperation::DeleteExpiredAuthorizationCodes => None,
@@ -474,6 +483,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RemoveAgent => Some(AGENT_REMOVED),
         WriteOperation::RemoveMember => Some(MEMBER_REMOVED),
         WriteOperation::RemovePerson => Some(PERSON_REMOVED),
+        WriteOperation::ReturnTask => Some(TASK_RETURNED),
         WriteOperation::ReviewTask => Some(TASK_REVIEW_ASKED),
         WriteOperation::RevisePersonRequest => Some(REQUEST_REVISED),
         WriteOperation::RollBackKnowledgeEntry => Some(KNOWLEDGE_RESTORED),
@@ -1050,9 +1060,12 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
             | REQUEST_RESOLVED
             | REQUEST_WITHDRAWN
             | REQUEST_STALE
+            | TASK_ACCEPTED
             | TASK_CANCELED
+            | TASK_DECLINED
             | TASK_FINISHED
             | TASK_ITEM_VERIFIED
+            | TASK_RETURNED
             | TASK_UNCLAIMED
             | TASK_CHANGED
     ) {

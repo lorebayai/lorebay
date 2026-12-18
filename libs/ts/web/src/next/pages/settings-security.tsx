@@ -1,0 +1,181 @@
+import { host } from "@host";
+
+import type { SessionDevice } from "../../api/accounts";
+import { requestAddress } from "../../server/address";
+import { readDiscovery } from "../../server/discovery";
+import { readFrameTimeZone } from "../../server/frame";
+import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
+import { requireViewer } from "../../server/session";
+import { readSessionDevices } from "../../server/session-devices";
+import { SettingsReadFailure } from "../../shell/settings-section";
+import { noticeDate } from "../../tables/notice-change";
+import type { BrowserSession } from "../../views/account/accounts/sign-in-and-security/security-model";
+import { DrawnNamespace } from "../layouts/current-namespace";
+import LinkNoticePage from "./link-notice";
+import { guardedRead } from "./read-guard";
+import { SettingsSecurityClient } from "./settings-security-client";
+
+const mobileSystemPattern = /ios|android|ipados|mobile/iu;
+
+const browserLabels: Readonly<Record<string, string>> = {
+  chrome: "Chrome",
+  edge: "Edge",
+  firefox: "Firefox",
+  opera: "Opera",
+  safari: "Safari",
+};
+
+const systemLabels: Readonly<Record<string, string>> = {
+  android: "Android",
+  chromeos: "ChromeOS",
+  ios: "iOS",
+  linux: "Linux",
+  macos: "macOS",
+  windows: "Windows",
+};
+
+function dayKey(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone,
+  }).format(date);
+}
+
+function yesterdayKey(today: string): string | null {
+  const [year, month, day] = today.split("-").map(Number);
+  if (
+    year === undefined ||
+    month === undefined ||
+    day === undefined ||
+    Number.isNaN(year) ||
+    Number.isNaN(month) ||
+    Number.isNaN(day)
+  ) {
+    return null;
+  }
+  return new Date(Date.UTC(year, month - 1, day - 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
+function formatLastSignIn(
+  iso: string,
+  timeZone: string,
+  nowMs: number,
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    const today = dayKey(new Date(nowMs), timeZone);
+    const yesterday = yesterdayKey(today);
+    const target = dayKey(date, timeZone);
+    if (target === today) return "today";
+    if (yesterday !== null && target === yesterday) return "yesterday";
+    return noticeDate(iso, timeZone, nowMs);
+  } catch {
+    return noticeDate(iso, "UTC", nowMs);
+  }
+}
+
+function deviceName(device: SessionDevice): string {
+  const browser =
+    device.browser && Object.hasOwn(browserLabels, device.browser)
+      ? browserLabels[device.browser]
+      : null;
+  const system =
+    device.system && Object.hasOwn(systemLabels, device.system)
+      ? systemLabels[device.system]
+      : null;
+  if (browser && system) {
+    return `${browser} on ${system}`;
+  }
+  if (browser) return `${browser} on an unknown system`;
+  if (system) return `An unknown browser on ${system}`;
+  return "An unknown browser";
+}
+
+function toBrowserSession(
+  device: SessionDevice,
+  index: number,
+  timeZone: string,
+  nowMs: number,
+): BrowserSession {
+  const live = device.current || device.session !== null;
+  const id = device.current
+    ? (device.session ?? "current")
+    : (device.session ??
+      `signed-out:${String(index)}:${device.last_signed_in_at}`);
+  return {
+    id,
+    name: deviceName(device),
+    lastSignIn: formatLastSignIn(device.last_signed_in_at, timeZone, nowMs),
+    current: device.current,
+    mobile: device.system ? mobileSystemPattern.test(device.system) : false,
+    live,
+  };
+}
+
+function mapBrowserSessions(
+  devices: readonly SessionDevice[],
+  timeZone: string,
+): readonly BrowserSession[] {
+  const nowMs = Date.now();
+  return devices.map((device, index) =>
+    toBrowserSession(device, index, timeZone, nowMs),
+  );
+}
+
+export default async function SettingsSecurityPage() {
+  const address = await requestAddress();
+  const result = await guardedRead(address, async () => {
+    const access = await gate("settings_security");
+    if (access.kind === "notice") return { kind: "notice" as const };
+    const viewer = await requireViewer(address);
+    const [discovery, devices, namespace, timeZone] = await Promise.all([
+      readDiscovery(),
+      readSessionDevices(),
+      pageNamespace(),
+      readFrameTimeZone(),
+    ]);
+    return {
+      kind: "open" as const,
+      viewerId: viewer.userId,
+      namespaceId: namespace.id,
+      discovery,
+      devices,
+      timeZone,
+    };
+  });
+
+  if (result.kind === "failed") {
+    return (
+      <SettingsReadFailure
+        detail={result.detail}
+        retryHref={new URL(address, host.bases.web).href}
+        sectionTitle="Sign-in & security"
+      />
+    );
+  }
+  if (result.value.kind === "notice") {
+    return <LinkNoticePage />;
+  }
+
+  const { viewerId, namespaceId, discovery, devices, timeZone } = result.value;
+  const browsers = mapBrowserSessions(devices, timeZone);
+  const showSecurityEmails =
+    discovery.capabilities.notifier_channels.includes("email");
+
+  return (
+    <>
+      <DrawnNamespace id={namespaceId} address={address} />
+      <SettingsSecurityClient
+        viewerId={viewerId}
+        initialBrowsers={browsers}
+        showSecurityEmails={showSecurityEmails}
+      />
+    </>
+  );
+}

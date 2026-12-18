@@ -303,6 +303,8 @@ pub(super) enum SpaceTaskResult {
     Next,
     NoReviewerYet,
     PersonId,
+    ReviewChangedAt,
+    ReviewState,
     Table,
     TaskId,
     TenantId,
@@ -350,6 +352,27 @@ pub(super) enum SpaceTaskResultOpenNote {
     TaskResultId,
     TenantId,
     Text,
+}
+
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceTaskVerdict {
+    CreatedAt,
+    DecidedBy,
+    DecidedChannel,
+    DecidedDevice,
+    DeclineOfTaskId,
+    DeclineReason,
+    Id,
+    OwnParty,
+    Reason,
+    ReturnTag,
+    Sequence,
+    SpaceId,
+    Table,
+    TaskResultId,
+    TenantId,
+    UpdatedAt,
+    Verdict,
 }
 
 #[derive(Clone, Copy, DeriveIden)]

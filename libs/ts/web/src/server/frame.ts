@@ -62,7 +62,7 @@ export const readAllSpaces = cache(
   },
 );
 
-const readProfile = cache(() => call(getProfile, {}));
+export const readProfile = cache(() => call(getProfile, {}));
 
 export async function readFrameTimeZone() {
   const released = await readReleasedSurfaces();

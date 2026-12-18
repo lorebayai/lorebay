@@ -1224,3 +1224,281 @@ async fn assert_cli_solo_no_reviewer(server: &mut Server) {
     assert!(asked_out.contains("No reviewer yet"));
     assert!(asked_out.contains("No reviewer besides"));
 }
+
+#[tokio::test]
+async fn task_verdicts_and_returned_group_over_cli() {
+    let server = team().await;
+    let space = super::helpers::create(&server, "Team").await;
+    let agent = server.agent("Task agent").await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    let second_agent = server.agent_as("Second agent", SECOND_USERNAME).await;
+    let t_own = create_task(&server, &space, &agent, "Owner accept task").await;
+    let t_dup = create_task(&server, &space, &agent, "Duplicate target task").await;
+    let t_contrib = create_task(&server, &space, &second_agent, "Contributor task").await;
+    let t_working = create_task(&server, &space, &agent, "Still working task").await;
+    for (task, maker) in [
+        (&t_own, &agent),
+        (&t_dup, &agent),
+        (&t_contrib, &second_agent),
+    ] {
+        finish_task_simple(&server, &space, task, maker, true).await;
+    }
+
+    assert_cli_accept_and_contributor_refusal(
+        &server,
+        &space,
+        t_own["key"].as_str().unwrap(),
+        t_contrib["key"].as_str().unwrap(),
+    )
+    .await;
+    assert_cli_return_list_show_and_stale(
+        &server,
+        &space,
+        (
+            t_own["key"].as_str().unwrap(),
+            t_working["key"].as_str().unwrap(),
+        ),
+    )
+    .await;
+    assert_cli_decline_and_next_attempt(
+        &server,
+        &space,
+        &agent,
+        (
+            t_own["key"].as_str().unwrap(),
+            t_dup["key"].as_str().unwrap(),
+        ),
+    )
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts CLI accept own-party mark and contributor own-party refusal"
+)]
+async fn assert_cli_accept_and_contributor_refusal(
+    server: &Server,
+    space: &str,
+    own_key: &str,
+    contrib_key: &str,
+) {
+    let accepted = server
+        .run(&[
+            "task",
+            "accept",
+            own_key,
+            "--version",
+            "v1",
+            "--space",
+            space,
+        ])
+        .await;
+    assert_success(&accepted);
+    let accepted_out = String::from_utf8_lossy(&accepted.stdout);
+    assert!(
+        accepted_out.contains(&format!(
+            "accepted v1 by {} · {}'s own agent's work",
+            server.username, server.username
+        )),
+        "{accepted_out}"
+    );
+    let contrib_denied = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "task",
+                "accept",
+                contrib_key,
+                "--version",
+                "1",
+                "--space",
+                space,
+                "--json",
+            ],
+        )
+        .await;
+    assert_eq!(contrib_denied.status.code(), Some(1));
+    let err: Value = serde_json::from_slice(&contrib_denied.stderr).unwrap();
+    assert_eq!(err["code"], "access.role_not_allowed");
+}
+
+async fn assert_cli_return_list_show_and_stale(
+    server: &Server,
+    space: &str,
+    (key, working_key): (&str, &str),
+) {
+    let returned = server
+        .run(&[
+            "task",
+            "return",
+            key,
+            "--version",
+            "v1",
+            "--reason",
+            "Add check 2",
+            "--tag",
+            "needs_evidence",
+            "--after",
+            "1",
+            "--space",
+            space,
+        ])
+        .await;
+    assert_success(&returned);
+    let listed = server.run(&["task", "list", "--space", space]).await;
+    assert_success(&listed);
+    let table = String::from_utf8_lossy(&listed.stdout);
+    assert!(table.contains(&format!("returned\t{key}\t")), "{table}");
+    assert!(table.contains("Add check 2"), "{table}");
+
+    let shown = server.run(&["task", "show", key, "--space", space]).await;
+    assert_success(&shown);
+    let shown_out = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown_out.contains("Review: returned"), "{shown_out}");
+    assert!(
+        shown_out.contains("Review reason: Add check 2"),
+        "{shown_out}"
+    );
+    assert!(shown_out.contains("Verdicts:"), "{shown_out}");
+    assert_cli_stale_and_non_done_refusals(server, space, (key, working_key)).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts CLI stale and non-Done verdict refusals"
+)]
+async fn assert_cli_stale_and_non_done_refusals(
+    server: &Server,
+    space: &str,
+    (key, working_key): (&str, &str),
+) {
+    let stale = server
+        .run(&[
+            "task",
+            "accept",
+            key,
+            "--version",
+            "v1",
+            "--space",
+            space,
+            "--json",
+        ])
+        .await;
+    assert_eq!(stale.status.code(), Some(1));
+    let stale_err: Value = serde_json::from_slice(&stale.stderr).unwrap();
+    assert_eq!(stale_err["code"], "request.already_decided");
+    assert!(
+        stale_err["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("already returned by {}", server.username))
+    );
+
+    let non_done = server
+        .run(&[
+            "task",
+            "accept",
+            working_key,
+            "--version",
+            "1",
+            "--space",
+            space,
+            "--json",
+        ])
+        .await;
+    assert_eq!(non_done.status.code(), Some(1));
+    let non_done_err: Value = serde_json::from_slice(&non_done.stderr).unwrap();
+    assert_eq!(non_done_err["code"], "task.state_invalid");
+}
+
+async fn assert_cli_decline_and_next_attempt(
+    server: &Server,
+    space: &str,
+    agent: &Value,
+    (key, dup_key): (&str, &str),
+) {
+    let declined = server
+        .run(&[
+            "task",
+            "decline",
+            key,
+            "--version",
+            "1",
+            "--reason",
+            "duplicate",
+            "--of",
+            dup_key,
+            "--after",
+            "2",
+            "--space",
+            space,
+        ])
+        .await;
+    assert_success(&declined);
+    let declined_out = String::from_utf8_lossy(&declined.stdout);
+    assert!(
+        declined_out.contains(&format!("declined: duplicate of {dup_key}")),
+        "{declined_out}"
+    );
+    let listed = server
+        .run(&["task", "list", "--space", space, "--json"])
+        .await;
+    assert_success(&listed);
+    assert!(
+        !list_items(&listed)
+            .iter()
+            .any(|item| item["key"] == key && item["group"] == "returned")
+    );
+    assert_cli_next_attempt_show(server, space, agent).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts CLI next attempt show output"
+)]
+async fn assert_cli_next_attempt_show(server: &Server, space: &str, agent: &Value) {
+    let t_next = create_task(server, space, agent, "CLI next attempt task").await;
+    let next_key = t_next["key"].as_str().unwrap();
+    finish_task_simple(server, space, &t_next, agent, true).await;
+    assert_success(
+        &server
+            .run(&[
+                "task",
+                "return",
+                next_key,
+                "--version",
+                "v1",
+                "--reason",
+                "Try attempt 2",
+                "--space",
+                space,
+            ])
+            .await,
+    );
+    let claimed = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{next_key}/claim", space_path(space)),
+            json!({}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(claimed["attempt"], 2);
+    let shown = server
+        .run(&["task", "show", next_key, "--space", space])
+        .await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Attempt: 2"));
+}

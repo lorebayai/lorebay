@@ -482,9 +482,12 @@ async fn assert_completed(
     (file, scanned): (&Value, bool),
 ) {
     assert_eq!(file["scanned"], scanned);
+    assert_eq!(file["task_id"], task["task_id"]);
     let fetched = tasks::read(server, person, task["key"].as_str().unwrap()).await;
     let mut expected = file.clone();
-    expected.as_object_mut().unwrap().remove("task_title");
+    let expected_obj = expected.as_object_mut().unwrap();
+    expected_obj.remove("task_id");
+    expected_obj.remove("task_title");
 
     assert_eq!(with_millis(fetched)["files"][0], expected);
     assert_eq!(read_task(server, agent, task).await["files"][0], expected);
@@ -1212,5 +1215,43 @@ async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
             "not_found.generic"
         );
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_file_completion_by_another_session_returns_task_id() {
+    let (server, _, agent) = tasks::setup().await;
+    let task = call(
+        &server,
+        &agent,
+        "create_task",
+        json!({"space_id": server.space_id(), "title": "Cross-session upload", "session_id": "session-a"}),
+    )
+    .await;
+    let store = call(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"task_id": task["task_id"], "name": "out.txt", "description": "Output", "size": 8, "session_id": "session-a"}),
+    )
+    .await;
+    upload_ok(&server, &agent, &store, "The file").await;
+    let file = call(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"store_id": store["id"], "sent": 8, "session_id": "session-b"}),
+    )
+    .await;
+    assert_eq!(file["task_id"], task["task_id"]);
+    assert_eq!(file["task_title"], "Cross-session upload");
+    let renewed = call(
+        &server,
+        &agent,
+        "claim_task",
+        json!({"task_id": file["task_id"], "renew": true, "session_id": "session-b"}),
+    )
+    .await;
+    assert_eq!(renewed["state"], "working");
     server.stop().await;
 }

@@ -17,6 +17,8 @@ export type OutcomeLineProps = Omit<
   outcome?: WriteOutcome;
   /** Ends a failed line with Try again. */
   onRetry?: () => void;
+  /** Overrides the retry button when another action fits the outcome. */
+  action?: NoticeProps["action"];
 };
 
 const tones = {
@@ -33,7 +35,12 @@ const defaults = {
 };
 
 /** Says how a write or read ended, inside the form or dialog it answers. */
-export function OutcomeLine({ outcome, onRetry, ...props }: OutcomeLineProps) {
+export function OutcomeLine({
+  outcome,
+  onRetry,
+  action,
+  ...props
+}: OutcomeLineProps) {
   const kind = outcome?.kind;
   const text =
     outcome?.message ||
@@ -57,9 +64,10 @@ export function OutcomeLine({ outcome, onRetry, ...props }: OutcomeLineProps) {
       tone={tones[kind]}
       data-outcome={kind}
       action={
-        kind === "failed" && onRetry
+        action ??
+        (kind === "failed" && onRetry
           ? { label: "Try again", onClick: onRetry }
-          : undefined
+          : undefined)
       }
     >
       {text}

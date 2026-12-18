@@ -129,6 +129,8 @@ pub enum Relation {
     SelfRef1,
     #[sea_orm(has_many = "super::space_task_result::Entity")]
     SpaceTaskResult,
+    #[sea_orm(has_many = "super::space_task_verdict::Entity")]
+    SpaceTaskVerdict,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -158,6 +160,12 @@ impl Related<super::space_person_request::Entity> for Entity {
 impl Related<super::space_task_result::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTaskResult.def()
+    }
+}
+
+impl Related<super::space_task_verdict::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskVerdict.def()
     }
 }
 
