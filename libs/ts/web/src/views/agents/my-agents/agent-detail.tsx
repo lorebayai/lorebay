@@ -11,6 +11,7 @@ import { AgentPromptCopy } from "../join-prompt/join-view";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { InfoTip } from "@lorebay/ui/info-tip";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import {
@@ -38,6 +39,7 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
+import { filled } from "../../../slots";
 import layout from "../agent-view/agent-view.module.css";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
@@ -241,44 +243,6 @@ function strengthLabel(
   }
 }
 
-function SignInPopover({
-  label,
-  title,
-  description,
-  phone,
-  actionLabel,
-  onAction,
-}: {
-  label: string;
-  title: string;
-  description: string;
-  phone: boolean;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  return (
-    <Popover presentation={phone ? "sheet" : "popover"}>
-      <PopoverTrigger
-        render={
-          <IconButton icon={Info} size={phone ? "md" : "sm"} label={label} />
-        }
-      />
-      <PopoverContent align="end">
-        <PopoverTitle>{title}</PopoverTitle>
-        <PopoverDescription>{description}</PopoverDescription>
-        {onAction && actionLabel && (
-          <PopoverClose
-            render={<Button size={phone ? "touch" : "sm"} variant="ghost" />}
-            onClick={onAction}
-          >
-            {actionLabel}
-          </PopoverClose>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 function AgentSignInRecord({
   name,
   harness,
@@ -309,27 +273,17 @@ function AgentSignInRecord({
     </span>
   ) : (
     <SettingsRow
-      label={
-        labelExtra ? (
-          <span className={layout.line}>
-            {tool}
-            {labelExtra}
-          </span>
-        ) : (
-          tool
-        )
+      className={styles.signIn}
+      variant="stacked"
+      label={tool}
+      value={
+        <span className={styles.signInMeta}>
+          <span>{summary}</span>
+          {labelExtra}
+          {hintExtra}
+        </span>
       }
-      value={summary}
-      hint={
-        hintExtra ? (
-          <span className={layout.line}>
-            {detail && <span>{detail}</span>}
-            {hintExtra}
-          </span>
-        ) : (
-          detail
-        )
-      }
+      hint={detail}
       action={action}
     />
   );
@@ -366,7 +320,7 @@ function AgentRecordCards({
   const hasUsage =
     showFigures ||
     showTrackRecord ||
-    Boolean(agentViewLines) ||
+    filled(agentViewLines) ||
     Boolean(record.onStop);
   return (
     <div className={layout.columns} data-in-pane={inPane || undefined}>
@@ -571,16 +525,15 @@ function AgentRecordCards({
               labelExtra={
                 tool.unverified ? (
                   <span className={styles.signInTag}>
-                    unverified
-                    <SignInPopover
-                      label={`About unverified mark for ${tool.name}`}
-                      title="Unverified mark"
+                    <InfoTip
+                      label="unverified"
+                      triggerLabel={`About unverified mark for ${tool.name}`}
                       description={
                         tool.strength === "self_described"
                           ? "Self-described by the tool, not verified. Lorebay shows the name the tool sends."
                           : "Declared by the tool, not verified. Lorebay shows the name and version the tool sends."
                       }
-                      phone={phone}
+                      presentation={phone ? "sheet" : "popover"}
                     />
                   </span>
                 ) : undefined
@@ -588,18 +541,19 @@ function AgentRecordCards({
               hintExtra={
                 tool.shared ? (
                   <span className={styles.signInTag}>
-                    {tool.shared.label}
-                    <SignInPopover
-                      label={`About shared sign-in for ${tool.name}`}
-                      title="Shared sign-in"
+                    <InfoTip
+                      label={tool.shared.label}
+                      triggerLabel={`About shared sign-in for ${tool.name}`}
                       description={tool.shared.description}
-                      phone={phone}
-                      actionLabel={
+                      action={
                         tool.shared.onDisconnect
-                          ? "Disconnect this tool…"
+                          ? {
+                              label: "Disconnect this tool…",
+                              onClick: tool.shared.onDisconnect,
+                            }
                           : undefined
                       }
-                      onAction={tool.shared.onDisconnect}
+                      presentation={phone ? "sheet" : "popover"}
                     />
                   </span>
                 ) : undefined
@@ -608,8 +562,8 @@ function AgentRecordCards({
                 tool.onOpen ? (
                   tool.openLabel ? (
                     <Button
-                      size={phone ? "touch" : "sm"}
-                      variant="ghost"
+                      size={phone ? "touch" : "md"}
+                      variant="secondary"
                       onClick={tool.onOpen}
                     >
                       {tool.openLabel}
@@ -730,11 +684,12 @@ function AgentRecordCards({
               )}
             </Card>
           )}
-          {!showFigures && (agentViewLines || record.onStop) && (
+          {!showFigures && (filled(agentViewLines) || record.onStop) && (
             <div className={layout.usageStack}>
               {agentViewLines}
               {record.onStop && (
                 <Button
+                  className={layout.stop}
                   variant="ghost"
                   size="page-action"
                   onClick={record.onStop}

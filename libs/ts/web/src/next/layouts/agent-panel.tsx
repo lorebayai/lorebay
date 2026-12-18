@@ -2,28 +2,7 @@
 
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { useRouter, useSelectedLayoutSegments } from "next/navigation";
-import {
-  createContext,
-  Fragment,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-
-const AgentPanelKeptContext = createContext<{
-  keptRecord: string | undefined;
-  clearKeptRecord: () => void;
-}>({
-  keptRecord: undefined,
-  clearKeptRecord: () => {},
-});
-
-/** Tracks the most recently closed intercepted agent panel segment for focus restoration. */
-export function useAgentPanelKept() {
-  return useContext(AgentPanelKeptContext);
-}
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 
 /** Extracts the intercepted agent route segment from `@panel` layout segments, if active. */
 export function agentPanelRecord(
@@ -54,25 +33,12 @@ export function AgentPanel({
   const record = agentPanelRecord(segments);
   const label = record ? decodeAgentName(record) : undefined;
   const leaving = useRef(false);
-  const [previousRecord, setPreviousRecord] = useState(record);
-  const [keptRecord, setKeptRecord] = useState<string>();
-  if (record !== previousRecord) {
-    setPreviousRecord(record);
-    setKeptRecord(record ? undefined : previousRecord);
-  }
   useEffect(() => {
     leaving.current = false;
   }, [record]);
 
   return (
-    <AgentPanelKeptContext.Provider
-      value={{
-        keptRecord: record ? undefined : keptRecord,
-        clearKeptRecord: () => {
-          setKeptRecord(undefined);
-        },
-      }}
-    >
+    <>
       {children}
       <SidePanel
         variant="record"
@@ -95,6 +61,6 @@ export function AgentPanel({
           <Fragment key={record}>{panel}</Fragment>
         ) : null}
       </SidePanel>
-    </AgentPanelKeptContext.Provider>
+    </>
   );
 }

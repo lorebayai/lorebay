@@ -8,7 +8,6 @@ import { usePhone } from "./use-phone";
 
 const emptyReleased = new Set<string>();
 
-/** Client loading fallback for the standalone `/agents/[name]` route. */
 export default function AgentLoading() {
   const frame = useContext(FrameContext);
   return (

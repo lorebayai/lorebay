@@ -8,7 +8,6 @@ import { AgentView } from "../../views/agents/agent-view/agent-view";
 
 const emptyReleased = new Set<string>();
 
-/** Client loading fallback rendered inside the `@panel` agent side panel. */
 export default function AgentPanelLoading() {
   const frame = useContext(FrameContext);
   return (

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { getAgent } from "../../api/agents";
 import { readFrameTimeZone } from "../../server/frame";
-import { basedRouteHref } from "../../shell/route-navigation";
+import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
@@ -11,6 +11,7 @@ import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import AgentClient from "./agent-client";
 import { AgentPanelFailure } from "./agent-panel-error";
@@ -47,16 +48,9 @@ async function readAgentPage(
       ? search.namespace.trim()
       : undefined;
 
-  let agentRef: string;
-  try {
-    agentRef = decodeURIComponent(name);
-  } catch {
-    notFound();
-  }
-
   const detail = await call(getAgent, {
     namespace: namespace.slug,
-    agent: agentRef,
+    agent: name,
   });
   const viewerId = namespace.person_id ?? viewer.userId;
   const facts = await readAgentPageFacts(namespace.slug, [detail], viewerId);
@@ -111,6 +105,7 @@ export async function AgentRoute({
   }
 
   const {
+    discovery,
     namespace,
     viewerId,
     preservedNamespace,
@@ -120,12 +115,18 @@ export async function AgentRoute({
     nowMs,
   } = result.value;
 
+  const agentViewLines = host.slots.agentViewLines?.(
+    slotContext(discovery, namespace, null),
+    { id: detail.id, name: detail.name },
+  );
+
   return (
     <>
       {layout === "page" && (
         <DrawnNamespace id={namespace.id} address={address} />
       )}
       <AgentClient
+        key={viewStateKey(namespace.id, detail.id)}
         layout={layout}
         namespace={{
           id: namespace.id,
@@ -140,12 +141,12 @@ export async function AgentRoute({
         nowMs={nowMs}
         timeZone={timeZone}
         backHref={basedRouteHref(host.bases.web, "my_agents")}
+        agentViewLines={agentViewLines}
       />
     </>
   );
 }
 
-/** Standalone page for `/agents/[name]`. */
 export default function AgentPage({
   params,
   searchParams,

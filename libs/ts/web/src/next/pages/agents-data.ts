@@ -592,15 +592,16 @@ function formatNameList(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")}, and ${last}`;
 }
 
-function signInPostsLine(signIn: AgentSignIn): string {
+function signInPostsLine(signIn: AgentSignIn, sponsor: string | null): string {
+  const owner = sponsor ?? "you";
   const where = signIn.posts
     ? "Posts in a shared team channel"
-    : "Posts only to you";
+    : `Posts only to ${owner}`;
   const source =
     signIn.posts_set_by === "tool"
       ? " · set by tool"
       : signIn.posts_set_by === "person"
-        ? " · set by you"
+        ? ` · set by ${owner}`
         : "";
   return `${where}${source}`;
 }
@@ -666,11 +667,6 @@ export function agentDetail(
     ? `Disconnected ${disconnectedWho ?? ""}${disconnectedWhen ? ` · ${disconnectedWhen}` : ""}`
     : undefined;
 
-  const workAgeSource =
-    detail.status === "quiet"
-      ? undefined
-      : (detail.last_task_at ?? detail.last_used_at ?? detail.joined_at);
-
   const waitingEntries = detail.waiting.map((entry) => ({
     id: entry.id,
     key: entry.key,
@@ -687,9 +683,12 @@ export function agentDetail(
 
   const signIns: AgentViewRecord["signIns"] = liveSignIns.map((signIn) => {
     const used = signIn.last_used_at
-      ? sentenceAge(signIn.last_used_at, nowMs, timeZone)
+      ? `used ${sentenceAge(signIn.last_used_at, nowMs, timeZone)}`
       : "never used";
-    const posts = signInPostsLine(signIn);
+    const posts = signInPostsLine(
+      signIn,
+      isSponsor ? null : detail.sponsor_name?.trim() || "its sponsor",
+    );
     const sharedWith = signIn.agents
       .filter(
         (carried) => carried.id !== detail.id && carried.ended_at === null,
@@ -737,10 +736,6 @@ export function agentDetail(
     workWord: disconnected
       ? "Disconnected"
       : (baseRow.statusLabel ?? baseRow.status),
-    workAge:
-      disconnected || !workAgeSource
-        ? undefined
-        : sentenceAge(workAgeSource, nowMs, timeZone),
     ...(waitingEntries.length ? { waitingEntries } : {}),
     disconnected,
     disconnectedNote,

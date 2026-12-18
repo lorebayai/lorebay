@@ -16,7 +16,6 @@
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
-  justify-items: start;
   grid-area: usage;
 }
 
@@ -24,7 +23,10 @@
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
-  justify-items: start;
+}
+
+.stop {
+  justify-self: start;
 }
 
 .page,
@@ -37,9 +39,10 @@
   min-inline-size: 0;
 }
 
-.page[data-phone] .work {
-  gap: var(--space-lg);
-  min-block-size: 116px;
+.page[data-phone]:not([data-panel]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
 
 .columns {
@@ -205,4 +208,30 @@
   .loadingGroups {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.pinnedDock {
+  position: sticky;
+  z-index: 3;
+  inset-block-end: 0;
+  margin-block-start: auto;
+  margin-block-end: calc(-1 * var(--shell-inset-bottom, 0px));
+  margin-inline: calc(-1 * var(--shell-inset-left, 0px))
+    calc(-1 * var(--shell-inset-right, 0px));
+}
+
+@media (width <= 1024px) and (height <= 480px) {
+  .pinnedDock {
+    position: static;
+  }
+}
+
+.modalBody {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.modalBody form {
+  display: grid;
+  gap: var(--space-md);
 }

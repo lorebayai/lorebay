@@ -124,10 +124,14 @@ const disconnectSchema = z.strictObject({
   idempotencyKey: z.uuidv7(),
 });
 
+interface AgentEntry {
+  surface: Surface;
+  entryId: string;
+}
+
 async function runGatedAgentAction<T>(
   namespace: string,
-  surface: Surface,
-  entryId: string,
+  entries: readonly AgentEntry[],
   unavailable: string,
   action: () => Promise<T>,
 ): Promise<ActionResult<T>> {
@@ -137,7 +141,10 @@ async function runGatedAgentAction<T>(
     try {
       const discovery = await readDiscovery();
       const released = new Set(discovery.surfaces);
-      if (!isReleased(surface, released)) {
+      const open = entries.filter(({ surface }) =>
+        isReleased(surface, released),
+      );
+      if (!open.length) {
         throw new WebApiError(
           403,
           "access.denied",
@@ -151,7 +158,7 @@ async function runGatedAgentAction<T>(
         permissions: new Set(record.permissions),
       });
       const visible = visibleModeEntries(mode);
-      if (visible && !visible.includes(entryId)) {
+      if (visible && !open.some(({ entryId }) => visible.includes(entryId))) {
         throw new WebApiError(
           403,
           "access.denied",
@@ -181,8 +188,10 @@ export async function disconnectAgentAction(
   const { idempotencyKey, ...payload } = checked.data;
   return runGatedAgentAction(
     payload.namespace,
-    "my_agents",
-    "my_agents",
+    [
+      { surface: "my_agents", entryId: "my_agents" },
+      { surface: "agent_view", entryId: "agent" },
+    ],
     "Couldn’t disconnect. Try again.",
     async () => {
       const response = await call(disconnectAgent, payload, { idempotencyKey });
@@ -249,8 +258,7 @@ export async function disconnectSignInAction(
   const { idempotencyKey, signIn, ...payload } = checked.data;
   return runGatedAgentAction(
     payload.namespace,
-    "agent_view",
-    "agent",
+    [{ surface: "agent_view", entryId: "agent" }],
     "Couldn’t disconnect this sign-in. Try again.",
     async () => {
       const response = await call(

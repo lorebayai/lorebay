@@ -130,7 +130,11 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
           {
             key: "requests",
             label: requests === 1 ? "Request withdrawn" : "Requests withdrawn",
-            detail: <p className={styles.stopValue}>{String(requests)}</p>,
+            detail: (
+              <p className={styles.stopValue}>
+                {`${String(requests)} ${requests === 1 ? "request" : "requests"}`}
+              </p>
+            ),
           },
         ]
       : []),
@@ -155,6 +159,9 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
     },
   ];
 }
+
+/** What `onConfirm` throws when the tool must stay: the dialog then shows why and offers no way to disconnect it. */
+export class DisconnectBlocked extends Error {}
 
 /** The target and callbacks for a disconnect confirmation. */
 export type DisconnectSelection = {
@@ -206,6 +213,7 @@ function DisconnectConfirmation({
     open: boolean;
     phase: "ready" | "saving" | "refused";
     error?: string;
+    blocked?: boolean;
   }>({ open, phase: "ready" });
   if (dialog.open !== open) setDialog({ open, phase: "ready" });
 
@@ -237,7 +245,12 @@ function DisconnectConfirmation({
           error instanceof Error && error.message.trim()
             ? error.message.trim()
             : undefined;
-        setDialog({ open, phase: "refused", error: errorMessage });
+        setDialog({
+          open,
+          phase: "refused",
+          error: errorMessage,
+          blocked: error instanceof DisconnectBlocked,
+        });
       }
       return;
     }
@@ -271,7 +284,7 @@ function DisconnectConfirmation({
     <ConfirmDialog
       {...presence}
       variant="counted-effects"
-      confirmDisabled={offline}
+      confirmDisabled={offline || dialog.blocked}
       confirmLoading={dialog.phase === "saving" || undefined}
       confirmLoadingLabel="Disconnecting…"
       presentation={phone ? "sheet" : "dialog"}
@@ -297,9 +310,11 @@ function DisconnectConfirmation({
               {
                 heading: "Agents affected",
                 rows: subject.agents.map((agent) => {
-                  const value = agent.keepsWorking
-                    ? "Keeps working through another sign-in"
-                    : `Sign in again from ${subject.tool} to reach ${subject.namespace}`;
+                  const value = dialog.blocked
+                    ? "No other sign-in works for it"
+                    : agent.keepsWorking
+                      ? "Keeps working through another sign-in"
+                      : `Sign in again from ${subject.tool} to reach ${subject.namespace}`;
                   return agent.harness || agent.tone
                     ? ([
                         <AgentMark
@@ -368,7 +383,12 @@ function DisconnectConfirmation({
       }
     >
       {dialog.phase === "refused" && (
-        <Notice ref={refusal} role="alert" tone="danger" variant="tinted">
+        <Notice
+          ref={refusal}
+          role="alert"
+          tone={dialog.blocked ? "warning" : "danger"}
+          variant="tinted"
+        >
           {dialog.error ?? "Couldn’t disconnect. Try again."}
         </Notice>
       )}

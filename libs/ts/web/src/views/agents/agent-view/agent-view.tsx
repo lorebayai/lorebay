@@ -78,6 +78,7 @@ export type AgentViewProps = {
     onClose: () => void;
   };
   receipt?: string;
+  receiptId?: number;
   phoneFooter?: HTMLElement | null;
   agentViewLines?: ReactNode;
 };
@@ -106,7 +107,7 @@ function MenuButton({
               {label}
             </Button>
           ) : (
-            <IconButton icon={Ellipsis} label={label} />
+            <IconButton icon={Ellipsis} label={label} size="page-action" />
           )
         }
       />
@@ -135,6 +136,7 @@ export function AgentView({
   offline,
   readOnlyNote,
   receipt,
+  receiptId,
   phoneFooter,
   agentViewLines,
 }: AgentViewProps) {
@@ -147,7 +149,7 @@ export function AgentView({
     return () => {
       toaster.dismiss(id);
     };
-  }, [receipt, toaster]);
+  }, [receipt, receiptId, toaster]);
   const navigation = { ...navigationInput, released };
   const { namespace, onNavigate } = navigation;
   const backHref = namespace
@@ -346,12 +348,12 @@ export function AgentView({
     ),
   };
   const panelOther =
-    panel && (record?.onDisconnect || optionButton) ? (
+    panel && !phone && (record?.onDisconnect || optionButton) ? (
       <>
         {record?.onDisconnect && (
           <Button
-            variant="ghost"
-            size={phone ? "touch" : "page-action"}
+            variant="secondary"
+            size="page-action"
             onClick={record.onDisconnect}
           >
             Disconnect {identity?.name}…
@@ -391,20 +393,26 @@ export function AgentView({
         </SidePanel>
       ) : panel ? (
         <>
-          {record && (identity || record.disconnectedNote) && (
-            <div className={css.panelMeta}>
-              {identity && <AgentFace agent={identity} size="roster" />}
-              <div className={css.panelMetaText}>
-                {trackRecord && (
-                  <TrackRecord variant="line" current={trackRecord.current} />
-                )}
-                {record.disconnectedNote && (
-                  <p className={css.note}>{record.disconnectedNote}</p>
-                )}
+          {record &&
+            (identity ||
+              record.disconnectedNote ||
+              (phone && optionButton)) && (
+              <div className={css.panelMeta}>
+                {identity && <AgentFace agent={identity} size="roster" />}
+                <div className={css.panelMetaText}>
+                  {identity?.vendor && (
+                    <span className={css.note}>{identity.vendor}</span>
+                  )}
+                  {trackRecord && (
+                    <TrackRecord variant="line" current={trackRecord.current} />
+                  )}
+                  {record.disconnectedNote && (
+                    <p className={css.note}>{record.disconnectedNote}</p>
+                  )}
+                </div>
+                {(phone || !record.onDisconnect) && optionButton}
               </div>
-              {record.onDisconnect && optionButton}
-            </div>
-          )}
+            )}
           {offline && (
             <OfflineNotice onRetry={offline}>
               You’re offline. This is the last saved copy.
@@ -448,7 +456,12 @@ export function AgentView({
             </p>
           )}
           {cards}
-          {dock && (phoneFooter ? createPortal(dock, phoneFooter) : dock)}
+          {dock &&
+            (phoneFooter ? (
+              createPortal(dock, phoneFooter)
+            ) : (
+              <div className={css.pinnedDock}>{dock}</div>
+            ))}
         </>
       )}
       <DisconnectDialog
@@ -465,7 +478,7 @@ export function AgentView({
           actions={modal.actions}
           onClose={modal.onClose}
         >
-          {modal.body}
+          <div className={css.modalBody}>{modal.body}</div>
         </ActionDialog>
       )}
       {waiting?.open && inline && waiting.decide && (

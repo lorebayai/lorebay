@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 
-/** Client error boundary view rendered inside the `@panel` agent overlay. */
 export default function AgentPanelError({
   retry,
   reset,

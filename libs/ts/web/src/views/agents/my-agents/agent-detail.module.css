@@ -102,8 +102,58 @@
 
 .signInTag {
   display: inline-flex;
-  align-items: center;
-  gap: var(--space-3xs);
+  align-items: baseline;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.signInTag:not(:last-child) {
+  margin-inline-end: calc(-1 * var(--space-3xs));
+}
+
+.signIn [data-slot="settings-row-action"] {
+  flex-wrap: nowrap;
+  max-inline-size: none;
+  white-space: nowrap;
+}
+
+.signInMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-sm);
+  margin-inline: calc(-1 * var(--space-3xs));
+  padding-inline: var(--space-3xs);
+  overflow-x: clip;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.signInMeta > * {
+  position: relative;
+}
+
+.signInMeta > :not(:first-child)::before {
+  content: "·";
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--space-sm));
+  inline-size: var(--space-sm);
+  text-align: center;
+  color: var(--color-on-surface-muted);
+  pointer-events: none;
+}
+
+@container settings-row (width <= 26rem) {
+  .signIn [data-slot="settings-row-content"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "label"
+      "value"
+      "action";
+  }
+
+  .signIn [data-slot="settings-row-action"] {
+    justify-content: flex-start;
+    margin-block-start: var(--space-xs);
+  }
 }

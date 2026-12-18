@@ -4,7 +4,10 @@ import { useCallback, useRef, useState } from "react";
 
 import type { AgentEffects, AgentSignIn, ListedAgent } from "../../api/agents";
 import { newIdempotencyKey } from "../../shell/action-result";
-import type { DisconnectSelection } from "../../views/agents/disconnect/disconnect-dialog";
+import {
+  DisconnectBlocked,
+  type DisconnectSelection,
+} from "../../views/agents/disconnect/disconnect-dialog";
 import {
   disconnectAgentAction,
   disconnectSignInAction,
@@ -470,13 +473,22 @@ export function useAgentDisconnect({
               if (confirmed.ok || confirmed.code !== "unavailable") {
                 confirmKey = newIdempotencyKey();
               }
+              if (
+                !confirmed.ok &&
+                confirmed.code === "agent_sign_in.only_one"
+              ) {
+                const owner =
+                  agents.find(({ id }) => id === target.agentId)?.name ??
+                  agents[0]?.name ??
+                  "This agent";
+                throw new DisconnectBlocked(
+                  `${owner} has no other sign-in that works, so ${toolName} stays connected. Connect another tool first.`,
+                );
+              }
               throw new Error(
                 confirmed.ok
                   ? `Couldn’t disconnect ${toolName}. Try again.`
-                  : confirmed.code === "agent_sign_in.only_one"
-                    ? (confirmed.detail ??
-                      "An agent’s only live sign-in cannot be disconnected.")
-                    : (confirmed.detail ??
+                  : (confirmed.detail ??
                       `Couldn’t disconnect ${toolName}. Try again.`),
               );
             }

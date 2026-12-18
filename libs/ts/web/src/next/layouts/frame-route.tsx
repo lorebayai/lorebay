@@ -174,6 +174,8 @@ export default function FrameRoute({
   const routedPath = agentPanelOpen ? behind : path;
   const match = matchRoute(routedPath, pages);
   const entry = match ? pageRoute(match.id, pages) : undefined;
+  const panelMatch = agentPanelOpen ? matchRoute(path, pages) : null;
+  const panelEntry = panelMatch ? pageRoute(panelMatch.id, pages) : undefined;
   const spaceAddress =
     match?.params.space &&
     (match.params.namespace === undefined ||
@@ -386,16 +388,23 @@ export default function FrameRoute({
       const recheckNamespace =
         accessChanged ||
         (kind === "inbox" && scopes.some(({ scope }) => scope === "person"));
-      const pageShowsHint =
-        !openingFailed &&
-        entry?.hints.includes(kind) &&
+      const shows = (
+        hint: HintKind,
+        shown: PageRouteEntry | undefined,
+        shownMatch: typeof match,
+      ) =>
+        shown?.hints.includes(hint) === true &&
         scopes.some(
           (scope) =>
             scope.scope !== "switcher" ||
-            (match !== null &&
-              (!isRouteId(match.id) ||
-                structuralSwitcherHints[match.id]?.includes(kind) === true)),
+            (shownMatch !== null &&
+              (!isRouteId(shownMatch.id) ||
+                structuralSwitcherHints[shownMatch.id]?.includes(hint) ===
+                  true)),
         );
+      const pageShowsHint =
+        !openingFailed &&
+        (shows(kind, entry, match) || shows(kind, panelEntry, panelMatch));
       const refreshAfterCounts =
         accessChanged || pageShowsHint || shellMetadataHints.has(kind);
       if (!recheckNamespace) {

@@ -8,6 +8,7 @@ import {
   FieldLabel,
 } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
+import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -17,6 +18,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type SubmitEvent,
 } from "react";
 import { z } from "zod";
@@ -57,7 +59,6 @@ type PromptModalState =
       title: string;
       prompt?: string;
       error?: string;
-      loading?: boolean;
     }
   | {
       kind: "retry" | "rename";
@@ -105,6 +106,7 @@ export default function AgentClient({
   nowMs,
   timeZone,
   backHref: initialBackHref,
+  agentViewLines,
 }: {
   layout: "page" | "panel";
   namespace: { id: string; slug: string; name: string };
@@ -116,14 +118,20 @@ export default function AgentClient({
   nowMs: number;
   timeZone: string | null;
   backHref?: string;
+  agentViewLines?: ReactNode;
 }) {
   const router = useRouter();
-  const phone = usePhone();
+  const pagePhone = usePhone();
+  const panelPhone = useSidePanelPhone();
+  const phone = layout === "panel" ? panelPhone : pagePhone;
   const frameContext = useContext(FrameContext);
   const webBase = useContext(FrameWebBase);
   const formId = useId();
   const inputId = useId();
-  const [receipt, setReceipt] = useState<string>();
+  const [receipt, setReceipt] = useState<{ id: number; message: string }>();
+  const showReceipt = useCallback((message: string) => {
+    setReceipt((previous) => ({ id: (previous?.id ?? 0) + 1, message }));
+  }, []);
   const [offline, setOffline] = useState(false);
   const [promptModal, setPromptModal] = useState<PromptModalState>();
   const requestSeq = useRef(0);
@@ -160,7 +168,7 @@ export default function AgentClient({
     namespaceName: namespace.name,
     viewerId,
     reloadRoster: refreshRecord,
-    onReceipt: setReceipt,
+    onReceipt: showReceipt,
   });
 
   const liveSignInCount = useMemo(
@@ -176,8 +184,7 @@ export default function AgentClient({
       kind: AgentPromptKind,
       params?: { task?: string; name?: string },
     ): Promise<
-      | { ok: true; prompt: string }
-      | { ok: false; message: string; isOffline?: boolean }
+      { ok: true; prompt: string } | { ok: false; message: string }
     > => {
       const promptPath =
         basedRouteHref(webBase, "home") !== undefined
@@ -244,7 +251,6 @@ export default function AgentClient({
         setOffline(true);
         return {
           ok: false,
-          isOffline: true,
           message: "You appear to be offline. Reconnect and try again.",
         };
       }
@@ -279,7 +285,7 @@ export default function AgentClient({
         try {
           await copyText(result.prompt);
           if (seq !== requestSeq.current) return;
-          setReceipt(promptCopiedReceipt(kind));
+          showReceipt(promptCopiedReceipt(kind));
         } catch {
           if (seq !== requestSeq.current) return;
           setPromptModal({
@@ -290,7 +296,7 @@ export default function AgentClient({
         }
       })();
     },
-    [requestPrompt],
+    [requestPrompt, showReceipt],
   );
 
   const submitFormPrompt = useCallback(
@@ -342,7 +348,7 @@ export default function AgentClient({
           await copyText(result.prompt);
           if (seq !== requestSeq.current) return;
           setPromptModal(undefined);
-          setReceipt(promptCopiedReceipt(currentKind));
+          showReceipt(promptCopiedReceipt(currentKind));
         } catch {
           if (seq !== requestSeq.current) return;
           setPromptModal((current) =>
@@ -358,7 +364,7 @@ export default function AgentClient({
         }
       })();
     },
-    [promptModal, requestPrompt],
+    [promptModal, requestPrompt, showReceipt],
   );
 
   const mapped = agentDetail(detail, {
@@ -455,9 +461,9 @@ export default function AgentClient({
     initialBackHref ??
     basedRouteHref(webBase, "my_agents") ??
     routePath("my_agents");
-  const backUrl = new URL(baseAgentsHref, webBase || "https://localhost");
+  const backUrl = new URL(baseAgentsHref, "https://lorebay.example.com");
   if (preservedNamespace) {
-    backUrl.searchParams.set("namespace", preservedNamespace);
+    backUrl.searchParams.set("namespace", namespace.slug);
   }
   const backHref = baseAgentsHref.startsWith("http")
     ? backUrl.href
@@ -474,14 +480,15 @@ export default function AgentClient({
           <form id={formId} onSubmit={submitFormPrompt} noValidate>
             <Field invalid={Boolean(formModal.error)}>
               <FieldLabel htmlFor={inputId}>
-                {isRetry ? "Failed task" : "New name"}
+                {isRetry ? "Task key or ID" : "New name"}
               </FieldLabel>
               <Input
                 id={inputId}
                 value={formModal.value}
-                placeholder={isRetry ? "Task key or ID" : detail.name}
+                placeholder={isRetry ? "T-4" : detail.name}
                 aria-required="true"
                 onValueChange={(value) => {
+                  requestSeq.current += 1;
                   setPromptModal((current) =>
                     current &&
                     (current.kind === "retry" || current.kind === "rename") &&
@@ -489,6 +496,7 @@ export default function AgentClient({
                       ? {
                           ...current,
                           value,
+                          loading: false,
                           error: undefined,
                           prompt: undefined,
                         }
@@ -612,7 +620,9 @@ export default function AgentClient({
       }
       disconnect={disconnectSelection}
       modal={modal}
-      receipt={receipt}
+      receipt={receipt?.message}
+      receiptId={receipt?.id}
+      agentViewLines={agentViewLines}
     />
   );
 }
