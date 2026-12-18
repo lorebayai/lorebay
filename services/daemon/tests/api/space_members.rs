@@ -1730,6 +1730,7 @@ async fn remove_space_member_admits_join_when_successor_already_approved() {
     let now = chrono::Utc::now().fixed_offset();
     let select = Query::select()
         .expr(Expr::value(uuid::Uuid::now_v7()))
+        .column(Alias::new("tenant_id"))
         .column(Alias::new("request_id"))
         .column(Alias::new("member_id"))
         .expr(Expr::value(uuid::Uuid::parse_str(&alice_id).unwrap()))
@@ -1749,6 +1750,7 @@ async fn remove_space_member_admits_join_when_successor_already_approved() {
                 .columns(
                     [
                         "id",
+                        "tenant_id",
                         "request_id",
                         "member_id",
                         "person_id",

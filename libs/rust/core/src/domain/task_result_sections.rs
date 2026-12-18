@@ -106,10 +106,33 @@ pub struct ResultConfidence {
     pub reason: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TombstoneDeliverableRole {
+    Link,
+    Requested,
+    Supporting,
+}
+
+impl TombstoneDeliverableRole {
+    fn from_db(value: &str) -> Result<Self, anyhow::Error> {
+        match value {
+            "link" => Ok(Self::Link),
+            "requested" => Ok(Self::Requested),
+            "supporting" => Ok(Self::Supporting),
+            other => Err(anyhow::anyhow!(
+                "Invalid deliverable tombstone role: {other}"
+            )),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ResultDeliverableTombstone {
     pub key: String,
+    pub name: String,
+    pub role: TombstoneDeliverableRole,
     pub tombstone: String,
 }
 
@@ -386,6 +409,8 @@ pub(super) async fn snapshot_deliverables(
             file_id: Set(Some(file.id)),
             file_number: Set(file.number),
             tombstone_line: Set(None),
+            deleted_name: Set(None),
+            deleted_role: Set(None),
             created_at: Set(created_at),
         })
         .collect();
@@ -749,6 +774,14 @@ async fn load_done_deliverables<C: ConnectionTrait>(
                 tombstone: row
                     .tombstone_line
                     .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone line"))?,
+                name: row
+                    .deleted_name
+                    .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone name"))?,
+                role: TombstoneDeliverableRole::from_db(
+                    row.deleted_role
+                        .as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone role"))?,
+                )?,
             }),
         };
         by_result.entry(row.task_result_id).or_default().push(entry);
