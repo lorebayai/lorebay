@@ -216,7 +216,13 @@ export function useAgentRoster({
   }, [namespace, webBase]);
 
   const liveItems = state.items.filter((item) => item.disconnected === null);
-  const historyItems = state.items.filter((item) => item.disconnected !== null);
+  const historyItems = state.items
+    .filter((item) => item.disconnected !== null)
+    .sort((a, b) => {
+      const aTime = Date.parse(a.disconnected?.at ?? "") || 0;
+      const bTime = Date.parse(b.disconnected?.at ?? "") || 0;
+      return bTime - aTime;
+    });
 
   return {
     liveItems,

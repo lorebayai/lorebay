@@ -1437,7 +1437,7 @@ export function MyAgentsView({
                       action={
                         record.bringBack && (
                           <Button
-                            size={size}
+                            size="sm"
                             disabled={offline}
                             onClick={record.bringBack}
                           >
