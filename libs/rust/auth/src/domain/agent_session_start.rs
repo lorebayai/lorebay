@@ -14,12 +14,14 @@ use super::account_deletion::refuse_deleted_account;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
     JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session, carried_agents,
-    departure_error, join_space, selected_agent,
+    departure_error, disconnected_refusal, identity, join_space, selected_agent,
 };
 use super::stored::require_stored_id;
 use crate::AuthState;
 use crate::entity::agent_sign_in;
+use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 
 pub async fn join_space_as_caller(
     state: &AuthState,
@@ -135,13 +137,62 @@ pub async fn get_session_start(
     .await?;
     transaction.commit().await?;
     if carried.is_empty() {
-        return Ok(
-            json!({"connection":connection.agent_sign_in_id,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, caller).await?)}),
-        );
+        return zero_start_response(state, caller, &connection).await;
     }
-    Ok(
-        json!({"instruction":"Call get_session_start with agent_id to select an agent for this session.","agents":carried.into_iter().map(|agent|AgentIdentity {id:agent.id.to_string(),name:agent.name}).collect::<Vec<_>>()}),
-    )
+    Ok(selection_start_response(
+        carried.into_iter().map(|row| identity(&row)).collect(),
+    ))
+}
+
+/// Verifies a saved or chosen agent and space against the live sign-in without mutating state.
+pub async fn check_session_start(
+    state: &AuthState,
+    caller: &Caller,
+    agent: Option<&str>,
+    space: Option<&str>,
+) -> Result<Value, NamedAgentError> {
+    let (_row, mut connection) = connection_caller(state, caller).await?;
+    let selected = match resolve_check_agent(state, &connection, agent).await? {
+        CheckAgent::Selected(selected) => selected,
+        CheckAgent::Selection(agents) => return Ok(selection_start_response(agents)),
+        CheckAgent::Zero => return zero_start_response(state, caller, &connection).await,
+    };
+    connection.agent = Some(selected.clone());
+    let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    let sponsor = read_sponsor(state, &selected_caller).await?;
+    let admissions =
+        lorebay_core::read_agent_admissions(&state.library, &selected_caller, &selected.id).await?;
+    let spaces = read_agent_session_start_spaces(&state.library, &selected_caller, page()).await?;
+    let checked_space = match space {
+        Some(raw_space) => {
+            match resolve_check_space(state, &selected_caller, &admissions, &spaces, raw_space)
+                .await?
+            {
+                CheckedSpace::Pending(response) => return Ok(response),
+                CheckedSpace::Active(found) => Some(found),
+            }
+        }
+        None => None,
+    };
+    let pending: Vec<_> = admissions
+        .into_iter()
+        .filter(|row| row.state == "pending")
+        .collect();
+    let mut answer = json!({
+        "agent": selected,
+        "sponsor": {"id": sponsor.id, "name": sponsor.name},
+        "binding": {
+            "connection": connection.agent_sign_in_id,
+            "session": connection.agent_sign_in_id,
+            "agent": selected.id,
+        },
+        "spaces": spaces.items,
+        "pending": pending,
+    });
+    if let Some(found) = checked_space {
+        answer["space"] = json!({"id": found.id, "slug": found.slug, "name": found.name});
+    }
+    Ok(answer)
 }
 
 pub(super) async fn discover_agent_caller(
@@ -448,4 +499,154 @@ fn page() -> PageOptions {
         page_size: 100,
         cursor: None,
     }
+}
+
+enum CheckAgent {
+    Selected(AgentIdentity),
+    Selection(Vec<AgentIdentity>),
+    Zero,
+}
+
+enum CheckedSpace {
+    Active(Box<Space>),
+    Pending(Value),
+}
+
+async fn resolve_check_agent(
+    state: &AuthState,
+    connection: &AgentCaller,
+    agent: Option<&str>,
+) -> Result<CheckAgent, NamedAgentError> {
+    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
+    let tenant = require_stored_id(&connection.tenant_id)?;
+    let conn_id = require_stored_id(&connection.agent_sign_in_id)?;
+    let links = AgentSignInAgentRepository::builder()
+        .connection(&transaction)
+        .build()
+        .history_in_connection(tenant, conn_id)
+        .await?;
+    let carried = AgentRepository::builder()
+        .connection(&transaction)
+        .build()
+        .by_ids(
+            tenant,
+            &links.iter().map(|link| link.agent_id).collect::<Vec<_>>(),
+        )
+        .await?;
+    if let Some(raw) = agent.map(str::trim) {
+        let matched = require_stored_id(raw)
+            .ok()
+            .and_then(|id| carried.iter().find(|row| row.id == id))
+            .or_else(|| carried.iter().find(|row| row.name == raw))
+            .ok_or(NamedAgentError::NotFound)?;
+        let ended = matched.disconnected_at.is_some()
+            || links
+                .iter()
+                .any(|link| link.agent_id == matched.id && link.ended_at.is_some());
+        if ended {
+            return Err(
+                disconnected_refusal(&transaction, tenant, conn_id, matched.id)
+                    .await?
+                    .into(),
+            );
+        }
+        let selected = identity(matched);
+        transaction.commit().await?;
+        return Ok(CheckAgent::Selected(selected));
+    }
+    let active: Vec<_> = links
+        .iter()
+        .filter(|link| link.ended_at.is_none())
+        .filter_map(|link| {
+            carried
+                .iter()
+                .find(|row| row.id == link.agent_id && row.disconnected_at.is_none())
+        })
+        .map(identity)
+        .collect();
+    transaction.commit().await?;
+    match active.as_slice() {
+        [] => Ok(CheckAgent::Zero),
+        [sole] => Ok(CheckAgent::Selected(sole.clone())),
+        _ => Ok(CheckAgent::Selection(active)),
+    }
+}
+
+async fn resolve_check_space(
+    state: &AuthState,
+    caller: &Caller,
+    admissions: &[AgentAdmission],
+    first_page: &Page<Space>,
+    raw_space: &str,
+) -> Result<CheckedSpace, NamedAgentError> {
+    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
+    let target = resolve_space(&transaction, caller, raw_space).await?;
+    transaction.commit().await?;
+    if let Some(admission) = admissions
+        .iter()
+        .find(|row| row.space_id == target.id && row.state == "pending")
+    {
+        return Ok(CheckedSpace::Pending(pending_start_response(from_ref(
+            admission,
+        ))));
+    }
+    if !admissions
+        .iter()
+        .any(|row| row.space_id == target.id && row.state == "active")
+    {
+        return Err(NamedAgentError::NotFound);
+    }
+    if let Some(found) = first_page.items.iter().find(|space| space.id == target.id) {
+        return Ok(CheckedSpace::Active(Box::new(found.clone())));
+    }
+    let mut cursor = first_page.next_cursor.clone();
+    while let Some(next) = cursor {
+        let next_page = read_agent_session_start_spaces(
+            &state.library,
+            caller,
+            PageOptions {
+                cursor: Some(next),
+                ..page()
+            },
+        )
+        .await?;
+        if let Some(found) = next_page.items.iter().find(|space| space.id == target.id) {
+            return Ok(CheckedSpace::Active(Box::new(found.clone())));
+        }
+        cursor = next_page.next_cursor;
+    }
+    Err(NamedAgentError::NotFound)
+}
+
+async fn read_sponsor(state: &AuthState, caller: &Caller) -> Result<Person, NamedAgentError> {
+    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
+    let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(NamedAgentError::NotFound)?;
+    transaction.commit().await?;
+    Ok(sponsor)
+}
+
+async fn zero_start_response(
+    state: &AuthState,
+    caller: &Caller,
+    connection: &AgentCaller,
+) -> Result<Value, NamedAgentError> {
+    let words = lorebay_core::agent_space_words(&state.library, caller).await?;
+    let next_step = state
+        .library
+        .settings()
+        .server_words
+        .render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &words);
+    Ok(json!({
+        "connection": connection.agent_sign_in_id,
+        "next_step": next_step,
+    }))
+}
+
+fn selection_start_response(agents: Vec<AgentIdentity>) -> Value {
+    json!({
+        "instruction": "Call get_session_start with agent_id to select an agent for this session.",
+        "agents": agents,
+    })
 }

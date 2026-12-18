@@ -157,6 +157,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/namespaces/{namespace}/agents/{agent}/decline"),
     (
         "POST",
+        "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/sign-ins/current/renewal-token",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/join"),
@@ -643,64 +651,61 @@ async fn provision_files(
 async fn namespace_response(
     response: Response,
     target: &Target,
+    route: (&Method, &str, bool),
+    kind: AuthKind,
+    config: (SetupLinks, bool),
+) -> Result<()> {
+    if let Some((status, code)) = namespace_problem(target, route, kind, config) {
+        problem(response, status, code).await?;
+        return Ok(());
+    }
+    denied(response, kind).await
+}
+
+fn namespace_problem(
+    target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
     (setup_links, inbox_released): (SetupLinks, bool),
-) -> Result<()> {
+) -> Option<(StatusCode, &'static str)> {
+    if template.ends_with("/sign-ins/current/claim-renewals") {
+        return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
+    }
     if template.ends_with("/changes") || template.ends_with("/viewers") {
-        let (status, code) =
+        return Some(
             if public || matches!(kind, AuthKind::BrowserSession | AuthKind::AgentSignIn) {
                 (StatusCode::NOT_FOUND, "not_found.generic")
             } else {
                 (StatusCode::FORBIDDEN, "caller.browser_only")
-            };
-        return problem(response, status, code).await.map(|_| ());
+            },
+        );
     }
     if public && *method == Method::POST && template.ends_with("/sign-ins") {
-        problem(
-            response,
+        return Some((
             StatusCode::METHOD_NOT_ALLOWED,
             "validation.method_not_allowed",
-        )
-        .await?;
-        return Ok(());
+        ));
     }
     if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
-        problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
-        return Ok(());
+        return Some((StatusCode::NOT_FOUND, "not_found.generic"));
     }
     if public && kind == AuthKind::BrowserSession {
-        problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
-        return Ok(());
+        return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
     }
     if !inbox_released && template.starts_with("/v1/namespaces/{namespace}/inbox") {
-        problem(
-            response,
-            StatusCode::NOT_IMPLEMENTED,
-            "server.feature_unsupported",
-        )
-        .await?;
-        return Ok(());
+        return Some((StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported"));
     }
     if template.ends_with("/inbox/counts") && kind == AuthKind::CliDevice {
-        problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
-        return Ok(());
+        return Some((StatusCode::FORBIDDEN, "caller.browser_only"));
     }
-    if *method == Method::POST && template.ends_with("/people") && kind == AuthKind::BrowserSession
-    {
-        let (status, code) = if target.namespace.id == target.owner.personal.id {
+    if *method == Method::POST && template.ends_with("/people") {
+        return Some(if kind != AuthKind::BrowserSession {
+            (StatusCode::FORBIDDEN, "caller.browser_only")
+        } else if target.namespace.id == target.owner.personal.id {
             (StatusCode::CONFLICT, "tenant.personal_namespace")
         } else {
             setup_links.refusal()
-        };
-        problem(response, status, code).await?;
-        return Ok(());
+        });
     }
-    if *method == Method::POST && kind != AuthKind::BrowserSession && template.ends_with("/people")
-    {
-        problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
-        return Ok(());
-    }
-    denied(response, kind).await?;
-    Ok(())
+    None
 }

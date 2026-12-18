@@ -335,21 +335,47 @@ async fn create_agent(
         refresh_token.clone(),
         now,
     )?;
+    let sponsor_person_id = Uuid::parse_str(
+        &linked_person(transaction, code.account_id, &code.tenant_id.to_string())
+            .await?
+            .ok_or(TokenError::InvalidGrant)?
+            .id,
+    )
+    .map_err(anyhow::Error::from)?;
+    let model = agent_sign_in_model(
+        state,
+        code,
+        client,
+        &refresh_token,
+        (id, sponsor_person_id, now),
+    )?;
+    AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert(model)
+        .await?;
+    OAuthClientRepository::new(transaction)
+        .mark_authorized(code.oauth_client_id, now)
+        .await?;
+    Ok((id, tokens))
+}
+
+fn agent_sign_in_model(
+    state: &AuthState,
+    code: &Code,
+    client: oauth_client::Model,
+    refresh_token: &Secret<String>,
+    (id, sponsor_person_id, now): (Uuid, Uuid, i64),
+) -> Result<ActiveModel, TokenError> {
     let metadata =
         RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
     let vendor = metadata.vendor_mark(&client.client_name);
-    let model = ActiveModel {
+    Ok(ActiveModel {
         id: Set(id),
         account_id: Set(code.account_id),
         tenant_id: Set(code.tenant_id),
         oauth_client_id: Set(code.oauth_client_id),
-        sponsor_person_id: Set(Uuid::parse_str(
-            &linked_person(transaction, code.account_id, &code.tenant_id.to_string())
-                .await?
-                .ok_or(TokenError::InvalidGrant)?
-                .id,
-        )
-        .map_err(anyhow::Error::from)?),
+        sponsor_person_id: Set(sponsor_person_id),
         last_refused_name: Set(None),
         first_used_at: Set(None),
         last_used_at: Set(None),
@@ -367,17 +393,10 @@ async fn create_agent(
         posts_source: Set(code.posts_source.clone()),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         refresh_expires_at: Set(stored_time(state.agent_timers.deadline(now)?)?),
+        renewal_token_hash: Set(None),
+        renewal_token_generation: Set(0),
         created_at: Set(stored_time(now)?),
-    };
-    AgentSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .insert(model)
-        .await?;
-    OAuthClientRepository::new(transaction)
-        .mark_authorized(code.oauth_client_id, now)
-        .await?;
-    Ok((id, tokens))
+    })
 }
 
 async fn refresh_tokens(

@@ -1,41 +1,50 @@
 use axum::{
     Json,
+    body::{Body, Bytes},
     extract::{
-        FromRequestParts, Path, Query, State,
+        DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State,
         rejection::{PathRejection, QueryRejection},
     },
-    http::{StatusCode, request::Parts},
+    http::{HeaderMap, StatusCode, request::Parts},
+    response::{IntoResponse, Response},
 };
 use lorebay_core::{
-    AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
+    AgentDeparture, AgentDepartureKey, CallTarget, SpaceAccessError, TaskAccessError, TaskError,
+    WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
     AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
-    PageOptions, SessionRule, SpaceError, resolve_caller_namespace as read_namespace,
+    PageOptions, SessionRule, SpaceError, decode_task_id,
+    resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::{
-    ApiTime, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed,
-    server_internal,
+    ApiTime, DEFAULT_BODY_LIMIT, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
+    malformed, payload_too_large, server_internal,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
+use lorebay_types::Secret;
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::AuthState;
+use crate::caller::bearer;
 use crate::domain::agents::{
     self, Agent, AgentConnection, AgentDetail, AgentError, AgentListOptions, AgentListPage,
     AgentPromptKind, AgentPromptResponse, AgentSort, AgentStatus,
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin};
+use crate::domain::renewal_token::{self, ClaimRenewalInput, RenewalError};
 use crate::problem::{
-    AuthProblem, SPACE_SLUG_TAKEN, field_detail_problem, field_problem, idempotency_problem,
-    internal_problem, not_found, not_found_problem, tenant_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, SPACE_SLUG_TAKEN, TASK_CLAIM_LAPSED, TASK_HELD,
+    TASK_NOT_HOLDER, TASK_STATE_INVALID, api_time, field_detail_problem, field_problem,
+    idempotency_problem, internal_problem, not_found, not_found_problem, read_json, tenant_problem,
 };
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -401,6 +410,36 @@ pub(crate) struct KnowledgeMapResponse {
     more: usize,
     more_line: Option<String>,
     text: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+pub(crate) struct RenewalTokenRequest {}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RenewalTokenResponse {
+    #[schema(value_type = String)]
+    renewal_token: Secret<String>,
+    sign_in_id: String,
+    generation: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ClaimRenewalRequest {
+    task_id: String,
+    session_id: String,
+    #[builder(default = None)]
+    #[schema(nullable = false)]
+    agent_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ClaimRenewalResponse {
+    task_id: String,
+    state: String,
+    claim: Option<SessionStartTaskClaimResponse>,
 }
 
 impl From<SessionRule> for SessionRuleResponse {
@@ -1074,6 +1113,7 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionQuery {
     agent_id: Option<String>,
+    check: Option<bool>,
     session_id: Option<String>,
     space: Option<String>,
 }
@@ -1085,6 +1125,7 @@ pub(crate) struct SessionQuery {
     params(
         ("namespace"=String,Path),
         ("agent_id"=Option<String>,Query),
+        ("check"=Option<bool>,Query),
         ("session_id"=Option<String>,Query),
         ("space"=Option<String>,Query)
     ),
@@ -1102,7 +1143,15 @@ pub(crate) async fn session_start(
     Query(query): Query<SessionQuery>,
 ) -> Result<Json<SessionStartResponse>, AuthProblem> {
     read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
-    Ok(Json(
+    let value = if query.check.unwrap_or(false) {
+        crate::check_session_start(
+            &state,
+            &caller.library_caller(),
+            query.agent_id.as_deref(),
+            query.space.as_deref(),
+        )
+        .await
+    } else {
         crate::get_session_start(
             &state,
             &caller.library_caller(),
@@ -1111,8 +1160,9 @@ pub(crate) async fn session_start(
             query.space.as_deref(),
         )
         .await
-        .map_err(named_problem)
-        .and_then(session_response)?,
+    };
+    Ok(Json(
+        value.map_err(named_problem).and_then(session_response)?,
     ))
 }
 
@@ -1336,6 +1386,121 @@ pub(crate) async fn read_sign_in(
         )
         .await
         .map_err(agent_problem)?,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/sign-ins/current/renewal-token",
+    operation_id = "mint_renewal_token",
+    params(("namespace" = String, Path, description = "The namespace's slug")),
+    request_body = Option<RenewalTokenRequest>,
+    responses(
+        (status = 200, body = RenewalTokenResponse, headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 403, description = "task.agent_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn mint_renewal_token(
+    State(state): State<AuthState>,
+    caller: VerifiedCaller,
+    Path(namespace): Path<String>,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    let library_caller = caller.library_caller();
+    read_namespace(&state.library, &library_caller, &namespace).await?;
+    if !matches!(caller, VerifiedCaller::Agent(_)) {
+        return Err(lorebay_core::CallerError::AgentRequired.into());
+    }
+    let body = read_optional_json_object(request, &state).await?;
+    if let Some(field) = body.keys().next() {
+        return Err(field_problem(field, "invalid", "Unknown field.").into());
+    }
+    let minted = renewal_token::mint_renewal_token(&state, &library_caller)
+        .await
+        .map_err(renewal_problem)?;
+    Ok((
+        crate::no_store_headers(),
+        Json(
+            RenewalTokenResponse::builder()
+                .renewal_token(minted.renewal_token)
+                .sign_in_id(minted.sign_in_id)
+                .generation(minted.generation)
+                .build(),
+        ),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals",
+    operation_id = "renew_claim",
+    params(("namespace" = String, Path, description = "The namespace's slug")),
+    request_body = ClaimRenewalRequest,
+    responses(
+        (status = 200, body = ClaimRenewalResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 403, description = "access.role_not_allowed; agent.declined; agent.disconnected; space.sponsor_removed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic; agent.not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.held; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; agent.not_named", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn renew_claim(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+    Path(namespace): Path<String>,
+    request: Request,
+) -> Result<Json<ClaimRenewalResponse>, AuthProblem> {
+    let agent_caller = renewal_token::verify_renewal_bearer(&state, bearer(&headers))
+        .await
+        .map_err(renewal_problem)?;
+    let library_caller = VerifiedCaller::Agent(agent_caller).library_caller();
+    read_namespace(&state.library, &library_caller, &namespace).await?;
+    let body: Map<String, Value> = read_json(request, &state).await?;
+    let input = parse_claim_renewal_body(&body)?;
+    let outcome = renewal_token::renew_claim_with_renewal_token(&state, &library_caller, input)
+        .await
+        .map_err(renewal_problem)?;
+    let claim = outcome
+        .claim
+        .map(|claim| {
+            Ok::<_, AuthProblem>(
+                SessionStartTaskClaimResponse::builder()
+                    .lapses_at(
+                        api_time(claim.lapses_at)
+                            .ok_or_else(|| AuthProblem::from(server_internal()))?,
+                    )
+                    .lapsed(claim.lapsed)
+                    .build(),
+            )
+        })
+        .transpose()?;
+    Ok(Json(
+        ClaimRenewalResponse::builder()
+            .task_id(outcome.task_id)
+            .state(outcome.state)
+            .claim(claim)
+            .build(),
     ))
 }
 
@@ -1752,4 +1917,146 @@ async fn read_join_admission(
         .map_err(|error| named_problem(error.into()))?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(admission)
+}
+
+async fn read_optional_json_object(
+    mut request: Request,
+    state: &AuthState,
+) -> Result<Map<String, Value>, AuthProblem> {
+    let headers = request.headers().clone();
+    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
+    let bytes = Bytes::from_request(request, state).await.map_err(|error| {
+        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            AuthProblem::from(payload_too_large(DEFAULT_BODY_LIMIT))
+        } else {
+            AuthProblem::from(malformed())
+        }
+    })?;
+    if bytes.is_empty() {
+        return Ok(Map::new());
+    }
+    let mut inner = Request::new(Body::from(bytes));
+    *inner.headers_mut() = headers;
+    let body: Option<Map<String, Value>> = read_json(inner, state).await?;
+    Ok(body.unwrap_or_default())
+}
+
+fn parse_claim_renewal_body(body: &Map<String, Value>) -> Result<ClaimRenewalInput, AuthProblem> {
+    for field in body.keys() {
+        if !matches!(field.as_str(), "task_id" | "session_id" | "agent_id") {
+            return Err(field_problem(field, "invalid", "Unknown field.").into());
+        }
+    }
+    required_body_string(body, "task_id", "Give a task ID.")?;
+    required_body_string(body, "session_id", "Give a session ID.")?;
+    optional_body_string(body, "agent_id")?;
+    let request: ClaimRenewalRequest = serde_json::from_value(Value::Object(body.clone()))
+        .map_err(|error| internal_problem(&error, "claim renewal input"))?;
+    if decode_task_id(&request.task_id).is_none() {
+        return Err(field_problem("task_id", "invalid", "Send a task ID.").into());
+    }
+    Ok(ClaimRenewalInput::builder()
+        .task_id(request.task_id)
+        .session_id(request.session_id)
+        .agent_id(request.agent_id)
+        .build())
+}
+
+fn required_body_string(
+    body: &Map<String, Value>,
+    field: &str,
+    missing_detail: &str,
+) -> Result<String, AuthProblem> {
+    match body.get(field) {
+        None | Some(Value::Null) => Err(field_problem(field, "required", missing_detail).into()),
+        Some(Value::String(value)) if value.trim().is_empty() => {
+            Err(field_problem(field, "required", "Must not be empty.").into())
+        }
+        Some(Value::String(value)) => Ok(value.clone()),
+        Some(_) => Err(field_problem(field, "invalid", "Send a string.").into()),
+    }
+}
+
+fn optional_body_string(
+    body: &Map<String, Value>,
+    field: &str,
+) -> Result<Option<String>, AuthProblem> {
+    match body.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if value.trim().is_empty() => {
+            Err(field_problem(field, "required", "Must not be empty.").into())
+        }
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        Some(_) => Err(field_problem(field, "invalid", "Send a string.").into()),
+    }
+}
+
+fn renewal_problem(error: RenewalError) -> AuthProblem {
+    match error {
+        RenewalError::Access(error) => error.into(),
+        RenewalError::Caller(error) => error.into(),
+        RenewalError::Database(error) => {
+            internal_problem(&error, "renewal operation failed").into()
+        }
+        RenewalError::Internal(error) => {
+            internal_problem(error.as_ref(), "renewal operation failed").into()
+        }
+        RenewalError::NamedAgent(error) => named_problem(error),
+        RenewalError::SpaceAccess(error) => space_access_problem(error),
+        RenewalError::Task(error) => task_renewal_problem(error),
+        RenewalError::TaskAccess(error) => task_access_problem(error),
+        RenewalError::Tenant(error) => error.into(),
+        RenewalError::Validation {
+            field,
+            code,
+            detail,
+        } => field_problem(field, code, detail).into(),
+    }
+}
+
+fn space_access_problem(error: SpaceAccessError) -> AuthProblem {
+    if let Some(problem) = error.problem() {
+        return problem.into();
+    }
+    match error {
+        SpaceAccessError::Tenant(error) => error.into(),
+        error => internal_problem(&error, "space access failed").into(),
+    }
+}
+
+fn task_access_problem(error: TaskAccessError) -> AuthProblem {
+    let detail = error.to_string();
+    let code = match error {
+        TaskAccessError::ClaimLapsed(_) => TASK_CLAIM_LAPSED,
+        TaskAccessError::Held(_) | TaskAccessError::HeldByAnotherParty(_) => TASK_HELD,
+        TaskAccessError::NotFound => return not_found_problem().into(),
+        TaskAccessError::NotHolder(_) => TASK_NOT_HOLDER,
+        TaskAccessError::PermissionRequired => ACCESS_ROLE_NOT_ALLOWED,
+        TaskAccessError::Space(error) => return space_access_problem(error),
+        TaskAccessError::StateInvalid(_)
+        | TaskAccessError::StateOperationInvalid { .. }
+        | TaskAccessError::Waiting { .. } => TASK_STATE_INVALID,
+        error @ (TaskAccessError::Database(_) | TaskAccessError::Internal(_)) => {
+            return internal_problem(&error, "task access failed").into();
+        }
+        error => return internal_problem(&error, "task access failed").into(),
+    };
+    Problem::builder().code(code).detail(detail).build().into()
+}
+
+fn task_renewal_problem(error: TaskError) -> AuthProblem {
+    match error {
+        TaskError::Access(error) => task_access_problem(error),
+        TaskError::Caller(error) => error.into(),
+        TaskError::NotFound => not_found_problem().into(),
+        TaskError::Validation {
+            field,
+            code,
+            detail,
+        } => field_problem(field, code, detail).into(),
+        error @ (TaskError::Database(_) | TaskError::Internal(_)) => {
+            internal_problem(&error, "claim renewal failed").into()
+        }
+        error => internal_problem(&error, "claim renewal failed").into(),
+    }
 }

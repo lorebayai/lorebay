@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    blob, blob_null, boolean, boolean_null, text, text_null, text_uniq, timestamp_with_time_zone,
-    timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
+    big_integer, blob, blob_null, boolean, boolean_null, text, text_null, text_uniq,
+    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
 use super::identifiers::*;
@@ -148,20 +148,28 @@ fn agent_sign_in() -> TableCreateStatement {
         ))
         .col(text_uniq(AgentSignIn::RefreshTokenHash))
         .col(timestamp_with_time_zone(AgentSignIn::RefreshExpiresAt))
-        .col(timestamp_with_time_zone(AgentSignIn::CreatedAt))
-        .index(
-            Index::create()
-                .name("agent_sign_in_tenant_id_id_key")
-                .unique()
-                .col(AgentSignIn::TenantId)
-                .col(AgentSignIn::Id),
-        );
+        .col(text_null(AgentSignIn::RenewalTokenHash))
+        .col(big_integer(AgentSignIn::RenewalTokenGeneration).default(0))
+        .col(timestamp_with_time_zone(AgentSignIn::CreatedAt));
     add_agent_sign_in_foreign_keys(&mut table);
     table
 }
 
 fn add_agent_sign_in_foreign_keys(table: &mut TableCreateStatement) {
     table
+        .index(
+            Index::create()
+                .name("agent_sign_in_tenant_id_id_key")
+                .unique()
+                .col(AgentSignIn::TenantId)
+                .col(AgentSignIn::Id),
+        )
+        .index(
+            Index::create()
+                .name("agent_sign_in_renewal_token_hash_key")
+                .unique()
+                .col(AgentSignIn::RenewalTokenHash),
+        )
         .foreign_key(
             ForeignKey::create()
                 .name("agent_sign_in_tenant_id_sponsor_person_id_fkey")

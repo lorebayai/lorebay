@@ -373,7 +373,7 @@ enum DiscoveredOwner {
 }
 
 enum LockedOwner {
-    AgentSignIn(agent_sign_in::Model),
+    AgentSignIn(Box<agent_sign_in::Model>),
     PersonSignIn(Model),
     Session(session_entity::Model),
 }
@@ -832,7 +832,7 @@ async fn update_rotated_owner(
     match locked {
         LockedOwner::AgentSignIn(row) => {
             let first_used_at = row.first_used_at.unwrap_or(stored_time(now)?);
-            let mut model: agent_sign_in::ActiveModel = row.into();
+            let mut model: agent_sign_in::ActiveModel = (*row).into();
             model.first_used_at = Set(Some(first_used_at));
             model.last_used_at = Set(Some(stored_time(now)?));
             model.unused_notified_at = Set(None);
@@ -1387,7 +1387,7 @@ async fn lock_discovered_owner(
                 .build()
                 .lock_for_update(id)
                 .await?
-                .map(LockedOwner::AgentSignIn)
+                .map(|row| LockedOwner::AgentSignIn(Box::new(row)))
                 .ok_or(LoginError::Unauthorized)
         }
     }

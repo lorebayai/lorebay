@@ -717,7 +717,7 @@ async fn assert_multi_agent_selection(
             tasks_path(),
             agent_two_task["task_id"].as_str().unwrap()
         ),
-        json!({"renew":true,"session_id":"sess-b"}),
+        Value::Null,
     )
     .await;
     assert_problem(refused, StatusCode::CONFLICT, "task.held").await;
@@ -1945,16 +1945,11 @@ async fn assert_session_space_delivery(server: &Server, agent: &Value, annual: &
         )
         .await,
     );
-    assert_second_space_and_renew_part5(server, agent, &ops, &ops_task).await;
+    assert_second_space_part5(server, agent, &ops, &ops_task).await;
     assert_http_hook_session_part5(server, agent, annual).await;
 }
 
-async fn assert_second_space_and_renew_part5(
-    server: &Server,
-    agent: &Value,
-    ops: &Value,
-    ops_task: &Value,
-) {
+async fn assert_second_space_part5(server: &Server, agent: &Value, ops: &Value, ops_task: &Value) {
     let first_ops = invoke(
         server,
         agent,
@@ -1991,23 +1986,6 @@ async fn assert_second_space_and_renew_part5(
         )
         .await,
     );
-    let renewed = call(
-        server,
-        agent,
-        "claim_task",
-        json!({"task_id": ops_task["task_id"], "renew": true, "session_id": "s3"}),
-    )
-    .await;
-    assert_no_part5(&renewed);
-    let after_renew = invoke(
-        server,
-        agent,
-        "get_task",
-        json!({"task_id": ops_task["task_id"], "session_id": "s3"}),
-        NEWEST_VERSION,
-    )
-    .await;
-    assert_attached_part5(&after_renew, "ops/rule", "Ops body.");
 }
 
 async fn assert_http_hook_session_part5(server: &Server, agent: &Value, annual: &Value) {

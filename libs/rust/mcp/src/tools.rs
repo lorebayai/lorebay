@@ -6,7 +6,7 @@ use lorebay_core::{
     decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_arrivals,
     list_directory_people, list_space_members, list_spaces, list_task_groups, plan_task,
     read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
-    read_task_verdict, read_verified_item, renew_task_claim, return_task, review_task, verify_task,
+    read_task_verdict, read_verified_item, return_task, review_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -536,23 +536,19 @@ async fn hold(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let renew = arguments.enabled("renew");
     let read = write_task(
         state,
         caller,
         arguments,
         WriteOperation::ClaimTask,
         async |write: &mut Write<'_>, target: TaskTarget<'_>| {
-            if renew {
-                renew_task_claim(write, caller, target).await
-            } else {
-                claim_task(write, caller, target).await
-            }
-            .map(|read| TaskWrite {
-                read,
-                removed: Vec::new(),
-                say: None,
-            })
+            claim_task(write, caller, target)
+                .await
+                .map(|read| TaskWrite {
+                    read,
+                    removed: Vec::new(),
+                    say: None,
+                })
         },
     )
     .await?;

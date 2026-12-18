@@ -42,7 +42,7 @@ and interactive harness sessions must use the same locks. Locks live beside
 the profiles, outside reset contents.
 
 Each attempt creates a fresh space and project, adds the other person and
-admin, and records that space in the project's instructions. Script agents
+admin, and seeds that space in saved choices. Script agents
 join directly through `join_space`; each needed harness home joins before
 scenario sessions start. Setup verifies membership and an empty task list. Each
 role continues by explicit session ID; steps may name a `session` under a role
@@ -81,7 +81,7 @@ Each harness home must name its Lorebay MCP server `lorebay`.
 | --- | --- |
 | `origin`, `namespace`, `authority` | Running origin, the org's slug and trusted PEM authority; HTTP may use `null` authority |
 | `cli`, `output`, `timeout` | CLI executable, external evidence directory, seconds per turn (default 600) |
-| `scenarios`, `harnesses` | Scenario numbers 1 to 18; `claude` and/or `codex` |
+| `scenarios`, `harnesses` | Scenario numbers 1 to 19; `claude` and/or `codex` |
 | `people.owner`, `people.other`, `people.admin` | `username`, persistent CLI `home`, shared `lock` |
 | `script_agents.owner`, `script_agents.other` | Lorebay `agent` name, external `command` array, script-agent `home` and shared `lock` |
 | `homes.claude`, `homes.codex`, `homes.other` | `harness`, `person`, agent name, `command`, `environment`, installed `skill`, `lock` |

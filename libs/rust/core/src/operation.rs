@@ -1514,9 +1514,9 @@ impl Write<'_> {
         self.deferred_agent_write_limit = None;
         if let Some(savepoint) = self.rate_limit_savepoint.take() {
             savepoint.rollback().await.map_err(anyhow::Error::from)?;
+            self.rate_limit_reservation = None;
+            self.write_limit_charged = false;
         }
-        self.rate_limit_reservation = None;
-        self.write_limit_charged = false;
         Ok(())
     }
 
