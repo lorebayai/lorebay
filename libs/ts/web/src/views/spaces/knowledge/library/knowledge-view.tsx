@@ -74,6 +74,7 @@ export interface KnowledgeViewProps extends SceneNavigation {
   canEdit: boolean;
   canFix: boolean;
   canSeeProposed?: boolean;
+  activity?: boolean;
   edge?: string;
   empty?: boolean;
   canCopyPrompt?: boolean;
@@ -195,8 +196,8 @@ function KnowledgeLibrary(
     onHealth,
     onReview,
     onFix,
+    activity = true,
   } = props;
-  const activity = true;
   const searchable = isReleased("knowledge_search", navigation.released);
   const shownQuery = searchable ? query : "";
   const order = location.order ?? "name";
@@ -603,15 +604,17 @@ function KnowledgeLibrary(
     const { entries, fresh, daily } = folderNumbers(folder);
     const facts: Fact[] = [{ label: "Entries", value: entries }];
     if (fresh > 0) facts.push({ label: "New", value: fresh });
-    facts.push({
-      label: "Agent reads, 14 days",
-      value: daily
-        .reduce((total, count) => total + count, 0)
-        .toLocaleString("en-US"),
-      figure: (
-        <DailyBars counts={daily} variant={isPhone ? "phone" : "cover"} />
-      ),
-    });
+    if (activity) {
+      facts.push({
+        label: "Agent reads, 14 days",
+        value: daily
+          .reduce((total, count) => total + count, 0)
+          .toLocaleString("en-US"),
+        figure: (
+          <DailyBars counts={daily} variant={isPhone ? "phone" : "cover"} />
+        ),
+      });
+    }
     return <FactList facts={facts} phone={isPhone} variant="cover" />;
   };
 
@@ -750,7 +753,11 @@ function KnowledgeLibrary(
       onOrder={(next) => {
         onLocation({ ...location, order: next });
       }}
-      fixCount={!listBlocked && !path.length && !entry ? counts.fix : undefined}
+      fixCount={
+        !listBlocked && activity && !path.length && !entry
+          ? counts.fix
+          : undefined
+      }
       onReview={() => {
         onReview();
       }}
@@ -1036,11 +1043,13 @@ function KnowledgeLibrary(
                     >
                       {numbers(at)}
                     </Cover>
-                    <ReadMost
-                      entries={entriesIn(at)}
-                      hue={at.hue}
-                      onEntry={onEntry}
-                    />
+                    {activity && (
+                      <ReadMost
+                        entries={entriesIn(at)}
+                        hue={at.hue}
+                        onEntry={onEntry}
+                      />
+                    )}
                     {!entryCount(at) && !at.folders.length && (
                       <p className={styles.note}>This folder is empty.</p>
                     )}

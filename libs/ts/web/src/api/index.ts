@@ -3,6 +3,7 @@ export * from "./catch-up";
 export * from "./discovery";
 export * from "./endpoint";
 export * from "./keys";
+export * from "./knowledge";
 export * from "./notifications";
 export * from "./objects";
 export * from "./requests";

@@ -58,6 +58,8 @@ export function EntryEditor({
   formId,
   creating,
   canSetReviewDate,
+  canMarkRule = true,
+  canMove = true,
 }: {
   draft: Draft;
   spaceName: string;
@@ -77,6 +79,8 @@ export function EntryEditor({
   formId: string;
   creating: boolean;
   canSetReviewDate: boolean;
+  canMarkRule?: boolean;
+  canMove?: boolean;
 }) {
   const [secrets, setSecrets] = useState(removedSecrets);
   const [acknowledged, setAcknowledged] = useState<typeof changed>();
@@ -250,6 +254,7 @@ export function EntryEditor({
           <div className={css.editorChoice}>
             <Select
               presentation={phone ? "sheet" : "popover"}
+              disabled={!creating && !canMove}
               value={namingFolder ? "new" : draft.folder}
               onValueChange={(value) => {
                 if (value === "new") setNamingFolder(true);
@@ -290,27 +295,29 @@ export function EntryEditor({
               </p>
             )}
           </div>
-          <div className={css.editorChoice}>
-            <Select
-              presentation={phone ? "sheet" : "popover"}
-              value={draft.rule ? "rule" : "reference"}
-              onValueChange={(value) => {
-                if (typeof value === "string")
-                  update({ ...draft, rule: value === "rule" });
-              }}
-            >
-              <SelectLabel>Kind</SelectLabel>
-              <SelectTrigger size="lg" className={css.editorChoiceTrigger}>
-                <SelectValue>{draft.rule ? "Rule" : "Reference"}</SelectValue>
-              </SelectTrigger>
-              <SelectContent className={css.sheetInset}>
-                <SelectList>
-                  <SelectItem value="reference">Reference</SelectItem>
-                  <SelectItem value="rule">Rule</SelectItem>
-                </SelectList>
-              </SelectContent>
-            </Select>
-          </div>
+          {canMarkRule && (
+            <div className={css.editorChoice}>
+              <Select
+                presentation={phone ? "sheet" : "popover"}
+                value={draft.rule ? "rule" : "reference"}
+                onValueChange={(value) => {
+                  if (typeof value === "string")
+                    update({ ...draft, rule: value === "rule" });
+                }}
+              >
+                <SelectLabel>Kind</SelectLabel>
+                <SelectTrigger size="lg" className={css.editorChoiceTrigger}>
+                  <SelectValue>{draft.rule ? "Rule" : "Reference"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent className={css.sheetInset}>
+                  <SelectList>
+                    <SelectItem value="reference">Reference</SelectItem>
+                    <SelectItem value="rule">Rule</SelectItem>
+                  </SelectList>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         {namingFolder && (
           <div className={css.formGrid}>

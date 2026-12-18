@@ -5,6 +5,7 @@ import {
   cliRecord,
   cliRefusal,
   cliSignInNeeds,
+  createEntry as writeKnowledgeEntry,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -16,6 +17,8 @@ import {
   type RequestRecord,
   type TaskRecord,
 } from "../flows";
+import { KnowledgePage } from "../pages/knowledge";
+import { expectLinkNotice } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
 import { loginOf } from "../target";
 
@@ -229,6 +232,119 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await setRole("admin");
       return cliRecord<EntryRecord>(await createEntry("access.md"));
     });
+
+  const web = org.web ?? discovery.bases.web;
+  const ownerKnowledge = new KnowledgePage(owners.page, web);
+  const memberKnowledge = new KnowledgePage(members.page, web);
+
+  if (test.needs("surface.space_pages")) {
+    await test.step("an owner browses Knowledge, edits directly, and reads older revisions and history", async () => {
+      await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/onboarding",
+        "Onboarding guide",
+        "# Onboarding\n\nComplete workspace setup first.",
+      );
+
+      await ownerKnowledge.openLanding(org.slug, space.slug);
+      await expect(
+        owners.page.getByRole("link", { name: /^Guides\b/ }),
+      ).toBeVisible();
+      await expect(
+        owners.page.getByRole("link", { name: /^Access\.md\b/i }),
+      ).toBeVisible();
+
+      await ownerKnowledge.openFolder("Guides", "guides");
+      await expect(
+        owners.page.getByRole("link", { name: /^Onboarding\b/ }),
+      ).toBeVisible();
+
+      await ownerKnowledge.openEntry("Onboarding", "guides/onboarding");
+      await expect(
+        owners.page.getByText("Complete workspace setup first."),
+      ).toBeVisible();
+
+      await ownerKnowledge.editBody(
+        "Onboarding",
+        "# Onboarding\n\nComplete workspace setup and tour the library.",
+        "Publish",
+      );
+      await expect(
+        owners.page.getByText("Complete workspace setup and tour the library."),
+      ).toBeVisible();
+
+      await ownerKnowledge.openEntryVersion(
+        org.slug,
+        space.slug,
+        "guides/onboarding",
+        1,
+      );
+      await expect(
+        owners.page.getByText("Version 1. Version 2 is in force."),
+      ).toBeVisible();
+      await expect(
+        owners.page.getByText("Complete workspace setup first."),
+      ).toBeVisible();
+      await ownerKnowledge.expectNoEdit("Onboarding");
+
+      await owners.page
+        .getByRole("link", { name: "View current version", exact: true })
+        .click();
+      await expect(owners.page).toHaveURL(/\/guides\/onboarding$/);
+      await expect(
+        owners.page.getByText("Complete workspace setup and tour the library."),
+      ).toBeVisible();
+      await ownerKnowledge.openHistory("Onboarding");
+      await expect(
+        owners.page.getByRole("button", { name: /^v2\b/ }),
+      ).toBeVisible();
+      await owners.page.getByRole("button", { name: /^v1\b/ }).click();
+      await expect(owners.page).toHaveURL(/\/history\?r=1$/);
+    });
+
+    await test.step("a contributor proposes an edit on Knowledge and a viewer sees no edit", async () => {
+      await setRole("contributor");
+      await members.page.goto(
+        memberKnowledge.address(org.slug, space.slug, "guides", "onboarding")
+          .href,
+      );
+      await expect(
+        members.page.getByText(
+          "Complete workspace setup and tour the library.",
+        ),
+      ).toBeVisible();
+      await memberKnowledge.editBody(
+        "Onboarding",
+        "# Onboarding\n\nComplete workspace setup and check space policies.",
+        "Ask for approval",
+      );
+      await expect(
+        members.page
+          .getByRole("status")
+          .filter({ hasText: /sent for approval/i }),
+      ).toBeVisible();
+
+      await setRole("viewer");
+      await members.page.goto(
+        memberKnowledge.address(org.slug, space.slug, "guides", "onboarding")
+          .href,
+      );
+      await expect(
+        members.page.getByText(
+          "Complete workspace setup and tour the library.",
+        ),
+      ).toBeVisible();
+      await memberKnowledge.expectNoEdit("Onboarding");
+
+      await setRole("admin");
+    });
+  } else {
+    await test.step("the unreleased Knowledge page shows the link notice", async () => {
+      await owners.page.goto(ownerKnowledge.address(org.slug, space.slug).href);
+      await expectLinkNotice(owners.page);
+    });
+  }
 
   await test.step("a removed person can't read or write the space", async () => {
     const work = await seedWork("removal", "working");

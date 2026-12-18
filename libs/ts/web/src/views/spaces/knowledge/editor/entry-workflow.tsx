@@ -446,6 +446,8 @@ export type EntryEditorPageProps = SceneNavigation & {
   folders: readonly string[];
   creating: boolean;
   canSetReviewDate: boolean;
+  canMarkRule?: boolean;
+  canMove?: boolean;
   impact: ReturnType<typeof ruleImpact>;
   today: string;
   removedSecrets?: number;
@@ -468,6 +470,8 @@ export function EntryEditorPage({
   folders,
   creating,
   canSetReviewDate,
+  canMarkRule = true,
+  canMove = true,
   impact,
   today,
   removedSecrets,
@@ -510,6 +514,8 @@ export function EntryEditorPage({
           creating={creating}
           formId={formId}
           canSetReviewDate={canSetReviewDate}
+          canMarkRule={canMarkRule}
+          canMove={canMove}
           removedSecrets={removedSecrets}
           conflict={conflict}
           today={today}
