@@ -781,7 +781,7 @@ const extraSixReviews: Task[] = [
     id: "T-69",
     spaceId: "crew",
     key: "T-69",
-    title: "Billing page plan comparison",
+    title: "Landing page headline comparison",
     reason: "Confirm annual discount copy matches finance approval.",
     agent: "Quill",
     sponsor: "Miles Carter",
