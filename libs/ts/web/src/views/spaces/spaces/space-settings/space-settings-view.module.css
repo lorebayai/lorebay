@@ -59,3 +59,13 @@
 .placeholderLine {
   inline-size: min(100%, 32rem);
 }
+
+.confirmationBody {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.confirmationBody[data-follows] {
+  margin-block-start: var(--space-md);
+}
