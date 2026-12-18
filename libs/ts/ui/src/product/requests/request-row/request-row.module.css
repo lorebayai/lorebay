@@ -430,6 +430,10 @@
   }
 }
 
+:global([data-phone]) .held .undo[data-variant="ghost"] {
+  --button-height: var(--space-target-touch);
+}
+
 @media (pointer: coarse) {
   .question .more::before {
     position: absolute;

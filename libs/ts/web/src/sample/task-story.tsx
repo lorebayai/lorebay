@@ -1207,8 +1207,7 @@ function TaskState({
       }
       liveResult={
         sample.liveResult &&
-        (servedLatestVersion === undefined ||
-          activeVersion === servedLatestVersion)
+        activeVersion === (servedLatestVersion ?? sample.latestVersion)
           ? { ...sample.liveResult, version: activeVersion }
           : sample.liveResult
             ? sample.liveResult
@@ -1652,11 +1651,11 @@ function TaskState({
           spaceId: request.spaceId,
           requestVersion: decision.version,
           words:
-            decision.operation === "approve_request"
-              ? "Approved"
-              : decision.reason
-                ? `Declined · ${decision.reason}`
-                : "Declined",
+            decision.operation === "approve_request" ? "Approved" : "Declined",
+          reason:
+            decision.operation === "decline_request"
+              ? decision.reason?.trim() || undefined
+              : undefined,
           date: storyDate,
           channel: "on the web",
         });

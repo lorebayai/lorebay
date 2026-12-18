@@ -1,10 +1,12 @@
 import { Button } from "@lorebay/ui/button";
 import { TaskPageView, type TaskPageViewProps } from "./task-page-view";
+import type { Scene } from "./model";
 import type { AnswerRecord, TaskRequestOutcome } from "./use-task";
 import { taskSample } from "../../../../sample/task";
 import { useRef, useState } from "react";
 import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
+import { SampleAppFrame } from "../../../../sample/frame-search";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { sampleReader } from "../../../../sample/story-account";
 import { SpaceStoryDestination } from "../../../../sample/space-story-route";
@@ -1328,16 +1330,80 @@ export const TaskReviewWrongSubject: Story = {
 
 const noop = () => {};
 
+type DecisionFailureScenario =
+  "outage" | "conflict" | "beaten" | "withdrawn" | "permission";
+
+function StoryAppFrame({
+  spaceId,
+  title,
+  children,
+}: {
+  spaceId: string;
+  title: string;
+  children: React.ReactNode;
+}) {
+  const space = sharedFrame.spaces.find(({ id }) => id === spaceId);
+  const spaceHref =
+    space?.href ?? routePath("namespace", { namespace: world.org.slug });
+  return (
+    <SampleAppFrame
+      {...sharedFrame}
+      area="spaces"
+      section="tasks"
+      spaceId={spaceId}
+      scrollPhoneWorkspace
+      breadcrumb={{
+        ancestors: [
+          { label: space?.name ?? "Crew", href: spaceHref },
+          { label: "Tasks", href: `${spaceHref}/tasks` },
+        ],
+        current: title,
+      }}
+      onNavigate={noop}
+      onSearchSelect={noop}
+      onCreateSpace={noop}
+      singleKeyShortcuts={false}
+      onSingleKeyShortcutsChange={noop}
+      onSignOut={noop}
+    >
+      {children}
+    </SampleAppFrame>
+  );
+}
+
+async function expectHeldAnswer(
+  page: {
+    findByText: (
+      matcher: (content: string, element: Element | null) => boolean,
+    ) => Promise<HTMLElement>;
+  },
+  answer: string,
+) {
+  await expect(
+    await page.findByText(
+      (_, node) =>
+        node?.tagName === "P" &&
+        node.textContent.includes(`Answered ${answer}`),
+    ),
+  ).toBeVisible();
+}
+
 function DecisionHarness({
   mode,
   phone = false,
   initialOpen = false,
   failOnce = false,
+  failureScenario,
+  initialHeld = false,
+  readOnly = false,
 }: {
   mode: "question" | "deploy-approval";
   phone?: boolean;
   initialOpen?: boolean;
   failOnce?: boolean;
+  failureScenario?: DecisionFailureScenario;
+  initialHeld?: boolean;
+  readOnly?: boolean;
 }) {
   const sample = taskSample(
     mode === "question" ? "waiting" : "approval",
@@ -1348,20 +1414,82 @@ function DecisionHarness({
   );
   const [decisionOpen, setDecisionOpen] = useState(initialOpen);
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>(sample.tab);
-  const [answerRecord, setAnswerRecord] = useState<AnswerRecord | null>(null);
+  const [resolvedState, setResolvedState] = useState<{
+    word: string;
+    status: Scene["status"];
+    tone: "wait" | "live" | "quiet";
+    why: string;
+    askGone?: boolean;
+    permissionLost?: boolean;
+  }>();
+  const askBase = sample.scene.ask;
+  const [answerRecord, setAnswerRecord] = useState<AnswerRecord | null>(() =>
+    initialHeld && askBase
+      ? {
+          id: askBase.id,
+          taskId: askBase.taskId,
+          spaceId: askBase.spaceId,
+          requestVersion: askBase.version ?? 1,
+          optionId: "2",
+          words: "Dec 12",
+          date: "just now",
+          due: Date.now() + 8_000,
+          channel: "on the web",
+        }
+      : null,
+  );
   const answerFailed = useRef(false);
   const undoFailed = useRef(false);
   const declineFailed = useRef(false);
   const approveFailed = useRef(false);
-  const ask =
-    mode === "deploy-approval" && sample.scene.ask
+  const effectiveReadOnly = readOnly || Boolean(resolvedState?.permissionLost);
+  const baseScene =
+    mode === "deploy-approval"
+      ? {
+          ...sample.scene,
+          id: "T-94",
+          key: "T-94",
+          title: "Deploy orders-worker 2026.12.4",
+          viewer: readOnly ? sample.scene.viewer : "Elena Ortiz",
+          why: effectiveReadOnly
+            ? "Waiting on Miles Carter for approval"
+            : "Waiting on you for approval",
+          facts: [
+            {
+              id: "goal",
+              label: "Goal",
+              value: "Production deploys",
+              href: sample.scene.facts[0]?.href,
+              figure: "off" as const,
+            },
+            {
+              id: "agent",
+              label: "Agent",
+              value: sample.scene.agent,
+              who: sample.scene.agent,
+            },
+          ],
+        }
+      : sample.scene;
+  const ask = resolvedState?.askGone
+    ? undefined
+    : mode === "deploy-approval" && sample.scene.ask
       ? {
           ...sample.scene.ask,
-          version: sample.scene.ask.version ?? 1,
+          taskId: "T-94",
+          version: effectiveReadOnly
+            ? undefined
+            : (sample.scene.ask.version ?? 1),
+          forReader: !readOnly,
+          canDecide: !effectiveReadOnly,
+          answerer: readOnly ? "Miles Carter" : "Elena Ortiz",
           title: "Deploy orders-worker 2026.12.4 to production?",
           short: "Approve deploy",
+          meanwhile: "Canary instances remain paused until this clears.",
           approval: {
-            decisions: sample.scene.ask.approval?.decisions,
+            decisions: effectiveReadOnly
+              ? []
+              : sample.scene.ask.approval?.decisions,
             values: [
               { name: "Service", value: "orders-worker" },
               { name: "Environment", value: "production" },
@@ -1381,111 +1509,232 @@ function DecisionHarness({
       : sample.scene.ask
         ? {
             ...sample.scene.ask,
-            version: sample.scene.ask.version ?? 1,
+            version: effectiveReadOnly
+              ? undefined
+              : (sample.scene.ask.version ?? 1),
+            forReader: !readOnly,
+            canDecide: !effectiveReadOnly,
           }
         : undefined;
+  const content =
+    mode === "deploy-approval" && sample.content.now
+      ? {
+          ...sample.content,
+          now: {
+            ...sample.content.now,
+            headline: "Staging orders-worker 2026.12.4.",
+          },
+        }
+      : sample.content;
+  const scene = {
+    ...baseScene,
+    ...(resolvedState
+      ? {
+          word: resolvedState.word,
+          status: resolvedState.status,
+          tone: resolvedState.tone,
+          why: resolvedState.why,
+        }
+      : {}),
+    ask,
+  };
 
   return (
-    <TaskPageView
-      {...sample}
-      scene={{ ...sample.scene, ask }}
-      navigation={sampleNavigation(sharedFrame, undefined, true)}
-      webBase="https://lorebay.example"
-      namespace={world.org.slug}
-      spaceId={sample.scene.spaceId}
-      spaceSlug={sample.scene.space}
-      taskId={sample.scene.id}
-      taskKey={sample.scene.key}
-      earlierVerdicts={[]}
-      reviewers={[]}
-      latestVersion={sample.version}
-      tab={tab}
-      onTabChange={setTab}
-      previewFile={null}
-      onPreviewFileChange={noop}
-      onResultFileChange={noop}
-      onVersionChange={noop}
-      onChapterChange={noop}
-      decisionOpen={decisionOpen}
-      onDecisionOpenChange={setDecisionOpen}
-      dialog={null}
-      onDialogChange={noop}
-      showComments={false}
-      onShowCommentsChange={noop}
-      onStepUpChange={noop}
-      navigate={noop}
-      onRetry={noop}
-      onLatest={noop}
-      onVerdict={() => false}
-      onReview={noop}
-      onTest={noop}
-      onCancel={noop}
-      answerRecord={answerRecord}
-      undoable={answerRecord?.due !== undefined}
-      onAnswer={async (ask, input, channel): Promise<TaskRequestOutcome> => {
-        await Promise.resolve();
-        if (failOnce && !answerFailed.current) {
-          answerFailed.current = true;
-          return { ok: false, error: "Temporary outage. Try again." };
+    <StoryAppFrame spaceId={scene.spaceId} title={scene.title}>
+      <TaskPageView
+        {...sample}
+        content={content}
+        availability={
+          resolvedState?.permissionLost ? "read-only" : sample.availability
         }
-        const optionId = "optionId" in input ? input.optionId : undefined;
-        const words =
-          "text" in input
-            ? input.text.trim()
-            : (ask.options?.find(({ id }) => id === optionId)?.label ?? "");
-        setAnswerRecord({
-          id: ask.id,
-          taskId: ask.taskId,
-          spaceId: ask.spaceId,
-          requestVersion: ask.version,
-          optionId,
-          words,
-          date: "just now",
-          due: "hold" in input ? Date.now() + 10_000 : undefined,
+        canAnswer={!effectiveReadOnly}
+        unavailableReason={
+          resolvedState?.permissionLost
+            ? "You need contributor access in Crew to answer requests."
+            : undefined
+        }
+        scene={scene}
+        navigation={sampleNavigation(sharedFrame, undefined, true)}
+        webBase="https://lorebay.example"
+        namespace={world.org.slug}
+        spaceId={scene.spaceId}
+        spaceSlug={scene.space}
+        taskId={scene.id}
+        taskKey={scene.key}
+        earlierVerdicts={[]}
+        reviewers={[]}
+        latestVersion={sample.version}
+        tab={tab}
+        onTabChange={setTab}
+        previewFile={null}
+        onPreviewFileChange={noop}
+        onResultFileChange={noop}
+        onVersionChange={noop}
+        onChapterChange={noop}
+        decisionOpen={decisionOpen}
+        onDecisionOpenChange={setDecisionOpen}
+        dialog={null}
+        onDialogChange={noop}
+        showComments={false}
+        onShowCommentsChange={noop}
+        onStepUpChange={noop}
+        navigate={noop}
+        onRetry={noop}
+        onLatest={noop}
+        onVerdict={() => false}
+        onReview={noop}
+        onTest={noop}
+        onCancel={noop}
+        answerRecord={answerRecord}
+        undoable={answerRecord?.due !== undefined}
+        onAnswer={async (
+          targetAsk,
+          input,
           channel,
-        });
-        return { ok: true };
-      }}
-      onUndoAnswer={async (): Promise<TaskRequestOutcome> => {
-        await Promise.resolve();
-        if (failOnce && !undoFailed.current) {
-          undoFailed.current = true;
-          return { ok: false, error: "Could not undo right now." };
-        }
-        setAnswerRecord(null);
-        return { ok: true };
-      }}
-      onApproval={async (targetAsk, decision): Promise<TaskRequestOutcome> => {
-        await Promise.resolve();
-        if (failOnce) {
-          if (
-            decision.operation === "decline_request" &&
-            !declineFailed.current
-          ) {
-            declineFailed.current = true;
-            return { ok: false, error: "Could not save decline." };
+        ): Promise<TaskRequestOutcome> => {
+          await Promise.resolve();
+          if (failureScenario === "outage") {
+            return {
+              ok: false,
+              code: "unavailable",
+              error: "Temporary outage. Try again.",
+            };
           }
-          if (
-            decision.operation === "approve_request" &&
-            !approveFailed.current
-          ) {
-            approveFailed.current = true;
-            return { ok: false, error: "Could not save approval." };
+          if (failureScenario === "withdrawn") {
+            setDecisionOpen(false);
+            setResolvedState({
+              word: "Canceled",
+              status: "canceled",
+              tone: "quiet",
+              why: "Withdrawn by Harbor",
+              askGone: true,
+            });
+            return {
+              ok: false,
+              code: "request.withdrawn",
+              error:
+                "Nothing new was recorded. That request was withdrawn by Harbor.",
+            };
           }
-        }
-        setAnswerRecord({
-          id: targetAsk.id,
-          taskId: targetAsk.taskId,
-          spaceId: targetAsk.spaceId,
-          requestVersion: decision.version,
-          words:
-            decision.operation === "approve_request" ? "Approved" : "Declined",
-          date: "just now",
-          channel: "on the web",
-        });
-        return { ok: true };
-      }}
-    />
+          if (failureScenario === "permission") {
+            setDecisionOpen(false);
+            setResolvedState({
+              word: "Waiting",
+              status: "waiting",
+              tone: "wait",
+              why: baseScene.why,
+              permissionLost: true,
+            });
+            return {
+              ok: false,
+              code: "access.denied",
+              error: "Only contributors in this space can answer requests.",
+            };
+          }
+          if (failureScenario === "beaten") {
+            setDecisionOpen(false);
+            setResolvedState({
+              word: "Working",
+              status: "working",
+              tone: "live",
+              why: "Harbor has your answer",
+              askGone: true,
+            });
+            return {
+              ok: false,
+              code: "request.already_decided",
+              error: "Already answered by you in chat at 10:24 AM.",
+            };
+          }
+          if (failOnce && !answerFailed.current) {
+            answerFailed.current = true;
+            return { ok: false, error: "Temporary outage. Try again." };
+          }
+          const optionId = "optionId" in input ? input.optionId : undefined;
+          const words =
+            "text" in input
+              ? input.text.trim()
+              : (targetAsk.options?.find(({ id }) => id === optionId)?.label ??
+                "");
+          setAnswerRecord({
+            id: targetAsk.id,
+            taskId: targetAsk.taskId,
+            spaceId: targetAsk.spaceId,
+            requestVersion: targetAsk.version,
+            optionId,
+            words,
+            date: "just now",
+            due: "hold" in input ? Date.now() + 10_000 : undefined,
+            channel,
+          });
+          return { ok: true };
+        }}
+        onUndoAnswer={async (): Promise<TaskRequestOutcome> => {
+          await Promise.resolve();
+          if (failOnce && !undoFailed.current) {
+            undoFailed.current = true;
+            return { ok: false, error: "Could not undo right now." };
+          }
+          setAnswerRecord(null);
+          return { ok: true };
+        }}
+        onApproval={async (
+          targetAsk,
+          decision,
+        ): Promise<TaskRequestOutcome> => {
+          await Promise.resolve();
+          if (failureScenario === "conflict") {
+            setDecisionOpen(false);
+            setResolvedState({
+              word: "Working",
+              status: "working",
+              tone: "live",
+              why: "Already declined by Miles Carter on the web",
+              askGone: true,
+            });
+            return {
+              ok: false,
+              code: "request.already_decided",
+              error:
+                "Nothing new was recorded. That approval was already declined by Miles Carter on the web.",
+            };
+          }
+          if (failOnce) {
+            if (
+              decision.operation === "decline_request" &&
+              !declineFailed.current
+            ) {
+              declineFailed.current = true;
+              return { ok: false, error: "Could not save decline." };
+            }
+            if (
+              decision.operation === "approve_request" &&
+              !approveFailed.current
+            ) {
+              approveFailed.current = true;
+              return { ok: false, error: "Could not save approval." };
+            }
+          }
+          setAnswerRecord({
+            id: targetAsk.id,
+            taskId: targetAsk.taskId,
+            spaceId: targetAsk.spaceId,
+            requestVersion: decision.version,
+            words:
+              decision.operation === "approve_request"
+                ? "Approved"
+                : "Declined",
+            reason:
+              decision.operation === "decline_request"
+                ? decision.reason?.trim() || undefined
+                : undefined,
+            date: "just now",
+            channel: "on the web",
+          });
+          return { ok: true };
+        }}
+      />
+    </StoryAppFrame>
   );
 }
 
@@ -1556,7 +1805,7 @@ export const QuestionRetryOnFailure: Story = {
       await view.findByText("Temporary outage. Try again."),
     ).toBeVisible();
     await userEvent.click(pick);
-    await expect(await page.findByText(/Answered Dec 12/u)).toBeVisible();
+    await expectHeldAnswer(page, "Dec 12");
     const undo = await page.findByRole("button", { name: "Undo" });
     await userEvent.click(undo);
     await expect(
@@ -1565,7 +1814,7 @@ export const QuestionRetryOnFailure: Story = {
     await userEvent.click(undo);
     await waitFor(async () => {
       await expect(
-        page.queryByText(/Answered Dec 12/u),
+        page.queryByRole("button", { name: "Undo" }),
       ).not.toBeInTheDocument();
     });
   },
@@ -1599,8 +1848,624 @@ export const ApprovalRetryOnFailure: Story = {
     ).toBeVisible();
     await expect(approve).toBeEnabled();
     await userEvent.click(approve);
+    await expect(await page.findByText(/Approved · you/u)).toBeVisible();
+  },
+};
+
+function MultiHoldHarness({
+  phone = false,
+  versionConflict = false,
+  initialIndex = 0,
+  initialOpen = false,
+}: {
+  phone?: boolean;
+  versionConflict?: boolean;
+  initialIndex?: number;
+  initialOpen?: boolean;
+}) {
+  const questionSample = taskSample("waiting", phone, false, false, []);
+  const approvalSample = taskSample("approval", phone, false, false, []);
+  const [decisionOpen, setDecisionOpen] = useState(initialOpen);
+  const [tab, setTab] = useState<TaskPageViewProps["tab"]>(questionSample.tab);
+  const [index, setIndex] = useState(initialIndex);
+  const [questionVersion, setQuestionVersion] = useState(1);
+  const [openHolds, setOpenHolds] = useState(["R-32", "R-34"]);
+  const [answersById, setAnswersById] = useState<Record<string, AnswerRecord>>(
+    {},
+  );
+  const conflictRaised = useRef(false);
+
+  const firstQuestion = questionSample.scene.ask
+    ? {
+        ...questionSample.scene.ask,
+        id: "R-32",
+        version: questionVersion,
+        forReader: true,
+        canDecide: true,
+        title:
+          questionVersion > 1
+            ? "Send launch email on Dec 12 or hold for Dec 14?"
+            : questionSample.scene.ask.title,
+        options:
+          questionVersion > 1
+            ? [
+                { id: "2", label: "Dec 12", recommended: true },
+                { id: "hold14", label: "Hold for Dec 14" },
+              ]
+            : questionSample.scene.ask.options,
+      }
+    : undefined;
+  const secondApproval = approvalSample.scene.ask
+    ? {
+        ...approvalSample.scene.ask,
+        id: "R-34",
+        taskId: questionSample.scene.id,
+        spaceId: questionSample.scene.spaceId,
+        version: 1,
+        forReader: true,
+        canDecide: true,
+        who: "Harbor",
+        age: "4 h",
+        title: "Send launch notice to 4,200 Starter subscribers?",
+        short: "Send launch notice?",
+        meanwhile: "Queued the campaign template in Mailroom.",
+        approval: {
+          decisions: approvalSample.scene.ask.approval?.decisions,
+          values: [
+            { name: "Audience", value: "Starter customers (4,200)" },
+            { name: "Send window", value: "Dec 12, 09:00 ET" },
+            {
+              name: "Rollback plan",
+              value:
+                "Pause delivery automatically if bounce rate exceeds 2% in the first batch",
+            },
+          ],
+          goal: "",
+          goalHref: "",
+        },
+      }
+    : undefined;
+
+  const visibleHolds = [firstQuestion, secondApproval].filter(
+    (item): item is NonNullable<typeof item> =>
+      Boolean(item && openHolds.includes(item.id)),
+  );
+  const currentAsk =
+    visibleHolds[Math.min(index, Math.max(0, visibleHolds.length - 1))];
+  const currentAnswer = currentAsk
+    ? (answersById[currentAsk.id] ?? null)
+    : null;
+  const holdLabel =
+    currentAsk?.id === "R-34"
+      ? "R-34 · Approval · Asked 4 hours ago"
+      : currentAsk
+        ? "R-32 · Question · Asked 14 hours ago"
+        : undefined;
+  const more = visibleHolds.length - 1;
+  const why = holdLabel
+    ? more > 0
+      ? `${holdLabel} · ${String(more)} more ${more === 1 ? "request" : "requests"} waiting`
+      : holdLabel
+    : "Resumed after all requests resolved";
+
+  return (
+    <StoryAppFrame
+      spaceId={questionSample.scene.spaceId}
+      title={questionSample.scene.title}
+    >
+      <TaskPageView
+        {...questionSample}
+        scene={{
+          ...questionSample.scene,
+          ask: currentAsk,
+          word: visibleHolds.length > 0 ? "Waiting" : "Working",
+          tone: visibleHolds.length > 0 ? "wait" : "live",
+          why,
+        }}
+        navigation={sampleNavigation(sharedFrame, undefined, true)}
+        webBase="https://lorebay.example"
+        namespace={world.org.slug}
+        spaceId={questionSample.scene.spaceId}
+        spaceSlug={questionSample.scene.space}
+        taskId={questionSample.scene.id}
+        taskKey={questionSample.scene.key}
+        earlierVerdicts={[]}
+        reviewers={[]}
+        latestVersion={questionSample.version}
+        tab={tab}
+        onTabChange={setTab}
+        previewFile={null}
+        onPreviewFileChange={noop}
+        onResultFileChange={noop}
+        onVersionChange={noop}
+        onChapterChange={noop}
+        decisionOpen={decisionOpen}
+        onDecisionOpenChange={setDecisionOpen}
+        dialog={null}
+        onDialogChange={noop}
+        showComments={false}
+        onShowCommentsChange={noop}
+        onStepUpChange={noop}
+        navigate={noop}
+        onRetry={noop}
+        onLatest={noop}
+        onVerdict={() => false}
+        onReview={noop}
+        onTest={noop}
+        onCancel={noop}
+        answerRecord={currentAnswer}
+        undoable={currentAnswer?.due !== undefined}
+        requestPager={
+          visibleHolds.length > 1
+            ? {
+                position: (index % visibleHolds.length) + 1,
+                total: visibleHolds.length,
+                onPrevious: () => {
+                  setIndex(
+                    (current) =>
+                      (current + visibleHolds.length - 1) % visibleHolds.length,
+                  );
+                },
+                onNext: () => {
+                  setIndex((current) => (current + 1) % visibleHolds.length);
+                },
+              }
+            : undefined
+        }
+        onAnswer={async (ask, input, channel): Promise<TaskRequestOutcome> => {
+          await Promise.resolve();
+          if (versionConflict && !conflictRaised.current) {
+            conflictRaised.current = true;
+            setQuestionVersion((v) => v + 1);
+            return {
+              ok: false,
+              code: "request.version_changed",
+              error:
+                "That request changed while you were reading it. Review the latest details and try again.",
+            };
+          }
+          const optionId = "optionId" in input ? input.optionId : undefined;
+          const words =
+            "text" in input
+              ? input.text.trim()
+              : (ask.options?.find(({ id }) => id === optionId)?.label ?? "");
+          if ("hold" in input) {
+            setAnswersById((current) => ({
+              ...current,
+              [ask.id]: {
+                id: ask.id,
+                taskId: ask.taskId,
+                spaceId: ask.spaceId,
+                requestVersion: ask.version,
+                optionId,
+                words,
+                date: "just now",
+                due: Date.now() + 10_000,
+                channel,
+              },
+            }));
+          } else {
+            setAnswersById((current) =>
+              Object.fromEntries(
+                Object.entries(current).filter(([key]) => key !== ask.id),
+              ),
+            );
+            setOpenHolds((current) => current.filter((id) => id !== ask.id));
+            setIndex(0);
+          }
+          return { ok: true };
+        }}
+        onUndoAnswer={async (targetAsk): Promise<TaskRequestOutcome> => {
+          await Promise.resolve();
+          setAnswersById((current) =>
+            Object.fromEntries(
+              Object.entries(current).filter(([key]) => key !== targetAsk.id),
+            ),
+          );
+          return { ok: true };
+        }}
+        onApproval={async (targetAsk): Promise<TaskRequestOutcome> => {
+          await Promise.resolve();
+          setAnswersById((current) =>
+            Object.fromEntries(
+              Object.entries(current).filter(([key]) => key !== targetAsk.id),
+            ),
+          );
+          setOpenHolds((current) =>
+            current.filter((id) => id !== targetAsk.id),
+          );
+          setIndex(0);
+          return { ok: true };
+        }}
+      />
+    </StoryAppFrame>
+  );
+}
+
+export const MultiHoldDefault: Story = {
+  name: "Waiting · multiple holds with pager",
+  render: () => <MultiHoldHarness />,
+};
+
+export const MultiHoldPager: Story = {
+  name: "Waiting · page between Question and Approval on one task",
+  render: () => <MultiHoldHarness />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("1 of 2")).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Next request" }),
+    );
+    await expect(await page.findByText("2 of 2")).toBeVisible();
     await expect(
-      await page.findByText(/Approved · Dana Brooks/u),
+      await page.findByText("Starter customers (4,200)"),
+    ).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Previous request" }),
+    );
+    await expect(await page.findByText("1 of 2")).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expectHeldAnswer(page, "Dec 12");
+    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: /Write my own answer/u }),
+    );
+    await userEvent.type(
+      await page.findByRole("textbox"),
+      "Send Starter email on Dec 12 with canary checks.",
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Send answer" }),
+    );
+    await expect(
+      await view.findByRole("button", { name: "Approve" }),
+    ).toBeVisible();
+  },
+};
+
+export const MultiHoldPagerPhone: Story = {
+  name: "Waiting · page between Question and Approval on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <MultiHoldHarness phone initialOpen />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("1 of 2")).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Next request" }),
+    );
+    await expect(await page.findByText("2 of 2")).toBeVisible();
+    await expect(
+      await page.findByText("Starter customers (4,200)"),
+    ).toBeVisible();
+  },
+};
+
+export const MultiHoldApprovalHold: Story = {
+  name: "Waiting · second hold opens Approval",
+  render: () => <MultiHoldHarness initialIndex={1} />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("2 of 2")).toBeVisible();
+    await expect(
+      await page.findByText("Starter customers (4,200)"),
+    ).toBeVisible();
+  },
+};
+
+export const MultiHoldApprovalHoldPhone: Story = {
+  name: "Waiting · second hold opens Approval on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <MultiHoldHarness phone initialIndex={1} initialOpen />,
+};
+
+export const QuestionHeldReload: Story = {
+  name: "Waiting · active 10s Undo bar after reload",
+  render: () => <DecisionHarness mode="question" initialHeld />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expectHeldAnswer(page, "Dec 12");
+    await expect(
+      await page.findByRole("button", { name: "Undo" }),
+    ).toBeVisible();
+  },
+};
+
+export const QuestionHeldReloadPhone: Story = {
+  name: "Waiting · active 10s Undo bar on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <DecisionHarness mode="question" phone initialHeld initialOpen />
+  ),
+};
+
+export const QuestionConflictRefusal: Story = {
+  name: "Waiting · version conflict refreshes question details",
+  render: () => <MultiHoldHarness versionConflict />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(
+      await page.findByText(
+        "That request changed while you were reading it. Review the latest details and try again.",
+      ),
+    ).toBeVisible();
+    await expect(
+      await page.findByText(/Send launch email on Dec 12 or hold for Dec 14/u),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: /^Hold for Dec 14/u }),
+    ).toBeVisible();
+  },
+};
+
+export const QuestionCustomAnswerError: Story = {
+  name: "Waiting · custom answer keeps draft when server fails",
+  render: () => <DecisionHarness mode="question" failureScenario="outage" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /Write my own answer/u }),
+    );
+    const box = await page.findByRole("textbox");
+    await userEvent.type(box, "Hold launch until support sign-off clears.");
+    await userEvent.click(
+      await page.findByRole("button", { name: "Send answer" }),
+    );
+    await expect(
+      await page.findByText("Temporary outage. Try again."),
+    ).toBeVisible();
+    await expect(box).toHaveValue("Hold launch until support sign-off clears.");
+  },
+};
+
+export const QuestionCustomAnswerErrorPhone: Story = {
+  name: "Waiting · custom answer keeps draft on a phone when server fails",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <DecisionHarness
+      mode="question"
+      phone
+      initialOpen
+      failureScenario="outage"
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /Write my own answer/u }),
+    );
+    const box = await page.findByRole("textbox");
+    await userEvent.type(box, "Hold launch until support sign-off clears.");
+    await userEvent.click(
+      await page.findByRole("button", { name: "Send answer" }),
+    );
+    await expect(
+      await page.findByText("Temporary outage. Try again."),
+    ).toBeVisible();
+    await expect(box).toHaveValue("Hold launch until support sign-off clears.");
+  },
+};
+
+export const DeployApprovalDecline: Story = {
+  name: "Approval · decline with reason",
+  render: () => <DecisionHarness mode="deploy-approval" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline…" }),
+    );
+    const box = await page.findByRole("textbox", { name: "Why decline?" });
+    await userEvent.type(box, "Wait until database migration finishes.");
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline approval" }),
+    );
+    await expect(
+      await page.findByText(/Declined · you · just now/u),
+    ).toBeVisible();
+    await expect(
+      await page.findByText("Wait until database migration finishes."),
+    ).toBeVisible();
+  },
+};
+
+export const DeployApprovalDeclinePhone: Story = {
+  name: "Approval · decline with reason on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <DecisionHarness mode="deploy-approval" phone initialOpen />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline…" }),
+    );
+    const box = await page.findByRole("textbox", { name: "Why decline?" });
+    await userEvent.type(box, "Wait until database migration finishes.");
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline approval" }),
+    );
+    await expect(
+      await page.findByText(/Declined · you · just now/u),
+    ).toBeVisible();
+    await expect(
+      await page.findByText("Wait until database migration finishes."),
+    ).toBeVisible();
+  },
+};
+
+export const ApprovalConflictRefusal: Story = {
+  name: "Approval · already declined conflict",
+  render: () => (
+    <DecisionHarness mode="deploy-approval" failureScenario="conflict" />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Approve" }));
+    await expect(
+      await page.findByText(/already declined by Miles Carter/u),
+    ).toBeVisible();
+  },
+};
+
+export const ApprovalConflictRefusalPhone: Story = {
+  name: "Approval · already declined conflict on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <DecisionHarness
+      mode="deploy-approval"
+      phone
+      initialOpen
+      failureScenario="conflict"
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Approve" }));
+    await expect(
+      await page.findByText(/already declined by Miles Carter/u),
+    ).toBeVisible();
+  },
+};
+
+export const QuestionWithdrawnRefusal: Story = {
+  name: "Waiting · withdrawn request refusal",
+  render: () => <DecisionHarness mode="question" failureScenario="withdrawn" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(await page.findByText(/withdrawn by Harbor/u)).toBeVisible();
+  },
+};
+
+export const QuestionWithdrawnRefusalPhone: Story = {
+  name: "Waiting · withdrawn request refusal on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <DecisionHarness
+      mode="question"
+      phone
+      initialOpen
+      failureScenario="withdrawn"
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(await page.findByText(/withdrawn by Harbor/u)).toBeVisible();
+  },
+};
+
+export const QuestionPermissionLoss: Story = {
+  name: "Waiting · permission loss drops to view-only",
+  render: () => (
+    <DecisionHarness mode="question" failureScenario="permission" />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(
+      await page.findByText(
+        "Only contributors in this space can answer requests.",
+      ),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("region", { name: "Waiting on you · Read-only" }),
+    ).toBeVisible();
+  },
+};
+
+export const QuestionPermissionLossPhone: Story = {
+  name: "Waiting · permission loss on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <DecisionHarness
+      mode="question"
+      phone
+      initialOpen
+      failureScenario="permission"
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(
+      await page.findByText(
+        "Only contributors in this space can answer requests.",
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const QuestionBeatenPick: Story = {
+  name: "Waiting · pick beaten by chat answer",
+  render: () => <DecisionHarness mode="question" failureScenario="beaten" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(
+      await page.findByText("Already answered by you in chat at 10:24 AM."),
+    ).toBeVisible();
+    await expect(await page.findByText(/has your answer/u)).toBeVisible();
+  },
+};
+
+export const QuestionBeatenPickPhone: Story = {
+  name: "Waiting · pick beaten by chat answer on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <DecisionHarness
+      mode="question"
+      phone
+      initialOpen
+      failureScenario="beaten"
+    />
+  ),
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    );
+    await expect(
+      await page.findByText("Already answered by you in chat at 10:24 AM."),
+    ).toBeVisible();
+    await expect(await page.findByText(/has your answer/u)).toBeVisible();
+  },
+};
+
+export const ApprovalReadOnly: Story = {
+  name: "Approval · read-only when waiting on someone else",
+  render: () => <DecisionHarness mode="deploy-approval" readOnly />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("Waiting on Miles")).toBeVisible();
+    await expect(await page.findByText("orders-worker")).toBeVisible();
+    await expect(
+      page.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const ApprovalReadOnlyPhone: Story = {
+  name: "Approval · read-only when waiting on someone else on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <DecisionHarness mode="deploy-approval" readOnly phone />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "View" }),
     ).toBeVisible();
   },
 };
@@ -1724,7 +2589,9 @@ export const CompareAttempts: Story = {
         1,
       );
       await expect(view.getByText("To review")).toBeVisible();
-      await expect(view.getByText(/Waiting on you/u)).toBeVisible();
+      await expect(
+        view.getAllByText(/Waiting on you/u).length,
+      ).toBeGreaterThanOrEqual(2);
     });
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
@@ -1756,7 +2623,15 @@ export const CompareAttempts: Story = {
       await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
         1,
       );
+      await expect(
+        view.getAllByText(/Waiting on you/u).length,
+      ).toBeGreaterThanOrEqual(2);
+      await expect(view.getByText(/v2 to review/u)).toBeVisible();
+      await expect(
+        view.getAllByRole("button", { name: /Accept version 2|^Review$/u })[0],
+      ).toBeVisible();
     });
+    versionSelect.blur();
   },
 };
 
@@ -1973,20 +2848,51 @@ export const NewerResultArrived: Story = {
   args: { state: "served-version-changed" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    if (!page.queryByRole("button", { name: "Accept version 1" })) {
+      await userEvent.click(
+        await view.findByRole("button", { name: /Review/u }),
+      );
+    }
     await userEvent.click(
-      await view.findByRole("button", { name: "Accept version 1" }),
+      await page.findByRole("button", { name: "Accept version 1" }),
     );
     await expect(
-      await view.findByText(
+      await page.findByText(
+        "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
+      ),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Review version 2" }),
+    ).toBeVisible();
+  },
+};
+
+export const NewerResultArrivedSwitch: Story = {
+  name: "A newer result arrived · switches to version 2",
+  args: { state: "served-version-changed" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    if (!page.queryByRole("button", { name: "Accept version 1" })) {
+      await userEvent.click(
+        await view.findByRole("button", { name: /Review/u }),
+      );
+    }
+    await userEvent.click(
+      await page.findByRole("button", { name: "Accept version 1" }),
+    );
+    await expect(
+      await page.findByText(
         "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
       ),
     ).toBeVisible();
     await userEvent.click(
-      await view.findByRole("button", { name: "Review version 2" }),
+      await page.findByRole("button", { name: "Review version 2" }),
     );
     await waitFor(async () => {
       await expect(
-        view.getByRole("button", { name: "Accept version 2" }),
+        page.getByRole("button", { name: "Accept version 2" }),
       ).toBeVisible();
     });
   },

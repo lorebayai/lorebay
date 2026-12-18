@@ -62,6 +62,10 @@
   display: none;
 }
 
+.content[data-variant="question"]:has(.actions:empty) {
+  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
+}
+
 .grip {
   display: grid;
   justify-items: center;

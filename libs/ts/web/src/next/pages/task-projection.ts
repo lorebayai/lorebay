@@ -149,11 +149,19 @@ export function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
   );
 }
 
-function extraWaitingRequests(task: TaskDetail) {
+function selectedWaitingRequest(task: TaskDetail, primaryRequestId?: string) {
+  return (
+    (primaryRequestId
+      ? task.waiting_requests.find(({ id }) => id === primaryRequestId)
+      : undefined) ?? oldestWaitingRequest(task.waiting_requests)
+  );
+}
+
+function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
   if (task.state !== "waiting") return [];
-  const oldest = oldestWaitingRequest(task.waiting_requests);
-  return task.waiting_requests.length > 1 && oldest
-    ? task.waiting_requests.filter(({ id }) => id !== oldest.id)
+  const selected = selectedWaitingRequest(task, primaryRequestId);
+  return task.waiting_requests.length > 1 && selected
+    ? task.waiting_requests.filter(({ id }) => id !== selected.id)
     : [];
 }
 
@@ -161,9 +169,10 @@ function taskFacts(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
+  primaryRequestId?: string,
 ): Fact[] {
   const agent = agentName(task);
-  const extraWaits = extraWaitingRequests(task);
+  const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent }]
@@ -204,20 +213,21 @@ function waitingStatus(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
+  primaryRequestId?: string,
 ): Status {
-  const oldest = oldestWaitingRequest(task.waiting_requests);
+  const selected = selectedWaitingRequest(task, primaryRequestId);
   const status = {
     kind: "now",
     tone: "wait",
     word: stylesFor.waiting.word,
   } as const;
-  if (!oldest)
+  if (!selected)
     return {
       ...status,
       why: `Updated ${age(task.last_activity_at, clock)} ago`,
     };
-  const hold = waitingLabel(oldest, reader, clock);
-  const more = extraWaitingRequests(task).length;
+  const hold = waitingLabel(selected, reader, clock);
+  const more = extraWaitingRequests(task, selected.id).length;
   const why = [
     hold.key,
     hold.kind,
@@ -241,6 +251,7 @@ function taskStatus(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
+  primaryRequestId?: string,
 ): Status {
   switch (task.state) {
     case "planned": {
@@ -264,7 +275,7 @@ function taskStatus(
       };
     }
     case "waiting":
-      return waitingStatus(task, reader, clock);
+      return waitingStatus(task, reader, clock, primaryRequestId);
     case "done":
       return settledStatus(
         task,
@@ -513,27 +524,26 @@ function waitingAsk(
   clock: TaskClock,
   request: TaskRequestDetail | undefined,
 ): Ask | undefined {
-  const oldest = oldestWaitingRequest(task.waiting_requests);
-  if (
-    task.state !== "waiting" ||
-    !oldest ||
-    !reader ||
-    oldest.waits_on?.id !== reader ||
-    !request ||
-    request.id !== oldest.id ||
-    !request.words
-  )
-    return undefined;
+  if (task.state !== "waiting" || !request || !request.words) return undefined;
+  const waitingItem = task.waiting_requests.find(({ id }) => id === request.id);
+  if (!waitingItem) return undefined;
+  const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
   const who = request.requester_agent_name ?? agentName(task) ?? task.person;
-  const askedAge = age(oldest.asked_at, clock);
+  const askedAge = age(waitingItem.asked_at, clock);
+  const answerer = request.waits_on?.name ?? undefined;
   if ("question" in words) {
+    const version = isReader
+      ? decisionVersion(request, ["answer_request"])
+      : undefined;
     return {
       taskId: task.task_id,
       spaceId: task.space.id,
       id: request.id,
       kind: "answer",
-      version: decisionVersion(request, ["answer_request"]),
+      version,
+      forReader: isReader,
+      canDecide: isReader && version !== undefined,
       who,
       verb: "asked",
       age: askedAge,
@@ -541,27 +551,33 @@ function waitingAsk(
       short: words.question,
       act: "Answer",
       options: words.options,
-      answerer: request.waits_on?.name ?? undefined,
+      answerer,
       meanwhile: words.meanwhile,
       fallback: words.if_no_answer?.text,
     };
   }
   if ("action" in words) {
+    const version = isReader
+      ? decisionVersion(request, ["approve_request", "decline_request"])
+      : undefined;
     return {
       taskId: task.task_id,
       spaceId: task.space.id,
       id: request.id,
       kind: "approval",
-      version: decisionVersion(request, ["approve_request", "decline_request"]),
+      version,
+      forReader: isReader,
+      canDecide: isReader && version !== undefined,
       who,
       verb: "asked for approval",
       age: askedAge,
       title: words.action,
       short: words.action,
       act: "Approve",
+      answerer,
       meanwhile: words.meanwhile,
       approval: {
-        decisions: request.decisions,
+        decisions: isReader ? request.decisions : [],
         values: words.values,
         preview: words.preview?.filter(
           (item): item is string => typeof item === "string",
@@ -611,6 +627,31 @@ function failedRetryAsk(
       text: prompt,
       hint: "Paste it in your agent chat.",
     },
+  };
+}
+
+export interface InitialHold {
+  answer: AnswerRecord;
+  holdKey: string;
+  remainingMs: number;
+}
+
+export function waitingHoldEntry(
+  task: TaskDetail,
+  request: TaskRequestDetail | undefined,
+  clock: TaskClock,
+): InitialHold | null {
+  const answer = waitingHoldAnswer(task, request, clock);
+  if (!answer || !request?.hold || request.hold.kind !== "pick") return null;
+  if (request.hold.state !== "held") return null;
+  const remainingMs = Math.max(
+    0,
+    Date.parse(request.hold.deadline) - Date.parse(request.hold.server_time),
+  );
+  return {
+    answer,
+    remainingMs,
+    holdKey: `${answer.id}:${String(answer.requestVersion ?? "")}:${request.hold.option.id}:${request.hold.deadline}`,
   };
 }
 
@@ -833,13 +874,13 @@ export function projectTask(
     key: task.key,
     title: task.title,
     space: task.space.slug,
-    // The views say "you" where these names match, so a namesake never gets the sponsor's name.
+    // Keep viewer strictly for the sponsor so namesakes do not resolve as "you".
     viewer: isSponsor ? task.person : "",
     sponsor: task.person,
     agent,
     status: task.state,
-    ...taskStatus(task, reader, clock),
-    facts: taskFacts(task, reader, clock),
+    ...taskStatus(task, reader, clock, waitingRequest?.id),
+    facts: taskFacts(task, reader, clock, waitingRequest?.id),
     headline: result?.headline ?? undefined,
     ask,
     comments: 0,

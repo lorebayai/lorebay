@@ -25,7 +25,7 @@ import type {
   HistoryPage,
   HistoryRequest,
 } from "./history/history";
-import type { Ask, Scene, TaskActor, Tested } from "./model";
+import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
@@ -38,6 +38,7 @@ import type {
 } from "../../requests/step-up/step-up-view";
 import type { DecisionDetails } from "../../requests/request";
 import {
+  isAskForReader,
   isUnrequestedDelivery,
   questionBindingKey,
   matchesLiveTaskResult,
@@ -79,6 +80,8 @@ export type TaskRequestOutcome =
   | {
       ok: false;
       error: string;
+      code?: string;
+      outcomeKind?: "refused" | "pending";
       latest?: boolean;
       conflict?: "already_decided" | "version_changed";
     };
@@ -124,6 +127,7 @@ export interface AnswerRecord {
   requestVersion?: number;
   optionId?: string;
   words: string;
+  reason?: string;
   date: string;
   due?: number;
   channel: string;
@@ -282,6 +286,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
   undoable?: boolean;
+  requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
   onTakeBackVerdict?: () => void;
   taskRecord?: TaskRecord;
@@ -348,6 +353,7 @@ function displayScene(
   base: Scene,
   answer: AnswerRecord | null,
   held: boolean,
+  hasOtherWaiting = false,
 ): Scene {
   const { verdict, verdictReason, reviewer, cancelReason } = props;
   if (cancelReason)
@@ -381,7 +387,7 @@ function displayScene(
       why: reviewer,
       statusBy: reviewer,
     };
-  if (answer && !held && answer.id === base.ask?.id)
+  if (answer && !held && !hasOtherWaiting && answer.id === base.ask?.id)
     return {
       ...base,
       status: "working",
@@ -420,8 +426,14 @@ export function useTask(
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
   const acceptedUndo = useRef<string>(undefined);
+  const activeWrite = useRef(0);
+  const [requestPending, setRequestPending] = useState(false);
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [requestError, setRequestError] = useState<{
-    key: string;
+    requestId: string;
+    taskId: string;
+    code?: string;
+    outcomeKind?: "refused" | "pending";
     message: string;
   }>();
   const result = taskResultFor(
@@ -493,7 +505,14 @@ export function useTask(
       (waiting.version !== undefined && waiting.version > 0))
       ? waiting
       : undefined;
-  const canAnswer = canAct && props.canAnswer === true;
+  const canAnswer =
+    canAct &&
+    props.canAnswer === true &&
+    request?.canDecide !== false &&
+    (request?.forReader !== undefined
+      ? request.forReader
+      : request?.answerer === undefined ||
+        isAskForReader(request, base.viewer));
   const canDecideResult =
     canAct &&
     (Boolean(result) ||
@@ -596,6 +615,8 @@ export function useTask(
     focused: boolean,
   ) =>
     decisionAsk?.kind === "approval" &&
+    decisionAsk.canDecide !== false &&
+    (decisionAsk.forReader ?? true) &&
     approvalDecisions.some(
       (decision) =>
         decision.operation === operation &&
@@ -726,18 +747,19 @@ export function useTask(
   function acceptPayment(run: () => void) {
     if (paymentKey && paymentCapture.claim(paymentKey)) run();
   }
-  const waitingKey =
-    paymentKey ??
-    (request &&
-      viewStateKey(
-        props.namespace,
-        props.spaceId,
-        props.taskId,
-        request.id,
-        request.version,
-      ));
   const requestFailure =
-    waitingKey && requestError?.key === waitingKey
+    request &&
+    requestError &&
+    requestError.taskId === props.taskId &&
+    requestError.requestId === request.id
+      ? requestError.message
+      : undefined;
+  const taskConflictNotice =
+    !requestFailure &&
+    requestError &&
+    requestError.taskId === props.taskId &&
+    requestError.code &&
+    requestError.code !== "unavailable"
       ? requestError.message
       : undefined;
 
@@ -767,7 +789,20 @@ export function useTask(
   const { tested } = props;
   const canCheck =
     canAct && Boolean(props.onTest) && version === latestVersion && !stale;
-  const display = displayScene(props, base, scopedAnswer, held);
+  const hasOtherWaiting =
+    (props.requestPager !== undefined && props.requestPager.total > 1) ||
+    base.facts.some(
+      ({ id }) =>
+        id.startsWith("wait-") &&
+        id.toLowerCase() !== `wait-${(scopedAnswer?.id ?? "").toLowerCase()}`,
+    );
+  const display = displayScene(
+    props,
+    base,
+    scopedAnswer,
+    held,
+    hasOtherWaiting,
+  );
   const decidedReview =
     currentVerdict === "accepted" ||
     currentVerdict === "changes" ||
@@ -983,24 +1018,42 @@ export function useTask(
     run: () => unknown,
     onFailure: () => void,
     fallback: string,
+    onSuccess?: () => void,
   ) {
-    const errorKey = waitingKey;
+    const requestId = request?.id;
+    const taskId = props.taskId;
+    const token = ++activeWrite.current;
     setRequestError(undefined);
-    const release = (message: string) => {
+    setRequestPending(true);
+    const release = (
+      message: string,
+      code?: string,
+      outcomeKind?: "refused" | "pending",
+    ) => {
       onFailure();
-      if (errorKey) setRequestError({ key: errorKey, message });
+      if (requestId)
+        setRequestError({ requestId, taskId, code, outcomeKind, message });
     };
     try {
-      void Promise.resolve(run()).then(
-        (outcome) => {
-          if (isFailedRequestOutcome(outcome)) release(outcome.error);
-        },
-        () => {
-          release(fallback);
-        },
-      );
+      void Promise.resolve(run())
+        .then(
+          (outcome) => {
+            if (isFailedRequestOutcome(outcome)) {
+              release(outcome.error, outcome.code, outcome.outcomeKind);
+            } else {
+              onSuccess?.();
+            }
+          },
+          () => {
+            release(fallback);
+          },
+        )
+        .finally(() => {
+          if (activeWrite.current === token) setRequestPending(false);
+        });
     } catch {
       release(fallback);
+      if (activeWrite.current === token) setRequestPending(false);
     }
   }
 
@@ -1044,6 +1097,30 @@ export function useTask(
     decisionError: decisionError ?? props.decisionError,
     clearDecisionError: clearVerdictError,
     requestError: requestFailure,
+    requestOutcomeKind: requestError?.outcomeKind,
+    taskConflictNotice,
+    requestPending,
+    answerDraft: decisionAsk ? answerDrafts[decisionAsk.id] : undefined,
+    setAnswerDraft(requestId: string, text: string) {
+      setAnswerDrafts((current) =>
+        current[requestId] === text
+          ? current
+          : { ...current, [requestId]: text },
+      );
+    },
+    requestPager: props.requestPager
+      ? {
+          ...props.requestPager,
+          onPrevious: () => {
+            setRequestError(undefined);
+            props.requestPager?.onPrevious();
+          },
+          onNext: () => {
+            setRequestError(undefined);
+            props.requestPager?.onNext();
+          },
+        }
+      : undefined,
     approvalPending: paymentAccepted,
     phone,
     buttonSize: phone ? ("touch" as const) : ("lg" as const),
@@ -1180,6 +1257,17 @@ export function useTask(
           acceptedAnswers.current.delete(key);
         },
         "Lorebay couldn’t save this answer. Try again.",
+        "text" in input
+          ? () => {
+              setAnswerDrafts((current) =>
+                ask.id in current
+                  ? Object.fromEntries(
+                      Object.entries(current).filter(([id]) => id !== ask.id),
+                    )
+                  : current,
+              );
+            }
+          : undefined,
       );
     },
     undo: () => {

@@ -17,7 +17,7 @@ import {
 } from "./space-page";
 import { TaskClient } from "./task-client";
 import { TaskPanelFailure } from "./task-panel-error";
-import { oldestWaitingRequest } from "./task-projection";
+import { readTaskWaitingRequests } from "./task-request";
 
 export type TaskParams = { namespace: string; space: string; key: string };
 
@@ -34,23 +34,21 @@ async function readTaskPage({ namespace, space, key }: TaskParams) {
     readFrameTimeZone(),
   ]);
   if (task.space.id !== page.space.id) notFound();
-  const oldest =
-    task.state === "waiting"
-      ? oldestWaitingRequest(task.waiting_requests)
-      : undefined;
-  const waitingRequest =
-    oldest && oldest.waits_on?.id === page.namespace.person_id
-      ? await call(getTaskRequest, {
-          namespace: page.namespace.slug,
-          space: task.space.slug,
-          request: oldest.id,
-        }).catch(() => undefined)
-      : undefined;
+  const { waitingRequest, waitingRequests } = await readTaskWaitingRequests(
+    {
+      namespace: page.namespace.slug,
+      space: task.space.slug,
+      task,
+      reader: page.namespace.person_id,
+    },
+    (input) => call(getTaskRequest, input).catch(() => undefined),
+  );
   return {
     kind: "open",
     ...page,
     task,
     waitingRequest,
+    waitingRequests,
     clock: { now: Date.now(), timeZone },
   } as const;
 }
@@ -79,8 +77,15 @@ export async function TaskRoute({
       <SpacePageFailure address={address} detail={result.detail} />
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
-  const { namespace, space, navigation, task, waitingRequest, clock } =
-    result.value;
+  const {
+    namespace,
+    space,
+    navigation,
+    task,
+    waitingRequest,
+    waitingRequests,
+    clock,
+  } = result.value;
   redirectToCurrentSpace(address, "task", await params, space.slug);
   return (
     <>
@@ -101,6 +106,7 @@ export async function TaskRoute({
         space={{ role: space.role }}
         first={task}
         waitingRequest={waitingRequest}
+        waitingRequests={waitingRequests}
         clock={clock}
       />
     </>
