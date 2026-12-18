@@ -793,7 +793,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             class _Harness:
                 def __init__(self, home, *_args):
                     self.home, self.skill, self.digest = home, home["skill"], "sha"
-                    self.session, self.tools, self.loaded = "s-0", {"create_task"}, True
+                    self.session, self.tools, self.loaded = "s-0", {"start_task"}, True
 
                 def turn(self, _t):
                     nonlocal worker
@@ -827,7 +827,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             ]}
             try:
                 with mock.patch.multiple(_run, Harness=_Harness, admit_agents=lambda *_a: None,
-                                         server_tools=lambda _a: {"create_task"}):
+                                         server_tools=lambda _a: {"start_task"}):
                     with contextlib.redirect_stdout(io.StringIO()):
                         res = _run.attempt(cfg, sc, "claude", root, ev, lambda *_a: types.SimpleNamespace(
                             clients=_Clients(), agents={"owner": None}, locks={}))

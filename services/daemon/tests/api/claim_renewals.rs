@@ -92,7 +92,7 @@ async fn create_held(
     let created = call(
         server,
         agent,
-        "create_task",
+        "start_task",
         json!({"space_id": space, "title": title, "session_id": sid}),
     )
     .await;
@@ -391,7 +391,7 @@ async fn verify_passthrough_cases(
         "result": {"headline": "Finished"},
         "session_id": "sess-1",
     });
-    call(server, agent, "update_task", done).await;
+    call(server, agent, "finish_task", done).await;
     let body = json!({"task_id": task_id, "session_id": "sess-1"});
     assert_problem(
         post_renewal(server, "team", renewal, body).await,
@@ -462,7 +462,7 @@ async fn find_agent_id(server: &Server, person: &Value, name: &str) -> String {
         .to_owned()
 }
 
-async fn create_task_for_agent(
+async fn start_task_for_agent(
     callers: (&Server, &Value, &Value),
     space_id: &str,
     agent_id: &str,
@@ -472,7 +472,7 @@ async fn create_task_for_agent(
     let created = call(
         server,
         tokens,
-        "create_task",
+        "start_task",
         json!({"space_id": space_id, "title": sid, "agent_id": agent_id, "session_id": sid}),
     )
     .await;
@@ -542,9 +542,9 @@ async fn setup_two_agents_in_sign_in(
     let id_a = find_agent_id(server, &person, "Harbor").await;
     let id_b = find_agent_id(server, &person, "Tern").await;
     let ta =
-        create_task_for_agent((server, &person, &agent.tokens), &space_id, &id_a, "sess-a").await;
+        start_task_for_agent((server, &person, &agent.tokens), &space_id, &id_a, "sess-a").await;
     let tb =
-        create_task_for_agent((server, &person, &agent.tokens), &space_id, &id_b, "sess-b").await;
+        start_task_for_agent((server, &person, &agent.tokens), &space_id, &id_b, "sess-b").await;
     let access = agent.tokens["access_token"].as_str().unwrap();
     let sign_in_id = decode_claims(access)["sid"].as_str().unwrap().to_owned();
     let renewal = mint_ok(server, access).await["renewal_token"]

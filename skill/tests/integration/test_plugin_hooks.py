@@ -3215,7 +3215,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     root = Path(tmp) / h
                     workdir = root / "repo"
                     workdir.mkdir(parents=True)
-                    env, state_dir = setup_fn(root / "home", mcp_url)
+                    env, state_dir = setup_fn(root / "home", mcp_url, token=None)
                     sessions_path = _state_file(h, state_dir, "sessions")
                     cp0 = int(time.time()) - 120
                     cp_old = int(time.time()) - 60
@@ -3344,7 +3344,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             cred_path = (Path(env["CLAUDE_CONFIG_DIR"]) if harness_name == "claude" else Path(env["CODEX_HOME"])) / ".credentials.json"
             cred_bytes = cred_path.read_bytes()
             self.assertEqual(_run_hook("session-start", {"session_id": "sess-1", "cwd": str(workdir), "source": "startup"}, env).returncode, 0)
-            self.assertEqual(_run_hook("post-tool-use", {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__create_task", "tool_input": {"space_id": "s1", "title": "T1", "agent_id": "agent-1"}, "tool_response": {"structuredContent": {"task_id": "019b0200-0000-7000-8000-000000000001", "state": "working"}}}, env).returncode, 0)
+            self.assertEqual(_run_hook("post-tool-use", {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__start_task", "tool_input": {"space_id": "s1", "title": "T1", "agent_id": "agent-1"}, "tool_response": {"structuredContent": {"task_id": "019b0200-0000-7000-8000-000000000001", "state": "working"}}}, env).returncode, 0)
             expired["flag"] = True
             sessions_path = _state_file(harness_name, state_dir, "sessions")
             doc = json.loads(sessions_path.read_text(encoding="utf-8"))
@@ -3389,7 +3389,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             state["jwt"] = jwt2
             setup_fn(root / "home", mcp_url, token=jwt2)
             t0 = time.monotonic()
-            res_create = _run_hook("post-tool-use", {"session_id": "s-pt2", "cwd": str(workdir), "tool_name": "mcp__lorebay__create_task", "tool_input": {"space_id": "s1", "title": "T1", "agent_id": "a1"}, "tool_response": {"structuredContent": {"task_id": "t-1", "state": "working"}}}, env)
+            res_create = _run_hook("post-tool-use", {"session_id": "s-pt2", "cwd": str(workdir), "tool_name": "mcp__lorebay__start_task", "tool_input": {"space_id": "s1", "title": "T1", "agent_id": "a1"}, "tool_response": {"structuredContent": {"task_id": "t-1", "state": "working"}}}, env)
             self.assertEqual((res_create.returncode, res_create.stdout), (0, ""))
             self.assertLess(time.monotonic() - t0, 0.45)
             self.assertTrue(_wait_until(lambda: (json.loads(renewal_path.read_text(encoding="utf-8")).get("servers", {}).get(mcp_url, {}).get("token") == "lbr_pt2") if renewal_path.is_file() else False))
@@ -3537,6 +3537,49 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s-mid", 10.0)))
                     self.assertEqual([r["auth"] for r in server.state["claim_renewals_requests"]], ["Bearer lbr_s1", "Bearer lbr_s2"])
                     self.assertEqual(json.loads(_state_file(harness_name, state_dir, "renewal").read_text(encoding="utf-8"))["servers"][mcp_url]["token"], "lbr_s2")
+
+    def _run_reauth_replacement_case(self, harness_name: str, setup_fn, local_tool: str) -> None:
+        jwt1, jwt2 = _fake_jwt("sign-in-1"), _fake_jwt("sign-in-2")
+        state = {"sid": "sign-in-1", "expired": False}
+        ss_resp = lambda _q, auth, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "ok"}) if auth == f"Bearer {jwt1 if state['sid'] == 'sign-in-1' else jwt2}" else (401, {"code": "auth.unauthorized"})
+
+        def mint_resp(auth, _b, _c):
+            if state["expired"]:
+                return 401, {"code": "auth.unauthorized"}
+            if auth == f"Bearer {jwt1}":
+                return 200, {"renewal_token": "lbr_s1", "sign_in_id": "sign-in-1", "generation": 1}
+            if auth == f"Bearer {jwt2}":
+                return 200, {"renewal_token": "lbr_s2", "sign_in_id": "sign-in-2", "generation": 1}
+            return 401, {"code": "auth.unauthorized"}
+
+        renew_resp = lambda auth, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}}) if auth == "Bearer lbr_s2" else (401, {"code": "agent_sign_in.ended"})
+        with _fake_server_ctx(ss_resp, renewal_token_responder=mint_resp, claim_renewals_responder=renew_resp) as server, tempfile.TemporaryDirectory() as tmp:
+            root, workdir = Path(tmp), Path(tmp) / "w"
+            workdir.mkdir()
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, state_dir = setup_fn(root / "home", mcp_url, token=jwt1)
+            self.assertEqual(_run_hook("session-start", {"session_id": "s-reauth", "cwd": str(workdir), "source": "startup"}, env).returncode, 0)
+            renewal_path = _state_file(harness_name, state_dir, "renewal")
+            self.assertEqual(json.loads(renewal_path.read_text(encoding="utf-8"))["servers"][mcp_url]["sign_in_id"], "sign-in-1")
+            state["sid"] = "sign-in-2"
+            setup_fn(root / "home", mcp_url, token=jwt2)
+            res = _run_hook("post-tool-use", {"session_id": "s-reauth", "cwd": str(workdir), "tool_name": "mcp__lorebay__start_task", "tool_input": {"space_id": "s1", "title": "T1", "agent_id": "a1"}, "tool_response": {"structuredContent": {"task_id": "t-reauth", "state": "working"}}}, env)
+            self.assertEqual((res.returncode, res.stdout), (0, ""))
+            self.assertTrue(_wait_until(lambda: json.loads(renewal_path.read_text(encoding="utf-8")).get("servers", {}).get(mcp_url, {}).get("token") == "lbr_s2"))
+            state["expired"] = True
+            sessions_path = _state_file(harness_name, state_dir, "sessions")
+            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            bd = time.time() - 301.0
+            doc["sessions"]["s-reauth"]["last_renewed_at"] = bd
+            sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+            self.assertEqual(_run_hook("post-tool-use", {"session_id": "s-reauth", "cwd": str(workdir), "tool_name": local_tool, "tool_input": {}}, env).returncode, 0)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s-reauth", bd)))
+            self.assertEqual(server.state["claim_renewals_requests"][-1]["auth"], "Bearer lbr_s2")
+
+    def test_post_tool_use_replaces_stale_renewal_token_after_mcp_reauth(self):
+        for harness_name, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
+            with self.subTest(harness=harness_name):
+                self._run_reauth_replacement_case(harness_name, setup_fn, local_tool)
 
 
 if __name__ == "__main__":

@@ -946,11 +946,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     binding = body.get("binding") if isinstance(body.get("binding"), dict) else {}
     current_sid = _jwt_claim(token, "sid") or _nonempty_str(binding.get("connection"))
     renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
-    has_matching = bool(
-        renewal_entry
-        and _nonempty_str(renewal_entry.get("token"))
-        and (current_sid is None or renewal_entry.get("sign_in_id") == current_sid)
-    )
+    has_matching = _renewal_matches_sid(renewal_entry, current_sid)
     if not has_matching and (deadline - time.monotonic()) > 0.1:
         ssl_ctx = build_ssl_context()
         try:
@@ -1745,6 +1741,14 @@ def _read_renewal_entry(renewal_path: Path, mcp_url: str) -> dict[str, Any] | No
     return entry if isinstance(entry, dict) else None
 
 
+def _renewal_matches_sid(entry: dict[str, Any] | None, current_sid: str | None) -> bool:
+    return bool(
+        entry
+        and _nonempty_str(entry.get("token"))
+        and (current_sid is None or _nonempty_str(entry.get("sign_in_id")) == current_sid)
+    )
+
+
 def _save_renewal_token(
     renewal_path: Path,
     mcp_url: str,
@@ -1873,7 +1877,12 @@ def _mint_renewal_token(
     return None, False
 
 
-def _maybe_spawn_mint_renewal_token(harness: str, paths: dict[str, Path], mcp_url: str) -> None:
+def _maybe_spawn_mint_renewal_token(
+    harness: str,
+    paths: dict[str, Path],
+    mcp_url: str,
+    expected_sid: str | None = None,
+) -> None:
     if _circuit_open(paths["circuit"], mcp_url):
         return
     claimed = {"ok": False}
@@ -1882,7 +1891,7 @@ def _maybe_spawn_mint_renewal_token(harness: str, paths: dict[str, Path], mcp_ur
         raw_servers = doc.get("servers")
         servers = dict(raw_servers) if isinstance(raw_servers, dict) else {}
         entry = servers.get(mcp_url) if isinstance(servers.get(mcp_url), dict) else {}
-        if _nonempty_str(entry.get("token")):
+        if _renewal_matches_sid(entry, expected_sid):
             return doc
         now = time.time()
         in_flight = entry.get("mint_in_flight_until")
@@ -2314,8 +2323,12 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
         fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
         _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, namespace, mcp_url, paths)
         renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
-        if not (renewal_entry and _nonempty_str(renewal_entry.get("token"))):
-            _maybe_spawn_mint_renewal_token(harness, paths, mcp_url)
+        current_sid: str | None = None
+        if renewal_entry and _nonempty_str(renewal_entry.get("token")):
+            access_token = read_access_token(harness, mcp_url)
+            current_sid = _jwt_claim(access_token, "sid") if access_token else None
+        if not _renewal_matches_sid(renewal_entry, current_sid):
+            _maybe_spawn_mint_renewal_token(harness, paths, mcp_url, expected_sid=current_sid)
     elif session_id:
         _record_non_lorebay_tool_use(paths, session_id, mcp_url)
     if session_id:

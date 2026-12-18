@@ -2299,7 +2299,8 @@ pub(crate) async fn claim<S: WebApiState>(
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim",
         ids,
     );
-    let keyed = keyed_write(&caller, key, call, None::<&()>)?;
+    let holding_session = caller.holding_session();
+    let keyed = keyed_write(&caller, key, call, Some(&holding_session))?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
