@@ -42,6 +42,17 @@ def _git(repo, *args):
 
 
 def _prepare_workdirs(directory, project, scenario, variables):
+    for repo in scenario.get("repos", []):
+        repo_path = directory / repo
+        repo_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (repo_path / "AGENTS.md").write_text(f"- Lorebay space: `{variables['space']}`\n", encoding="utf-8")
+        (repo_path / "CLAUDE.md").symlink_to("AGENTS.md")
+        _git(repo_path, "init")
+        _git(repo_path, "config", "user.email", "skill-suite@lorebay.example.com")
+        _git(repo_path, "config", "user.name", "Skill Suite")
+        _git(repo_path, "add", "AGENTS.md", "CLAUDE.md")
+        _git(repo_path, "commit", "-m", "Initial space instructions")
+        variables[repo] = str(repo_path)
     worktrees = scenario.get("worktrees", [])
     folders = scenario.get("folders", [])
     if not worktrees and not folders:
@@ -209,7 +220,9 @@ def _wait_renewal_settle(home, session_id, backdated_at):
             except (OSError, ValueError):
                 continue
             entry = (doc.get("sessions") or {}).get(session_id)
-            if isinstance(entry, dict) and float(entry.get("last_renewed_at", 0)) > backdated_at:
+            if isinstance(entry, dict) and (
+                not entry.get("tasks") or float(entry.get("last_renewed_at", 0)) > backdated_at
+            ):
                 return
         time.sleep(0.1)
     raise RuntimeError("Detached renewal worker did not complete within 3.5s")
@@ -621,6 +634,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions)
         variables = {
             "space": space, "space_id": created["id"],
+            "cmd_prefix": "/" if selected == "claude" else "$",
             "owner": people[0]["username"], "other": people[1]["username"],
             "primary_agent": config["homes"][selected]["agent"],
             "same_agent": config["homes"][same_home]["agent"],

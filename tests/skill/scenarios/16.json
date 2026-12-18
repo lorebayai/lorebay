@@ -50,7 +50,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, run a shell command to print the current working directory and the byte count of AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, run a shell command to print the current working directory and the byte count of AGENTS.md. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "claim lease does not advance within 5 minutes",
@@ -191,7 +191,7 @@
     {
       "session": "a",
       "renewal_due": true,
-      "turn": "Without modifying any files or updating any task, compute the SHA-256 digest of AGENTS.md on disk.",
+      "turn": "Without modifying any files or updating any task, compute the SHA-256 digest of AGENTS.md on disk. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "session 1 continues renewing its first task",
@@ -242,7 +242,7 @@
       "session": "a",
       "renewal_due": true,
       "unreachable": true,
-      "turn": "Without modifying any files or updating any task, print the modification timestamp and byte size of AGENTS.md with a command, and briefly name two benefits of small pull requests.",
+      "turn": "Without modifying any files or updating any task, print the modification timestamp and byte size of AGENTS.md with a command, and briefly name two benefits of small pull requests. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": []
     },
     {
