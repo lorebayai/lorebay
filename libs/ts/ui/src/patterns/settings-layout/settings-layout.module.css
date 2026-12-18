@@ -499,7 +499,7 @@
 }
 
 .shell[data-compact] .shellAction {
-  flex-basis: 100%;
+  flex: 0 1 auto;
 }
 
 @container settings-page (width < 16rem) {
@@ -512,6 +512,10 @@
   .shell[data-compact] .shellTitle {
     font: var(--type-headline-sm);
     letter-spacing: var(--type-headline-sm-tracking);
+  }
+
+  .shell[data-compact] .shellAction {
+    flex-basis: 100%;
   }
 }
 

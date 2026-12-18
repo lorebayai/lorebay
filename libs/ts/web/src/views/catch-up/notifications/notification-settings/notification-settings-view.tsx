@@ -305,7 +305,7 @@ function Preferences({
         icon={Bell}
         heading="Email preferences"
         description={
-          email ? "These choices apply in every organization." : undefined
+          email ? "These choices apply in every namespace." : undefined
         }
       >
         {!email && (
@@ -314,9 +314,11 @@ function Preferences({
           </p>
         )}
         {email && saveError && (
-          <Notice tone="danger" role="alert">
-            {saveError}
-          </Notice>
+          <div className={styles.saveNotice}>
+            <Notice tone="danger" role="alert">
+              {saveError}
+            </Notice>
+          </div>
         )}
         {activePreferences && (
           <ToggleSetting

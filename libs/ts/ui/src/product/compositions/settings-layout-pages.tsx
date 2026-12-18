@@ -62,7 +62,7 @@ const tokens = world.tokens.map(({ space: id, ...token }) => {
 });
 
 export const descriptions: Partial<Record<SettingsNavSection, string>> = {
-  notifications: "These apply in every organization.",
+  notifications: "These apply in every namespace.",
   tokens:
     "A token lets a script act as you in one organization, your personal account or one space.",
 };

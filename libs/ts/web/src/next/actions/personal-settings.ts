@@ -292,6 +292,9 @@ export async function changeNotificationSettingsAction(
   return {
     ok: false,
     code: result.code,
-    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    detail:
+      result.code === "unavailable"
+        ? "We couldn’t save your email preferences. Try again."
+        : (result.fieldErrors?.[0]?.detail ?? result.detail),
   };
 }

@@ -790,7 +790,7 @@ export function NotificationSettingsStory({
         ready && (
           <Button
             ref={previewTriggerRef}
-            size="touch"
+            size="page-action"
             variant="secondary"
             onClick={() => {
               setPreviewOpen(true);

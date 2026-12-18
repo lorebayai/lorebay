@@ -221,7 +221,7 @@ export function SettingsNotificationsClient({
         preferences !== undefined && (
           <Button
             ref={previewTriggerRef}
-            size="touch"
+            size="page-action"
             variant="secondary"
             onClick={() => {
               setPreviewOpen(true);

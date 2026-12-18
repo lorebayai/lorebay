@@ -10,6 +10,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Tile } from "@lorebay/ui/tile";
 import { Mail, MailX } from "lucide-react";
+import type { ReactNode } from "react";
 import {
   digestTime,
   type NotificationExample,
@@ -38,27 +39,51 @@ function EmailSender({ recipient }: { recipient: string }) {
   );
 }
 
+function DigestItemCard({
+  heading,
+  blocking,
+  title,
+  wait,
+  detail,
+}: {
+  heading: string;
+  blocking?: boolean;
+  title: ReactNode;
+  wait: string;
+  detail: string;
+}) {
+  return (
+    <>
+      <h2>{heading}</h2>
+      <div className={styles.digestItem}>
+        <div className={styles.digestRow}>
+          {blocking && <span className={styles.digestBlocking}>Blocking</span>}
+          <strong>{title}</strong>
+          <span className={styles.digestWait}>· {wait}</span>
+        </div>
+        <p className={styles.digestDetail}>{detail}</p>
+      </div>
+    </>
+  );
+}
+
 function IllustrativeDigestBody({
   frequency,
 }: {
   frequency: NotificationPreferences["digest"]["frequency"];
 }) {
   return (
-    <>
-      <h2>
-        {frequency === "weekly"
+    <DigestItemCard
+      heading={
+        frequency === "weekly"
           ? "Your weekly Lorebay digest"
-          : "Your daily Lorebay digest"}
-      </h2>
-      <div className={styles.digestItem}>
-        <span className={styles.digestBlocking}>Blocking</span>{" "}
-        <strong>Open review request</strong>
-        <span className={styles.digestWait}> · waiting</span>
-        <p className={styles.digestDetail}>
-          Summary of items waiting on you since your last digest.
-        </p>
-      </div>
-    </>
+          : "Your daily Lorebay digest"
+      }
+      blocking
+      title="T-41 Refunds batch 3"
+      wait="25 min"
+      detail="Harbor asks: “Order #4821 is $640, over the $500 cap. Refund in full?”"
+    />
   );
 }
 
@@ -74,31 +99,27 @@ function ExampleDigestBody({
   navigation: RouteNavigation;
 }) {
   return (
-    <>
-      <h2>{digest.titles[frequency]}</h2>
-      <div className={styles.digestItem}>
-        {digest.row.blocking && (
-          <span className={styles.digestBlocking}>Blocking</span>
-        )}{" "}
-        <strong>
-          {digestLink ? (
-            <Link
-              href={digestLink}
-              variant="prose"
-              onClick={(event) => {
-                followRouteLink(event, digestLink, navigation.onNavigate);
-              }}
-            >
-              {digest.row.title}
-            </Link>
-          ) : (
-            digest.row.title
-          )}
-        </strong>
-        <span className={styles.digestWait}> · {digest.row.wait}</span>
-        <p className={styles.digestDetail}>{digest.row.detail}</p>
-      </div>
-    </>
+    <DigestItemCard
+      heading={digest.titles[frequency]}
+      blocking={digest.row.blocking}
+      title={
+        digestLink ? (
+          <Link
+            href={digestLink}
+            variant="prose"
+            onClick={(event) => {
+              followRouteLink(event, digestLink, navigation.onNavigate);
+            }}
+          >
+            {digest.row.title}
+          </Link>
+        ) : (
+          digest.row.title
+        )
+      }
+      wait={digest.row.wait}
+      detail={digest.row.detail}
+    />
   );
 }
 
@@ -133,11 +154,16 @@ function IllustrativeEmailPreview({
         </figcaption>
       )}
       <div className={styles.mail}>
-        {sends ? (
+        {showsMail ? (
           <>
             <EmailSender recipient={recipientLabel} />
             <div className={styles.message}>
-              {mode === "request" ? (
+              {showDigestFallback && (
+                <p className={styles.offNote}>
+                  Request emails are off. Requests still appear in your Inbox.
+                </p>
+              )}
+              {sends && mode === "request" ? (
                 <>
                   <p className={styles.provenance}>
                     Agent in your space · Active task
@@ -155,24 +181,6 @@ function IllustrativeEmailPreview({
               <footer className={styles.mailFoot}>
                 <p>{scheduleSummary}</p>
               </footer>
-            </div>
-          </>
-        ) : showDigestFallback ? (
-          <>
-            <div className={styles.message}>
-              <h2>Request emails are off</h2>
-              <p>Requests still appear in your Inbox.</p>
-            </div>
-            <div className={styles.digestFallback}>
-              <EmailSender recipient={recipientLabel} />
-              <div className={styles.message}>
-                <IllustrativeDigestBody
-                  frequency={preferences.digest.frequency}
-                />
-                <footer className={styles.mailFoot}>
-                  <p>{scheduleSummary}</p>
-                </footer>
-              </div>
             </div>
           </>
         ) : (
@@ -265,11 +273,16 @@ export function EmailPreview({
         </figcaption>
       )}
       <div className={styles.mail}>
-        {sends ? (
+        {showsMail ? (
           <>
             <EmailSender recipient={exampleRecipient} />
             <div className={styles.message}>
-              {mode === "request" ? (
+              {showDigestFallback && (
+                <p className={styles.offNote}>
+                  Request emails are off. Requests still appear in your Inbox.
+                </p>
+              )}
+              {sends && mode === "request" ? (
                 <>
                   <p className={styles.provenance}>
                     {agent.name} ({agent.vendor}) for {agent.sponsor} ·{" "}
@@ -325,24 +338,6 @@ export function EmailPreview({
                   navigation={navigation}
                 />
               )}
-            </div>
-          </>
-        ) : showDigestFallback ? (
-          <>
-            <div className={styles.message}>
-              <h2>Request emails are off</h2>
-              <p>Requests still appear in your Inbox.</p>
-            </div>
-            <div className={styles.digestFallback}>
-              <EmailSender recipient={exampleRecipient} />
-              <div className={styles.message}>
-                <ExampleDigestBody
-                  digest={digest}
-                  frequency={preferences.digest.frequency}
-                  digestLink={digestLink}
-                  navigation={navigation}
-                />
-              </div>
             </div>
           </>
         ) : (
