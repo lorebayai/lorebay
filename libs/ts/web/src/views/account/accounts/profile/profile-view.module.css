@@ -223,17 +223,3 @@
 .loadingRow > :nth-child(2) {
   inline-size: 65%;
 }
-
-:global(:root[data-theme="dark"])
-  .profile[data-compact]
-  :is(.photoAction, .editName, .rowAction) {
-  --color-outline: var(--color-outline-strong);
-}
-
-@media (prefers-color-scheme: dark) {
-  :global(:root:not([data-theme="light"]))
-    .profile[data-compact]
-    :is(.photoAction, .editName, .rowAction) {
-    --color-outline: var(--color-outline-strong);
-  }
-}
