@@ -1,33 +1,235 @@
 import { z } from "zod";
 
-import { endpoint } from "./endpoint";
+import type { Endpoint } from "./endpoint";
 
-const listedAgent = z.object({
+const timestamp = z.iso.datetime({ offset: true });
+const count = z.int().nonnegative();
+
+export const agentStatus = z.enum([
+  "waiting_on_you",
+  "quiet",
+  "waiting_on",
+  "working",
+  "idle",
+]);
+export type AgentStatusCode = z.output<typeof agentStatus>;
+
+export const agentConnection = z.enum([
+  "connected",
+  "disconnected",
+  "needs_sign_in",
+  "reads_only",
+  "unused",
+  "waiting_for_ok",
+]);
+export type AgentConnectionCode = z.output<typeof agentConnection>;
+
+export const agentSort = z.enum(["attention", "name"]);
+export type AgentSortCode = z.output<typeof agentSort>;
+
+export const agentVendors = [
+  { code: "claude", name: "Claude" },
+  { code: "codex", name: "Codex" },
+  { code: "cursor", name: "Cursor" },
+  { code: "copilot-cli", name: "Copilot CLI" },
+  { code: "gemini-cli", name: "Gemini CLI" },
+  { code: "chatgpt", name: "ChatGPT" },
+  { code: "devin", name: "Devin" },
+] as const;
+
+export const agentVendorCode = z.enum([
+  "claude",
+  "codex",
+  "cursor",
+  "copilot-cli",
+  "gemini-cli",
+  "chatgpt",
+  "devin",
+]);
+export type AgentVendorCode = z.output<typeof agentVendorCode>;
+
+const ending = z.object({
+  at: timestamp,
+  reason: z.string(),
+  actor: z.string().nullable(),
+});
+
+const agentSpace = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  role: z.enum(["contributor", "viewer"]),
+});
+
+const agentCurrentTask = z.object({
+  task_id: z.string(),
+  key: z.string(),
+  space: z.object({
+    id: z.string(),
+    slug: z.string(),
+    name: z.string(),
+  }),
+});
+
+const agentVendor = z.object({
+  code: z.string().nullable(),
+  name: z.string(),
+  strength: z.string().nullable().optional(),
+});
+
+const carriedAgent = z.object({
   id: z.string(),
   name: z.string(),
+  ended_at: timestamp.nullable(),
+});
+
+const agentSignIn = z.object({
+  id: z.string(),
   sponsor: z.string(),
+  client_id: z.string(),
+  tool: z.object({
+    name: z.string(),
+    software_id: z.string().nullable(),
+    version: z.string().nullable(),
+  }),
   vendor: z.object({
     code: z.string().nullable(),
     name: z.string(),
+    strength: z.string(),
   }),
-  disconnected: z.unknown().nullable(),
+  posts: z.boolean(),
+  posts_set_by: z.string().nullable(),
+  receives_personal_context: z.boolean().optional(),
+  agents: z.array(carriedAgent),
+  created_at: timestamp,
+  first_used_at: timestamp.nullable(),
+  last_used_at: timestamp.nullable(),
+  state: z.string(),
+  ending: ending.nullable(),
 });
 
+export const listedAgent = z.object({
+  id: z.string(),
+  name: z.string(),
+  state: z.string(),
+  status: agentStatus,
+  last_write_at: timestamp.optional(),
+  waiting_on: z.string().optional(),
+  waiting_on_name: z.string().optional(),
+  connection: agentConnection,
+  disconnected: ending.nullable(),
+  sponsor: z.string(),
+  sponsor_name: z.string().optional(),
+  last_used_at: timestamp.optional(),
+  vendor: agentVendor,
+  spaces: z.array(agentSpace),
+  private_spaces: count,
+  current_task: agentCurrentTask.nullable(),
+  last_task_at: timestamp.nullable(),
+  joined_at: timestamp,
+  awaiting_first_space: z.boolean(),
+  refusal: z.string().nullable(),
+  sign_ins: z.array(agentSignIn),
+});
 export type ListedAgent = z.output<typeof listedAgent>;
 
-export const listAgents = endpoint({
+export const agentCounts = z.object({
+  status: z.object({
+    waiting_on_you: count,
+    quiet: count,
+    waiting_on: count,
+    working: count,
+    idle: count,
+  }),
+  vendor: z.record(z.string(), count),
+  sponsor: z.record(z.string(), count).optional(),
+});
+export type AgentCounts = z.output<typeof agentCounts>;
+
+const agentListPage = z.object({
+  items: z.array(listedAgent),
+  counts: agentCounts.optional(),
+  total: count.optional(),
+  next_cursor: z.string().nullable(),
+  resolved_requests: z
+    .object({
+      items: z.array(z.unknown()),
+      next_cursor: z.string().nullable(),
+      private_spaces: count.optional(),
+    })
+    .optional(),
+});
+export type AgentListPage = z.output<typeof agentListPage>;
+
+export const listAgents = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/agents",
   input: z.object({
-    namespace: z.string(),
-    limit: z.number().int().min(1).max(100).optional(),
-    cursor: z.string().optional(),
+    namespace: z.string().min(1),
     all: z.boolean().optional(),
+    sponsor: z.string().optional(),
+    status: z.array(agentStatus).optional(),
+    connection: z.array(agentConnection).optional(),
+    vendor: z.array(agentVendorCode).optional(),
+    space: z.array(z.string().min(1)).optional(),
+    q: z.string().optional(),
+    sort: agentSort.optional(),
+    limit: z.int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+    resolved_requests_cursor: z.string().optional(),
   }),
-  answer: z.object({
-    items: z.array(listedAgent),
-    next_cursor: z.string().nullable(),
-  }),
+  answer: agentListPage,
   surface: "web_api",
   caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const agentEffectKey = z.object({
+  space_id: z.string(),
+  key: z.string(),
 });
+
+const agentEffects = z.object({
+  spaces: count,
+  working_tasks: count,
+  planned_assignments: count,
+  requests: count,
+  canceled_task_keys: z.array(agentEffectKey),
+  returned_task_keys: z.array(agentEffectKey),
+  withdrawn_request_keys: z.array(agentEffectKey),
+});
+export type AgentEffects = z.output<typeof agentEffects>;
+
+const agentRecord = z.object({
+  id: z.string(),
+  name: z.string(),
+  state: z.string(),
+  disconnected: ending.nullable(),
+  sponsor: z.string(),
+  vendor: agentVendor,
+  refusal: z.string().nullable(),
+  sign_ins: z.array(agentSignIn),
+});
+
+const disconnectedAgentResponse = z.object({
+  outcome: z.enum(["preview", "done"]),
+  agent: agentRecord,
+  connections: z.array(z.string()),
+  effects: agentEffects.nullable(),
+});
+export type DisconnectedAgentResponse = z.output<
+  typeof disconnectedAgentResponse
+>;
+
+export const disconnectAgent = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/agents/{agent}/disconnect",
+  input: z.object({
+    namespace: z.string().min(1),
+    agent: z.string().min(1),
+    confirm: z.boolean(),
+    sponsor: z.string().optional(),
+  }),
+  answer: disconnectedAgentResponse,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

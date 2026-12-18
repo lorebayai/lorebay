@@ -34,6 +34,10 @@ where
             get(agents::session_start),
         )
         .route(
+            "/namespaces/{namespace}/agents/{agent}/arrivals",
+            get(agents::agent_arrivals),
+        )
+        .route(
             "/namespaces/{namespace}/agents/{agent}/session-start",
             get(agents::agent_session_start),
         )

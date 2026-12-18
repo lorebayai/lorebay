@@ -99,29 +99,29 @@ export function MembersClient({
     document
       .querySelector<HTMLElement>('[aria-label="Find a member by name"]')
       ?.focus();
-  }, []);
+  }, [selectedMember?.username]);
 
   const onNavigate = (href: string) => {
     if (membersHref) {
       const membersUrl = new URL(membersHref, window.location.origin);
       const targetUrl = new URL(href, window.location.href);
-      const isList = targetUrl.pathname === membersUrl.pathname;
-      const isRecord = targetUrl.pathname.startsWith(`${membersUrl.pathname}/`);
-      if (isList || isRecord) {
-        pendingMemberFocus = isRecord
-          ? decodeURIComponent(
-              targetUrl.pathname.slice(membersUrl.pathname.length + 1),
-            )
-          : selectedMember?.username;
-        if (!targetUrl.search && window.location.search) {
-          targetUrl.search = window.location.search;
+      if (targetUrl.origin === membersUrl.origin) {
+        const isList = targetUrl.pathname === membersUrl.pathname;
+        const isRecord = targetUrl.pathname.startsWith(
+          `${membersUrl.pathname}/`,
+        );
+        if (isList || isRecord) {
+          pendingMemberFocus = isRecord
+            ? decodeURIComponent(
+                targetUrl.pathname.slice(membersUrl.pathname.length + 1),
+              )
+            : selectedMember?.username;
+          if (!targetUrl.search && window.location.search) {
+            targetUrl.search = window.location.search;
+          }
+          router.push(targetUrl.href, { scroll: false });
+          return;
         }
-        const nextAddress =
-          targetUrl.origin === window.location.origin
-            ? `${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`
-            : targetUrl.href;
-        router.push(nextAddress, { scroll: false });
-        return;
       }
     }
     void frame?.navigate?.(href);
@@ -166,7 +166,12 @@ export function MembersClient({
       if (!result.ok) {
         if (result.code === "unavailable") throw new Error("unavailable");
         roleKey.current = undefined;
-        return { refusal: result.detail ?? "The role couldn’t be changed." };
+        return {
+          refusal:
+            result.code === "not_found.generic"
+              ? `This person is no longer in ${namespace.name}.`
+              : (result.detail ?? "The role couldn’t be changed."),
+        };
       }
       roleKey.current = undefined;
       router.refresh();
@@ -195,10 +200,15 @@ export function MembersClient({
         restore?.();
         if (result.code === "unavailable") throw new Error("unavailable");
         removeKey.current = undefined;
-        return { refusal: result.detail ?? "The person couldn’t be removed." };
+        return {
+          refusal:
+            result.code === "not_found.generic"
+              ? `This person is no longer in ${namespace.name}.`
+              : (result.detail ?? "The person couldn’t be removed."),
+        };
       }
       removeKey.current = undefined;
-      if (!self) router.refresh();
+      router.refresh();
       return { outcome: "done" };
     } catch (error) {
       if (isRedirect(error)) return new Promise<MemberWrite>(() => {});

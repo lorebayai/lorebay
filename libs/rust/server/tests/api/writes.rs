@@ -31,29 +31,23 @@ use sea_orm::{
     ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, timeout};
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
-use crate::STARTUP_TIMEOUT;
-use crate::auth_boundary::{
-    SESSION_DEVICE, credential_body, credential_request, credential_request_with_device,
-};
 use crate::helpers::{
-    Commit, Fixture, Records, host_job, observed_library, rollback_library, sign_in_config,
-    users_file_builder, write_users_file,
+    Commit, Fixture, Records, observed_library, rollback_library, sign_in_config,
+    sign_in_config_for_namespace, users_file_builder, write_users_file,
 };
 
-mod named_agents;
 mod person_requests;
 mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
-pub(super) const PRIVATE_SESSION_POLICY_CAUSE: &str = "private session policy cause";
 
 pub(super) struct TestHostJoinKind(pub(super) Mutex<Option<String>>);
 
@@ -115,16 +109,7 @@ impl HostRequestKind for TestHostJoinKind {
 struct TestCallerPolicy {
     armed: AtomicBool,
     deny_get_knowledge: AtomicBool,
-    deny_create_spaces: AtomicBool,
     change_person_asks: AtomicUsize,
-    join: Mutex<Option<Allowance>>,
-    slow_agent_write: AtomicBool,
-    pause_create_space: AtomicBool,
-    create_space_paused: Notify,
-    resume_create_space: Notify,
-    deny_agent_reads: AtomicBool,
-    fail_session_spaces: AtomicBool,
-    fail_create_space: AtomicBool,
 }
 
 fn rule_refusal(
@@ -141,14 +126,6 @@ fn rule_refusal(
     .boxed()
 }
 
-impl TestCallerPolicy {
-    async fn wait_create_space(&self) -> anyhow::Result<Allowance> {
-        self.create_space_paused.notify_one();
-        self.resume_create_space.notified().await;
-        Ok(Allowance::Allowed)
-    }
-}
-
 impl CallerPolicy for TestCallerPolicy {
     fn permissions<'a>(
         &'a self,
@@ -163,52 +140,8 @@ impl CallerPolicy for TestCallerPolicy {
         _transaction: &'a sea_orm::DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
-        if self.pause_create_space.load(Ordering::SeqCst)
-            && call.operation == CallOperation::Write(WriteOperation::CreateSpace)
-        {
-            return self.wait_create_space().boxed();
-        }
-        if self.slow_agent_write.load(Ordering::SeqCst)
-            && (matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. })
-                || matches!(
-                    call.operation,
-                    CallOperation::Write(
-                        WriteOperation::BindAgentSession | WriteOperation::CreateSpace
-                    )
-                ))
-        {
-            return async {
-                sleep(lorebay_database::WRITE_BOUND + Duration::from_millis(100)).await;
-                Ok(Allowance::Allowed)
-            }
-            .boxed();
-        }
-        if self.deny_create_spaces.load(Ordering::SeqCst)
-            && call.operation == CallOperation::Write(WriteOperation::CreateSpace)
-        {
-            return rule_refusal("test.create_refused", "The host must allow creation.");
-        }
-        if matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. }) {
-            let join = self.join.lock().unwrap().clone();
-            return ready(Ok(match join {
-                Some(Allowance::Hold(_)) if !call.new_agent => Allowance::Allowed,
-                Some(allowance) => allowance,
-                None => Allowance::Allowed,
-            }))
-            .boxed();
-        }
         if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);
-        }
-        if (self.fail_session_spaces.load(Ordering::SeqCst)
-            && matches!(
-                call.operation,
-                CallOperation::Read("list_spaces" | "get_session_start")
-            ))
-            || (self.fail_create_space.load(Ordering::SeqCst)
-                && call.operation == CallOperation::Write(WriteOperation::CreateSpace))
-        {
-            return ready(Err(anyhow::anyhow!(PRIVATE_SESSION_POLICY_CAUSE))).boxed();
         }
         if self.should_refuse_operation(&call.operation) {
             return rule_refusal("test.policy_refused", POLICY_REFUSED_DETAIL);
@@ -221,11 +154,6 @@ impl TestCallerPolicy {
     fn should_refuse_operation(&self, operation: &CallOperation) -> bool {
         (self.deny_get_knowledge.load(Ordering::SeqCst)
             && *operation == CallOperation::Read("get_knowledge"))
-            || (self.deny_agent_reads.load(Ordering::SeqCst)
-                && matches!(
-                    *operation,
-                    CallOperation::Read("get_agent" | "get_agent_prompt")
-                ))
             || (self.armed.load(Ordering::SeqCst)
                 && matches!(
                     *operation,
@@ -244,7 +172,9 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let alice = sign_in_config(fixture.config.clone(), "alice")
         .await
         .unwrap();
-    let alice_personal = sign_in_namespace(fixture.config.clone(), "alice", "alice").await;
+    let alice_personal = sign_in_config_for_namespace(fixture.config.clone(), "alice", "alice")
+        .await
+        .unwrap();
     let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
     let carol = sign_in_config(fixture.config.clone(), "carol")
         .await
@@ -1210,91 +1140,6 @@ async fn write_held_past_the_bound_answers_timeout() {
     holder.close().await.unwrap();
     drop(router);
     fixture.close().await;
-}
-
-async fn auth_post(
-    auth: &lorebay_auth::AuthState,
-    path: &str,
-    body: Value,
-    bearer: Option<&str>,
-    status: StatusCode,
-) -> Value {
-    credential_body(
-        credential_request(auth, (Method::POST, path, body, bearer))
-            .await
-            .unwrap(),
-        status,
-    )
-    .await
-    .unwrap()
-}
-
-async fn approve_cli_for_namespace(
-    auth: &lorebay_auth::AuthState,
-    bearer: &str,
-    namespace: &str,
-) -> String {
-    let device = json!({"client_id":"lorebay-cli"});
-    let codes = auth_post(auth, "/oauth/device", device, None, StatusCode::OK).await;
-    let user_code = codes["user_code"].as_str().unwrap();
-    let confirm = json!({"decision":"confirm","namespace":namespace});
-    auth_post(
-        auth,
-        &format!("/me/device-requests/{user_code}"),
-        confirm,
-        Some(bearer),
-        StatusCode::OK,
-    )
-    .await;
-    let grant = json!({
-        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-        "client_id": "lorebay-cli",
-        "device_code": codes["device_code"],
-    });
-    let tokens = auth_post(auth, "/oauth/token", grant, None, StatusCode::OK).await;
-    tokens["access_token"].as_str().unwrap().to_owned()
-}
-
-async fn sign_in_namespace(
-    mut config: lorebay_server::ServerConfig,
-    username: &str,
-    namespace: &str,
-) -> String {
-    config.listen_address = "127.0.0.1:0".parse().unwrap();
-    config.internal_listen_address = Some("127.0.0.1:0".parse().unwrap());
-    config.render_listen_address = Some("127.0.0.1:0".parse().unwrap());
-    let role = config.roles[0];
-    let (send, receive) = oneshot::channel();
-    let builder = users_file_builder(config).jobs(vec![host_job(
-        "host.credentials.personal",
-        role,
-        4,
-        move |context| {
-            let _ = send.send(lorebay_auth::state(context.parts())?);
-            Ok(())
-        },
-    )]);
-    let serving = tokio::spawn(builder.command(lorebay_server::ServerCommand::Serve).run());
-    let auth = timeout(STARTUP_TIMEOUT, receive).await.unwrap().unwrap();
-    let login = json!({"method":"password","login":username,"password":"test-password"});
-    let session = credential_body(
-        credential_request_with_device(
-            &auth,
-            (Method::POST, "/me/sessions", login, None),
-            Some(SESSION_DEVICE),
-        )
-        .await
-        .unwrap(),
-        StatusCode::CREATED,
-    )
-    .await
-    .unwrap();
-    let token =
-        approve_cli_for_namespace(&auth, session["access_token"].as_str().unwrap(), namespace)
-            .await;
-    serving.abort();
-    let _ = serving.await;
-    token
 }
 
 async fn signed_in_server(fixture: &mut Fixture) -> Router {

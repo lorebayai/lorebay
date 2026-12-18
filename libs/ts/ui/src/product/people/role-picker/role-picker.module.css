@@ -3,20 +3,21 @@
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: var(--space-2xs);
+  gap: var(--space-xs);
   min-width: 0;
   min-height: var(--role-picker-trigger-height);
-  border: 0;
+  border: var(--space-border) solid var(--color-outline-strong);
   border-radius: var(--radius-md);
   padding-block: 0;
-  padding-inline: var(--space-xs) 6px;
-  background: none;
+  padding-inline: 10px var(--space-xs);
+  background: var(--color-surface-raised);
   color: var(--color-on-surface);
   font: var(--type-label-md);
   text-align: start;
   cursor: pointer;
   transition:
     background-color var(--duration-button-hover) var(--easing-out),
+    border-color var(--duration-button-hover) var(--easing-button-hover),
     transform var(--duration-button-press) var(--easing-out);
 }
 
@@ -27,6 +28,16 @@
 
 .trigger[aria-busy="true"] {
   cursor: default;
+}
+
+.trigger:is(:focus-visible, [data-open]) {
+  border-color: var(--color-primary);
+  outline: var(--input-focus-size) solid var(--input-focus-background-color);
+  outline-offset: 0;
+}
+
+.trigger:focus-visible:not([data-open]) {
+  outline-color: var(--color-primary);
 }
 
 .trigger[data-open] {
@@ -212,6 +223,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .trigger:hover {
+    border-color: var(--color-outline-strong);
     background: var(--color-surface-hover);
   }
 

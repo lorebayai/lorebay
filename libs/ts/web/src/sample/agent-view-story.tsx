@@ -61,7 +61,6 @@ import {
   followUpPrompt,
   joinTargets,
   renamePrompt,
-  retryPrompt,
   rosterSample,
   stopPrompt,
 } from "./people";
@@ -111,7 +110,6 @@ function toolPromptLink(
 
 const states: Readonly<Record<string, string>> = {
   quiet: "tern",
-  failed: "cedar",
   "held-by-policy": "cedar",
   "no-tasks": "briar",
   unattended: "moss",
@@ -923,13 +921,9 @@ function AgentStory({
     }
   }
 
-  const retry =
-    mayCopy && record?.status === "Failed" && !policy
-      ? retryPrompt(record)
-      : undefined;
   const followUp =
     mayCopy && record?.status === "Quiet" ? followUpPrompt(record) : undefined;
-  const workPrompt = retry ?? followUp;
+  const workPrompt = followUp;
   const viewRecord: AgentViewRecord | undefined = record && {
     identity: {
       ...record,
@@ -1061,7 +1055,6 @@ function AgentStory({
             setFlow({ kind: "agent" });
           }
         : undefined,
-    retryPrompt: retry,
     followUpPrompt: followUp,
     workPromptLink: workPrompt
       ? toolPromptLink(record.harness, workPrompt, phone)

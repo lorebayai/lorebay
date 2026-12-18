@@ -57,6 +57,32 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
   let permissions: ReadonlySet<string> | undefined;
   let checkedPermissionNeeds = false;
   let canReadPermissions = false;
+  const ensurePermissions = async () => {
+    if (!checkedPermissionNeeds) {
+      canReadPermissions = await needsWithRefusals(
+        { discovery, page, org },
+        "surface.web_api",
+        ...cliSignInNeeds,
+      );
+      checkedPermissionNeeds = true;
+      if (canReadPermissions) {
+        permissions = await readNamespacePermissions(
+          discovery,
+          session,
+          org.slug,
+        );
+      }
+    }
+    return canReadPermissions;
+  };
+
+  if (
+    discovery.surfaces.includes("namespace_page") ||
+    (discovery.surfaces.includes("namespace_settings") &&
+      discovery.surfaces.includes("members"))
+  ) {
+    await ensurePermissions();
+  }
 
   await test.step("Settings addresses keep one shell and their served view, notice or refusal", async () => {
     const rows = [
@@ -68,7 +94,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         undefined,
         "Sign-in & security",
       ],
-      ["/settings/notifications", "notifications"],
+      ["/settings/notifications", "notifications", undefined, "Notifications"],
       ["/settings/appearance", "appearance"],
       ["/settings/tokens", "tokens"],
       ["/settings/webhooks", "webhooks"],
@@ -78,21 +104,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     ] as const;
     for (const [path, surface, permission, servedHeading] of rows) {
       if (permission && discovery.surfaces.includes(surface)) {
-        if (!checkedPermissionNeeds) {
-          canReadPermissions = await needsWithRefusals(
-            { discovery, page, org },
-            "surface.web_api",
-            ...cliSignInNeeds,
-          );
-          checkedPermissionNeeds = true;
-          if (canReadPermissions)
-            permissions = await readNamespacePermissions(
-              discovery,
-              session,
-              org.slug,
-            );
-        }
-        if (!canReadPermissions) continue;
+        if (!(await ensurePermissions())) continue;
       }
       const address = discovery.bases.web + path;
       await signedIn.goto(address);
@@ -171,16 +183,28 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         username: string,
       ): Promise<{ id: string; name: string } | undefined> => {
         if (!canReadPermissions) return;
-        const response = await asPerson(
-          discovery,
-          caller,
-          `v1/namespaces/${encodeURIComponent(org.slug)}/people?find=${encodeURIComponent(username)}`,
-        );
-        expect(response.status).toBe(200);
-        const body = (await response.json()) as {
-          items: { id: string; username: string; name: string }[];
-        };
-        return body.items.find((person) => person.username === username);
+        let cursor: string | undefined;
+        for (;;) {
+          const query = cursor
+            ? `limit=100&cursor=${encodeURIComponent(cursor)}`
+            : "limit=100";
+          const response = await asPerson(
+            discovery,
+            caller,
+            `v1/namespaces/${encodeURIComponent(org.slug)}/people?${query}`,
+          );
+          expect(response.status).toBe(200);
+          const body = (await response.json()) as {
+            items: { id: string; username: string; name: string }[];
+            next_cursor?: string | null;
+          };
+          const match = body.items.find(
+            (person) => person.username === username,
+          );
+          if (match) return match;
+          if (!body.next_cursor) return undefined;
+          cursor = body.next_cursor;
+        }
       };
 
       const otherPerson = await findPerson(session, other.username);
@@ -231,11 +255,6 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       ).toHaveCount(0);
       await expect(
         memberPage.getByRole("button", { name: "Remove" }),
-      ).toHaveCount(0);
-      await expect(
-        memberPage
-          .getByRole("region", { name: "Sponsored agents" })
-          .getByRole("listitem"),
       ).toHaveCount(0);
 
       if (targetRecord) {

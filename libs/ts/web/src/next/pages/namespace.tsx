@@ -38,7 +38,15 @@ async function Spaces({
     return { listed, waiting: frame.counts.spaces, namespace, navigation };
   });
   if (result.kind === "failed")
-    return <SpacePageFailure address={address} detail={result.detail} />;
+    return (
+      <SpacePageFailure
+        address={address}
+        detail={
+          result.detail ??
+          "Your spaces couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
+        }
+      />
+    );
   const { listed, waiting, namespace, navigation } = result.value;
   const spaces = listed.map((space) =>
     directorySpace(
@@ -77,7 +85,15 @@ export default async function NamespacePage({
     return { kind: "open", namespace } as const;
   });
   if (result.kind === "failed")
-    return <SpacePageFailure address={address} detail={result.detail} />;
+    return (
+      <SpacePageFailure
+        address={address}
+        detail={
+          result.detail ??
+          "Your spaces couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
+        }
+      />
+    );
   if (result.value.kind === "notice") return <LinkNoticePage />;
   const { namespace } = result.value;
   const query = namespaceQuery(await searchParams);
