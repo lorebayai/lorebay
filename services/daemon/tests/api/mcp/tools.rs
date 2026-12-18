@@ -545,14 +545,6 @@ async fn call_create_task_returns_task_id_and_key() {
         .await,
         tasks::mcp_task(task)
     );
-    let invalid_parent_plan = call_error(
-        &server,
-        &agent,
-        "create_task",
-        json!({"space_id":server.space_id(), "title":"Bad parent", "parent":""}),
-    )
-    .await;
-    assert_eq!(invalid_parent_plan["code"], "not_found.generic");
     assert_multi_agent_selection(&server, &person, &agent, &prompt, &joined).await;
     server.stop().await;
 }

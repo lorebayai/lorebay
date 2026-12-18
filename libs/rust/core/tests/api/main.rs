@@ -1204,12 +1204,24 @@ async fn task_report_records(fixture: &helpers::Fixture) {
     assert_planned_title_refused(&state, fixture, &child).await;
     assert_done_finish_and_post_end(&state, fixture, &task, &draft_headline, &records).await;
     assert_partial_results_on_failed_and_canceled(&state, fixture).await;
-    assert_delete_detaches_child(fixture, &task, &child).await;
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
+        .await
+        .unwrap();
+    let deleted = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(deleted, TaskError::NotFound));
+    let surviving_child = read_task(&fixture.state, &fixture.person, SPACE, &child.key, None)
+        .await
+        .unwrap();
+    assert!(surviving_child.task.parent.is_none());
 }
 
 #[expect(
     clippy::unwrap_used,
-    reason = "scenario verifies Planned tasks refuse title edits and delete detaches children"
+    reason = "scenario verifies Planned tasks refuse title edits"
 )]
 async fn assert_planned_title_refused(
     state: &LibraryState,
@@ -1234,30 +1246,6 @@ async fn assert_planned_title_refused(
         .unwrap_err();
     assert_eq!(planned_edit.code(), "task.state_invalid");
     assert_eq!(fixture.read(child).await.task.title, "Planned child");
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario verifies deleting a parent leaves surviving planned child detached"
-)]
-async fn assert_delete_detaches_child(
-    fixture: &helpers::Fixture,
-    task: &CreatedTask,
-    child: &CreatedTask,
-) {
-    fixture
-        .state
-        .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
-        .await
-        .unwrap();
-    let deleted = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
-        .await
-        .unwrap_err();
-    assert!(matches!(deleted, TaskError::NotFound));
-    let surviving_child = read_task(&fixture.state, &fixture.person, SPACE, &child.key, None)
-        .await
-        .unwrap();
-    assert!(surviving_child.task.parent.is_none());
 }
 
 #[expect(

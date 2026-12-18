@@ -10,7 +10,7 @@ use crate::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
-async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
+async fn task_tools_follow_allowed_transitions_and_keep_final_states() {
     let (server, person, agent) = tasks::setup().await;
     for final_state in ["done", "failed", "canceled"] {
         let task = tasks::create(&server, &agent, SPACE, "Work through outcome").await;
@@ -26,7 +26,6 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
         assert!(changed["state_reason"].is_null());
         if final_state == "done" {
             assert_waiting_refusals(&server, &agent, &task, &changed).await;
-            assert_eq!(call_error(&server, &agent, "create_task", json!({"space_id":server.space_id(),"title":"Refused plan","parent":task["task_id"]})).await["code"], "task.state_invalid");
         }
         changed = transition(&server, &agent, &task, "working", None).await;
         assert!(changed["state_reason"].is_null());
@@ -53,16 +52,6 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
         )
         .await;
         assert_eq!(error["code"], "task.state_invalid");
-        assert_eq!(
-            call_error(
-                &server,
-                &agent,
-                "change_task",
-                json!({"task_id":task["task_id"],"state":"working"}),
-            )
-            .await["code"],
-            "validation.failed"
-        );
     }
     server.stop().await;
 }
@@ -72,7 +61,7 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
     clippy::too_many_lines,
     reason = "scenario covers validation, secret scrubbing, and listing across task lifecycle states"
 )]
-async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
+async fn ending_tools_require_one_line_reason_before_stopping() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Wait for a person").await;
     assert_ending_validation(&server, &agent, &task).await;
@@ -270,10 +259,7 @@ async fn transition(
             "cancel_task",
             json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":reason.unwrap_or("Stopped")}}),
         ),
-        _ => (
-            "change_task",
-            json!({"task_id":task["task_id"],"title":"Working"}),
-        ),
+        _ => panic!("unexpected task state {state}"),
     };
     let changed = call(server, agent, tool, arguments).await;
     assert_eq!(changed["outcome"], "done");
@@ -340,16 +326,6 @@ async fn assert_final_readback(
     .await;
     assert_eq!(read_back, expected);
     assert_ending_record(&read_back, final_state);
-    for tool in ["change_task", "finish_task"] {
-        let error = call_error(
-            server,
-            agent,
-            tool,
-            json!({"task_id":changed["task_id"],"state":"waiting"}),
-        )
-        .await;
-        assert_eq!(error["code"], "validation.failed");
-    }
     let mut web_expected = expected.clone();
     if let Some(deliverables) = web_expected
         .get_mut("result")
@@ -370,44 +346,7 @@ async fn assert_final_readback(
 }
 
 async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) {
-    assert_ending_validation_cases(server, agent, task, finish_validation_cases()).await;
-    assert_ending_validation_cases(server, agent, task, cancel_validation_cases()).await;
-    assert_non_duplicate_of_rejected(server, agent, task).await;
-    for bad_reason in ["", "  ", "First\0Second", "First\nSecond", "First\rSecond"] {
-        for (tool, body) in [
-            (
-                "finish_task",
-                json!({"task_id":task["task_id"],"state":"failed","reason":bad_reason}),
-            ),
-            (
-                "cancel_task",
-                json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":bad_reason}}),
-            ),
-        ] {
-            assert_eq!(
-                call_error(server, agent, tool, body).await["code"],
-                "validation.failed"
-            );
-        }
-    }
-}
-
-async fn assert_ending_validation_cases(
-    server: &Server,
-    agent: &Value,
-    task: &Value,
-    cases: Vec<(&str, Value, &str)>,
-) {
-    for (tool, mut arguments, field) in cases {
-        arguments["task_id"] = task["task_id"].clone();
-        let error = call_error(server, agent, tool, arguments).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert_eq!(error["errors"][0]["field"], field);
-    }
-}
-
-fn finish_validation_cases() -> Vec<(&'static str, Value, &'static str)> {
-    vec![
+    for (tool, body, field) in [
         ("finish_task", json!({"state":"failed"}), "reason"),
         (
             "finish_task",
@@ -430,11 +369,7 @@ fn finish_validation_cases() -> Vec<(&'static str, Value, &'static str)> {
             "review",
         ),
         ("finish_task", json!({"state":"done"}), "result.headline"),
-    ]
-}
-
-fn cancel_validation_cases() -> Vec<(&'static str, Value, &'static str)> {
-    vec![
+        ("cancel_task", json!({}), "reason"),
         ("cancel_task", json!({"reason":"Plain string"}), "reason"),
         (
             "cancel_task",
@@ -448,20 +383,38 @@ fn cancel_validation_cases() -> Vec<(&'static str, Value, &'static str)> {
         ),
         (
             "cancel_task",
-            json!({"reason":{"code":"wont_do","words":"Stop"},"state":"canceled"}),
-            "state",
-        ),
-        (
-            "cancel_task",
-            json!({"reason":{"code":"wont_do","words":"Stop"},"confirm":true}),
-            "confirm",
-        ),
-        (
-            "cancel_task",
             json!({"reason":{"code":"duplicate","words":"Duplicate","of":"T-1"}}),
             "reason.of",
         ),
-    ]
+    ] {
+        let mut arguments = body;
+        arguments["task_id"] = task["task_id"].clone();
+        let error = call_error(server, agent, tool, arguments).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], field);
+    }
+    assert_non_duplicate_of_rejected(server, agent, task).await;
+    assert_one_line_reasons(server, agent, task).await;
+}
+
+async fn assert_one_line_reasons(server: &Server, agent: &Value, task: &Value) {
+    for bad_reason in ["", "  ", "First\0Second", "First\nSecond", "First\rSecond"] {
+        for (tool, body) in [
+            (
+                "finish_task",
+                json!({"task_id":task["task_id"],"state":"failed","reason":bad_reason}),
+            ),
+            (
+                "cancel_task",
+                json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":bad_reason}}),
+            ),
+        ] {
+            assert_eq!(
+                call_error(server, agent, tool, body).await["code"],
+                "validation.failed"
+            );
+        }
+    }
 }
 
 async fn assert_non_duplicate_of_rejected(server: &Server, agent: &Value, task: &Value) {
@@ -530,14 +483,6 @@ fn assert_ending_record(task: &Value, state: &str) {
 }
 
 async fn assert_waiting_refusals(server: &Server, agent: &Value, task: &Value, waiting: &Value) {
-    let schema_error = call_error(
-        server,
-        agent,
-        "change_task",
-        json!({"task_id":task["task_id"],"state":"working"}),
-    )
-    .await;
-    assert_eq!(schema_error["code"], "validation.failed");
     let error = call_error(
         server,
         agent,

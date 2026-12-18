@@ -1785,9 +1785,11 @@ that depends on a crate under `libs/rust/` can observe.
 ### Library
 
 - `lorebay-core` adds `CreatedTask::into_task_write` to project the newly
-  created task inside its creation transaction, and `change_task` (shared by
-  MCP `change_task` and agent Web API `PATCH .../tasks/{task}`) rejects
-  `Planned` tasks with `task.state_invalid`.
+  created task inside its creation transaction.
+- **Breaking (Library):** `lorebay_core::change_task` (shared by MCP
+  `change_task` and agent Web API `PATCH .../tasks/{task}`) refuses to change
+  a `Planned` task with `task.state_invalid`; it used to accept title edits.
+  Claim the task first.
 - **Breaking (Library):** `ServerConfig` adds `server_admins` (`ServerAdmin`,
   validated at load). The builder refuses a Server admin the users file doesn't
   hold. `UsersFileAccounts::add_admin`. `apply` refuses a named username another

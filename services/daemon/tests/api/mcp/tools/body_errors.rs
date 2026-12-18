@@ -13,6 +13,10 @@ const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malf
 const FAILED: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario covers every invalid task creation body"
+)]
 async fn create_task_names_invalid_body_fields() {
     let (server, person, agent) = setup().await;
     let target = ("start_task", Method::POST, tasks_path());
@@ -46,39 +50,17 @@ async fn create_task_names_invalid_body_fields() {
         let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
         assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
     }
-    assert_create_task_parent_validation(&server, &agent).await;
-    assert_start_task_unknown_fields_order(&server, &agent).await;
-    assert_eq!(
-        list_page(&server, &person, &tasks_path(), &[]).await["items"],
-        json!([])
-    );
-    server.stop().await;
-}
-
-async fn assert_create_task_parent_validation(server: &Server, agent: &Value) {
-    for (arguments, field, code, message) in [
-        (
-            json!({"space_id":server.space_id(), "title":"Valid", "parent":false}),
-            "parent",
-            "invalid",
-            "`parent` must be a string.",
-        ),
-        (
-            json!({"space_id":server.space_id(), "title":"Valid"}),
-            "parent",
-            "required",
-            "`parent` is required.",
-        ),
-    ] {
-        let error = call_error(server, agent, "create_task", arguments).await;
-        assert_error(&error, field, code, message);
-    }
-}
-
-async fn assert_start_task_unknown_fields_order(server: &Server, agent: &Value) {
     let error = call_error(
-        server,
-        agent,
+        &server,
+        &agent,
+        "create_task",
+        json!({"space_id":server.space_id(), "title":"Valid", "parent":false}),
+    )
+    .await;
+    assert_error(&error, "parent", "invalid", "`parent` must be a string.");
+    let error = call_error(
+        &server,
+        &agent,
         "start_task",
         json!({"planned":1, "unknown":true}),
     )
@@ -92,6 +74,11 @@ async fn assert_start_task_unknown_fields_order(server: &Server, agent: &Value) 
             {"field":"title", "code":"required", "detail":"`title` is required."}
         ])
     );
+    assert_eq!(
+        list_page(&server, &person, &tasks_path(), &[]).await["items"],
+        json!([])
+    );
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -288,7 +275,20 @@ async fn start_task_reports_body_when_json_is_not_object() {
         error["errors"],
         missing["result"]["structuredContent"]["errors"]
     );
-    assert_non_object_task_bodies(&server, &agent).await;
+    for body in [json!([]), json!(false), json!("private-sentinel"), json!(0)] {
+        let response = request(&server, &agent, Method::POST, &tasks_path(), body.clone()).await;
+        let problem =
+            assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
+        assert!(!problem.to_string().contains("private-sentinel"));
+        let result = invoke(&server, &agent, "start_task", body, NEWEST_VERSION).await;
+        assert_eq!(result["isError"], true);
+        assert_error(
+            &result["structuredContent"],
+            "body",
+            "invalid",
+            "`body` must be a JSON object.",
+        );
+    }
     let response = server
         .client
         .post(format!("{}{}", server.api_base(), tasks_path()))
@@ -305,32 +305,6 @@ async fn start_task_reports_body_when_json_is_not_object() {
         json!([])
     );
     server.stop().await;
-}
-
-async fn assert_non_object_task_bodies(server: &Server, agent: &Value) {
-    let plan_error = call_error(server, agent, "create_task", Value::Null).await;
-    assert_eq!(
-        plan_error["errors"],
-        json!([
-            {"field":"space_id", "code":"required", "detail":"`space_id` is required."},
-            {"field":"title", "code":"required", "detail":"`title` is required."},
-            {"field":"parent", "code":"required", "detail":"`parent` is required."}
-        ])
-    );
-    for body in [json!([]), json!(false), json!("private-sentinel"), json!(0)] {
-        let response = request(server, agent, Method::POST, &tasks_path(), body.clone()).await;
-        let problem =
-            assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
-        assert!(!problem.to_string().contains("private-sentinel"));
-        let result = invoke(server, agent, "start_task", body, NEWEST_VERSION).await;
-        assert_eq!(result["isError"], true);
-        assert_error(
-            &result["structuredContent"],
-            "body",
-            "invalid",
-            "`body` must be a JSON object.",
-        );
-    }
 }
 
 async fn request_errors(

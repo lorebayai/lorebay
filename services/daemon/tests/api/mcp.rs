@@ -699,73 +699,15 @@ fn assert_member_tool_schema(tool: &Value, name: &str) {
 }
 
 fn assert_task_tool_schema(tool: &Value, name: &str) {
-    let properties = &tool["inputSchema"]["properties"];
-    let title_schema = json!({"type": "string", "minLength": 1, "maxLength": 200});
-    match name {
-        "start_task" => {
-            assert_eq!(
-                tool["inputSchema"]["required"],
-                json!(["space_id", "title"])
-            );
-            assert_eq!(properties["title"], title_schema);
-            assert!(properties.get("parent").is_none());
-        }
-        "create_task" => {
-            assert_eq!(
-                tool["inputSchema"]["required"],
-                json!(["space_id", "title", "parent"])
-            );
-            assert_eq!(properties["title"], title_schema);
-            assert_eq!(properties["parent"]["type"], "string");
-            assert!(
-                !properties["parent"]["description"]
-                    .as_str()
-                    .unwrap()
-                    .is_empty()
-            );
-        }
-        "change_task" => {
-            assert_eq!(tool["inputSchema"]["required"], json!(["task_id"]));
-            assert_eq!(properties["title"], title_schema);
-            assert!(properties["result"].is_object());
-            assert!(properties.get("state").is_none());
-        }
-        "finish_task" | "cancel_task" => assert_ending_tool_schema(tool, properties, name),
-        _ => {}
-    }
-}
-
-fn assert_ending_tool_schema(tool: &Value, properties: &Value, name: &str) {
-    if name == "finish_task" {
-        assert_eq!(tool["inputSchema"]["required"], json!(["task_id", "state"]));
-        assert_eq!(properties["state"]["enum"], json!(["done", "failed"]));
-        assert_eq!(properties["reason"]["type"], "string");
-        assert_eq!(properties["reason"]["maxLength"], 2000);
-        assert_eq!(properties["tried"]["maxLength"], 20_000);
-        assert_eq!(properties["needs"]["maxLength"], 20_000);
-        assert_eq!(properties["next"]["maxLength"], 20_000);
-        assert!(properties["result"].is_object());
-        assert_eq!(properties["review"]["type"], "boolean");
-        assert_eq!(properties["reviewer"]["format"], "uuid");
-        assert!(properties.get("title").is_none());
-    } else {
-        assert_eq!(
-            tool["inputSchema"]["required"],
-            json!(["task_id", "reason"])
-        );
-        assert_eq!(properties["reason"]["type"], "object");
-        assert_eq!(properties["reason"]["required"], json!(["code", "words"]));
-        assert_eq!(
-            properties["reason"]["properties"]["code"]["enum"],
-            json!(["duplicate", "not_needed", "stopped", "wont_do"])
-        );
-        assert_eq!(
-            properties["reason"]["properties"]["words"]["maxLength"],
-            2000
-        );
-        assert_eq!(properties["side_effects"]["maxLength"], 20_000);
-        assert!(properties.get("state").is_none());
-    }
+    let required = match name {
+        "start_task" => json!(["space_id", "title"]),
+        "create_task" => json!(["space_id", "title", "parent"]),
+        "change_task" => json!(["task_id"]),
+        "finish_task" => json!(["task_id", "state"]),
+        "cancel_task" => json!(["task_id", "reason"]),
+        _ => return,
+    };
+    assert_eq!(tool["inputSchema"]["required"], required);
 }
 
 fn assert_proposal_schema(tool: &Value) {

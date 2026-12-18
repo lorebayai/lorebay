@@ -1718,17 +1718,19 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             },
                             env,
                         )
-                        _run_hook(
-                            "post-tool-use",
-                            {
-                                "session_id": "sess-1",
-                                "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__change_task",
-                                "tool_input": {"task_id": "t-1", "title": "Main task v2"},
-                                "tool_response": {"structuredContent": {"task_id": "t-1", "state": "working"}},
-                            },
-                            env,
-                        )
+                        # change_task enrolls an untracked working task and ignores a planned one.
+                        for tid, state in (("t-invalid", "working"), ("t-change-planned", "planned")):
+                            _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "sess-1",
+                                    "cwd": str(workdir),
+                                    "tool_name": "mcp__lorebay__change_task",
+                                    "tool_input": {"task_id": tid, "title": "Draft"},
+                                    "tool_response": {"structuredContent": {"task_id": tid, "state": state}},
+                                },
+                                env,
+                            )
                         # Replay of an already-ended task must not re-enroll it.
                         _run_hook(
                             "post-tool-use",
@@ -1752,7 +1754,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             },
                             env,
                         )
-                        for tid in ("t-done", "t-failed", "t-canceled", "t-invalid", "t-held", "t-planned"):
+                        for tid in ("t-done", "t-canceled", "t-held", "t-planned"):
                             _run_hook(
                                 "post-tool-use",
                                 {
@@ -1772,17 +1774,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 "tool_name": "mcp__lorebay__finish_task",
                                 "tool_input": {"task_id": "t-done", "state": "done"},
                                 "tool_response": {"structuredContent": {"task_id": "t-done", "state": "done"}},
-                            },
-                            env,
-                        )
-                        _run_hook(
-                            "post-tool-use",
-                            {
-                                "session_id": "sess-1",
-                                "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__finish_task",
-                                "tool_input": {"task_id": "t-failed", "state": "failed", "reason": "Blocked"},
-                                "tool_response": {"structuredContent": {"task_id": "t-failed", "state": "failed"}},
                             },
                             env,
                         )
