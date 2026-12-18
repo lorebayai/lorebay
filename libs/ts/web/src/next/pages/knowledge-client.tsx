@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   cloneElement,
+  useEffect,
   useId,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ComponentProps,
   type ReactElement,
 } from "react";
@@ -22,7 +22,12 @@ import type { ResolvedKnowledge } from "../../server/knowledge";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
-import type { RouteNavigation } from "../../shell/route-navigation";
+import { useAppNavigate } from "../../shell/navigation";
+import {
+  basedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import {
   hasDraftChanges,
   ruleImpact,
@@ -63,7 +68,6 @@ export interface KnowledgeClientProps {
   spaceName: string;
   role: "owner" | "admin" | "contributor" | "viewer" | null;
   resolved: ResolvedKnowledge;
-  emptyPrompt: string;
   today: string;
 }
 
@@ -77,6 +81,7 @@ type EditorSession = {
 };
 
 type BannerReceipt = {
+  id: number;
   targetPath: string;
   tone: "success" | "warning" | "info";
   title: string;
@@ -85,28 +90,26 @@ type BannerReceipt = {
   backLabel?: string;
 };
 
-const receiptListeners = new Set<() => void>();
+let receiptSeq = 0;
 let pendingReceipt: BannerReceipt | undefined;
 
-function setPendingReceipt(next: BannerReceipt | undefined) {
-  pendingReceipt = next;
-  for (const listener of receiptListeners) listener();
+function receiptPathKey(target: string): string {
+  try {
+    return new URL(target, "https://lorebay.example.com").pathname
+      .replace(/\/+$/u, "")
+      .toLowerCase();
+  } catch {
+    return target.replace(/\/+$/u, "").toLowerCase();
+  }
 }
 
-function subscribeReceipt(listener: () => void) {
-  receiptListeners.add(listener);
-  return () => {
-    receiptListeners.delete(listener);
-  };
-}
-
-function usePendingReceipt(currentPath: string): BannerReceipt | undefined {
-  const stored = useSyncExternalStore(
-    subscribeReceipt,
-    () => pendingReceipt,
-    () => undefined,
-  );
-  return stored?.targetPath === currentPath ? stored : undefined;
+function takeMatchingPendingReceipt(
+  currentUrlPath: string,
+): BannerReceipt | undefined {
+  if (!pendingReceipt) return undefined;
+  return pendingReceipt.targetPath === receiptPathKey(currentUrlPath)
+    ? pendingReceipt
+    : undefined;
 }
 
 function slugifySegment(value: string): string {
@@ -129,19 +132,38 @@ function buildEntryPath(
   root: Folder,
   folderChoice: string,
   name: string,
-): string {
+): { ok: true; path: string } | { ok: false; error: string } {
   const matched = knowledgeFolderOptions(root).find(
     (option) => option.label === folderChoice,
   );
-  const folderPrefix = matched
-    ? matched.path.join("/")
-    : folderChoice
-        .split("/")
-        .map(slugifySegment)
-        .filter((part) => part && part !== "." && part !== "..")
-        .join("/");
-  const leaf = slugifySegment(name) || name.trim();
-  return folderPrefix ? `${folderPrefix}/${leaf}` : leaf;
+  let folderPrefix = "";
+  if (matched) {
+    folderPrefix = matched.path.join("/");
+  } else if (folderChoice.trim() && folderChoice.trim() !== "Knowledge") {
+    const rawParts = folderChoice
+      .split("/")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const cleanParts = rawParts.map(slugifySegment);
+    if (
+      rawParts.length === 0 ||
+      cleanParts.some((part) => !part || part === "." || part === "..")
+    ) {
+      return {
+        ok: false,
+        error: "Enter a folder name using letters or numbers.",
+      };
+    }
+    folderPrefix = cleanParts.join("/");
+  }
+  const leaf = slugifySegment(name);
+  if (!leaf || leaf === "." || leaf === "..") {
+    return {
+      ok: false,
+      error: "Enter a title using letters or numbers.",
+    };
+  }
+  return { ok: true, path: folderPrefix ? `${folderPrefix}/${leaf}` : leaf };
 }
 
 export function KnowledgeClient(props: KnowledgeClientProps) {
@@ -152,7 +174,7 @@ export function KnowledgeClient(props: KnowledgeClientProps) {
     resolved.mode,
     resolved.path.join("/"),
     resolved.mode === "entry" || resolved.mode === "history"
-      ? `${resolved.entry.id}:${String(
+      ? `${(resolved.entry.slug ?? resolved.entry.id).toLowerCase()}:${String(
           resolved.mode === "history"
             ? resolved.selected
             : (resolved.olderVersion?.viewing ?? ""),
@@ -169,20 +191,24 @@ function KnowledgeWorkspace({
   spaceName,
   role,
   resolved,
-  emptyPrompt,
   today,
 }: KnowledgeClientProps) {
   const router = useRouter();
+  const navigate = useAppNavigate();
   const phone = useTasksPhone();
   const formId = useId();
 
   const knowledgeBase = useMemo(
     () =>
+      basedRouteHref(webBase, "knowledge", {
+        namespace: scene.namespace,
+        space: scene.spaceSlug,
+      }) ??
       routePath("knowledge", {
         namespace: scene.namespace,
         space: scene.spaceSlug,
       }),
-    [scene.namespace, scene.spaceSlug],
+    [webBase, scene.namespace, scene.spaceSlug],
   );
 
   const currentEntry =
@@ -250,14 +276,22 @@ function KnowledgeWorkspace({
   const [editor, setEditor] = useState<EditorSession | undefined>(undefined);
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
   const [conflict, setConflict] = useState<KnowledgeConflict["conflict"]>();
-  const [receipt, setReceipt] = useState<BannerReceipt | undefined>(undefined);
+  const [pendingLocation, setPendingLocation] = useState<Location | undefined>(
+    undefined,
+  );
+  const [receipt, setReceipt] = useState<BannerReceipt | undefined>(() =>
+    takeMatchingPendingReceipt(currentUrlPath),
+  );
   const [copiedMessage, setCopiedMessage] = useState<string | undefined>(
     undefined,
   );
   const [manualCopy, setManualCopy] = useState<string | undefined>(undefined);
 
-  const storedReceipt = usePendingReceipt(currentUrlPath);
-  const activeReceipt = receipt ?? storedReceipt;
+  useEffect(() => {
+    if (receipt && pendingReceipt?.id === receipt.id) {
+      pendingReceipt = undefined;
+    }
+  }, [receipt]);
 
   const attemptRef = useRef<{ marker: string; key: string } | undefined>(
     undefined,
@@ -271,7 +305,7 @@ function KnowledgeWorkspace({
   const olderVersion =
     resolved.mode === "entry" ? resolved.olderVersion : undefined;
   const canEditHere = canWrite && !olderVersion;
-  const impact = ruleImpact(0, 1, "", "");
+  const impact = ruleImpact(0, 0, "", "");
 
   const isEmpty =
     resolved.mode === "landing" &&
@@ -337,19 +371,26 @@ function KnowledgeWorkspace({
     return key;
   }
 
-  function handleLocation(next: Location) {
-    setPendingReceipt(undefined);
-    if (
-      next.path.join("/") === resolved.path.join("/") &&
-      next.entryId === currentEntry?.id
-    ) {
-      setOrder(next.order ?? "name");
-      return;
+  function navigateToLocation(next: Location) {
+    pendingReceipt = undefined;
+    const samePath = next.path.join("/") === resolved.path.join("/");
+    const sameEntry = next.entryId === currentEntry?.id;
+    if (samePath && sameEntry) {
+      if (editor) {
+        setEditor(undefined);
+        setConflict(undefined);
+        if (next.order !== undefined) setOrder(next.order);
+        return;
+      }
+      if (resolved.mode !== "history" && !olderVersion) {
+        setOrder(next.order ?? "name");
+        return;
+      }
     }
     if (next.entryId) {
       const target = allEntries.find((item) => item.id === next.entryId);
       if (target) {
-        router.push(
+        navigate(
           knowledgeHref(
             knowledgeBase,
             levelsAt(resolved.root, target.canonicalPath ?? next.path),
@@ -359,9 +400,16 @@ function KnowledgeWorkspace({
         return;
       }
     }
-    router.push(
-      knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path)),
-    );
+    navigate(knowledgeHref(knowledgeBase, levelsAt(resolved.root, next.path)));
+  }
+
+  function handleLocation(next: Location) {
+    if (editor && hasDraftChanges(editor.draft, editor.base)) {
+      setPendingLocation(next);
+      setDialog("discard");
+      return;
+    }
+    navigateToLocation(next);
   }
 
   function handleAction(action: string) {
@@ -374,11 +422,13 @@ function KnowledgeWorkspace({
       return;
     }
     if (action === "/history" && entryHref) {
-      router.push(`${entryHref}/history`);
+      navigate(`${entryHref}/history`);
       return;
     }
     if (action === "/copy-link" && entryHref) {
-      const href = new URL(entryHref, window.location.origin).href;
+      const href = /^https?:\/\//iu.test(entryHref)
+        ? entryHref
+        : new URL(entryHref, window.location.origin).href;
       void copyText(href).then(
         () => {
           setManualCopy(undefined);
@@ -392,7 +442,11 @@ function KnowledgeWorkspace({
       return;
     }
     if (action === "/spaces") {
-      router.push(routePath("namespace", { namespace: scene.namespace }));
+      navigate(
+        basedRouteHref(webBase, "namespace", {
+          namespace: scene.namespace,
+        }) ?? routePath("namespace", { namespace: scene.namespace }),
+      );
     }
   }
 
@@ -429,9 +483,10 @@ function KnowledgeWorkspace({
         version={undefined}
         phone={phone}
         contributor={contributor}
-        ruleLimit={{ used: 0, max: 1 }}
+        ruleLimit={{ used: 0, max: 0 }}
         onClose={() => {
           setDialog(undefined);
+          setPendingLocation(undefined);
           if (inlineConfirmation) {
             const label = contributor ? "Ask for approval" : "Publish";
             requestAnimationFrame(() => {
@@ -450,16 +505,19 @@ function KnowledgeWorkspace({
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
+            const nextLocation = pendingLocation;
+            setPendingLocation(undefined);
             setEditor(undefined);
             setDialog(undefined);
             setConflict(undefined);
             attemptRef.current = undefined;
+            if (nextLocation) navigateToLocation(nextLocation);
             return undefined;
           }
           if (dialog !== "publish") return undefined;
 
           const marker = [
-            editor.creating ? "create" : editor.entryPath,
+            editor.creating ? "create" : editor.recordId,
             editor.version,
             editor.draft.folder,
             editor.draft.name,
@@ -468,42 +526,58 @@ function KnowledgeWorkspace({
           ].join("|");
           const idempotencyKey = idempotencyKeyFor(marker);
 
+          let writePath = "";
+          if (editor.creating) {
+            const built = buildEntryPath(
+              resolved.root,
+              editor.draft.folder,
+              editor.draft.name,
+            );
+            if (!built.ok) {
+              return { kind: "refused", message: built.error };
+            }
+            writePath = built.path;
+          }
+
+          const nameChanged =
+            editor.draft.name.trim() !== editor.base.name.trim();
+          const summaryChanged =
+            editor.draft.summary.trim() !== editor.base.summary.trim();
+          const bodyChanged = editor.draft.body !== editor.base.body;
+          if (
+            !editor.creating &&
+            !nameChanged &&
+            !summaryChanged &&
+            !bodyChanged
+          ) {
+            return {
+              kind: "refused",
+              message: "Change the title, summary, or body before saving.",
+            };
+          }
+
           const result = editor.creating
             ? await writeEntryAction({
                 namespace: scene.namespace,
                 space: scene.spaceSlug,
-                path: buildEntryPath(
-                  resolved.root,
-                  editor.draft.folder,
-                  editor.draft.name,
-                ),
+                path: writePath,
                 name: editor.draft.name.trim(),
                 summary: editor.draft.summary.trim(),
                 content: editor.draft.body,
                 idempotencyKey,
               })
-            : await (async () => {
-                const nameChanged =
-                  editor.draft.name.trim() !== editor.base.name.trim();
-                const summaryChanged =
-                  editor.draft.summary.trim() !== editor.base.summary.trim();
-                const bodyChanged = editor.draft.body !== editor.base.body;
-                return editEntryAction({
-                  namespace: scene.namespace,
-                  space: scene.spaceSlug,
-                  entry: editor.entryPath ?? editor.recordId,
-                  version: editor.version,
-                  ...(nameChanged ? { name: editor.draft.name.trim() } : {}),
-                  ...(summaryChanged
-                    ? { summary: editor.draft.summary.trim() }
-                    : {}),
-                  ...(bodyChanged ? { content: editor.draft.body } : {}),
-                  ...(!nameChanged && !summaryChanged && !bodyChanged
-                    ? { content: editor.draft.body }
-                    : {}),
-                  idempotencyKey,
-                });
-              })();
+            : await editEntryAction({
+                namespace: scene.namespace,
+                space: scene.spaceSlug,
+                entry: editor.recordId,
+                version: editor.version,
+                ...(nameChanged ? { name: editor.draft.name.trim() } : {}),
+                ...(summaryChanged
+                  ? { summary: editor.draft.summary.trim() }
+                  : {}),
+                ...(bodyChanged ? { content: editor.draft.body } : {}),
+                idempotencyKey,
+              });
 
           if (!result.ok) {
             if (result.code !== "unavailable") {
@@ -542,7 +616,8 @@ function KnowledgeWorkspace({
             setDialog(undefined);
             setConflict(undefined);
             setReceipt({
-              targetPath: currentUrlPath,
+              id: ++receiptSeq,
+              targetPath: receiptPathKey(currentUrlPath),
               tone: removed.length > 0 ? "warning" : "success",
               title,
               detail,
@@ -553,33 +628,42 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
-          const targetHref = routePath("knowledge", {
-            namespace: scene.namespace,
-            space: scene.spaceSlug,
-            path: result.value.path,
-          });
+          const targetHref =
+            basedRouteHref(webBase, "knowledge", {
+              namespace: scene.namespace,
+              space: scene.spaceSlug,
+              path: result.value.path,
+            }) ??
+            routePath("knowledge", {
+              namespace: scene.namespace,
+              space: scene.spaceSlug,
+              path: result.value.path,
+            });
           const removed = result.value.removed;
+          const targetKey = receiptPathKey(targetHref);
+          const sameDestination = targetKey === receiptPathKey(currentUrlPath);
           if (removed.length > 0) {
             const nextReceipt: BannerReceipt = {
-              targetPath: targetHref,
+              id: ++receiptSeq,
+              targetPath: targetKey,
               tone: "warning",
               title: removed.join(" "),
             };
-            if (targetHref === currentUrlPath) {
+            if (sameDestination) {
               setReceipt(nextReceipt);
             } else {
-              setPendingReceipt(nextReceipt);
+              pendingReceipt = nextReceipt;
             }
           } else {
-            setPendingReceipt(undefined);
+            pendingReceipt = undefined;
           }
           setEditor(undefined);
           setDialog(undefined);
           setConflict(undefined);
-          if (targetHref === currentUrlPath) {
+          if (sameDestination) {
             router.refresh();
           } else {
-            router.push(targetHref);
+            navigate(targetHref);
           }
           return undefined;
         }}
@@ -587,40 +671,45 @@ function KnowledgeWorkspace({
     ) : undefined;
 
   const hasBanner = Boolean(
-    (olderVersion && entryHref) ||
-    (resolved.mode === "entry" && resolved.ruleNotice && !editor) ||
-    activeReceipt ||
-    copiedMessage ||
-    manualCopy,
+    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
   );
   const spaceBanner = hasBanner ? (
     <>
       {olderVersion && entryHref && (
-        <Notice tone="info">
+        <Notice variant="tinted" tone="info">
           Version {olderVersion.viewing}. Version {olderVersion.latest} is in
           force.{" "}
-          <UiLink variant="prose" render={<Link href={entryHref} />}>
+          <UiLink
+            variant="prose"
+            render={<Link href={entryHref} />}
+            onClick={(event) => {
+              followRouteLink(event, entryHref, navigate);
+            }}
+          >
             View current version
           </UiLink>
         </Notice>
       )}
-      {resolved.mode === "entry" && resolved.ruleNotice && !editor && (
-        <Notice tone="info">{resolved.ruleNotice}</Notice>
-      )}
-      {activeReceipt && (
-        <Notice role="status" tone={activeReceipt.tone}>
-          {activeReceipt.title}
-          {activeReceipt.detail ? ` · ${activeReceipt.detail}` : ""}
-          {activeReceipt.backHref &&
-            activeReceipt.backHref !== currentUrlPath &&
-            activeReceipt.backLabel && (
+      {receipt && (
+        <Notice role="status" tone={receipt.tone}>
+          {receipt.title}
+          {receipt.detail ? ` · ${receipt.detail}` : ""}
+          {receipt.backHref &&
+            receiptPathKey(receipt.backHref) !==
+              receiptPathKey(currentUrlPath) &&
+            receipt.backLabel && (
               <>
                 {" "}
                 <UiLink
                   variant="prose"
-                  render={<Link href={activeReceipt.backHref} />}
+                  render={<Link href={receipt.backHref} />}
+                  onClick={(event) => {
+                    if (receipt.backHref) {
+                      followRouteLink(event, receipt.backHref, navigate);
+                    }
+                  }}
                 >
-                  {activeReceipt.backLabel}
+                  {receipt.backLabel}
                 </UiLink>
               </>
             )}
@@ -640,6 +729,7 @@ function KnowledgeWorkspace({
       <KnowledgeView
         {...scene}
         webBase={webBase}
+        spaceName={spaceName}
         root={resolved.root}
         location={{
           path: resolved.path,
@@ -656,8 +746,6 @@ function KnowledgeWorkspace({
         }
         activity={false}
         empty={isEmpty && !editor}
-        canCopyPrompt={canWrite}
-        emptyPrompt={emptyPrompt}
         ruleUse={0}
         entryEditDock={
           resolved.mode === "entry" &&
@@ -687,6 +775,7 @@ function KnowledgeWorkspace({
                 creating={editor.creating}
                 canSetReviewDate={false}
                 canMarkRule={false}
+                // TODO(#718): Remove once Move lands in Entry editor.
                 canMove={false}
                 impact={impact}
                 today={today}
@@ -736,14 +825,14 @@ function KnowledgeWorkspace({
               disabled={!canWrite}
               onSelect={(version) => {
                 const base = `${entryHref}/history`;
-                router.push(
+                navigate(
                   version === resolved.currentVersion
                     ? base
                     : `${base}?r=${String(version)}`,
                 );
               }}
               onBack={() => {
-                router.push(entryHref);
+                navigate(entryHref);
               }}
               onDialog={() => {}}
             />

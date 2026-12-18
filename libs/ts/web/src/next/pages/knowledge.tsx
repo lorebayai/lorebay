@@ -1,7 +1,6 @@
 import { host } from "@host";
 
-import { routePath } from "../../routes";
-import { requestAddress, webAddress } from "../../server/address";
+import { requestAddress } from "../../server/address";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import {
@@ -35,20 +34,12 @@ async function readKnowledgePage(params: Params, search: Search) {
     requestedVersion: parseVersionQuery(search.r),
     timeZone,
   });
-  const knowledgeUrl = webAddress(
-    host.bases,
-    routePath("knowledge", {
-      namespace: page.namespace.slug,
-      space: page.space.slug,
-    }),
-  ).href;
   return {
     kind: "open",
     ...page,
     resolved,
     webBase: host.bases.web,
     today: noticeDate(new Date().toISOString(), timeZone),
-    emptyPrompt: `Propose Knowledge entries for ${page.space.name} from our existing docs: ${knowledgeUrl}`,
   } as const;
 }
 
@@ -74,15 +65,8 @@ export default async function KnowledgePage({
   }
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
-  const {
-    namespace,
-    space,
-    navigation,
-    resolved,
-    webBase,
-    today,
-    emptyPrompt,
-  } = result.value;
+  const { namespace, space, navigation, resolved, webBase, today } =
+    result.value;
   redirectToCurrentSpace(
     address,
     "knowledge",
@@ -114,7 +98,6 @@ export default async function KnowledgePage({
         spaceName={space.name}
         role={space.role ?? null}
         resolved={resolved}
-        emptyPrompt={emptyPrompt}
         today={today}
       />
     </>

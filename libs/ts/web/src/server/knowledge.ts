@@ -50,7 +50,6 @@ export interface ResolvedKnowledgeEntry {
   key: string;
   version: number | undefined;
   olderVersion?: { viewing: number; latest: number };
-  ruleNotice?: string;
 }
 
 export interface ResolvedKnowledgeHistory {
@@ -263,7 +262,6 @@ export function projectEntry(entry: KnowledgeEntry, timeZone: string): Entry {
       ? {
           name: entry.applied_by,
           date: noticeDate(entry.applied_at, timeZone),
-          isoDate: entry.applied_at,
         }
       : undefined;
   return {
@@ -346,11 +344,34 @@ async function readVersionSafely(
   }
 }
 
+async function readEntryIfPresent(
+  scope: SpaceScope,
+  entry: string,
+  r?: number,
+): Promise<KnowledgeEntry | undefined> {
+  try {
+    return await call(readKnowledge, {
+      ...scope,
+      entry,
+      ...(r !== undefined ? { r } : {}),
+    });
+  } catch (error) {
+    if (
+      error instanceof WebApiError &&
+      (error.code === "not_found.generic" || error.code === "validation.failed")
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 function mapHistoryVersion(
   item: KnowledgeVersionItem,
   timeZone: string,
   folderLabel: string,
   reads: ReadonlyMap<number, VersionRead>,
+  deletionDraft?: Draft,
 ): EntryVersion {
   const fetched = reads.get(item.version);
   if (fetched?.status === "erased") {
@@ -366,7 +387,7 @@ function mapHistoryVersion(
     draft:
       fetched?.status === "ok"
         ? draftFromEntry(fetched.value, folderLabel)
-        : undefined,
+        : deletionDraft,
     person: item.applied_by,
     date: noticeDate(item.applied_at, timeZone),
     kind:
@@ -396,82 +417,102 @@ export async function resolveKnowledgeAddress({
     notFound();
   }
 
-  const treePromise = readKnowledgeTree(scope);
+  const tree = await readKnowledgeTree(scope);
   if (segments.length === 0) {
-    return { mode: "landing", root: await treePromise, path: [] };
+    return { mode: "landing", root: tree, path: [] };
+  }
+
+  const matchedFolder = folderPathAt(tree, segments);
+  if (matchedFolder) {
+    return { mode: "folder", root: tree, path: matchedFolder };
   }
 
   if (segments.length >= 2 && segments.at(-1) === "history") {
-    const entrySegments = segments.slice(0, -1);
-    const entryPath = entrySegments.join("/");
-    const [tree, current, historyItems] = await Promise.all([
-      treePromise,
-      call(readKnowledge, { ...scope, entry: entryPath }),
-      collectPages((cursor) =>
+    const parentSegments = segments.slice(0, -1);
+    const parentFolder = folderPathAt(tree, parentSegments);
+    const parentLevel = parentFolder
+      ? levelsAt(tree, parentFolder).at(-1)
+      : undefined;
+    const exactHistoryEntry = parentLevel?.entries.some(
+      (item) => (item.slug ?? item.id).toLowerCase() === "history",
+    );
+    const entryPath = parentSegments.join("/");
+    const current = !exactHistoryEntry
+      ? await readEntryIfPresent(scope, entryPath)
+      : undefined;
+    if (current && current.path.toLowerCase() === entryPath.toLowerCase()) {
+      const historyItems = await collectPages((cursor) =>
         call(readKnowledgeHistory, {
           ...scope,
           entry: entryPath,
           limit: 100,
           cursor,
         }),
-      ),
-    ]);
-    if (current.path.toLowerCase() !== entryPath.toLowerCase()) notFound();
+      );
 
-    const sorted = [...historyItems].sort((a, b) => b.version - a.version);
-    const chosenItem =
-      (requestedVersion !== undefined
-        ? sorted.find((item) => item.version === requestedVersion)
-        : undefined) ?? sorted[0];
-    const chosenIdx = chosenItem ? sorted.indexOf(chosenItem) : -1;
-    const priorItem =
-      chosenIdx >= 0
-        ? sorted.slice(chosenIdx + 1).find((item) => item.kind !== "deletion")
-        : undefined;
+      const sorted = [...historyItems].sort((a, b) => b.version - a.version);
+      const chosenItem =
+        (requestedVersion !== undefined
+          ? sorted.find((item) => item.version === requestedVersion)
+          : undefined) ?? sorted[0];
+      const chosenIdx = chosenItem ? sorted.indexOf(chosenItem) : -1;
+      const priorItem =
+        chosenIdx >= 0
+          ? sorted.slice(chosenIdx + 1).find((item) => item.kind !== "deletion")
+          : undefined;
 
-    const toFetch = [
-      chosenItem?.kind === "content" ? chosenItem.version : undefined,
-      priorItem?.version,
-    ].filter((version): version is number => version !== undefined);
-    const uniqueVersions = [...new Set(toFetch)];
-    const readEntries = await Promise.all(
-      uniqueVersions.map(
-        async (version) =>
-          [
-            version,
-            await readVersionSafely(scope, entryPath, version),
-          ] as const,
-      ),
-    );
-    const reads = new Map<number, VersionRead>(readEntries);
+      const toFetch = [
+        chosenItem?.kind === "content" ? chosenItem.version : undefined,
+        priorItem?.version,
+      ].filter((version): version is number => version !== undefined);
+      const uniqueVersions = [...new Set(toFetch)];
+      const readEntries = await Promise.all(
+        uniqueVersions.map(
+          async (version) =>
+            [
+              version,
+              await readVersionSafely(scope, entryPath, version),
+            ] as const,
+        ),
+      );
+      const reads = new Map<number, VersionRead>(readEntries);
 
-    const { root, entry } = mergeEntry(tree, projectEntry(current, timeZone));
-    const path = entry.canonicalPath ?? [];
-    const levels = levelsAt(root, path);
-    const folderLabel =
-      levels
-        .slice(1)
-        .map((folder) => folder.name)
-        .join(" / ") || "Knowledge";
+      const { root, entry } = mergeEntry(tree, projectEntry(current, timeZone));
+      const path = entry.canonicalPath ?? [];
+      const levels = levelsAt(root, path);
+      const folderLabel =
+        levels
+          .slice(1)
+          .map((folder) => folder.name)
+          .join(" / ") || "Knowledge";
+      const priorRead =
+        priorItem !== undefined ? reads.get(priorItem.version) : undefined;
+      const chosenDeletionDraft =
+        chosenItem?.kind === "deletion"
+          ? priorRead?.status === "ok"
+            ? draftFromEntry(priorRead.value, folderLabel)
+            : draftFromEntry(current, folderLabel)
+          : undefined;
 
-    return {
-      mode: "history",
-      root,
-      path,
-      entry,
-      key: current.key,
-      currentVersion: current.version ?? undefined,
-      versions: sorted.map((item) =>
-        mapHistoryVersion(item, timeZone, folderLabel, reads),
-      ),
-      selected: chosenItem?.version ?? current.version ?? 1,
-    };
-  }
-
-  const tree = await treePromise;
-  const matchedFolder = folderPathAt(tree, segments);
-  if (matchedFolder) {
-    return { mode: "folder", root: tree, path: matchedFolder };
+      return {
+        mode: "history",
+        root,
+        path,
+        entry,
+        key: current.key,
+        currentVersion: current.version ?? undefined,
+        versions: sorted.map((item) =>
+          mapHistoryVersion(
+            item,
+            timeZone,
+            folderLabel,
+            reads,
+            item === chosenItem ? chosenDeletionDraft : undefined,
+          ),
+        ),
+        selected: chosenItem?.version ?? current.version ?? 1,
+      };
+    }
   }
 
   const entryPath = segments.join("/");
@@ -504,7 +545,6 @@ export async function resolveKnowledgeAddress({
       key: latestEntry.key,
       version: latest,
       olderVersion,
-      ruleNotice: requestedEntry.rule_notice,
     };
   }
 
@@ -518,6 +558,5 @@ export async function resolveKnowledgeAddress({
     entry,
     key: current.key,
     version: current.version ?? undefined,
-    ruleNotice: current.rule_notice,
   };
 }

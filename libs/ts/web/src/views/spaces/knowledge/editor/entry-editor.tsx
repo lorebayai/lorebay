@@ -59,6 +59,7 @@ export function EntryEditor({
   creating,
   canSetReviewDate,
   canMarkRule = true,
+  // TODO(#718): Remove once Move lands in Entry editor.
   canMove = true,
 }: {
   draft: Draft;
@@ -80,6 +81,7 @@ export function EntryEditor({
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;
+  // TODO(#718): Remove once Move lands in Entry editor.
   canMove?: boolean;
 }) {
   const [secrets, setSecrets] = useState(removedSecrets);
@@ -100,7 +102,7 @@ export function EntryEditor({
   const similarId = useId();
   const placementId = useId();
   const size = phone ? "touch" : "lg";
-  const showLimit = draft.rule || initial.rule;
+  const showLimit = canMarkRule && (draft.rule || initial.rule);
   const latest = changed?.body ?? initial.body;
   const path = draft.folder + " › " + draft.name;
   const folderEntries = creating

@@ -301,6 +301,115 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       ).toBeVisible();
       await owners.page.getByRole("button", { name: /^v1\b/ }).click();
       await expect(owners.page).toHaveURL(/\/history\?r=1$/);
+
+      await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/history",
+        "Release history notes",
+        "# Release history notes\n\nEarlier workspace changes live here.",
+      );
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "history").href,
+      );
+      await expect(
+        owners.page.getByText("Earlier workspace changes live here."),
+      ).toBeVisible();
+
+      const ruleEntry = await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/session-rule",
+        "Session rule",
+        "# Session rule\n\nCheck space guidelines before writing.",
+      );
+      cliRecord(
+        await owners.cli.run(
+          "knowledge",
+          "rule",
+          ruleEntry.key,
+          "--space",
+          space.slug,
+          "--version",
+          "1",
+          "--rule",
+          "true",
+        ),
+      );
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "session-rule")
+          .href,
+      );
+      await expect(
+        owners.page.getByText(
+          `Agents read this in full at the start of every session in ${space.name}.`,
+        ),
+      ).toHaveCount(1);
+      await ownerKnowledge.editBody(
+        ruleEntry.name,
+        "# Session rule\n\nCheck space guidelines and confirm formatting before writing.",
+        "Publish",
+      );
+      await expect(
+        owners.page.getByText(
+          "Check space guidelines and confirm formatting before writing.",
+        ),
+      ).toBeVisible();
+
+      const movable = await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/movable",
+        "Movable notes",
+        "# Movable notes\n\nInitial location text.",
+      );
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "movable").href,
+      );
+      await ownerKnowledge.openEntryAction(movable.name, "Edit entry");
+      await owners.page
+        .getByRole("radio", { name: "Write", exact: true })
+        .click();
+      await owners.page
+        .getByRole("textbox", { name: "Body", exact: true })
+        .fill("# Movable notes\n\nDraft edited before move.");
+      cliRecord(
+        await owners.cli.run(
+          "knowledge",
+          "move",
+          movable.id,
+          "--space",
+          space.slug,
+          "--to",
+          "guides/moved-archive",
+        ),
+      );
+      await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/movable",
+        "Replacement notes",
+        "# Replacement notes\n\nFresh entry at old path.",
+      );
+      await owners.page
+        .getByRole("button", { name: "Publish", exact: true })
+        .click();
+      await owners.page
+        .getByRole("region", { name: "Publish this change?", exact: true })
+        .getByRole("button", { name: "Publish", exact: true })
+        .click();
+      await expect(
+        owners.page.getByRole("heading", {
+          name: "Entry changed since you opened it",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "movable").href,
+      );
+      await expect(
+        owners.page.getByText("Fresh entry at old path."),
+      ).toBeVisible();
     });
 
     await test.step("a contributor proposes an edit on Knowledge and a viewer sees no edit", async () => {

@@ -4,7 +4,10 @@ import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { routePath } from "../../../../routes";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   routeIsVisible,
@@ -1067,17 +1070,19 @@ function KnowledgeLibrary(
         canEdit &&
         canWrite &&
         props.entryEditDock && (
-          <Dock>
-            <Button
-              size="touch"
-              variant="primary"
-              onClick={() => {
-                onAction("/edit");
-              }}
-            >
-              Edit
-            </Button>
-          </Dock>
+          <PhoneWorkspaceFooter>
+            <Dock>
+              <Button
+                size="touch"
+                variant="primary"
+                onClick={() => {
+                  onAction("/edit");
+                }}
+              >
+                Edit
+              </Button>
+            </Dock>
+          </PhoneWorkspaceFooter>
         )}
       {phone && pendingReview && (
         <KnowledgeWaiting

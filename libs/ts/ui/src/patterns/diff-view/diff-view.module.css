@@ -201,6 +201,7 @@
   color: var(--color-on-surface-muted);
   font: var(--diff-view-fold-typography);
   text-align: start;
+  transition: transform var(--duration-button-press) var(--easing-out);
 }
 
 .foldLabel {

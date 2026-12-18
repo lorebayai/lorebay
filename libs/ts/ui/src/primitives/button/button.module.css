@@ -26,6 +26,7 @@
   transition:
     transform var(--duration-button-press) var(--easing-out),
     background-color var(--duration-button-hover) var(--easing-button-hover),
+    color var(--duration-button-hover) var(--easing-button-hover),
     box-shadow var(--duration-button-hover) var(--easing-button-hover);
 }
 

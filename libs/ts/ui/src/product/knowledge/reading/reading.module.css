@@ -121,6 +121,11 @@
   gap: var(--space-xs);
 }
 
+.neighbors > button {
+  padding-inline: 0;
+  color: var(--color-primary);
+}
+
 .tool[data-phone] {
   min-inline-size: var(--space-target-touch);
   min-block-size: var(--space-target-touch);

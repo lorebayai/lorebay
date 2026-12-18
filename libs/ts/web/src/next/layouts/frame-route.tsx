@@ -524,6 +524,7 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
+    spacePageLayout: section === "knowledge",
     onNavigate: navigate,
     onSignOut: () => {
       if (signingOut.current) return;

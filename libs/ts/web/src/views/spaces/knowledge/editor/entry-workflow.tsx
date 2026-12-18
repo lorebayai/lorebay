@@ -1,7 +1,10 @@
 "use client";
 
 import { isReleased } from "../../../../capabilities";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   allowedRouteHref,
@@ -447,6 +450,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;
+  // TODO(#718): Remove once Move lands in Entry editor.
   canMove?: boolean;
   impact: ReturnType<typeof ruleImpact>;
   today: string;
@@ -592,21 +596,22 @@ export function EntryEditorActions({
       {!phone && reason}
     </>
   );
+  const dockActions = (
+    <div
+      className={css.phoneDock}
+      role="group"
+      aria-label="Knowledge editor actions"
+    >
+      <Dock>
+        <div className={css.phoneDockActions}>{actions}</div>
+      </Dock>
+    </div>
+  );
   if (workspace) {
-    return (
-      <div
-        className={css.phoneDock}
-        role="group"
-        aria-label="Knowledge editor actions"
-      >
-        <Dock>
-          <div className={css.phoneDockActions}>{actions}</div>
-        </Dock>
-      </div>
-    );
+    return dockActions;
   }
   return phone ? (
-    <Dock>{actions}</Dock>
+    <PhoneWorkspaceFooter>{dockActions}</PhoneWorkspaceFooter>
   ) : (
     <footer className={css.actions}>{actions}</footer>
   );
@@ -896,6 +901,7 @@ export function EntryConfirmation({
   const details = (
     <form
       id={formId}
+      className={css.confirmationForm}
       onSubmit={(event) => {
         event.preventDefault();
         if (
@@ -953,7 +959,9 @@ export function EntryConfirmation({
           ]}
         />
       )}
-      {!takingBack && (base.rule || target.rule) && <p>{impact.text}</p>}
+      {!takingBack && ruleLimit.max > 0 && (base.rule || target.rule) && (
+        <p>{impact.text}</p>
+      )}
       {!takingBack && target.attachment && <p>Attaches {target.attachment}</p>}
       {!takingBack && contributor && (
         <EntryFold title="Preview as approved">
