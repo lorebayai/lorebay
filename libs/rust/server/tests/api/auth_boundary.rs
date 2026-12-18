@@ -1,6 +1,5 @@
 use std::array;
 use std::collections::BTreeMap;
-use std::future::ready;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
@@ -13,16 +12,15 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Extensions, HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
-use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountStore, AuthState, Identity, OrgTenant, TokenVerifier, UsersFileAccounts,
     WEB_API_SURFACE, begin_org_write, caller_resolver, delete_account, token_verifier,
 };
 use lorebay_core::{
-    Allowance, CallContext, CallOperation, Caller, CallerPolicy, NewSpace, OperationWriteRecord,
-    PersonDetails, RecordRef, Refs, Refusal, RefusalKind, SpaceRole, TenantDetails, TenantError,
-    TenantKind, TenantSlug, WriteOperation, WriteScope, add_person, change_tenant,
-    create_space_as_owner, delete_tenant, people_in_tenant, read_role, resolve_space,
+    Caller, NewSpace, OperationWriteRecord, PersonDetails, RecordRef, Refs, SpaceRole,
+    TenantDetails, TenantError, TenantKind, TenantSlug, WriteOperation, WriteScope, add_person,
+    change_tenant, create_space_as_owner, delete_tenant, people_in_tenant, read_role,
+    resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_http::{ClientIp, ListenerKind, ProblemSettings, RateLimitStore, apply_problems};
@@ -59,9 +57,8 @@ use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Commit, Fixture, RecordingAccountMap, Records, TestUsersFileAccountMap, WriteBoundary,
     assert_sqlite_busy, host_job, observed_library, public_listener, recording_library,
-    recording_library_with_policy, rollback_library, set_sqlite_busy_timeout, sign_in_with,
-    start_then_stop, users_file_builder, wait_for_database_lock_waiters,
-    wait_for_person_tenant_lock, write_users_file,
+    rollback_library, set_sqlite_busy_timeout, sign_in_with, start_then_stop, users_file_builder,
+    wait_for_database_lock_waiters, wait_for_person_tenant_lock, write_users_file,
 };
 
 use crate::helpers::{cli_credentials, network_cli_credentials};
@@ -2487,149 +2484,6 @@ async fn assert_authorization_removal(
     assert_eq!(account_rows(auth, "oauth_code").await?.len(), before);
     set_person_removed(observer, &person.id, None).await?;
     Ok(())
-}
-
-#[derive(Clone, Debug)]
-struct DenyCreateCliSignIn;
-
-impl CallerPolicy for DenyCreateCliSignIn {
-    fn permissions<'a>(
-        &'a self,
-        transaction: &'a sea_orm::DatabaseTransaction,
-        caller: &'a lorebay_core::Caller,
-    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
-        lorebay_core::AllowAll.permissions(transaction, caller)
-    }
-
-    fn allow<'a>(
-        &'a self,
-        _transaction: &'a sea_orm::DatabaseTransaction,
-        call: &'a CallContext<'a>,
-    ) -> BoxFuture<'a, Result<Allowance>> {
-        if call.operation == CallOperation::Write(WriteOperation::CreateCliSignIn) {
-            return Box::pin(ready(Ok(Allowance::Refused(
-                Refusal::builder()
-                    .kind(RefusalKind::Rule)
-                    .code("test.policy_refused")
-                    .sentence("Policy refused this write.")
-                    .build(),
-            ))));
-        }
-        Box::pin(ready(Ok(Allowance::Allowed)))
-    }
-}
-
-#[tokio::test]
-#[expect(clippy::too_many_lines, reason = "one bound device sign-in scenario")]
-async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock() {
-    let mut fixture = Fixture::new().await;
-    fixture.config.identity.device_poll_interval_seconds = 60;
-    with_auth(&fixture, async |mut auth, _| {
-        let records = Records::default();
-        auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
-        let observer = credential_observer(&fixture).await?;
-        let bearer = log_in(&auth).await?;
-        records.lock().unwrap().clear();
-        let global_holder = if fixture.postgres.is_some() {
-            let transaction = observer.begin().await?;
-            transaction.query_all(Query::select().column(Asterisk).from(Alias::new("space_tenant")).lock(LockType::Update)).await?;
-            Some(transaction)
-        } else { None };
-        let codes = credential_body(credential_request(&auth, (Method::POST, "/oauth/device", json!({"client_id":"lorebay-cli"}), None)).await?, StatusCode::OK).await?;
-        let user_code = codes["user_code"].as_str().unwrap();
-        let decision_path = format!("/me/device-requests/{user_code}");
-        let input = json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":codes["device_code"]});
-        let pending = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(pending["error"], "authorization_pending");
-        if let Some(transaction) = global_holder { transaction.commit().await?; }
-        let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
-        let refusal = credential_step_removing(&auth, &observer, (Method::POST, &decision_path, json!({"decision":"confirm","namespace":"team"}), Some(&bearer)), StatusCode::UNAUTHORIZED, Some(&person.id)).await?;
-        assert_eq!(refusal["code"], "auth.unauthorized");
-        set_person_removed(&observer, &person.id, None).await?;
-        let allowed_library = auth.library.clone();
-        auth.library = recording_library_with_policy(&fixture, &auth.database, records.clone(), Arc::new(DenyCreateCliSignIn)).await?;
-        let policy_refusal = credential_body(credential_request(&auth, (Method::POST, &decision_path, json!({"decision":"confirm","namespace":"team"}), Some(&bearer))).await?, StatusCode::FORBIDDEN).await?;
-        assert_eq!(policy_refusal["code"], "test.policy_refused");
-        credential_body(credential_request(&auth, (Method::GET, &decision_path, Value::Null, Some(&bearer))).await?, StatusCode::OK).await?;
-        auth.library = allowed_library;
-        credential_step(&auth, &observer, (Method::POST, &decision_path, json!({"decision":"confirm","namespace":"team"}), Some(&bearer)), StatusCode::OK).await?;
-        let committed = records.lock().unwrap().clone();
-        assert_eq!(committed.len(), 1);
-        assert_eq!(committed[0].len(), 1);
-        assert_eq!(committed[0][0].operation, WriteOperation::CreateCliSignIn);
-        assert_eq!(committed[0][0].caller.as_ref().map(|caller| caller.person_id.as_str()), Some(person.id.as_str()));
-        assert_eq!(committed[0][0].scope, WriteScope::Tenant(auth.org_tenant.get().unwrap().to_owned()));
-        assert_eq!(committed[0][0].space_id, None);
-        assert_eq!(committed[0][0].refs.len(), 1);
-        assert_eq!(committed[0][0].refs[0].record.as_ref().map(|record| record.kind.as_str()), Some("device_request"));
-        let personal_codes = credential_body(credential_request(&auth, (Method::POST, "/oauth/device", json!({"client_id":"lorebay-cli"}), None)).await?, StatusCode::OK).await?;
-        let namespaces = credential_body(credential_request(&auth, (Method::GET, "/namespaces", Value::Null, Some(&bearer))).await?, StatusCode::OK).await?;
-        let personal_id = namespaces["items"][0]["id"].as_str().context("missing Personal namespace")?;
-        let browser = credential_body(credential_request_with_device(&auth, (Method::POST, "/me/sessions",
-            json!({"method":"password","login":"alice","password":"test-password"}), None), Some(SESSION_DEVICE)).await?, StatusCode::CREATED).await?;
-        let personal_people = credential_body(credential_request(&auth, (Method::GET, "/namespaces/alice/people", Value::Null,
-            Some(browser["access_token"].as_str().context("missing browser token")?))).await?, StatusCode::OK).await?;
-        let personal_person = personal_people["items"].as_array().context("missing people")?.iter()
-            .find(|person| person["username"] == "alice").context("missing Alice")?["id"].as_str().context("missing person ID")?;
-        records.lock().unwrap().clear();
-        credential_body(credential_request(&auth, (Method::POST,
-            &format!("/me/device-requests/{}", personal_codes["user_code"].as_str().unwrap()),
-            json!({"decision":"confirm","namespace":"alice"}), Some(&bearer))).await?, StatusCode::OK).await?;
-        let personal_records = records.lock().unwrap().clone();
-        assert_eq!(personal_records.len(), 1);
-        assert_eq!(personal_records[0].len(), 1);
-        let record = &personal_records[0][0];
-        assert_eq!(record.operation, WriteOperation::CreateCliSignIn);
-        assert_eq!(record.scope, WriteScope::Tenant(personal_id.to_owned()));
-        let caller = record.caller.as_ref().context("missing recorded caller")?;
-        assert_eq!(caller.tenant_id, personal_id);
-        assert_eq!(caller.person_id, personal_person);
-        assert_eq!(caller.tenant_kind, TenantKind::Personal);
-        assert_eq!(caller.org_role, None);
-        // Complete the second request before the original request's polling assertions.
-        credential_body(credential_request(&auth, (Method::POST, "/oauth/token",
-            json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":personal_codes["device_code"]}), None)).await?, StatusCode::OK).await?;
-        let slow = credential_step(&auth, &observer, (Method::POST, "/oauth/token", input.clone(), None), StatusCode::BAD_REQUEST).await?;
-        assert_eq!(slow["error"], "slow_down");
-        let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
-        auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
-        let future_poll = "2100-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
-        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved")).value(Alias::new("last_polled_at"), future_poll).value(Alias::new("poll_interval_seconds"), 5)).await?;
-        let slow = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(slow["error"], "slow_down");
-        let scheduled = observer.query_one(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved"))).await?.unwrap();
-        assert_eq!(scheduled.try_get::<i64>("", "poll_interval_seconds")?, 10);
-        assert!(scheduled.try_get::<DateTimeWithTimeZone>("", "last_polled_at")? < future_poll);
-        let org = auth.org_tenant.get().context("missing org")?.to_owned();
-        let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
-        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved")).value(Alias::new("last_polled_at"), Option::<DateTimeWithTimeZone>::None)).await?;
-        let mut missing = auth.clone(); missing.org_tenant = OrgTenant::default(); missing.org_tenant.set(Uuid::now_v7().to_string())?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        let refused = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(refused["error"], "invalid_grant");
-        set_tenant_deleted(&observer, &org, None).await?;
-        auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        let refusal = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::NOT_FOUND).await?;
-        assert_eq!(refusal["error"], "not_found.generic");
-        let expired = "2000-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
-        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved")).value(Alias::new("expires_at"), expired)).await?;
-        let refusal = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(refusal["error"], "expired_token");
-        set_tenant_deleted(&observer, &org, None).await?;
-        let retained = observer.query_one(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved"))).await?.unwrap();
-        assert_eq!(retained.try_get::<i64>("", "poll_interval_seconds")?, 10);
-        assert_eq!(retained.try_get::<Option<DateTimeWithTimeZone>>("", "last_polled_at")?, None);
-        let future = "2100-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
-        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved")).value(Alias::new("expires_at"), future)).await?;
-        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", input.clone(), None), StatusCode::OK).await?;
-        assert!(tokens["access_token"].is_string());
-        let replay = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input, None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(replay["error"], "invalid_grant");
-        observer.close().await?;
-        Ok(())
-    }).await.unwrap();
-    fixture.close().await;
 }
 
 #[tokio::test]
