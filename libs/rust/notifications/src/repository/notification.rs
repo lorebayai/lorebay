@@ -379,12 +379,13 @@ fn with_read_state(account_id: Uuid) -> Select<Entity> {
 }
 
 // The id keeps only the event's millisecond; occurrence time is the stored column.
+// Generations of one id share the event's time, and MAX keeps the subquery to one row.
 fn after_position(after: Uuid, newest_first: bool) -> Condition {
     let after_at = SimpleExpr::SubQuery(
         None,
         Box::new(
             Query::select()
-                .column(Column::OccurredAt)
+                .expr(Func::max(Expr::col(Column::OccurredAt)))
                 .from(Entity)
                 .and_where(Column::Id.eq(after))
                 .to_owned()
