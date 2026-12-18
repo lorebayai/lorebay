@@ -3,6 +3,7 @@ use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
+use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
@@ -122,6 +123,7 @@ pub struct AgentFile {
 pub struct AgentFileCompleted {
     #[serde(flatten)]
     pub agent_file: AgentFile,
+    pub task_id: Secret<String>,
     pub task_title: String,
 }
 
@@ -430,12 +432,14 @@ pub(super) async fn insert_registration(
 pub(super) async fn completed(
     transaction: &DatabaseTransaction,
     agent_file: agent_file::Model,
+    task_id: String,
     task_title: String,
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let names = agent_names(transaction, &[agent_file.space_id]).await?;
     let name = agent_name(&names, agent_file.agent_id)?;
     Ok(AgentFileCompleted {
         agent_file: AgentFile::from_row(agent_file, name, &HashMap::new())?,
+        task_id: task_id.into(),
         task_title,
     })
 }

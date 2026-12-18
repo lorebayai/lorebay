@@ -6,7 +6,7 @@ from pathlib import Path
 
 DIRECTORY = Path(__file__).resolve().parent
 WORKSPACE = DIRECTORY.parents[1]
-OPERATORS = {"equals", "contains", "at_least", "nonempty", "count", "absent", "matches"}
+OPERATORS = {"equals", "contains", "at_least", "nonempty", "count", "absent", "matches", "after"}
 
 
 class RunInterrupted(Exception):
@@ -53,7 +53,7 @@ def _validate_rel_paths(paths, label):
 
 def load_scenarios():
     scenarios = [json.loads(path.read_text()) for path in sorted((DIRECTORY / "scenarios").glob("*.json"))]
-    require([row["number"] for row in scenarios] == list(range(1, 16)), "Expected scenarios 1 through 15")
+    require([row["number"] for row in scenarios] == list(range(1, 17)), "Expected scenarios 1 through 16")
     for row in scenarios:
         required = {"number", "name", "harnesses", "roles", "starting_state", "steps", "questions"}
         require(required <= set(row) <= required | {"worktrees", "folders"}, "Invalid scenario fields")
@@ -70,9 +70,16 @@ def load_scenarios():
                 validate_action(action)
         for step in row["steps"]:
             allowed = {
-                "turn", "role", "new_session", "action", "expect", "compact", "workdir", "unreachable", "folder_setup",
+                "turn", "role", "new_session", "session", "renewal_due",
+                "action", "expect", "compact", "workdir", "unreachable", "folder_setup",
             }
             require(set(step) <= allowed, "Unknown step field")
+            if "session" in step:
+                require(isinstance(step["session"], str) and bool(step["session"].strip()), "Invalid step session")
+                require(not step.get("new_session"), "session and new_session cannot combine")
+            if "renewal_due" in step:
+                require(isinstance(step["renewal_due"], bool), "Invalid step renewal_due")
+                require("turn" in step, "renewal_due requires a turn")
             if "folder_setup" in step:
                 fs = step["folder_setup"]
                 require(
@@ -88,7 +95,7 @@ def load_scenarios():
                 require(expectation["op"] in OPERATORS, "Unknown expectation operator")
                 require("label" in expectation and "query" in expectation, "Expectation needs a label and query")
                 validate_query(expectation["query"])
-                if expectation["op"] in {"contains", "absent", "matches"}:
+                if expectation["op"] in {"contains", "absent", "matches", "after"}:
                     require(isinstance(expectation.get("value"), str), "Text expectations need a string")
                 if expectation["op"] in {"count", "at_least"}:
                     require(isinstance(expectation.get("value"), int) and expectation["value"] >= 0,
@@ -114,7 +121,7 @@ def validate_configuration(config):
     require(isinstance(config["namespace"], str)
             and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", config["namespace"]), "Invalid namespace")
     config["output"] = str(outside(config["output"]))
-    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 16)), "Invalid scenario selection")
+    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 17)), "Invalid scenario selection")
     require(config["harnesses"] and set(config["harnesses"]) <= {"claude", "codex"}, "Invalid harness selection")
     require(set(config["people"]) == {"owner", "other", "admin"}, "Configure three CLI people")
     for person in config["people"].values():

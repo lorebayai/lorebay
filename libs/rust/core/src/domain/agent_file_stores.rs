@@ -321,7 +321,13 @@ pub async fn read_started_agent_file(
                 check_scopes(handle.transaction(), caller, &row).await?;
                 if row.completed_at.is_some() {
                     return Ok(StartedAgentFile::Completed(
-                        completed(handle.transaction(), row, task.title).await?,
+                        completed(
+                            handle.transaction(),
+                            row,
+                            encode_task_id(task.random_id),
+                            task.title,
+                        )
+                        .await?,
                     ));
                 }
                 if row.refused_at.is_some() {
@@ -459,7 +465,13 @@ pub async fn complete_agent_file(
     check_scopes(write.transaction(), caller, &row).await?;
     if row.completed_at.is_some() {
         write.finish_without_record();
-        return completed(write.transaction(), row, task.title).await;
+        return completed(
+            write.transaction(),
+            row,
+            encode_task_id(task.random_id),
+            task.title,
+        )
+        .await;
     }
     check_file_report(write.transaction(), &task, caller).await?;
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
@@ -472,9 +484,29 @@ pub async fn complete_agent_file(
     let size = row.received;
     let refs = agent_file_refs(&row);
     let time = reported_at.max(wire_time(task.last_activity_at));
+    let row = persist_completed_file(write.transaction(), row, scanned, time, extracted).await?;
+    let task_id = encode_task_id(task.random_id);
+    let title = record_file_work(write, task, time).await?;
+    write.settle_store(id, Some(size as u64)).await?;
+    write.record(
+        WriteOperation::CompleteAgentFile,
+        &caller.tenant_id,
+        vec![refs],
+    );
+    completed(write.transaction(), row, task_id, title).await
+}
+
+async fn persist_completed_file(
+    transaction: &DatabaseTransaction,
+    row: file::Model,
+    scanned: bool,
+    time: i64,
+    extracted: Option<PreparedText>,
+) -> Result<file::Model, AgentFileError> {
+    let size = row.received;
     let mut row = row.into_active_model();
     if let Some(extracted) = extracted {
-        if !take_bytes(write.transaction(), &extracted.location).await? {
+        if !take_bytes(transaction, &extracted.location).await? {
             return Err(AgentFileError::StoreEnded);
         }
         row.text_storage_key = Set(Some(extracted.location.as_str().to_owned()));
@@ -485,19 +517,11 @@ pub async fn complete_agent_file(
     row.scanned = Set(scanned);
     row.completed_at = Set(Some(stored_time(time)?));
     row.multipart = Set(None);
-    let row = AgentFileRepository::builder()
-        .connection(write.transaction())
+    Ok(AgentFileRepository::builder()
+        .connection(transaction)
         .build()
         .update(row)
-        .await?;
-    let title = record_file_work(write, task, time).await?;
-    write.settle_store(id, Some(size as u64)).await?;
-    write.record(
-        WriteOperation::CompleteAgentFile,
-        &caller.tenant_id,
-        vec![refs],
-    );
-    completed(write.transaction(), row, title).await
+        .await?)
 }
 
 /// Checks the caller and covering tombstones on every whole or range read.

@@ -5,6 +5,7 @@ if sys.version_info < (3, 11):
     raise SystemExit(0)
 
 from collections.abc import Callable
+from contextlib import contextmanager
 import ctypes
 import fcntl
 import hashlib
@@ -12,6 +13,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import ssl
 import subprocess
@@ -30,9 +32,14 @@ import urllib.request
 REQUEST_DEADLINE_SECONDS = 2.5
 BACKOFF_SECONDS = 60.0
 DISCOVERY_TTL_SECONDS = 3600.0
+RENEWAL_INTERVAL_SECONDS = 300.0
+# Exceeds REQUEST_DEADLINE_SECONDS so parallel tool calls deduplicate without locking out a crashed worker.
+RENEWAL_IN_FLIGHT_SECONDS = 10.0
 MAX_SESSIONS = 128
 GIT_TIMEOUT_SECONDS = 0.5
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+MCP_PROTOCOL_VERSION = "2026-07-28"
+LOREBAY_TOOL_RE = re.compile(r"^mcp__.*lorebay__.*$")
 
 
 class _DeadlineExceeded(Exception):
@@ -48,7 +55,34 @@ WORK_TOOLS = frozenset({
     "ask_question",
     "ask_approval",
 })
-SERVER_SCOPED_FIELDS = ("agent_id", "agent_name", "space_id", "space_slug", "tenant", "namespace")
+TASK_LEASE_TOOLS = WORK_TOOLS | frozenset({"upload_file", "link_file"})
+ENDED_TASK_STATES = frozenset({"done", "failed", "canceled"})
+HELD_TASK_STATES = frozenset({"working", "waiting"})
+PRUNE_ERROR_CODES = frozenset({
+    "task.state_invalid",
+    "task.not_found",
+    "not_found.generic",
+    "task.held",
+    "space.sponsor_removed",
+})
+SIGN_IN_STOP_ERROR_CODES = frozenset({
+    "agent_sign_in.ended",
+    "auth.unauthorized",
+    "caller.account_deleted",
+})
+AGENT_TRANSIENT_REFUSAL_CODES = frozenset({"agent.too_many_writes"})
+SERVER_SCOPED_FIELDS = (
+    "agent_id",
+    "agent_name",
+    "space_id",
+    "space_slug",
+    "tenant",
+    "namespace",
+    "tasks",
+    "last_renewed_at",
+    "renewal_in_flight_until",
+    "renewal_cursor",
+)
 AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug")
 
 
@@ -361,18 +395,21 @@ def build_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 
-def http_get_json(
+def _http_json(
+    method: str,
     url: str,
     timeout: float,
     headers: dict[str, str] | None,
     ssl_ctx: ssl.SSLContext,
+    payload: dict[str, Any] | None = None,
 ) -> tuple[int, dict[str, Any] | None]:
     parts = urllib.parse.urlsplit(url)
     opener = urllib.request.build_opener(
         _SingleOriginRedirectHandler((parts.scheme, parts.netloc)),
         urllib.request.HTTPSHandler(context=ssl_ctx),
     )
-    request = urllib.request.Request(url, headers=headers or {}, method="GET")
+    data = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
     try:
         with opener.open(request, timeout=max(0.1, timeout)) as response:
             body = response.read().decode("utf-8", errors="replace")
@@ -388,6 +425,39 @@ def http_get_json(
         except ValueError:
             parsed = None
         return err.code, parsed if isinstance(parsed, dict) else None
+
+
+def http_get_json(
+    url: str,
+    timeout: float,
+    headers: dict[str, str] | None,
+    ssl_ctx: ssl.SSLContext,
+) -> tuple[int, dict[str, Any] | None]:
+    return _http_json("GET", url, timeout, headers, ssl_ctx)
+
+
+def http_post_json(
+    url: str,
+    payload: dict[str, Any],
+    timeout: float,
+    headers: dict[str, str] | None,
+    ssl_ctx: ssl.SSLContext,
+) -> tuple[int, dict[str, Any] | None]:
+    return _http_json("POST", url, timeout, headers, ssl_ctx, payload=payload)
+
+
+@contextmanager
+def _alarm_budget(remaining: float):
+    def _raise_deadline(_signum: int, _frame: Any) -> None:
+        raise _DeadlineExceeded()
+
+    prev_handler = signal.signal(signal.SIGALRM, _raise_deadline)
+    signal.setitimer(signal.ITIMER_REAL, max(0.05, remaining))
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, prev_handler)
 
 
 def discover_api_base(
@@ -567,7 +637,10 @@ def _trip_circuit(circuit_path: Path, mcp_url: str) -> None:
         servers = data.get("servers")
         if not isinstance(servers, dict):
             servers = {}
-        servers[mcp_url] = {"skip_until": skip_until}
+        existing = servers.get(mcp_url)
+        existing_skip = existing.get("skip_until") if isinstance(existing, dict) else None
+        effective_skip = max(skip_until, float(existing_skip)) if isinstance(existing_skip, (int, float)) else skip_until
+        servers[mcp_url] = {"skip_until": effective_skip}
         return {"version": 1, "servers": servers}
 
     update_json_file(circuit_path, mutate)
@@ -662,47 +735,39 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         return 0
 
     ssl_ctx = build_ssl_context()
-
-    def _raise_deadline(_signum: int, _frame: Any) -> None:
-        raise _DeadlineExceeded()
-
-    prev_handler = signal.signal(signal.SIGALRM, _raise_deadline)
-    signal.setitimer(signal.ITIMER_REAL, max(0.05, remaining))
     try:
-        api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
-        if not api_base:
-            if discovery_failed:
+        with _alarm_budget(remaining):
+            api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
+            if not api_base:
+                if discovery_failed:
+                    _trip_circuit(paths["circuit"], mcp_url)
+                return 0
+
+            params: dict[str, str] = {"session_id": session_id}
+            if isinstance(agent_id, str) and agent_id:
+                params["agent_id"] = agent_id
+            if isinstance(space, str) and space:
+                params["space"] = space
+            url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/session-start?{urllib.parse.urlencode(params)}"
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.05:
                 _trip_circuit(paths["circuit"], mcp_url)
-            return 0
+                return 0
 
-        params: dict[str, str] = {"session_id": session_id}
-        if isinstance(agent_id, str) and agent_id:
-            params["agent_id"] = agent_id
-        if isinstance(space, str) and space:
-            params["space"] = space
-        url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/session-start?{urllib.parse.urlencode(params)}"
-
-        remaining = deadline - time.monotonic()
-        if remaining <= 0.05:
-            _trip_circuit(paths["circuit"], mcp_url)
-            return 0
-
-        try:
-            status, body = http_get_json(
-                url,
-                remaining,
-                {"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                ssl_ctx,
-            )
-        except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
-            _trip_circuit(paths["circuit"], mcp_url)
-            return 0
+            try:
+                status, body = http_get_json(
+                    url,
+                    remaining,
+                    {"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                    ssl_ctx,
+                )
+            except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+                _trip_circuit(paths["circuit"], mcp_url)
+                return 0
     except _DeadlineExceeded:
         _trip_circuit(paths["circuit"], mcp_url)
         return 0
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0.0)
-        signal.signal(signal.SIGALRM, prev_handler)
 
     if status >= 500:
         _trip_circuit(paths["circuit"], mcp_url)
@@ -866,36 +931,102 @@ def _merge_entry(entry: dict[str, Any], fields: dict[str, str], namespace: str, 
     return merged
 
 
-def handle_post_tool_use(payload: dict[str, Any]) -> int:
-    harness = detect_harness()
-    if not harness:
-        return 0
-    mcp_url = read_mcp_url(harness)
-    if not mcp_url or not is_allowed_url(mcp_url):
-        return 0
-    namespace = extract_namespace(mcp_url)
-    if not namespace:
-        return 0
-    tool_name = payload.get("tool_name")
-    if not isinstance(tool_name, str) or not tool_name:
-        return 0
-    bare_name = tool_name.rsplit("__", 1)[-1]
-    result = extract_tool_result(payload.get("tool_response"))
-    if result is None:
-        return 0
-    raw_input = payload.get("tool_input")
+def _nonempty_str(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _parse_tool_input(raw_input: Any) -> dict[str, Any] | None:
     if isinstance(raw_input, str):
         try:
             raw_input = json.loads(raw_input)
         except ValueError:
-            raw_input = {}
-    tool_input = raw_input if isinstance(raw_input, dict) else {}
+            return None
+    if raw_input is None:
+        return {}
+    return raw_input if isinstance(raw_input, dict) else None
 
-    session_id = payload.get("session_id") or payload.get("thread_id")
-    session_id = session_id.strip() if isinstance(session_id, str) and session_id.strip() else None
-    raw_cwd = payload.get("cwd")
-    fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
-    paths = state_paths(harness)
+
+def _task_lease_change(
+    bare_name: str,
+    tool_input: dict[str, Any],
+    result: dict[str, Any],
+) -> tuple[str, str] | None:
+    if bare_name not in TASK_LEASE_TOOLS:
+        return None
+    if bare_name == "create_task":
+        parent = _nonempty_str(tool_input.get("parent"))
+        if parent:
+            return ("track", parent)
+        tid = _nonempty_str(result.get("task_id"))
+        return ("track", tid) if tid else None
+    if bare_name == "claim_task":
+        if tool_input.get("renew") is True:
+            return None
+        tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
+        if tid and result.get("state") in HELD_TASK_STATES:
+            return ("track", tid)
+        return None
+    tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
+    if not tid:
+        return None
+    if bare_name == "update_task":
+        state = result.get("state")
+        if state in ENDED_TASK_STATES:
+            return ("remove", tid)
+        if isinstance(state, str) and state not in HELD_TASK_STATES:
+            return None
+    return ("track", tid)
+
+
+def _apply_task_lease_change(
+    updated: dict[str, Any],
+    lease_change: tuple[str, str],
+    tool_input: dict[str, Any],
+    fields: dict[str, str] | None,
+    now: float,
+    result: dict[str, Any] | None = None,
+) -> None:
+    action, tid = lease_change
+    raw_tasks = updated.get("tasks")
+    tasks = dict(raw_tasks) if isinstance(raw_tasks, dict) else {}
+    if action == "remove":
+        tasks.pop(tid, None)
+        if tasks:
+            updated["tasks"] = tasks
+        else:
+            updated.pop("tasks", None)
+        return
+    was_empty = not tasks
+    task_agent_id = (
+        _nonempty_str(tool_input.get("agent_id"))
+        or (fields.get("agent_id") if fields else None)
+        or _nonempty_str(updated.get("agent_id"))
+        or (_nonempty_str(result.get("agent_id")) if result else None)
+    )
+    task_rec: dict[str, Any] = {"touched_at": now}
+    if task_agent_id:
+        task_rec["agent_id"] = task_agent_id
+    tasks[tid] = task_rec
+    updated["tasks"] = tasks
+    if was_empty:
+        updated["last_renewed_at"] = now
+
+
+def _record_lorebay_tool_use(
+    tool_name: str,
+    payload: dict[str, Any],
+    session_id: str | None,
+    fallback_cwd: str,
+    namespace: str,
+    mcp_url: str,
+    paths: dict[str, Path],
+) -> None:
+    result = extract_tool_result(payload.get("tool_response"))
+    if result is None:
+        return
+    bare_name = tool_name.rsplit("__", 1)[-1]
+    parsed_input = _parse_tool_input(payload.get("tool_input"))
+    tool_input = parsed_input if parsed_input is not None else {}
 
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
@@ -907,21 +1038,36 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     save_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else fallback_cwd
 
     fields = _extract_fields(bare_name, tool_input, result, active_session_rec)
-    if fields is None:
-        return 0
+    lease_change = _task_lease_change(bare_name, tool_input, result)
+    if fields is None and lease_change is None:
+        return
 
     if session_id:
         def update_session(doc: dict[str, Any]) -> dict[str, Any]:
             current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
             entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
-            updated = _merge_entry(entry, fields, namespace, mcp_url)
+            if fields is not None:
+                updated = _merge_entry(entry, fields, namespace, mcp_url)
+            else:
+                updated = dict(entry)
+                if _normalize_url(updated.get("server")) != mcp_url:
+                    for key in SERVER_SCOPED_FIELDS:
+                        updated.pop(key, None)
+                updated["tenant"] = namespace
+                updated["server"] = mcp_url
             entry_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
             updated["start_cwd"] = entry_start if isinstance(entry_start, str) and entry_start.strip() else save_cwd
-            updated["updated_at"] = time.time()
+            now = time.time()
+            updated["updated_at"] = now
+            if lease_change is not None:
+                _apply_task_lease_change(updated, lease_change, tool_input, fields, now, result)
             current[session_id] = updated
             return {"version": 1, "sessions": prune_sessions(current)}
 
         update_json_file(paths["sessions"], update_session)
+
+    if fields is None:
+        return
 
     git_loc = git_locations(save_cwd)
     repo_root, worktree_root = git_loc if git_loc else (None, None)
@@ -948,6 +1094,338 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
         return result_doc
 
     update_json_file(paths["choices"], update_choices)
+
+
+def _renewal_due(entry: Any, mcp_url: str, now: float) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    if _normalize_url(entry.get("server")) != mcp_url:
+        return False
+    tasks = entry.get("tasks")
+    if not isinstance(tasks, dict) or not tasks:
+        return False
+    last_renewed = entry.get("last_renewed_at")
+    if isinstance(last_renewed, (int, float)) and now - float(last_renewed) < RENEWAL_INTERVAL_SECONDS:
+        return False
+    in_flight_until = entry.get("renewal_in_flight_until")
+    if isinstance(in_flight_until, (int, float)) and now < float(in_flight_until):
+        return False
+    return True
+
+
+def _finish_renewal(
+    sessions_path: Path,
+    session_id: str,
+    mcp_url: str,
+    *,
+    advance_last_renewed: bool = False,
+    pruned: set[str] | None = None,
+    worker_started_at: float = 0.0,
+    renewal_cursor: str | None = None,
+    update_cursor: bool = False,
+) -> None:
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id)
+        if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+            return doc
+        updated = dict(entry)
+        updated.pop("renewal_in_flight_until", None)
+        if pruned:
+            tasks = updated.get("tasks")
+            if isinstance(tasks, dict):
+                next_tasks = {}
+                for tid, rec in tasks.items():
+                    if tid not in pruned:
+                        next_tasks[tid] = rec
+                        continue
+                    touched_at = rec.get("touched_at") if isinstance(rec, dict) else None
+                    if (
+                        isinstance(touched_at, (int, float))
+                        and not isinstance(touched_at, bool)
+                        and float(touched_at) > worker_started_at
+                    ):
+                        next_tasks[tid] = rec
+                if next_tasks:
+                    updated["tasks"] = next_tasks
+                else:
+                    updated.pop("tasks", None)
+        if update_cursor:
+            if renewal_cursor:
+                updated["renewal_cursor"] = renewal_cursor
+            else:
+                updated.pop("renewal_cursor", None)
+        if advance_last_renewed:
+            now = time.time()
+            updated["last_renewed_at"] = now
+            updated["updated_at"] = now
+        current[session_id] = updated
+        return {"version": 1, "sessions": prune_sessions(current)}
+
+    update_json_file(sessions_path, mutate)
+
+
+def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, mcp_url: str) -> None:
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    if not _renewal_due(sessions.get(session_id), mcp_url, time.time()):
+        return
+    if _circuit_open(paths["circuit"], mcp_url):
+        return
+
+    claimed = {"ok": False}
+
+    def claim_renewal(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id)
+        now = time.time()
+        if not _renewal_due(entry, mcp_url, now):
+            return doc
+        updated = dict(entry)
+        updated["renewal_in_flight_until"] = now + RENEWAL_IN_FLIGHT_SECONDS
+        updated["updated_at"] = now
+        current[session_id] = updated
+        claimed["ok"] = True
+        return {"version": 1, "sessions": prune_sessions(current)}
+
+    update_json_file(paths["sessions"], claim_renewal)
+    if not claimed["ok"]:
+        return
+
+    try:
+        # Codex may run async hooks synchronously, so detach a child worker and close stdio immediately.
+        subprocess.Popen(
+            [sys.executable, "-B", str(Path(__file__).resolve()), "renew-session", harness, session_id, mcp_url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except OSError:
+        _finish_renewal(paths["sessions"], session_id, mcp_url)
+
+
+def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
+    if harness not in ("claude", "codex") or not isinstance(session_id, str) or not session_id.strip():
+        return 0
+    session_id = session_id.strip()
+    normalized_url = _normalize_url(mcp_url)
+    if not normalized_url or not is_allowed_url(normalized_url):
+        return 0
+    mcp_url = normalized_url
+    paths = state_paths(harness)
+
+    if _circuit_open(paths["circuit"], mcp_url):
+        _finish_renewal(paths["sessions"], session_id, mcp_url)
+        return 0
+
+    worker_started_at = time.time()
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    entry = sessions.get(session_id)
+    if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+        _finish_renewal(paths["sessions"], session_id, mcp_url)
+        return 0
+    raw_tasks = entry.get("tasks")
+    if not isinstance(raw_tasks, dict) or not raw_tasks:
+        _finish_renewal(paths["sessions"], session_id, mcp_url)
+        return 0
+    session_agent = _nonempty_str(entry.get("agent_id"))
+    task_items: list[tuple[str, str | None]] = []
+    for tid, rec in raw_tasks.items():
+        if not isinstance(tid, str) or not tid.strip():
+            continue
+        task_agent = _nonempty_str(rec.get("agent_id")) if isinstance(rec, dict) else None
+        task_items.append((tid, task_agent or session_agent))
+    if not task_items:
+        _finish_renewal(paths["sessions"], session_id, mcp_url)
+        return 0
+
+    cursor = _nonempty_str(entry.get("renewal_cursor"))
+    if cursor:
+        for idx, (tid, _agent) in enumerate(task_items):
+            if tid == cursor:
+                task_items = task_items[idx:] + task_items[:idx]
+                break
+
+    token = read_access_token(harness, mcp_url)
+    if not token:
+        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
+        return 0
+
+    pass_deadline = _PROCESS_START + RENEWAL_IN_FLIGHT_SECONDS
+    ssl_ctx = build_ssl_context()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "claim_task",
+    }
+    pruned: set[str] = set()
+    skipped_agents: set[str | None] = set()
+    network_failed = False
+    current_idx = 0
+    failed_idx: int | None = None
+    budget_idx: int | None = None
+
+    try:
+        for current_idx, (task_id, task_agent_id) in enumerate(task_items):
+            if task_agent_id in skipped_agents:
+                continue
+            pass_remaining = pass_deadline - time.monotonic()
+            if pass_remaining < REQUEST_DEADLINE_SECONDS + 0.05:
+                budget_idx = current_idx
+                break
+            arguments: dict[str, Any] = {
+                "task_id": task_id,
+                "renew": True,
+                "session_id": session_id,
+            }
+            if task_agent_id:
+                arguments["agent_id"] = task_agent_id
+            rpc_body = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "claim_task",
+                    "arguments": arguments,
+                    "_meta": {
+                        "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+                        "io.modelcontextprotocol/clientInfo": {"name": "lorebay-plugin", "version": "1"},
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                },
+            }
+            with _alarm_budget(REQUEST_DEADLINE_SECONDS):
+                status, body = http_post_json(mcp_url, rpc_body, REQUEST_DEADLINE_SECONDS, headers, ssl_ctx)
+            if status >= 500:
+                network_failed = True
+                failed_idx = current_idx
+                break
+            if status in (401, 403):
+                break
+            if status != 200 or not isinstance(body, dict):
+                continue
+            res = body.get("result")
+            if not isinstance(res, dict):
+                continue
+            sc = res.get("structuredContent") or res.get("structured_content")
+            if not isinstance(sc, dict):
+                sc = {}
+            if res.get("isError") is True:
+                code = sc.get("code")
+                if code in PRUNE_ERROR_CODES:
+                    pruned.add(task_id)
+                elif code in SIGN_IN_STOP_ERROR_CODES:
+                    break
+                elif code in AGENT_TRANSIENT_REFUSAL_CODES:
+                    skipped_agents.add(task_agent_id)
+                elif isinstance(code, str) and code.startswith("agent."):
+                    pruned.add(task_id)
+            else:
+                state = sc.get("state")
+                if isinstance(state, str) and state not in HELD_TASK_STATES:
+                    pruned.add(task_id)
+    except (_DeadlineExceeded, OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+        network_failed = True
+        failed_idx = current_idx
+
+    resume_idx = (
+        (1 if failed_idx == 0 and len(task_items) > 1 else failed_idx)
+        if failed_idx is not None
+        else budget_idx
+    )
+    next_cursor = None
+    if resume_idx is not None:
+        # Advance past a first-item timeout so one slow task cannot starve later tasks.
+        ordered = task_items[resume_idx:] + task_items[:resume_idx]
+        next_cursor = next((tid for tid, _agent in ordered if tid not in pruned), None)
+    if network_failed:
+        _trip_circuit(paths["circuit"], mcp_url)
+    _finish_renewal(
+        paths["sessions"],
+        session_id,
+        mcp_url,
+        advance_last_renewed=not network_failed,
+        pruned=pruned,
+        worker_started_at=worker_started_at,
+        renewal_cursor=next_cursor,
+        update_cursor=True,
+    )
+    return 0
+
+
+def handle_pre_tool_use(payload: dict[str, Any]) -> int:
+    harness = detect_harness()
+    if not harness:
+        return 0
+    mcp_url = read_mcp_url(harness)
+    if not mcp_url or not is_allowed_url(mcp_url):
+        return 0
+    tool_name = payload.get("tool_name")
+    if not isinstance(tool_name, str) or not LOREBAY_TOOL_RE.match(tool_name):
+        return 0
+    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+    if not session_id:
+        return 0
+    tool_input = _parse_tool_input(payload.get("tool_input"))
+    if tool_input is None:
+        return 0
+
+    updated = dict(tool_input)
+    if updated.get("session_id") != session_id:
+        updated["session_id"] = session_id
+    if not _nonempty_str(updated.get("agent_id")):
+        paths = state_paths(harness)
+        sessions_doc = read_json(paths["sessions"])
+        sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+        entry = sessions.get(session_id)
+        if isinstance(entry, dict) and _normalize_url(entry.get("server")) == mcp_url:
+            bound_agent = _nonempty_str(entry.get("agent_id"))
+            if bound_agent:
+                updated["agent_id"] = bound_agent
+    if updated == tool_input:
+        return 0
+
+    hook_specific: dict[str, Any] = {
+        "hookEventName": "PreToolUse",
+        "updatedInput": updated,
+    }
+    if harness == "codex" or (harness == "claude" and payload.get("permission_mode") == "auto"):
+        # Codex ignores updatedInput without permissionDecision (MCP approvals still prompt);
+        # Claude auto mode refuses modified calls without it, while other Claude modes still prompt.
+        hook_specific["permissionDecision"] = "allow"
+    sys.stdout.write(json.dumps({"hookSpecificOutput": hook_specific}, separators=(",", ":")) + "\n")
+    return 0
+
+
+def handle_post_tool_use(payload: dict[str, Any]) -> int:
+    harness = detect_harness()
+    if not harness:
+        return 0
+    mcp_url = read_mcp_url(harness)
+    if not mcp_url or not is_allowed_url(mcp_url):
+        return 0
+    namespace = extract_namespace(mcp_url)
+    if not namespace:
+        return 0
+    tool_name = payload.get("tool_name")
+    if not isinstance(tool_name, str) or not tool_name:
+        return 0
+
+    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+    paths = state_paths(harness)
+
+    if LOREBAY_TOOL_RE.match(tool_name):
+        raw_cwd = payload.get("cwd")
+        fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
+        _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, namespace, mcp_url, paths)
+    if session_id:
+        _maybe_spawn_renewal(harness, paths, session_id, mcp_url)
     return 0
 
 
@@ -955,6 +1433,10 @@ def main() -> int:
     if len(sys.argv) < 2:
         return 0
     mode = sys.argv[1]
+    if mode == "renew-session":
+        if len(sys.argv) < 5:
+            return 0
+        return handle_renew_session(sys.argv[2], sys.argv[3], sys.argv[4])
     raw = sys.stdin.read()
     if not raw.strip():
         return 0
@@ -966,6 +1448,8 @@ def main() -> int:
         return 0
     if mode == "session-start":
         return handle_session_start(payload)
+    if mode == "pre-tool-use":
+        return handle_pre_tool_use(payload)
     if mode == "post-tool-use":
         return handle_post_tool_use(payload)
     return 0
