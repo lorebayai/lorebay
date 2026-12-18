@@ -3,28 +3,36 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lorebay_core::LibraryState;
+use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::Database;
-use lorebay_types::{Clock, Parts, Released};
+use lorebay_types::{Bases, Clock, Parts, Released};
 use tracing::error;
 use typed_builder::TypedBuilder;
+use url::Url;
 
-use crate::{Config, DEFAULT_DIGEST_TIMER, DigestTimer, Notifier, TypeRegistry, UnsubscribeKeys};
+use crate::{
+    Config, DEFAULT_DIGEST_TIMER, DigestTimer, Notifier, RecipientDirectory, TypeRegistry,
+    UnsubscribeKeys,
+};
 
 /// What the Inbox, notification settings, and unsubscribe routes share.
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NotificationsState {
+    pub bus: Arc<dyn LiveBus>,
     pub clock: Arc<dyn Clock>,
     pub database: Database,
     #[builder(default = DEFAULT_DIGEST_TIMER)]
     pub digest_timer: Duration,
+    pub directory: Arc<dyn RecipientDirectory>,
     pub library: LibraryState,
     pub notifier: Arc<dyn Notifier>,
     pub registry: Arc<TypeRegistry>,
     pub released: Released,
     #[builder(default = None)]
     pub unsubscribe_keys: Option<UnsubscribeKeys>,
+    #[builder(default = None)]
+    pub web_base: Option<Url>,
 }
 
 impl Debug for NotificationsState {
@@ -33,6 +41,7 @@ impl Debug for NotificationsState {
             .debug_struct("NotificationsState")
             .field("digest_timer", &self.digest_timer)
             .field("has_unsubscribe_keys", &self.unsubscribe_keys.is_some())
+            .field("has_web_base", &self.web_base.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -56,9 +65,15 @@ pub fn state(parts: &Parts) -> Result<NotificationsState> {
         },
     };
     Ok(NotificationsState::builder()
+        .bus(parts.get::<Arc<dyn LiveBus>>().context("missing LiveBus")?)
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .database(parts.get::<Database>().context("missing Database")?)
         .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)
+        .directory(
+            parts
+                .get::<Arc<dyn RecipientDirectory>>()
+                .context("missing RecipientDirectory")?,
+        )
         .library(
             parts
                 .get::<LibraryState>()
@@ -76,5 +91,6 @@ pub fn state(parts: &Parts) -> Result<NotificationsState> {
         )
         .released(parts.get::<Released>().context("missing Released")?)
         .unsubscribe_keys(unsubscribe_keys)
+        .web_base(Some(parts.get::<Bases>().context("missing Bases")?.web))
         .build())
 }

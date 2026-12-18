@@ -1614,7 +1614,9 @@ post /v1/namespaces/{namespace}/agents/{agent}/ok web_api public
 get /v1/namespaces/{namespace}/agents/{agent}/prompt web_api public
 get /v1/namespaces/{namespace}/agents/{agent}/session-start web_api public
 get /v1/namespaces/{namespace}/audit-events web_api,audit_log public
+get /v1/namespaces/{namespace}/inbox web_api,inbox public
 get /v1/namespaces/{namespace}/inbox/counts web_api,inbox internal-only
+get /v1/namespaces/{namespace}/inbox/{update} web_api,inbox public
 get /v1/namespaces/{namespace}/links/{token} oauth internal-only
 get /v1/namespaces/{namespace}/people web_api public
 post /v1/namespaces/{namespace}/people web_api internal

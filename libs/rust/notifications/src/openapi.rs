@@ -2,6 +2,10 @@ use lorebay_http::set_openapi_bearer_auth;
 use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
+use crate::inbox::{
+    InboxActionResponse, InboxListItemResponse, InboxNamedResponse, InboxPageResponse,
+    InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
+};
 use crate::routes;
 use crate::settings::{
     ChangeDigestSettingsRequest, ChangeNotificationSettingsRequest, DigestSettingsResponse,
@@ -9,7 +13,7 @@ use crate::settings::{
 };
 use crate::{Category, Choice, DigestFrequency};
 
-/// The Inbox counts, notification settings, and signed-out unsubscribe contract.
+/// The Inbox, notification settings, and signed-out unsubscribe contract.
 pub fn openapi() -> Document {
     let mut document = NotificationsDocument::openapi();
     set_openapi_bearer_auth(&mut document);
@@ -20,6 +24,8 @@ pub fn openapi() -> Document {
 #[openapi(
     paths(
         routes::counts,
+        routes::list,
+        routes::show,
         routes::get_notification_settings,
         routes::change_notification_settings,
     ),
@@ -30,6 +36,13 @@ pub fn openapi() -> Document {
         Choice,
         DigestFrequency,
         DigestSettingsResponse,
+        InboxActionResponse,
+        InboxListItemResponse,
+        InboxNamedResponse,
+        InboxPageResponse,
+        InboxRecordResponse,
+        InboxSpaceResponse,
+        InboxUpdateResponse,
         NotificationSettingsResponse,
         UnsubscribeResponse,
         UnsubscribeTokenRequest,
