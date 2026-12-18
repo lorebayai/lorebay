@@ -19,6 +19,7 @@ type Action =
 
 type Outcome = WriteOutcome & {
   retry?: () => void;
+  readAgain?: boolean;
   fields?: Partial<Record<"path" | "summary", string>>;
 };
 
@@ -34,6 +35,7 @@ export function usePersonalContextSession(source: PersonalContextSource) {
   const [readFailure, setReadFailure] = useState<WriteOutcome>();
   const [pending, setPending] = useState<Action>();
   const [outcome, setOutcome] = useState<Outcome>();
+  const [shareUncertain, setShareUncertain] = useState(false);
 
   async function fetchDocument({ signal }: AbortController) {
     return source.read(signal).catch(() => undefined);
@@ -77,12 +79,15 @@ export function usePersonalContextSession(source: PersonalContextSource) {
       const result = await call().catch(() => undefined);
       if (isOver(current)) return;
       const keepsText =
-        action === "preview-delete" || action === "preview-share";
+        action === "preview-delete" ||
+        action === "preview-share" ||
+        action === "share";
       const outdated =
         result != null &&
         !result.ok &&
         (result.code === "knowledge.context_changed" ||
-          result.code === "knowledge.proposal_changed");
+          ((action === "approve" || action === "decline") &&
+            result.code === "not_found.generic"));
       if (result?.ok ? !keepsText : outdated) {
         // One render takes the fresh text and the next step together.
         const fresh = await fetchDocument(current);
@@ -96,15 +101,17 @@ export function usePersonalContextSession(source: PersonalContextSource) {
         setOutcome({
           kind: "refused",
           message: result.detail,
+          readAgain: result.code === "knowledge.context_changed" || undefined,
           fields: result.fields,
         });
-      else if (action === "share")
+      else if (action === "share") {
+        setShareUncertain(true);
         setOutcome({
           kind: "unknown",
           message:
             "No answer came back. It may have gone through — reload before trying again.",
         });
-      else
+      } else
         setOutcome({
           kind: "failed",
           message: "No answer came back.",
@@ -120,10 +127,12 @@ export function usePersonalContextSession(source: PersonalContextSource) {
     readFailure,
     pending,
     outcome,
+    shareUncertain,
     run,
     readAgain: () => {
       const current = opening.current;
       if (!current || isOver(current) || busy.current) return;
+      setOutcome(undefined);
       setReadFailure(undefined);
       void read();
     },

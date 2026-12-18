@@ -15,9 +15,10 @@ export type PersonalContextWriter =
   ({ kind: "person" } & Person) | PersonalContextAgent;
 
 export type PersonalContextProposal = {
+  id: string;
   text: string;
-  writer: PersonalContextWriter;
-  at: string;
+  writer: PersonalContextAgent;
+  createdAt: string;
 };
 
 export type PersonalContextDocument = {
@@ -37,7 +38,9 @@ export type PersonalContextRemoval = {
   line: number;
 };
 
+/** Lines picked from Personal context to propose as a Knowledge entry. Line numbers count from 1 and include both ends. */
 export type PersonalContextShare = {
+  revision: string;
   firstLine: number;
   lastLine: number;
   path: string;
@@ -73,14 +76,12 @@ export type PersonalContextSource = {
   ) => Promise<ActionResult<{ removed: readonly PersonalContextRemoval[] }>>;
   previewDelete: (input: Based) => Promise<ActionResult<{ effect: string }>>;
   delete: (input: Based) => Promise<ActionResult>;
-  approve: (input: Based) => Promise<ActionResult>;
-  decline: (input: Based) => Promise<ActionResult>;
+  approve: (input: Based & { proposal: string }) => Promise<ActionResult>;
+  decline: (input: Based & { proposal: string }) => Promise<ActionResult>;
   previewShare: (
-    input: Based & PersonalContextShare,
+    input: PersonalContextShare,
   ) => Promise<PersonalContextResult<PersonalContextSharePreview>>;
-  share: (
-    input: Based & PersonalContextShare,
-  ) => Promise<PersonalContextResult>;
+  share: (input: PersonalContextShare) => Promise<PersonalContextResult>;
 };
 
 /** "clear" is a writer in an archived or held space. `reason` says why the rest is missing. */
@@ -103,7 +104,7 @@ export function textIn(text: string, first: number, last: number) {
 }
 
 export function withoutLines(text: string, first: number, last: number) {
-  const lines = linesOf(text);
+  const lines = normalizeText(text).split("\n");
   const kept = [...lines.slice(0, first - 1), ...lines.slice(last)].join("\n");
   return hasText(kept) ? kept : null;
 }

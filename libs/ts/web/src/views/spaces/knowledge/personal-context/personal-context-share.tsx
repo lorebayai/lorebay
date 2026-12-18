@@ -11,8 +11,9 @@ import {
 import { Input } from "@lorebay/ui/input";
 import { LinePicker, type LineRange } from "@lorebay/ui/line-picker";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { SidePanelActions } from "@lorebay/ui/side-panel";
-import { useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   hasText,
   linesOf,
@@ -34,7 +35,7 @@ import {
 import type { PersonalContextSession } from "./personal-context-session";
 import css from "./personal-context.module.css";
 
-export type SharedLines = PersonalContextShare;
+type ShareDraft = Omit<PersonalContextShare, "revision">;
 
 export function ShareStep({
   session,
@@ -48,7 +49,7 @@ export function ShareStep({
   session: PersonalContextSession;
   source: PersonalContextSource;
   start: PersonalContextDocument;
-  initial?: Partial<PersonalContextShare>;
+  initial?: Partial<ShareDraft>;
   moved: boolean;
   onPreview: (
     preview: PersonalContextSharePreview,
@@ -57,7 +58,7 @@ export function ShareStep({
   ) => void;
   onCancel: () => void;
 }) {
-  const { document, pending, outcome, run } = session;
+  const { document, pending, outcome, run, readAgain } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
   const lines = current.text === null ? [] : linesOf(current.text);
@@ -80,6 +81,7 @@ export function ShareStep({
   const [edited, setEdited] = useState<{ path?: boolean; summary?: boolean }>(
     {},
   );
+  const heading = useRef<HTMLHeadingElement>(null);
   const linesBox = useRef<HTMLDivElement>(null);
   const pathField = useRef<HTMLInputElement>(null);
   const summaryField = useRef<HTMLInputElement>(null);
@@ -99,9 +101,18 @@ export function ShareStep({
     : undefined;
   const pathError = pathMissing ?? pathServerError;
   const summaryError = summaryMissing ?? summaryServerError;
-  const showsFieldError = Boolean(pathServerError || summaryServerError);
+  const hasFieldErrors = Boolean(serverFields?.path || serverFields?.summary);
   const busy = Boolean(pending);
   const previewing = pending === "preview-share";
+
+  function readLinesAgain() {
+    readAgain();
+    const target =
+      linesBox.current?.querySelector<HTMLElement>(
+        "[tabindex='0'], [role='option'], [role='listbox']",
+      ) ?? heading.current;
+    target?.focus({ preventScroll: true });
+  }
 
   function preview() {
     if (current.text === null) return;
@@ -121,6 +132,7 @@ export function ShareStep({
     setTried(false);
     setEdited({});
     const draft: PersonalContextShare = {
+      revision: current.revision,
       firstLine: range.first,
       lastLine: range.last,
       path: path.trim(),
@@ -128,7 +140,7 @@ export function ShareStep({
     };
     void run(
       "preview-share",
-      () => source.previewShare({ revision: current.revision, ...draft }),
+      () => source.previewShare(draft),
       (result) => {
         onPreview(result, draft, current);
       },
@@ -136,9 +148,14 @@ export function ShareStep({
   }
 
   return (
-    <PanelStep title="Propose to Knowledge" moved={moved}>
-      {changed && !showsFieldError && (
-        <StepOutcome session={session} onRetry={preview} />
+    <PanelStep title="Propose to Knowledge" moved={moved} headingRef={heading}>
+      {changed && (
+        <StepOutcome
+          session={session}
+          hideOutcome={hasFieldErrors}
+          onRetry={preview}
+          onReadAgain={readLinesAgain}
+        />
       )}
       {current.text === null ? (
         <p className={css.empty}>No Personal context in this space.</p>
@@ -172,7 +189,9 @@ export function ShareStep({
           }}
         />
         <FieldDescription>
-          Folder and page name in this space’s Knowledge library.
+          <bdi dir="auto">
+            Folder and page name in this space’s Knowledge library.
+          </bdi>
         </FieldDescription>
         {pathError && <FieldError match>{pathError}</FieldError>}
       </Field>
@@ -191,8 +210,13 @@ export function ShareStep({
         />
         {summaryError && <FieldError match>{summaryError}</FieldError>}
       </Field>
-      {!changed && !showsFieldError && (
-        <StepOutcome session={session} onRetry={preview} />
+      {!changed && (
+        <StepOutcome
+          session={session}
+          hideOutcome={hasFieldErrors}
+          onRetry={preview}
+          onReadAgain={readLinesAgain}
+        />
       )}
       <SidePanelActions
         other={
@@ -226,7 +250,8 @@ export function SharePreview({
   preview,
   moved,
   onSent,
-  onBack,
+  onCancel,
+  onReadAgain,
 }: {
   session: PersonalContextSession;
   source: PersonalContextSource;
@@ -235,14 +260,15 @@ export function SharePreview({
   preview: PersonalContextSharePreview;
   moved: boolean;
   onSent: (from: PersonalContextDocument) => void;
-  onBack: () => void;
+  onCancel: () => void;
+  onReadAgain: () => void;
 }) {
-  const { document, pending, outcome, run } = session;
+  const { document, pending, outcome, shareUncertain, run } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
   const busy = Boolean(pending);
   const sending = pending === "share";
-  const uncertain = outcome?.kind === "unknown";
+  const uncertain = outcome?.kind === "unknown" || shareUncertain;
 
   return (
     <PanelStep title="Review before sending" moved={moved}>
@@ -261,11 +287,23 @@ export function SharePreview({
       <Notice tone="info" variant="boxed">
         {preview.audience}
       </Notice>
-      <StepOutcome session={session} />
+      {outcome || !shareUncertain ? (
+        <StepOutcome session={session} onReadAgain={onReadAgain} />
+      ) : (
+        <div className={css.outcome}>
+          <OutcomeLine
+            outcome={{
+              kind: "unknown",
+              message:
+                "No answer came back. It may have gone through — reload before trying again.",
+            }}
+          />
+        </div>
+      )}
       <SidePanelActions
         other={
-          <Button size="page-action" disabled={busy} onClick={onBack}>
-            Back
+          <Button size="page-action" disabled={busy} onClick={onCancel}>
+            Cancel
           </Button>
         }
         main={
@@ -278,7 +316,7 @@ export function SharePreview({
             onClick={() => {
               void run(
                 "share",
-                () => source.share({ revision: start.revision, ...share }),
+                () => source.share({ ...share, revision: start.revision }),
                 () => {
                   onSent(document ?? start);
                 },
@@ -301,6 +339,7 @@ export function SentStep({
   moved,
   confirming,
   agents,
+  headingRef,
   deleteButtonRef,
   onKeep,
   onRemoved,
@@ -313,12 +352,13 @@ export function SentStep({
   moved: boolean;
   confirming: boolean;
   agents: LinkToAgents;
+  headingRef: RefObject<HTMLHeadingElement | null>;
   deleteButtonRef: RefObject<HTMLButtonElement | null>;
   onKeep: () => void;
   onRemoved: (removed: readonly PersonalContextRemoval[]) => void;
   onDelete: () => void;
 }) {
-  const { document, pending, run } = session;
+  const { document, pending, run, readAgain } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
   const rest =
@@ -328,6 +368,14 @@ export function SentStep({
   const busy = Boolean(pending);
   const saving = pending === "save";
   const deleting = pending === "preview-delete";
+  const wasChanged = useRef(changed);
+
+  useEffect(() => {
+    if (!wasChanged.current && changed && !confirming) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+    wasChanged.current = changed;
+  }, [changed, confirming, headingRef]);
 
   function remove() {
     if (rest === null) return;
@@ -341,10 +389,16 @@ export function SentStep({
   }
 
   return (
-    <PanelStep title="Sent for review" moved={moved}>
+    <PanelStep title="Sent for review" moved={moved} headingRef={headingRef}>
       {changed ? (
         <>
-          <StepOutcome session={session} />
+          <StepOutcome
+            session={session}
+            onReadAgain={() => {
+              onKeep();
+              readAgain();
+            }}
+          />
           <p className={css.disclosure}>
             Personal context changed after these lines were sent. Keep the
             current text and check it before removing anything.
@@ -361,8 +415,8 @@ export function SentStep({
         <>
           <p className={css.disclosure}>
             {rest === null
-              ? "You shared all of your Personal context. Remove Personal context from this space?"
-              : "Remove those lines from Personal context, or keep them?"}
+              ? "You shared all of your Personal context. Delete Personal context from this space?"
+              : "Remove these lines from Personal context?"}
           </p>
           {rest !== null && (
             <>
@@ -395,7 +449,7 @@ export function SentStep({
                   loading={deleting}
                   onClick={onDelete}
                 >
-                  Remove everything
+                  Delete
                 </Button>
               ) : (
                 <Button

@@ -291,7 +291,9 @@ async function fillShare(
 
 export const Suggestion: Story = {
   ...story("suggestion", async (panel) => {
+    await expect(await panel.findByText("Current text")).toBeVisible();
     await panel.findByText("Proposed text");
+    await panel.findByText(/If you approve:/u);
     await panel.findByRole("button", { name: "Approve" });
   }),
   name: "Suggestion waiting",
@@ -303,8 +305,10 @@ export const SuggestionPhone: Story = {
 
 export const FirstSuggestion: Story = {
   ...story("suggestion-empty", async (panel) => {
+    await expect(await panel.findByText("Current text")).toBeVisible();
     await panel.findByText("No Personal context in this space.");
     await panel.findByText("Proposed text");
+    await panel.findByText(/If you approve:/u);
   }),
   name: "Suggestion with no saved text",
 };
@@ -371,7 +375,9 @@ export const PathTaken: Story = {
       summary: "Quote partner prices in whole euros.",
     });
     await press(panel, "Preview");
-    await panel.findByText('The path "pricing/discounts" already exists.');
+    await panel.findByText(
+      "An entry already holds pricing/discounts. Choose another path.",
+    );
   }),
   name: "Path already taken",
 };
@@ -447,7 +453,7 @@ export const RemovingEverything: Story = {
     });
     await press(panel, "Preview");
     await press(panel, "Send for review");
-    await panel.findByRole("button", { name: "Remove everything" });
+    await panel.findByRole("button", { name: "Delete" });
   }),
   name: "Removing every line",
 };
@@ -466,6 +472,7 @@ export const ChangedWhileChoosing: Story = {
     await panel.findByText(
       "Your Personal context changed. Read it again before continuing.",
     );
+    await panel.findByRole("button", { name: "Read it again" });
     await panel.findByText("Choose the first line.");
   }),
   name: "Changed while choosing lines",
@@ -523,4 +530,69 @@ export const ClearsOnClose: Story = {
     await reopened.findByText(/Keep replies to three bullets/u);
   }),
   name: "Closing drops unsent edits",
+};
+
+export const SendUnanswered: Story = {
+  ...story("unanswered", async (panel) => {
+    await fillShare(panel, {
+      path: "sales/partner-discounts",
+      summary: "Require manager approval before offering partner discounts.",
+    });
+    await press(panel, "Preview");
+    await press(panel, "Send for review");
+    await panel.findByText(/No answer came back\. It may have gone through/u);
+    await expect(
+      await panel.findByRole("button", { name: "Send for review" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await press(panel, "Cancel");
+    await press(panel, "Preview");
+    await panel.findByText(/No answer came back\. It may have gone through/u);
+    await expect(
+      await panel.findByRole("button", { name: "Send for review" }),
+    ).toHaveAttribute("aria-disabled", "true");
+  }),
+  name: "Send with no answer",
+};
+export const SendUnansweredPhone: Story = {
+  ...onPhone(SendUnanswered),
+  name: "Send with no answer on a phone",
+};
+
+export const ReadItAgainKeepsShareDraft: Story = {
+  ...story("changed", async (panel) => {
+    await fillShare(panel, {
+      path: "sales/prices-and-names",
+      summary: "How we write prices and name the field app.",
+    });
+    await press(panel, "Preview");
+    await press(panel, "Read it again");
+    await waitFor(() =>
+      expect(panel.queryByText(/Your Personal context changed\./u)).toBeNull(),
+    );
+    await expect(await panel.findByLabelText("Path")).toHaveValue(
+      "sales/prices-and-names",
+    );
+    await expect(await panel.findByLabelText("Summary")).toHaveValue(
+      "How we write prices and name the field app.",
+    );
+  }),
+  name: "Reading again keeps the share draft",
+};
+
+export const PathTakenEditStaysInline: Story = {
+  ...story("saved", async (panel) => {
+    await fillShare(panel, {
+      path: "pricing/discounts",
+      summary: "Quote partner prices in whole euros.",
+    });
+    await press(panel, "Preview");
+    await panel.findByText(
+      "An entry already holds pricing/discounts. Choose another path.",
+    );
+    await userEvent.type(await panel.findByLabelText("Path"), "-v2");
+    await expect(
+      panel.queryByText(/An entry already holds pricing\/discounts/u),
+    ).toBeNull();
+  }),
+  name: "Editing a taken path keeps the form banner clear",
 };

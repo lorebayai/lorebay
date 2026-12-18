@@ -2,6 +2,7 @@ import { agent, world } from "@lorebay/ui/story-data";
 import {
   textIn,
   type PersonalContextAccess,
+  type PersonalContextAgent,
   type PersonalContextDocument,
   type PersonalContextRemoval,
   type PersonalContextWriter,
@@ -21,7 +22,7 @@ const withheld = "[secret removed by Lorebay]";
 const reader = { id: "elena", name: world.me.name };
 const person: PersonalContextWriter = { kind: "person", ...reader };
 
-function agentFor(name: string): PersonalContextWriter {
+function agentFor(name: string): PersonalContextAgent {
   const record = requiredFixture(agent(name), `agent ${name}`);
   return {
     kind: "agent",
@@ -55,7 +56,7 @@ const otherToolText = savedText.replace(
 );
 
 const worstLine =
-  "Antworten immer zweisprachig: Schadensersatzansprüche und Rückerstattungsbedingungen zuerst 🧾, then the summary. https://rowanfield.example/handbook/partner-refunds/outside-the-eu/before-the-holiday-cutoff/approval-thresholds";
+  "Antworten immer zweisprachig: Schadensersatzansprüche und Rückerstattungsbedingungen zuerst (€), then the summary. https://rowanfield.example/handbook/partner-refunds/outside-the-eu/before-the-holiday-cutoff/approval-thresholds";
 const worstText = Array.from(
   Array.from({ length: 12 }, () => worstLine).join("\n"),
 )
@@ -85,9 +86,10 @@ function documentFor(state: string): PersonalContextDocument {
     text: empty ? null : worst ? worstText : savedText,
     ...(hasSuggestion && {
       proposal: {
+        id: "p-1",
         text: worst ? worstSuggestion : suggestedText,
         writer: agentFor("harbor"),
-        at: "2026-11-25T15:10:00Z",
+        createdAt: "2026-11-25T15:10:00Z",
       },
     }),
     writer: empty
@@ -208,32 +210,31 @@ export function samplePersonalContext(state: string): PersonalContextProps {
         keep(null);
         return Promise.resolve({ ok: true, value: undefined });
       },
-      approve: ({ revision }) => {
+      approve: ({ revision, proposal: id }) => {
         if (outdated(revision)) return Promise.resolve(changed);
         const proposal = document.proposal;
-        if (!proposal) {
+        if (!proposal || proposal.id !== id) {
           return Promise.resolve({
             ok: false,
-            code: "knowledge.proposal_changed",
+            code: "not_found.generic",
             detail: proposalChangedText,
           });
         }
         keep(proposal.text, proposal.writer, reader);
         return Promise.resolve({ ok: true, value: undefined });
       },
-      decline: ({ revision }) => {
+      decline: ({ revision, proposal: id }) => {
         if (outdated(revision)) return Promise.resolve(changed);
-        if (!document.proposal) {
+        const proposal = document.proposal;
+        if (!proposal || proposal.id !== id) {
           return Promise.resolve({
             ok: false,
-            code: "knowledge.proposal_changed",
+            code: "not_found.generic",
             detail: proposalChangedText,
           });
         }
-        revisions += 1;
         document = {
           ...document,
-          revision: `r-${String(revisions)}`,
           proposal: undefined,
         };
         return Promise.resolve({ ok: true, value: undefined });
@@ -245,9 +246,9 @@ export function samplePersonalContext(state: string): PersonalContextProps {
           return Promise.resolve({
             ok: false,
             code: "knowledge.path_taken",
-            detail: `The path "${normalizedPath}" already exists.`,
+            detail: `An entry already holds ${normalizedPath}. Choose another path.`,
             fields: {
-              path: `The path "${normalizedPath}" already exists.`,
+              path: `An entry already holds ${normalizedPath}. Choose another path.`,
             },
           });
         }
@@ -259,7 +260,7 @@ export function samplePersonalContext(state: string): PersonalContextProps {
             path: normalizedPath,
             summary: cleanSummary.text,
             body: textIn(document.text ?? "", firstLine, lastLine),
-            audience: `Reviewers in ${spaceName} see this proposal first. Everyone with access to ${spaceName} can read it once approved.`,
+            audience: `Your party and people who can decide the change can review it when you send it. Everyone in ${spaceName} can read it after approval.`,
             removed: cleanSummary.removed,
           },
         });

@@ -128,11 +128,21 @@ function ReadStep({
     headingRef.current?.focus({ preventScroll: true });
   }, [document, headingRef]);
 
+  const hasProposal = Boolean(document?.proposal);
+  const hadProposal = useRef(hasProposal);
+  useEffect(() => {
+    // Move focus to the section heading if a pending suggestion vanishes before an action bar refocuses.
+    if (hadProposal.current && !hasProposal && !confirming) {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+    hadProposal.current = hasProposal;
+  }, [confirming, hasProposal, headingRef]);
+
   const writes = access.kind === "write";
   return (
     <PanelStep
       title="Current text"
-      titleHidden
+      titleHidden={!hasProposal}
       moved={moved && !readFailure}
       headingRef={headingRef}
     >
@@ -221,7 +231,7 @@ function ReadStep({
               <h3>Proposed text</h3>
               <WriterLine
                 writer={document.proposal.writer}
-                at={document.proposal.at}
+                at={document.proposal.createdAt}
                 now={now}
               />
               {document.text === null ? (
@@ -238,12 +248,25 @@ function ReadStep({
             </div>
           )}
           {writes && document.proposal && (
-            <SaveDisclosure text={document.disclosure} agents={agents} />
+            <SaveDisclosure
+              lead="If you approve:"
+              text={document.disclosure}
+              agents={agents}
+            />
           )}
           {access.kind !== "write" && (
             <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
           )}
-          {!confirming && <StepOutcome session={session} />}
+          {!confirming && (
+            <StepOutcome
+              session={session}
+              onReadAgain={() => {
+                retried.current = true;
+                headingRef.current?.focus({ preventScroll: true });
+                readAgain();
+              }}
+            />
+          )}
           {(writes || access.kind === "clear") && document.proposal && (
             <SidePanelActions
               onPhone="inline"
@@ -293,8 +316,10 @@ function EditStep({
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(start.text ?? "");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const latestHeading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const { document, pending, run } = session;
+  const { document, pending, run, readAgain } = session;
   const current = document ?? start;
   const changed = current.revision !== start.revision;
   const count = characterCount(draft);
@@ -332,12 +357,30 @@ function EditStep({
     field.current?.focus();
   }, []);
 
+  function readLatestAgain() {
+    readAgain();
+    (latestHeading.current ?? heading.current)?.focus({ preventScroll: true });
+  }
+
   return (
-    <PanelStep title="Edit Personal context" titleHidden moved={false}>
-      {changed && <StepOutcome session={session} onRetry={save} />}
+    <PanelStep
+      title="Edit Personal context"
+      titleHidden
+      moved={false}
+      headingRef={heading}
+    >
+      {changed && (
+        <StepOutcome
+          session={session}
+          onRetry={save}
+          onReadAgain={readLatestAgain}
+        />
+      )}
       {changed && (
         <div className={css.version}>
-          <h3>Latest saved text</h3>
+          <h3 ref={latestHeading} tabIndex={-1}>
+            Latest saved text
+          </h3>
           {current.text === null ? (
             <p className={css.empty}>No Personal context in this space.</p>
           ) : (
@@ -369,7 +412,13 @@ function EditStep({
         {problem && <FieldError match>{problem}</FieldError>}
       </Field>
       <SaveDisclosure text={current.disclosure} agents={agents} />
-      {!changed && <StepOutcome session={session} onRetry={save} />}
+      {!changed && (
+        <StepOutcome
+          session={session}
+          onRetry={save}
+          onReadAgain={readLatestAgain}
+        />
+      )}
       <SidePanelActions
         other={
           <Button size="page-action" disabled={busy} onClick={onCancel}>
@@ -400,7 +449,7 @@ type Step =
   | {
       kind: "share";
       start: PersonalContextDocument;
-      draft?: Partial<PersonalContextShare>;
+      draft?: Partial<Omit<PersonalContextShare, "revision">>;
     }
   | {
       kind: "preview";
@@ -432,7 +481,8 @@ export function PersonalContextPanel({
   onClose: () => void;
 }) {
   const session = usePersonalContextSession(source);
-  const { document, pending, outcome, run, clearOutcome, end } = session;
+  const { document, pending, outcome, run, readAgain, clearOutcome, end } =
+    session;
   const [{ step, moves }, setView] = useState<{ step: Step; moves: number }>({
     step: { kind: "read", removed: [] },
     moves: 0,
@@ -441,7 +491,7 @@ export function PersonalContextPanel({
     revision: string;
     effect: string;
   }>();
-  const readHeading = useRef<HTMLHeadingElement>(null);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const confirming =
@@ -495,7 +545,7 @@ export function PersonalContextPanel({
           moved={moves > 0}
           confirming={Boolean(confirming)}
           now={now}
-          headingRef={readHeading}
+          headingRef={stepHeading}
           deleteButtonRef={deleteButton}
           retryButtonRef={retryButton}
           onEdit={() => {
@@ -510,22 +560,22 @@ export function PersonalContextPanel({
           }}
           onDelete={previewDeletion}
           onApprove={() => {
-            if (!document || pending) return;
-            const { revision } = document;
+            if (!document?.proposal || pending) return;
+            const { revision, proposal } = document;
             void run(
               "approve",
-              () => source.approve({ revision }),
+              () => source.approve({ revision, proposal: proposal.id }),
               () => {
                 showSaved();
               },
             );
           }}
           onDecline={() => {
-            if (!document || pending) return;
-            const { revision } = document;
+            if (!document?.proposal || pending) return;
+            const { revision, proposal } = document;
             void run(
               "decline",
-              () => source.decline({ revision }),
+              () => source.decline({ revision, proposal: proposal.id }),
               () => {
                 showSaved();
               },
@@ -573,7 +623,7 @@ export function PersonalContextPanel({
           onSent={(from) => {
             go({ kind: "sent", start: from, share: step.share });
           }}
-          onBack={() => {
+          onCancel={() => {
             clearOutcome();
             go({
               kind: "share",
@@ -581,8 +631,21 @@ export function PersonalContextPanel({
               draft:
                 document && document.revision !== step.start.revision
                   ? { path: step.share.path, summary: step.share.summary }
-                  : step.share,
+                  : {
+                      firstLine: step.share.firstLine,
+                      lastLine: step.share.lastLine,
+                      path: step.share.path,
+                      summary: step.share.summary,
+                    },
             });
+          }}
+          onReadAgain={() => {
+            go({
+              kind: "share",
+              start: document ?? step.start,
+              draft: { path: step.share.path, summary: step.share.summary },
+            });
+            readAgain();
           }}
         />
       ) : (
@@ -595,6 +658,7 @@ export function PersonalContextPanel({
           moved={moves > 0}
           confirming={Boolean(confirming)}
           agents={agents}
+          headingRef={stepHeading}
           deleteButtonRef={deleteButton}
           onKeep={() => {
             clearOutcome();
@@ -620,7 +684,7 @@ export function PersonalContextPanel({
                 ? deleteButton.current
                 : retryButton.current?.isConnected
                   ? retryButton.current
-                  : readHeading.current
+                  : stepHeading.current
             }
             onOpenChange={(open, details) => {
               if (open) return;
