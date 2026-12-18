@@ -260,13 +260,8 @@ pub async fn record_session_start_floor(
                 .connection(write.transaction())
                 .build();
             let ack = required_ack(&repo, key).await?;
-            if floor_seq > ack.request_floor_seq {
-                use sea_orm::{ActiveModelTrait, IntoActiveModel};
-                let mut active = ack.into_active_model();
-                active.request_floor_seq = Set(floor_seq);
-                active.updated_at = Set(stored_time(write.now_millis()?)?);
-                active.update(write.transaction()).await?;
-            }
+            repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
+                .await?;
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })
@@ -331,9 +326,11 @@ async fn read_session_arrivals(
             if let ArrivalDelivery::Seen(Some(id)) = delivery {
                 ack = acknowledge_session(&repo, key, (person_id, id), ack, now).await?;
             }
-            let mut rows = repo.lock_session_rows(key, ack.seen_seq).await?;
+            // READ COMMITTED gives each query a new snapshot; both scopes must cover one prefix.
+            let bounds = (ack.seen_seq, repo.max_seq(key.tenant_id).await?);
+            let mut rows = repo.lock_session_rows(key, bounds).await?;
             rows.extend(
-                repo.audience_rows(key, person_id, ack.seen_seq, ack.request_floor_seq)
+                repo.audience_rows(key, person_id, bounds, ack.request_floor_seq)
                     .await?,
             );
             rows.sort_by_key(|row| row.seq);
@@ -416,7 +413,7 @@ async fn render_rows(
     }
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
     let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
-    let filtered = filter_rows(caller, &context, &lookups, rows);
+    let filtered = filter_rows(&context, &lookups, rows);
     if filtered.is_empty() {
         return Ok(RenderedArrivals {
             items: Vec::new(),
@@ -793,7 +790,6 @@ async fn load_people_names(
 }
 
 fn filter_rows(
-    caller: &Caller,
     context: &ArrivalContext,
     lookups: &LoadedLookups,
     rows: Vec<agent_arrival::Model>,
@@ -807,12 +803,11 @@ fn filter_rows(
         }
     }
     rows.into_iter()
-        .filter(|row| row_reaches_caller(caller, context, lookups, row, &latest_request_seq))
+        .filter(|row| row_reaches_caller(context, lookups, row, &latest_request_seq))
         .collect()
 }
 
 fn row_reaches_caller(
-    caller: &Caller,
     context: &ArrivalContext,
     lookups: &LoadedLookups,
     row: &agent_arrival::Model,
@@ -828,8 +823,8 @@ fn row_reaches_caller(
         return false;
     }
     match row.kind.as_str() {
-        "handoff" => handoff_reaches_caller(caller, lookups, row),
-        "answer" => answer_reaches_caller(caller, lookups, row),
+        "handoff" => handoff_reaches_caller(lookups, row),
+        "answer" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => row
             .task_id
             .is_some_and(|id| lookups.tasks.contains_key(&id)),
@@ -855,11 +850,7 @@ fn space_reaches_non_request(
         && context.join_answer_spaces.contains(&space)
 }
 
-fn handoff_reaches_caller(
-    _caller: &Caller,
-    lookups: &LoadedLookups,
-    row: &agent_arrival::Model,
-) -> bool {
+fn handoff_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
     let Some(req) = row.request_id.and_then(|id| lookups.requests.get(&id)) else {
         return false;
     };
@@ -872,11 +863,7 @@ fn handoff_reaches_caller(
     !row.source_id.is_some_and(|source| source != assignment.id)
 }
 
-fn answer_reaches_caller(
-    _caller: &Caller,
-    lookups: &LoadedLookups,
-    row: &agent_arrival::Model,
-) -> bool {
+fn answer_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
     row.request_id
         .is_some_and(|id| lookups.requests.contains_key(&id))
 }

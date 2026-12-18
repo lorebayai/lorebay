@@ -554,7 +554,7 @@ impl LibraryState {
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
-            pending_arrival_moves: BTreeSet::new(),
+            pending_arrival_moves: BTreeMap::new(),
             pending_arrivals: Vec::new(),
         };
         // Domain callbacks must not inflate every enclosing transaction future.
@@ -965,7 +965,7 @@ pub struct Write<'a> {
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
     pub(crate) join_new_agent: bool,
-    pending_arrival_moves: BTreeSet<(Uuid, Uuid, Uuid)>,
+    pending_arrival_moves: BTreeMap<(Uuid, Uuid, Uuid), (Uuid, String)>,
     pending_arrivals: Vec<(Uuid, NewArrival)>,
 }
 
@@ -1007,14 +1007,14 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
         .pending_arrivals
         .iter()
         .filter_map(|(_, item)| item.task_id)
-        .chain(write.pending_arrival_moves.iter().map(|(_, _, task)| *task))
+        .chain(write.pending_arrival_moves.keys().map(|(_, _, task)| *task))
         .collect();
     let tasks = TaskRepository::builder()
         .connection(write.transaction)
         .build()
         .share_ids(&task_ids.into_iter().collect::<Vec<_>>())
         .await?;
-    let request_ids: Vec<_> = write
+    let request_ids: BTreeSet<_> = write
         .pending_arrivals
         .iter()
         .filter_map(|(_, item)| item.request_id)
@@ -1022,19 +1022,13 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
     PersonRequestRepository::builder()
         .connection(write.transaction)
         .build()
-        .share_ids(&request_ids)
+        .share_ids(&request_ids.into_iter().collect::<Vec<_>>())
         .await?;
     let scopes: Vec<_> = write
         .pending_arrival_moves
         .iter()
-        .filter_map(|&(tenant, agent, task)| {
-            let row = tasks
-                .iter()
-                .find(|row| row.id == task && row.holder == Some(agent))?;
-            let (sign_in, session) = row
-                .holding_sign_in_id
-                .zip(row.holding_session_key.clone())?;
-            Some((tenant, agent, task, sign_in, session))
+        .map(|(&(tenant, agent, task), (sign_in, session))| {
+            (tenant, agent, task, *sign_in, session.clone())
         })
         .collect();
     let repo = AgentArrivalRepository::builder()
@@ -1043,7 +1037,18 @@ async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
     let moved = repo.lock_movable(&scopes).await?;
     let mut by_tenant: BTreeMap<Uuid, (Vec<agent_arrival::Model>, Vec<NewArrival>)> =
         BTreeMap::new();
-    for row in moved {
+    for mut row in moved {
+        let target = row
+            .agent_id
+            .zip(row.task_id)
+            .and_then(|(agent, task)| {
+                write
+                    .pending_arrival_moves
+                    .get(&(row.tenant_id, agent, task))
+            })
+            .ok_or_else(|| sea_orm::DbErr::Custom("Arrival move target is missing".into()))?;
+        row.target_sign_in_id = Some(target.0);
+        row.target_session_key = Some(target.1.clone());
         by_tenant.entry(row.tenant_id).or_default().0.push(row);
     }
     for (tenant, item) in take(&mut write.pending_arrivals) {
@@ -1066,13 +1071,9 @@ async fn flush_tenant_arrivals(
         .map_err(|_| sea_orm::DbErr::Custom("Too many arrivals".into()))?;
     let mut seq = repo.allocate_seq(tenant, count).await?;
     for row in moved {
-        let target = tasks
-            .iter()
-            .find(|task| Some(task.id) == row.task_id)
-            .and_then(|task| {
-                task.holding_sign_in_id
-                    .zip(task.holding_session_key.as_deref())
-            })
+        let target = row
+            .target_sign_in_id
+            .zip(row.target_session_key.as_deref())
             .ok_or_else(|| sea_orm::DbErr::Custom("Arrival move target is missing".into()))?;
         repo.move_rows(&row, seq, target).await?;
         seq += 1;
@@ -1737,9 +1738,15 @@ impl Write<'_> {
             .extend(items.into_iter().map(|item| (tenant_id, item)));
     }
 
-    pub(crate) fn queue_arrival_move(&mut self, tenant_id: Uuid, agent_id: Uuid, task_id: Uuid) {
-        self.pending_arrival_moves
-            .insert((tenant_id, agent_id, task_id));
+    pub(crate) fn queue_arrival_move(&mut self, task: &space_task::Model) {
+        if let (Some(agent), Some(sign_in), Some(session)) = (
+            task.holder,
+            task.holding_sign_in_id,
+            task.holding_session_key.as_ref(),
+        ) {
+            self.pending_arrival_moves
+                .insert((task.tenant_id, agent, task.id), (sign_in, session.clone()));
+        }
     }
 
     pub(crate) fn clear_pending_arrivals_for_task(
@@ -1749,7 +1756,7 @@ impl Write<'_> {
         deleted_requests: &[Uuid],
     ) {
         self.pending_arrival_moves
-            .retain(|&(pending_tenant, _, pending_task)| {
+            .retain(|&(pending_tenant, _, pending_task), _| {
                 (pending_tenant, pending_task) != (tenant_id, task_id)
             });
         self.pending_arrivals.retain_mut(|(pending_tenant, item)| {
@@ -1775,7 +1782,7 @@ impl Write<'_> {
 
     pub(crate) fn clear_pending_arrivals_for_tenant(&mut self, tenant_id: Uuid) {
         self.pending_arrival_moves
-            .retain(|&(pending_tenant, _, _)| pending_tenant != tenant_id);
+            .retain(|&(pending_tenant, _, _), _| pending_tenant != tenant_id);
         self.pending_arrivals
             .retain(|(pending_tenant, _)| *pending_tenant != tenant_id);
     }

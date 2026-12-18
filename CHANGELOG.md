@@ -38,8 +38,6 @@ that depends on a crate under `libs/rust/` can observe.
   `record_session_start_floor`, `ArrivalItem`, and `ArrivalsList`;
   `AgentWaiting` adds `arrival_floor_seq`. Auth adds `list_agent_arrivals` and
   `NamedAgentError::Validation`.
-
-
 - Task result verdicts (`accept`, `return`, and `decline`) across the Web API,
   MCP (`accept_task`, `return_task`, and `decline_task` refusing agents on
   reachable spaces with `caller.person_only`), and CLI

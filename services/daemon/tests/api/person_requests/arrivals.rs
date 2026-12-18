@@ -5,9 +5,9 @@ use uuid::Uuid;
 use super::helpers::{approve, body, creation, requests_path, submit};
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for,
-    authorize_for_client, authorize_for_client_with, call, call_error, create_password_session_ok,
-    create_space, create_space_with_slug, invoke, join_agent_in_space, login, named_agent_id,
-    namespace_path, namespace_space_path, request, two_people,
+    authorize_for_client, authorize_for_client_with, call, call_error, confirm_agent_join,
+    create_password_session_ok, create_space, create_space_with_slug, invoke, join_agent_in_space,
+    login, named_agent_id, namespace_path, namespace_space_path, request, two_people,
 };
 use crate::person_requests::actions::person_id;
 use crate::tasks::helpers::{abandon, create as create_task, space_member, tasks_path};
@@ -192,6 +192,51 @@ async fn list_arrivals_gives_each_session_only_its_held_tasks() {
         assert_eq!(arrived["items"][0]["request_id"], question["id"]);
         assert_eq!(
             list_arrivals_mcp(&server, &agent, session, arrived["items"][0]["id"].as_str()).await["items"],
+            json!([])
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ordinary_mcp_error_leaves_arrivals_unacknowledged() {
+    let (server, owner, agent) = fixture().await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    let q = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
+    answer_question(&server, &owner, &q).await;
+    let error = call_error(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":"00000000000000000000000000","session_id":"sess-a"}),
+    )
+    .await;
+    assert_eq!(error["code"], "not_found.generic");
+    assert!(error.get("arrived").is_none(), "{error}");
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 1);
+    assert_eq!(arrived["items"][0]["request_id"], q["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_moves_unacknowledged_answer_to_finishing_session() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-b", None).await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    let q = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
+    answer_question(&server, &owner, &q).await;
+    let finished = call(
+        &server,
+        &agent,
+        "update_task",
+        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"},"review":false,"session_id":"sess-b"}),
+    )
+    .await;
+    assert_eq!(finished["arrived"]["items"][0]["request_id"], q["id"]);
+    for session in ["sess-a", "sess-b"] {
+        assert_eq!(
+            list_arrivals_mcp(&server, &agent, session, None).await["items"],
             json!([])
         );
     }
@@ -735,33 +780,7 @@ async fn add_second_carried_agent(server: &Server, alice: &Value, agent: &Value)
         json!({"name":"Second carried agent","code":prompt["join_code"],"new_agent":true}),
     )
     .await;
-    let short_code = waiting["short_link"]
-        .as_str()
-        .unwrap()
-        .rsplit('/')
-        .next()
-        .unwrap();
-    let resolved = server
-        .internal(
-            Method::GET,
-            &namespace_path(&format!("/links/{short_code}")),
-            "127.0.0.1",
-        )
-        .bearer_auth(alice["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    let approved = server
-        .internal(Method::POST, &namespace_path("/sign-ins"), "127.0.0.1")
-        .bearer_auth(alice["access_token"].as_str().unwrap())
-        .json(&json!({"request":resolved["request"],"decision":"connect","name":"Second carried agent","posts":false}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(approved.status(), StatusCode::OK);
+    confirm_agent_join(server, alice, &waiting).await;
     let joined = call(
         server,
         agent,

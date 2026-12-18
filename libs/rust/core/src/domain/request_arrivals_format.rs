@@ -181,7 +181,8 @@ pub(super) fn format_acceptance(
             false,
             (None, None),
         );
-        format!("{key} {verdict} at {}", row.created_at.format("%H:%M"))
+        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        format!("{key} {verdict} at {hhmm}")
     };
     Some(
         ArrivalItem::builder()

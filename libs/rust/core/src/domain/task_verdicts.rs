@@ -1,4 +1,3 @@
-use super::request_arrivals::NewArrival;
 use std::collections::{BTreeMap, HashMap};
 
 use lorebay_types::Secret;
@@ -12,6 +11,7 @@ use uuid::Uuid;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
+use super::request_arrivals::NewArrival;
 use super::request_decide::{decided_channel_and_device, event_parts, format_channel};
 use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
 use super::spaces::space_identity;

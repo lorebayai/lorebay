@@ -4507,3 +4507,64 @@ async fn mover_waits_for_reader(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(listed.items.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn ordinary_arrivals_preserve_session_row_committed_between_scope_reads() {
+    with_postgres(async |fixture| {
+        interleave_arrival_scope_reads(fixture).await.unwrap();
+    })
+    .await;
+}
+
+async fn interleave_arrival_scope_reads(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let sess = session_caller(fixture, &Uuid::now_v7().to_string(), "bounded");
+    let task = start_session_task(&fixture.state, &sess, "Bounded read").await?;
+    let q1 = ask_task_question(&fixture.state, &sess, &task, &bob.person_id, "First?").await?;
+    let q2 = ask_task_question(&fixture.state, &sess, &task, &bob.person_id, "Second?").await?;
+    let proposed = proposal(fixture, &sess, "Concurrent answer").await?;
+    list_arrivals(&fixture.state, &sess, None).await?;
+    answer(&fixture.state, &bob, &q1, "One").await?;
+    let first = list_arrivals(&fixture.state, &sess, None).await?;
+    let id = Uuid::parse_str(&first.items[0].id)?;
+    let blocker = fixture.database.begin().await?;
+    blocker
+        .query_one(
+            Query::select()
+                .column(Asterisk)
+                .from(Alias::new("agent_arrival"))
+                .and_where(Expr::col(Alias::new("id")).eq(id))
+                .lock_exclusive(),
+        )
+        .await?;
+    let reading = tokio::spawn({
+        let state = fixture.state.clone();
+        let sess = sess.clone();
+        async move { deliver_ordinary_arrivals(&state, &sess).await }
+    });
+    wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+        queries[0].contains("agent_arrival") && !queries[0].contains("agent_arrival_ack")
+    })
+    .await?;
+    answer(&fixture.state, &bob, &q2, "Two").await?;
+    decide(
+        fixture,
+        &fixture.person,
+        &proposed.person_request.details.proposals[0].id,
+    )
+    .await?;
+    blocker.commit().await?;
+    let delivered = reading.await??;
+    let next = list_arrivals(&fixture.state, &sess, None).await?;
+    assert!(
+        next.items
+            .iter()
+            .any(|item| item.request_id.as_deref() == Some(q2.as_str())),
+        "{next:?}"
+    );
+    assert_eq!(delivered.items.len(), 1);
+    assert_eq!(next.items.len(), 2);
+    Ok(())
+}

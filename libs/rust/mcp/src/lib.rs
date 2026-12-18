@@ -213,7 +213,7 @@ impl McpServer {
         {
             result = self.with_space_part5(caller, target.as_ref(), result).await;
         }
-        if caller.agent.is_some() && !skip_arrivals {
+        if caller.agent.is_some() && result.is_error != Some(true) && !skip_arrivals {
             result = self.with_arrivals(caller, result).await?;
         }
         if tool.definition.name.as_ref() == "get_session_start"

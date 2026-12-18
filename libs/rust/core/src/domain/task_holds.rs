@@ -54,7 +54,6 @@ pub async fn claim_task(
             write.now_millis()?,
         )?;
     }
-    let task_id = task.id;
     let session_moved = original.holder != Some(agent)
         || original
             .holding_sign_in_id
@@ -73,7 +72,7 @@ pub async fn claim_task(
         return Ok(result);
     }
     if session_moved {
-        write.queue_arrival_move(require_stored_id(&caller.tenant_id)?, agent, task_id);
+        write.queue_arrival_move(&task);
     }
     save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
 }

@@ -127,13 +127,14 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
     pub async fn lock_session_rows(
         &self,
         key: AckSessionKey<'_>,
-        seen_seq: i64,
+        (seen_seq, upper_seq): (i64, i64),
     ) -> Result<Vec<Model>, DbErr> {
         self.lock_rows(
             Condition::all()
                 .add(session_scope(key))
                 .add(Column::Acknowledged.eq(false))
-                .add(Column::Seq.gt(seen_seq)),
+                .add(Column::Seq.gt(seen_seq))
+                .add(Column::Seq.lte(upper_seq)),
         )
         .await
     }
@@ -142,12 +143,13 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         &self,
         key: AckSessionKey<'_>,
         person_id: Uuid,
-        seen_seq: i64,
+        (seen_seq, upper_seq): (i64, i64),
         request_floor_seq: i64,
     ) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(key.tenant_id))
             .filter(Column::Seq.gt(seen_seq))
+            .filter(Column::Seq.lte(upper_seq))
             .filter(
                 Condition::any()
                     .add(
@@ -251,6 +253,21 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             .filter(Column::Id.eq(row.id))
             .exec(self.connection)
             .await?;
+        Ok(())
+    }
+
+    pub async fn advance_request_floor(
+        &self,
+        ack: agent_arrival_ack::Model,
+        floor_seq: i64,
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        if floor_seq > ack.request_floor_seq {
+            let mut active = ack.into_active_model();
+            active.request_floor_seq = Set(floor_seq);
+            active.updated_at = Set(now);
+            active.update(self.connection).await?;
+        }
         Ok(())
     }
 
