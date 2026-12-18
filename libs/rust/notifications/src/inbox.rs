@@ -24,9 +24,6 @@ pub(crate) use render::{
     InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
 };
 
-mod read;
-mod render;
-
 /// Selects stored Inbox candidates for the account in one namespace.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -169,7 +166,7 @@ pub async fn unread_count(
     visible: &HashSet<Uuid>,
 ) -> Result<u64, DbErr> {
     NotificationRows::new(connection)
-        .unread_count(account_id, tenant_id, None)
+        .unread_count(account_id, tenant_id)
         .await?
         .into_iter()
         .filter(|(space, key, _)| {
@@ -181,6 +178,9 @@ pub async fn unread_count(
                 .map_err(|error| DbErr::Type(error.to_string()))
         })
 }
+
+mod read;
+mod render;
 
 // Leave room for ownership, generation and timestamp parameters under SQLite's bind limit.
 const MARK_BATCH: usize = 500;

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_storage::{
     ErasureCause,
     ErasureCause::{Deletion, Erasure, Removal},
@@ -10,7 +10,7 @@ use lorebay_storage::{
     covering_tombstones,
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter,
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
     QuerySelect, RelationTrait,
 };
 use serde_json::Value;
@@ -26,18 +26,25 @@ use super::space_access::{SpaceAccessError, check_caller_namespace};
 use super::stored::require_stored_id;
 use crate::entity::{
     event, member, space as sp, space_agent_file as saf, space_knowledge as sk,
-    space_person as sperson, space_person_request as spr, space_slug as spslug,
-    space_task as stask, space_tenant as st, space_tenant_slug as sts,
+    space_knowledge_version as skv, space_person as sperson, space_person_request as spr,
+    space_slug as spslug, space_task as stask, space_tenant as st, space_tenant_slug as sts,
 };
 use crate::{CallTarget, Caller, LibraryState, TenantError};
 
 /// Current display fact for one record referenced by an Inbox update.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct InboxRecordFact {
+    #[builder(default = None)]
     pub id: Option<String>,
     pub key: String,
+    #[builder(default = None)]
     pub kind: Option<String>,
+    #[builder(default = None)]
+    pub read_command: Option<String>,
+    #[builder(default = None)]
     pub state: Option<String>,
+    #[builder(default = None)]
     pub title: Option<String>,
 }
 
@@ -52,9 +59,12 @@ pub struct InboxRecordRef {
 }
 
 /// Verified namespace identity, caller person ID, and openable spaces from one read snapshot.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct InboxScope {
     pub person_id: Uuid,
+    #[builder(default = HashMap::new())]
+    pub retained_slugs: HashMap<String, Uuid>,
     pub spaces: HashMap<Uuid, InboxSpace>,
     pub tenant_id: Uuid,
     pub tenant_name: String,
@@ -62,31 +72,12 @@ pub struct InboxScope {
 }
 
 /// One space openable by the reader in the Inbox's namespace.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct InboxSpace {
     pub id: Uuid,
     pub name: String,
     pub slug: String,
-}
-
-impl InboxScope {
-    /// Matches a space reference by ID or current slug inside the reader's openable spaces.
-    pub fn resolve_space(&self, reference: &str) -> Option<Uuid> {
-        if let Ok(id) = Uuid::parse_str(reference)
-            && self.spaces.contains_key(&id)
-        {
-            return Some(id);
-        }
-        self.spaces
-            .values()
-            .find(|space| space.slug == reference)
-            .map(|space| space.id)
-    }
-
-    /// Returns the IDs of every space openable by the reader in this namespace.
-    pub fn visible_space_ids(&self) -> HashSet<Uuid> {
-        self.spaces.keys().copied().collect()
-    }
 }
 
 /// Which read rules apply to a candidate notification.
@@ -131,6 +122,29 @@ pub struct RelayDecisionRead {
     pub subject: String,
 }
 
+impl InboxScope {
+    /// Matches a space reference by ID, current slug, or retained slug inside openable spaces.
+    pub fn resolve_space(&self, reference: &str) -> Option<Uuid> {
+        if let Ok(id) = Uuid::parse_str(reference)
+            && self.spaces.contains_key(&id)
+        {
+            return Some(id);
+        }
+        if let Some(space) = self.spaces.values().find(|space| space.slug == reference) {
+            return Some(space.id);
+        }
+        self.retained_slugs
+            .get(reference)
+            .copied()
+            .filter(|id| self.spaces.contains_key(id))
+    }
+
+    /// Returns the IDs of every space openable by the reader in this namespace.
+    pub fn visible_space_ids(&self) -> HashSet<Uuid> {
+        self.spaces.keys().copied().collect()
+    }
+}
+
 macro_rules! fetch {
     ($c:expr, $e:ident, $ids:expr, $id:ident, [$($col:ident),+], $row:ty $(, $f:expr)*) => {{
         let base = $e::Entity::find().select_only().columns([$($e::Column::$col),+]);
@@ -144,7 +158,6 @@ macro_rules! fetch {
     }};
 }
 
-/// Asks the caller policy with `operation`, then answers the person's tenant, person ID and
 /// Verifies namespace access once and returns the caller's person ID, namespace info, and
 /// readable spaces from one snapshot. A foreign namespace answers `TenantError::NotFound`.
 pub async fn inbox_scope(
@@ -172,9 +185,11 @@ pub async fn inbox_scope(
             if !person_ok || is_tombstoned(tx, Tenant, tenant_id).await? {
                 return Err(TenantError::NotFound.into());
             }
+            let (spaces, retained_slugs) = readable_inbox_spaces(tx, tenant_id, person_id).await?;
             Ok(InboxScope {
                 person_id,
-                spaces: readable_inbox_spaces(tx, tenant_id, person_id).await?,
+                retained_slugs,
+                spaces,
                 tenant_id,
                 tenant_name: tenant.name,
                 tenant_slug: tenant.slug,
@@ -192,162 +207,7 @@ pub async fn read_inbox_record(
     match target.kind.as_str() {
         "knowledge" => read_inbox_knowledge(connection, scope, target).await,
         "task" => read_inbox_task(connection, scope, target).await,
-        _ => Ok(target.key.clone().map(|key| InboxRecordFact {
-            key,
-            ..InboxRecordFact::default()
-        })),
-    }
-}
-
-async fn readable_inbox_spaces(
-    c: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    person_id: Uuid,
-) -> Result<HashMap<Uuid, InboxSpace>, DbErr> {
-    let rows: Vec<(Uuid, String, String)> = member::Entity::find()
-        .select_only()
-        .columns([sp::Column::Id, sp::Column::Name])
-        .column(spslug::Column::Slug)
-        .join(JoinType::InnerJoin, member::Relation::Space.def())
-        .join(JoinType::InnerJoin, sp::Relation::SpaceSlug.def())
-        .filter(sp::Column::TenantId.eq(tenant_id))
-        .filter(member::Column::AccountId.eq(person_id))
-        .filter(member::Column::AgentId.is_null())
-        .filter(member::Column::State.eq(MEMBER_ACTIVE_STATE))
-        .filter(member::Column::RemovedAt.is_null())
-        .filter(spslug::Column::RetainedAt.is_null())
-        .into_tuple()
-        .all(c)
-        .await?;
-    let scopes: Vec<_> = rows
-        .iter()
-        .map(|(id, _, _)| Scope::builder().kind(Space).id(*id).build())
-        .collect();
-    let mut hidden = HashSet::new();
-    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
-        let erased = covering_tombstones(c, chunk)
-            .await
-            .map_err(|e| DbErr::Custom(e.to_string()))?;
-        hidden.extend(erased.into_iter().map(|t| t.scope.id));
-    }
-    Ok(rows
-        .into_iter()
-        .filter(|(id, _, _)| !hidden.contains(id))
-        .map(|(id, name, slug)| (id, InboxSpace { id, name, slug }))
-        .collect())
-}
-
-async fn read_inbox_task(
-    c: &impl ConnectionTrait,
-    scope: &InboxScope,
-    target: &InboxRecordRef,
-) -> Result<Option<InboxRecordFact>, DbErr> {
-    let row: Option<(Uuid, Uuid, Uuid, String, i64, String)> = stask::Entity::find_by_id(target.id)
-        .select_only()
-        .columns([
-            stask::Column::TenantId,
-            stask::Column::SpaceId,
-            stask::Column::RandomId,
-            stask::Column::Title,
-            stask::Column::Number,
-            stask::Column::State,
-        ])
-        .into_tuple()
-        .one(c)
-        .await?;
-    let Some((tenant_id, space_id, random_id, title, number, state)) = row else {
-        return Ok(target.key.clone().map(|k| removed_fact("task", k)));
-    };
-    if tenant_id != scope.tenant_id || !scope.spaces.contains_key(&space_id) {
-        return Ok(target.key.clone().map(|key| InboxRecordFact {
-            key,
-            ..InboxRecordFact::default()
-        }));
-    }
-    let key = format_key(KeyKind::Task, number);
-    if is_tombstoned(c, Record, target.id).await? {
-        return Ok(Some(removed_fact("task", key)));
-    }
-    Ok(Some(InboxRecordFact {
-        id: Some(encode_task_id(random_id)),
-        key,
-        kind: Some("task".into()),
-        state: Some(state),
-        title: Some(title),
-    }))
-}
-
-async fn read_inbox_knowledge(
-    c: &impl ConnectionTrait,
-    scope: &InboxScope,
-    target: &InboxRecordRef,
-) -> Result<Option<InboxRecordFact>, DbErr> {
-    type Row = (
-        Uuid,
-        Uuid,
-        i64,
-        String,
-        Option<String>,
-        Option<DateTime<FixedOffset>>,
-        Option<i64>,
-    );
-    let row: Option<Row> = sk::Entity::find_by_id(target.id)
-        .select_only()
-        .columns([
-            sk::Column::TenantId,
-            sk::Column::SpaceId,
-            sk::Column::Number,
-            sk::Column::Path,
-            sk::Column::DisplayName,
-            sk::Column::DeletedAt,
-            sk::Column::LatestVersion,
-        ])
-        .into_tuple()
-        .one(c)
-        .await?;
-    let Some((tenant_id, space_id, number, path, display_name, deleted_at, latest)) = row else {
-        return Ok(target.key.clone().map(|k| removed_fact("knowledge", k)));
-    };
-    if tenant_id != scope.tenant_id || !scope.spaces.contains_key(&space_id) {
-        return Ok(target.key.clone().map(|key| InboxRecordFact {
-            key,
-            ..InboxRecordFact::default()
-        }));
-    }
-    let key = format_key(KeyKind::Knowledge, number);
-    if deleted_at.is_some() || is_tombstoned(c, Record, target.id).await? {
-        return Ok(Some(removed_fact("knowledge", key)));
-    }
-    Ok(Some(InboxRecordFact {
-        id: Some(target.id.to_string()),
-        key,
-        kind: Some("knowledge".into()),
-        state: Some(
-            if latest.is_some() {
-                "in_force"
-            } else {
-                "proposed"
-            }
-            .into(),
-        ),
-        title: Some(display_name_or_derived(&path, display_name.as_deref())),
-    }))
-}
-
-async fn is_tombstoned(c: &impl ConnectionTrait, kind: ScopeKind, id: Uuid) -> Result<bool, DbErr> {
-    let scope = [Scope::builder().kind(kind).id(id).build()];
-    let rows = covering_tombstones(c, &scope)
-        .await
-        .map_err(|e| DbErr::Custom(e.to_string()))?;
-    Ok(!rows.is_empty())
-}
-
-fn removed_fact(kind: &str, key: String) -> InboxRecordFact {
-    InboxRecordFact {
-        key,
-        kind: Some(kind.into()),
-        state: Some("removed".into()),
-        ..InboxRecordFact::default()
+        _ => Ok(target.key.clone().map(key_only_fact)),
     }
 }
 
@@ -696,6 +556,296 @@ impl NameScope<'_> {
         }
         ids.retain(|id| !self.removed_records.contains(id));
         ids
+    }
+}
+
+async fn readable_inbox_spaces(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+) -> Result<(HashMap<Uuid, InboxSpace>, HashMap<String, Uuid>), DbErr> {
+    let rows: Vec<(Uuid, String, String)> = member::Entity::find()
+        .select_only()
+        .columns([sp::Column::Id, sp::Column::Name])
+        .column(spslug::Column::Slug)
+        .join(JoinType::InnerJoin, member::Relation::Space.def())
+        .join(JoinType::InnerJoin, sp::Relation::SpaceSlug.def())
+        .filter(sp::Column::TenantId.eq(tenant_id))
+        .filter(member::Column::AccountId.eq(person_id))
+        .filter(member::Column::AgentId.is_null())
+        .filter(member::Column::State.eq(MEMBER_ACTIVE_STATE))
+        .filter(member::Column::RemovedAt.is_null())
+        .filter(spslug::Column::RetainedAt.is_null())
+        .into_tuple()
+        .all(c)
+        .await?;
+    let scopes: Vec<_> = rows
+        .iter()
+        .map(|(id, _, _)| Scope::builder().kind(Space).id(*id).build())
+        .collect();
+    let mut hidden = HashSet::new();
+    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
+        let erased = covering_tombstones(c, chunk)
+            .await
+            .map_err(|e| DbErr::Custom(e.to_string()))?;
+        hidden.extend(erased.into_iter().map(|t| t.scope.id));
+    }
+    let spaces: HashMap<Uuid, InboxSpace> = rows
+        .into_iter()
+        .filter(|(id, _, _)| !hidden.contains(id))
+        .map(|(id, name, slug)| (id, InboxSpace { id, name, slug }))
+        .collect();
+    let retained_slugs = retained_space_slugs(c, tenant_id, &spaces).await?;
+    Ok((spaces, retained_slugs))
+}
+
+async fn retained_space_slugs(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    spaces: &HashMap<Uuid, InboxSpace>,
+) -> Result<HashMap<String, Uuid>, DbErr> {
+    if spaces.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let space_ids: Vec<_> = spaces.keys().copied().collect();
+    let mut slugs = HashMap::new();
+    for chunk in space_ids.chunks(READ_BATCH) {
+        let rows: Vec<(String, Uuid)> = spslug::Entity::find()
+            .select_only()
+            .columns([spslug::Column::Slug, spslug::Column::SpaceId])
+            .filter(spslug::Column::TenantId.eq(tenant_id))
+            .filter(spslug::Column::SpaceId.is_in(chunk.iter().copied()))
+            .filter(spslug::Column::RetainedAt.is_not_null())
+            .into_tuple()
+            .all(c)
+            .await?;
+        slugs.extend(rows);
+    }
+    Ok(slugs)
+}
+
+async fn read_inbox_task(
+    c: &impl ConnectionTrait,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    let row: Option<(Uuid, Uuid, Uuid, String, i64, String)> = stask::Entity::find_by_id(target.id)
+        .select_only()
+        .columns([
+            stask::Column::TenantId,
+            stask::Column::SpaceId,
+            stask::Column::RandomId,
+            stask::Column::Title,
+            stask::Column::Number,
+            stask::Column::State,
+        ])
+        .into_tuple()
+        .one(c)
+        .await?;
+    let Some((tenant_id, space_id, random_id, title, number, state)) = row else {
+        return missing_record_fact(c, "task", target).await;
+    };
+    let Some(space) = visible_space(scope, tenant_id, space_id) else {
+        return Ok(target.key.clone().map(key_only_fact));
+    };
+    let key = format_key(KeyKind::Task, number);
+    if let Some(cause) = record_tombstone_cause(c, target.id).await? {
+        return Ok(Some(if cause == Erasure {
+            erased_fact("task", key)
+        } else {
+            removed_fact("task", key, "Removed".into())
+        }));
+    }
+    Ok(Some(InboxRecordFact {
+        id: Some(encode_task_id(random_id)),
+        kind: Some("task".into()),
+        read_command: Some(read_command("task", &key, &space.slug)),
+        state: Some(inbox_task_state(&state)),
+        title: Some(title),
+        key,
+    }))
+}
+
+async fn read_inbox_knowledge(
+    c: &impl ConnectionTrait,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    type Row = (
+        Uuid,
+        Uuid,
+        i64,
+        String,
+        Option<String>,
+        Option<DateTime<FixedOffset>>,
+        Option<i64>,
+    );
+    let row: Option<Row> = sk::Entity::find_by_id(target.id)
+        .select_only()
+        .columns([
+            sk::Column::TenantId,
+            sk::Column::SpaceId,
+            sk::Column::Number,
+            sk::Column::Path,
+            sk::Column::DisplayName,
+            sk::Column::DeletedAt,
+            sk::Column::LatestVersion,
+        ])
+        .into_tuple()
+        .one(c)
+        .await?;
+    let Some((tenant_id, space_id, number, path, display_name, deleted_at, latest)) = row else {
+        return missing_record_fact(c, "knowledge", target).await;
+    };
+    let Some(space) = visible_space(scope, tenant_id, space_id) else {
+        return Ok(target.key.clone().map(key_only_fact));
+    };
+    let key = format_key(KeyKind::Knowledge, number);
+    let cause = record_tombstone_cause(c, target.id).await?;
+    if cause == Some(Erasure) {
+        return Ok(Some(erased_fact("knowledge", key)));
+    }
+    if deleted_at.is_some() || cause.is_some() {
+        let title = removed_knowledge_title(c, tenant_id, target.id, deleted_at).await?;
+        return Ok(Some(removed_fact("knowledge", key, title)));
+    }
+    let state = if latest.is_some() {
+        "In force"
+    } else {
+        "Proposed"
+    };
+    Ok(Some(InboxRecordFact {
+        id: Some(target.id.to_string()),
+        kind: Some("knowledge".into()),
+        read_command: Some(read_command("knowledge", &key, &space.slug)),
+        state: Some(state.into()),
+        title: Some(display_name_or_derived(&path, display_name.as_deref())),
+        key,
+    }))
+}
+
+async fn missing_record_fact(
+    c: &impl ConnectionTrait,
+    kind: &str,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    let Some(key) = target.key.clone() else {
+        return Ok(None);
+    };
+    if record_tombstone_cause(c, target.id).await? == Some(Erasure) {
+        return Ok(Some(erased_fact(kind, key)));
+    }
+    Ok(Some(removed_fact(kind, key, "Removed".into())))
+}
+
+async fn record_tombstone_cause(
+    c: &impl ConnectionTrait,
+    id: Uuid,
+) -> Result<Option<ErasureCause>, DbErr> {
+    let scope = [Scope::builder().kind(Record).id(id).build()];
+    let rows = covering_tombstones(c, &scope)
+        .await
+        .map_err(|e| DbErr::Custom(e.to_string()))?;
+    if rows.iter().any(|row| row.cause == Erasure) {
+        return Ok(Some(Erasure));
+    }
+    Ok(rows.first().map(|row| row.cause))
+}
+
+async fn removed_knowledge_title(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    knowledge_id: Uuid,
+    deleted_at: Option<DateTime<FixedOffset>>,
+) -> Result<String, DbErr> {
+    let version: Option<(Uuid, DateTime<FixedOffset>)> = skv::Entity::find()
+        .select_only()
+        .columns([skv::Column::AppliedBy, skv::Column::CreatedAt])
+        .filter(skv::Column::TenantId.eq(tenant_id))
+        .filter(skv::Column::KnowledgeId.eq(knowledge_id))
+        .filter(skv::Column::Kind.eq("deletion"))
+        .order_by_desc(skv::Column::Version)
+        .into_tuple()
+        .one(c)
+        .await?;
+    let Some((applied_by, created_at)) = version else {
+        return Ok(match deleted_at {
+            Some(at) => format!("Removed · {}", format_month_day(at)),
+            None => "Removed".into(),
+        });
+    };
+    let date = format_month_day(created_at);
+    let actor: Option<String> = sperson::Entity::find_by_id(applied_by)
+        .select_only()
+        .column(sperson::Column::Name)
+        .filter(sperson::Column::TenantId.eq(tenant_id))
+        .into_tuple()
+        .one(c)
+        .await?;
+    Ok(match actor.filter(|name| !name.trim().is_empty()) {
+        Some(name) => format!("Removed by {name} · {date}"),
+        None => format!("Removed · {date}"),
+    })
+}
+
+async fn is_tombstoned(c: &impl ConnectionTrait, kind: ScopeKind, id: Uuid) -> Result<bool, DbErr> {
+    let scope = [Scope::builder().kind(kind).id(id).build()];
+    let rows = covering_tombstones(c, &scope)
+        .await
+        .map_err(|e| DbErr::Custom(e.to_string()))?;
+    Ok(!rows.is_empty())
+}
+
+fn visible_space(scope: &InboxScope, tenant_id: Uuid, space_id: Uuid) -> Option<&InboxSpace> {
+    (tenant_id == scope.tenant_id)
+        .then(|| scope.spaces.get(&space_id))
+        .flatten()
+}
+
+fn inbox_task_state(state: &str) -> String {
+    match state {
+        "canceled" => "Canceled".into(),
+        "done" => "Done".into(),
+        "failed" => "Failed".into(),
+        "planned" => "Planned".into(),
+        "waiting" => "Waiting on a person".into(),
+        "working" => "Working".into(),
+        _ => state.to_owned(),
+    }
+}
+
+fn format_month_day(at: DateTime<FixedOffset>) -> String {
+    at.with_timezone(&Utc).format("%b %-d").to_string()
+}
+
+fn read_command(noun: &str, key: &str, space_slug: &str) -> String {
+    format!("lorebay {noun} show {key} --space {space_slug}")
+}
+
+fn key_only_fact(key: String) -> InboxRecordFact {
+    InboxRecordFact {
+        key,
+        ..InboxRecordFact::default()
+    }
+}
+
+fn erased_fact(kind: &str, key: String) -> InboxRecordFact {
+    InboxRecordFact {
+        key,
+        kind: Some(kind.into()),
+        state: Some("Erased".into()),
+        title: Some("Erased".into()),
+        ..InboxRecordFact::default()
+    }
+}
+
+fn removed_fact(kind: &str, key: String, title: String) -> InboxRecordFact {
+    InboxRecordFact {
+        key,
+        kind: Some(kind.into()),
+        state: Some("Removed".into()),
+        title: Some(title),
+        ..InboxRecordFact::default()
     }
 }
 

@@ -192,7 +192,7 @@ pub(crate) struct InboxListQueryParams {
     kind: Option<String>,
     /// Sort order (`newest` or `oldest`).
     order: Option<String>,
-    /// Filter to one space by ID or current slug.
+    /// Filter to one space by ID, current slug, or retained slug.
     space: Option<String>,
     /// Filter to unread updates (`true` or `false`). Browser session only.
     unread: Option<bool>,

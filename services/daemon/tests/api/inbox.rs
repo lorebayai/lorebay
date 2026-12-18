@@ -301,12 +301,23 @@ async fn assert_live_task_and_isolation(
         &format!("/v1/namespaces/team/inbox/{task_code}"),
     )
     .await?;
-    assert_eq!(task_detail["records"][0]["kind"], "task");
-    assert_eq!(task_detail["records"][0]["key"], task["key"]);
-    assert_eq!(task_detail["records"][0]["title"], "Live sprint");
-    assert_eq!(task_detail["records"][0]["state"], "done");
-    assert!(task_detail["records"][0]["id"].is_string());
+    assert_live_task_record(&task_detail, &task, second)?;
     assert_cli_and_errors(server, bob, task_code).await
+}
+
+fn assert_live_task_record(task_detail: &Value, task: &Value, second: &Value) -> Result<()> {
+    let task_key = task["key"].as_str().context("task key")?;
+    let second_slug = second["slug"].as_str().context("second slug")?;
+    assert_eq!(task_detail["records"][0]["kind"], "task");
+    assert_eq!(task_detail["records"][0]["key"], task_key);
+    assert_eq!(task_detail["records"][0]["title"], "Live sprint");
+    assert_eq!(task_detail["records"][0]["state"], "Done");
+    assert_eq!(
+        task_detail["records"][0]["read_command"],
+        format!("lorebay task show {task_key} --space {second_slug}")
+    );
+    assert!(task_detail["records"][0]["id"].is_string());
+    Ok(())
 }
 
 async fn assert_cli_and_errors(server: &Server, bob: &str, task_code: &str) -> Result<()> {

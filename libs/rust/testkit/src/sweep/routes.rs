@@ -384,7 +384,7 @@ pub async fn namespace_routes(
         let path = target.path(template)?;
         let method = Method::from_bytes(method.as_bytes())?;
         for base in [&server.internal, &server.public_api] {
-            // Sign-in consent and inbox are Internal-only.
+            // Sign-in consent and /inbox/counts are Internal-only; list and detail follow the inbox surface flag.
             let mut request = server
                 .client
                 .request(method.clone(), format!("{base}{path}"))

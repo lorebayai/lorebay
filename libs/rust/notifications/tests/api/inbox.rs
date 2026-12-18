@@ -902,9 +902,14 @@ async fn assert_inbox_show_and_errors(
     assert_eq!(status, StatusCode::OK);
     assert_eq!(shown["not_me"], Value::Null);
     assert_eq!(shown["not_me_command"], Value::Null);
+    let space_slug = shown["space"]["slug"].as_str().context("space slug")?;
     assert_eq!(shown["records"][0]["key"], entry.key);
     assert_eq!(shown["records"][0]["title"], "Guide.md");
-    assert_eq!(shown["records"][0]["state"], "in_force");
+    assert_eq!(shown["records"][0]["state"], "In force");
+    assert_eq!(
+        shown["records"][0]["read_command"],
+        format!("lorebay knowledge show {} --space {space_slug}", entry.key)
+    );
 
     // Removing the knowledge entry swaps its detail record to a tombstone without its old title.
     harness
@@ -940,8 +945,13 @@ async fn assert_removed_and_error_cases(
         .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(tombstone["records"][0]["key"], entry_key);
-    assert_eq!(tombstone["records"][0]["state"], "removed");
-    assert!(tombstone["records"][0].get("title").is_none());
+    assert_eq!(tombstone["records"][0]["state"], "Removed");
+    assert!(tombstone["records"][0].get("read_command").is_none());
+    assert!(
+        tombstone["records"][0]["title"]
+            .as_str()
+            .is_some_and(|title| title.starts_with("Removed by ") && title.contains(" · "))
+    );
 
     // Space removal update shows key alone after access loss.
     let r_code = items

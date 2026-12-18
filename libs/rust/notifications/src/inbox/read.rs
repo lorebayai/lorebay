@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{InboxRecordRef, InboxScope, read_inbox_record};
 use lorebay_types::{
@@ -9,12 +9,13 @@ use lorebay_types::{
 };
 use serde_json::Value;
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::render::{
     InboxListItemResponse, InboxPageResponse, InboxRecordResponse, InboxSpaceResponse,
-    InboxUpdateResponse, build_list_item, build_update_detail, record_key, record_response,
-    render_context_for, render_text,
+    InboxUpdateResponse, RenderCandidate, RenderedUpdate, build_list_item, build_update_detail,
+    record_key, record_response, render_context_for, render_text,
 };
 use crate::repository::notification::{InboxBatchQuery, NotificationRows, StoredUpdate};
 use crate::{
@@ -23,9 +24,6 @@ use crate::{
     RenderedText, UPDATE_RETENTION, UpdateKind, parse_update_code,
 };
 
-const MAX_SQL_SPACES: usize = 400;
-const SCAN_BATCH: u64 = 100;
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum InboxOrder {
     #[default]
@@ -33,32 +31,24 @@ pub(crate) enum InboxOrder {
     Oldest,
 }
 
-impl InboxOrder {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Newest => "newest",
-            Self::Oldest => "oldest",
-        }
-    }
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "newest" => Some(Self::Newest),
-            "oldest" => Some(Self::Oldest),
-            _ => None,
-        }
-    }
-}
-
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct InboxListOptions {
     pub(crate) account_id: Uuid,
+    #[builder(default = None)]
     pub(crate) after: Option<String>,
+    #[builder(default = None)]
     pub(crate) agent: Option<Uuid>,
+    #[builder(default = None)]
     pub(crate) cursor: Option<String>,
     pub(crate) include_read: bool,
+    #[builder(default = None)]
     pub(crate) kind: Option<KindGroup>,
     pub(crate) limit: u8,
     pub(crate) order: InboxOrder,
+    #[builder(default = None)]
     pub(crate) space: Option<Uuid>,
+    #[builder(default = None)]
     pub(crate) unread: Option<bool>,
 }
 
@@ -74,6 +64,23 @@ pub(crate) enum InboxReadError {
     NotFound(String),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
+}
+
+impl InboxOrder {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+        }
+    }
+
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "newest" => Some(Self::Newest),
+            "oldest" => Some(Self::Oldest),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn parse_inbox_code(raw: &str) -> Option<String> {
@@ -92,44 +99,52 @@ pub(crate) async fn list_inbox_page(
     options: &InboxListOptions,
 ) -> Result<InboxPageResponse, InboxReadError> {
     let reader = InboxReader::new(state, scope, options.account_id)?;
-    let list_b = binding(
-        &format!("inbox:{}", filter_hash(options, scope)),
-        options.account_id,
-    );
-    let pos_b = binding(
-        &format!("inbox-pos:{}", scope.tenant_id),
-        options.account_id,
-    );
-    let after_id = reader.start_id(options, &list_b, &pos_b).await?;
     let base = render_context_for(state, scope, options.account_id).await?;
+    let hash = filter_hash(options, scope);
+    let list_b = binding(&format!("inbox:{hash}"), options.account_id);
+    let pos_b = binding(&format!("inbox-pos:{hash}"), options.account_id);
+    let after_id = reader.start_id(options, &base, &list_b, &pos_b).await?;
     let filter = reader.filter(
         options.kind,
         options.space,
         options.agent,
         options.unread.unwrap_or(false),
     );
-    let (items, last, more, scanned) = reader
-        .scan(
-            &filter,
-            (options.order, after_id),
-            Some(&base),
-            Some((&pos_b, options.include_read, usize::from(options.limit))),
-        )
+    let page_window = PageWindow {
+        include_read: options.include_read,
+        limit: usize::from(options.limit),
+        pos_binding: &pos_b,
+    };
+    let page = reader
+        .scan(&ScanRequest {
+            after: after_id,
+            base: &base,
+            filter: &filter,
+            order: options.order,
+            page: Some(page_window),
+        })
         .await?;
     let total = if after_id.is_none() {
-        scanned
+        page.total
     } else {
         reader
-            .scan(&filter, (InboxOrder::Newest, None), Some(&base), None)
+            .scan(&ScanRequest {
+                after: None,
+                base: &base,
+                filter: &filter,
+                order: InboxOrder::Newest,
+                page: None,
+            })
             .await?
-            .3
+            .total
     };
-    let next_cursor = more
-        .then_some(last)
+    let next_cursor = page
+        .more
+        .then_some(page.last)
         .flatten()
         .map(|(at, id)| encode_pos(&list_b, at, id));
     Ok(InboxPageResponse {
-        items,
+        items: page.items,
         namespace: InboxSpaceResponse {
             id: scope.tenant_id.to_string(),
             name: scope.tenant_name.clone(),
@@ -148,29 +163,24 @@ pub(crate) async fn show_inbox_update(
 ) -> Result<InboxUpdateResponse, InboxReadError> {
     let canonical = parse_inbox_code(raw_code).ok_or(InboxReadError::InvalidCode)?;
     let reader = InboxReader::new(state, scope, account_id)?;
+    let base = render_context_for(state, scope, account_id).await?;
     let resolved = reader
-        .visible_code(&canonical)
+        .visible_code(&canonical, &base)
         .await?
         .ok_or_else(|| InboxReadError::NotFound(raw_code.to_owned()))?;
-    let base = render_context_for(state, scope, account_id).await?;
-    let kept = state
-        .directory
-        .moment_facts(&reader.reader, &[resolved.update.row.event_id])
-        .await?;
-    let (names, rendered) = render_text(
-        (state, &base),
-        &resolved.update,
-        &resolved.fields,
-        resolved.names,
-        &kept,
-    )
-    .ok_or_else(|| InboxReadError::NotFound(raw_code.to_owned()))?;
     let records = reader.records(&resolved.update, &resolved.fields).await?;
+    let item = RenderedUpdate {
+        fields: &resolved.fields,
+        kind: &resolved.kind,
+        names: &resolved.names,
+        rendered: &resolved.rendered,
+        update: &resolved.update,
+    };
     Ok(build_update_detail(
-        (&resolved.update, scope),
-        (&resolved.fields, &resolved.kind),
-        (&names, &rendered),
-        (records, state.web_base.as_ref()),
+        scope,
+        &item,
+        records,
+        state.web_base.as_ref(),
     ))
 }
 
@@ -180,12 +190,22 @@ pub(crate) async fn inbox_unread_for_scope(
     account_id: Uuid,
 ) -> Result<u64, InboxReadError> {
     let reader = InboxReader::new(state, scope, account_id)?;
+    let base = render_context_for(state, scope, account_id).await?;
     let filter = reader.filter(None, None, None, true);
     Ok(reader
-        .scan(&filter, (InboxOrder::Newest, None), None, None)
+        .scan(&ScanRequest {
+            after: None,
+            base: &base,
+            filter: &filter,
+            order: InboxOrder::Newest,
+            page: None,
+        })
         .await?
-        .3)
+        .total)
 }
+
+const MAX_SQL_SPACES: usize = 400;
+const SCAN_BATCH: u64 = 100;
 
 struct InboxReader<'a> {
     account_id: Uuid,
@@ -196,12 +216,19 @@ struct InboxReader<'a> {
     visible: Vec<Uuid>,
 }
 
-struct ScanFilter {
-    agent: Option<Uuid>,
-    kind: Option<KindGroup>,
-    space: Option<Uuid>,
-    type_keys: Vec<String>,
-    unread_only: bool,
+#[derive(Clone, Copy)]
+struct PageWindow<'a> {
+    include_read: bool,
+    limit: usize,
+    pos_binding: &'a CursorBinding,
+}
+
+struct RenderedResolved {
+    fields: Fields,
+    kind: UpdateKind,
+    names: BTreeMap<Uuid, String>,
+    rendered: RenderedText,
+    update: StoredUpdate,
 }
 
 struct Resolved {
@@ -211,12 +238,35 @@ struct Resolved {
     update: StoredUpdate,
 }
 
-type Scanned = (
-    Vec<InboxListItemResponse>,
-    Option<(DateTime<Utc>, Uuid)>,
-    bool,
-    u64,
-);
+struct ScanFilter {
+    agent: Option<Uuid>,
+    kind: Option<KindGroup>,
+    space: Option<Uuid>,
+    type_keys: Vec<String>,
+    unread_only: bool,
+}
+
+struct ScanOutcome {
+    items: Vec<InboxListItemResponse>,
+    last: Option<(DateTime<Utc>, Uuid)>,
+    more: bool,
+    total: u64,
+}
+
+struct ScanRequest<'a> {
+    after: Option<Uuid>,
+    base: &'a RenderContext,
+    filter: &'a ScanFilter,
+    order: InboxOrder,
+    page: Option<PageWindow<'a>>,
+}
+
+struct ScanState {
+    items: Vec<InboxListItemResponse>,
+    last: Option<(DateTime<Utc>, Uuid)>,
+    more: bool,
+    total: u64,
+}
 
 impl<'a> InboxReader<'a> {
     fn new(state: &'a NotificationsState, scope: &'a InboxScope, account_id: Uuid) -> Result<Self> {
@@ -269,6 +319,7 @@ impl<'a> InboxReader<'a> {
     async fn start_id(
         &self,
         opts: &InboxListOptions,
+        base: &RenderContext,
         list_b: &CursorBinding,
         pos_b: &CursorBinding,
     ) -> Result<Option<Uuid>, InboxReadError> {
@@ -289,7 +340,7 @@ impl<'a> InboxReader<'a> {
             Err(CursorError::Malformed) => {
                 let code = parse_inbox_code(raw).ok_or(InboxReadError::InvalidAfter)?;
                 Ok(Some(
-                    self.visible_code(&code)
+                    self.visible_code(&code, base)
                         .await?
                         .ok_or_else(|| InboxReadError::NotFound(raw.to_owned()))?
                         .update
@@ -300,16 +351,10 @@ impl<'a> InboxReader<'a> {
         }
     }
 
-    async fn scan(
-        &self,
-        filter: &ScanFilter,
-        (order, after_id): (InboxOrder, Option<Uuid>),
-        base: Option<&RenderContext>,
-        page: Option<(&CursorBinding, bool, usize)>,
-    ) -> Result<Scanned, InboxReadError> {
-        let mut out = ScanState::new(page.map_or(0, |(_, _, l)| l));
+    async fn scan(&self, req: &ScanRequest<'_>) -> Result<ScanOutcome, InboxReadError> {
+        let mut out = ScanState::new(req.page.map_or(0, |window| window.limit));
         let (mut scan_after, vis_sql) = (
-            after_id,
+            req.after,
             (self.visible.len() <= MAX_SQL_SPACES).then_some(self.visible.as_slice()),
         );
         loop {
@@ -317,24 +362,29 @@ impl<'a> InboxReader<'a> {
                 .inbox_batch(&InboxBatchQuery {
                     account_id: self.account_id,
                     after: scan_after,
-                    agent_id: filter.agent,
+                    agent_id: req.filter.agent,
                     limit: SCAN_BATCH,
-                    newest_first: order == InboxOrder::Newest,
+                    newest_first: req.order == InboxOrder::Newest,
                     since: self.cutoff.fixed_offset(),
-                    space_id: filter.space,
+                    space_id: req.filter.space,
                     tenant_id: self.scope.tenant_id,
-                    type_keys: Some(&filter.type_keys),
-                    unread_only: filter.unread_only,
+                    type_keys: Some(&req.filter.type_keys),
+                    unread_only: req.filter.unread_only,
                     visible_spaces: vis_sql,
                 })
                 .await
                 .map_err(anyhow::Error::from)?;
             let done = (batch.len() as u64) < SCAN_BATCH;
             scan_after = batch.last().map(|u| u.row.id);
-            let ready = self.evaluate_batch(batch, filter.kind).await?;
-            self.collect_batch(ready, base, page, &mut out).await?;
-            if done {
-                return Ok((out.items, out.last, out.more, out.total));
+            let ready = self.evaluate_batch(batch, req.filter.kind).await?;
+            self.collect_batch(ready, req, &mut out).await?;
+            if done || (req.page.is_some() && req.after.is_some() && out.more) {
+                return Ok(ScanOutcome {
+                    items: out.items,
+                    last: out.last,
+                    more: out.more,
+                    total: out.total,
+                });
             }
         }
     }
@@ -342,14 +392,9 @@ impl<'a> InboxReader<'a> {
     async fn collect_batch(
         &self,
         ready: Vec<Resolved>,
-        base: Option<&RenderContext>,
-        page: Option<(&CursorBinding, bool, usize)>,
+        req: &ScanRequest<'_>,
         out: &mut ScanState,
     ) -> Result<(), InboxReadError> {
-        let Some(ctx) = base else {
-            out.total += ready.len() as u64;
-            return Ok(());
-        };
         if ready.is_empty() {
             return Ok(());
         }
@@ -365,22 +410,38 @@ impl<'a> InboxReader<'a> {
             .moment_facts(&self.reader, &evs)
             .await?;
         for r in ready {
-            let Some((names, text)) =
-                render_text((self.state, ctx), &r.update, &r.fields, r.names, &kept)
-            else {
+            let Some((names, rendered)) = render_text(
+                self.state,
+                req.base,
+                RenderCandidate {
+                    current: r.names,
+                    fields: &r.fields,
+                    kept: &kept,
+                    update: &r.update,
+                },
+            ) else {
                 continue;
             };
-            out.push_rendered(
-                (&r.update, self.scope),
-                (&r.fields, &r.kind),
-                (&names, &text),
-                page,
-            );
+            let item = RenderedUpdate {
+                fields: &r.fields,
+                kind: &r.kind,
+                names: &names,
+                rendered: &rendered,
+                update: &r.update,
+            };
+            out.push_rendered(self.scope, &item, req.page);
+            if req.page.is_some() && req.after.is_some() && out.more {
+                break;
+            }
         }
         Ok(())
     }
 
-    async fn visible_code(&self, code: &str) -> Result<Option<Resolved>, InboxReadError> {
+    async fn visible_code(
+        &self,
+        code: &str,
+        base: &RenderContext,
+    ) -> Result<Option<RenderedResolved>, InboxReadError> {
         let Some(u) = NotificationRows::new(self.state.database.connection())
             .find_code(self.account_id, code)
             .await
@@ -391,7 +452,33 @@ impl<'a> InboxReader<'a> {
         if u.row.tenant_id.is_some_and(|t| t != self.scope.tenant_id) {
             return Ok(None);
         }
-        Ok(self.evaluate_batch(vec![u], None).await?.pop())
+        let Some(resolved) = self.evaluate_batch(vec![u], None).await?.pop() else {
+            return Ok(None);
+        };
+        let kept = self
+            .state
+            .directory
+            .moment_facts(&self.reader, &[resolved.update.row.event_id])
+            .await?;
+        let Some((names, rendered)) = render_text(
+            self.state,
+            base,
+            RenderCandidate {
+                current: resolved.names,
+                fields: &resolved.fields,
+                kept: &kept,
+                update: &resolved.update,
+            },
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(RenderedResolved {
+            fields: resolved.fields,
+            kind: resolved.kind,
+            names,
+            rendered,
+            update: resolved.update,
+        }))
     }
 
     async fn evaluate_batch(
@@ -415,18 +502,25 @@ impl<'a> InboxReader<'a> {
             .directory
             .read_notifications(&self.reader, &cands)
             .await?;
-        Ok(pending
-            .into_iter()
-            .filter_map(|(update, fields, kind)| match cur.get(&update.row.id) {
-                Some(CurrentNotification::Ready(f)) => Some(Resolved {
+        let mut resolved = Vec::with_capacity(pending.len());
+        for (update, fields, kind) in pending {
+            match cur.get(&update.row.id) {
+                Some(CurrentNotification::Ready(f)) => resolved.push(Resolved {
                     fields,
                     kind,
                     names: f.names.clone(),
                     update,
                 }),
-                _ => None,
-            })
-            .collect())
+                Some(CurrentNotification::Denied) => {}
+                None | Some(CurrentNotification::Resolved) => {
+                    return Err(InboxReadError::Unavailable(anyhow!(
+                        "incomplete current notification state for {}",
+                        update.row.id
+                    )));
+                }
+            }
+        }
+        Ok(resolved)
     }
 
     fn prepare(
@@ -462,7 +556,7 @@ impl<'a> InboxReader<'a> {
                     schema_version: None,
                 },
                 type_key: row.type_key.clone(),
-                kind: NotificationReadKind::DigestUpdate,
+                kind: NotificationReadKind::Notice,
                 refs,
                 space_id: row.space_id,
                 agent_id: row.agent_id,
@@ -508,21 +602,6 @@ impl<'a> InboxReader<'a> {
     }
 }
 
-fn parse_refs(value: &Value) -> Option<NotificationRefs> {
-    if value.is_null() {
-        Some(NotificationRefs::default())
-    } else {
-        serde_json::from_value(value.clone()).ok()
-    }
-}
-
-struct ScanState {
-    items: Vec<InboxListItemResponse>,
-    last: Option<(DateTime<Utc>, Uuid)>,
-    more: bool,
-    total: u64,
-}
-
 impl ScanState {
     fn new(cap: usize) -> Self {
         Self {
@@ -535,28 +614,31 @@ impl ScanState {
 
     fn push_rendered(
         &mut self,
-        (update, scope): (&StoredUpdate, &InboxScope),
-        meta: (&Fields, &UpdateKind),
-        text: (&BTreeMap<Uuid, String>, &RenderedText),
-        page: Option<(&CursorBinding, bool, usize)>,
+        scope: &InboxScope,
+        item: &RenderedUpdate<'_>,
+        page: Option<PageWindow<'_>>,
     ) {
         self.total += 1;
-        let Some((pos_b, inc_read, limit)) = page else {
+        let Some(window) = page else {
             return;
         };
-        if self.items.len() < limit {
-            let (at, id) = (update.row.occurred_at.to_utc(), update.row.id);
-            let pos = encode_pos(pos_b, at, id);
-            self.items.push(build_list_item(
-                (update, scope),
-                meta,
-                text,
-                (pos, inc_read),
-            ));
+        if self.items.len() < window.limit {
+            let (at, id) = (item.update.row.occurred_at.to_utc(), item.update.row.id);
+            let pos = encode_pos(window.pos_binding, at, id);
+            self.items
+                .push(build_list_item(scope, item, pos, window.include_read));
             self.last = Some((at, id));
         } else {
             self.more = true;
         }
+    }
+}
+
+fn parse_refs(value: &Value) -> Option<NotificationRefs> {
+    if value.is_null() {
+        Some(NotificationRefs::default())
+    } else {
+        serde_json::from_value(value.clone()).ok()
     }
 }
 
@@ -568,7 +650,7 @@ fn filter_hash(opts: &InboxListOptions, scope: &InboxScope) -> String {
             opts.kind.map(KindGroup::key),
             opts.agent,
             opts.order.as_str(),
-            opts.unread,
+            opts.unread.unwrap_or(false),
         ))
         .unwrap_or_default(),
     )

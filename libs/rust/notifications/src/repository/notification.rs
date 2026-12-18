@@ -30,6 +30,36 @@ pub(crate) struct StoredUpdate {
     pub(crate) read: bool,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct InboxBatchQuery<'a> {
+    pub(crate) account_id: Uuid,
+    #[builder(default = None)]
+    pub(crate) after: Option<Uuid>,
+    #[builder(default = None)]
+    pub(crate) agent_id: Option<Uuid>,
+    pub(crate) limit: u64,
+    pub(crate) newest_first: bool,
+    pub(crate) since: DateTimeWithTimeZone,
+    #[builder(default = None)]
+    pub(crate) space_id: Option<Uuid>,
+    pub(crate) tenant_id: Uuid,
+    #[builder(default = None)]
+    pub(crate) type_keys: Option<&'a [String]>,
+    pub(crate) unread_only: bool,
+    #[builder(default = None)]
+    pub(crate) visible_spaces: Option<&'a [Uuid]>,
+}
+
+pub(crate) struct DigestPage {
+    pub(crate) account: Uuid,
+    pub(crate) tenant: Uuid,
+    pub(crate) person: Uuid,
+    pub(crate) start: DateTimeWithTimeZone,
+    pub(crate) end: DateTimeWithTimeZone,
+    pub(crate) before: Option<(DateTimeWithTimeZone, Uuid)>,
+}
+
 impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
     pub(crate) fn new(connection: &'a C) -> Self {
         Self { connection }
@@ -302,9 +332,8 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         &self,
         account_id: Uuid,
         tenant_id: Uuid,
-        since: Option<DateTimeWithTimeZone>,
     ) -> Result<Vec<(Option<Uuid>, String, i64)>, DbErr> {
-        let mut select = with_read_state(account_id)
+        with_read_state(account_id)
             .select_only()
             .columns([Column::SpaceId, Column::TypeKey])
             .column_as(
@@ -312,40 +341,13 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
                 "unread",
             )
             .filter(namespace(tenant_id))
-            .filter(ReadColumn::NotificationId.is_null());
-        if let Some(cutoff) = since {
-            select = select.filter(Column::OccurredAt.gte(cutoff));
-        }
-        select
+            .filter(ReadColumn::NotificationId.is_null())
             .group_by(Column::SpaceId)
             .group_by(Column::TypeKey)
             .into_tuple::<(Option<Uuid>, String, i64)>()
             .all(self.connection)
             .await
     }
-}
-
-pub(crate) struct InboxBatchQuery<'a> {
-    pub(crate) account_id: Uuid,
-    pub(crate) after: Option<Uuid>,
-    pub(crate) agent_id: Option<Uuid>,
-    pub(crate) limit: u64,
-    pub(crate) newest_first: bool,
-    pub(crate) since: DateTimeWithTimeZone,
-    pub(crate) space_id: Option<Uuid>,
-    pub(crate) tenant_id: Uuid,
-    pub(crate) type_keys: Option<&'a [String]>,
-    pub(crate) unread_only: bool,
-    pub(crate) visible_spaces: Option<&'a [Uuid]>,
-}
-
-pub(crate) struct DigestPage {
-    pub(crate) account: Uuid,
-    pub(crate) tenant: Uuid,
-    pub(crate) person: Uuid,
-    pub(crate) start: DateTimeWithTimeZone,
-    pub(crate) end: DateTimeWithTimeZone,
-    pub(crate) before: Option<(DateTimeWithTimeZone, Uuid)>,
 }
 
 // Seventeen values per row fit below 999 SQL parameters.
