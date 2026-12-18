@@ -161,27 +161,33 @@ export function TaskStatus({
   scene,
   verdict,
   phone,
+  scopeKey,
 }: {
   scene: Scene;
   verdict?: ReactNode;
   phone?: boolean;
+  scopeKey?: string;
 }) {
   const [open, setOpen] = useState(false);
   const long = scene.why.length > 160;
   const line = useRef<HTMLDivElement>(null);
-  const before = useRef({ why: scene.why, height: 0 });
+  const before = useRef({ scopeKey, why: scene.why, height: 0 });
 
   useLayoutEffect(() => {
     const element = line.current;
     if (!element) return;
-    if (before.current.why !== scene.why) {
+    if (before.current.scopeKey !== scopeKey) {
+      before.current.scopeKey = scopeKey;
+      before.current.why = scene.why;
+      element.style.minBlockSize = "";
+    } else if (before.current.why !== scene.why) {
       before.current.why = scene.why;
       if (element.offsetHeight < before.current.height) {
         element.style.minBlockSize = `${String(before.current.height)}px`;
       }
     }
     before.current.height = element.offsetHeight;
-  }, [scene.why]);
+  }, [scopeKey, scene.why]);
 
   useEffect(() => {
     const element = line.current;

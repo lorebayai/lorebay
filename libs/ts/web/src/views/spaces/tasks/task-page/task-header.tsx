@@ -20,7 +20,9 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
   const first = statusName?.split(" ")[0];
   const leadingName = scene.why.startsWith("You,")
     ? "You"
-    : statusName && scene.why.startsWith(`${statusName},`)
+    : statusName &&
+        (scene.why.startsWith(`${statusName},`) ||
+          scene.why.startsWith(`${statusName} `))
       ? statusName
       : first && scene.why.startsWith(`${first},`)
         ? first
@@ -45,6 +47,17 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
               </>
             )}
           </>
+        ) : scene.verdictWords || recordedReason !== undefined ? (
+          <>
+            {" "}
+            · <Named>{scene.why}</Named>
+            {recordedReason && (
+              <>
+                {" "}
+                · <q>{recordedReason}</q>
+              </>
+            )}
+          </>
         ) : (
           <>
             {" "}
@@ -53,6 +66,10 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         )}
       </>
     ) : undefined;
+  const showReturnContext =
+    !view.historyRequest &&
+    (scene.word === "Working" || scene.word.startsWith("Waiting")) &&
+    Boolean(view.returnReason || view.returnTag);
   return (
     <header ref={header} className={css.header}>
       <div className={css.titleRow}>
@@ -69,6 +86,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       </div>
       {closeFocusVerdicts && <TitleTools view={view} />}
       <TaskStatus
+        scopeKey={view.selectedChoice ?? String(view.version)}
         scene={
           recordedReason
             ? { ...scene, why: `${scene.why} · ${recordedReason}` }
@@ -77,6 +95,13 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
+      {showReturnContext && (
+        <p className={css.returnContext} data-return-context="">
+          {view.returnTag && <strong>{view.returnTag}</strong>}
+          {view.returnTag && view.returnReason && " · "}
+          {view.returnReason && <q>{view.returnReason}</q>}
+        </p>
+      )}
       {versionPage?.error && versionPage.loading === undefined && (
         <OutcomeLine
           outcome={{ kind: "failed", message: versionPage.error }}
