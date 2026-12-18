@@ -24,7 +24,7 @@ import css from "./remove-someone-view.module.css";
 
 type Effect = {
   label: string;
-  records: readonly { id: string; title: string }[];
+  records?: readonly { id: string; title: string }[];
 };
 export interface MemberHandoff {
   id: string;
@@ -47,6 +47,8 @@ export interface RemoveSomeoneViewProps {
   change: MemberChange;
   person: RosterPerson;
   data: RemovalData;
+  confirmPending?: boolean;
+  confirmError?: string;
   onClose: () => void;
   onConfirm: (recipients: Readonly<Record<string, string>>) => void;
 }
@@ -77,6 +79,8 @@ export function RemoveSomeoneView({
   change,
   person,
   data,
+  confirmPending,
+  confirmError,
   onClose,
   onConfirm,
 }: RemoveSomeoneViewProps) {
@@ -184,10 +188,17 @@ export function RemoveSomeoneView({
       confirmLabel={action}
       cancelLabel={cancel}
       tone={demoting ? "default" : "danger"}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      onConfirm={() => {
+      dismissible={!confirmPending}
+      confirmDisabled={confirmPending}
+      confirmLoading={confirmPending || undefined}
+      confirmLoadingLabel={action}
+      onOpenChange={(open, details) => {
+        if (open || confirmPending) return;
+        if (details.returnValue !== "confirm") {
+          onClose();
+          return;
+        }
+        details.cancel();
         onConfirm(recipients);
       }}
     >
@@ -212,15 +223,21 @@ export function RemoveSomeoneView({
                   </div>
                   {effects.length > 0 && (
                     <div className={css.agentEffects}>
-                      {effects.map(({ label, records }) => (
-                        <ConsequenceGroup key={label} label={label}>
-                          <ul className={css.list}>
-                            {records.map(({ id, title }) => (
-                              <li key={id}>{title}</li>
-                            ))}
-                          </ul>
-                        </ConsequenceGroup>
-                      ))}
+                      {effects.map(({ label, records }) =>
+                        records?.length ? (
+                          <ConsequenceGroup key={label} label={label}>
+                            <ul className={css.list}>
+                              {records.map(({ id, title }) => (
+                                <li key={id}>{title}</li>
+                              ))}
+                            </ul>
+                          </ConsequenceGroup>
+                        ) : (
+                          <p key={label} className={css.effectLine}>
+                            {label}
+                          </p>
+                        ),
+                      )}
                     </div>
                   )}
                 </div>
@@ -249,11 +266,13 @@ export function RemoveSomeoneView({
               aria-label="Open requests passing on"
             >
               <ConsequenceGroup label={requests.label}>
-                <ul className={css.list}>
-                  {requests.records?.map(({ id, title }) => (
-                    <li key={id}>{title}</li>
-                  ))}
-                </ul>
+                {!!requests.records?.length && (
+                  <ul className={css.list}>
+                    {requests.records.map(({ id, title }) => (
+                      <li key={id}>{title}</li>
+                    ))}
+                  </ul>
+                )}
                 {recipient(requests)}
               </ConsequenceGroup>
             </section>
@@ -262,6 +281,11 @@ export function RemoveSomeoneView({
             <p>Choose who gets their work on a computer.</p>
           )}
         </div>
+      )}
+      {confirmError && !confirmPending && (
+        <Notice role="alert" tone="danger" variant="tinted">
+          {confirmError}
+        </Notice>
       )}
     </ConfirmDialog>
   );

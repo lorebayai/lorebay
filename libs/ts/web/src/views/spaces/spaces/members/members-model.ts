@@ -37,11 +37,12 @@ export interface RosterAgent {
 }
 export interface RosterPerson {
   id: string;
+  username?: string;
   name: string;
   role: SpaceRole;
   joined: string;
   left?: string;
-  tasks: readonly MemberTask[];
+  tasks?: readonly MemberTask[];
   passedRequests?: readonly MemberTask[];
   workSummary?: string;
   agents: readonly RosterAgent[];

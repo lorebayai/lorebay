@@ -101,7 +101,7 @@ export interface MembersViewProps {
   shortcuts?: boolean;
   space: string;
   organization: string;
-  visibility: "Open" | "Private";
+  visibility?: "Open" | "Private";
   personal?: { holderId: string };
   state?:
     | "ready"
@@ -123,11 +123,18 @@ export interface MembersViewProps {
   removal?: RemovalData;
   add?: Pick<
     ComponentProps<typeof AddPeople>,
-    "candidates" | "availableRoles" | "initialId" | "initialName"
+    | "candidates"
+    | "availableRoles"
+    | "initialId"
+    | "initialName"
+    | "searchLabel"
   >;
   leaveId?: string;
   joinPrompt?: string;
   receipt?: string;
+  refusal?: string;
+  confirmPending?: boolean;
+  confirmError?: string;
   answer?: {
     requestId: string;
     submittedVersion?: number;
@@ -346,6 +353,9 @@ function Roster({
   leaveId,
   joinPrompt,
   receipt,
+  refusal,
+  confirmPending,
+  confirmError,
   answer,
   personal,
   onAddress,
@@ -533,11 +543,14 @@ function Roster({
     };
   }
   const ownedGoals =
-    selectedPerson?.tasks.filter(({ id }) => id.startsWith("G-")) ?? [];
+    selectedPerson?.tasks?.filter(({ id }) => id.startsWith("G-")) ?? [];
   const personWork = ownedGoals.length
     ? ownedGoals
     : (selectedPerson?.tasks ?? []);
-  function workLinks(items: RosterPerson["tasks"], plainTitle = false) {
+  function workLinks(
+    items: NonNullable<RosterPerson["tasks"]>,
+    plainTitle = false,
+  ) {
     return (
       <ul className={plainTitle ? css.goalEntries : css.workLinks}>
         {items.map((task) => {
@@ -579,12 +592,16 @@ function Roster({
         ...(selectedPerson.left
           ? [{ label: "Left", value: keepTogether(selectedPerson.left) }]
           : []),
-        {
-          label: ownedGoals.length ? "Owns" : "Work",
-          value: personWork.length
-            ? workLinks(personWork, Boolean(ownedGoals.length))
-            : "No current work",
-        },
+        ...(selectedPerson.tasks !== undefined
+          ? [
+              {
+                label: ownedGoals.length ? "Owns" : "Work",
+                value: personWork.length
+                  ? workLinks(personWork, Boolean(ownedGoals.length))
+                  : "No current work",
+              },
+            ]
+          : []),
         ...(selectedPerson.passedRequests?.length
           ? [
               {
@@ -987,7 +1004,7 @@ function Roster({
                   count(currentAgents.length, "agent"),
               )}
             </span>
-            {!personal && <span>{visibility}</span>}
+            {!personal && visibility && <span>{visibility}</span>}
             <span>{roleCounts.map(keepTogether).join(", ")}</span>
           </span>
         }
@@ -1010,6 +1027,11 @@ function Roster({
       {receipt && (
         <Notice role="status" tone="success">
           {receipt}
+        </Notice>
+      )}
+      {refusal && (
+        <Notice role="alert" tone="warning">
+          {refusal}
         </Notice>
       )}
       {rows.length > 0 && (
@@ -1290,8 +1312,8 @@ function Roster({
           dialog &&
           "id" in dialog &&
           changingPerson &&
-          permittedChange &&
           removal &&
+          (permittedChange || Boolean(removal.refusal)) &&
           (!held || dialog.kind === "leave")
             ? {
                 dialog,
@@ -1311,6 +1333,8 @@ function Roster({
             person={person}
             data={data}
             presence={presence}
+            confirmPending={confirmPending}
+            confirmError={confirmError}
             onClose={() => {
               onDialog();
             }}
