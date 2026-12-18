@@ -107,6 +107,23 @@ export class Shell {
     return menu.getByRole("menuitem", { name, exact: true });
   }
 
+  async openNamespaceMenu(name: string): Promise<Locator> {
+    const trigger = this.page.getByRole("button", {
+      name: new RegExp(
+        `^\\S+ ${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")} menu$`,
+        "u",
+      ),
+    });
+    await expect(trigger).toBeVisible();
+    await expect(
+      this.page.locator("[inert]").filter({ has: trigger }),
+    ).toHaveCount(0);
+    await trigger.click();
+    const menu = this.page.getByRole("menu", { name, exact: true });
+    await expect(menu).toBeVisible();
+    return menu;
+  }
+
   /** The Help and shortcuts item; where the `?` shortcut is on, its name ends with that key's spoken name. */
   helpItem(menu: Locator): Locator {
     return menu.getByRole("menuitem", { name: /^Help and shortcuts/ });

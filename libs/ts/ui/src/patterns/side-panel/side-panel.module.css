@@ -381,8 +381,15 @@
   padding-block-start: max(var(--space-md), env(safe-area-inset-top));
 }
 
+.overlay[data-record][data-phone]:not(:has([data-side-panel-no-expand]))
+  .toolbar:has(.expand),
 .overlay[data-record][data-phone] .toolbar:has(.toolbarActions) {
   grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.overlay[data-record][data-phone]:not(:has([data-side-panel-no-expand]))
+  .toolbar:has(.toolbarActions):has(.expand) {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
 }
 
 .toolbarActions {
@@ -495,7 +502,8 @@
 .root[data-pinned]
   > .split
   > .pushPanel:has([data-side-panel-no-expand])
-  .expand {
+  .expand,
+.overlay:has([data-side-panel-no-expand]) .expand {
   display: none;
 }
 

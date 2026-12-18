@@ -1836,6 +1836,7 @@ pub enum WriteOperation {
     ChangeKnowledgeEntry,
     ChangeLapsedClaims,
     ChangeMember,
+    ChangeNotificationSettings,
     ChangePerson,
     ChangePersonGrants,
     ChangeProfile,

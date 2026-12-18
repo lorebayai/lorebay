@@ -45,7 +45,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
   await joinSpace(session, agent, space, "Finisher");
   const start = async (title: string) =>
     toolRecord<{ task_id: string; key: string }>(
-      await toolWrite(agent, "create_task", { space_id: space.id, title }),
+      await toolWrite(agent, "start_task", { space_id: space.id, title }),
     );
 
   const [done, failed, canceled] =
@@ -54,7 +54,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       const failed = await start("Upgrade the database");
       const canceled = await start("Draft the old roadmap");
       toolRefusal(
-        await toolWrite(agent, "update_task", {
+        await toolWrite(agent, "finish_task", {
           task_id: done.task_id,
           result: { next: "Fixed the typo on the sign-in page." },
           state: "done",
@@ -82,7 +82,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       };
       expect(
         toolRecord<TaskRecord>(
-          await toolWrite(agent, "update_task", {
+          await toolWrite(agent, "finish_task", {
             task_id: done.task_id,
             result: doneResultInput,
             state: "done",
@@ -97,7 +97,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       };
       expect(
         toolRecord<TaskRecord>(
-          await toolWrite(agent, "update_task", {
+          await toolWrite(agent, "finish_task", {
             task_id: failed.task_id,
             state: "failed",
             reason: failedReason,
@@ -109,9 +109,8 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       const sideEffects = "Archived the draft roadmap note.";
       expect(
         toolRecord<TaskRecord>(
-          await toolWrite(agent, "update_task", {
+          await toolWrite(agent, "cancel_task", {
             task_id: canceled.task_id,
-            state: "canceled",
             reason: { code: "not_needed", words: canceledReason },
             side_effects: sideEffects,
           }),
@@ -135,7 +134,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     for (const { task_id } of ended) {
       toolRefusal(await toolWrite(agent, "claim_task", { task_id }));
       toolRefusal(
-        await toolWrite(agent, "update_task", { task_id, state: "working" }),
+        await toolWrite(agent, "change_task", { task_id, title: "Reopen" }),
       );
     }
     toolRefusal(

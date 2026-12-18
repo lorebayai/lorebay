@@ -88,7 +88,7 @@ and delete expired codes, handoffs, device requests, history and unused clients
 via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.
 
 `change_profile` writes name, username and time zone; `account_changes` syncs active people's names and usernames. `delete_account` erases account, org and Personal state and ends sign-ins; `delete_org_tenant` purges org and sign-ins. Register `account_purge_functions()` before erasure journal replay.
-`previous_account_addresses_in` batch-reads redacted verified predecessors; `notification_accounts_in`, `notification_tenant_links_in`, `deleting_accounts_in`, `account_time_zones_in`, `personal_namespaces_in` and `account_email_states_in` batch-read notification recipients, zones, namespaces and redacted email verification states (`account_ids_page_in` and `lock_live_accounts_key_share_in` support keyset backfill).
+`previous_account_addresses_in` batch-reads redacted verified predecessors; `notification_accounts_in`, `notification_tenant_links_in`, `deleting_accounts_in`, `account_time_zones_in`, `personal_namespaces_in` and `account_email_states_in` batch-read notification recipients, zones, namespaces and redacted email verification states (`account_ids_page_in` and `lock_live_accounts_key_share_in` support keyset backfill); `agent_names_in` and `sign_in_names_in` batch-read agent, agent sign-in tool and person sign-in device names.
 Notification retention removes fully applied previous addresses; deletion erases them. First assignments set `had_previous_address: false`. Credential checks precede tenant refusals, mapped to 404 `not_found.generic`.
 
 ## Usage

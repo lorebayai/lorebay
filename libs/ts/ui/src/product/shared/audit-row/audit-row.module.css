@@ -40,13 +40,13 @@
   display: grid;
   flex: none;
   place-items: center;
-  inline-size: var(--avatar-size);
-  min-block-size: var(--avatar-size);
+  inline-size: var(--avatar-sm-size);
+  min-block-size: var(--avatar-sm-size);
 }
 
 .actorWords {
   min-inline-size: 0;
-  padding-block: calc((var(--avatar-size) - 1lh) / 2);
+  padding-block: calc((var(--avatar-sm-size) - 1lh) / 2);
   overflow-wrap: anywhere;
 }
 

@@ -8,6 +8,8 @@ export interface Endpoint<In extends z.ZodType, Out extends z.ZodType> {
   readonly answer: Out;
   readonly surface: string;
   readonly caller: "web_session" | "signed_out" | "none";
+  /** The media type a streamed read asks for; any, when absent. */
+  readonly accept?: string;
 }
 
 type WithMethod<

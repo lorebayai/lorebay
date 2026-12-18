@@ -125,7 +125,9 @@ export const RemoveMemberNoWork: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Dana Brooks loses access to Rowanfield."),
+      dialog.getByText(
+        "Dana Brooks loses access to Rowanfield, and their work stays as a former member’s.",
+      ),
     ).toBeVisible();
     await expect(dialog.queryByText("What stops")).toBeNull();
     await expect(dialog.queryByText("Who takes over")).toBeNull();
@@ -478,5 +480,15 @@ export const MembersFilteredByHostRoleOnAPhone: Story = {
       await expect(remove).toBeVisible();
       await expect(chip).toBeVisible();
     });
+  },
+};
+
+export const MembersWithoutAgentTiles: Story = {
+  name: "Members without agent tiles",
+  args: { state: "no-agent-tiles" },
+  play: async ({ canvas }) => {
+    const list = within(await canvas.findByRole("list", { name: "Members" }));
+    await expect(list.getByText("+2", { exact: true })).toBeVisible();
+    await expect(list.getAllByText("+1", { exact: true })).toHaveLength(3);
   },
 };

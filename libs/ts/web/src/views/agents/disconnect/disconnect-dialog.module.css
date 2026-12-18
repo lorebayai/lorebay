@@ -1,3 +1,17 @@
+.stopGroup {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.stopLabel {
+  color: var(--color-on-surface-muted);
+}
+
+.stopValue {
+  margin: 0;
+}
+
 .taskList {
   display: grid;
   gap: var(--space-3xs);

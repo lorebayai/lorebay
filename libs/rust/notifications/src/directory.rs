@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 use crate::RenderedText;
 
-// TODO(#597): implement over the account store and Core's people reads.
 /// Batched recipient reads for the notifications pipeline and delivery.
 pub trait RecipientDirectory: Send + Sync {
     /// Each person's account, through the link that outlives a removal.

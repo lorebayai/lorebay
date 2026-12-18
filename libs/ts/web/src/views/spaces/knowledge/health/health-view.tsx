@@ -36,6 +36,7 @@ import {
   entriesIn,
   entryAddress,
   levelsAt,
+  syntheticRulesFolderId,
   totalReads,
   type Folder,
 } from "../library/model";
@@ -261,7 +262,9 @@ function HealthContents({
   const hasFlags = totals.some(({ count }) => count > 0);
   const needsCare = hasFlags || driftTotals.some(({ count }) => count > 0);
   const byFolder = folderHealth(root, changesByEntry, existingIds, asOf);
-  const rules = byFolder.find(({ folder }) => folder.id === "rules");
+  const rules = byFolder.find(
+    ({ folder }) => folder.id === syntheticRulesFolderId,
+  );
   const ruleEntries = new Set(rules?.entries.map(({ id }) => id));
   const filteredEntries =
     folder === "all"

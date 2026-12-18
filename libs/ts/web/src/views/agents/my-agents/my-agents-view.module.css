@@ -295,12 +295,6 @@
 }
 
 .sampleCard {
-  --color-on-surface: var(--color-on-surface-muted);
-  --color-primary: var(--color-on-surface-muted);
-  --color-agent-tint-1: var(--color-surface-sunken);
-  --color-agent-tint-2: var(--color-surface-sunken);
-  --color-agent-tint-3: var(--color-surface-sunken);
-
   border-style: dashed;
   border-color: var(--color-outline-strong);
   background: var(--color-surface);

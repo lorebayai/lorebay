@@ -154,8 +154,9 @@ export function ExampleRow() {
     <li className={styles.exampleRow}>
       <Icon icon={FileText} />
       <span>
+        <span className={styles.exampleLabel}>Example</span>
         <strong>Working in this space</strong>
-        <small>Where to find the Crew plan and who to ask about it.</small>
+        <small>How team workflows and responsibilities are organized.</small>
       </span>
     </li>
   );

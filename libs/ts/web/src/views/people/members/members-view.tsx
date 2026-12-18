@@ -1,5 +1,6 @@
 "use client";
 
+import { Card } from "@lorebay/ui/card";
 import { Delayed } from "@lorebay/ui/delayed";
 import { FilterBar } from "@lorebay/ui/filter-bar";
 import {
@@ -72,20 +73,27 @@ const paginationLabels = (noun: "members" | "people"): PaginationLabels => ({
   ),
 });
 
-function RosterLoading() {
+export function RosterLoading({ phone = false }: { phone?: boolean }) {
   return (
     <div role="status">
       <Delayed>
         <VisuallyHidden>Loading members…</VisuallyHidden>
-        <div aria-busy="true">
-          {[1, 2, 3].map((row) => (
-            <div className={styles.loadingRow} key={row}>
-              <Skeleton shape="circle" className={styles.loadingFace} />
-              <Skeleton className={styles.loadingName} />
-              <Skeleton />
-            </div>
-          ))}
-        </div>
+        <Card className={styles.list}>
+          <ul
+            className={styles.rows}
+            data-phone={phone || undefined}
+            aria-busy="true"
+          >
+            {[1, 2, 3, 4, 5, 6].map((row) => (
+              <li className={styles.loadingRow} key={row}>
+                <Skeleton shape="circle" className={styles.loadingFace} />
+                <Skeleton className={styles.loadingName} />
+                <Skeleton className={styles.loadingRole} />
+                {!phone && <Skeleton className={styles.loadingRole} />}
+              </li>
+            ))}
+          </ul>
+        </Card>
       </Delayed>
     </div>
   );
@@ -267,7 +275,7 @@ export function MembersView({
           )}
         </div>
         {availability === "loading" ? (
-          <RosterLoading />
+          <RosterLoading phone={phone} />
         ) : availability === "failed" ? (
           <PageListState
             pose="error"

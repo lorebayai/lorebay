@@ -156,7 +156,11 @@ export function MemberEffects({
       {...(sections.length > 1
         ? { variant: "counted-effects", sections }
         : { variant: "with-consequences" })}
-      description={sections.length === 1 ? access : undefined}
+      description={
+        sections.length === 1
+          ? `${peopleText(name)} loses access to ${peopleText(organization)}, and their work stays as a former member’s.`
+          : undefined
+      }
       open
       presentation="dialog"
       layout="sectioned"

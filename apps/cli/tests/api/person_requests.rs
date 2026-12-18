@@ -12,11 +12,11 @@ use crate::helpers::{
     assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
     assert_person_request_sources, assert_person_request_usage, assert_request_command_failure,
     assert_request_decision_failure, assert_request_opened, assert_success, assert_usage, body,
-    contributor, create, create_contributor_request, create_entry, create_person_request,
-    create_task, knowledge_context, knowledge_json, knowledge_key, list_items, output_args,
-    parent_submission, person_request_json, propose_rollback, read_entry_version, request_key,
-    request_proposal_id, show_entry, show_person_request, space_path, submit_agent_person_request,
-    team, update_task,
+    change_task, contributor, create, create_contributor_request, create_entry,
+    create_person_request, create_task, knowledge_context, knowledge_json, knowledge_key,
+    list_items, output_args, parent_submission, person_request_json, propose_rollback,
+    read_entry_version, request_key, request_proposal_id, show_entry, show_person_request,
+    space_path, submit_agent_person_request, team,
 };
 use tokio::time::timeout;
 
@@ -957,7 +957,7 @@ async fn request_decide_reports_closed_approval_sentence() {
         )
         .await;
     let task = create_task(&server, &space, &agent, "Release").await;
-    update_task(
+    change_task(
         &server,
         &task,
         &agent,
@@ -965,7 +965,7 @@ async fn request_decide_reports_closed_approval_sentence() {
     )
     .await;
     let stale = ask_approval_request(&server, &space, &agent, Some(&task)).await;
-    update_task(
+    change_task(
         &server,
         &task,
         &agent,

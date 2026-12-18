@@ -49,16 +49,23 @@
 .agentStatus {
   display: flex;
   min-inline-size: 0;
-  flex-direction: column;
-  gap: var(--space-2xs);
+  flex-flow: row nowrap;
+  align-items: baseline;
+  white-space: nowrap;
   font: var(--type-label-sm);
 }
 .agentSeparator {
-  display: none;
   margin-inline: var(--space-2xs);
 }
-.roleDetail {
-  color: var(--color-on-surface-muted);
+@container rows (width < 16em) {
+  .agentStatus {
+    flex-direction: column;
+    gap: var(--space-2xs);
+    white-space: normal;
+  }
+  .agentSeparator {
+    display: none;
+  }
 }
 @container rows (width < 14rem) {
   .staticStatus > .roleDetail {
@@ -150,37 +157,15 @@
   border-block-end: 0;
 }
 @container rows (width < 425px) {
-  .staticStatus,
-  .agentStatus {
+  :global([data-space-phone]) :is(.staticStatus, .agentStatus) {
     margin-block-start: 2px;
   }
-  .agentStatus {
-    flex-flow: row wrap;
-    gap: 0 var(--space-xs);
-    align-items: baseline;
-  }
-}
-:global([data-space-phone]) .agentStatus {
-  flex-flow: row nowrap;
-  gap: 0;
-  align-items: baseline;
-  white-space: nowrap;
 }
 :global([data-space-phone]) .roster {
   --row-role-width: min(40%, 12rem);
 }
-:global([data-space-phone]) .agentSeparator {
-  display: inline;
-}
-@container rows (width < 16em) {
-  :global([data-space-phone]) .agentStatus {
-    flex-direction: column;
-    gap: var(--space-2xs);
-    white-space: normal;
-  }
-  :global([data-space-phone]) .agentSeparator {
-    display: none;
-  }
+:global([data-space-phone]) .agentStatus {
+  flex-wrap: wrap;
 }
 @media (width <= 640px), (width <= 1024px) and (height <= 640px) {
   .more {
@@ -220,33 +205,20 @@
 .page:not([data-space-phone]) {
   padding-block: var(--space-lg);
 }
+.page[data-space-phone]:has(> [data-space-dock]) .roster {
+  margin-block-end: var(--space-md);
+}
 .readOnlyLine {
   margin: 0;
   font: var(--type-body-md);
+}
+.notice {
+  margin-block-end: var(--space-md);
 }
 
 @media (width >= 1280px) {
   .page:not([data-space-phone]) {
     padding-inline: var(--space-lg);
-  }
-}
-
-.page[data-space-phone] .agentStatus {
-  flex-flow: row wrap;
-  gap: 0;
-  align-items: baseline;
-}
-.page[data-space-phone] .agentSeparator {
-  display: inline;
-}
-
-@container rows (width < 16em) {
-  .page[data-space-phone] .agentStatus {
-    flex-direction: column;
-    gap: var(--space-2xs);
-  }
-  .page[data-space-phone] .agentSeparator {
-    display: none;
   }
 }
 
@@ -264,9 +236,23 @@
 }
 
 .personalLine {
-  align-self: center;
-  align-content: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
   min-block-size: var(--space-control-lg);
   margin: 0;
+  padding-inline: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+:global([data-space-dock]) .personalLine {
+  justify-content: center;
+  border: 0;
+  padding-inline: 0;
+  background: transparent;
   font: var(--type-body-md);
 }

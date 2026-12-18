@@ -2,7 +2,9 @@
 
 import { AuditActor } from "@lorebay/ui/audit-row";
 import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
+import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import { Link } from "@lorebay/ui/link";
 import {
   Pagination,
@@ -23,11 +25,7 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
-import {
-  NoListMatches,
-  OfflineNotice,
-  PageListState,
-} from "../../../shell/state-view";
+import { OfflineNotice, PageListState } from "../../../shell/state-view";
 import {
   counted,
   followPeopleLink,
@@ -125,7 +123,7 @@ function EventTarget({
   );
 }
 
-function EventsLoading() {
+export function EventsLoading() {
   return (
     <div role="status">
       <Delayed className={styles.events}>
@@ -227,13 +225,27 @@ export function AuditLogView({
         {privateCount}
       </div>
     ) : narrowed ? (
-      <NoListMatches
-        message="No match"
-        onClear={() => {
-          whoChoice.current?.querySelector("button")?.focus();
-          onFiltersChange({});
-        }}
-      />
+      <div role="status">
+        <EmptyState
+          reason="filtered"
+          placement="inline"
+          headingLevel={2}
+          title="No match"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                whoChoice.current?.querySelector("button")?.focus();
+                onFiltersChange({});
+              }}
+            >
+              Clear
+            </Button>
+          }
+          description={null}
+        />
+      </div>
     ) : (
       <div role="status">
         <PageListState

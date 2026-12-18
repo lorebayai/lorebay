@@ -166,14 +166,18 @@ export async function readAgentPageFacts(
   const waitingAgentIds = new Set(waitingAgents.map(({ id }) => id));
 
   const missingActors = new Set<string>();
+  const queueActor = (actor: string | null | undefined, item: ListedAgent) => {
+    if (!actor || actor === viewerPersonId) return;
+    if (item.sponsor === actor && item.sponsor_name?.trim()) {
+      actorNames[actor] = item.sponsor_name.trim();
+    } else if (!actorNames[actor]) {
+      missingActors.add(actor);
+    }
+  };
   for (const item of items) {
-    const actor = item.disconnected?.actor;
-    if (actor && actor !== viewerPersonId) {
-      if (item.sponsor === actor && item.sponsor_name?.trim()) {
-        actorNames[actor] = item.sponsor_name.trim();
-      } else if (!actorNames[actor]) {
-        missingActors.add(actor);
-      }
+    queueActor(item.disconnected?.actor, item);
+    for (const signIn of item.sign_ins) {
+      queueActor(signIn.ending?.actor, item);
     }
   }
   for (const id of Object.keys(actorNames)) {

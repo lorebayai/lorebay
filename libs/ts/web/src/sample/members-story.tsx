@@ -26,6 +26,7 @@ import {
   type MembersAddress,
   type MembersViewProps,
 } from "../views/spaces/spaces/members/members-view";
+import type { RemovalData } from "../views/spaces/spaces/remove-someone/remove-someone-view";
 import {
   roles,
   type MemberChange,
@@ -163,7 +164,12 @@ function initialDialog(state: string): MemberDialog | undefined {
     return { kind: "leave", id: "elena" };
   if (state === "viewer") return { kind: "viewer", id: "miles" };
   if (state === "remove-empty") return { kind: "remove", id: "jordan" };
-  if (state === "remove-work" || state === "phone-remove")
+  if (
+    state === "remove-work" ||
+    state === "phone-remove" ||
+    state === "remove-counts" ||
+    state === "remove-no-answer"
+  )
     return { kind: "remove", id: "miles" };
 }
 function initialState(state: string): MembersViewProps["state"] {
@@ -307,7 +313,7 @@ function MembersScenario({
         record:
           state === "personal-details"
             ? personalSpaceHolder.agents[0]?.id
-            : state === "details"
+            : state === "details" || (!phone && state === "as-served")
               ? "miles"
               : state === "offline-harbor" ||
                   (!phone && ["lead", "offline", "read-only"].includes(state))
@@ -460,8 +466,36 @@ function MembersScenario({
     dialog && "id" in dialog
       ? rows.find(({ id }) => id === dialog.id)
       : undefined;
+  const countRemoval: RemovalData | undefined =
+    changing && (state === "remove-counts" || state === "remove-no-answer")
+      ? {
+          agents: changing.agents.map((agent) => ({
+            agent: {
+              ...agent,
+              status: "Active",
+              tone: "good",
+              reason: "",
+              join: undefined,
+              waiting: undefined,
+              task: undefined,
+            },
+            effects: [
+              { label: "2 tasks canceled" },
+              { label: "1 planned task returned to Planned" },
+              { label: "1 request withdrawn" },
+            ],
+          })),
+          goals: [],
+          requests: {
+            id: "requests",
+            label: "3 open requests passing on",
+            defaultName: "Elena Vance",
+          },
+        }
+      : undefined;
   const removal =
-    changing && dialog && "id" in dialog
+    countRemoval ??
+    (changing && dialog && "id" in dialog
       ? memberRemoval(
           changing,
           rows,
@@ -474,7 +508,7 @@ function MembersScenario({
           memberState.releasedPursuits,
           memberState,
         )
-      : undefined;
+      : undefined);
 
   function changeRole(record: RosterPerson | RosterAgent, role: SpaceRole) {
     if (!writable || !lead) return;
@@ -1248,7 +1282,7 @@ function MembersScenario({
     name: goalAtHref(`${crewPath}/goals/${goal.key}`)?.title ?? goal.name,
   }));
   const allRows = rows.map((row) => {
-    const currentGoals = row.tasks.flatMap((item) => {
+    const currentGoals = (row.tasks ?? []).flatMap((item) => {
       if (pendingGoals[item.id] !== undefined) return [];
       const goal = item.href ? goalAtHref(item.href) : undefined;
       return goal ? [{ ...item, title: `Owns ${goal.title}` }] : [item];
@@ -1441,13 +1475,45 @@ function MembersScenario({
       }),
     };
   });
-  const selectedAgent = allRows
+  const asServed = state === "as-served";
+  const servedRows: readonly RosterPerson[] = asServed
+    ? allRows.map((person): RosterPerson => ({
+        ...person,
+        tasks: undefined,
+        passedRequests: undefined,
+        workSummary: undefined,
+        agents: person.agents.map((agent): RosterAgent => {
+          const role = effectiveAgentRole(person, agent);
+          const pending = agent.id === "quill";
+          return {
+            id: agent.id,
+            name: agent.name,
+            harness: agent.harness,
+            tint: agent.tint,
+            role,
+            status: pending
+              ? "Waiting for an OK"
+              : role === "Viewer"
+                ? "Reads only"
+                : "Active",
+            tone: pending
+              ? "attention"
+              : role === "Viewer"
+                ? undefined
+                : "good",
+            reason: "",
+            joined: pending ? undefined : agent.joined,
+          };
+        }),
+      }))
+    : allRows;
+  const selectedAgent = servedRows
     .flatMap(({ agents }) => agents)
     .find(({ id }) => id === address.record);
   const requestId = selectedAgent?.waiting?.id;
   const taskKey = selectedAgent?.waiting?.target.objectKey;
   const currentAnswer =
-    requestId && questionAnswer(requestId, selectedAgent.mayAnswer);
+    requestId && questionAnswer(requestId, Boolean(selectedAgent.mayAnswer));
   const answer: MembersViewProps["answer"] =
     requestId && taskKey && currentAnswer
       ? currentAnswer.due === undefined
@@ -1554,7 +1620,9 @@ function MembersScenario({
             personal={
               personal ? { holderId: personalSpaceHolder.id } : undefined
             }
-            visibility={spaceId === "research" ? "Private" : "Open"}
+            visibility={
+              asServed ? undefined : spaceId === "research" ? "Private" : "Open"
+            }
             state={
               personalGone
                 ? "unknown"
@@ -1568,7 +1636,7 @@ function MembersScenario({
             recordUnavailableReason={
               readOnly ? "Read-only. Ask Jordan Ellis." : undefined
             }
-            rows={allRows}
+            rows={servedRows}
             address={address}
             dialog={dialog}
             removal={removal}
@@ -1577,6 +1645,7 @@ function MembersScenario({
                 ? {
                     candidates: people,
                     availableRoles: addRoles,
+                    searchLabel: asServed ? "Name or username" : undefined,
                     initialName:
                       state === "add" || state === "delegated-add"
                         ? "Alex"
@@ -1588,25 +1657,32 @@ function MembersScenario({
                   }
                 : undefined
             }
-            leaveId={readerId}
+            leaveId={asServed ? undefined : readerId}
             receipt={receipt}
+            confirmError={
+              state === "remove-no-answer"
+                ? "Lorebay couldn’t get the result of this change. Try again."
+                : undefined
+            }
             addPeopleOutside={addPeopleOutside}
             personalSpaceLineEnd={personalSpaceLineEnd}
             answer={answer}
             joinPrompt={
-              personal
-                ? personalSpaceJoinPrompt(
-                    personalScope,
+              asServed
+                ? undefined
+                : personal
+                  ? personalSpaceJoinPrompt(
+                      personalScope,
 
-                    personalCurrent.code,
-                  )
-                : crew &&
-                    availability === "ready" &&
-                    routeIsVisible(routeScope, "space_members") &&
-                    !storySession?.settings?.archived &&
-                    !storySession?.settings?.deleted
-                  ? crewJoinPrompt(storySession?.settings)
-                  : undefined
+                      personalCurrent.code,
+                    )
+                  : crew &&
+                      availability === "ready" &&
+                      routeIsVisible(routeScope, "space_members") &&
+                      !storySession?.settings?.archived &&
+                      !storySession?.settings?.deleted
+                    ? crewJoinPrompt(storySession?.settings)
+                    : undefined
             }
             onCopyPrompt={onCopyPrompt}
             onAddress={setAddress}
@@ -1860,7 +1936,7 @@ export function OrgMembersStory({
         override === null || (state === "former" && id === "priya");
       const longAgentList =
         id === "miles" && (state === "many-agents" || state === "many-effects");
-      const sponsoredAgents = removed
+      const sponsored = removed
         ? []
         : longAgentList
           ? manyAgents
@@ -1882,6 +1958,7 @@ export function OrgMembersStory({
                     tint === 1 ? "tint-1" : tint === 2 ? "tint-2" : "tint-3",
                 }),
               );
+      const sponsoredAgents = state === "no-agent-tiles" ? [] : sponsored;
       const sampleRole =
         state === "role-saved" && id === "priya" ? "Admin" : role;
       return [
@@ -1894,7 +1971,7 @@ export function OrgMembersStory({
           added_at: `${joined}, 2026`,
           removed_at: removed ? "2026-11-25" : null,
           left: removed ? false : null,
-          agents: sponsoredAgents.length,
+          agents: sponsored.length,
           sponsoredAgents,
           photo: null,
         },

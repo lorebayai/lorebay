@@ -3,4 +3,8 @@ export {
   DateRangePicker,
   type DateRangePickerProps,
 } from "./date-range-picker";
-export type { DateRangePreset, DateRangeValue } from "./dates";
+export {
+  rangePresets,
+  type DateRangePreset,
+  type DateRangeValue,
+} from "./dates";

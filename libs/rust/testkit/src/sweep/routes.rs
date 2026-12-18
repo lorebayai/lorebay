@@ -328,7 +328,7 @@ pub async fn provision(
         server,
         namespace,
         &agent,
-        "create_task",
+        "start_task",
         json!({"space_id":space["id"], "title":"tenant-private-marker"}),
     )
     .await?;

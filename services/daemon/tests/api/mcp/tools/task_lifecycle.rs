@@ -10,7 +10,7 @@ use crate::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
-async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
+async fn task_tools_follow_allowed_transitions_and_keep_final_states() {
     let (server, person, agent) = tasks::setup().await;
     for final_state in ["done", "failed", "canceled"] {
         let task = tasks::create(&server, &agent, SPACE, "Work through outcome").await;
@@ -26,7 +26,6 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
         assert!(changed["state_reason"].is_null());
         if final_state == "done" {
             assert_waiting_refusals(&server, &agent, &task, &changed).await;
-            assert_eq!(call_error(&server, &agent, "create_task", json!({"space_id":server.space_id(),"title":"Refused plan","parent":task["task_id"]})).await["code"], "task.state_invalid");
         }
         changed = transition(&server, &agent, &task, "working", None).await;
         assert!(changed["state_reason"].is_null());
@@ -48,8 +47,8 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
         let error = call_error(
             &server,
             &agent,
-            "update_task",
-            json!({"task_id":task["task_id"],"state":"working"}),
+            "change_task",
+            json!({"task_id":task["task_id"],"title":"Final title"}),
         )
         .await;
         assert_eq!(error["code"], "task.state_invalid");
@@ -62,7 +61,7 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
     clippy::too_many_lines,
     reason = "scenario covers validation, secret scrubbing, and listing across task lifecycle states"
 )]
-async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
+async fn ending_tools_require_one_line_reason_before_stopping() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Wait for a person").await;
     assert_ending_validation(&server, &agent, &task).await;
@@ -79,11 +78,11 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
         tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"
     );
-    let response = call_error(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","reason":format!("{}password=secret12", "a".repeat(1973))})).await;
+    let response = call_error(&server, &agent, "finish_task", json!({"task_id":task["task_id"],"state":"failed","reason":format!("{}password=secret12", "a".repeat(1973))})).await;
     assert_eq!(response["code"], "validation.failed");
     assert!(!response.to_string().contains("secret12"));
     assert_eq!(response["errors"][0]["field"], "reason");
-    let changed = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","reason":"password=secret12","tried":"password=secret12","result":{"headline":"Failed","next":format!("Bearer {}", "abcdefghijklmnop")}})).await;
+    let changed = call(&server, &agent, "finish_task", json!({"task_id":task["task_id"],"state":"failed","reason":"password=secret12","tried":"password=secret12","result":{"headline":"Failed","next":format!("Bearer {}", "abcdefghijklmnop")}})).await;
     assert_eq!(
         changed["state_reason"],
         "password=[secret removed by Lorebay]"
@@ -245,46 +244,63 @@ async fn transition(
         .await;
     }
     if state == "working" {
-        let read = call(
-            server,
-            agent,
-            "get_task",
-            json!({"task_id":task["task_id"]}),
-        )
-        .await;
-        if read["state"] == "waiting" {
-            let person = server.tokens().await;
-            for request_id in read["waiting_requests"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|request| request["id"].as_str().unwrap())
-            {
-                let response = request(
-                    server,
-                    &person,
-                    Method::POST,
-                    &format!("{}/{request_id}/answer", requests_path()),
-                    json!({"text":"Proceed"}),
-                )
-                .await;
-                assert_eq!(response.status(), StatusCode::OK);
-            }
-        }
+        return resume_waiting_task(server, agent, task).await;
     }
-    let mut arguments = json!({"task_id":task["task_id"],"state":state});
-    match state {
-        "done" => arguments["result"] = json!({"headline":"Work done","next":"Findings"}),
-        "failed" => arguments["reason"] = json!(reason.unwrap_or("Stopped")),
-        "canceled" => {
-            arguments["reason"] = json!({"code":"wont_do","words":reason.unwrap_or("Stopped")});
-        }
-        _ => {}
-    }
-    let changed = call(server, agent, "update_task", arguments).await;
+    let (tool, arguments) = match state {
+        "done" => (
+            "finish_task",
+            json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Work done","next":"Findings"}}),
+        ),
+        "failed" => (
+            "finish_task",
+            json!({"task_id":task["task_id"],"state":"failed","reason":reason.unwrap_or("Stopped")}),
+        ),
+        "canceled" => (
+            "cancel_task",
+            json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":reason.unwrap_or("Stopped")}}),
+        ),
+        _ => panic!("unexpected task state {state}"),
+    };
+    let changed = call(server, agent, tool, arguments).await;
     assert_eq!(changed["outcome"], "done");
     assert_eq!(changed["state"], state);
     changed
+}
+
+async fn resume_waiting_task(server: &Server, agent: &Value, task: &Value) -> Value {
+    let read = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    if read["state"] == "waiting" {
+        let person = server.tokens().await;
+        for request_id in read["waiting_requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|request| request["id"].as_str().unwrap())
+        {
+            let response = request(
+                server,
+                &person,
+                Method::POST,
+                &format!("{}/{request_id}/answer", requests_path()),
+                json!({"text":"Proceed"}),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+    }
+    call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await
 }
 
 async fn assert_final_readback(
@@ -310,14 +326,6 @@ async fn assert_final_readback(
     .await;
     assert_eq!(read_back, expected);
     assert_ending_record(&read_back, final_state);
-    let error = call_error(
-        server,
-        agent,
-        "update_task",
-        json!({"task_id":changed["task_id"],"state":"waiting"}),
-    )
-    .await;
-    assert_eq!(error["code"], "validation.failed");
     let mut web_expected = expected.clone();
     if let Some(deliverables) = web_expected
         .get_mut("result")
@@ -338,47 +346,71 @@ async fn assert_final_readback(
 }
 
 async fn assert_ending_validation(server: &Server, agent: &Value, task: &Value) {
-    for (body, field) in [
-        (json!({"state":"failed"}), "reason"),
+    for (tool, body, field) in [
+        ("finish_task", json!({"state":"failed"}), "reason"),
         (
+            "finish_task",
             json!({"state":"failed","reason":{"code":"wont_do","words":"Stop"}}),
             "reason",
         ),
         (
-            json!({"state":"canceled","reason":"Plain string"}),
-            "reason",
+            "finish_task",
+            json!({"state":"failed","reason":"Stop","review":true}),
+            "review",
         ),
         (
-            json!({"state":"canceled","reason":{"code":"bad","words":"Stop"}}),
+            "finish_task",
+            json!({"state":"done","result":{"headline":"Done"},"tried":"Checked"}),
+            "tried",
+        ),
+        (
+            "finish_task",
+            json!({"state":"done","result":{"headline":"Done"},"review":false,"reviewer":"00000000-0000-0000-0000-000000000000"}),
+            "review",
+        ),
+        ("finish_task", json!({"state":"done"}), "result.headline"),
+        ("cancel_task", json!({}), "reason"),
+        ("cancel_task", json!({"reason":"Plain string"}), "reason"),
+        (
+            "cancel_task",
+            json!({"reason":{"code":"bad","words":"Stop"}}),
             "reason.code",
         ),
         (
-            json!({"state":"canceled","reason":{"code":"duplicate","words":"Duplicate"}}),
+            "cancel_task",
+            json!({"reason":{"code":"duplicate","words":"Duplicate"}}),
             "reason.of",
         ),
         (
-            json!({"state":"canceled","reason":{"code":"duplicate","words":"Duplicate","of":"T-1"}}),
+            "cancel_task",
+            json!({"reason":{"code":"duplicate","words":"Duplicate","of":"T-1"}}),
             "reason.of",
-        ),
-        (
-            json!({"state":"done","result":{"headline":"Done"},"tried":"Checked"}),
-            "tried",
         ),
     ] {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
-        let error = call_error(server, agent, "update_task", arguments).await;
+        let error = call_error(server, agent, tool, arguments).await;
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
     }
     assert_non_duplicate_of_rejected(server, agent, task).await;
+    assert_one_line_reasons(server, agent, task).await;
+}
+
+async fn assert_one_line_reasons(server: &Server, agent: &Value, task: &Value) {
     for bad_reason in ["", "  ", "First\0Second", "First\nSecond", "First\rSecond"] {
-        for body in [
-            json!({"task_id":task["task_id"],"state":"failed","reason":bad_reason}),
-            json!({"task_id":task["task_id"],"state":"canceled","reason":{"code":"wont_do","words":bad_reason}}),
+        for (tool, body) in [
+            (
+                "finish_task",
+                json!({"task_id":task["task_id"],"state":"failed","reason":bad_reason}),
+            ),
+            (
+                "cancel_task",
+                json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":bad_reason}}),
+            ),
         ] {
             assert_eq!(
-                call_error(server, agent, "update_task", body).await["code"],
+                call_error(server, agent, tool, body).await["code"],
                 "validation.failed"
             );
         }
@@ -389,10 +421,9 @@ async fn assert_non_duplicate_of_rejected(server: &Server, agent: &Value, task: 
     for of in ["T-1", "", "  "] {
         let body = json!({
             "task_id": task["task_id"],
-            "state": "canceled",
             "reason": {"code": "stopped", "words": "Stopped", "of": of}
         });
-        let error = call_error(server, agent, "update_task", body).await;
+        let error = call_error(server, agent, "cancel_task", body).await;
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], "reason.of");
         assert_eq!(
@@ -455,8 +486,8 @@ async fn assert_waiting_refusals(server: &Server, agent: &Value, task: &Value, w
     let error = call_error(
         server,
         agent,
-        "update_task",
-        json!({"task_id":task["task_id"],"state":"working"}),
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Refused while waiting","parent":task["task_id"]}),
     )
     .await;
     assert_eq!(error["code"], "task.state_invalid");
@@ -499,7 +530,7 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
             "upload_file",
             json!({"name":"wrong.txt","description":"Wrong writer","size":0}),
         ),
-        ("update_task", json!({"result":{"headline":"Wrong writer"}})),
+        ("change_task", json!({"result":{"headline":"Wrong writer"}})),
     ] {
         let mut arguments = extra;
         arguments["task_id"] = task["task_id"].clone();
@@ -830,10 +861,9 @@ async fn draft_mcp_verified_task(server: &Server, agent: &Value, task: &Value) {
     let working_verified = call(
         server,
         agent,
-        "update_task",
+        "change_task",
         json!({
             "task_id": task["task_id"],
-            "state": "working",
             "result": {
                 "headline": "Draft",
                 "verified": [{"what": "Tests", "outcome": "pass"}],
@@ -867,7 +897,7 @@ async fn finish_mcp_verified_task(server: &Server, agent: &Value, task: &Value) 
     let finished = call(
         server,
         agent,
-        "update_task",
+        "finish_task",
         json!({
             "task_id": task["task_id"],
             "state": "done",
@@ -1072,7 +1102,7 @@ async fn review_task_over_mcp_opens_request_and_enforces_refusals() {
     let finished = call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({
             "task_id": reviewed["task_id"],
             "state": "done",
@@ -1121,7 +1151,7 @@ async fn assert_mcp_late_review_and_refusals(
     let delivered = call(
         server,
         agent,
-        "update_task",
+        "finish_task",
         json!({
             "task_id": delivered_task["task_id"],
             "state": "done",
@@ -1217,7 +1247,7 @@ async fn assert_mcp_solo_no_reviewer(server: &Server, person: &Value) {
     let result = call(
         server,
         &solo_agent,
-        "update_task",
+        "finish_task",
         json!({
             "task_id": task["task_id"],
             "state": "done",
@@ -1273,7 +1303,7 @@ async fn setup_mcp_verdict_task(server: &Server, alice_agent: &Value) -> (String
     let finished = call(
         server,
         alice_agent,
-        "update_task",
+        "finish_task",
         json!({
             "task_id": task_id,
             "state": "done",
@@ -1371,7 +1401,7 @@ async fn assert_mcp_claim_and_v2_isolation(
     let v2 = call(
         server,
         alice_agent,
-        "update_task",
+        "finish_task",
         json!({"task_id": task_id, "state": "done", "result": {"headline": "Attempt 2 finished"}}),
     )
     .await;

@@ -42,7 +42,7 @@ impl AppState {
             auth: lorebay_auth::state(parts)?,
             live: lorebay_live::state(parts)?,
             mcp: lorebay_mcp::state(parts)?,
-            notifications: lorebay_notifications::state(parts),
+            notifications: lorebay_notifications::state(parts)?,
             released: parts.get::<Released>().context("missing Released")?,
         })
     }

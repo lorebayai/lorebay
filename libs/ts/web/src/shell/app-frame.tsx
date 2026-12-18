@@ -20,7 +20,13 @@ import {
 } from "@lorebay/ui/command-palette";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
-import { Menu, MenuContent, MenuTrigger } from "@lorebay/ui/menu";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
 import { Sidebar } from "@lorebay/ui/sidebar";
 import { SidebarItem } from "@lorebay/ui/sidebar-item";
 import { SpaceMenu, SpaceMenuFoot } from "@lorebay/ui/space-menu";
@@ -56,15 +62,19 @@ import {
 } from "lucide-react";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../capabilities";
 import { routePath, routes, type PageRoutes, type RouteId } from "../routes";
@@ -115,6 +125,19 @@ export interface FrameSpace {
 export const FrameSpaceScope = createContext<FrameSpace | undefined>(undefined);
 export const FrameWebBase = createContext("");
 
+type PhoneFooterSlot = {
+  host: HTMLDivElement | null;
+  mount: () => () => void;
+};
+const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
+
+export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
+  const slot = useContext(FramePhoneFooter);
+  useLayoutEffect(() => slot?.mount(), [slot]);
+  if (!slot) return <>{children}</>;
+  return slot.host ? createPortal(children, slot.host) : null;
+}
+
 export type FramePersonalLinks = {
   settings: string;
   profile: string;
@@ -144,7 +167,13 @@ export interface AppFrameProps {
   /** The end of the namespace menu, where a host puts its switcher. */
   namespaceMenuEnd?: ReactNode;
   rail?: readonly Area[];
-  namespace: { name: string; initial: string; href: string; logo?: string };
+  namespace: {
+    name: string;
+    initial: string;
+    href: string;
+    settingsHref?: string;
+    logo?: string;
+  };
   counts: {
     unread: number;
     waiting: number;
@@ -277,7 +306,6 @@ const sections = [
     label: "Members",
     icon: Users,
     route: "space_members",
-    lead: true,
   },
   {
     id: "settings",
@@ -411,6 +439,27 @@ export function AppFrame({
   const currentSpace = useContext(FrameSpaceScope);
   const webBase = useContext(FrameWebBase);
   const frameHref = (id: RouteId) => webBase + routePath(id);
+  const [portalCount, setPortalCount] = useState(0);
+  const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
+  const mountPortalFooter = useCallback(() => {
+    setPortalCount((count) => count + 1);
+    return () => {
+      setPortalCount((count) => Math.max(0, count - 1));
+    };
+  }, []);
+  const phoneFooterSlot = useMemo<PhoneFooterSlot | null>(
+    () =>
+      phoneWorkspaceFooter != null
+        ? null
+        : { host: footerHost, mount: mountPortalFooter },
+    [footerHost, mountPortalFooter, phoneWorkspaceFooter],
+  );
+  const hasMountedPhoneFooter = phoneWorkspaceFooter == null && portalCount > 0;
+  const resolvedPhoneFooter =
+    phoneWorkspaceFooter ??
+    (hasMountedPhoneFooter ? (
+      <div ref={setFooterHost} className={css.phoneFooterHost} />
+    ) : undefined);
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
   const [meOpen, setMeOpen] = useState(false);
@@ -952,7 +1001,8 @@ export function AppFrame({
         </span>
       </>
     );
-    if (!filled(namespaceMenuEnd)) {
+    const hasMenuEnd = filled(namespaceMenuEnd);
+    if (!namespace.settingsHref && !hasMenuEnd) {
       return (
         <div
           className={css.namespaceIdentity}
@@ -962,6 +1012,7 @@ export function AppFrame({
         </div>
       );
     }
+    const settingsLabel = `${namespace.name} settings`;
     return (
       <Menu
         defaultOpen={initialPanel === "namespace"}
@@ -1002,6 +1053,16 @@ export function AppFrame({
           aria-label={namespace.name}
           side={compact ? "bottom" : "end"}
         >
+          {namespace.settingsHref && (
+            <MenuItem
+              label={settingsLabel}
+              render={<a href={namespace.settingsHref} />}
+            >
+              <Icon icon={Settings} />
+              <span className={css.namespaceMenuLabel}>{settingsLabel}</span>
+            </MenuItem>
+          )}
+          {namespace.settingsHref && hasMenuEnd && <MenuSeparator />}
           {namespaceMenuEnd}
         </MenuContent>
       </Menu>
@@ -1214,14 +1275,16 @@ export function AppFrame({
           .filter(Boolean)
           .join(" ")}
         areas={[...navigation, ...routeItems("rail"), ...hostItems]}
-        scrollPhoneWorkspace={taskRecordReader || scrollPhoneWorkspace}
+        scrollPhoneWorkspace={
+          taskRecordReader || scrollPhoneWorkspace || hasMountedPhoneFooter
+        }
         scrollDesktopNavigation={
           scrollDesktopNavigation ||
           hostItems.length > 0 ||
           routeItems("rail").length > 0
         }
         hideDesktopHeader={hideDesktopHeader}
-        phoneWorkspaceFooter={phoneWorkspaceFooter}
+        phoneWorkspaceFooter={resolvedPhoneFooter}
         phoneTabs={phoneTabs}
         areasLabel="Areas"
         phoneTabsLabel="Phone navigation"
@@ -1284,9 +1347,7 @@ export function AppFrame({
           sectionLinks.length > 0 && (
             <AppShellSections
               label={`${space.name} sections`}
-              sections={sectionLinks.filter(
-                ({ id }) => id !== "members" && id !== "settings",
-              )}
+              sections={sectionLinks}
             />
           )
         }
@@ -1350,10 +1411,14 @@ export function AppFrame({
                   className={css.spacePage}
                   data-compact={compact || undefined}
                 >
-                  {page}
+                  <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                    {page}
+                  </FramePhoneFooter.Provider>
                 </div>
               ) : (
-                page
+                <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                  {page}
+                </FramePhoneFooter.Provider>
               )}
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces

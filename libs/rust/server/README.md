@@ -13,7 +13,7 @@ constructs library, auth and Web API states, returning the Public router
 without binding listeners. Both entry points insert absent `server_setting`
 defaults (unlimited quotas, everyone as creators and admins as ownerless takers,
 keeping existing values and timestamps), include `digest_defaults_consumer` and
-backfill missing account digest defaults before directory bootstrap. It adds
+notification consumers and delivery, relay, digest and retention jobs backed by `default_notifier` and `ServerNotificationDirectory`, and backfill missing account digest defaults before directory bootstrap. It adds
 health, readiness, discovery, OpenAPI and problem fallback routes. With
 `org.bootstrap` on, `finish_write` creates or renames the org (empty batch when
 unchanged; `users_file` needs `users_file_accounts` without custom `account_store`).
@@ -74,9 +74,9 @@ moon run root:entities-check-server
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
 Default-off surfaces: `account_deletion`, `appearance`, `single_key_shortcuts`,
-`notifications`, `unsubscribe`, `inbox`, `personal_spaces`. Previews stay off
-discovery; `release.previews` and `release.rich_previews` log unknown-surface
-warnings. Public preview paths answer 501 without `exit_code`.
+`inbox`, `personal_spaces` (`notifications` and `unsubscribe` default on;
+`/v1/me/notification-settings` checks `Authorization` before gating email).
+Previews stay off discovery (`release.*previews` warn); public paths 501 without `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first

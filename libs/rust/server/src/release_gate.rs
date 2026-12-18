@@ -7,7 +7,7 @@ use axum::http::{Extensions, HeaderMap, Method};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
-use lorebay_auth::{AuthState, MCP_SURFACE, verify_web_api_bearer};
+use lorebay_auth::{AuthState, MCP_SURFACE, WEB_API_SURFACE, verify_web_api_bearer};
 use lorebay_core::CallerError;
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, feature_unsupported};
@@ -176,6 +176,52 @@ fn verification_refusal(error: anyhow::Error) -> Response {
         WebApiError::Internal
     };
     refusal.into_response()
+}
+
+pub(crate) fn gate_notification_settings(
+    router: Router<AppState>,
+    state: &AppState,
+) -> Router<AppState> {
+    let released = Released::from_ref(state);
+    if released.contains(WEB_API_SURFACE)
+        && released.contains(Surface("notifications"))
+        && released.contains(Surface("unsubscribe"))
+    {
+        return router;
+    }
+    router
+        .method_not_allowed_fallback(fallback::method_not_allowed)
+        .layer(from_fn_with_state(
+            state.clone(),
+            check_notification_settings,
+        ))
+}
+
+async fn check_notification_settings(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let released = Released::from_ref(&state);
+    let has_auth = request.headers().contains_key(AUTHORIZATION);
+    if has_auth
+        && let Some(response) =
+            web_api_refusal(&state, request.headers(), request.extensions()).await
+    {
+        return response;
+    }
+    let surface = if *request.method() == Method::PATCH && !has_auth {
+        Surface("unsubscribe")
+    } else {
+        Surface("notifications")
+    };
+    if !released.contains(WEB_API_SURFACE) {
+        return ProblemResponse::from(feature_unsupported(WEB_API_SURFACE.0)).into_response();
+    }
+    if !released.contains(surface) {
+        return ProblemResponse::from(feature_unsupported(surface.0)).into_response();
+    }
+    next.run(request).await
 }
 
 pub(crate) fn gate_other_session(router: Router<AppState>, state: &AppState) -> Router<AppState> {

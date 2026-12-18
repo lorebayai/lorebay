@@ -6,9 +6,13 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::entity::account;
 use crate::repository::account::{AccountEmailRow, AccountRepository};
 use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::agent::AgentRepository;
+use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::person_sign_in::PersonSignInRepository;
 
 /// The level of account email lookup requested for a notification delivery check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,6 +67,40 @@ impl PartialEq for AccountEmailState {
 }
 
 impl Eq for AccountEmailState {}
+
+/// Current live status and time zone of a single account for settings reads and writes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LiveAccountStatus {
+    Active { time_zone: String },
+    Deleting,
+    Gone,
+}
+
+/// Locks a single account `FOR NO KEY UPDATE` and checks whether deletion has started.
+pub async fn lock_notification_account_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<LiveAccountStatus, DbErr> {
+    let account = AccountRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_for_no_key_update(account_id)
+        .await?;
+    live_account_status(tx, account).await
+}
+
+/// Reads a single account's live status and time zone without row locks (safe in read transactions).
+pub async fn read_notification_account_in(
+    connection: &impl ConnectionTrait,
+    account_id: Uuid,
+) -> Result<LiveAccountStatus, DbErr> {
+    let account = AccountRepository::builder()
+        .connection(connection)
+        .build()
+        .by_id(account_id)
+        .await?;
+    live_account_status(connection, account).await
+}
 
 /// Maps tenant person IDs to their linked account IDs, preserving historical links past person removal.
 pub async fn notification_accounts_in(
@@ -229,6 +267,46 @@ pub async fn lock_live_accounts_key_share_in(
     Ok(locked)
 }
 
+/// Reads display names by ID for agents across all tenants.
+pub async fn agent_names_in(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, String>, DbErr> {
+    let ids = unique_ids(ids);
+    let agents = AgentRepository::builder().connection(connection).build();
+    let mut names = BTreeMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        names.extend(agents.names_by_ids(batch).await?);
+    }
+    Ok(names)
+}
+
+/// Reads sign-in display names (agent tool names and person sign-in device names) by ID.
+pub async fn sign_in_names_in(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, String>, DbErr> {
+    let ids = unique_ids(ids);
+    let agent_sign_ins = AgentSignInRepository::builder()
+        .connection(connection)
+        .build();
+    let person_sign_ins = PersonSignInRepository::builder()
+        .connection(connection)
+        .build();
+    let mut names = BTreeMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        names.extend(agent_sign_ins.tool_names_by_ids(batch).await?);
+    }
+    let remaining: Vec<_> = ids
+        .into_iter()
+        .filter(|id| !names.contains_key(id))
+        .collect();
+    for batch in remaining.chunks(READ_BATCH) {
+        names.extend(person_sign_ins.device_names_by_ids(batch).await?);
+    }
+    Ok(names)
+}
+
 const READ_BATCH: usize = 500;
 
 fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
@@ -273,4 +351,25 @@ fn email_state_for_row(
             _ => AccountEmailState::Unverified,
         },
     }
+}
+
+async fn live_account_status(
+    connection: &impl ConnectionTrait,
+    account: Option<account::Model>,
+) -> Result<LiveAccountStatus, DbErr> {
+    let Some(account) = account else {
+        return Ok(LiveAccountStatus::Gone);
+    };
+    let deleting = AccountChangeRepository::builder()
+        .connection(connection)
+        .build()
+        .deletion_by_account(account.id)
+        .await?
+        .is_some();
+    if deleting {
+        return Ok(LiveAccountStatus::Deleting);
+    }
+    Ok(LiveAccountStatus::Active {
+        time_zone: account.time_zone,
+    })
 }

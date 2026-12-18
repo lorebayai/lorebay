@@ -64,6 +64,16 @@ export function Dot({
   );
 }
 
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/u)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0] ?? "")
+    .join("")
+    .toUpperCase();
+}
+
 export function Face({
   name,
   size = "md",
@@ -81,7 +91,7 @@ export function Face({
       aria-label={name}
       title={name}
     >
-      <AvatarFallback>{initial ?? Array.from(name)[0]}</AvatarFallback>
+      <AvatarFallback>{initial ?? initials(name)}</AvatarFallback>
     </Avatar>
   );
 }
@@ -196,6 +206,11 @@ function RowRecord({
   attachment,
 }: RowProps & { attachment?: boolean }) {
   const marker = status && <Dot word={status} tone={tone} age={age} />;
+  const hasReason =
+    reason !== undefined &&
+    reason !== null &&
+    reason !== false &&
+    reason !== "";
   const content = (
     <>
       {leading != null && (
@@ -205,7 +220,7 @@ function RowRecord({
       )}
       <span className={css.rowText}>
         <span className={css.rowTitle}>{title}</span>
-        <span className={css.reason}>{reason}</span>
+        {hasReason && <span className={css.reason}>{reason}</span>}
       </span>
       {!role && marker}
       {figure && <span className={css.rowFigure}>{figure}</span>}

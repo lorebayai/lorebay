@@ -63,6 +63,11 @@
   }
 }
 
+.namespaceMenuLabel {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .spacePage {
   display: contents;
 }
@@ -103,4 +108,9 @@
 
 .appShell nav[data-fade-end] {
   --row-edge-end: var(--space-control-lg);
+}
+
+.phoneFooterHost [data-space-dock] {
+  position: static;
+  margin-inline: 0;
 }

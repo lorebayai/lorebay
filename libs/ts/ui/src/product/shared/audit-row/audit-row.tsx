@@ -1,4 +1,4 @@
-import { ChevronRight, Landmark } from "lucide-react";
+import { ChevronRight, Landmark, User } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
@@ -10,17 +10,31 @@ import styles from "./audit-row.module.css";
 export type AuditIdentity = {
   name: string;
   initials: string;
+  agent?: boolean;
+  /** A removed person, shown on a pale avatar. */
+  former?: boolean;
   harness?: string;
   actorNote?: string;
   system?: boolean;
 };
 
-function ActorMark({ actor }: { actor: AuditIdentity }) {
+function ActorMark({
+  actor,
+  size,
+}: {
+  actor: AuditIdentity;
+  size: "sm" | "md";
+}) {
   if (actor.system) return <Icon icon={Landmark} size="md" />;
-  if (actor.harness) return <Tile size="xs" letter={actor.initials} />;
+  if (actor.agent || actor.harness)
+    return <Tile size={size} letter={actor.initials} />;
   return (
-    <Avatar aria-hidden="true">
-      <AvatarFallback>{actor.initials}</AvatarFallback>
+    <Avatar
+      aria-hidden="true"
+      size={size}
+      variant={actor.former ? "pale" : "default"}
+    >
+      <AvatarFallback>{actor.initials || <Icon icon={User} />}</AvatarFallback>
     </Avatar>
   );
 }
@@ -60,7 +74,7 @@ export function AuditActor({
   return (
     <span className={styles.actor}>
       <span className={styles.actorMark}>
-        <ActorMark actor={actor} />
+        <ActorMark actor={actor} size="sm" />
       </span>
       <span className={styles.actorWords}>
         {/* The sentence is English regardless of the script its names use. */}
@@ -96,7 +110,7 @@ export function AuditRow({
     >
       <span className={styles.layout}>
         <span className={styles.mark}>
-          <ActorMark actor={actor} />
+          <ActorMark actor={actor} size="md" />
         </span>
         <span className={styles.words}>
           <ActorName actor={actor} nested />
