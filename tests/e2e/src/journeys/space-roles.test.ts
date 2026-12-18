@@ -1,3 +1,4 @@
+import { at } from "../address";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -16,7 +17,9 @@ import {
   type RequestRecord,
   type TaskRecord,
 } from "../flows";
+import { expectGenericPage } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
+import { SpaceMembersPage } from "../pages/space-members";
 import { loginOf } from "../target";
 
 test("core/spaces/spaces: Give each person the right Space role", async ({
@@ -52,11 +55,10 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   const owners = await signIn(org, owner);
   const members = await test.step("the member signs in on the web", () =>
     signIn(org, member));
+  const spaceName = `Roles ${owner.username}`;
   const { space, reviewer } =
     await test.step("a viewer joins the Space and connects Reviewer", async () => {
-      const space = await spaceWith(owners, `Roles ${owner.username}`, [
-        [member, "viewer"],
-      ]);
+      const space = await spaceWith(owners, spaceName, [[member, "viewer"]]);
       const reviewer = await connect(org, member, "Reviewer");
       await joinSpace(members, reviewer, space, "Reviewer");
       return { space, reviewer };
@@ -119,6 +121,26 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       }),
     );
   });
+
+  if (test.needs("surface.space_settings")) {
+    await test.step("a viewer sees no space settings, while an owner opens them", async () => {
+      const web = org.web ?? discovery.bases.web;
+      await members.page.goto(
+        at(web, `${org.slug}/${space.slug}/settings`).href,
+      );
+      await expectGenericPage(members.page);
+      await owners.page.goto(
+        at(web, `${org.slug}/${space.slug}/settings`).href,
+      );
+      await expect(
+        owners.page.getByRole("heading", {
+          level: 1,
+          name: "Space settings",
+          exact: true,
+        }),
+      ).toBeVisible();
+    });
+  }
 
   await test.step("a contributor proposes Knowledge", async () => {
     await setRole("contributor");
@@ -224,24 +246,42 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     );
   });
 
-  const access =
+  const { admin, access } =
     await test.step("an admin writes Knowledge directly", async () => {
-      await setRole("admin");
-      return cliRecord<EntryRecord>(await createEntry("access.md"));
+      const admin = await setRole("admin");
+      const access = cliRecord<EntryRecord>(await createEntry("access.md"));
+      return { admin, access };
     });
 
   await test.step("a removed person can't read or write the space", async () => {
     const work = await seedWork("removal", "working");
-    cliRecord(
-      await owners.cli.run(
-        "member",
-        "remove",
-        member.username,
-        "--yes",
-        "--space",
-        space.slug,
-      ),
-    );
+    if (test.needs("surface.space_pages")) {
+      const membersPage = new SpaceMembersPage(
+        owners.page,
+        org.web ?? discovery.bases.web,
+      );
+      await membersPage.open(org.slug, space.slug);
+      await membersPage.openMember(admin.name);
+      await membersPage.startRemove(admin.name, spaceName);
+      await membersPage.expectRemoveDialog(admin.name, "Reviewer");
+      await membersPage.keepMember(admin.name);
+      await membersPage.expectMemberListed(admin.name);
+      await membersPage.startRemove(admin.name, spaceName);
+      await membersPage.expectRemoveDialog(admin.name, "Reviewer");
+      await membersPage.confirmRemove(admin.name);
+      await membersPage.expectRemovedReceipt(admin.name, spaceName);
+    } else {
+      cliRecord(
+        await owners.cli.run(
+          "member",
+          "remove",
+          member.username,
+          "--yes",
+          "--space",
+          space.slug,
+        ),
+      );
+    }
     await checkDeparture(work, "disconnected by Lorebay");
     // TODO(#566): Check that a removed member can still find the Open Space.
     cliRefusal(
