@@ -18,6 +18,7 @@ export type BrowserSession = {
   lastSignIn: string;
   current?: boolean;
   mobile?: boolean;
+  live?: boolean;
 };
 
 export type CodeFeedback = {
@@ -39,13 +40,20 @@ export type SecurityChange =
   | { kind: "setup" }
   | { kind: "password"; isNew: boolean }
   | { kind: "provider"; change: "link" | "unlink"; provider: AccountProvider }
-  | { kind: "remove" | "new" | "sign-out" };
+  | { kind: "remove" | "new" | "sign-out" }
+  | { kind: "sign-out-browser"; session: BrowserSession };
 
 export type SecurityDialog =
   | { kind: "setup"; setup: AuthenticatorSetup }
   | { kind: "backup"; codes: OnceBackupCodes }
   | { kind: "remove" | "new"; codeRule: string; verification?: CodeFeedback }
-  | { kind: "sign-out" }
+  | { kind: "sign-out"; busy?: boolean; error?: string }
+  | {
+      kind: "sign-out-browser";
+      session: BrowserSession;
+      busy?: boolean;
+      error?: string;
+    }
   | {
       kind: "password";
       isNew: boolean;
@@ -77,6 +85,7 @@ export type SecuritySubmission =
   | { kind: "setup" | "remove" | "new" | "fresh-code"; code: string }
   | { kind: "backup-saved"; id: string }
   | { kind: "sign-out" }
+  | { kind: "sign-out-browser"; id: string }
   | { kind: "password"; password: string }
   | { kind: "provider"; change: "link" | "unlink"; provider: string }
   | { kind: "fresh-password"; password: string }
