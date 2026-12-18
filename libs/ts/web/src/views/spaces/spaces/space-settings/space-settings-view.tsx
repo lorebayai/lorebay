@@ -384,12 +384,15 @@ function Editor({
   edit,
   cancel,
   confirmNotice,
+  locked = false,
 }: {
   edit: NonNullable<SpaceSetting["edit"]>;
   cancel: () => void;
   confirmNotice?: ReactNode;
+  locked?: boolean;
 }) {
   const { field, onSave, verb = "Save", pending = false } = edit;
+  const busy = pending || locked;
   const [value, setValue] = useState(field.initial);
   const [error, setError] = useState(edit.error);
   const [prevEditError, setPrevEditError] = useState(edit.error);
@@ -407,7 +410,7 @@ function Editor({
           id={id}
           value={value}
           maxLength={field.maxLength}
-          disabled={pending}
+          disabled={busy}
           onChange={(event) => {
             setValue(event.currentTarget.value);
             setError(undefined);
@@ -423,7 +426,7 @@ function Editor({
         <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
         <Select
           value={value || null}
-          disabled={pending}
+          disabled={busy}
           onValueChange={(next) => {
             setValue(next ?? "");
             setError(undefined);
@@ -465,7 +468,7 @@ function Editor({
               label={value}
               description={description}
               icon={icon}
-              disabled={pending || disabled}
+              disabled={busy || disabled}
             />
           ))}
         </RadioGroup>
@@ -485,7 +488,7 @@ function Editor({
       aria-label={edit.label}
       onSubmit={(event) => {
         event.preventDefault();
-        if (pending || !canSave) return;
+        if (busy || !canSave) return;
         setError(onSave(value.trim()));
       }}
     >
@@ -501,7 +504,7 @@ function Editor({
           variant="primary"
           size="page-action"
           type="submit"
-          disabled={!canSave}
+          disabled={busy || !canSave}
           loading={pending}
           loadingLabel={verb}
         >
@@ -510,7 +513,7 @@ function Editor({
         <Button
           variant="ghost"
           size="page-action"
-          disabled={pending}
+          disabled={busy}
           onClick={cancel}
         >
           Cancel
@@ -613,6 +616,7 @@ function Section({
                 cancel={() => {
                   onEdit();
                 }}
+                locked={locked}
                 confirmNotice={
                   row.id === "visibility" ? visibilityConfirmNotice : undefined
                 }

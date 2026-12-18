@@ -12,6 +12,7 @@ import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { useRouter } from "next/navigation";
 import {
   Fragment,
+  useEffect,
   useRef,
   useState,
   useTransition,
@@ -39,6 +40,7 @@ import {
   changeSpaceAction,
   rotateJoinCodeAction,
 } from "../actions/space-settings";
+import { networkResult } from "./network-result";
 
 export interface SpaceSettingsNamespace {
   readonly id: string;
@@ -336,10 +338,19 @@ export function SpaceSettingsClient({
   const [joinPrompt, setJoinPrompt] = useState(initialJoinPrompt);
   const [prevInitialJoinPrompt, setPrevInitialJoinPrompt] =
     useState(initialJoinPrompt);
+  const [manualCopy, setManualCopy] = useState<string | undefined>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   if (initialJoinPrompt !== prevInitialJoinPrompt) {
     setPrevInitialJoinPrompt(initialJoinPrompt);
     setJoinPrompt(initialJoinPrompt);
+    setManualCopy(undefined);
   }
+
+  const currentPrompt = joinPrompt.prompt;
+  const latestPromptRef = useRef(currentPrompt);
+  useEffect(() => {
+    latestPromptRef.current = currentPrompt;
+  }, [currentPrompt]);
 
   const [edit, setEdit] = useState<string | undefined>();
   const [editError, setEditError] = useState<string | undefined>();
@@ -351,8 +362,6 @@ export function SpaceSettingsClient({
   const [confirmation, setConfirmation] = useState<
     ConfirmationState | undefined
   >();
-  const [manualCopy, setManualCopy] = useState<string | undefined>();
-  const [manualAttempt, setManualAttempt] = useState(0);
 
   const inFlightRef = useRef(false);
   const idempotencyKeysRef = useRef(
@@ -433,12 +442,16 @@ export function SpaceSettingsClient({
     setReceipt(undefined);
 
     try {
-      const result = await changeSpaceAction({
-        namespace: namespace.slug,
-        space: space.slug,
-        ...patch,
-        idempotencyKey: key,
-      });
+      const result = await networkResult(
+        () =>
+          changeSpaceAction({
+            namespace: namespace.slug,
+            space: space.slug,
+            ...patch,
+            idempotencyKey: key,
+          }),
+        unavailableMessage,
+      );
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
         const detail = result.detail ?? unavailableMessage;
@@ -469,13 +482,6 @@ export function SpaceSettingsClient({
         setEditError(undefined);
       }
       finishWrite({ id: rowId, slug: updated.slug });
-    } catch {
-      const detail = unavailableMessage;
-      if (mode === "edit") {
-        setEditError(detail);
-      } else {
-        setRefusal(detail);
-      }
     } finally {
       inFlightRef.current = false;
       setPending(null);
@@ -508,14 +514,19 @@ export function SpaceSettingsClient({
         return;
       }
       const next = result.answer;
-      setJoinPrompt(next);
+      latestPromptRef.current = next.prompt;
+      setJoinPrompt((current) => ({
+        ...next,
+        connected_tool: next.connected_tool ?? current.connected_tool,
+      }));
+      setManualCopy(undefined);
       setEdit(undefined);
       setEditError(undefined);
       if (next.connected_tool) {
         const connectedLabel = toolLabelFor(next.connected_tool);
-        finishWrite({
-          receipt: `${connectedLabel} is connected.`,
-        });
+        setReceipt(`${connectedLabel} is connected.`);
+        setRefusal(undefined);
+        setSaved(undefined);
       } else if (next.connect_step !== null) {
         setConfirmation({
           kind: "connect",
@@ -558,14 +569,19 @@ export function SpaceSettingsClient({
         return;
       }
       const next = result.answer;
-      setJoinPrompt(next);
+      latestPromptRef.current = next.prompt;
+      setJoinPrompt((current) => ({
+        ...next,
+        connected_tool: next.connected_tool ?? current.connected_tool,
+      }));
+      setManualCopy(undefined);
       const label = confirmation.label;
       setConfirmation(undefined);
       if (next.connected_tool) {
         const connectedLabel = toolLabelFor(next.connected_tool);
-        finishWrite({
-          receipt: `${connectedLabel} is connected.`,
-        });
+        setReceipt(`${connectedLabel} is connected.`);
+        setRefusal(undefined);
+        setSaved(undefined);
       } else {
         setRefusal(
           `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
@@ -591,11 +607,15 @@ export function SpaceSettingsClient({
     );
 
     try {
-      const result = await rotateJoinCodeAction({
-        namespace: namespace.slug,
-        space: space.slug,
-        idempotencyKey: key,
-      });
+      const result = await networkResult(
+        () =>
+          rotateJoinCodeAction({
+            namespace: namespace.slug,
+            space: space.slug,
+            idempotencyKey: key,
+          }),
+        unavailableMessage,
+      );
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
         const detail = result.detail ?? unavailableMessage;
@@ -605,21 +625,17 @@ export function SpaceSettingsClient({
         return;
       }
       clearKeyAfterResult(slot, true);
+      latestPromptRef.current = result.value.prompt;
       setJoinPrompt((current) => ({
         ...result.value,
         connected_tool: result.value.connected_tool ?? current.connected_tool,
       }));
+      setManualCopy(undefined);
       setConfirmation(undefined);
       finishWrite({
         receipt:
           "New join code ready. Prompts with the old code will stop working.",
       });
-    } catch {
-      setConfirmation((current) =>
-        current?.kind === "code"
-          ? { ...current, error: unavailableMessage }
-          : current,
-      );
     } finally {
       inFlightRef.current = false;
       setPending(null);
@@ -719,18 +735,19 @@ export function SpaceSettingsClient({
       ),
       action: (
         <CopyButton
-          key={joinPrompt.prompt}
+          key={currentPrompt}
           variant="ghost"
           size="page-action"
           hideIcon
-          text={joinPrompt.prompt}
+          text={currentPrompt}
           failedLabel="Couldn’t copy"
           onResult={(result) => {
+            if (currentPrompt !== latestPromptRef.current) return;
             if (result === "copied") {
               setManualCopy(undefined);
             } else {
               setManualAttempt((attempt) => attempt + 1);
-              setManualCopy(joinPrompt.prompt);
+              setManualCopy(currentPrompt);
             }
           }}
         />
@@ -850,10 +867,24 @@ export function SpaceSettingsClient({
     };
   }
 
+  const spaceHref = routePath("space", {
+    namespace: namespace.slug,
+    space: space.slug,
+  });
+  const viewNavigation: RouteNavigation =
+    space.slug !== initialSpace.slug && navigation.spaces
+      ? {
+          ...navigation,
+          spaces: navigation.spaces.map((entry) =>
+            entry.id === space.id ? { ...entry, href: spaceHref } : entry,
+          ),
+        }
+      : navigation;
+
   return (
     <>
       <SpaceSettingsView
-        navigation={navigation}
+        navigation={viewNavigation}
         webBase={webBase}
         namespace={namespace.slug}
         spaceId={space.id}
@@ -882,22 +913,25 @@ export function SpaceSettingsClient({
         spaceBanner={spaceBanner}
         spaceAdvancedSettings={spaceAdvancedSettings}
       />
-      {!phone && !confirmation && manualCopy !== undefined && (
-        <ActionDialog
-          title="Copy the join prompt"
-          backLabel="Back to space settings"
-          phone={false}
-          onClose={() => {
-            setManualCopy(undefined);
-          }}
-        >
-          <ManualCopy
-            key={manualAttempt}
-            value={manualCopy}
-            label="Join prompt to copy by hand"
-          />
-        </ActionDialog>
-      )}
+      {!phone &&
+        !confirmation &&
+        manualCopy !== undefined &&
+        manualCopy === currentPrompt && (
+          <ActionDialog
+            title="Copy the join prompt"
+            backLabel="Back to space settings"
+            phone={false}
+            onClose={() => {
+              setManualCopy(undefined);
+            }}
+          >
+            <ManualCopy
+              key={manualAttempt}
+              value={manualCopy}
+              label="Join prompt to copy by hand"
+            />
+          </ActionDialog>
+        )}
     </>
   );
 }

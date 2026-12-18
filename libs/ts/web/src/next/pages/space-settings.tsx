@@ -6,6 +6,7 @@ import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
+import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
@@ -102,6 +103,7 @@ export default async function SpaceSettingsPage({
     <>
       <DrawnNamespace id={namespace.id} address={address} />
       <SpaceSettingsClient
+        key={viewStateKey(namespace.id, space.id)}
         namespace={{
           id: namespace.id,
           slug: namespace.slug,

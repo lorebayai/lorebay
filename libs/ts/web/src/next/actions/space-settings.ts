@@ -4,7 +4,6 @@ import { z } from "zod";
 
 import {
   changeSpace,
-  getJoinPrompt,
   rotateJoinCode,
   type ChangedSpace,
   type JoinPromptAnswer,
@@ -92,24 +91,9 @@ export async function rotateJoinCodeAction(
   const checked = rotateJoinCodeSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...scope } = checked.data;
-  const result = await answerAction(async (): Promise<JoinPromptAnswer> => {
+  const result = await answerAction(async () => {
     await ensureSettingsReleased();
-    try {
-      return await call(rotateJoinCode, scope, { idempotencyKey });
-    } catch (error) {
-      // rotate-join-code rotates the code first and then reads get_space_join_prompt,
-      // which answers 422 validation.failed (InvalidTool) when the lead has no live tool.
-      if (
-        !(error instanceof WebApiError) ||
-        error.status !== 422 ||
-        error.code !== "validation.failed" ||
-        error.fieldErrors?.length
-      ) {
-        throw error;
-      }
-      const fallback = await call(getJoinPrompt, { ...scope, tool: "other" });
-      return { ...fallback, connect_step: null };
-    }
+    return call(rotateJoinCode, scope, { idempotencyKey });
   }, unavailableMessage);
   if (result.ok) return result;
   return {
