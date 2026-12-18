@@ -360,7 +360,7 @@ const sharedRoutes = {
     surface: "namespace_page",
     audience: { permission: "read_tenant" },
     frame: "shell",
-    hints: ["spaces"],
+    hints: ["spaces", "knowledge"],
   },
   namespace_settings: {
     path: "/[namespace]/settings",

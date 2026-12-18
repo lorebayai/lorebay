@@ -57,6 +57,7 @@ export function NamespaceClient({
   const phone = usePhone();
   const [dialog, setDialog] = useState<DirectoryDialogState | undefined>();
   const [creation, setCreation] = useState<CreationState>({ pending: false });
+  const [unresolvedSlug, setUnresolvedSlug] = useState<string | undefined>();
   const pending = useRef(false);
   const attempt = useRef<
     { name: string; slug: string; key: string } | undefined
@@ -78,6 +79,8 @@ export function NamespaceClient({
 
   function addressUnavailable(slug: string) {
     if (slug === "settings") return "reserved" as const;
+    // Keep retrying an unresolved submit with its stored key even after live refresh lists the new space.
+    if (slug === unresolvedSlug) return undefined;
     const href = basedRouteHref(webBase, "space", { namespace, space: slug });
     if (href && spaces.some((space) => space.href === href))
       return "taken" as const;
@@ -111,6 +114,7 @@ export function NamespaceClient({
       );
       if (result.ok) {
         attempt.current = undefined;
+        setUnresolvedSlug(undefined);
         setCreation({ pending: false });
         const href = basedRouteHref(webBase, "space", {
           namespace,
@@ -125,6 +129,7 @@ export function NamespaceClient({
       }
       // Without an answer the space may exist, so retrying the same draft reuses its key.
       if (result.code !== "unavailable") attempt.current = undefined;
+      setUnresolvedSlug(result.code === "unavailable" ? draft.slug : undefined);
       setCreation({
         pending: false,
         refusal: {
@@ -134,6 +139,7 @@ export function NamespaceClient({
         },
       });
     } catch (error) {
+      setUnresolvedSlug(draft.slug);
       setCreation({
         pending: false,
         refusal: {
@@ -192,8 +198,13 @@ export function NamespaceClient({
       }}
       onMorePage={noop}
       onDialog={(next) => {
-        if (next?.kind === "create" && !pending.current)
-          setCreation({ pending: false });
+        if (!pending.current) {
+          setUnresolvedSlug(undefined);
+          if (next?.kind === "create") {
+            attempt.current = undefined;
+            setCreation({ pending: false });
+          }
+        }
         setDialog(next);
       }}
       onRetry={() => {
