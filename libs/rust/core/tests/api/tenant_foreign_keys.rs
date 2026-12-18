@@ -253,6 +253,7 @@ enum AgentArrival {
 enum Member {
     AccountId,
     AgentId,
+    ContextRevision,
     CreatedAt,
     Id,
     Role,
@@ -2774,6 +2775,7 @@ async fn verify_member(fixture: &Fixture, refs: &MkrRefs) {
                     Member::AccountId,
                     Member::State,
                     Member::Role,
+                    Member::ContextRevision,
                     Member::CreatedAt,
                     Member::UpdatedAt,
                 ])
@@ -2784,6 +2786,7 @@ async fn verify_member(fixture: &Fixture, refs: &MkrRefs) {
                     person.into(),
                     "active".into(),
                     "viewer".into(),
+                    Uuid::now_v7().into(),
                     refs.now.into(),
                     refs.now.into(),
                 ]),

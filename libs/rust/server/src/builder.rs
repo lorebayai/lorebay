@@ -20,7 +20,7 @@ use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
     FileStreams, HostRequestKind, LibraryState, LiveBus, RequestKinds, default_entitlements,
     file_location_owners, file_purge_functions, log_jobs, moment_fact_purge_functions,
-    register_positions,
+    personal_context_purge_function, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -575,6 +575,7 @@ impl ServerBuilder {
             .concat(),
             file_location_owners(),
         )
+        .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
         .map_err(purge_failure)?;
         self.parts.insert(erasure);
         Ok(())

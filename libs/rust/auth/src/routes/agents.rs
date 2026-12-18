@@ -1526,6 +1526,7 @@ async fn commit_ok_pending(
                 Uuid::parse_str(&admission.space_id).map_err(anyhow::Error::from)?,
                 Uuid::parse_str(&pending.request).map_err(anyhow::Error::from)?,
             ],
+            erasure_entry_id: None,
         };
         Ok::<_, AuthProblem>((admission, outcome))
     })
@@ -1673,6 +1674,7 @@ async fn decline_pending(
                 Uuid::parse_str(&pending.agent.id).map_err(anyhow::Error::from)?,
                 Uuid::parse_str(&pending.request).map_err(anyhow::Error::from)?,
             ],
+            erasure_entry_id: None,
         };
         Ok::<_, AuthProblem>(((), outcome))
     })

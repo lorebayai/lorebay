@@ -260,6 +260,7 @@ async fn finish_report<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 201_u16,
             result_ids: vec![Uuid::parse_str(&file.agent_file.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((file, outcome))
     })

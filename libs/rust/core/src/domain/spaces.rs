@@ -909,6 +909,7 @@ async fn insert_owner(
             space_id: Set(space_id),
             account_id: Set(require_stored_id(caller.person_id())?),
             role: Set(SpaceRole::Owner.as_str().to_owned()),
+            context_revision: Set(Some(Uuid::now_v7())),
             created_at: Set(stored_time(now)?),
             updated_at: Set(stored_time(now)?),
             ..Default::default()

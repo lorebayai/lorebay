@@ -80,6 +80,7 @@ pub(crate) fn recorded_ids(result_ids: Vec<Uuid>) -> RecordedOutcome {
     RecordedOutcome {
         status: DONE,
         result_ids,
+        erasure_entry_id: None,
     }
 }
 

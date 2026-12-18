@@ -902,6 +902,7 @@ async fn purge_step(
         from,
         to: None,
         class: PurgeClass::Day,
+        part: None,
     };
     Ok(db
         .database

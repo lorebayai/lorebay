@@ -2124,6 +2124,7 @@ pub(crate) async fn create<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 201_u16,
             result_ids: vec![task_record(task.task_id.expose())?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((task, outcome))
     })
@@ -2258,6 +2259,7 @@ pub(crate) async fn change<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![task_record(task.read.task.task_id.expose())?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((task, outcome))
     })
@@ -2349,6 +2351,7 @@ pub(crate) async fn claim<S: WebApiState>(
                 decode_task_id(task.task.task_id.expose())
                     .ok_or_else(|| anyhow::anyhow!("Invalid task identity"))?,
             ],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((task, outcome))
     })
@@ -2431,6 +2434,7 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
                 task_record(checkpoint.task_id.expose())?,
                 Uuid::parse_str(&checkpoint.checkpoint.id).map_err(anyhow::Error::from)?,
             ],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((checkpoint, outcome))
     })
@@ -2594,6 +2598,7 @@ pub(crate) async fn finish<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![task_record(task.read.task.task_id.expose())?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((task, outcome))
     })
@@ -2674,6 +2679,7 @@ pub(crate) async fn cancel<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![task_record(task.read.task.task_id.expose())?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((task, outcome))
     })
@@ -2807,6 +2813,7 @@ async fn run_task_verdict<S: WebApiState, R: Serialize>(
         let recorded = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![verdict_id],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((outcome, recorded))
     })
@@ -3128,6 +3135,7 @@ pub(crate) async fn review<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids,
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((reviewed, outcome))
     })
@@ -3228,6 +3236,7 @@ pub(crate) async fn verify<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![verified.item_id],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((verified, outcome))
     })

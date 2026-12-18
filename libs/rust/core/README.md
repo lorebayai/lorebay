@@ -66,21 +66,21 @@ A personal namespace keeps one person ID, even after removal. Hosts take
 person writers hold that same lock through commit. Tenant-scoped access requires
 a live tenant; ordinary child writes hold its key-share lock through commit.
 
-The OSS migrator creates event log and job tables. Call `register_positions`
-at startup before accepting writes or starting process roles. `EventLog::append`
-records events for one tenant or account and calls in-write consumers with
-positions, timestamps and unique ascending recipient IDs; propagate append
-errors to roll back the write. Read the log from the pool or a transaction
-with no pending appends. Run a `LogConsumerJob` per `ChangeConsumer` with a
-`LogHandler` to resume from the saved position under its lease and key,
-fencing stale epochs and versions while idle. Handler data errors retry and
-park; DB outages stop the run. The handler publishes after commit and rebuilds
-scoped resyncs under the current lease; a new holder recovers inherited log and
-parked publication first. Backlog skips call `event_scopes`, resyncing every
-live stream on `TooMany`. `jobs()` includes `EventRetentionJob` (key 8), keeping
-90+ days behind the applied, published and pending parked floors. Keep moment
-names with `FactName` scopes before append via `keep_moment_facts`.
-Register `moment_fact_purge_functions()`; read with `moment_facts`. `read_notifications_in`, `notification_names_in` and `namespace_slugs_in` recheck candidate object and space access, resolve Core display names and read active namespace slugs.
+The OSS migrator creates event log/job tables; call `register_positions` before
+writes or roles. `EventLog::append` writes tenant/account events and calls
+in-write consumers (positions, timestamps, ascending unique recipients); errors
+roll back. Read from pool or tx without pending appends. `LogConsumerJob` runs
+`ChangeConsumer`/`LogHandler` from its saved position under lease/key, fencing
+stale epochs/versions while idle; data errors retry/park, DB outages stop.
+Handlers publish post-commit and rebuild scoped resyncs under lease; new holders
+recover inherited log/parked publication first. Backlog skips call
+`event_scopes` (resyncing streams on `TooMany`). `jobs()` includes
+`EventRetentionJob` (key 8), keeping 90+ days behind applied/published/parked
+floors. Keep moment names (`FactName`) via `keep_moment_facts`; register
+`moment_fact_purge_functions()`, read `moment_facts`. `read_notifications_in`,
+`notification_names_in`, `namespace_slugs_in` recheck access, resolve Core
+names and read active slugs. Server registers Personal context purge; Hosts
+never.
 
 Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks;
 `Caller` carries stable `AgentIdentity` independently of its connection.
