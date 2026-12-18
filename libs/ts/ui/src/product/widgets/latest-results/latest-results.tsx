@@ -1,6 +1,18 @@
 "use client";
 
-import { Archive, FileText } from "lucide-react";
+import {
+  Archive,
+  AudioLines,
+  Code2,
+  File,
+  FileText,
+  Film,
+  Image,
+  Link2,
+  Presentation,
+  Sheet,
+  type LucideIcon,
+} from "lucide-react";
 import { useState } from "react";
 import {
   BarSeries,
@@ -126,6 +138,61 @@ export type LatestResultsProps = Omit<
   onOpenResult?: (result: LatestResult) => void;
 };
 
+function kindFallbackIcon(kind: string): LucideIcon {
+  const key = kind.trim().toLowerCase();
+  if (key.includes("sheet") || key.includes("csv") || key.includes("excel")) {
+    return Sheet;
+  }
+  if (
+    key.includes("image") ||
+    key.includes("photo") ||
+    key.includes("png") ||
+    key.includes("jpg") ||
+    key.includes("svg")
+  ) {
+    return Image;
+  }
+  if (
+    key.includes("presentation") ||
+    key.includes("slide") ||
+    key.includes("deck")
+  ) {
+    return Presentation;
+  }
+  if (
+    key.includes("code") ||
+    key.includes("json") ||
+    key.includes("yaml") ||
+    key.includes("script")
+  ) {
+    return Code2;
+  }
+  if (key.includes("video")) return Film;
+  if (key.includes("audio")) return AudioLines;
+  if (key.includes("link")) return Link2;
+  if (key.includes("archive") || key.includes("zip")) return Archive;
+  if (
+    key.includes("markdown") ||
+    key.includes("text") ||
+    key.includes("pdf") ||
+    key.includes("doc")
+  ) {
+    return FileText;
+  }
+  return File;
+}
+
+function fallbackPreview(file: LatestResult["file"]): FileThumbnailPreview {
+  return (
+    file.preview ?? {
+      kind: "kind",
+      icon: kindFallbackIcon(file.kind),
+      extension: file.kind,
+      size: file.facts,
+    }
+  );
+}
+
 function ResultCard({ result }: { result: LatestResult }) {
   const { title, file, agent, age, review, goal, href } = result;
 
@@ -134,14 +201,7 @@ function ResultCard({ result }: { result: LatestResult }) {
       <span className={styles.previewWell}>
         <FileThumbnail
           className={styles.preview}
-          preview={
-            file.preview ?? {
-              kind: "kind",
-              icon: Archive,
-              extension: file.kind,
-              size: file.facts,
-            }
-          }
+          preview={fallbackPreview(file)}
         />
       </span>
       <VisuallyHidden>Open </VisuallyHidden>
@@ -374,12 +434,7 @@ export function LatestResults({
               items={displayed.map((result) => ({
                 id: result.id,
                 title: result.title,
-                preview: result.file.preview ?? {
-                  kind: "kind",
-                  icon: Archive,
-                  extension: result.file.kind,
-                  size: result.file.facts,
-                },
+                preview: fallbackPreview(result.file),
                 author: <AgentMark {...result.agent} nested />,
                 state: result.review === "to-review" ? "To review" : undefined,
                 href: result.href,

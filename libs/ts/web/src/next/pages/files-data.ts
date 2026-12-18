@@ -158,16 +158,37 @@ export function linkAudienceText(audience: LinkAudience | undefined): string {
   }
 }
 
-export function countFilesSummary(groups: readonly FileGroup[]): string {
+export function spaceFileDownloadHref(
+  base: string,
+  scene: Pick<SceneNavigation, "namespace" | "spaceSlug">,
+  fileId: string,
+): string {
+  const params = new URLSearchParams({
+    namespace: scene.namespace,
+    space: scene.spaceSlug,
+  });
+  return `${base.replace(/\/+$/u, "")}/web/downloads/${encodeURIComponent(fileId)}?${params.toString()}`;
+}
+
+export function countFileItems(
+  items: readonly { readonly link?: unknown }[],
+): string {
   let files = 0;
   let links = 0;
-  for (const group of groups) {
-    for (const file of group.files) {
-      if (file.link) links += 1;
-      else files += 1;
-    }
+  for (const item of items) {
+    if (item.link) links += 1;
+    else files += 1;
   }
-  const filePart = `${String(files)} ${files === 1 ? "file" : "files"}`;
-  if (links === 0) return filePart;
-  return `${filePart} · ${String(links)} ${links === 1 ? "link" : "links"}`;
+  const parts: string[] = [];
+  if (files > 0) {
+    parts.push(`${String(files)} ${files === 1 ? "file" : "files"}`);
+  }
+  if (links > 0) {
+    parts.push(`${String(links)} ${links === 1 ? "link" : "links"}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : "0 files";
+}
+
+export function countFilesSummary(groups: readonly FileGroup[]): string {
+  return countFileItems(groups.flatMap((group) => group.files));
 }

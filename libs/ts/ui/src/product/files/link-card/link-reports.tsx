@@ -99,7 +99,7 @@ export function LinkReports({
                   <Avatar key={id} size="xs" className={styles.avatar}>
                     {imageSrc && <AvatarImage src={imageSrc} alt="" />}
                     <AvatarFallback>
-                      {Array.from(name.trim())[0]}
+                      {(Array.from(name.trim())[0] ?? "").toLocaleUpperCase()}
                     </AvatarFallback>
                   </Avatar>
                 ))}

@@ -5,6 +5,25 @@
   min-inline-size: 0;
 }
 
+.pageHeader.pageHeader {
+  margin-block-end: 0;
+}
+
+.library[data-phone] {
+  padding-block-end: var(--space-lg);
+}
+
+.library[data-phone]:has(> .pageHeader) {
+  padding-block-start: var(--space-sm);
+}
+
+.more {
+  display: flex;
+  justify-content: flex-start;
+  margin-block-start: var(--space-xs);
+  padding-block-end: var(--space-lg);
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

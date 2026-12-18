@@ -691,7 +691,7 @@ function FilesPage(
     );
   return (
     <>
-      {props.phone ? (
+      {props.phone || library?.display === "page" ? (
         board
       ) : (
         <FileViewActivity value={fileOpen}>

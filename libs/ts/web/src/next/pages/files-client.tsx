@@ -2,6 +2,19 @@
 
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
+import {
+  Archive,
+  AudioLines,
+  Code2,
+  File,
+  FileText,
+  Film,
+  Image,
+  Link2,
+  Presentation,
+  Sheet,
+  type LucideIcon,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
@@ -24,9 +37,11 @@ import {
 import { widgets } from "../../widgets";
 import {
   calendarDayInZone,
+  countFileItems,
   countFilesSummary,
   filesSearchParams,
   spaceActor,
+  spaceFileDownloadHref,
   spaceFileHref,
   spaceFilesHref,
   spaceFileKindLabel,
@@ -91,11 +106,66 @@ function mergeGroups(
   return ordered.map(({ task, files }) => ({ task, files }));
 }
 
-function taskSummaryText(files: readonly SpaceFileSummary[]): string {
-  const total = files.length;
-  const supporting = files.filter(({ role }) => role === "supporting").length;
-  const base = `${String(total)} ${total === 1 ? "file" : "files"}`;
-  return supporting > 0 ? `${base} · +${String(supporting)} supporting` : base;
+function fileBasename(path: string): string {
+  const slash = path.indexOf("/");
+  return slash >= 0 ? path.slice(slash + 1) : path;
+}
+
+function fileKindIcon(kind: string): LucideIcon {
+  switch (kind) {
+    case "markdown":
+    case "plain_text":
+    case "pdf":
+    case "document":
+    case "page":
+      return FileText;
+    case "csv":
+    case "spreadsheet":
+      return Sheet;
+    case "slides":
+      return Presentation;
+    case "image":
+    case "svg":
+      return Image;
+    case "video":
+      return Film;
+    case "audio":
+      return AudioLines;
+    case "json":
+    case "code":
+      return Code2;
+    case "archive":
+      return Archive;
+    case "link":
+      return Link2;
+    default:
+      return File;
+  }
+}
+
+function filterGroupsBySearch(
+  groups: readonly FileGroup[],
+  search: string,
+): readonly FileGroup[] {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return groups;
+  return groups.flatMap((group) => {
+    const taskMatches =
+      group.task.title.toLowerCase().includes(needle) ||
+      group.task.key.toLowerCase().includes(needle);
+    const matchingFiles = taskMatches
+      ? group.files
+      : group.files.filter(
+          (file) =>
+            file.title.toLowerCase().includes(needle) ||
+            file.name.toLowerCase().includes(needle) ||
+            (file.summary?.toLowerCase().includes(needle) ?? false) ||
+            (file.link?.address.toLowerCase().includes(needle) ?? false),
+        );
+    return matchingFiles.length > 0
+      ? [{ task: group.task, files: matchingFiles }]
+      : [];
+  });
 }
 
 function linkHost(address: string): string {
@@ -138,6 +208,7 @@ export function FilesClient({
   const [expanded, setExpanded] = useState<Readonly<Record<string, boolean>>>(
     {},
   );
+  const [search, setSearch] = useState("");
   const filesHref = spaceFilesHref(webBase, scene) ?? "";
   const spaceHref = sceneRouteHref(webBase, scene, "space");
 
@@ -213,6 +284,10 @@ export function FilesClient({
       Math.floor((current.now - Date.parse(chosen.completed_at)) / 60_000),
     );
     const actor = spaceActor(chosen.agent_name);
+    const kindLabel = spaceFileKindLabel(chosen.kind);
+    const facts = chosen.size !== undefined ? sizeText(chosen.size) : "";
+    const isImage =
+      chosen.kind === "image" || fileNameKind(chosen.title) === "image";
     return [
       {
         id: chosen.id,
@@ -228,8 +303,19 @@ export function FilesClient({
         },
         file: {
           name: chosen.title,
-          kind: spaceFileKindLabel(chosen.kind),
-          facts: chosen.size !== undefined ? sizeText(chosen.size) : "",
+          kind: kindLabel,
+          facts,
+          preview: isImage
+            ? {
+                kind: "image" as const,
+                src: spaceFileDownloadHref(webBase, scene, chosen.id),
+              }
+            : {
+                kind: "kind" as const,
+                icon: fileKindIcon(chosen.kind),
+                extension: kindLabel,
+                size: facts,
+              },
         },
         review: "delivered",
         age: ageText(minutes),
@@ -249,6 +335,15 @@ export function FilesClient({
     timeZone,
   );
 
+  const titleCounts = new Map<string, number>();
+  for (const { task } of current.groups) {
+    titleCounts.set(task.title, (titleCounts.get(task.title) ?? 0) + 1);
+  }
+  const taskLabel = (task: FileGroup["task"]) =>
+    (titleCounts.get(task.title) ?? 0) > 1
+      ? `${task.title} (${task.key})`
+      : task.title;
+
   const selectedTask = query.task
     ? current.groups.find(({ task }) => task.key === query.task)?.task
     : undefined;
@@ -256,14 +351,12 @@ export function FilesClient({
     ? [
         {
           value: query.task,
-          label: selectedTask
-            ? `${selectedTask.key} · ${selectedTask.title}`
-            : query.task,
+          label: selectedTask ? taskLabel(selectedTask) : query.task,
         },
       ]
     : current.groups.map(({ task }) => ({
         value: task.key,
-        label: `${task.key} · ${task.title}`,
+        label: taskLabel(task),
       }));
 
   const fields: FilterField[] = [
@@ -276,7 +369,7 @@ export function FilesClient({
             id: "name",
             label: "File",
             single: true,
-            options: [{ value: query.name, label: query.name }],
+            options: [{ value: query.name, label: fileBasename(query.name) }],
           },
         ]
       : []),
@@ -289,6 +382,11 @@ export function FilesClient({
 
   const count =
     current.nextCursor === null ? countFilesSummary(current.groups) : "";
+  const filteredGroups = filterGroupsBySearch(current.groups, search);
+  const filteredCount =
+    current.nextCursor === null || search.trim()
+      ? countFilesSummary(filteredGroups)
+      : "";
 
   const moreLabel =
     current.paging === "offline"
@@ -310,8 +408,9 @@ export function FilesClient({
         onNavigate: (href: string) => {
           router.push(href, { scroll: false });
         },
-        search: "",
-        onSearch: noop,
+        searchable: true,
+        search,
+        onSearch: setSearch,
         filters,
         onFilters: (next: FilterSelections) => {
           replaceQuery({ task: next.task?.[0], name: next.name?.[0] });
@@ -323,23 +422,27 @@ export function FilesClient({
         orders: allOrders,
         order: "newest",
         onOrder: noop,
-        resultCount: count,
+        resultCount: filteredCount,
         onClear:
-          query.task || query.name
+          query.task || query.name || search
             ? () => {
-                replaceQuery({});
+                setSearch("");
+                if (query.task || query.name) replaceQuery({});
               }
             : undefined,
-        groups: current.groups.map(({ task, files }) => {
+        groups: filteredGroups.map(({ task, files }) => {
           const shownAll = Boolean(expanded[task.task_id]);
           const visible = shownAll ? files : files.slice(0, 5);
           return {
             id: task.task_id,
             title: `${task.key} · ${task.title}`,
-            summary: taskSummaryText(files),
+            summary: countFileItems(files),
             rows: visible.map((file) => {
               const targetPath = file.link ? file.key : file.name;
               const href = spaceFileHref(webBase, scene, targetPath);
+              const coverKind = file.link
+                ? ("link" as const)
+                : fileNameKind(file.title);
               const detail = file.link
                 ? [linkHost(file.link.address), file.summary]
                     .filter(Boolean)
@@ -354,7 +457,14 @@ export function FilesClient({
                 id: file.id,
                 title: file.title,
                 description: detail,
-                cover: { kind: file.link ? "link" : fileNameKind(file.title) },
+                cover: {
+                  kind: coverKind,
+                  image:
+                    !file.link &&
+                    (file.kind === "image" || coverKind === "image")
+                      ? spaceFileDownloadHref(webBase, scene, file.id)
+                      : undefined,
+                },
                 mark:
                   file.role === "requested"
                     ? "Requested"

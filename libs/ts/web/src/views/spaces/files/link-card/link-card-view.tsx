@@ -42,7 +42,7 @@ import {
   type RecordPinControls,
   readerPin,
 } from "@lorebay/ui/pin-button";
-import { Agent, Dock, Face, Header, Modal } from "@lorebay/ui/space-list";
+import { Agent, Face, Header, Modal } from "@lorebay/ui/space-list";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { usePinUndoOrigin } from "../../../../shell/pin-undo";
@@ -101,6 +101,7 @@ export interface LinkCardViewProps extends SceneNavigation {
   fileContext?: {
     metadata: string;
     preview?: FileThumbnailPreview;
+    backLabel?: string;
     onBack: () => void;
     role?: string;
     goal?: { title: string; href: string };
@@ -348,13 +349,16 @@ function LinkCard({
       {!hideTitle && (
         <Header
           title={record.title}
+          detail={fileContext?.metadata}
           actions={!phone && pin ? <PinIconButton {...pin} /> : undefined}
           menu={more}
         />
       )}
       {!hideTitle && spaceBanner}
       {offline && <OfflineNotice onRetry={onRetry} />}
-      {fileContext && <p>{fileContext.metadata}</p>}
+      {fileContext && hideTitle && (
+        <p className={css.panelMeta}>{fileContext.metadata}</p>
+      )}
       {(fileContext || taskHref || (hideTitle && more)) && (
         <div className={css.toolbar}>
           {(fileContext || taskHref) && (
@@ -374,7 +378,9 @@ function LinkCard({
               }
               onClick={fileContext?.onBack}
             >
-              {fileContext ? "Back to Files" : record.task.title}
+              {fileContext
+                ? (fileContext.backLabel ?? "Back to Files")
+                : record.task.title}
             </Button>
           )}
           {hideTitle && more && (
@@ -547,12 +553,12 @@ function LinkCard({
         </Card>
       </Tray>
       {phone && (
-        <Dock>
+        <div className={css.phoneDock}>
           <div className={css.linkActions}>
             {open}
             {report}
           </div>
-        </Dock>
+        </div>
       )}
       {showCopy && (
         <Modal

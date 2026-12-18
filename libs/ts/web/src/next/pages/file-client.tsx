@@ -19,6 +19,7 @@ import { sizeText } from "../../views/spaces/tasks/task-page/files-model";
 import {
   linkAudienceText,
   spaceActor,
+  spaceFileDownloadHref,
   spaceFileHref,
   spaceFilesHref,
   spaceFileKindLabel,
@@ -85,7 +86,9 @@ export function FileClient({
     id: file.id,
     href: recordHref,
     title: file.title,
-    filename: file.link ? file.key : file.name,
+    filename: file.link
+      ? (URL.parse(file.link.address)?.host ?? "")
+      : file.name,
     kind: file.link ? "Link" : spaceFileKindLabel(file.kind),
     role: roleLabel,
     task:
@@ -143,13 +146,7 @@ export function FileClient({
       }
     : undefined;
 
-  const downloadUrl = new URL(
-    `${webBase.replace(/\/+$/u, "")}/web/downloads/${encodeURIComponent(file.id)}`,
-  );
-  downloadUrl.search = new URLSearchParams({
-    namespace: scene.namespace,
-    space: scene.spaceSlug,
-  }).toString();
+  const downloadHref = spaceFileDownloadHref(webBase, scene, file.id);
 
   return (
     <FileView
@@ -185,7 +182,7 @@ export function FileClient({
         file.link
           ? undefined
           : () => {
-              window.location.assign(downloadUrl.href);
+              window.location.assign(downloadHref);
             }
       }
       onAction={refusedAction}

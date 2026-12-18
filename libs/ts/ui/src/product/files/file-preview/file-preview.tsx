@@ -178,7 +178,11 @@ function Attribution({
         <span>{copy.attachedBy}</span>
         <Avatar size="xs" aria-hidden="true">
           <AvatarFallback>
-            {source.initial ?? Array.from(source.name)[0]}
+            {(
+              source.initial ??
+              Array.from(source.name.trim())[0] ??
+              ""
+            ).toLocaleUpperCase()}
           </AvatarFallback>
         </Avatar>
         <strong>{source.name}</strong>

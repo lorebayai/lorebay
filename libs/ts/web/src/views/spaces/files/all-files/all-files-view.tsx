@@ -26,6 +26,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { ArrowLeft, Link as LinkIcon } from "lucide-react";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { SampleRows } from "@lorebay/ui/sample-rows";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SortControl } from "@lorebay/ui/sort-control";
 import { Tabs, TabsList, TabsTab } from "@lorebay/ui/tabs";
@@ -49,6 +50,7 @@ export type AllFilesViewProps = SceneNavigation & {
   fields: readonly FilterField[];
   filterCount?: (filters: FilterSelections) => number;
   phoneFiltersOpen?: boolean;
+  searchable?: boolean;
   presets?: readonly (readonly [value: string, label: string])[];
   preset: string;
   onPreset: (preset: string) => void;
@@ -89,7 +91,19 @@ const orders = [
 export function AllFilesView(props: AllFilesViewProps) {
   const frameBase = useContext(FrameWebBase);
   const webBase = props.webBase ?? frameBase;
-  const searchable = isReleased("file_search", props.navigation.released);
+  const searchReleased = isReleased("file_search", props.navigation.released);
+  const searchable = props.searchable ?? searchReleased;
+  const hasFilters = Object.values(props.filters).some(
+    (values) => values.length > 0,
+  );
+  const hasTools = Boolean(
+    (searchable && !props.searchInPage) ||
+    (props.phone && props.fields.length > 0) ||
+    (props.phone && !props.heading && props.onCopy),
+  );
+  const isFiltered = Boolean(
+    props.search || props.onClear || props.preset !== "all" || hasFilters,
+  );
   const onNavigate = props.navigation.onNavigate ?? props.onNavigate;
   const id = useId();
   const {
@@ -106,7 +120,7 @@ export function AllFilesView(props: AllFilesViewProps) {
     : undefined;
   const visiblePresets = props.presets ?? presets;
   const allOrders = props.orders ?? orders;
-  const visibleOrders = searchable
+  const visibleOrders = searchReleased
     ? allOrders
     : allOrders.filter(({ value }) => value !== "match");
   function admittedFile(file: FileListRowProps) {
@@ -158,6 +172,7 @@ export function AllFilesView(props: AllFilesViewProps) {
       )}
       {props.heading && (
         <PageHeader
+          className={css.pageHeader}
           title="All files"
           actions={
             props.onCopy && (
@@ -169,37 +184,38 @@ export function AllFilesView(props: AllFilesViewProps) {
         />
       )}
       {props.spaceBanner}
-      <div className={css.tools}>
-        {searchable && !props.searchInPage && (
-          <SearchField
-            data-section-search=""
-            value={props.search}
-            onValueChange={props.onSearch}
-            placeholder="Search files"
-            label="Search all files"
-          />
-        )}
-        {props.phone && (
-          <FilterBar
-            variant="staged"
-            triggerLabel=""
-            defaultOpen={props.phoneFiltersOpen}
-            fields={props.fields}
-            value={props.filters}
-            onValueChange={props.onFilters}
-            getResultCount={props.filterCount}
-            labels={{ results: (count) => `${String(count)} files` }}
-          />
-        )}
-        {props.phone && !props.heading && props.onCopy && (
-          <IconButton
-            icon={LinkIcon}
-            label="Copy link"
-            onClick={props.onCopy}
-          />
-        )}
-      </div>
-      {!props.phone && fields}
+      {hasTools && (
+        <div className={css.tools}>
+          {searchable && !props.searchInPage && (
+            <SearchField
+              data-section-search=""
+              value={props.search}
+              onValueChange={props.onSearch}
+              placeholder="Search files"
+              label="Search all files"
+            />
+          )}
+          {props.phone && props.fields.length > 0 && (
+            <FilterBar
+              variant="staged"
+              defaultOpen={props.phoneFiltersOpen}
+              fields={props.fields}
+              value={props.filters}
+              onValueChange={props.onFilters}
+              getResultCount={props.filterCount}
+              labels={{ results: (count) => `${String(count)} files` }}
+            />
+          )}
+          {props.phone && !props.heading && props.onCopy && (
+            <IconButton
+              icon={LinkIcon}
+              label="Copy link"
+              onClick={props.onCopy}
+            />
+          )}
+        </div>
+      )}
+      {!props.phone && props.fields.length > 0 && fields}
       {visiblePresets.length > 1 && (
         <Tabs
           value={props.preset}
@@ -232,7 +248,7 @@ export function AllFilesView(props: AllFilesViewProps) {
           )}
         </div>
       )}
-      {searchable && props.matches?.length ? (
+      {searchReleased && props.matches?.length ? (
         <section aria-label="Tasks with matches">
           <CardTitle>Tasks with matches</CardTitle>
           <ul className={css.matches}>
@@ -247,19 +263,25 @@ export function AllFilesView(props: AllFilesViewProps) {
           </ul>
         </section>
       ) : null}
-      {props.groups.length === 0 && (
-        <NoListMatches
-          message={
-            props.search ||
-            props.onClear ||
-            props.preset !== "all" ||
-            Object.values(props.filters).some((values) => values.length > 0)
-              ? "No match"
-              : "No files yet"
-          }
-          onClear={props.onClear}
-        />
-      )}
+      {props.groups.length === 0 &&
+        (isFiltered ? (
+          <NoListMatches
+            message="No match"
+            onClear={
+              hasFilters && !props.search && props.preset === "all"
+                ? undefined
+                : props.onClear
+            }
+          />
+        ) : (
+          <SampleRows
+            variant="files"
+            labels={{
+              filesNote:
+                "No files yet. Files your agents create or link appear here.",
+            }}
+          />
+        ))}
       {props.groups.length > 0 && (
         <ul className={css.rows} role="list">
           {props.groups.flatMap((group) => [
@@ -282,7 +304,7 @@ export function AllFilesView(props: AllFilesViewProps) {
             group.more && (
               <li key={`more:${group.id}`} className={css.groupMore}>
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   size="page-action"
                   onClick={group.more.show}
                 >
@@ -294,9 +316,15 @@ export function AllFilesView(props: AllFilesViewProps) {
         </ul>
       )}
       {props.more && (
-        <Button size="page-action" onClick={props.more.show}>
-          {props.more.label}
-        </Button>
+        <div className={css.more}>
+          <Button
+            variant="secondary"
+            size="page-action"
+            onClick={props.more.show}
+          >
+            {props.more.label}
+          </Button>
+        </div>
       )}
     </div>
   );

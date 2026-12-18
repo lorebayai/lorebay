@@ -46,7 +46,6 @@ import {
 import { ScanNotice } from "@lorebay/ui/scan-notice";
 import {
   Agent,
-  Dock,
   Dot,
   Face,
   Header,
@@ -761,6 +760,7 @@ function FileRecordView({
   const canDelete =
     opening && !offline && canWrite && canLead && permissions.delete;
   const newest = versions[0];
+  const libraryHref = routeHref(allFilesHref, "files");
   const liveHref = liveView
     ? routeHref(file?.live?.href, ["goal_live", "task_live"])
     : undefined;
@@ -881,6 +881,7 @@ function FileRecordView({
             ]
               .filter(Boolean)
               .join(" · "),
+            backLabel: origin?.label ?? (libraryHref ? "All files" : undefined),
             preview: previews ? copy.preview : undefined,
             onBack: origin?.onBack ?? onBack,
             role: file.role,
@@ -1460,7 +1461,6 @@ function FileRecordView({
       />
     );
 
-  const libraryHref = routeHref(allFilesHref, "files");
   const taskBackHref = routeHref(tasksHref, "tasks") ?? taskHref;
   const backHref =
     !comparing && !origin ? (libraryHref ?? taskBackHref) : undefined;
@@ -1839,7 +1839,7 @@ function FileRecordView({
           </aside>
         )}
       </div>
-      {phone && primary && <Dock>{primary}</Dock>}
+      {phone && primary && <div className={css.phoneDock}>{primary}</div>}
       <OverlayPresence
         selectionKey={
           commentRecord
