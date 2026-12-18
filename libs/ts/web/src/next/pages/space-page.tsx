@@ -84,7 +84,9 @@ export function SpacePageFailure({
   return (
     <AddressStateView
       state="error"
-      detail={detail}
+      detail={
+        detail && !/^Lorebay couldn['’]t/i.test(detail) ? detail : undefined
+      }
       retryHref={new URL(pathname + search, base.origin).href}
     />
   );

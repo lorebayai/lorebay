@@ -81,7 +81,9 @@ export function Face({
       aria-label={name}
       title={name}
     >
-      <AvatarFallback>{initial ?? Array.from(name)[0]}</AvatarFallback>
+      <AvatarFallback>
+        {initial ?? Array.from(name)[0]?.toLocaleUpperCase()}
+      </AvatarFallback>
     </Avatar>
   );
 }

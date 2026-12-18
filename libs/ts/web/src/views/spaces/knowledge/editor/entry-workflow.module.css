@@ -138,21 +138,18 @@
 .phoneDock {
   display: grid;
   min-inline-size: 0;
-  padding-inline-start: max(
-    calc(var(--space-sm) + var(--space-3xs)),
-    env(safe-area-inset-left)
-  );
-  padding-inline-end: max(
-    calc(var(--space-sm) + var(--space-3xs)),
-    env(safe-area-inset-right)
-  );
+}
+
+.phoneDock > [data-space-dock] {
+  position: static;
+  margin-inline: 0;
+  padding-inline: var(--space-md);
 }
 
 .phoneDockActions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
-  padding-inline: var(--space-md);
 }
 
 .historyTouchAction {
@@ -239,6 +236,12 @@
 
 .confirmationActions {
   justify-content: end;
+}
+
+.confirmationForm {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
 }
 
 .confirmation > p {

@@ -7,6 +7,7 @@ import {
   entriesIn,
   levelsAt,
   knowledgeHref,
+  syntheticRulesFolderId,
   type Entry,
   type Folder,
   type Location,
@@ -452,8 +453,9 @@ function folder(
   lines: readonly Line[],
   folders: readonly CatalogFolder[] = [],
   hidden = 0,
+  idOverride?: string,
 ): CatalogFolder {
-  const id = slug(name);
+  const id = idOverride ?? slug(name);
   return {
     id,
     name,
@@ -466,20 +468,27 @@ function folder(
   };
 }
 
-const rules = folder("rules", "Rules", [
+const rules = folder(
+  "rules",
+  "Rules",
   [
-    "How we write",
-    "Write plainly and use the same plan names customers see.",
-    58,
-    { rule: true },
+    [
+      "How we write",
+      "Write plainly and use the same plan names customers see.",
+      58,
+      { rule: true },
+    ],
+    [
+      "Never promise a date",
+      "Share a launch date after the team approves it.",
+      47,
+      { rule: true },
+    ],
   ],
-  [
-    "Never promise a date",
-    "Share a launch date after the team approves it.",
-    47,
-    { rule: true },
-  ],
-]);
+  [],
+  0,
+  syntheticRulesFolderId,
+);
 
 const crewLimits = `Crew includes up to 20 users. Phone support is on Crew and Fleet.
 
@@ -1091,16 +1100,16 @@ const locations: Record<string, Location> = {
   "empty-folder": { path: ["archives"] },
   paging: { path: ["brand"] },
   "paging-long": { path: ["brand"], entryId: "brand-081" },
-  rules: { path: ["rules"] },
-  "rules-limit": { path: ["rules"] },
-  "rules-over-limit": { path: ["rules"] },
+  rules: { path: [syntheticRulesFolderId] },
+  "rules-limit": { path: [syntheticRulesFolderId] },
+  "rules-over-limit": { path: [syntheticRulesFolderId] },
   general: { path: ["general"] },
   reference: { path: ["pricing"], entryId: "annual-billing" },
   entry: { path: ["pricing"], entryId: "crew-plan-limits" },
-  rule: { path: [], trail: ["rules"], entryId: "how-we-write" },
+  rule: { path: [], trail: [syntheticRulesFolderId], entryId: "how-we-write" },
   proposed: {
     path: ["pricing"],
-    trail: ["rules"],
+    trail: [syntheticRulesFolderId],
     entryId: "crew-plan-claims",
   },
   broken: { path: ["launch"], entryId: "press-contacts" },
@@ -1218,7 +1227,7 @@ export function knowledgeSample(state: string) {
 const crew = demoProposals[0];
 const rule: ReviewProposal = {
   ...demoProposals[1],
-  folder: "rules",
+  folder: syntheticRulesFolderId,
 };
 const handoff: ReviewProposal = {
   ...demoProposals[2],

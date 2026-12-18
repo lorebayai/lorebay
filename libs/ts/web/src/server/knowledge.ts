@@ -1,0 +1,562 @@
+import "server-only";
+
+import type { CoverHue } from "@lorebay/ui/cover";
+import { notFound } from "next/navigation";
+
+import {
+  listKnowledge,
+  readKnowledge,
+  readKnowledgeHistory,
+  type KnowledgeEntry,
+  type KnowledgeListItem,
+  type KnowledgeVersionItem,
+} from "../api/knowledge";
+import { noticeDate } from "../tables/notice-change";
+import type { Draft } from "../views/spaces/knowledge/editor/entry-draft";
+import type { EntryVersion } from "../views/spaces/knowledge/editor/entry-workflow";
+import {
+  levelsAt,
+  type Entry,
+  type Folder,
+} from "../views/spaces/knowledge/library/model";
+import { call, WebApiError } from "./caller";
+
+type SpaceScope = { namespace: string; space: string };
+
+const folderHues: readonly CoverHue[] = [
+  "brand",
+  "customers",
+  "launch",
+  "pricing",
+  "support",
+  "sales",
+  "dispatch",
+  "contracts",
+];
+
+const hueSet = new Set<string>(folderHues);
+
+export interface ResolvedKnowledgeLanding {
+  mode: "landing" | "folder";
+  root: Folder;
+  path: readonly string[];
+}
+
+export interface ResolvedKnowledgeEntry {
+  mode: "entry";
+  root: Folder;
+  path: readonly string[];
+  entry: Entry;
+  key: string;
+  version: number | undefined;
+  olderVersion?: { viewing: number; latest: number };
+}
+
+export interface ResolvedKnowledgeHistory {
+  mode: "history";
+  root: Folder;
+  path: readonly string[];
+  entry: Entry;
+  key: string;
+  currentVersion: number | undefined;
+  versions: readonly EntryVersion[];
+  selected: number;
+}
+
+export type ResolvedKnowledge =
+  ResolvedKnowledgeLanding | ResolvedKnowledgeEntry | ResolvedKnowledgeHistory;
+
+export function folderHue(segment: string): CoverHue {
+  const lower = segment.toLowerCase();
+  if (hueSet.has(lower)) return lower as CoverHue;
+  let hash = 0;
+  for (let i = 0; i < lower.length; i++) {
+    hash = (hash * 31 + lower.charCodeAt(i)) >>> 0;
+  }
+  return folderHues[hash % folderHues.length] ?? "brand";
+}
+
+export function deriveFolderName(segment: string): string {
+  const words = segment.replace(/[-_]+/g, " ");
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : segment;
+}
+
+export function parseVersionQuery(
+  raw: string | string[] | undefined,
+): number | undefined {
+  if (typeof raw !== "string" || !/^[1-9]\d*$/u.test(raw)) return undefined;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+async function collectPages<Item>(
+  readPage: (
+    cursor?: string,
+  ) => Promise<{ items: Item[]; next_cursor: string | null }>,
+): Promise<Item[]> {
+  const items: Item[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await readPage(cursor);
+    items.push(...page.items);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor !== undefined);
+  return items;
+}
+
+function ensureFolderPath(
+  root: Folder,
+  segments: readonly string[],
+  displayName?: string,
+): Folder {
+  let current = root;
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    if (!segment) continue;
+    const lower = segment.toLowerCase();
+    let child = current.folders.find(
+      (folder) => folder.id.toLowerCase() === lower,
+    );
+    const isLeaf = i === segments.length - 1;
+    if (!child) {
+      child = {
+        id: segment,
+        slug: segment,
+        name: isLeaf && displayName ? displayName : deriveFolderName(segment),
+        hue: folderHue(segment),
+        entries: [],
+        folders: [],
+      };
+      (current.folders as Folder[]).push(child);
+    } else if (isLeaf && displayName) {
+      child.name = displayName;
+    }
+    current = child;
+  }
+  return current;
+}
+
+function upsertEntry(folder: Folder, entry: Entry): void {
+  const entries = folder.entries as Entry[];
+  const slugLower = (entry.slug ?? entry.id).toLowerCase();
+  const index = entries.findIndex(
+    (item) =>
+      item.id === entry.id ||
+      (item.slug ?? item.id).toLowerCase() === slugLower,
+  );
+  if (index >= 0) entries[index] = entry;
+  else entries.push(entry);
+}
+
+function entryFromListItem(item: KnowledgeListItem): Entry | undefined {
+  if (!item.id) return undefined;
+  const segments = item.path.split("/").filter(Boolean);
+  const slug = segments.at(-1);
+  if (!slug) return undefined;
+  return {
+    id: item.id,
+    slug,
+    canonicalPath: segments.slice(0, -1),
+    name: item.name,
+    summary: item.summary ?? "",
+    body: "",
+    dailyReads: [],
+  };
+}
+
+export async function readKnowledgeTree(scope: SpaceScope): Promise<Folder> {
+  const root: Folder = {
+    id: "knowledge",
+    slug: "",
+    name: "Knowledge",
+    hue: "rules",
+    entries: [],
+    folders: [],
+  };
+  const visited = new Set<string>([""]);
+  let frontier: string[] = [""];
+
+  while (frontier.length > 0) {
+    const pages = await Promise.all(
+      frontier.map((prefix) =>
+        collectPages((cursor) =>
+          call(listKnowledge, {
+            ...scope,
+            prefix: prefix || undefined,
+            limit: 100,
+            cursor,
+          }),
+        ),
+      ),
+    );
+    const nextFrontier: string[] = [];
+    for (const items of pages) {
+      for (const item of items) {
+        if (!item.id && item.path.endsWith("/")) {
+          const prefix = item.path.slice(0, -1);
+          const segments = prefix.split("/").filter(Boolean);
+          if (!segments.length) continue;
+          ensureFolderPath(root, segments, item.name);
+          const key = prefix.toLowerCase();
+          if (!visited.has(key)) {
+            visited.add(key);
+            nextFrontier.push(prefix);
+          }
+        } else {
+          const entry = entryFromListItem(item);
+          if (!entry) continue;
+          const folder = ensureFolderPath(root, entry.canonicalPath ?? []);
+          const canonical = canonicalFolderIds(root, entry.canonicalPath ?? []);
+          upsertEntry(folder, { ...entry, canonicalPath: canonical });
+        }
+      }
+    }
+    frontier = nextFrontier;
+  }
+
+  return root;
+}
+
+function canonicalFolderIds(
+  root: Folder,
+  segments: readonly string[],
+): string[] {
+  const matched: string[] = [];
+  let current = root;
+  for (const segment of segments) {
+    const lower = segment.toLowerCase();
+    const child = current.folders.find(
+      (folder) => folder.id.toLowerCase() === lower,
+    );
+    if (!child) break;
+    matched.push(child.id);
+    current = child;
+  }
+  return matched;
+}
+
+function cloneTree(folder: Folder): Folder {
+  return {
+    ...folder,
+    entries: [...folder.entries],
+    folders: folder.folders.map(cloneTree),
+  };
+}
+
+export function projectEntry(entry: KnowledgeEntry, timeZone: string): Entry {
+  const segments = entry.path.split("/").filter(Boolean);
+  const slug = segments.at(-1) ?? entry.key;
+  const proposed = entry.state === "proposed";
+  const removed =
+    entry.kind === "deletion" && entry.applied_by && entry.applied_at
+      ? {
+          name: entry.applied_by,
+          date: noticeDate(entry.applied_at, timeZone),
+        }
+      : undefined;
+  const writtenBy =
+    !proposed &&
+    entry.kind !== "deletion" &&
+    entry.applied_by &&
+    entry.applied_at
+      ? {
+          name: entry.applied_by,
+          date: noticeDate(entry.applied_at, timeZone),
+        }
+      : undefined;
+  return {
+    id: entry.id,
+    slug,
+    canonicalPath: segments.slice(0, -1),
+    changedAt: entry.applied_at ?? undefined,
+    name: entry.name,
+    summary: entry.summary ?? "",
+    body: entry.content ?? "",
+    rule: entry.rule,
+    proposed,
+    removed,
+    writtenBy,
+    dailyReads: [],
+  };
+}
+
+export function mergeEntry(
+  root: Folder,
+  entry: Entry,
+): { root: Folder; entry: Entry } {
+  const copy = cloneTree(root);
+  const pathSegments = entry.canonicalPath ?? [];
+  const folder = ensureFolderPath(copy, pathSegments);
+  const canonicalPath = canonicalFolderIds(copy, pathSegments);
+  const normalized: Entry = { ...entry, canonicalPath };
+  upsertEntry(folder, normalized);
+  return { root: copy, entry: normalized };
+}
+
+function folderPathAt(
+  root: Folder,
+  segments: readonly string[],
+): string[] | undefined {
+  const matched: string[] = [];
+  let current = root;
+  for (const segment of segments) {
+    const lower = segment.toLowerCase();
+    const child = current.folders.find(
+      (folder) => folder.id.toLowerCase() === lower,
+    );
+    if (!child) return undefined;
+    matched.push(child.id);
+    current = child;
+  }
+  return matched;
+}
+
+function draftFromEntry(entry: KnowledgeEntry, folderLabel: string): Draft {
+  return {
+    folder: folderLabel,
+    name: entry.name,
+    summary: entry.summary ?? "",
+    body: entry.content ?? "",
+    rule: entry.rule,
+  };
+}
+
+type VersionRead =
+  { status: "ok"; value: KnowledgeEntry } | { status: "erased" };
+
+async function readVersionSafely(
+  scope: SpaceScope,
+  entryPath: string,
+  version: number,
+): Promise<VersionRead> {
+  try {
+    const value = await call(readKnowledge, {
+      ...scope,
+      entry: entryPath,
+      r: version,
+    });
+    return { status: "ok", value };
+  } catch (error) {
+    if (error instanceof WebApiError && error.code === "not_found.generic") {
+      return { status: "erased" };
+    }
+    throw error;
+  }
+}
+
+async function readEntryIfPresent(
+  scope: SpaceScope,
+  entry: string,
+  r?: number,
+): Promise<KnowledgeEntry | undefined> {
+  try {
+    return await call(readKnowledge, {
+      ...scope,
+      entry,
+      ...(r !== undefined ? { r } : {}),
+    });
+  } catch (error) {
+    if (
+      error instanceof WebApiError &&
+      (error.code === "not_found.generic" || error.code === "validation.failed")
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+function mapHistoryVersion(
+  item: KnowledgeVersionItem,
+  timeZone: string,
+  folderLabel: string,
+  reads: ReadonlyMap<number, VersionRead>,
+  deletionDraft?: Draft,
+): EntryVersion {
+  const fetched = reads.get(item.version);
+  if (fetched?.status === "erased") {
+    return {
+      n: item.version,
+      person: item.applied_by,
+      date: noticeDate(item.applied_at, timeZone),
+      kind: "erased",
+    };
+  }
+  return {
+    n: item.version,
+    draft:
+      fetched?.status === "ok"
+        ? draftFromEntry(fetched.value, folderLabel)
+        : deletionDraft,
+    person: item.applied_by,
+    date: noticeDate(item.applied_at, timeZone),
+    kind:
+      item.kind === "deletion"
+        ? "removed"
+        : item.request_key
+          ? "approved"
+          : "written",
+  };
+}
+
+export async function resolveKnowledgeAddress({
+  namespace,
+  space,
+  segments,
+  requestedVersion,
+  timeZone,
+}: {
+  namespace: string;
+  space: string;
+  segments: readonly string[];
+  requestedVersion: number | undefined;
+  timeZone: string;
+}): Promise<ResolvedKnowledge> {
+  const scope = { namespace, space };
+  if (segments.some((part) => !part || part === "." || part === "..")) {
+    notFound();
+  }
+
+  const tree = await readKnowledgeTree(scope);
+  if (segments.length === 0) {
+    return { mode: "landing", root: tree, path: [] };
+  }
+
+  const matchedFolder = folderPathAt(tree, segments);
+  if (matchedFolder) {
+    return { mode: "folder", root: tree, path: matchedFolder };
+  }
+
+  if (segments.length >= 2 && segments.at(-1) === "history") {
+    const parentSegments = segments.slice(0, -1);
+    const parentFolder = folderPathAt(tree, parentSegments);
+    const parentLevel = parentFolder
+      ? levelsAt(tree, parentFolder).at(-1)
+      : undefined;
+    const exactHistoryEntry = parentLevel?.entries.some(
+      (item) => (item.slug ?? item.id).toLowerCase() === "history",
+    );
+    const entryPath = parentSegments.join("/");
+    const current = !exactHistoryEntry
+      ? await readEntryIfPresent(scope, entryPath)
+      : undefined;
+    if (current && current.path.toLowerCase() === entryPath.toLowerCase()) {
+      const historyItems = await collectPages((cursor) =>
+        call(readKnowledgeHistory, {
+          ...scope,
+          entry: entryPath,
+          limit: 100,
+          cursor,
+        }),
+      );
+
+      const sorted = [...historyItems].sort((a, b) => b.version - a.version);
+      const chosenItem =
+        (requestedVersion !== undefined
+          ? sorted.find((item) => item.version === requestedVersion)
+          : undefined) ?? sorted[0];
+      const chosenIdx = chosenItem ? sorted.indexOf(chosenItem) : -1;
+      const priorItem =
+        chosenIdx >= 0
+          ? sorted.slice(chosenIdx + 1).find((item) => item.kind !== "deletion")
+          : undefined;
+
+      const toFetch = [
+        chosenItem?.kind === "content" ? chosenItem.version : undefined,
+        priorItem?.version,
+      ].filter((version): version is number => version !== undefined);
+      const uniqueVersions = [...new Set(toFetch)];
+      const readEntries = await Promise.all(
+        uniqueVersions.map(
+          async (version) =>
+            [
+              version,
+              await readVersionSafely(scope, entryPath, version),
+            ] as const,
+        ),
+      );
+      const reads = new Map<number, VersionRead>(readEntries);
+
+      const { root, entry } = mergeEntry(tree, projectEntry(current, timeZone));
+      const path = entry.canonicalPath ?? [];
+      const levels = levelsAt(root, path);
+      const folderLabel =
+        levels
+          .slice(1)
+          .map((folder) => folder.name)
+          .join(" / ") || "Knowledge";
+      const priorRead =
+        priorItem !== undefined ? reads.get(priorItem.version) : undefined;
+      const chosenDeletionDraft =
+        chosenItem?.kind === "deletion"
+          ? priorRead?.status === "ok"
+            ? draftFromEntry(priorRead.value, folderLabel)
+            : draftFromEntry(current, folderLabel)
+          : undefined;
+
+      return {
+        mode: "history",
+        root,
+        path,
+        entry,
+        key: current.key,
+        currentVersion: current.version ?? undefined,
+        versions: sorted.map((item) =>
+          mapHistoryVersion(
+            item,
+            timeZone,
+            folderLabel,
+            reads,
+            item === chosenItem ? chosenDeletionDraft : undefined,
+          ),
+        ),
+        selected: chosenItem?.version ?? current.version ?? 1,
+      };
+    }
+  }
+
+  const entryPath = segments.join("/");
+  if (requestedVersion !== undefined) {
+    const [requestedEntry, latestEntry] = await Promise.all([
+      call(readKnowledge, { ...scope, entry: entryPath, r: requestedVersion }),
+      call(readKnowledge, { ...scope, entry: entryPath }),
+    ]);
+    if (
+      requestedEntry.path.toLowerCase() !== entryPath.toLowerCase() ||
+      latestEntry.path.toLowerCase() !== entryPath.toLowerCase()
+    ) {
+      notFound();
+    }
+    const viewing = requestedEntry.version ?? undefined;
+    const latest = latestEntry.version ?? undefined;
+    const olderVersion =
+      viewing !== undefined && latest !== undefined && viewing !== latest
+        ? { viewing, latest }
+        : undefined;
+    const { root, entry } = mergeEntry(
+      tree,
+      projectEntry(requestedEntry, timeZone),
+    );
+    return {
+      mode: "entry",
+      root,
+      path: entry.canonicalPath ?? [],
+      entry,
+      key: latestEntry.key,
+      version: latest,
+      olderVersion,
+    };
+  }
+
+  const current = await call(readKnowledge, { ...scope, entry: entryPath });
+  if (current.path.toLowerCase() !== entryPath.toLowerCase()) notFound();
+  const { root, entry } = mergeEntry(tree, projectEntry(current, timeZone));
+  return {
+    mode: "entry",
+    root,
+    path: entry.canonicalPath ?? [],
+    entry,
+    key: current.key,
+    version: current.version ?? undefined,
+  };
+}

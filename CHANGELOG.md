@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Serve a space's Knowledge pages on the web, including landing and folder
+  navigation, entry reading with `?r=<version>` revision notices, version
+  history with diffs, and role-based entry creation and editing (queuing
+  Contributor changes as approval requests).
 - Serves `/agents/<name>` both directly as a full page and in an overlay side
   panel from in-app agent links, showing waiting entries, connected and
   private spaces, live and disconnected sign-ins (with unverified mark and

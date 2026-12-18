@@ -4,7 +4,12 @@ import {
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import { elapsedDays } from "../../goals/goal-page/goal-model";
-import { entriesIn, type Entry, type Folder } from "../library/model";
+import {
+  entriesIn,
+  syntheticRulesFolderId,
+  type Entry,
+  type Folder,
+} from "../library/model";
 
 export const healthFlags = [
   {
@@ -107,8 +112,9 @@ export function folderHealth(
       const current = placements.get(entry.id);
       if (
         current === undefined ||
-        folder.id === "rules" ||
-        (current !== "rules" && entry.canonicalPath?.[0] === folder.id)
+        folder.id === syntheticRulesFolderId ||
+        (current !== syntheticRulesFolderId &&
+          entry.canonicalPath?.[0] === folder.id)
       ) {
         placements.set(entry.id, folder.id);
       }
