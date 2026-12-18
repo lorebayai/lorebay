@@ -4,6 +4,7 @@ import type {
   TaskFile,
   TaskRequestDetail,
   TaskResult,
+  TaskResultVersion,
 } from "../../api/tasks";
 import { noticeDate } from "../../tables/notice-change";
 import { ageText } from "../../views/spaces/requests/request";
@@ -18,6 +19,7 @@ import type {
   Fact,
   Scene,
   TaskActor,
+  Tested,
 } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
 import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
@@ -27,6 +29,11 @@ import {
   stylesFor,
 } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
+import {
+  mergeEarlierVerdicts,
+  projectCompletedReview,
+  RETURN_TAG_LABELS,
+} from "./task-review";
 import { quietWords } from "./tasks-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
@@ -639,6 +646,8 @@ export function projectTask(
     clock,
     checkpoints,
     result,
+    selectedRow,
+    historyRows = [],
     fileHref,
     fileThumbnail,
     waitingRequest,
@@ -651,6 +660,9 @@ export function projectTask(
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;
+    /** Saved version selected from history or during rework, when not current. */
+    selectedRow?: TaskResultVersion;
+    historyRows?: readonly TaskResultVersion[];
     fileHref?: (name: string) => string | undefined;
     fileThumbnail?: (file: {
       id: string;
@@ -662,8 +674,144 @@ export function projectTask(
     downloadUrl?: (fileId: string) => FileRecord["download"];
   },
 ) {
-  const agent = agentName(task) ?? task.person;
   const isSponsor = isTaskSponsor(task, reader);
+  const completed = selectedRow !== undefined || task.state === "done";
+  const duplicateNames = duplicateStoredFileNames(
+    task.files.map((file) =>
+      "link" in file
+        ? { name: "", link: file.link }
+        : { name: `${task.key}/${file.file_name}` },
+    ),
+  );
+  const fileOptions: TaskFileOptions = {
+    duplicateNames,
+    fileHref,
+    fileThumbnail,
+    downloadUrl,
+  };
+
+  if (completed) {
+    const review = projectCompletedReview(task, {
+      selected: selectedRow,
+      reader,
+      isSponsor,
+      clock,
+      taskHref,
+    });
+    const completedResult = selectedRow ? selectedRow.result : result;
+    const earlierVerdicts = mergeEarlierVerdicts(
+      task,
+      selectedRow,
+      historyRows,
+      review.standing?.id,
+      clock,
+    );
+    const verifiedAgents =
+      completedResult?.verified.flatMap((item) =>
+        item.outcomes
+          .filter((outcome) => outcome.by.kind === "agent")
+          .map((outcome) => outcome.by.name),
+      ) ?? [];
+    const agents = [
+      review.maker,
+      selectedRow ? null : task.planner_agent_name,
+      selectedRow ? null : task.state_changed_agent_name,
+      ...checkpoints.map(({ agent }) => agent.name),
+      ...verifiedAgents,
+    ].filter((name) => name !== null);
+    const actors: Record<string, TaskActor> = Object.fromEntries(
+      agents.map((name) => [name, { agent: true }]),
+    );
+    const facts: Fact[] = [
+      {
+        id: "agent",
+        label: "Agent",
+        value: review.maker,
+        who: review.maker,
+      },
+      ...(!selectedRow && task.review_request
+        ? [waitFact(task.review_request, reader, clock)]
+        : []),
+    ];
+    const scene: Scene = {
+      id: task.task_id,
+      spaceId: task.space.id,
+      key: task.key,
+      title: task.title,
+      space: task.space.slug,
+      viewer: isSponsor ? task.person : "",
+      sponsor: task.person,
+      agent: review.maker,
+      status:
+        review.status.word === "Accepted"
+          ? "accepted"
+          : review.status.word === "Returned"
+            ? "returned"
+            : review.status.word === "Declined"
+              ? "declined"
+              : review.status.word === "To review" ||
+                  review.status.word === "Waiting on you"
+                ? "to review"
+                : "delivered",
+      ...review.status,
+      facts,
+      headline: completedResult?.headline ?? undefined,
+      ask: review.ask,
+      comments: 0,
+    };
+    const historyLocations = projectHistoryLocations(
+      completedResult,
+      checkpoints,
+    );
+    return {
+      scene,
+      isSponsor,
+      actors,
+      verdictReason: review.verdictReason,
+      earlierVerdicts,
+      returnReason: undefined,
+      returnTag: undefined,
+      content: {
+        delivered: {},
+        history: checkpoints.map((checkpoint) =>
+          taskChapter(checkpoint, clock),
+        ),
+      },
+      files: completedResult
+        ? deliverableFiles(
+            completedResult.deliverables,
+            task.files,
+            task,
+            fileOptions,
+          )
+        : [],
+      tested: completedResult
+        ? projectTested(completedResult.verified, review.maker, clock)
+        : [],
+      verifiedCount: completedResult?.verified_count,
+      confidence: completedResult?.confidence
+        ? {
+            level: confidenceLabel(completedResult.confidence.level),
+            words: completedResult.confidence.reason,
+          }
+        : undefined,
+      details: projectDetails(completedResult),
+      historyLocations,
+      taskRecord: selectedRow
+        ? {
+            attempt: review.attempt,
+            ended: day(selectedRow.created_at, clock),
+          }
+        : {
+            attempt: review.attempt,
+            created: day(task.created_at, clock),
+            started: task.started_at ? day(task.started_at, clock) : undefined,
+            ended: task.ended_at ? day(task.ended_at, clock) : undefined,
+          },
+    };
+  }
+
+  const agent = agentName(task) ?? task.person;
   const ask =
     waitingAsk(task, reader, clock, waitingRequest) ??
     failedRetryAsk(task, isSponsor, clock, taskHref);
@@ -684,62 +832,45 @@ export function projectTask(
     ask,
     comments: 0,
   };
-  const doneResult = task.state === "done" ? result : null;
-  const verifiedAgents =
-    doneResult?.verified.flatMap((item) =>
-      item.outcomes
-        .filter((outcome) => outcome.by.kind === "agent")
-        .map((outcome) => outcome.by.name),
-    ) ?? [];
   const agents = [
     task.agent_name,
     task.planner_agent_name,
     task.state_changed_agent_name,
     ...checkpoints.map(({ agent }) => agent.name),
-    ...verifiedAgents,
   ].filter((name) => name !== null);
   const actors: Record<string, TaskActor> = Object.fromEntries(
     agents.map((name) => [name, { agent: true }]),
   );
-  const duplicateNames = duplicateStoredFileNames(
-    task.files.map((file) =>
-      "link" in file
-        ? { name: "", link: file.link }
-        : { name: `${task.key}/${file.file_name}` },
-    ),
-  );
-  const fileOptions: TaskFileOptions = {
-    duplicateNames,
-    fileHref,
-    fileThumbnail,
-    downloadUrl,
-  };
-  const historyLocations = projectHistoryLocations(doneResult, checkpoints);
+  const activeRework = task.state === "working" || task.state === "waiting";
   return {
     scene,
     isSponsor,
     actors,
+    verdictReason: undefined,
+    earlierVerdicts: mergeEarlierVerdicts(
+      task,
+      undefined,
+      historyRows,
+      undefined,
+      clock,
+    ),
+    returnReason: activeRework ? (task.return_reason ?? undefined) : undefined,
+    returnTag:
+      activeRework && task.return_tag
+        ? RETURN_TAG_LABELS[task.return_tag]
+        : undefined,
     content: {
-      ...taskContent(
-        task,
-        checkpoints,
-        task.state === "done" ? undefined : resultText(result),
-      ),
+      ...taskContent(task, checkpoints, resultText(result)),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
-    files: doneResult
-      ? deliverableFiles(doneResult.deliverables, task.files, task, fileOptions)
-      : task.files.map((file) => taskFile(file, task, fileOptions)),
-    tested: doneResult ? projectTested(doneResult.verified, agent, clock) : [],
-    confidence: doneResult?.confidence
-      ? {
-          level: confidenceLabel(doneResult.confidence.level),
-          words: doneResult.confidence.reason,
-        }
-      : undefined,
-    details: task.state === "done" ? projectDetails(doneResult) : undefined,
-    historyLocations,
+    files: task.files.map((file) => taskFile(file, task, fileOptions)),
+    tested: [] as readonly Tested[],
+    verifiedCount: undefined,
+    confidence: undefined,
+    details: undefined,
+    historyLocations: undefined,
     taskRecord: {
+      attempt: task.attempt,
       created: day(task.created_at, clock),
       started: task.started_at ? day(task.started_at, clock) : undefined,
       ended: task.ended_at ? day(task.ended_at, clock) : undefined,
@@ -903,7 +1034,7 @@ function projectTested(
   verified: TaskResult["verified"],
   fallbackAgent: string,
   clock: TaskClock,
-) {
+): Tested[] {
   return verified.map((item) => {
     const outcome = decidingOutcome(item);
     const state =
@@ -918,12 +1049,24 @@ function projectTested(
       id: item.key,
       title: item.what,
       state,
+      stateLine: item.state_line,
+      claimedOutcome: item.outcome,
+      claimedBy: item.outcome === "not_run" ? undefined : fallbackAgent,
+      evidence: item.evidence ?? undefined,
       who:
         outcome?.by.name ??
         (item.state === "not_run" ? undefined : fallbackAgent),
-      evidence: outcome?.evidence ?? item.evidence ?? undefined,
       words: outcome?.note ?? undefined,
       when: outcome?.at ? day(outcome.at, clock) : undefined,
+      outcomes: item.outcomes.map((entry) => ({
+        id: entry.id,
+        pass: entry.pass,
+        by: entry.by,
+        at: day(entry.at, clock),
+        evidence: entry.evidence ?? undefined,
+        note: entry.note ?? undefined,
+        independent: entry.independent,
+      })),
     };
   });
 }

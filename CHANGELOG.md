@@ -80,6 +80,11 @@ that depends on a crate under `libs/rust/` can observe.
 - The Tasks list shows the `To review` and `Returned` groups from live task
   summaries, displaying each review request's wait age, longest group wait,
   returned reasons, and paginated disclosure beyond two rows.
+- Task pages and side panels show attempt and result version selection across
+  `To review`, `Delivered`, `No reviewer yet`, `Accepted`, `Returned`,
+  `Declined`, and rework states, preserve all check outcomes and prior
+  verdicts in history, and record reader verification checks on the latest
+  saved result via `POST .../verified/{item}/verify`.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,

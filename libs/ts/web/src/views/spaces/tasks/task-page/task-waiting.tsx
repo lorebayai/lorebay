@@ -14,6 +14,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Controls } from "./decision";
 import { AskForReview, AskSponsorDialog } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
+import { isUnrequestedDelivery } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
@@ -96,9 +97,10 @@ export function AskSponsor({
 }
 
 export function DeliveredActs({ view }: { view: TaskView }) {
+  const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   if (
-    view.scene.kind !== "delivered" ||
-    (!view.canAccept && !view.canRequestReview) ||
+    !isUnrequestedDelivery(view.scene) ||
+    (!view.canAccept && !canRequestReview) ||
     view.verdict ||
     view.reviewer
   )
@@ -117,7 +119,7 @@ export function DeliveredActs({ view }: { view: TaskView }) {
             Accept result
           </Button>
         )}
-        {view.canRequestReview && view.reviewers.length > 0 && (
+        {canRequestReview && (
           <AskForReview
             phone={view.phone}
             reviewers={view.reviewers}

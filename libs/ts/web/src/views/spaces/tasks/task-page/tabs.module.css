@@ -26,6 +26,7 @@
   background: none;
   border: 0;
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
 }
 
 .row[data-disc] {
@@ -67,6 +68,7 @@
   justify-self: end;
   inline-size: 16px;
   color: var(--color-on-surface-subtle);
+  transition: transform var(--duration-fast) var(--easing-out);
 }
 
 .row[data-disc] .chevron {
@@ -211,8 +213,8 @@
   align-items: center;
   justify-self: start;
   min-block-size: var(--space-target-touch);
-  margin-block: calc(-1 * var(--space-xs));
-  padding: 0;
+  margin-block: calc(-1 * var(--space-2xs));
+  padding: var(--space-xs) 0;
   color: inherit;
   font: var(--type-label-md);
   text-align: start;
@@ -243,7 +245,8 @@
   align-items: center;
   justify-self: start;
   min-block-size: var(--space-target-touch);
-  margin-block: calc(-1 * var(--space-xs));
+  margin-block: calc(-1 * var(--space-2xs));
+  padding-block: var(--space-xs);
   font: var(--type-label-md);
   text-align: start;
   overflow-wrap: anywhere;
@@ -277,6 +280,28 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.pair:not([data-check-choice]):not([data-phone]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.pair:not([data-check-choice]):not([data-phone]) > button {
+  inline-size: auto;
+}
+
+.cancel:not([data-phone]) {
+  justify-self: start;
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
+.cancel[data-phone] {
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
+}
+
 .pair[data-check-choice]:not([data-phone]) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -288,4 +313,71 @@
 
 .check[data-phone] {
   inline-size: 100%;
+}
+
+.itemKey {
+  opacity: 0;
+  margin-inline-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  font-variant-numeric: tabular-nums;
+  transition: opacity var(--duration-fast) var(--easing-out);
+}
+
+.row:focus-visible .itemKey,
+.row:focus .itemKey,
+.row:hover .itemKey,
+.row[aria-expanded="true"] .itemKey {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .chevron,
+  .itemKey {
+    transition: none;
+  }
+}
+
+.outcomeList {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.outcomeRow {
+  display: grid;
+  gap: var(--space-2xs);
+  justify-items: start;
+}
+
+.outcomeMeta {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.outcomeNote {
+  margin: 0;
+  max-inline-size: 64ch;
+  overflow-wrap: anywhere;
+}
+
+.checkError {
+  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--radius-sm);
+}
+
+.checkError:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.checkError:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.moreVerdicts {
+  margin-block-start: var(--space-xs);
 }

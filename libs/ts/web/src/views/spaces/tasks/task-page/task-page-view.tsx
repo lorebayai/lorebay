@@ -662,6 +662,7 @@ function TaskPage({
         <TaskBody view={view} compact />
         {!view.historyRequest && (
           <>
+            <NoReviewerCard view={view} />
             <DeliveredActs view={view} />
             <Facts view={view} />
           </>

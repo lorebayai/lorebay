@@ -43,6 +43,78 @@ export class TaskPage {
     await this.expectAt(expected);
   }
 
+  async openList(namespace: string, space: string): Promise<void> {
+    const address = at(
+      this.web,
+      `${encodeURIComponent(namespace)}/${encodeURIComponent(space)}/tasks`,
+    );
+    await this.page.goto(address.href);
+  }
+
+  async expectGroupCount(title: string, count: number): Promise<void> {
+    await expect(
+      this.page.getByRole("heading", {
+        name: new RegExp(`^${title}\\s*${String(count)}(?:\\s|$)`, "u"),
+      }),
+    ).toBeVisible();
+  }
+
+  async openTaskFromList(title: string): Promise<void> {
+    await this.page
+      .getByRole("link", { name: new RegExp(title, "u") })
+      .first()
+      .click();
+    await expect(this.panel()).toBeVisible();
+  }
+
+  panel(): Locator {
+    return this.page.getByRole("complementary");
+  }
+
+  async openTested(scope: Page | Locator = this.page): Promise<void> {
+    await scope.getByRole("tab", { name: /^Tested/u }).click();
+  }
+
+  async recordCheckPass(
+    what: string,
+    stateLine: string,
+    scope: Page | Locator = this.page,
+  ): Promise<void> {
+    await scope
+      .getByRole("button", { name: new RegExp(what, "u") })
+      .first()
+      .click();
+    await scope
+      .getByRole("button", { name: "Check this", exact: true })
+      .click();
+    await scope.getByRole("button", { name: "Pass", exact: true }).click();
+    await expect(scope.getByText(stateLine, { exact: true })).toBeVisible();
+  }
+
+  async expectViewerReadOnly(
+    what: string,
+    stateLine: string,
+    actor: string,
+  ): Promise<void> {
+    await this.openTested();
+    await expect(this.page.getByText(stateLine, { exact: true })).toBeVisible();
+    await this.page
+      .getByRole("button", { name: new RegExp(what, "u") })
+      .first()
+      .click();
+    await expect(
+      this.page.getByText(new RegExp(`${actor}\\s*·\\s*Passed`, "u")).first(),
+    ).toBeVisible();
+    await expect(
+      this.page.getByRole("button", { name: "Check this", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      this.page.getByRole("button", {
+        name: /^(Accept|Request changes|Decline)/u,
+      }),
+    ).toHaveCount(0);
+  }
+
   async expectTitle(title: string): Promise<void> {
     await expect(
       this.page.getByRole("heading", { name: title, exact: true }),
@@ -124,10 +196,14 @@ export class TaskPage {
   }
 
   /** Expects the Details tab to give the result's headline in its agent's words. */
-  async expectHeadline(agent: string, headline: string): Promise<void> {
-    await this.page.getByRole("tab", { name: "Details", exact: true }).click();
+  async expectHeadline(
+    agent: string,
+    headline: string,
+    scope: Page | Locator = this.page,
+  ): Promise<void> {
+    await scope.getByRole("tab", { name: "Details", exact: true }).click();
     await expect(
-      this.page.getByRole("definition").filter({ hasText: `${agent} says` }),
+      scope.getByRole("definition").filter({ hasText: `${agent} says` }),
     ).toContainText(headline);
   }
 
