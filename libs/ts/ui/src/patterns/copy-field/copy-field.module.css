@@ -138,8 +138,7 @@
 }
 
 .well dd > .mono {
-  overflow-x: auto;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
 }
 
 @container (width <= 360px) or (width < 18rem) {

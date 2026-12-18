@@ -11,6 +11,7 @@ import { BulkAction, BulkActionBar } from "@lorebay/ui/bulk-action-bar";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { Delayed } from "@lorebay/ui/delayed";
 import { Link } from "@lorebay/ui/link";
+import { LoadMore } from "@lorebay/ui/load-more";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SettingsHandoff } from "@lorebay/ui/settings-layout";
@@ -93,6 +94,7 @@ export type AgentsRegistryViewProps = {
   asOf: number;
   statusDetails?: Readonly<Record<string, RegistryStatusDetail>>;
   pastRequests?: readonly RegistryPastRequest[];
+  pastRequestsContinuation?: AgentRosterPage["continuation"];
   /** Loading and failed replace the rows, so pass them only while none are at hand. */
   availability?: RegistryAvailability;
   /** Runs Try again after a failed load; without it the page reloads. */
@@ -363,16 +365,20 @@ function RegistryRow({
       tabIndex={-1}
       selected={selected}
       selection={
-        onSelect && !disconnected ? (
-          <Checkbox
-            aria-label={`Select ${called}`}
-            checked={selected}
-            onCheckedChange={(checked) => {
-              onSelect(checked === true);
-            }}
-          >
-            <CheckboxIndicator />
-          </Checkbox>
+        onSelect ? (
+          disconnected ? (
+            <span className={styles.selectionSpacer} aria-hidden="true" />
+          ) : (
+            <Checkbox
+              aria-label={`Select ${called}`}
+              checked={selected}
+              onCheckedChange={(checked) => {
+                onSelect(checked === true);
+              }}
+            >
+              <CheckboxIndicator />
+            </Checkbox>
+          )
         ) : undefined
       }
       end={end}
@@ -467,6 +473,30 @@ function RowsLoading({ selectable }: { selectable: boolean }) {
   );
 }
 
+function PastRequestsMore({
+  continuation,
+  empty,
+}: {
+  continuation: AgentRosterPage["continuation"];
+  empty: boolean;
+}) {
+  const ended = continuation.kind === "end";
+  const [grew, setGrew] = useState(!ended);
+  if (!ended && !grew) setGrew(true);
+  if (ended && (empty || !grew)) return null;
+  return (
+    <LoadMore
+      state={continuation.kind}
+      onLoad={() => {
+        if (!ended) continuation.onLoadMore();
+      }}
+      label="Load more requests"
+      loadingLabel="Loading more requests"
+      failedLabel="Couldn’t load more requests."
+    />
+  );
+}
+
 function RegistryScope({
   namespace,
   viewerId,
@@ -475,6 +505,7 @@ function RegistryScope({
   asOf,
   statusDetails,
   pastRequests,
+  pastRequestsContinuation,
   filters: suppliedFilters,
   query: suppliedQuery,
   onFiltersChange,
@@ -831,53 +862,68 @@ function RegistryScope({
           )}
         </>
       )}
-      {shown && !noAgents && past && past.length > 0 && (
-        <section className={styles.history} aria-label="Past requests and OKs">
-          <h2>Past requests and OKs</h2>
-          <ul>
-            {past.map(({ id, title, decision, href, spaceId }) => {
-              const destination = allowedRouteHref(
-                base,
-                navigation,
-                href,
-                [
-                  "inbox",
-                  "request",
-                  "request_link",
-                  "space_settings",
-                  "step_up_link",
-                ],
-                { spaceId },
-              );
-              return (
-                <li key={id}>
-                  <Separated
-                    items={[
-                      destination ? (
-                        <Link
-                          href={destination}
-                          onClick={(event) => {
-                            followRouteLink(
-                              event,
-                              destination,
-                              navigation.onNavigate,
-                            );
-                          }}
-                        >
-                          {title}
-                        </Link>
-                      ) : (
-                        title
-                      ),
-                      decision,
-                    ]}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      {shown &&
+        !noAgents &&
+        ((past && past.length > 0) ||
+          (pastRequestsContinuation &&
+            pastRequestsContinuation.kind !== "end")) && (
+          <section
+            className={styles.history}
+            aria-label="Past requests and OKs"
+          >
+            <h2>Past requests and OKs</h2>
+            {past && past.length > 0 && (
+              <ul>
+                {past.map(({ id, title, decision, href, spaceId }) => {
+                  const destination = allowedRouteHref(
+                    base,
+                    navigation,
+                    href,
+                    [
+                      "inbox",
+                      "request",
+                      "request_link",
+                      "space_settings",
+                      "step_up_link",
+                    ],
+                    { spaceId },
+                  );
+                  return (
+                    <li key={id}>
+                      <Separated
+                        items={[
+                          destination ? (
+                            <Link
+                              href={destination}
+                              onClick={(event) => {
+                                followRouteLink(
+                                  event,
+                                  destination,
+                                  navigation.onNavigate,
+                                );
+                              }}
+                            >
+                              {title}
+                            </Link>
+                          ) : (
+                            title
+                          ),
+                          decision,
+                        ]}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {pastRequestsContinuation && (
+              <PastRequestsMore
+                continuation={pastRequestsContinuation}
+                empty={!past?.length}
+              />
+            )}
+          </section>
+        )}
       {currentReview?.kind === "ready" && (
         <AgentDepartureDialog
           departure={{

@@ -207,10 +207,10 @@ export async function disconnectAgentAction(
     async () => {
       const response = await call(disconnectAgent, payload, { idempotencyKey });
       if (payload.confirm) return response;
-      const detailed = await resolvePreviewTaskDetails(
-        payload.namespace,
-        response,
-      );
+      const detailed =
+        payload.sponsor !== undefined
+          ? response
+          : await resolvePreviewTaskDetails(payload.namespace, response);
       if (!wantStopPrompt) return detailed;
       try {
         const prompt = await call(getAgentPrompt, {

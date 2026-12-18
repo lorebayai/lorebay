@@ -12,12 +12,12 @@ export type ConnectorDiagramCopy = {
   dialog: string;
   nameLabel: string;
   addressLabel: string;
-  dialogNameLabel?: string;
   dialogAddressLabel?: string;
   confirm?: string;
   add: string;
   openCaption: ReactNode;
   addCaption: ReactNode;
+  addWithoutAddressCaption?: ReactNode;
   note?: ReactNode;
   openAlt: string;
   addAlt: string;
@@ -140,9 +140,7 @@ function PasteAndAdd({
           <span className={styles.scrim} />
           <span className={styles.dialog}>
             <b>{copy.dialog}</b>
-            <span className={styles.fieldLabel}>
-              {copy.dialogNameLabel ?? copy.nameLabel}
-            </span>
+            <span className={styles.fieldLabel}>{copy.nameLabel}</span>
             <span className={styles.field}>{connectorName}</span>
             <span className={styles.fieldLabel}>
               {copy.dialogAddressLabel ?? copy.addressLabel}
@@ -168,7 +166,11 @@ function PasteAndAdd({
           </span>
         </span>
       </div>
-      <Caption number={2}>{copy.addCaption}</Caption>
+      <Caption number={2}>
+        {address === undefined
+          ? (copy.addWithoutAddressCaption ?? copy.addCaption)
+          : copy.addCaption}
+      </Caption>
     </figure>
   );
 }

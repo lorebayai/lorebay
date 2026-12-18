@@ -62,6 +62,12 @@ export const ChatGPT: Story = {
           <strong>Connection</strong> → <strong>Create as a plugin</strong>.
         </>
       ),
+      addWithoutAddressCaption: (
+        <>
+          Enter a name, then paste your Lorebay address under{" "}
+          <strong>Connection</strong> → <strong>Create as a plugin</strong>.
+        </>
+      ),
       note: "Only workspace admins and owners can add and publish it.",
       openAlt:
         "ChatGPT's Plugins settings with Add custom MCP server. Marker 1 is on + Add custom MCP server.",

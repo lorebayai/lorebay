@@ -16,9 +16,10 @@ import { basedRouteHref } from "../../shell/route-navigation";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
 import { AgentsRegistryView } from "../../views/agents/agents-registry/agents-registry-view";
-import type {
-  RegistryFilters,
-  RegistryStatusDetail,
+import {
+  registryAge,
+  type RegistryFilters,
+  type RegistryStatusDetail,
 } from "../../views/agents/agents-registry/model";
 import {
   pastRequest,
@@ -47,6 +48,7 @@ export function AgentRegistryClient({
   query,
   initialPage,
   initialFacts,
+  initialDisconnectedCount,
   initialNowMs,
   people,
   spaces,
@@ -62,6 +64,7 @@ export function AgentRegistryClient({
   query: RegistryQuery;
   initialPage: AgentListPage;
   initialFacts: AgentPageFacts;
+  initialDisconnectedCount?: number;
   initialNowMs: number;
   people: readonly SponsorPerson[];
   spaces: readonly RegistrySpaceOption[];
@@ -79,9 +82,10 @@ export function AgentRegistryClient({
     source,
     initialPage,
     initialFacts,
+    initialDisconnectedCount,
     initialNowMs,
     namespace: namespace.slug,
-    query: shown,
+    query,
     webBase,
     all: true,
   });
@@ -115,18 +119,50 @@ export function AgentRegistryClient({
     setKnownSponsors(next);
   }
 
+  const [knownVendors, setKnownVendors] = useState<Set<string>>(
+    () =>
+      new Set([
+        ...Object.entries(initialPage.counts?.vendor ?? {}).flatMap(
+          ([code, count]) => (count > 0 ? [code] : []),
+        ),
+        ...initialPage.items.flatMap(({ vendor }) =>
+          vendor.code ? [vendor.code] : [],
+        ),
+      ]),
+  );
+  if (
+    roster.items.some(
+      ({ vendor }) => vendor.code && !knownVendors.has(vendor.code),
+    )
+  ) {
+    const next = new Set(knownVendors);
+    for (const { vendor } of roster.items) {
+      if (vendor.code) next.add(vendor.code);
+    }
+    setKnownVendors(next);
+  }
+
   const rows = roster.items.map((item) =>
     registryRow(item, { viewerId, facts: roster.facts, peopleById }),
   );
   const statusDetails = Object.fromEntries(
-    roster.items.flatMap((item): [string, RegistryStatusDetail][] =>
-      item.waiting_on_name ? [[item.id, { who: item.waiting_on_name }]] : [],
-    ),
+    roster.items.flatMap((item): [string, RegistryStatusDetail][] => {
+      const who = item.waiting_on_name;
+      const since =
+        item.status === "quiet" && item.last_write_at
+          ? registryAge(item.last_write_at, roster.nowMs)
+          : undefined;
+      if (!who && !since) return [];
+      return [
+        [item.id, { ...(who ? { who } : {}), ...(since ? { since } : {}) }],
+      ];
+    }),
   );
   const choices = registryPageChoices({
     counts: roster.counts,
     items: roster.items,
     knownSponsors,
+    knownVendors,
     peopleById,
     spaces,
     query: shown,
@@ -148,6 +184,10 @@ export function AgentRegistryClient({
         asOf={roster.nowMs}
         statusDetails={statusDetails}
         pastRequests={roster.resolvedRequests?.items.map(pastRequest)}
+        pastRequestsContinuation={{
+          kind: roster.resolvedRequestsContinuationKind,
+          onLoadMore: () => void roster.loadMoreResolvedRequests(),
+        }}
         availability={roster.offline ? "stale" : "ready"}
         onRetry={() => {
           void roster.reloadFirstPage().catch(() => {
@@ -159,7 +199,10 @@ export function AgentRegistryClient({
           page: {
             total: roster.total,
             choices,
-            counts: registryCountsFromPage(roster.counts),
+            counts: registryCountsFromPage(
+              roster.counts,
+              roster.disconnectedCount,
+            ),
             continuation: {
               kind: roster.continuationKind,
               onLoadMore: () => void roster.loadMore(),

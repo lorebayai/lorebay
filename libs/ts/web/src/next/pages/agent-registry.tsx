@@ -14,8 +14,13 @@ import { SettingsReadFailure } from "../../shell/settings-section";
 import { filled, slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { AgentRegistryClient } from "./agent-registry-client";
-import { registryApiInput, registryQuery } from "./agents-data";
-import { readAgentPageFacts } from "./agents-enrichment";
+import {
+  emptyAgentPageFacts,
+  isRegistryQueryNarrowed,
+  registryApiInput,
+  registryQuery,
+} from "./agents-data";
+import { countDisconnectedAgents } from "./agents-enrichment";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -44,16 +49,15 @@ async function loadRegistry(address: string, search: Search) {
       sponsorIds: people.map(({ id }) => id),
       memberSpaces,
     });
-    const page = await call(
-      listAgents,
-      registryApiInput(namespace.slug, query),
-    );
+    const [page] = await Promise.all([
+      call(listAgents, registryApiInput(namespace.slug, query)),
+    ]);
     const nowMs = Date.now();
     const viewerId = namespace.person_id ?? "";
-    const facts = await readAgentPageFacts(
+    const disconnectedCount = await countDisconnectedAgents(
       namespace.slug,
-      page.items,
-      viewerId,
+      page,
+      isRegistryQueryNarrowed(query),
     );
     const { released, restrictedTo } = frameAvailability(discovery, namespace);
     const ctx = slotContext(discovery, namespace, null);
@@ -74,7 +78,7 @@ async function loadRegistry(address: string, search: Search) {
       permissions: [...namespace.permissions],
       query,
       page,
-      facts,
+      disconnectedCount,
       nowMs,
       people: people.map(({ id, name }) => ({ id, name })),
       spaces: memberSpaces.map(({ id, slug, name }) => ({ id, slug, name })),
@@ -123,7 +127,8 @@ export default async function AgentRegistryPage({
         webBase={host.bases.web}
         query={data.query}
         initialPage={data.page}
-        initialFacts={data.facts}
+        initialFacts={emptyAgentPageFacts()}
+        initialDisconnectedCount={data.disconnectedCount}
         initialNowMs={data.nowMs}
         people={data.people}
         spaces={data.spaces}

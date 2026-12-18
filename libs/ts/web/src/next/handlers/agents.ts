@@ -14,11 +14,15 @@ import { getViewer } from "../../server/session";
 import {
   agentsQuery,
   apiInput,
+  isRegistryQueryNarrowed,
   registryApiInput,
   registryQuery,
   type AgentMemberSpace,
 } from "../pages/agents-data";
-import { readAgentPageFacts } from "../pages/agents-enrichment";
+import {
+  countDisconnectedAgents,
+  readAgentPageFacts,
+} from "../pages/agents-enrichment";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 async function readMemberSpaces(
@@ -86,26 +90,39 @@ export async function GET(request: Request): Promise<Response> {
         : Promise.resolve([]),
     ]);
     const cursor = params.get("cursor")?.trim() || undefined;
+    if (params.getAll("resolved_requests_cursor").length > 1) {
+      return emptyResponse(400);
+    }
+    const resolvedRequestsCursor =
+      params.get("resolved_requests_cursor")?.trim() || undefined;
+    if (resolvedRequestsCursor && !registryScope) {
+      return emptyResponse(400);
+    }
+    const parsedRegistryQuery = registryScope
+      ? registryQuery(
+          {
+            sponsor: paramValue(params, "sponsor"),
+            status: paramValue(params, "status"),
+            connection: paramValue(params, "connection"),
+            vendor: paramValue(params, "vendor"),
+            space: paramValue(params, "space"),
+            q: paramValue(params, "q"),
+          },
+          {
+            sponsorIds: people.map(({ id }) => id),
+            memberSpaces,
+          },
+        )
+      : undefined;
     const page = await call(
       listAgents,
-      registryScope
+      parsedRegistryQuery
         ? registryApiInput(
             record.slug,
-            registryQuery(
-              {
-                sponsor: paramValue(params, "sponsor"),
-                status: paramValue(params, "status"),
-                connection: paramValue(params, "connection"),
-                vendor: paramValue(params, "vendor"),
-                space: paramValue(params, "space"),
-                q: paramValue(params, "q"),
-              },
-              {
-                sponsorIds: people.map(({ id }) => id),
-                memberSpaces,
-              },
-            ),
+            parsedRegistryQuery,
             cursor,
+            resolvedRequestsCursor,
+            resolvedRequestsCursor && !cursor ? 1 : 100,
           )
         : apiInput(
             record.slug,
@@ -128,9 +145,25 @@ export async function GET(request: Request): Promise<Response> {
     const viewerId = registryScope
       ? (record.person_id ?? "")
       : (record.person_id ?? viewer.userId);
-    const facts = await readAgentPageFacts(record.slug, page.items, viewerId);
+    const [facts, disconnectedCount] = await Promise.all([
+      registryScope
+        ? Promise.resolve(undefined)
+        : readAgentPageFacts(record.slug, page.items, viewerId),
+      parsedRegistryQuery && !cursor && !resolvedRequestsCursor
+        ? countDisconnectedAgents(
+            record.slug,
+            page,
+            isRegistryQueryNarrowed(parsedRegistryQuery),
+          )
+        : Promise.resolve(undefined),
+    ]);
     return Response.json(
-      { page, facts, nowMs: Date.now() },
+      {
+        page,
+        ...(facts ? { facts } : {}),
+        ...(disconnectedCount !== undefined ? { disconnectedCount } : {}),
+        nowMs: Date.now(),
+      },
       { headers: privateHeaders },
     );
   } catch (error) {

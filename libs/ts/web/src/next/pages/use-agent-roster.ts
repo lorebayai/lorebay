@@ -23,6 +23,7 @@ import {
 const agentsPageResponse = z.object({
   page: listAgents.answer,
   facts: agentPageFactsSchema.optional(),
+  disconnectedCount: z.number().int().nonnegative().optional(),
   nowMs: z.number(),
 });
 
@@ -34,10 +35,12 @@ type RosterState = {
   facts: AgentPageFacts;
   counts: AgentCounts | undefined;
   total: number | undefined;
+  disconnectedCount: number | undefined;
   resolvedRequests: AgentListPage["resolved_requests"];
   nextCursor: string | null;
   nowMs: number;
   phase: "ready" | "loading" | "failed" | "offline";
+  resolvedRequestsPhase: "ready" | "loading" | "failed";
 };
 
 function makeState(
@@ -45,6 +48,7 @@ function makeState(
   page: AgentListPage,
   nowMs: number,
   facts: AgentPageFacts = emptyAgentPageFacts(),
+  disconnectedCount?: number,
 ): RosterState {
   return {
     generation: {},
@@ -54,10 +58,12 @@ function makeState(
     facts,
     counts: page.counts,
     total: page.total,
+    disconnectedCount,
     resolvedRequests: page.resolved_requests,
     nextCursor: page.next_cursor,
     nowMs,
     phase: "ready",
+    resolvedRequestsPhase: "ready",
   };
 }
 
@@ -67,12 +73,16 @@ function webAgentsUrl(
   query: AgentsQuery | RegistryQuery,
   all: boolean,
   cursor?: string,
+  resolvedRequestsCursor?: string,
 ): URL {
   const params = all
     ? toRegistrySearch(query as RegistryQuery, namespace)
     : toSearch(query as AgentsQuery, namespace);
   if (all) params.set("all", "true");
   if (cursor) params.set("cursor", cursor);
+  if (resolvedRequestsCursor) {
+    params.set("resolved_requests_cursor", resolvedRequestsCursor);
+  }
   const url = new URL(
     webBase.replace(/\/+$/u, "") + "/web/agents",
     window.location.origin,
@@ -85,6 +95,7 @@ export function useAgentRoster({
   source,
   initialPage,
   initialFacts,
+  initialDisconnectedCount,
   initialNowMs,
   namespace,
   query,
@@ -94,6 +105,7 @@ export function useAgentRoster({
   source: string;
   initialPage: AgentListPage;
   initialFacts?: AgentPageFacts;
+  initialDisconnectedCount?: number;
   initialNowMs: number;
   namespace: string;
   query: AgentsQuery | RegistryQuery;
@@ -102,10 +114,24 @@ export function useAgentRoster({
 }) {
   const seedFacts = initialFacts ?? emptyAgentPageFacts();
   const [state, setState] = useState<RosterState>(() =>
-    makeState(source, initialPage, initialNowMs, seedFacts),
+    makeState(
+      source,
+      initialPage,
+      initialNowMs,
+      seedFacts,
+      initialDisconnectedCount,
+    ),
   );
   if (state.source !== source || state.seed !== initialPage) {
-    setState(makeState(source, initialPage, initialNowMs, seedFacts));
+    setState(
+      makeState(
+        source,
+        initialPage,
+        initialNowMs,
+        seedFacts,
+        initialDisconnectedCount,
+      ),
+    );
   }
 
   const activeGeneration = useRef(state.generation);
@@ -115,6 +141,9 @@ export function useAgentRoster({
   const inFlight = useRef<{ generation: object; cursor: string } | undefined>(
     undefined,
   );
+  const resolvedInFlight = useRef<
+    { generation: object; cursor: string } | undefined
+  >(undefined);
 
   const loadMore = useCallback(async () => {
     const cursor = state.nextCursor;
@@ -171,6 +200,72 @@ export function useAgentRoster({
     }
   }, [all, namespace, query, state.generation, state.nextCursor, webBase]);
 
+  const loadMoreResolvedRequests = useCallback(async () => {
+    const cursor = state.resolvedRequests?.next_cursor;
+    const requestGeneration = state.generation;
+    if (
+      !all ||
+      !cursor ||
+      (resolvedInFlight.current?.generation === requestGeneration &&
+        resolvedInFlight.current.cursor === cursor)
+    ) {
+      return;
+    }
+    const token = { generation: requestGeneration, cursor };
+    resolvedInFlight.current = token;
+    setState((current) =>
+      current.generation === requestGeneration
+        ? { ...current, resolvedRequestsPhase: "loading" }
+        : current,
+    );
+    try {
+      const response = await fetch(
+        webAgentsUrl(webBase, namespace, query, true, undefined, cursor),
+      );
+      if (!response.ok) throw new Error("Couldn’t load more requests.");
+      const payload = agentsPageResponse.parse(await response.json());
+      if (activeGeneration.current !== requestGeneration) return;
+      setState((current) => {
+        if (current.generation !== requestGeneration) return current;
+        const existing = current.resolvedRequests?.items ?? [];
+        const seen = new Set(existing.map(({ id }) => id));
+        const incoming = payload.page.resolved_requests;
+        return {
+          ...current,
+          resolvedRequests: {
+            items: [
+              ...existing,
+              ...(incoming?.items ?? []).filter(({ id }) => !seen.has(id)),
+            ],
+            next_cursor: incoming?.next_cursor ?? null,
+            private_spaces:
+              current.resolvedRequests?.private_spaces ??
+              incoming?.private_spaces,
+          },
+          resolvedRequestsPhase: "ready",
+        };
+      });
+    } catch {
+      if (activeGeneration.current !== requestGeneration) return;
+      setState((current) =>
+        current.generation === requestGeneration
+          ? { ...current, resolvedRequestsPhase: "failed" }
+          : current,
+      );
+    } finally {
+      if (resolvedInFlight.current === token) {
+        resolvedInFlight.current = undefined;
+      }
+    }
+  }, [
+    all,
+    namespace,
+    query,
+    state.generation,
+    state.resolvedRequests?.next_cursor,
+    webBase,
+  ]);
+
   const reloadFirstPage = useCallback(async () => {
     const requestGeneration = activeGeneration.current;
     const response = await fetch(webAgentsUrl(webBase, namespace, query, all));
@@ -188,32 +283,33 @@ export function useAgentRoster({
             facts: payload.facts ?? emptyAgentPageFacts(),
             counts: payload.page.counts,
             total: payload.page.total,
+            disconnectedCount:
+              payload.disconnectedCount ?? current.disconnectedCount,
             resolvedRequests: payload.page.resolved_requests,
             nextCursor: payload.page.next_cursor,
             nowMs: payload.nowMs,
             phase: "ready",
+            resolvedRequestsPhase: "ready",
           }
         : current,
     );
   }, [all, namespace, query, webBase]);
 
   const readUnfilteredAll = useCallback(async (): Promise<ListedAgent[]> => {
-    const emptyQuery: AgentsQuery | RegistryQuery = all
-      ? { q: "" }
-      : {
-          status: [],
-          connection: [],
-          vendor: [],
-          space: [],
-          q: "",
-          sort: "attention",
-        };
+    const emptyQuery: AgentsQuery = {
+      status: [],
+      connection: [],
+      vendor: [],
+      space: [],
+      q: "",
+      sort: "attention",
+    };
     const items: ListedAgent[] = [];
     const seen = new Set<string>();
     let cursor: string | undefined;
     do {
       const response = await fetch(
-        webAgentsUrl(webBase, namespace, emptyQuery, all, cursor),
+        webAgentsUrl(webBase, namespace, emptyQuery, false, cursor),
       );
       if (!response.ok) throw new Error("Couldn’t read agents.");
       const payload = agentsPageResponse.parse(await response.json());
@@ -226,7 +322,7 @@ export function useAgentRoster({
       cursor = payload.page.next_cursor ?? undefined;
     } while (cursor !== undefined);
     return items;
-  }, [all, namespace, webBase]);
+  }, [namespace, webBase]);
 
   const liveItems = state.items.filter((item) => item.disconnected === null);
   const historyItems = state.items
@@ -244,6 +340,7 @@ export function useAgentRoster({
     facts: state.facts,
     counts: state.counts,
     total: state.total ?? liveItems.length,
+    disconnectedCount: state.disconnectedCount,
     resolvedRequests: state.resolvedRequests,
     nowMs: state.nowMs,
     continuationKind: state.nextCursor
@@ -253,8 +350,16 @@ export function useAgentRoster({
           ? ("failed" as const)
           : ("more" as const)
       : ("end" as const),
+    resolvedRequestsContinuationKind: state.resolvedRequests?.next_cursor
+      ? state.resolvedRequestsPhase === "loading"
+        ? ("loading" as const)
+        : state.resolvedRequestsPhase === "failed"
+          ? ("failed" as const)
+          : ("more" as const)
+      : ("end" as const),
     offline: state.phase === "offline",
     loadMore,
+    loadMoreResolvedRequests,
     reloadFirstPage,
     readUnfilteredAll,
   };

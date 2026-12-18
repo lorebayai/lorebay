@@ -32,6 +32,16 @@
   text-wrap: pretty;
 }
 
+.caption strong {
+  font-weight: 600;
+}
+
+@container (width > 500px) {
+  .caption strong {
+    white-space: nowrap;
+  }
+}
+
 .number,
 .marker {
   display: grid;

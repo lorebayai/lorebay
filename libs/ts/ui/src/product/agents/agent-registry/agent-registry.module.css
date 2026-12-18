@@ -164,8 +164,8 @@
 .rowLayout {
   display: grid;
   grid-template-columns:
-    auto minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.4fr)
-    minmax(0, 0.75fr);
+    auto minmax(0, 0.95fr) minmax(0, 0.75fr) minmax(0, 1.55fr)
+    minmax(0, 0.7fr);
   align-items: baseline;
   gap: var(--space-3xs) var(--space-md);
   min-inline-size: 0;

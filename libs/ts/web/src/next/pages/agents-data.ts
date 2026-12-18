@@ -28,6 +28,7 @@ import type {
   AgentStatus,
 } from "../../views/agents/my-agents/model";
 import {
+  registryAge,
   registryConnectionLabels,
   registryStatusOrder,
   type RegistryAgentRecord,
@@ -164,8 +165,15 @@ function statusDisplay(
   switch (item.status) {
     case "waiting_on_you":
       return { status: "Waiting on you", statusLabel: "Waiting on you" };
-    case "quiet":
-      return { status: "Quiet", statusLabel: "Quiet" };
+    case "quiet": {
+      const age = item.last_write_at
+        ? registryAge(item.last_write_at, nowMs)
+        : undefined;
+      return {
+        status: "Quiet",
+        statusLabel: age && age !== "now" ? `Quiet for ${age}` : "Quiet",
+      };
+    }
     case "waiting_on":
       return {
         status: "Waiting on another person",
@@ -297,6 +305,17 @@ export function registryDisconnection(
   facts: AgentPageFacts | undefined,
   peopleById?: ReadonlyMap<string, Pick<Person, "id" | "name">>,
 ): RegistryDisconnection {
+  if (
+    ending.reason === "left" ||
+    ending.reason === "removed" ||
+    ending.reason === "account_deleted"
+  ) {
+    return {
+      by: null,
+      reason: "disconnected by Lorebay",
+      at: ending.at,
+    };
+  }
   const { by, label } = disconnectActorSummary(
     ending,
     viewerId,
@@ -362,14 +381,27 @@ export function toRegistrySearch(
   if (query.connection) params.set("connection", query.connection);
   if (query.vendor) params.set("vendor", query.vendor);
   if (query.space) params.set("space", query.space);
-  if (query.q.trim()) params.set("q", query.q.trim());
+  if (query.q.trim()) params.set("q", query.q);
   return params;
+}
+
+export function isRegistryQueryNarrowed(query: RegistryQuery): boolean {
+  return Boolean(
+    query.sponsor ||
+    query.status ||
+    query.connection ||
+    query.vendor ||
+    query.space ||
+    query.q.trim(),
+  );
 }
 
 export function registryApiInput(
   namespace: string,
   query: RegistryQuery,
   cursor?: string,
+  resolvedRequestsCursor?: string,
+  limit = 100,
 ) {
   const q = query.q.trim();
   return {
@@ -381,8 +413,11 @@ export function registryApiInput(
     ...(query.vendor ? { vendor: [query.vendor] } : {}),
     ...(query.space ? { space: [query.space] } : {}),
     ...(q ? { q } : {}),
-    limit: 100,
+    limit,
     ...(cursor ? { cursor } : {}),
+    ...(resolvedRequestsCursor
+      ? { resolved_requests_cursor: resolvedRequestsCursor }
+      : {}),
   } satisfies z.input<typeof listAgents.input>;
 }
 
@@ -420,8 +455,11 @@ export function registryRow(
   };
 }
 
-export function registryCountsFromPage(counts?: AgentCounts): RegistryCounts {
-  if (!counts) return {};
+export function registryCountsFromPage(
+  counts?: AgentCounts,
+  disconnected?: number,
+): RegistryCounts {
+  if (!counts) return disconnected !== undefined ? { disconnected } : {};
   const sponsors = counts.sponsor ? Object.keys(counts.sponsor).length : 0;
   const knownVendors = new Map<string, string>(
     agentVendors.map(({ code, name }) => [code, name]),
@@ -439,13 +477,19 @@ export function registryCountsFromPage(counts?: AgentCounts): RegistryCounts {
     const count = counts.status[state];
     return count > 0 ? [{ label: registryStatusLabels[state], count }] : [];
   });
-  return { sponsors, vendors, statuses };
+  return {
+    sponsors,
+    vendors,
+    statuses,
+    ...(disconnected !== undefined ? { disconnected } : {}),
+  };
 }
 
 export function registryPageChoices({
   counts,
   items,
   knownSponsors,
+  knownVendors,
   peopleById,
   spaces,
   query,
@@ -453,6 +497,7 @@ export function registryPageChoices({
   counts?: AgentCounts;
   items: readonly ListedAgent[];
   knownSponsors?: ReadonlyMap<string, string>;
+  knownVendors?: ReadonlySet<string>;
   peopleById: ReadonlyMap<string, Pick<Person, "id" | "name">>;
   spaces: readonly Pick<AgentMemberSpace, "id" | "slug" | "name">[];
   query: RegistryQuery;
@@ -475,9 +520,17 @@ export function registryPageChoices({
   for (const item of items) addSponsor(item.sponsor, item.sponsor_name);
   if (query.sponsor) addSponsor(query.sponsor);
 
+  const vendorCodes = new Set<string>(knownVendors ?? []);
+  for (const item of items) {
+    if (item.vendor.code) vendorCodes.add(item.vendor.code);
+  }
   const vendorMap = new Map<string, string>();
   for (const { code, name } of agentVendors) {
-    if ((counts?.vendor[code] ?? 0) > 0 || query.vendor === code) {
+    if (
+      (counts?.vendor[code] ?? 0) > 0 ||
+      vendorCodes.has(code) ||
+      query.vendor === code
+    ) {
       vendorMap.set(code, name);
     }
   }

@@ -57,6 +57,13 @@ export const connectorCopy: Record<ConnectorTool, ConnectorCopy> = {
         b("Create as a plugin"),
         ".",
       ),
+      addWithoutAddressCaption: seq(
+        "Enter a name, then paste your Lorebay address under ",
+        b("Connection"),
+        " → ",
+        b("Create as a plugin"),
+        ".",
+      ),
       note: "Only workspace admins and owners can add and publish it.",
       openAlt:
         "ChatGPT's Plugins settings, open at Add custom MCP server. Marker 1 is on + Add custom MCP server.",
@@ -68,8 +75,16 @@ export const connectorCopy: Record<ConnectorTool, ConnectorCopy> = {
   },
 };
 
+const connectorAliases: Readonly<Record<string, ConnectorTool>> = {
+  claude: "claude-app",
+};
+
 export function readConnectorCopy(tool: string): ConnectorCopy | undefined {
-  return Object.hasOwn(connectorCopy, tool)
-    ? connectorCopy[tool as ConnectorTool]
+  const key = Object.hasOwn(connectorAliases, tool)
+    ? connectorAliases[tool]
+    : tool;
+  if (!key) return undefined;
+  return Object.hasOwn(connectorCopy, key)
+    ? connectorCopy[key as ConnectorTool]
     : undefined;
 }

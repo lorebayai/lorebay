@@ -2,12 +2,29 @@ import { person, world } from "@lorebay/ui/story-data";
 import type {
   RegistryAgentRecord,
   RegistryDisconnectPreview,
+  RegistryStatusDetail,
 } from "../views/agents/agents-registry/model";
 import { requiredFixture } from "./required-fixture";
 
 export const registryViewer = requiredFixture(person("jordan"), "Jordan Ellis");
 export const registryNamespace = { id: world.org.slug, name: world.org.name };
 export const registryAsOf = Date.parse("2026-11-30T10:02:00Z");
+const lastSeenByAgent: Readonly<Record<string, string>> = {
+  harbor: "2026-11-30T10:02:00Z",
+  quill: "2026-11-30T10:00:00Z",
+  lark: "2026-11-30T09:37:00Z",
+  scout: "2026-11-29T10:02:00Z",
+  tide: "2026-11-12T15:40:00Z",
+};
+
+const lastTaskByAgent: Readonly<Record<string, string>> = {
+  harbor: "2026-11-30T09:15:00Z",
+  quill: "2026-11-30T10:00:00Z",
+  lark: "2026-11-30T09:30:00Z",
+  scout: "2026-11-29T10:02:00Z",
+  tide: "2026-11-12T15:40:00Z",
+};
+
 export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
   const sponsor = requiredFixture(
     world.people.find(({ name }) => name === agent.sponsor),
@@ -30,11 +47,10 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
         : agent.id === "lark"
           ? "waiting_on_you"
           : "idle",
-    last_task_at: "2026-11-30T09:00:00Z",
+    last_task_at: lastTaskByAgent[agent.id] ?? "2026-11-30T09:00:00Z",
     sign_ins: [
       {
-        last_used_at:
-          agent.id === "tide" ? "2026-11-12T15:40:00Z" : "2026-11-30T10:00:00Z",
+        last_used_at: lastSeenByAgent[agent.id] ?? "2026-11-30T09:02:00Z",
       },
     ],
     disconnected:
@@ -127,9 +143,15 @@ export const registryLargeItems: readonly RegistryAgentRecord[] = [
 ];
 
 export const registryStatusDetails = Object.fromEntries(
-  registryLargeItems
-    .filter(({ status }) => status === "waiting_on")
-    .map(({ id }) => [id, { who: "Dana Brooks" }]),
+  registryLargeItems.flatMap((item): [string, RegistryStatusDetail][] => {
+    if (item.status === "waiting_on") {
+      return [[item.id, { who: "Dana Brooks" }]];
+    }
+    if (item.status === "quiet") {
+      return [[item.id, { since: "4 h" }]];
+    }
+    return [];
+  }),
 );
 
 const stops = [
