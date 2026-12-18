@@ -711,6 +711,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         age={task.age}
         tone={taskTone(task)}
         selected={selected?.key === task.key}
+        href={sceneRouteHref(webBase, props, "task", task.key)}
         onOpen={
           canOpen(task.key)
             ? () => {

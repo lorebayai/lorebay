@@ -224,16 +224,17 @@
 .row[data-no-leading] .chevron {
   grid-column: 4;
 }
-button.rowButton {
+.rowButton:is(a, button) {
   cursor: pointer;
+  text-decoration: none;
 }
-button.rowButton:hover {
+.rowButton:is(a, button):hover {
   background: var(--color-surface-hover);
 }
 .row[data-selected] .rowButton:hover {
   background: transparent;
 }
-button.rowButton:focus-visible {
+.rowButton:is(a, button):focus-visible {
   outline-offset: -3px;
 }
 .row[data-selected] .face {

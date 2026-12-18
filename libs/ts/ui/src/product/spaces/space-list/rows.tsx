@@ -155,6 +155,8 @@ type RowProps = {
   tone?: Tone;
   figure?: ReactNode;
   onOpen?: () => void;
+  /** The record's address. A plain press still runs `onOpen`; a modified one opens the link. */
+  href?: string;
   controls?: ReactNode;
   role?: ReactNode;
   selected?: boolean;
@@ -182,6 +184,7 @@ function RowRecord({
   tone,
   figure,
   onOpen,
+  href,
   controls,
   role,
   selected,
@@ -213,6 +216,12 @@ function RowRecord({
       {onOpen && <ChevronRight className={css.chevron} aria-hidden="true" />}
     </>
   );
+  const open = {
+    className: css.rowButton,
+    "aria-current": selected || undefined,
+    "aria-label": openLabel,
+    title: typeof title === "string" ? title : undefined,
+  };
   return (
     <div
       className={cx(css.row, attachment && css.attachmentRow)}
@@ -224,15 +233,28 @@ function RowRecord({
       data-wrap-reason={wrapReason || undefined}
       data-row-role={!!role || undefined}
     >
-      {onOpen ? (
-        <UiButton
-          type="button"
-          className={css.rowButton}
-          aria-current={selected || undefined}
-          aria-label={openLabel}
-          onClick={onOpen}
-          title={typeof title === "string" ? title : undefined}
+      {onOpen && href ? (
+        <a
+          {...open}
+          href={href}
+          onClick={(event) => {
+            if (
+              event.defaultPrevented ||
+              event.button !== 0 ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey
+            )
+              return;
+            event.preventDefault();
+            onOpen();
+          }}
         >
+          {content}
+        </a>
+      ) : onOpen ? (
+        <UiButton {...open} type="button" onClick={onOpen}>
           {content}
         </UiButton>
       ) : (
