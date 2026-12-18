@@ -71,6 +71,23 @@ where
         )
         .route("/sign-in", delete(person_sign_in::log_out))
         .layer(idempotency_layer())
+        .merge(renewal_routes())
+}
+
+fn renewal_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/sign-ins/current/renewal-token",
+            post(agents::mint_renewal_token),
+        )
+        .route(
+            "/namespaces/{namespace}/sign-ins/current/claim-renewals",
+            post(agents::renew_claim),
+        )
 }
 
 /// Internal-only browser session routes, mounted behind the `sign_in` release gate.

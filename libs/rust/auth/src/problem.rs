@@ -7,7 +7,7 @@ use axum::extract::{DefaultBodyLimit, FromRequest, Request};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::SecondsFormat;
+use chrono::{DateTime, Datelike, SecondsFormat};
 use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -443,6 +443,16 @@ pub(crate) fn not_found_problem() -> Problem {
         .build()
 }
 
+pub(crate) fn api_time(millis: i64) -> Option<ApiTime> {
+    let time = DateTime::from_timestamp_millis(millis)
+        .filter(|time| (0..=9999).contains(&time.year()))
+        .map(ApiTime);
+    if time.is_none() {
+        tracing::error!(millis, "stored time is out of range");
+    }
+    time
+}
+
 pub(crate) fn not_found() -> ProblemResponse {
     not_found_problem().into()
 }
@@ -539,6 +549,13 @@ pub(crate) fn too_many_sign_ins_sentence(limit: u32, namespace: &str) -> String 
     )
 }
 
+pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
+    code: "access.role_not_allowed",
+    status: 403,
+    title: "Role not allowed",
+    exit_code: 1,
+};
+
 const AGENT_SIGN_IN_TOO_MANY: ErrorCode = ErrorCode {
     code: "agent_sign_in.too_many",
     status: 402,
@@ -619,6 +636,18 @@ pub(crate) const SPACE_SLUG_TAKEN: ErrorCode = ErrorCode {
     code: "space.slug_taken",
     status: 409,
     title: "Slug taken",
+    exit_code: 1,
+};
+pub(crate) const TASK_HELD: ErrorCode = ErrorCode {
+    code: "task.held",
+    status: 409,
+    title: "Task held",
+    exit_code: 1,
+};
+pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
+    code: "task.state_invalid",
+    status: 409,
+    title: "Wrong task state",
     exit_code: 1,
 };
 const TENANT_SLUG_TAKEN: ErrorCode = ErrorCode {

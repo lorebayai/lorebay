@@ -649,6 +649,8 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         for step in scenario["steps"]:
             if "action" in step:
                 checks.action(step["action"])
+            if "wait_seconds" in step:
+                time.sleep(step["wait_seconds"])
             if "folder_setup" in step:
                 role = step.get("role", "primary")
                 home_name = selected if role == "primary" else (

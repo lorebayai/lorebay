@@ -157,6 +157,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/namespaces/{namespace}/agents/{agent}/decline"),
     (
         "POST",
+        "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/sign-ins/current/renewal-token",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
     ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/join"),
@@ -647,6 +655,10 @@ async fn namespace_response(
     kind: AuthKind,
     (setup_links, inbox_released): (SetupLinks, bool),
 ) -> Result<()> {
+    if template.ends_with("/sign-ins/current/claim-renewals") {
+        problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
+        return Ok(());
+    }
     if template.ends_with("/changes") || template.ends_with("/viewers") {
         let (status, code) =
             if public || matches!(kind, AuthKind::BrowserSession | AuthKind::AgentSignIn) {

@@ -6,6 +6,7 @@ if sys.version_info < (3, 11):
 
 from collections.abc import Callable
 from contextlib import contextmanager
+import base64
 import ctypes
 from datetime import datetime
 import fcntl
@@ -37,6 +38,7 @@ DISCOVERY_TTL_SECONDS = 3600.0
 RENEWAL_INTERVAL_SECONDS = 300.0
 # Exceeds REQUEST_DEADLINE_SECONDS so parallel tool calls deduplicate without locking out a crashed worker.
 RENEWAL_IN_FLIGHT_SECONDS = 10.0
+MINT_IN_FLIGHT_SECONDS = 10.0
 MAX_SESSIONS = 128
 GIT_TIMEOUT_SECONDS = 0.5
 STOP_REMINDER_COOLDOWN_SECONDS = 1800.0
@@ -261,15 +263,16 @@ def detect_harness() -> str | None:
 
 
 def state_paths(harness: str) -> dict[str, Path]:
+    names = ("choices", "sessions", "circuit", "discovery", "renewal")
     if harness == "claude":
         plugin_data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
         if plugin_data:
             base = Path(plugin_data)
-            return {name: base / f"{name}.json" for name in ("choices", "sessions", "circuit", "discovery")}
+            return {name: base / f"{name}.json" for name in names}
         base = claude_config_dir()
     else:
         base = codex_home()
-    return {name: base / f"lorebay-{name}.json" for name in ("choices", "sessions", "circuit", "discovery")}
+    return {name: base / f"lorebay-{name}.json" for name in names}
 
 
 def read_mcp_url(harness: str) -> str | None:
@@ -938,7 +941,38 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         return _sessions_doc(doc, current)
 
     update_json_file(paths["sessions"], update_session)
-    return _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+    _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+
+    binding = body.get("binding") if isinstance(body.get("binding"), dict) else {}
+    current_sid = _jwt_claim(token, "sid") or _nonempty_str(binding.get("connection"))
+    renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+    has_matching = bool(
+        renewal_entry
+        and _nonempty_str(renewal_entry.get("token"))
+        and (current_sid is None or renewal_entry.get("sign_in_id") == current_sid)
+    )
+    if not has_matching and (deadline - time.monotonic()) > 0.1:
+        ssl_ctx = build_ssl_context()
+        try:
+            with _alarm_budget(deadline - time.monotonic()):
+                api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
+                if api_base:
+                    _mint_renewal_token(
+                        harness,
+                        api_base,
+                        namespace,
+                        mcp_url,
+                        token,
+                        paths["renewal"],
+                        deadline,
+                        ssl_ctx,
+                        fallback_sid=current_sid,
+                    )
+                elif discovery_failed:
+                    _trip_circuit(paths["circuit"], mcp_url)
+        except _DeadlineExceeded:
+            pass
+    return 0
 
 
 def _arrival_text_line(item: dict[str, Any], agent_name: str) -> str:
@@ -1285,8 +1319,6 @@ def _task_lease_change(
             return ("track", tid)
         return None
     if bare_name == "claim_task":
-        if tool_input.get("renew") is True:
-            return None
         tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
         if tid and result.get("state") in HELD_TASK_STATES:
             return ("track", tid)
@@ -1699,6 +1731,239 @@ def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, 
         _finish_renewal(paths["sessions"], session_id, mcp_url)
 
 
+def _jwt_claim(token: str, claim: str) -> str | None:
+    parts = token.split(".")
+    if len(parts) < 2 or not parts[1]:
+        return None
+    segment = parts[1] + "=" * (-len(parts[1]) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(segment).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return _nonempty_str(payload.get(claim)) if isinstance(payload, dict) else None
+
+
+def _read_renewal_entry(renewal_path: Path, mcp_url: str) -> dict[str, Any] | None:
+    servers = read_json(renewal_path).get("servers")
+    if not isinstance(servers, dict):
+        return None
+    entry = servers.get(mcp_url)
+    return entry if isinstance(entry, dict) else None
+
+
+def _save_renewal_token(
+    renewal_path: Path,
+    mcp_url: str,
+    sign_in_id: str,
+    token: str,
+    generation: int,
+    current_sid: str | None,
+) -> bool:
+    saved = {"ok": False}
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        raw_servers = doc.get("servers")
+        servers = dict(raw_servers) if isinstance(raw_servers, dict) else {}
+        existing = servers.get(mcp_url) if isinstance(servers.get(mcp_url), dict) else {}
+        existing_sid = _nonempty_str(existing.get("sign_in_id"))
+        raw_gen = existing.get("generation")
+        existing_gen = raw_gen if isinstance(raw_gen, int) and not isinstance(raw_gen, bool) else 0
+        if not existing_sid:
+            should_save = True
+        elif existing_sid == sign_in_id:
+            should_save = generation > existing_gen
+        else:
+            should_save = current_sid is not None and sign_in_id == current_sid
+        if should_save:
+            servers[mcp_url] = {
+                "sign_in_id": sign_in_id,
+                "token": token,
+                "generation": generation,
+            }
+            saved["ok"] = True
+        elif existing:
+            cleaned = dict(existing)
+            cleaned.pop("mint_in_flight_until", None)
+            if cleaned:
+                servers[mcp_url] = cleaned
+            else:
+                servers.pop(mcp_url, None)
+        return {"version": 1, "servers": servers}
+
+    update_json_file(renewal_path, mutate)
+    return saved["ok"]
+
+
+def _clear_renewal_token(renewal_path: Path, mcp_url: str, expected_token: str) -> None:
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        raw_servers = doc.get("servers")
+        if not isinstance(raw_servers, dict):
+            return doc
+        existing = raw_servers.get(mcp_url)
+        if not isinstance(existing, dict) or existing.get("token") != expected_token:
+            return doc
+        servers = dict(raw_servers)
+        servers.pop(mcp_url, None)
+        return {"version": 1, "servers": servers}
+
+    update_json_file(renewal_path, mutate)
+
+
+def _clear_mint_in_flight(renewal_path: Path, mcp_url: str) -> None:
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        raw_servers = doc.get("servers")
+        if not isinstance(raw_servers, dict):
+            return doc
+        existing = raw_servers.get(mcp_url)
+        if not isinstance(existing, dict) or "mint_in_flight_until" not in existing:
+            return doc
+        servers = dict(raw_servers)
+        cleaned = dict(existing)
+        cleaned.pop("mint_in_flight_until", None)
+        if cleaned:
+            servers[mcp_url] = cleaned
+        else:
+            servers.pop(mcp_url, None)
+        return {"version": 1, "servers": servers}
+
+    update_json_file(renewal_path, mutate)
+
+
+def _mint_renewal_token(
+    harness: str,
+    api_base: str,
+    namespace: str,
+    mcp_url: str,
+    access_token: str,
+    renewal_path: Path,
+    deadline: float,
+    ssl_ctx: ssl.SSLContext,
+    fallback_sid: str | None = None,
+) -> tuple[str | None, bool]:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.05:
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, True
+    url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/sign-ins/current/renewal-token"
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        status, body = http_post_json(url, {}, remaining, headers, ssl_ctx)
+    except (_DeadlineExceeded, OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, True
+    if status >= 500:
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, True
+    if status != 200 or not isinstance(body, dict):
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, False
+    token = _nonempty_str(body.get("renewal_token"))
+    sign_in_id = _nonempty_str(body.get("sign_in_id"))
+    generation = body.get("generation")
+    if not token or not sign_in_id or not isinstance(generation, int) or isinstance(generation, bool):
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, False
+    fresh_access = read_access_token(harness, mcp_url)
+    fresh_sid = (_jwt_claim(fresh_access, "sid") if fresh_access else None) or fallback_sid
+    if _save_renewal_token(renewal_path, mcp_url, sign_in_id, token, generation, fresh_sid):
+        return token, False
+    latest = _read_renewal_entry(renewal_path, mcp_url)
+    if isinstance(latest, dict):
+        latest_sid = _nonempty_str(latest.get("sign_in_id"))
+        if fresh_sid is None or latest_sid == fresh_sid:
+            return _nonempty_str(latest.get("token")), False
+    return None, False
+
+
+def _maybe_spawn_mint_renewal_token(harness: str, paths: dict[str, Path], mcp_url: str) -> None:
+    if _circuit_open(paths["circuit"], mcp_url):
+        return
+    claimed = {"ok": False}
+
+    def claim_mint(doc: dict[str, Any]) -> dict[str, Any]:
+        raw_servers = doc.get("servers")
+        servers = dict(raw_servers) if isinstance(raw_servers, dict) else {}
+        entry = servers.get(mcp_url) if isinstance(servers.get(mcp_url), dict) else {}
+        if _nonempty_str(entry.get("token")):
+            return doc
+        now = time.time()
+        in_flight = entry.get("mint_in_flight_until")
+        if isinstance(in_flight, (int, float)) and not isinstance(in_flight, bool) and now < float(in_flight):
+            return doc
+        updated = dict(entry)
+        updated["mint_in_flight_until"] = now + MINT_IN_FLIGHT_SECONDS
+        servers[mcp_url] = updated
+        claimed["ok"] = True
+        return {"version": 1, "servers": servers}
+
+    update_json_file(paths["renewal"], claim_mint)
+    if not claimed["ok"]:
+        return
+    try:
+        subprocess.Popen(
+            [sys.executable, "-B", str(Path(__file__).resolve()), "mint-renewal-token", harness, mcp_url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except OSError:
+        _clear_mint_in_flight(paths["renewal"], mcp_url)
+
+
+def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
+    if harness not in ("claude", "codex"):
+        return 0
+    normalized_url = _normalize_url(mcp_url)
+    if not normalized_url or not is_allowed_url(normalized_url):
+        return 0
+    mcp_url = normalized_url
+    namespace = extract_namespace(mcp_url)
+    if not namespace:
+        return 0
+    paths = state_paths(harness)
+    if _circuit_open(paths["circuit"], mcp_url):
+        _clear_mint_in_flight(paths["renewal"], mcp_url)
+        return 0
+    access_token = read_access_token(harness, mcp_url)
+    if not access_token:
+        _clear_mint_in_flight(paths["renewal"], mcp_url)
+        return 0
+    fallback_sid = _jwt_claim(access_token, "sid")
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    ssl_ctx = build_ssl_context()
+    network_failed = False
+    try:
+        with _alarm_budget(REQUEST_DEADLINE_SECONDS):
+            api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
+            if api_base:
+                _, network_failed = _mint_renewal_token(
+                    harness,
+                    api_base,
+                    namespace,
+                    mcp_url,
+                    access_token,
+                    paths["renewal"],
+                    deadline,
+                    ssl_ctx,
+                    fallback_sid=fallback_sid,
+                )
+            else:
+                network_failed = discovery_failed
+                _clear_mint_in_flight(paths["renewal"], mcp_url)
+    except _DeadlineExceeded:
+        network_failed = True
+        _clear_mint_in_flight(paths["renewal"], mcp_url)
+    if network_failed:
+        _trip_circuit(paths["circuit"], mcp_url)
+    return 0
+
+
 def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     if harness not in ("claude", "codex") or not isinstance(session_id, str) or not session_id.strip():
         return 0
@@ -1707,7 +1972,11 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     if not normalized_url or not is_allowed_url(normalized_url):
         return 0
     mcp_url = normalized_url
+    namespace = extract_namespace(mcp_url)
     paths = state_paths(harness)
+    if not namespace:
+        _finish_renewal(paths["sessions"], session_id, mcp_url)
+        return 0
 
     if _circuit_open(paths["circuit"], mcp_url):
         _finish_renewal(paths["sessions"], session_id, mcp_url)
@@ -1742,21 +2011,58 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                 task_items = task_items[idx:] + task_items[:idx]
                 break
 
-    token = read_access_token(harness, mcp_url)
-    if not token:
-        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
-        return 0
-
     pass_deadline = _PROCESS_START + RENEWAL_IN_FLIGHT_SECONDS
     ssl_ctx = build_ssl_context()
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
-        "Mcp-Method": "tools/call",
-        "Mcp-Name": "claim_task",
-    }
+    discovery_deadline = min(pass_deadline, _PROCESS_START + REQUEST_DEADLINE_SECONDS)
+    api_base: str | None = None
+    discovery_failed = False
+    try:
+        with _alarm_budget(REQUEST_DEADLINE_SECONDS):
+            api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], discovery_deadline, ssl_ctx)
+    except _DeadlineExceeded:
+        discovery_failed = True
+    if not api_base:
+        if discovery_failed:
+            _trip_circuit(paths["circuit"], mcp_url)
+        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=not discovery_failed)
+        return 0
+
+    renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+    renewal_token = _nonempty_str(renewal_entry.get("token")) if renewal_entry else None
+    renewal_sid = _nonempty_str(renewal_entry.get("sign_in_id")) if renewal_entry else None
+    access_token = read_access_token(harness, mcp_url)
+    current_sid = _jwt_claim(access_token, "sid") if access_token else None
+
+    if not renewal_token or (current_sid is not None and renewal_sid != current_sid):
+        renewal_token = None
+        mint_failed = False
+        if access_token:
+            mint_deadline = min(pass_deadline, time.monotonic() + REQUEST_DEADLINE_SECONDS)
+            if mint_deadline - time.monotonic() > 0.05:
+                try:
+                    with _alarm_budget(mint_deadline - time.monotonic()):
+                        renewal_token, mint_failed = _mint_renewal_token(
+                            harness,
+                            api_base,
+                            namespace,
+                            mcp_url,
+                            access_token,
+                            paths["renewal"],
+                            mint_deadline,
+                            ssl_ctx,
+                            fallback_sid=current_sid,
+                        )
+                except _DeadlineExceeded:
+                    mint_failed = True
+            updated_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+            renewal_sid = _nonempty_str(updated_entry.get("sign_in_id")) if updated_entry else None
+        if not renewal_token:
+            if mint_failed:
+                _trip_circuit(paths["circuit"], mcp_url)
+            _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=not mint_failed)
+            return 0
+
+    renew_url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/sign-ins/current/claim-renewals"
     pruned: set[str] = set()
     task_updates: dict[str, dict[str, Any]] = {}
     skipped_agents: set[str | None] = set()
@@ -1764,6 +2070,44 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     current_idx = 0
     failed_idx: int | None = None
     budget_idx: int | None = None
+    retried_401 = False
+
+    def _try_refresh_renewal(dead_token: str) -> str | None:
+        nonlocal access_token, current_sid, network_failed, renewal_sid
+        latest = _read_renewal_entry(paths["renewal"], mcp_url)
+        latest_token = _nonempty_str(latest.get("token")) if latest else None
+        latest_sid = _nonempty_str(latest.get("sign_in_id")) if latest else None
+        if latest_token and latest_token != dead_token and (current_sid is None or latest_sid == current_sid):
+            renewal_sid = latest_sid
+            return latest_token
+        if not access_token:
+            return None
+        mint_deadline = min(pass_deadline, time.monotonic() + REQUEST_DEADLINE_SECONDS)
+        if mint_deadline - time.monotonic() < 0.1:
+            return None
+        try:
+            with _alarm_budget(mint_deadline - time.monotonic()):
+                minted, mint_err = _mint_renewal_token(
+                    harness,
+                    api_base,
+                    namespace,
+                    mcp_url,
+                    access_token,
+                    paths["renewal"],
+                    mint_deadline,
+                    ssl_ctx,
+                    fallback_sid=current_sid,
+                )
+        except _DeadlineExceeded:
+            network_failed = True
+            return None
+        if mint_err:
+            network_failed = True
+            return None
+        if minted:
+            updated_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+            renewal_sid = _nonempty_str(updated_entry.get("sign_in_id")) if updated_entry else None
+        return minted
 
     try:
         for current_idx, (task_id, task_agent_id) in enumerate(task_items):
@@ -1773,74 +2117,74 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
             if pass_remaining < REQUEST_DEADLINE_SECONDS + 0.05:
                 budget_idx = current_idx
                 break
-            arguments: dict[str, Any] = {
+            payload: dict[str, Any] = {
                 "task_id": task_id,
-                "renew": True,
                 "session_id": session_id,
             }
             if task_agent_id:
-                arguments["agent_id"] = task_agent_id
-            rpc_body = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "claim_task",
-                    "arguments": arguments,
-                    "_meta": {
-                        "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-                        "io.modelcontextprotocol/clientInfo": {"name": "lorebay-plugin", "version": "1"},
-                        "io.modelcontextprotocol/clientCapabilities": {},
-                    },
-                },
-            }
-            with _alarm_budget(REQUEST_DEADLINE_SECONDS):
-                status, body = http_post_json(mcp_url, rpc_body, REQUEST_DEADLINE_SECONDS, headers, ssl_ctx)
+                payload["agent_id"] = task_agent_id
+            while True:
+                headers = {
+                    "Authorization": f"Bearer {renewal_token}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }
+                with _alarm_budget(REQUEST_DEADLINE_SECONDS):
+                    status, body = http_post_json(renew_url, payload, REQUEST_DEADLINE_SECONDS, headers, ssl_ctx)
+                if status == 401 and isinstance(body, dict) and not retried_401:
+                    code = body.get("code")
+                    should_retry = code == "auth.unauthorized"
+                    if not should_retry and code in SIGN_IN_STOP_ERROR_CODES:
+                        fresh_token = read_access_token(harness, mcp_url)
+                        fresh_sid = _jwt_claim(fresh_token, "sid") if fresh_token else None
+                        if fresh_token and fresh_sid is not None and renewal_sid != fresh_sid:
+                            access_token = fresh_token
+                            current_sid = fresh_sid
+                            should_retry = True
+                    if should_retry:
+                        refreshed = _try_refresh_renewal(renewal_token)
+                        if network_failed:
+                            break
+                        if refreshed:
+                            renewal_token = refreshed
+                            retried_401 = True
+                            continue
+                break
+            if network_failed:
+                failed_idx = current_idx
+                break
             if status >= 500:
                 network_failed = True
                 failed_idx = current_idx
                 break
-            if status in (401, 403):
+            if status == 401:
+                code = body.get("code") if isinstance(body, dict) else None
+                if code == "auth.unauthorized" or code in SIGN_IN_STOP_ERROR_CODES:
+                    _clear_renewal_token(paths["renewal"], mcp_url, renewal_token)
                 break
-            if status != 200 or not isinstance(body, dict):
+            if status == 200:
+                if isinstance(body, dict):
+                    state = body.get("state")
+                    claim = body.get("claim") if isinstance(body.get("claim"), dict) else {}
+                    if isinstance(state, str) and state not in HELD_TASK_STATES:
+                        pruned.add(task_id)
+                    elif claim.get("lapsed") is True:
+                        # Same-session renewals within 24h return lapsed=false; true appears only for another holder.
+                        pruned.add(task_id)
+                    elif isinstance(state, str) and state in HELD_TASK_STATES:
+                        task_updates[task_id] = {"state": state}
                 continue
-            res = body.get("result")
-            if not isinstance(res, dict):
-                continue
-            sc = res.get("structuredContent") or res.get("structured_content")
-            if not isinstance(sc, dict):
-                sc = {}
-            if res.get("isError") is True:
-                code = sc.get("code")
+            if 400 <= status < 500 and isinstance(body, dict):
+                code = body.get("code")
                 if code in PRUNE_ERROR_CODES:
                     pruned.add(task_id)
                 elif code in SIGN_IN_STOP_ERROR_CODES:
+                    _clear_renewal_token(paths["renewal"], mcp_url, renewal_token)
                     break
                 elif code in AGENT_TRANSIENT_REFUSAL_CODES:
                     skipped_agents.add(task_agent_id)
                 elif isinstance(code, str) and code.startswith("agent."):
                     pruned.add(task_id)
-            else:
-                state = sc.get("state")
-                claim = sc.get("claim") if isinstance(sc.get("claim"), dict) else {}
-                if isinstance(state, str) and state not in HELD_TASK_STATES:
-                    pruned.add(task_id)
-                elif claim.get("lapsed") is True:
-                    # Same-session renewals within 24h return lapsed=false; true appears only for another holder.
-                    pruned.add(task_id)
-                else:
-                    upd: dict[str, Any] = {}
-                    if isinstance(state, str) and state in HELD_TASK_STATES:
-                        upd["state"] = state
-                    key = _nonempty_str(sc.get("key"))
-                    if key:
-                        upd["key"] = key
-                    lcp = sc.get("latest_checkpoint") if isinstance(sc.get("latest_checkpoint"), dict) else {}
-                    cp_at = _parse_timestamp(lcp.get("at"))
-                    if cp_at is not None:
-                        upd["checkpoint_at"] = cp_at
-                    if upd:
-                        task_updates[task_id] = upd
     except (_DeadlineExceeded, OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
         network_failed = True
         failed_idx = current_idx
@@ -1975,6 +2319,9 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
         raw_cwd = payload.get("cwd")
         fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
         _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, namespace, mcp_url, paths)
+        renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+        if not (renewal_entry and _nonempty_str(renewal_entry.get("token"))):
+            _maybe_spawn_mint_renewal_token(harness, paths, mcp_url)
     elif session_id:
         _record_non_lorebay_tool_use(paths, session_id, mcp_url)
     if session_id:
@@ -2078,6 +2425,10 @@ def main() -> int:
         if len(sys.argv) < 5:
             return 0
         return handle_renew_session(sys.argv[2], sys.argv[3], sys.argv[4])
+    if mode == "mint-renewal-token":
+        if len(sys.argv) < 4:
+            return 0
+        return handle_mint_renewal_token(sys.argv[2], sys.argv[3])
     raw = sys.stdin.read()
     if not raw.strip():
         return 0

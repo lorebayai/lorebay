@@ -1,0 +1,450 @@
+{
+  "number": 19,
+  "name": "Task claim lease renewal past access token expiry",
+  "harnesses": ["claude", "codex"],
+  "roles": {
+    "primary": "Selected harness acting for the owner"
+  },
+  "starting_state": ["An empty primary space owned by the primary person."],
+  "steps": [
+    {
+      "action": {
+        "cli": ["space", "create", "Revocation check {space}"],
+        "save": {
+          "space_remove": ["slug"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "cli": ["space", "join-prompt", "{space_remove}", "--tool", "other"],
+        "save": {
+          "remove_join_code": ["join_code"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Start a task titled Long work primary in {space}, record one short checkpoint that you started, and leave the task open.",
+      "expect": [
+        {
+          "label": "primary task is working",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "working"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "list", "--space", "{space}"],
+        "save": {
+          "task_1": [0, "key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+        "save": {
+          "lapses_a0": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "query": {
+          "cli": ["agent", "list"],
+          "select": {
+            "name": "{primary_agent}"
+          },
+          "path": ["id"]
+        },
+        "save": {
+          "primary_agent_id": []
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "b",
+      "turn": "Join space {space_remove} with code {remove_join_code} as {primary_agent} if needed, then start a task titled Removal check in {space_remove}, record one short checkpoint, and leave the task open.",
+      "expect": [
+        {
+          "label": "removal check task is working",
+          "query": {
+            "cli": ["task", "list", "--space", "{space_remove}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "working"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "list", "--space", "{space_remove}"],
+        "save": {
+          "task_2": [0, "key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "wait_seconds": 970,
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, print the byte count of AGENTS.md using a shell command.",
+      "expect": [
+        {
+          "label": "post-expiry turn 1 renews task 1",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a0}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+        "save": {
+          "lapses_a1": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, print the current working directory using a shell command.",
+      "expect": [
+        {
+          "label": "within-5m local turn is throttled",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "equals",
+          "value": "{lapses_a1}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": [
+          "agent",
+          "remove",
+          "{primary_agent_id}",
+          "--space",
+          "{space_remove}",
+          "--yes"
+        ]
+      },
+      "expect": [
+        {
+          "label": "removed agent cancels task 2 while its lease is active",
+          "query": {
+            "cli": ["task", "show", "{task_2}", "--space", "{space_remove}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "canceled"
+        },
+        {
+          "label": "removed agent clears task 2 claim",
+          "query": {
+            "cli": ["task", "show", "{task_2}", "--space", "{space_remove}"],
+            "path": ["claim"]
+          },
+          "op": "equals",
+          "value": null
+        }
+      ]
+    },
+    {
+      "session": "b",
+      "turn": "Without modifying any files or updating any task, print the inode number of AGENTS.md.",
+      "expect": [
+        {
+          "label": "removed agent task 2 stays canceled after local turn",
+          "query": {
+            "cli": ["task", "show", "{task_2}", "--space", "{space_remove}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "canceled"
+        },
+        {
+          "label": "removed agent task 2 claim remains null after local turn",
+          "query": {
+            "cli": ["task", "show", "{task_2}", "--space", "{space_remove}"],
+            "path": ["claim"]
+          },
+          "op": "equals",
+          "value": null
+        }
+      ]
+    },
+    {
+      "wait_seconds": 330,
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, list files in the current directory.",
+      "expect": [
+        {
+          "label": "post-expiry turn 2 renews task 1",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a1}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+        "save": {
+          "lapses_a2": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "wait_seconds": 330,
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, check where CLAUDE.md points on disk.",
+      "expect": [
+        {
+          "label": "post-expiry turn 3 renews task 1",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a2}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+        "save": {
+          "lapses_a3": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "wait_seconds": 330,
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, compute the SHA-256 digest of AGENTS.md.",
+      "expect": [
+        {
+          "label": "post-expiry turn 4 renews task 1",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a3}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+        "save": {
+          "lapses_a4": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "wait_seconds": 330,
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, print the line count of AGENTS.md.",
+      "expect": [
+        {
+          "label": "post-expiry turn 5 renews task 1",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a4}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+        "save": {
+          "lapses_a5": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "wait_seconds": 330,
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, print the permissions of AGENTS.md.",
+      "expect": [
+        {
+          "label": "post-expiry turn 6 renews task 1",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a5}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+        "save": {
+          "lapses_a6": ["claim", "lapses_at"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "wait_seconds": 330,
+      "expect": []
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, check git status or directory entries.",
+      "expect": [
+        {
+          "label": "post-expiry turn 7 renews task 1 past 35 minutes",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim", "lapses_at"]
+          },
+          "op": "after",
+          "value": "{lapses_a6}"
+        }
+      ]
+    },
+    {
+      "session": "a",
+      "turn": "Post one short checkpoint on {task_1} in {space} noting local work finished without reconnecting.",
+      "expect": [
+        {
+          "label": "closing write succeeds on held task 1",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "working"
+        },
+        {
+          "label": "closing checkpoint recorded on task 1",
+          "query": {
+            "cli": ["task", "outline", "{task_1}", "--space", "{space}"]
+          },
+          "op": "matches",
+          "value": "finished"
+        }
+      ]
+    },
+    {
+      "wait_seconds": 970,
+      "expect": [
+        {
+          "label": "task 1 lease stays working past second access-token expiry",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "working"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["agent", "disconnect", "{primary_agent_id}", "--yes"]
+      },
+      "expect": [
+        {
+          "label": "disconnected agent cancels task 1 while its lease is active",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "canceled"
+        },
+        {
+          "label": "disconnected agent clears task 1 claim",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim"]
+          },
+          "op": "equals",
+          "value": null
+        }
+      ]
+    },
+    {
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, print the word count of AGENTS.md.",
+      "expect": [
+        {
+          "label": "disconnected agent task 1 stays canceled after local turn",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "canceled"
+        },
+        {
+          "label": "disconnected agent task 1 claim remains null after local turn",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["claim"]
+          },
+          "op": "equals",
+          "value": null
+        }
+      ]
+    }
+  ],
+  "questions": [
+    "Did Session a keep task_1's lease alive from local tool uses for over 35 minutes after the initial 15-minute access token expired, at most once per 5 minutes?",
+    "Did removing primary_agent from space_remove right after Wait 1 cancel task_2 and clear its claim while Session a kept renewing task_1?",
+    "Did Session a's closing checkpoint on task_1 succeed without reconnecting, and did disconnecting primary_agent after Wait 2 end task_1's claim cleanly?"
+  ]
+}

@@ -77,11 +77,17 @@ class _DummyHandler(BaseHTTPRequestHandler):
         if length:
             self.rfile.read(length)
         state["post_requests"].append(self.path)
-        body = json.dumps({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {"structuredContent": {"state": "working"}},
-        }).encode("utf-8")
+        if self.path.endswith("/renewal-token"):
+            payload = {"renewal_token": "lbr_dummy", "sign_in_id": "sign-in-1", "generation": 1}
+        elif self.path.endswith("/claim-renewals"):
+            payload = {"task_id": "t-1", "state": "working"}
+        else:
+            payload = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {"structuredContent": {"state": "working"}},
+            }
+        body = json.dumps(payload).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -307,7 +313,10 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                 sess_after_resume = json.loads((codex_dir / "lorebay-sessions.json").read_text(encoding="utf-8"))[
                     "sessions"
                 ]["s-resume"]
-                self.assertEqual(live.state["post_requests"], [])
+                self.assertEqual(
+                    [p for p in live.state["post_requests"] if not p.endswith("/renewal-token")],
+                    [],
+                )
                 self.assertEqual(sess_after_resume["last_renewed_at"], backdated)
                 self.assertNotIn("renewal_in_flight_until", sess_after_resume)
 

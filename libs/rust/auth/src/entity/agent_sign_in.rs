@@ -43,6 +43,9 @@ pub struct Model {
     #[sea_orm(column_type = "Text", unique)]
     pub refresh_token_hash: String,
     pub refresh_expires_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub renewal_token_hash: Option<String>,
+    pub renewal_token_generation: i64,
     pub created_at: DateTimeWithTimeZone,
 }
 

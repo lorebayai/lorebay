@@ -34,12 +34,7 @@ pub(crate) fn keyed_write(
         .route(tool.name.as_ref())
         .tenant_id(record_id(&caller.tenant_id)?)
         .build();
-    let digest = if tool.name.as_ref() == "claim_task" {
-        RequestDigest::of(&call, &(&request, caller.holding_session()))
-    } else {
-        RequestDigest::of(&call, &request)
-    }
-    .map_err(anyhow::Error::from)?;
+    let digest = RequestDigest::of(&call, &request).map_err(anyhow::Error::from)?;
     let agent = caller.agent().map_err(TaskError::from)?;
     Ok(KeyedWrite::builder()
         .caller(IdempotencyCaller::Agent(record_id(agent)?))
