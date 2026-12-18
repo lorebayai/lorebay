@@ -12,9 +12,10 @@
   --select-width: 100%;
 }
 
-.addressError {
-  margin: 0;
-  font: var(--type-body-sm);
+.slugToken {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: break-word;
 }
 
 .address {
@@ -26,18 +27,18 @@
 }
 
 .address p {
-  overflow-wrap: anywhere;
   min-inline-size: 0;
+  overflow-wrap: break-word;
 }
-.address > button {
+.editAddress {
   flex: none;
 }
 
-@container create-space-form (width < 19rem) {
+@container create-space-form (width < 24rem) {
   .address {
     flex-direction: column;
     align-items: start;
-    gap: 0;
+    gap: var(--space-xs);
   }
 
   .address p {

@@ -35,6 +35,7 @@ export const hintKinds = [
   "audit",
   "presence",
   "display",
+  "tenant",
   "access",
 ] as const;
 
@@ -360,7 +361,7 @@ const sharedRoutes = {
     surface: "namespace_page",
     audience: { permission: "read_tenant" },
     frame: "shell",
-    hints: ["spaces"],
+    hints: ["spaces", "knowledge", "requests", "members", "agents", "tenant"],
   },
   namespace_settings: {
     path: "/[namespace]/settings",

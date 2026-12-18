@@ -12,6 +12,15 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
   `upload_file` completion responses include `task_id` so `PostToolUse` tracks
   and renews leases across session-completed multipart uploads.
+- **Breaking (configuration):** `server_admins` names an org's Server admins by
+  `name` and `username`. `lorebayd` with a `users_file` refuses to start without
+  one ("This Lorebay server needs at least one Server admin in its
+  configuration."), with one the users file doesn't hold, or with one whose
+  username another account holds. Each start joins a new or returning named
+  person as `admin` and every other as `member`. It promotes an active named
+  person, recording `person.changed` with no actor, and demotes no one. Docker
+  points `CONFIG_FILE` at a copy of `deploy/docker/lorebayd.json` with
+  `server_admins`, and the native installer takes `--admin <username>`.
 - Task result verdicts (`accept`, `return`, and `decline`) across the Web API,
   MCP (`accept_task`, `return_task`, and `decline_task` refusing agents on
   reachable spaces with `caller.person_only`), and CLI
@@ -930,6 +939,8 @@ that depends on a crate under `libs/rust/` can observe.
   `idempotency.in_progress` or, on SQLite, `server.timeout`.
 - The web app serves a space's settings to its leads: name, About line, address,
   agent rules, join code and join prompt.
+- The web app serves an org's page at `/<org>`: your spaces with their people,
+  agents and Knowledge counts, search, and Create a space.
 
 ### Changed
 
@@ -1721,6 +1732,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking (Library):** `ServerConfig` adds `server_admins` (`ServerAdmin`,
+  validated at load). The builder refuses a Server admin the users file doesn't
+  hold. `UsersFileAccounts::add_admin`. `apply` refuses a named username another
+  account holds, joins named people as `admin` (on rejoin too), and promotes
+  active named people through the new `lorebay_core::change_person_with_role`.
 - **Breaking (Library):** `lorebay_core::Caller` adds `person_sign_in_id`, the
   browser session or CLI sign-in a person calls through.
   `CallerResolver::personal_context_access_in_transaction` answers

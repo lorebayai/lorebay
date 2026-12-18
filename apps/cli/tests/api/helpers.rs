@@ -12,8 +12,6 @@ use uuid::Uuid;
 
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, StatusCode};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, Database, DbBackend};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -67,57 +65,6 @@ pub struct Server {
     pub url: String,
     pub internal_url: String,
     pub username: String,
-}
-
-pub async fn promote_admin(server: &Server, username: &str) {
-    // Users-file provisioning has no API for granting the organization's admin role.
-    let url = server.postgres.as_ref().map_or_else(
-        || {
-            format!(
-                "sqlite:{}",
-                server
-                    .directory
-                    .path()
-                    .join("data/lorebay.sqlite3")
-                    .display()
-            )
-        },
-        PostgresDatabase::url,
-    );
-    let people = server
-        .internal_json(
-            Method::GET,
-            "/v1/namespaces/team/people?limit=100",
-            Value::Null,
-            server.credentials()["access_token"].as_str(),
-        )
-        .await;
-    let id = people["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|person| person["username"] == username)
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let database = Database::connect(url).await.unwrap();
-    let person = Expr::col(Alias::new("person_id"));
-    let matching_person = if database.get_database_backend() == DbBackend::Sqlite {
-        person.eq(Uuid::parse_str(id).unwrap().as_bytes().to_vec())
-    } else {
-        person.cast_as(Alias::new("text")).eq(id)
-    };
-    database
-        .execute(
-            &Query::update()
-                .table(Alias::new("account_person"))
-                .value(Alias::new("role"), "admin")
-                .and_where(matching_person)
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    database.close().await.unwrap();
 }
 
 pub struct SigningIn {
@@ -801,10 +748,12 @@ fn server_config(
     internal_address: SocketAddr,
 ) -> Value {
     let url = format!("http://{address}");
+    let admin = scenario_username(directory);
     let mut config = json!({"listen_address": address.to_string(), "bases":{"web":url},
         "internal_listen_address": internal_address.to_string(),
         "render_listen_address": "127.0.0.1:0",
         "users_file": directory.path().join("users.json"), "data_directory": directory.path().join("data"),
+        "server_admins": [{"name": admin, "username": admin}],
         "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
         "org": {"name":"Team", "slug":"team"},
         "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000, "device_poll_interval_seconds": 1}});

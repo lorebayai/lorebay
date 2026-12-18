@@ -1,6 +1,33 @@
 .loading {
   min-inline-size: 0;
 }
+.loading[data-page="org-spaces"] {
+  inline-size: 100%;
+  max-inline-size: 1460px;
+  margin-inline: auto;
+  padding-block: var(--space-xs) var(--space-2xl);
+}
+.loading[data-page="org-spaces"] > header {
+  align-items: center;
+}
+.loading[data-page="org-spaces"] h1 {
+  font-optical-sizing: auto;
+}
+.loading[data-phone][data-page="org-spaces"] {
+  padding-block-start: var(--space-2xs);
+}
+.loading[data-phone][data-page="org-spaces"] h1 {
+  font: var(--type-headline-md);
+}
+.loading[data-phone][data-page="org-spaces"] > header {
+  margin-block-end: var(--space-md);
+}
+.create {
+  --skeleton-block-height: var(--space-control-lg);
+
+  inline-size: 9.75rem;
+  border-radius: var(--button-rounded);
+}
 .rows,
 .card,
 .paper {
