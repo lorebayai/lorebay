@@ -50,7 +50,8 @@ function isAbandoned({ state, flags }: TaskDetail) {
   return flags.some(({ kind }) =>
     state === "working"
       ? kind === "quiet" || kind === "claim_lapsed"
-      : state === "planned" && kind === "not_started",
+      : (state === "waiting" && kind === "agent_silent") ||
+        (state === "planned" && kind === "not_started"),
   );
 }
 
