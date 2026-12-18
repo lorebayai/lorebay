@@ -53,7 +53,7 @@ import {
   type TaskDelivery,
 } from "./files-data";
 import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
-import { useTasksPhone } from "./tasks-loading";
+import { usePhone } from "./use-phone";
 
 const noop = () => {};
 const allPresets = [["all", "All"]] as const;
@@ -198,7 +198,7 @@ export function FilesClient({
   timeZone: string;
 }) {
   const router = useRouter();
-  const phone = useTasksPhone();
+  const phone = usePhone();
 
   const [stored, setWindow] = useState(() => initialWindow(first, readAt));
   const pending = useRef<FilesAnswer | undefined>(undefined);

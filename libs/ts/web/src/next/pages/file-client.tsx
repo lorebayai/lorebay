@@ -26,7 +26,7 @@ import {
   spaceFilesHref,
   spaceFileKindLabel,
 } from "./files-data";
-import { useTasksPhone } from "./tasks-loading";
+import { usePhone } from "./use-phone";
 
 const noop = () => {};
 const refusedAction = (): FileActionResult => ({
@@ -111,7 +111,7 @@ export function FileClient({
   layout: "page" | "panel";
 }) {
   const router = useRouter();
-  const phone = useTasksPhone();
+  const phone = usePhone();
 
   const siblingList =
     siblings && siblings.some(({ id }) => id === file.id) ? siblings : [file];
