@@ -4568,3 +4568,104 @@ async fn interleave_arrival_scope_reads(fixture: &Fixture) -> anyhow::Result<()>
     assert_eq!(next.items.len(), 2);
     Ok(())
 }
+
+#[tokio::test]
+async fn delete_task_clears_request_task_links_and_keeps_pending_requests_decidable() {
+    with_postgres(async |fixture| {
+        assert_delete_task_clears_request_task_links(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_delete_task_clears_request_task_links(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+async fn assert_delete_task_clears_request_task_links(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Waiting task").await;
+    let resolved_q = ask_task_question(
+        &fixture.state,
+        &fixture.agent,
+        &task,
+        &fixture.person.person_id,
+        "Done?",
+    )
+    .await?;
+    answer(&fixture.state, &fixture.person, &resolved_q, "Yes").await?;
+    let (prop_req_id, _) =
+        submit_task_proposal(&fixture.state, &fixture.agent, &task, "Task cleared entry").await?;
+    let pending_q = fixture
+        .state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                serde_json::from_value(json!({
+                    "to": fixture.person.person_id,
+                    "task_id": task.task_id,
+                    "question": "Still open?",
+                    "wait": true
+                }))
+                .map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await?
+        .request
+        .details
+        .id;
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&task)).await)
+        .await?;
+    assert_eq!(
+        read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+            .await
+            .unwrap_err()
+            .code(),
+        "task.not_found"
+    );
+    assert_cleared_task_requests_and_decide(fixture, &prop_req_id, &pending_q, &resolved_q).await
+}
+
+async fn assert_cleared_task_requests_and_decide(
+    fixture: &Fixture,
+    prop_req_id: &str,
+    pending_q: &str,
+    resolved_q: &str,
+) -> anyhow::Result<()> {
+    for (id, expected) in [
+        (prop_req_id, PersonRequestStatus::Pending),
+        (pending_q, PersonRequestStatus::Pending),
+        (resolved_q, PersonRequestStatus::Resolved),
+    ] {
+        let req = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
+        assert_eq!(req.details.status, expected);
+        assert!(req.details.task.is_none());
+    }
+    let answered = answer(&fixture.state, &fixture.person, pending_q, "Answered").await?;
+    assert_eq!(
+        answered.request.details.status,
+        PersonRequestStatus::Resolved
+    );
+    let withdrawn = fixture
+        .state
+        .run_write(async |write| {
+            withdraw_person_request(
+                write,
+                &fixture.agent,
+                lorebay_core::PersonRequestTarget::Id(prop_req_id),
+                None,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    Ok(())
+}

@@ -80,6 +80,15 @@ import { AccountMenuItems } from "./account-menu-items";
 import css from "./app-frame.module.css";
 import { ArrangeSpaces } from "./arrange-spaces";
 import { FrameShortcuts } from "./frame-shortcuts";
+import {
+  clearMeHistoryFlag,
+  MeSheet,
+  popMeHistoryState,
+  pushMeHistoryState,
+  resolvePersonalLinks,
+  useMeSheetHistory,
+} from "./me-sheet";
+import { isPlainLinkClick } from "./route-navigation";
 import { shortcuts } from "./shortcuts";
 
 export type Area = "home" | "search" | "inbox" | "feed" | "spaces" | "agents";
@@ -132,6 +141,8 @@ export interface AppFrameProps {
   restrictedTo?: readonly string[] | null;
   /** The host's entries after Core's areas on the rail and among the phone tabs. */
   navItems?: readonly NavEntry[];
+  /** The host's personal settings entries, resolved outside any namespace. */
+  personalSettingsNavItems?: readonly NavEntry[];
   pageNav?: readonly PageNavItem[];
   pageRoutes?: PageRoutes;
   spacePageHrefs?: Readonly<Record<string, string | undefined>>;
@@ -364,6 +375,7 @@ export function AppFrame({
   released,
   restrictedTo,
   navItems,
+  personalSettingsNavItems,
   pageNav = [],
   spacePageHrefs,
   filteredPageSearch = false,
@@ -386,6 +398,7 @@ export function AppFrame({
   onSingleKeyShortcutsChange,
   spacePageLayout,
   appearance,
+  phoneNotificationsSummary,
   onInboxNavigate,
   scrollPhoneWorkspace,
   scrollDesktopNavigation,
@@ -412,6 +425,9 @@ export function AppFrame({
   const frameHref = (id: RouteId) => webBase + routePath(id);
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
+  const [meOpen, setMeOpen] = useState(false);
+  const meOrigin = useRef<HTMLElement | null>(null);
+  const skipMeFocus = useRef(false);
   const [scopeMenu, setScopeMenu] = useState<{
     anchor: HTMLElement;
     origin: HTMLElement;
@@ -466,6 +482,11 @@ export function AppFrame({
   const phoneNamespaceTrigger = useRef<HTMLButtonElement>(null);
   const namespaceDismissedOutside = useRef(false);
   const personalLinks = accountLinks?.personal;
+  const meLinks = resolvePersonalLinks(
+    webBase,
+    { released, restrictedTo },
+    personalLinks,
+  );
   const allowedRoute = (id: RouteId) =>
     isReleased(routes[id].surface, released) &&
     (restrictedTo == null || restrictedTo.includes(id));
@@ -578,9 +599,43 @@ export function AppFrame({
   const openInbox = personalLinks ? undefined : onInboxNavigate;
   const showMe =
     isReleased("me_tab", released) &&
-    (restrictedTo == null || restrictedTo.includes("settings")) &&
-    (settingsHref !== undefined || settingsNavigation !== undefined);
+    (restrictedTo == null || restrictedTo.includes("settings"));
   const compactAccount = !showMe;
+  const routeKey =
+    frameController?.path ??
+    (typeof window !== "undefined" ? window.location.pathname : undefined);
+  useMeSheetHistory(
+    showMe && !settingsNavigation,
+    (open) => {
+      if (open) skipMeFocus.current = false;
+      setMeOpen(open);
+    },
+    routeKey,
+  );
+
+  function openMe(invoker: HTMLElement) {
+    skipMeFocus.current = false;
+    meOrigin.current = invoker;
+    pushMeHistoryState();
+    setMeOpen(true);
+  }
+
+  function closeMe(skipFocus = false) {
+    skipMeFocus.current = skipFocus;
+    setMeOpen(false);
+    popMeHistoryState();
+  }
+
+  function followMeLink(event: MouseEvent, href: string) {
+    if (!isPlainLinkClick(event)) return;
+    event.preventDefault();
+    skipMeFocus.current = true;
+    clearMeHistoryFlag();
+    setMeOpen(false);
+    if (frameController?.navigate) void frameController.navigate(href);
+    else onNavigate(href);
+  }
+
   const showSpaceChanges = isReleased("seen_state", released);
   const changed = showSpaceChanges && spaces.some((entry) => entry.changed);
   const visibleSections = space
@@ -645,13 +700,22 @@ export function AppFrame({
 
   function showHelp() {
     const focused = document.activeElement;
-    const account = frameRoot.current?.querySelector<HTMLElement>(
-      '[aria-label$="your account"]',
+    const phoneMe = frameRoot.current?.querySelector<HTMLElement>(
+      'nav[aria-label="Phone navigation"] [data-area="me"]',
     );
+    const visiblePhoneMe = phoneMe?.getClientRects().length ? phoneMe : null;
+    const accounts = [
+      ...(frameRoot.current?.querySelectorAll<HTMLElement>(
+        '[aria-label$="your account"]',
+      ) ?? []),
+    ];
+    const account =
+      accounts.find((node) => node.getClientRects().length > 0) ?? accounts[0];
     helpOrigin.current =
-      focused instanceof HTMLElement && !focused.closest('[role="menu"]')
+      focused instanceof HTMLElement &&
+      !focused.closest('[role="menu"], [role="dialog"]')
         ? focused
-        : (account ?? null);
+        : (visiblePhoneMe ?? account ?? null);
     setHelpOpen(true);
   }
 
@@ -704,19 +768,18 @@ export function AppFrame({
     id: "me",
     label: "Me",
     icon: User,
-    href: settingsHref,
     current:
+      meOpen ||
       (settingsNavigation != null &&
         (settingsNavigation.current == null ||
           settingsNavigation.current === "me")) ||
       (restrictedTo == null && area === "agents"),
-    onClick: settingsNavigation
-      ? (event) => {
-          if (!isPlainClick(event)) return;
-          event.preventDefault();
-          settingsNavigation.onOpenMe(event.currentTarget);
-        }
-      : undefined,
+    onClick: (event) => {
+      if (!isPlainClick(event)) return;
+      event.preventDefault();
+      if (settingsNavigation) settingsNavigation.onOpenMe(event.currentTarget);
+      else openMe(event.currentTarget);
+    },
   };
   function phoneSpaceTab(item: AppShellItem): AppShellItem {
     return {
@@ -1332,6 +1395,49 @@ export function AppFrame({
                   onCancel={() => {
                     setArranging(false);
                     setOrderMessage("Changes canceled");
+                  }}
+                />
+              )}
+              {compact && showMe && !settingsNavigation && (
+                <MeSheet
+                  open={meOpen}
+                  fetchSummaries={Boolean(frameController)}
+                  onOpenChange={(open) => {
+                    if (!open) closeMe(false);
+                  }}
+                  finalFocus={() => {
+                    if (skipMeFocus.current) {
+                      skipMeFocus.current = false;
+                      return null;
+                    }
+                    if (meOrigin.current?.isConnected) return meOrigin.current;
+                    return (
+                      frameRoot.current?.querySelector<HTMLElement>(
+                        'nav[aria-label="Phone navigation"] [data-area="me"]',
+                      ) ?? null
+                    );
+                  }}
+                  base={webBase}
+                  viewer={viewer}
+                  released={released}
+                  personalLinks={meLinks}
+                  personalSettingsNavItems={personalSettingsNavItems}
+                  current={area === "agents" ? "agents" : undefined}
+                  summaries={
+                    phoneNotificationsSummary
+                      ? { notifications: phoneNotificationsSummary }
+                      : undefined
+                  }
+                  onNavigate={followMeLink}
+                  onHelp={() => {
+                    closeMe(true);
+                    showHelp();
+                  }}
+                  onSignOut={() => {
+                    skipMeFocus.current = true;
+                    clearMeHistoryFlag();
+                    setMeOpen(false);
+                    onSignOut();
                   }}
                 />
               )}

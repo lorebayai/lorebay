@@ -258,7 +258,11 @@ function taskStatus(
   }
 }
 
-function taskFile(file: TaskFile, task: TaskDetail): FileRecord {
+function taskFile(
+  file: TaskFile,
+  task: TaskDetail,
+  downloadUrl?: (fileId: string) => FileRecord["download"],
+): FileRecord {
   const record = {
     id: file.id,
     spaceId: task.space.id,
@@ -285,6 +289,7 @@ function taskFile(file: TaskFile, task: TaskDetail): FileRecord {
     size: file.size,
     summary: file.summary,
     extracted: file.scanned,
+    download: downloadUrl?.(file.id),
   };
 }
 
@@ -412,7 +417,7 @@ function taskContent(
         },
       };
     case "done":
-      return { delivered: { markdown: result } };
+      return { delivered: {} };
     case "failed":
       return {
         failed: {
@@ -445,6 +450,7 @@ export function projectTask(
     clock,
     checkpoints,
     result,
+    downloadUrl,
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
@@ -452,6 +458,7 @@ export function projectTask(
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;
+    downloadUrl?: (fileId: string) => FileRecord["download"];
   },
 ) {
   const agent = agentName(task) ?? task.person;
@@ -472,28 +479,219 @@ export function projectTask(
     headline: result?.headline ?? undefined,
     comments: 0,
   };
+  const doneResult = task.state === "done" ? result : null;
+  const verifiedAgents =
+    doneResult?.verified.flatMap((item) =>
+      item.outcomes
+        .filter((outcome) => outcome.by.kind === "agent")
+        .map((outcome) => outcome.by.name),
+    ) ?? [];
   const agents = [
     task.agent_name,
     task.planner_agent_name,
     task.state_changed_agent_name,
     ...checkpoints.map(({ agent }) => agent.name),
+    ...verifiedAgents,
   ].filter((name) => name !== null);
   const actors: Record<string, TaskActor> = Object.fromEntries(
     agents.map((name) => [name, { agent: true }]),
   );
+  const historyLocations = projectHistoryLocations(doneResult, checkpoints);
   return {
     scene,
     isSponsor,
     actors,
     content: {
-      ...taskContent(task, checkpoints, resultText(result)),
+      ...taskContent(
+        task,
+        checkpoints,
+        task.state === "done" ? undefined : resultText(result),
+      ),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
-    files: task.files.map((file) => taskFile(file, task)),
+    files: doneResult
+      ? deliverableFiles(doneResult.deliverables, task.files, task, downloadUrl)
+      : task.files.map((file) => taskFile(file, task, downloadUrl)),
+    tested: doneResult ? projectTested(doneResult.verified, agent, clock) : [],
+    confidence: doneResult?.confidence
+      ? {
+          level: confidenceLabel(doneResult.confidence.level),
+          words: doneResult.confidence.reason,
+        }
+      : undefined,
+    details: task.state === "done" ? projectDetails(doneResult) : undefined,
+    historyLocations,
     taskRecord: {
       created: day(task.created_at, clock),
       started: task.started_at ? day(task.started_at, clock) : undefined,
       ended: task.ended_at ? day(task.ended_at, clock) : undefined,
     },
   };
+}
+
+const CONFIDENCE_LABELS = {
+  high: "High confidence",
+  medium: "Medium confidence",
+  low: "Low confidence",
+} as const;
+
+function confidenceLabel(level: "high" | "medium" | "low") {
+  return CONFIDENCE_LABELS[level];
+}
+
+function projectDetails(result: TaskResult | null) {
+  if (!result) {
+    return { next: "", decisions: [], deadEnds: [], notes: [] };
+  }
+  return {
+    next: result.next?.trim() ?? "",
+    decisions: result.decisions.map(formatDecisionDetail),
+    deadEnds: result.decisions
+      .map((decision) => decision.dead_ends?.trim() ?? "")
+      .filter(Boolean),
+    notes: result.open.map(formatOpenNoteDetail),
+  };
+}
+
+function formatDecisionDetail(
+  decision: TaskResult["decisions"][number],
+): string {
+  const parts = [decision.choice];
+  if (decision.reason) parts[0] = `${decision.choice} — ${decision.reason}`;
+  if (decision.alternatives_ruled_out) {
+    parts.push(`ruled out: ${decision.alternatives_ruled_out}`);
+  }
+  return parts.join("; ");
+}
+
+function formatOpenNoteDetail(note: TaskResult["open"][number]): string {
+  if (note.kind !== "watch_for") return note.text;
+  const action = note.if_happens ? `; if it happens: ${note.if_happens}` : "";
+  return `Watch for: ${note.text}${action}`;
+}
+
+function projectHistoryLocations(
+  result: TaskResult | null,
+  checkpoints: readonly TaskCheckpoint[],
+): Record<string, number> | undefined {
+  if (!result || checkpoints.length === 0) return undefined;
+  const chapters = new Map(
+    checkpoints.map((checkpoint) => [checkpoint.id, checkpoint.chapter]),
+  );
+  const locations: Record<string, number> = {};
+  for (const item of result.verified) {
+    if (!item.checkpoint) continue;
+    const chapter = chapters.get(item.checkpoint);
+    if (chapter !== undefined) locations[item.key] = chapter;
+  }
+  result.decisions.forEach((decision, index) => {
+    if (!("checkpoint" in decision) || !decision.checkpoint) return;
+    const chapter = chapters.get(decision.checkpoint);
+    if (chapter !== undefined) locations[`decision-${String(index)}`] = chapter;
+  });
+  return Object.keys(locations).length > 0 ? locations : undefined;
+}
+
+function deliverableFiles(
+  deliverables: TaskResult["deliverables"],
+  taskFiles: readonly TaskFile[],
+  task: TaskDetail,
+  downloadUrl?: (fileId: string) => FileRecord["download"],
+): FileRecord[] {
+  const byId = new Map(taskFiles.map((file) => [file.id, file]));
+  return deliverables.map((item) => {
+    if ("tombstone" in item) {
+      const link = item.role === "link";
+      return {
+        id: item.key,
+        spaceId: task.space.id,
+        taskId: task.task_id,
+        title: link ? item.name.replace(/^https?:[/\\]*/iu, "") : item.name,
+        filename: link ? undefined : item.name,
+        kind: link ? "link" : fileNameKind(item.name),
+        group:
+          item.role === "requested"
+            ? "review"
+            : item.role === "link"
+              ? "links"
+              : "support",
+        summary: item.tombstone,
+        preview: "none",
+        tombstone: item.tombstone,
+      };
+    }
+    const existing = byId.get(item.id);
+    if (existing) return taskFile(existing, task, downloadUrl);
+    if ("link" in item && item.link) {
+      const { address, title } = item.link;
+      return {
+        id: item.id,
+        spaceId: task.space.id,
+        taskId: task.task_id,
+        title: title ?? address.replace(/^https?:[/\\]*/iu, ""),
+        kind: "link",
+        group: "links",
+        summary: item.summary ?? "",
+        host: URL.parse(address)?.host,
+        url: address,
+      };
+    }
+    return {
+      id: item.id,
+      spaceId: task.space.id,
+      taskId: task.task_id,
+      title: item.title,
+      filename: item.title,
+      kind: fileNameKind(item.title),
+      group: item.role === "requested" ? "review" : "support",
+      size: item.size ?? undefined,
+      summary: item.summary ?? "",
+      extracted: item.scanned,
+      download: downloadUrl?.(item.id),
+    };
+  });
+}
+
+function decidingOutcome(item: TaskResult["verified"][number]) {
+  switch (item.state) {
+    case "failed":
+      return item.outcomes.findLast((entry) => !entry.pass);
+    case "checked":
+      return item.outcomes.findLast((entry) => entry.independent && entry.pass);
+    case "claimed_pass":
+      return item.outcomes.findLast(
+        (entry) => !entry.independent && entry.pass,
+      );
+    case "not_run":
+      return undefined;
+  }
+}
+
+function projectTested(
+  verified: TaskResult["verified"],
+  fallbackAgent: string,
+  clock: TaskClock,
+) {
+  return verified.map((item) => {
+    const outcome = decidingOutcome(item);
+    const state =
+      item.state === "checked"
+        ? ("passed" as const)
+        : item.state === "claimed_pass"
+          ? ("claimed" as const)
+          : item.state === "failed"
+            ? ("failed" as const)
+            : ("unchecked" as const);
+    return {
+      id: item.key,
+      title: item.what,
+      state,
+      who:
+        outcome?.by.name ??
+        (item.state === "not_run" ? undefined : fallbackAgent),
+      evidence: outcome?.evidence ?? item.evidence ?? undefined,
+      words: outcome?.note ?? undefined,
+      when: outcome?.at ? day(outcome.at, clock) : undefined,
+    };
+  });
 }

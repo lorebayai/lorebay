@@ -510,7 +510,7 @@ pub(super) async fn ensure_path_available(
 
 pub(super) async fn insert_entry(
     transaction: &DatabaseTransaction,
-    space_id: &str,
+    (tenant_id, space_id): (Uuid, &str),
     path: &str,
     display_name: Option<String>,
     latest_version: Option<i64>,
@@ -523,6 +523,7 @@ pub(super) async fn insert_entry(
     let now = now_millis()?;
     let model = entry::Model {
         id: primary_key(),
+        tenant_id,
         space_id: require_stored_id(space_id)?,
         number,
         path: path.to_owned(),
@@ -613,6 +614,7 @@ pub(super) async fn append_version(
         .build()
         .insert(version::ActiveModel {
             id: Set(primary_key()),
+            tenant_id: Set(entry.tenant_id),
             knowledge_id: Set(entry.id),
             version: Set(entry
                 .latest_version
@@ -660,7 +662,7 @@ async fn create_direct_entry(
     let input = clean_new_entry(input, &mut sanitizer, &location)?;
     let entry = insert_entry(
         write.transaction(),
-        space_id,
+        (require_stored_id(&caller.tenant_id)?, space_id),
         &input.path,
         input.display_name,
         Some(1),

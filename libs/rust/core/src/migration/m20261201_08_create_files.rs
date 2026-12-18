@@ -360,6 +360,8 @@ fn task_result_deliverable() -> TableCreateStatement {
         .col(uuid_null(SpaceTaskResultDeliverable::FileId))
         .col(big_integer(SpaceTaskResultDeliverable::FileNumber))
         .col(text_null(SpaceTaskResultDeliverable::TombstoneLine))
+        .col(text_null(SpaceTaskResultDeliverable::DeletedName))
+        .col(text_null(SpaceTaskResultDeliverable::DeletedRole))
         .col(timestamp_with_time_zone(
             SpaceTaskResultDeliverable::CreatedAt,
         ))
@@ -419,9 +421,35 @@ fn deliverable_checks(table: &mut TableCreateStatement) {
                 .or(length(SpaceTaskResultDeliverable::TombstoneLine).between(1, 500)),
         ))
         .check((
+            "space_task_result_deliverable_deleted_name_check",
+            Expr::col(SpaceTaskResultDeliverable::DeletedName)
+                .is_null()
+                .or(length(SpaceTaskResultDeliverable::DeletedName).between(1, 2048)),
+        ))
+        .check((
+            "space_task_result_deliverable_deleted_role_check",
+            Expr::col(SpaceTaskResultDeliverable::DeletedRole)
+                .is_null()
+                .or(Expr::col(SpaceTaskResultDeliverable::DeletedRole).is_in([
+                    "requested",
+                    "supporting",
+                    "link",
+                ])),
+        ))
+        .check((
             "space_task_result_deliverable_tombstone_pair_check",
             Expr::col(SpaceTaskResultDeliverable::FileId)
                 .is_null()
-                .eq(Expr::col(SpaceTaskResultDeliverable::TombstoneLine).is_not_null()),
+                .eq(Expr::col(SpaceTaskResultDeliverable::TombstoneLine).is_not_null())
+                .and(
+                    Expr::col(SpaceTaskResultDeliverable::FileId)
+                        .is_null()
+                        .eq(Expr::col(SpaceTaskResultDeliverable::DeletedName).is_not_null()),
+                )
+                .and(
+                    Expr::col(SpaceTaskResultDeliverable::FileId)
+                        .is_null()
+                        .eq(Expr::col(SpaceTaskResultDeliverable::DeletedRole).is_not_null()),
+                ),
         ));
 }

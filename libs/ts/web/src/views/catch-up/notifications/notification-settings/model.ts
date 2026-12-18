@@ -91,6 +91,16 @@ export function preferencesFromSettings(
   };
 }
 
+export function notificationSummary(settings: NotificationSettings): string {
+  const requestPart =
+    settings.waiting_on_you === "on" ? "Waiting on you" : "Request emails off";
+  const digestPart =
+    settings.digest.frequency === "off"
+      ? "Digest off"
+      : `${settings.digest.frequency} digest at ${settings.digest.hour}`;
+  return `${requestPart} · ${digestPart}`;
+}
+
 export const frequencyLabels = {
   daily: "Daily",
   weekly: "Weekly on Monday",

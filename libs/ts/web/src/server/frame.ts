@@ -39,6 +39,7 @@ export type FrameData = Pick<
   | "released"
   | "restrictedTo"
   | "navItems"
+  | "personalSettingsNavItems"
   | "namespaceMenuEnd"
 > & { hostPages: readonly HostPageRoute[] };
 
@@ -128,6 +129,14 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
         )
       : null;
 
+  const personalSettingsNavItems = (
+    host.slots.settingsNavItems?.(slotContext(discovery, null, null)) ?? []
+  ).filter(
+    ({ id }) =>
+      mode == null ||
+      (mode.entries.includes(id) && modeRedirect(mode, id) === undefined),
+  );
+
   const frame: FrameData = {
     hostPages: host.routes.filter(
       (entry): entry is HostPageRoute => !("handler" in entry),
@@ -176,6 +185,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
         mode == null ||
         (mode.entries.includes(id) && modeRedirect(mode, id) === undefined),
     ),
+    personalSettingsNavItems,
     namespaceMenuEnd: host.slots.namespaceMenuEnd?.(ctx),
   };
   return { frame, spacesComplete: availability.spaces };

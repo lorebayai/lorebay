@@ -17,6 +17,10 @@ pub struct Model {
     pub file_number: i64,
     #[sea_orm(column_type = "Text", nullable)]
     pub tombstone_line: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub deleted_name: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub deleted_role: Option<String>,
     pub created_at: DateTimeWithTimeZone,
 }
 
