@@ -29,6 +29,24 @@ export class TaskPage {
     );
   }
 
+  async expectWaitingHolds(
+    container: Page | Locator,
+    questionKey: string,
+    approvalKey: string,
+    first: string,
+    remaining: string,
+  ): Promise<void> {
+    await expect(container.locator("[data-task-status]").first()).toContainText(
+      new RegExp(
+        `Waiting on ${first}.*${questionKey} · Question · Asked .* · 1 more request waiting`,
+      ),
+    );
+    const hold = container
+      .locator("dl dd")
+      .filter({ hasText: `${approvalKey} · Approval` });
+    await expect(hold).toContainText(remaining);
+  }
+
   async expectText(text: string): Promise<void> {
     await expect(this.page.getByText(text, { exact: true })).toBeVisible();
   }
@@ -176,6 +194,10 @@ export class TaskPage {
     await expect(
       dialog.getByRole("button", { name: "Yes, cancel task", exact: true }),
     ).toBeDisabled();
+    await this.dismissCancel(dialog);
+  }
+
+  async dismissCancel(dialog: Locator): Promise<void> {
     await dialog
       .getByRole("button", { name: "Keep the task", exact: true })
       .click();

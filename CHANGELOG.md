@@ -1789,6 +1789,10 @@ that depends on a crate under `libs/rust/` can observe.
   MCP. Knowledge request decline reasons containing NUL bytes also answer
   `422 validation.failed` over the Web API. These inputs no longer fail on
   Postgres with `500 server.internal`.
+- Web task lists and pages show quiet status from task flags alongside claim
+  lapses, list every active holding request on Waiting tasks (oldest in
+  status and remaining holds in Facts), and keep non-canonical cancel
+  warnings intact without extra local consequences.
 
 ### Removed
 

@@ -50,6 +50,13 @@ export function viewGroup(group: ApiGroup | null): TaskGroup {
   return group ?? "done";
 }
 
+export function quietWords(
+  task: Pick<TaskSummary, "state" | "flags">,
+): string | undefined {
+  if (task.state !== "working") return undefined;
+  return task.flags.find((flag) => flag.kind === "quiet")?.words || undefined;
+}
+
 export function taskRow(
   summary: TaskSummary,
   spaceId: string,
@@ -61,6 +68,7 @@ export function taskRow(
   const age = ageText(minutes);
   const latest = summary.latest_checkpoint;
   const updatedMinutes = latest ? minutesSince(latest.at) : 0;
+  const quiet = quietWords(summary);
   const waiter =
     summary.state === "waiting"
       ? summary.waiting_request?.waits_on
@@ -71,12 +79,13 @@ export function taskRow(
     title: summary.title,
     spaceId,
     group: viewGroup(summary.group),
-    status: summary.state,
+    status: quiet ? "quiet" : summary.state,
     agent: summary.agent_name ?? summary.planner_agent_name ?? summary.person,
     sponsor: summary.person,
     waiter: waiter?.name ?? undefined,
     waiterId: waiter?.id ?? undefined,
     reason:
+      quiet ??
       summary.state_reason ??
       (summary.state === "working" ? latest?.headline : undefined) ??
       "",
@@ -89,6 +98,10 @@ export function taskRow(
         }
       : undefined,
     minutes,
-    age,
+    age: quiet
+      ? quiet.startsWith("Quiet for ")
+        ? quiet.slice("Quiet for ".length)
+        : quiet
+      : age,
   };
 }

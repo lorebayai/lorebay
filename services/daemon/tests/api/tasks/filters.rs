@@ -189,7 +189,39 @@ async fn list_tasks_fails_when_group_or_cursor_is_invalid() {
     query.push(("cursor", cursor));
     assert_keys(&server, &person, &query, &[2, 1]).await;
     assert_own_cursors(&server, &person).await;
+    assert_group_totals_past_window(&server, &person, &agent, &filters).await;
     server.stop().await;
+}
+
+async fn assert_group_totals_past_window(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    filters: &[(&str, &str)],
+) {
+    for _ in 0..18 {
+        create(server, agent, SPACE, "Matching task").await;
+    }
+    create(server, agent, SPACE, "Excluded task").await;
+    let full = list_page(server, person, &tasks_path(), filters).await;
+    let groups = full["groups"].as_array().unwrap();
+    assert_eq!(groups[4]["count"], 21);
+    assert_eq!(keys(&full).len(), 20);
+    assert_eq!(keys(&full).first(), Some(&"T-21"));
+    assert_eq!(keys(&full).last(), Some(&"T-2"));
+    let next = groups[4]["next_cursor"].as_str().unwrap();
+    assert!(full["next_cursor"].is_null());
+    assert!(
+        groups
+            .iter()
+            .enumerate()
+            .all(|(i, g)| i == 4 || (g["count"] == 0 && g["next_cursor"].is_null()))
+    );
+    let mut next_query = filters.to_vec();
+    next_query.extend([("group", "working"), ("cursor", next)]);
+    let tail = list_page(server, person, &tasks_path(), &next_query).await;
+    assert_eq!(keys(&tail), ["T-1"]);
+    assert!(tail["next_cursor"].is_null() && tail["groups"].is_null());
 }
 
 async fn assert_own_cursors(server: &Server, person: &Value) {

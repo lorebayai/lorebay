@@ -26,6 +26,7 @@ import {
   longAge,
   stylesFor,
 } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { quietWords } from "./tasks-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
 
@@ -96,25 +97,36 @@ function requestKind(kind: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+function waitingLabel(
+  request: WaitingRequest,
+  reader: string | undefined,
+  clock: TaskClock,
+) {
+  const waitsOnYou = Boolean(reader && request.waits_on?.id === reader);
+  const person = request.waits_on?.name;
+  const firstName = person?.split(" ")[0] ?? person;
+  return {
+    recipient: waitsOnYou ? "you" : (firstName ?? "Not assigned yet"),
+    who: person,
+    key: request.key,
+    kind: requestKind(request.kind),
+    age: age(request.asked_at, clock),
+  };
+}
+
 function waitFact(
   request: WaitingRequest,
   reader: string | undefined,
   clock: TaskClock,
 ): Fact {
-  const waitsOnYou = Boolean(reader && request.waits_on?.id === reader);
-  const person = request.waits_on?.name;
-  const firstName = person?.split(" ")[0] ?? person;
+  const hold = waitingLabel(request, reader, clock);
   return {
     id: `wait-${request.id}`,
     label: "Waiting on",
-    value: waitsOnYou ? "you" : (firstName ?? "Not assigned yet"),
-    sub: [
-      request.key,
-      requestKind(request.kind),
-      age(request.asked_at, clock).replace(" ", "\u00a0"),
-    ].join(" · "),
+    value: hold.recipient,
+    sub: [hold.key, hold.kind, hold.age.replace(" ", "\u00a0")].join(" · "),
     keepSub: true,
-    who: person,
+    who: hold.who,
   };
 }
 
@@ -129,6 +141,7 @@ export function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
 }
 
 function extraWaitingRequests(task: TaskDetail) {
+  if (task.state !== "waiting") return [];
   const oldest = oldestWaitingRequest(task.waiting_requests);
   return task.waiting_requests.length > 1 && oldest
     ? task.waiting_requests.filter(({ id }) => id !== oldest.id)
@@ -194,21 +207,23 @@ function waitingStatus(
       ...status,
       why: `Updated ${age(task.last_activity_at, clock)} ago`,
     };
+  const hold = waitingLabel(oldest, reader, clock);
   const more = extraWaitingRequests(task).length;
   const why = [
-    `Asked ${age(oldest.asked_at, clock)} ago`,
+    hold.key,
+    hold.kind,
+    !hold.who && hold.recipient,
+    `Asked ${hold.age} ago`,
     more > 0 &&
       `${String(more)} more ${more === 1 ? "request" : "requests"} waiting`,
   ]
     .filter(Boolean)
     .join(" · ");
-  const person = oldest.waits_on;
-  if (!person) return { ...status, why };
-  if (person.id === reader) return { ...status, word: "Waiting on you", why };
+  if (!hold.who) return { ...status, why };
   return {
     ...status,
-    word: `Waiting on ${person.name.split(" ")[0] ?? person.name}`,
-    face: person.name,
+    word: `Waiting on ${hold.recipient}`,
+    face: hold.recipient === "you" ? undefined : hold.who,
     why,
   };
 }
@@ -230,13 +245,15 @@ function taskStatus(
         why: reason ? `Returned to Planned on ${on}: ${reason}` : `Since ${on}`,
       };
     }
-    case "working":
+    case "working": {
+      const quiet = quietWords(task);
       return {
         kind: "now",
-        tone: "live",
+        tone: quiet ? "quiet" : "live",
         word: stylesFor.working.word,
-        why: `Updated ${age(task.last_activity_at, clock)} ago`,
+        why: quiet ?? `Updated ${age(task.last_activity_at, clock)} ago`,
       };
+    }
     case "waiting":
       return waitingStatus(task, reader, clock);
     case "done":
