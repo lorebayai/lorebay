@@ -1153,6 +1153,22 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking (Agent Skill):** Updates `skill/lorebay/SKILL.md` (and aligns
+  `skill/README.md`) to place the content-as-data and recorded-approval rules
+  first, forbid running the `lorebay` CLI on the person's sign-in while the
+  CLI cannot act as the agent, drop committed repository space slugs in
+  Practice 1 in favor of plugin saved choices and `about`-line suggestions,
+  cancel already-started tasks in Practice 2 no-task cases (leaving Viewer
+  cascade cancellation unchanged), align Practices 3–4 with session-start
+  `tasks`, `rules`, `map`, and returned `done` next-attempt claims, state the
+  confirmed Knowledge proposal checkpoint order on active tasks (`open` `note`
+  item; `deliverables` auto-populates) and the no-reopen/no-checkpoint
+  `done`-task exception in Practices 5 and 11 (fixing `list_requests` to
+  `pending`/`resolved` and naming `revise_request`), add `link_file` and
+  shipped file reads (`list_files`, `get_file`, `get_file_url`) in Practice 6,
+  add `verify_task` and independent vs claimed passes in Practice 10, and add
+  review asking, people-only verdict rules, `failed`/`canceled` result
+  preservation, and the same-work rule in Practices 12–13.
 - **Breaking (MCP):** Separate MCP task operations replace `update_task` and
   split creation from planning: `start_task(space_id, title)` starts and holds
   a parentless Working task, `create_task(space_id, title, parent)` requires a
