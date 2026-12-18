@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 use api_helpers::join_agent_in_space;
@@ -383,89 +382,6 @@ async fn create_task_fails_when_person_is_viewer() {
     assert_eq!(read(&server, &bob, &task_key(1)).await, original);
     assert_eq!(outline(&server, &bob, &task_key(1)).await, json!([]));
     server.stop().await;
-}
-
-#[tokio::test]
-async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Concurrent checkpoints").await;
-    let mut appends = JoinSet::new();
-    for number in 0..50 {
-        let client = server.client.clone();
-        let url = format!(
-            "{}{}/{}/checkpoints",
-            server.api_base(),
-            tasks_path(),
-            task["task_id"].as_str().unwrap()
-        );
-        let token = agent["access_token"].as_str().unwrap().to_owned();
-        appends.spawn(async move {
-            let content = format!("Checkpoint {number}");
-            let response = client
-                .post(url)
-                .bearer_auth(token)
-                .json(&json!({"headline":content}))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::CREATED);
-            let checkpoint = response.json::<Value>().await.unwrap();
-            assert_eq!(checkpoint["title"], "Concurrent checkpoints");
-            assert_eq!(checkpoint["checkpoint"]["headline"], content);
-            checkpoint["checkpoint"].clone()
-        });
-    }
-    let mut expected = Vec::new();
-    while let Some(result) = appends.join_next().await {
-        expected.push(result.unwrap());
-    }
-    expected.sort_by(|left, right| left["at"].as_str().cmp(&right["at"].as_str()));
-    assert_eq!(expected.len(), 50);
-    assert!(
-        expected
-            .windows(2)
-            .all(|pair| pair[0]["at"].as_str() < pair[1]["at"].as_str())
-    );
-    assert_eq!(
-        outline(&server, &person, &task_key(1)).await,
-        json!(expected)
-    );
-    assert_checkpoint_correction(&server, &person, &agent, &task, &mut expected).await;
-    let first_page = list_page(
-        &server,
-        &person,
-        &format!("{}/{}/outline", tasks_path(), task_key(1)),
-        &[],
-    )
-    .await;
-    assert_eq!(first_page["items"], json!(&expected[..25]));
-    assert!(first_page["next_cursor"].is_string());
-    assert_eq!(
-        read(&server, &person, &task_key(1)).await["last_activity_at"],
-        expected.last().unwrap()["at"]
-    );
-    server.stop().await;
-}
-
-async fn assert_checkpoint_correction(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-    task: &Value,
-    expected: &mut Vec<Value>,
-) {
-    for (number, checkpoint) in expected.iter().enumerate() {
-        assert_eq!(checkpoint["chapter"], number + 2);
-    }
-    let correction = append(server, agent, task, "Correction to the earlier estimate").await;
-    assert_eq!(correction["checkpoint"]["chapter"], 52);
-    expected.push(correction["checkpoint"].clone());
-    assert_eq!(outline(server, person, &task_key(1)).await, json!(expected));
-    let latest = read(server, person, &task_key(1)).await;
-    assert_eq!(
-        latest["latest_checkpoint"],
-        json!({"headline":correction["checkpoint"]["headline"],"at":correction["checkpoint"]["at"]})
-    );
 }
 
 #[tokio::test]

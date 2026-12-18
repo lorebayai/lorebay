@@ -964,6 +964,7 @@ async fn proposed_model(
     };
     Ok(proposal::Model {
         id: primary_key(),
+        tenant_id: parent.tenant_id,
         space_id: parent
             .space_id
             .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?,
@@ -1106,7 +1107,7 @@ async fn proposal_content(
             ensure_path_available(transaction, &space_id.to_string(), &input.path, None).await?;
             let entry = insert_entry(
                 transaction,
-                &space_id.to_string(),
+                (parent.tenant_id, &space_id.to_string()),
                 &input.path,
                 input.display_name.clone(),
                 None,

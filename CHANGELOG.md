@@ -8,6 +8,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (schema):** Adds `tenant_id`, parent composite unique keys, and
+  `ON DELETE NO ACTION` composite foreign keys across `member`,
+  `space_knowledge`, `space_person_request`, `space_request_hold`,
+  `space_knowledge_proposal`, `space_knowledge_version`,
+  `space_agent_approval`, `space_request_assignment`, `space_request_rotation`,
+  and `agent_arrival.request_id`, replacing
+  `space_person_request.from_task_id`'s `ON DELETE SET NULL` with explicit
+  clearing in `delete_task`. Recreate development databases.
 - Claude Code and Codex plugins deliver unread session arrivals (`Arrived`) on
   `UserPromptSubmit` within 3 seconds, advance per-session `seen` watermarks
   after flush and on MCP `list_arrivals` responses, and back off for 60 seconds
@@ -982,6 +990,14 @@ that depends on a crate under `libs/rust/` can observe.
   agent rules, join code and join prompt.
 - The web app serves an org's page at `/<org>`: your spaces with their people,
   agents and Knowledge counts, search, and Create a space.
+- `@lorebay/web` and `apps/app` serve `/settings`, `/settings/profile`,
+  `/settings/security`, and `/settings/notifications` with `@lorebay/web` server
+  reads and Server Actions (`GET`/`PATCH /v1/me/profile`,
+  `GET`/`DELETE /v1/me/sessions`, `GET`/`PATCH /v1/me/notification-settings`,
+  including released-without-email handling and illustrative preview),
+  `lorebay-server` restores `me_tab` on by default, and `@lorebay/app` exposes
+  `GET /web/me-tab` with `Cache-Control: private, no-store` to populate the
+  phone Me sheet from any shell page with same-address Back handling.
 
 ### Changed
 
@@ -2068,7 +2084,7 @@ that depends on a crate under `libs/rust/` can observe.
   table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
   `goals_timeline`, `goal_check_forms`, `copy_done_condition`,
   `achievement_requests`, `template_suggestions`, `short_links`, `step_up`,
-  `mutes`, `me_tab`, `space_order`, `admin_links`, `search_by_key`,
+  `mutes`, `space_order`, `admin_links`, `search_by_key`,
   `search_by_name`, `tokens`, `server_settings`, `suggestions`, `comments`,
   `pins`, `board`, `goal_map`, `returned_failed`, `target_readings` and
   `opened_signal`. Discovery omits them; their `release.<surface>` overrides

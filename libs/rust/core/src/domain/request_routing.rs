@@ -81,6 +81,7 @@ pub(super) async fn next_leads_excluding(
     rotation
         .establish(space_request_rotation::ActiveModel {
             space_id: Set(space),
+            tenant_id: Set(require_stored_id(tenant)?),
             last_joined_at: Set(previous.created_at),
             last_person_id: Set(previous.account_id),
             created_at: Set(now),
@@ -113,6 +114,7 @@ pub(super) async fn next_leads_excluding(
 }
 
 fn assignment_model(
+    tenant_id: Uuid,
     request: Uuid,
     from: Option<Uuid>,
     to: Option<Uuid>,
@@ -120,6 +122,7 @@ fn assignment_model(
 ) -> Result<space_request_assignment::Model, PersonRequestError> {
     Ok(space_request_assignment::Model {
         id: primary_key(),
+        tenant_id,
         request_id: request,
         from_person_id: from,
         to_person_id: to,
@@ -170,7 +173,7 @@ pub(crate) async fn pass_ineligible_requests(
         if row.status != "pending" {
             continue;
         }
-        let assignment = assignment_model(row.id, from, to, cause)?;
+        let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
         push_handoff_arrivals(&mut arrivals, &row, &assignment);
         assignments.push(assignment.into_active_model());
         changes.push((row.id, waiter));
@@ -207,7 +210,7 @@ pub(super) async fn pass_rule_requests(
         else {
             continue;
         };
-        let assignment = assignment_model(row.id, from, to, "role_changed")?;
+        let assignment = assignment_model(row.tenant_id, row.id, from, to, "role_changed")?;
         push_handoff_arrivals(&mut arrivals, row, &assignment);
         assignments.push(assignment.into_active_model());
         changes.push((row.id, waiter));

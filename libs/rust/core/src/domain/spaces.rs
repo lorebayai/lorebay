@@ -905,6 +905,7 @@ async fn insert_owner(
             agent_name: Set(None),
             state: Set("active".to_owned()),
             id: Set(primary_key()),
+            tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             space_id: Set(space_id),
             account_id: Set(require_stored_id(caller.person_id())?),
             role: Set(SpaceRole::Owner.as_str().to_owned()),
