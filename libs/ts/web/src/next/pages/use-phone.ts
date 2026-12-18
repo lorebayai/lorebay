@@ -12,7 +12,7 @@ function subscribePhone(notify: () => void) {
   };
 }
 
-export function usePhone() {
+export function usePhone(): boolean {
   return useSyncExternalStore(
     subscribePhone,
     () => matchMedia(phoneMedia).matches,

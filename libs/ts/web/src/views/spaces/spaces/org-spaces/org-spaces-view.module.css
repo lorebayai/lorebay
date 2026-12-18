@@ -126,6 +126,10 @@
     min-block-size: var(--space-target-touch);
   }
 
+  .search:only-child {
+    grid-column: 1 / -1;
+  }
+
   .filter,
   .moreLink {
     min-block-size: var(--space-target-touch);
@@ -204,12 +208,8 @@
   font: var(--type-body-sm);
 }
 
-.name {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  max-inline-size: 100%;
-  min-block-size: var(--space-target-min);
+.identity .name {
+  display: inline;
   padding: 0;
   border: 0;
   background: transparent;
@@ -226,9 +226,11 @@
 }
 
 .chevron {
-  flex: none;
+  display: inline-block;
   inline-size: var(--space-icon-sm);
   block-size: var(--space-icon-sm);
+  margin-inline-start: var(--space-2xs);
+  vertical-align: middle;
   color: var(--color-on-surface-muted);
   transform: scaleX(var(--inline-direction-sign));
 }

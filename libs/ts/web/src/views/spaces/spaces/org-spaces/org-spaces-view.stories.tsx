@@ -367,3 +367,14 @@ export const ReadOnlyPhone: Story = {
   args: { state: "read-only", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+
+export const Served: Story = {
+  name: "The org's spaces, as served",
+  args: { state: "served" },
+};
+
+export const ServedPhone: Story = {
+  name: "The org's spaces, as served on a phone",
+  args: { state: "served", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

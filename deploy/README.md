@@ -17,7 +17,7 @@ lowercase ASCII letters, digits or hyphens, starting and ending with a letter
 or digit. Reserved namespace names such as `inbox` are refused. A username
 must not collide with any current or retained namespace slug, including the
 default org slug `team`.
-All hashes in a file must share Argon2 parameters. Restart after editing the file.
+All hashes in a file must share Argon2 parameters. Restart after editing the file. The configuration's `server_admins` names at least one of these usernames as a Server admin; each start makes them org admins.
 Changing a hash does not end existing sign-ins or agent sign-ins; to end them,
 remove the username, restart, add it back and restart.
 

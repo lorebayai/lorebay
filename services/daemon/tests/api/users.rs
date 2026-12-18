@@ -1,5 +1,5 @@
 use crate::idempotency;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -21,8 +21,8 @@ use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 use super::helpers::{
     DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
     assert_problem, authorize_for, call, create_password_session_ok, create_space, list, list_page,
-    list_response, login, named_agent_id, namespace_path, namespace_space_path,
-    promote_person_admin, request, task_key, walk, write_users,
+    list_response, login, named_agent_id, namespace_path, namespace_space_path, request, task_key,
+    walk, write_users,
 };
 
 #[tokio::test]
@@ -62,14 +62,22 @@ async fn list_users_returns_every_username() {
         .iter()
         .map(|name| (name.as_str(), TEST_PASSWORD))
         .collect();
-    let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
+    let server = Server::restart_with_users_configured(TempDir::new().unwrap(), &users, |config| {
+        name_admin(config, "user-24");
+    })
+    .await;
     let owner = server.tokens().await;
     names.sort();
     let list_items = walk(&server, &owner, &namespace_path("/people"), "7", 99).await;
     assert_eq!(list_items.len(), names.len());
     let mut ids = BTreeMap::new();
     for (item, username) in list_items.iter().zip(&names) {
-        assert_person_item(item, (username, username, Some("member"), 0, false));
+        let role = if username == "user-24" {
+            "admin"
+        } else {
+            "member"
+        };
+        assert_person_item(item, (username, username, Some(role), 0, false));
         let id = item["id"].as_str().unwrap();
         ids.insert(username.clone(), id.to_owned());
     }
@@ -103,7 +111,70 @@ async fn list_users_returns_every_username() {
     );
     assert_user_cursors(&server, &owner, &ids).await;
     assert_people_filters_and_sort(&server, &owner, &ids).await;
+    let server = assert_roles_after_restarts(server, &ids).await;
     assert_alice_only_after_restart(server, &ids).await;
+}
+
+fn name_admin(config: &mut Value, username: &str) {
+    config["server_admins"] = json!([{"name": username, "username": username}]);
+}
+
+async fn admin_ids(server: &Server, tokens: &Value) -> BTreeSet<String> {
+    let page = list_page(
+        server,
+        tokens,
+        &namespace_path("/people"),
+        &[("role", "admin")],
+    )
+    .await;
+    assert_eq!(page["next_cursor"], Value::Null);
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn assert_roles_after_restarts(server: Server, ids: &BTreeMap<String, String>) -> Server {
+    let users: Vec<_> = ids
+        .keys()
+        .map(|name| (name.as_str(), TEST_PASSWORD))
+        .collect();
+    let directory = server.stop().await;
+    let server = Server::restart_with_users_configured(directory, &users, |config| {
+        name_admin(config, "alice");
+    })
+    .await;
+    let admin = login(&server, "user-24").await;
+    assert_eq!(
+        admin_ids(&server, &admin).await,
+        BTreeSet::from([ids["alice"].clone(), ids["user-24"].clone()])
+    );
+    let response = request(
+        &server,
+        &admin,
+        reqwest::Method::PATCH,
+        &namespace_path(&format!("/people/{}", ids["alice"])),
+        json!({"role": "member"}),
+    )
+    .await;
+    assert_eq!(response.status().as_u16(), 200);
+    assert_eq!(
+        admin_ids(&server, &admin).await,
+        BTreeSet::from([ids["user-24"].clone()])
+    );
+    let directory = server.stop().await;
+    let server = Server::restart_with_users_configured(directory, &users, |config| {
+        name_admin(config, "alice");
+    })
+    .await;
+    let admin = login(&server, "user-24").await;
+    assert_eq!(
+        admin_ids(&server, &admin).await,
+        BTreeSet::from([ids["alice"].clone(), ids["user-24"].clone()])
+    );
+    server
 }
 
 async fn assert_alice_only_after_restart(server: Server, ids: &BTreeMap<String, String>) {
@@ -116,10 +187,7 @@ async fn assert_alice_only_after_restart(server: Server, ids: &BTreeMap<String, 
     let after_items = after["items"].as_array().unwrap();
     assert_eq!(after_items.len(), 1);
     assert_eq!(after_items[0]["id"], ids["alice"]);
-    assert_person_item(
-        &after_items[0],
-        ("alice", "alice", Some("member"), 1, false),
-    );
+    assert_person_item(&after_items[0], ("alice", "alice", Some("admin"), 1, false));
     server.stop().await;
 }
 
@@ -326,7 +394,6 @@ async fn assert_people_filters_and_sort(
     owner: &Value,
     ids: &BTreeMap<String, String>,
 ) {
-    promote_person_admin(&server.directory, &ids["user-24"]).await;
     let admin = login(server, "user-24").await;
     rename_person(server, &admin, &ids["user-24"], "Mo Zedpha").await;
     rename_person(server, &admin, &ids["user-01"], "Beta").await;
@@ -672,15 +739,14 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     let alice_id = listed[0]["id"].as_str().unwrap().to_owned();
     let bob_id = listed[1]["id"].as_str().unwrap().to_owned();
     let initial_bob_added_at = listed[1]["added_at"].as_str().unwrap().to_owned();
-    assert_person_item(&listed[0], ("alice", "alice", Some("member"), 0, false));
+    assert_person_item(&listed[0], ("alice", "alice", Some("admin"), 0, false));
     assert_person_item(&listed[1], ("bob", "bob", Some("member"), 0, false));
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     let listed = walk(&server, &owner, &people, "1", 99).await;
     assert_person_item(&listed[1], ("bob", "bob", Some("member"), 1, false));
-    assert_people_write_refusals(&server, (&owner, &bob, &agent), (&people, &bob_id), &listed)
-        .await;
+    assert_people_write_refusals(&server, (&owner, &bob, &agent), &people, &listed).await;
     let task = create(&server, &agent, SPACE, "Historical work").await;
     let result = call(
         &server,
@@ -732,7 +798,7 @@ async fn assert_removed_bob_people(server: &Server, owner: &Value, people: &str)
     let former_items = with_former["items"].as_array().unwrap();
     assert_person_item(
         &former_items[0],
-        ("alice", "alice", Some("member"), 0, false),
+        ("alice", "alice", Some("admin"), 0, false),
     );
     assert_person_item(&former_items[1], ("bob", "bob", Some("member"), 0, true));
 }
@@ -743,7 +809,7 @@ async fn assert_renamed_robert(server: &Server, people: &str, alice_id: &str, bo
     let listed = walk(server, &owner, people, "1", 99).await;
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0]["id"], alice_id);
-    assert_person_item(&listed[0], ("alice", "alice", Some("member"), 1, false));
+    assert_person_item(&listed[0], ("alice", "alice", Some("admin"), 1, false));
     let robert_id = listed[1]["id"].as_str().unwrap();
     assert_ne!(robert_id, bob_id);
     assert_person_item(&listed[1], ("robert", "robert", Some("member"), 0, false));
@@ -793,48 +859,17 @@ async fn assert_readded_bob_cancels_prior_task(
 async fn assert_people_write_refusals(
     server: &Server,
     callers: (&Value, &Value, &Value),
-    target: (&str, &str),
+    people: &str,
     listed: &[Value],
 ) {
-    let (owner, bob, agent) = callers;
-    let (people, bob_id) = target;
-    let bob_path = format!("{people}/{bob_id}");
-    for (tokens, method, body, status, code, detail) in [
-        (
-            owner,
-            Method::DELETE,
-            json!({}),
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
-            "Only Team's admins change its people.",
-        ),
-        (
-            bob,
-            Method::DELETE,
-            json!({}),
-            StatusCode::CONFLICT,
-            "person.users_file",
-            "Team's people come from its Users file, so remove them there.",
-        ),
-        (
-            owner,
-            Method::PATCH,
-            json!({"role": "admin"}),
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
-            "Only Team's admins change its people.",
-        ),
-        (
-            agent,
-            Method::PATCH,
-            json!({"name": "Bob"}),
-            StatusCode::FORBIDDEN,
-            "caller.person_only",
-            "A person is required",
-        ),
-    ] {
+    let owner = callers.0;
+    let alice_path = format!("{people}/{}", listed[0]["id"].as_str().unwrap());
+    let bob_path = format!("{people}/{}", listed[1]["id"].as_str().unwrap());
+    for (tokens, method, path, body, status, code, detail) in
+        people_write_refusal_cases(callers, &alice_path, &bob_path)
+    {
         let problem = assert_problem(
-            request(server, tokens, method, &bob_path, body).await,
+            request(server, tokens, method, &path, body).await,
             status,
             code,
         )
@@ -843,6 +878,70 @@ async fn assert_people_write_refusals(
         assert_eq!(walk(server, owner, people, "1", 99).await, listed);
     }
     assert_invalid_idempotency_key(server, owner, people, &bob_path, listed).await;
+}
+
+fn people_write_refusal_cases<'a>(
+    (owner, bob, agent): (&'a Value, &'a Value, &'a Value),
+    alice_path: &str,
+    bob_path: &str,
+) -> [(
+    &'a Value,
+    Method,
+    String,
+    Value,
+    StatusCode,
+    &'static str,
+    &'static str,
+); 5] {
+    let users_file = "Team's people come from its Users file, so remove them there.";
+    let admins_only = "Only Team's admins change its people.";
+    [
+        (
+            owner,
+            Method::DELETE,
+            bob_path.to_owned(),
+            json!({}),
+            StatusCode::CONFLICT,
+            "person.users_file",
+            users_file,
+        ),
+        (
+            bob,
+            Method::DELETE,
+            bob_path.to_owned(),
+            json!({}),
+            StatusCode::CONFLICT,
+            "person.users_file",
+            users_file,
+        ),
+        (
+            bob,
+            Method::DELETE,
+            alice_path.to_owned(),
+            json!({}),
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+            admins_only,
+        ),
+        (
+            bob,
+            Method::PATCH,
+            bob_path.to_owned(),
+            json!({"role": "admin"}),
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+            admins_only,
+        ),
+        (
+            agent,
+            Method::PATCH,
+            bob_path.to_owned(),
+            json!({"name": "Bob"}),
+            StatusCode::FORBIDDEN,
+            "caller.person_only",
+            "A person is required",
+        ),
+    ]
 }
 
 async fn assert_invalid_idempotency_key(
