@@ -2129,6 +2129,7 @@ async fn save_agent_membership(
         account_id: Set(require_stored_id(caller.person_id())?),
         agent_id: Set(Some(agent)),
         agent_name: Set(Some(input.agent.name.clone())),
+        context_revision: Set(None),
         role: Set(role.as_str().into()),
         state: Set(state.into()),
         created_at: Set(existing.as_ref().map_or(now, |member| member.created_at)),

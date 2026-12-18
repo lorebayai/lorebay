@@ -1,12 +1,14 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
-    timestamp_with_time_zone_null, uuid,
+    timestamp_with_time_zone_null, uuid, uuid_null,
 };
 use sea_orm_migration::sea_orm::DbBackend;
 
 use super::identifiers::*;
-use super::{composite_fk, length};
+use super::{composite_fk, index, length};
+
+const MAX_PERSONAL_CONTEXT_LEN: u32 = 2_000;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -17,6 +19,14 @@ impl MigrationTrait for Migration {
         manager
             .create_table(knowledge(manager.get_database_backend()))
             .await?;
+        manager.create_table(personal_context()).await?;
+        for definition in personal_context_indexes() {
+            manager.create_index(definition).await?;
+        }
+        manager.create_table(personal_context_proposal()).await?;
+        for definition in personal_context_proposal_indexes() {
+            manager.create_index(definition).await?;
+        }
         Ok(())
     }
 }
@@ -108,4 +118,154 @@ fn knowledge_text_checks(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(length(SpaceKnowledge::DisplayName).between(1, 200)),
         ));
+}
+
+fn personal_context() -> TableCreateStatement {
+    use SpacePersonalContext as P;
+    Table::create()
+        .table(P::Table)
+        .col(uuid(P::Id).primary_key())
+        .col(uuid(P::TenantId))
+        .col(uuid(P::SpaceId))
+        .col(uuid(P::PersonId))
+        .col(uuid(P::ContextOwner))
+        .col(uuid(P::Revision))
+        .col(text(P::Text))
+        .col(uuid_null(P::WriterAgentId))
+        .col(uuid_null(P::ApprovedByPersonId))
+        .col(timestamp_with_time_zone(P::CreatedAt))
+        .col(timestamp_with_time_zone(P::UpdatedAt))
+        .check((
+            "space_personal_context_text_check",
+            length(P::Text).between(1, MAX_PERSONAL_CONTEXT_LEN),
+        ))
+        .index(
+            Index::create()
+                .name("space_personal_context_tenant_id_space_id_person_id_key")
+                .unique()
+                .col(P::TenantId)
+                .col(P::SpaceId)
+                .col(P::PersonId),
+        )
+        .index(
+            Index::create()
+                .name("space_personal_context_tenant_id_id_key")
+                .unique()
+                .col(P::TenantId)
+                .col(P::Id),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_personal_context_tenant_id_space_id_fkey",
+            P::Table,
+            (P::TenantId, P::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_personal_context_tenant_id_person_id_fkey",
+            P::Table,
+            (P::TenantId, P::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_personal_context_tenant_id_approved_by_person_id_fkey",
+            P::Table,
+            (P::TenantId, P::ApprovedByPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
+}
+
+fn personal_context_indexes() -> [IndexCreateStatement; 3] {
+    use SpacePersonalContext as P;
+    [
+        index(
+            "space_personal_context_tenant_id_context_owner_id_idx",
+            P::Table,
+            [P::TenantId, P::ContextOwner, P::Id],
+        ),
+        index(
+            "space_personal_context_tenant_id_revision_id_idx",
+            P::Table,
+            [P::TenantId, P::Revision, P::Id],
+        ),
+        index(
+            "space_personal_context_tenant_id_space_id_id_idx",
+            P::Table,
+            [P::TenantId, P::SpaceId, P::Id],
+        ),
+    ]
+}
+
+fn personal_context_proposal() -> TableCreateStatement {
+    use SpacePersonalContextProposal as P;
+    Table::create()
+        .table(P::Table)
+        .col(uuid(P::Id).primary_key())
+        .col(uuid(P::TenantId))
+        .col(uuid(P::SpaceId))
+        .col(uuid(P::PersonId))
+        .col(uuid(P::ContextOwner))
+        .col(uuid(P::Revision))
+        .col(text(P::Text))
+        .col(uuid(P::WriterAgentId))
+        .col(timestamp_with_time_zone(P::CreatedAt))
+        .check((
+            "space_personal_context_proposal_text_check",
+            length(P::Text).between(1, MAX_PERSONAL_CONTEXT_LEN),
+        ))
+        .index(
+            Index::create()
+                .name("space_personal_context_proposal_tenant_space_person_rev_key")
+                .unique()
+                .col(P::TenantId)
+                .col(P::SpaceId)
+                .col(P::PersonId)
+                .col(P::Revision),
+        )
+        .index(
+            Index::create()
+                .name("space_personal_context_proposal_tenant_id_id_key")
+                .unique()
+                .col(P::TenantId)
+                .col(P::Id),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_personal_context_proposal_tenant_id_space_id_fkey",
+            P::Table,
+            (P::TenantId, P::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_personal_context_proposal_tenant_id_person_id_fkey",
+            P::Table,
+            (P::TenantId, P::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
+}
+
+fn personal_context_proposal_indexes() -> [IndexCreateStatement; 3] {
+    use SpacePersonalContextProposal as P;
+    [
+        index(
+            "space_personal_context_proposal_tenant_id_context_owner_id_idx",
+            P::Table,
+            [P::TenantId, P::ContextOwner, P::Id],
+        ),
+        index(
+            "space_personal_context_proposal_tenant_id_revision_id_idx",
+            P::Table,
+            [P::TenantId, P::Revision, P::Id],
+        ),
+        index(
+            "space_personal_context_proposal_tenant_id_space_id_id_idx",
+            P::Table,
+            [P::TenantId, P::SpaceId, P::Id],
+        ),
+    ]
 }

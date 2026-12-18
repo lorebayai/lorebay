@@ -515,6 +515,35 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
 
       await setRole("admin");
     });
+
+    await test.step("an owner moves, restores and removes an entry", async () => {
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "onboarding")
+          .href,
+      );
+      await ownerKnowledge.moveToNewFolder("Onboarding", "Playbooks");
+      await expect(owners.page).toHaveURL(
+        /\/knowledge\/playbooks\/onboarding$/,
+      );
+      await expect(
+        owners.page.getByText("Complete workspace setup and tour the library."),
+      ).toBeVisible();
+
+      await ownerKnowledge.restoreFromHistory("Onboarding", 1);
+      await expect(owners.page).toHaveURL(
+        /\/knowledge\/playbooks\/onboarding$/,
+      );
+      await expect(
+        owners.page.getByText("Complete workspace setup first."),
+      ).toBeVisible();
+
+      await ownerKnowledge.removeEntry("Onboarding");
+      await expect(owners.page.getByText(/Removed by /i)).toBeVisible();
+      await owners.page
+        .getByRole("button", { name: "History", exact: true })
+        .click();
+      await expect(owners.page).toHaveURL(/\/playbooks\/onboarding\/history$/);
+    });
   } else {
     await test.step("the unreleased Knowledge page shows the link notice", async () => {
       await owners.page.goto(ownerKnowledge.address(org.slug, space.slug).href);

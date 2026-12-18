@@ -1088,13 +1088,15 @@ function KnowledgeLibrary(
           </PhoneWorkspaceFooter>
         )}
       {phone && pendingReview && (
-        <KnowledgeWaiting
-          waiting={pendingReview}
-          phone
-          onOpen={() => {
-            onReview(entry);
-          }}
-        />
+        <PhoneWorkspaceFooter>
+          <KnowledgeWaiting
+            waiting={pendingReview}
+            phone
+            onOpen={() => {
+              onReview(entry);
+            }}
+          />
+        </PhoneWorkspaceFooter>
       )}
       {phone && (
         <OverlayPresence

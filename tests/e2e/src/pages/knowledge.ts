@@ -79,7 +79,9 @@ export class KnowledgePage {
       submitLabel === "Publish" ? "Publish this change?" : "Ask for approval?";
     const confirm = this.page
       .getByRole("region", { name: confirmName, exact: true })
-      .or(this.page.getByRole("dialog", { name: confirmName, exact: true }));
+      .or(
+        this.page.getByRole("alertdialog", { name: confirmName, exact: true }),
+      );
     await confirm
       .getByRole("button", { name: submitLabel, exact: true })
       .click();
@@ -91,6 +93,86 @@ export class KnowledgePage {
     await expect(
       this.page.getByRole("button", { name: /^v1\b/ }),
     ).toBeVisible();
+  }
+
+  requestAddress(org: string, space: string, key: string): URL {
+    return at(this.web, `${org}/${space}/requests/${key}`);
+  }
+
+  reviewAddress(org: string, space: string): URL {
+    const url = this.address(org, space);
+    url.searchParams.set("view", "review");
+    return url;
+  }
+
+  async openReview(org: string, space: string): Promise<void> {
+    await this.page.goto(this.reviewAddress(org, space).href);
+    await expect(
+      this.page.getByRole("heading", { name: "Review", exact: true }),
+    ).toBeVisible();
+  }
+
+  async moveToNewFolder(entryName: string, folderName: string): Promise<void> {
+    await this.openEntryAction(entryName, "Edit entry");
+    await this.page.getByRole("combobox", { name: /^Folder\b/ }).click();
+    await this.page
+      .getByRole("option", { name: "New folder…", exact: true })
+      .click();
+    await this.page
+      .getByRole("textbox", { name: "New folder name", exact: true })
+      .fill(folderName);
+    await this.page
+      .getByRole("button", { name: "Use folder", exact: true })
+      .click();
+    await this.page
+      .getByRole("button", { name: "Publish", exact: true })
+      .click();
+    const confirm = this.page
+      .getByRole("region", { name: "Publish this change?", exact: true })
+      .or(
+        this.page.getByRole("alertdialog", {
+          name: "Publish this change?",
+          exact: true,
+        }),
+      );
+    await confirm.getByRole("button", { name: "Publish", exact: true }).click();
+  }
+
+  async restoreFromHistory(entryName: string, version: number): Promise<void> {
+    await this.openHistory(entryName);
+    await this.page
+      .getByRole("button", { name: new RegExp(`^v${String(version)}\\b`) })
+      .click();
+    await this.page
+      .getByRole("button", { name: "Restore", exact: true })
+      .click();
+    const confirm = this.page
+      .getByRole("region", { name: "Restore this version?", exact: true })
+      .or(
+        this.page.getByRole("alertdialog", {
+          name: "Restore this version?",
+          exact: true,
+        }),
+      );
+    await confirm.getByRole("button", { name: "Restore", exact: true }).click();
+  }
+
+  async removeEntry(entryName: string): Promise<void> {
+    await this.openEntryAction(entryName, "Remove entry");
+    await this.page
+      .getByRole("alertdialog", { name: "Remove this entry?", exact: true })
+      .getByRole("button", { name: "Remove", exact: true })
+      .click();
+  }
+
+  async declineWithReason(reason: string): Promise<void> {
+    await this.page
+      .getByRole("button", { name: "Decline…", exact: true })
+      .click();
+    await this.page.getByRole("button", { name: reason, exact: true }).click();
+    await this.page
+      .getByRole("button", { name: "Decline change", exact: true })
+      .click();
   }
 
   async expectNoEdit(entryName: string): Promise<void> {

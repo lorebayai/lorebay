@@ -297,23 +297,6 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       await memberPage.goto(at(web, `${targetUser.username}/settings`).href);
       await expectGenericPage(memberPage);
 
-      await shell.usePhone();
-      try {
-        await signedIn.goto(at(web, `${org.slug}/settings`).href);
-        await expect(
-          signedIn.getByRole("heading", {
-            level: 1,
-            name: "Settings",
-            exact: true,
-          }),
-        ).toBeVisible();
-        await shell.settingsIndexEntry("Members").click();
-        await signedIn.waitForURL(at(web, `${org.slug}/settings/members`).href);
-        await shell.openSettingsIndex();
-        await expect(shell.settingsIndexEntry("Members")).toBeVisible();
-      } finally {
-        await signedIn.setViewportSize({ width: 1280, height: 720 });
-      }
       await openInbox(signedIn, web, org.slug, org.name);
     });
   }

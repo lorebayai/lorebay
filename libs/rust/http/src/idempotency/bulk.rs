@@ -91,6 +91,11 @@ impl FreshItem {
         transaction: &DatabaseTransaction,
         outcome: &RecordedOutcome,
     ) -> Result<(), IdempotencyError> {
+        if outcome.erasure_entry_id.is_some() {
+            return Err(
+                DbErr::Custom("a bulk item records no erasure journal entry".into()).into(),
+            );
+        }
         let status =
             i16::try_from(outcome.status).map_err(|error| DbErr::Type(error.to_string()))?;
         ActiveModel {
@@ -168,6 +173,7 @@ pub async fn claim_item(
         return Ok(ItemClaim::Recorded(recorded_outcome(
             item.status,
             item.result_ids,
+            None,
         )?));
     }
     ActiveModel {

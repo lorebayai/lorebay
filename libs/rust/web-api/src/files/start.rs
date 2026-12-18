@@ -306,6 +306,7 @@ pub(super) async fn start<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 201_u16,
             result_ids: vec![Uuid::parse_str(&store.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((store, outcome))
     })

@@ -51,6 +51,8 @@ export async function cancelTaskAction(
       );
     try {
       const task = await call(cancelTask, cancel, { idempotencyKey });
+      if (task.outcome !== "done" || task.state !== "canceled")
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
       return { kind: "canceled", task };
     } catch (error) {
       if (
@@ -58,7 +60,10 @@ export async function cancelTaskAction(
         !(error instanceof WebApiError) ||
         error.kind !== "problem" ||
         error.status !== 422 ||
-        !error.fieldErrors?.some(({ field }) => field === "confirm")
+        error.code !== "validation.failed" ||
+        !error.fieldErrors?.some(
+          ({ field, code }) => field === "confirm" && code === "required",
+        )
       )
         throw error;
       const preview = cancelPreview.safeParse(error.preview);

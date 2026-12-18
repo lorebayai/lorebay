@@ -30,6 +30,7 @@ pub enum ScopeKind {
     Account,
     Export,
     File,
+    PersonalContext,
     Record,
     Space,
     Tenant,
@@ -411,6 +412,7 @@ impl ScopeKind {
             Self::Account => "account",
             Self::Export => "export",
             Self::File => "file",
+            Self::PersonalContext => "personal_context",
             Self::Record => "record",
             Self::Space => "space",
             Self::Tenant => "tenant",
@@ -424,7 +426,7 @@ impl ScopeKind {
 
     fn accepts_parent(self, parent: Self) -> bool {
         match self {
-            Self::Account | Self::Tenant => false,
+            Self::Account | Self::PersonalContext | Self::Tenant => false,
             Self::Export | Self::Record => matches!(parent, Self::Tenant | Self::Space),
             Self::File => matches!(parent, Self::Space | Self::Record),
             Self::Space => parent == Self::Tenant,

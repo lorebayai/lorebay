@@ -128,7 +128,10 @@ function addressAndBody(
     invalidInput();
   }
 
-  if (endpoint.method !== "GET")
+  const queried =
+    endpoint.method === "GET" ||
+    (endpoint.method === "DELETE" && endpoint.queryInput);
+  if (!queried)
     return { url, body: JSON.stringify(Object.fromEntries(remaining)) };
 
   for (const [name, value] of remaining) {

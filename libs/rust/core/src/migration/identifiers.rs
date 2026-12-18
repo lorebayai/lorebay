@@ -2,6 +2,7 @@ use sea_orm_migration::prelude::*;
 
 #[derive(DeriveIden)]
 pub(super) enum SpacePerson {
+    ContextOwner,
     CreatedAt,
     Id,
     Left,
@@ -52,6 +53,36 @@ pub(super) enum SpaceAgentFile {
     Text,
     TextSize,
     TextStorageKey,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpacePersonalContext {
+    ApprovedByPersonId,
+    ContextOwner,
+    CreatedAt,
+    Id,
+    PersonId,
+    Revision,
+    SpaceId,
+    Table,
+    TenantId,
+    Text,
+    UpdatedAt,
+    WriterAgentId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpacePersonalContextProposal {
+    ContextOwner,
+    CreatedAt,
+    Id,
+    PersonId,
+    Revision,
+    SpaceId,
+    Table,
+    TenantId,
+    Text,
+    WriterAgentId,
 }
 
 #[derive(DeriveIden)]
@@ -418,6 +449,7 @@ pub(super) enum Member {
     AdmittedAt,
     AgentId,
     AgentName,
+    ContextRevision,
     CreatedAt,
     Id,
     RemovedActorName,

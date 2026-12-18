@@ -136,6 +136,7 @@ fn scope_kind(value: &str) -> Result<ScopeKind, StorageError> {
     match value {
         "account" => Ok(ScopeKind::Account),
         "file" => Ok(ScopeKind::File),
+        "personal_context" => Ok(ScopeKind::PersonalContext),
         "record" => Ok(ScopeKind::Record),
         "space" => Ok(ScopeKind::Space),
         "tenant" => Ok(ScopeKind::Tenant),

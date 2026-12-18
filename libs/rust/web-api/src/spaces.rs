@@ -297,6 +297,7 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
             RecordedOutcome {
                 status: 200_u16,
                 result_ids: vec![id],
+                erasure_entry_id: None,
             },
         ))
     })
@@ -353,6 +354,7 @@ pub(crate) async fn create<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 201_u16,
             result_ids: vec![Uuid::parse_str(&space.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((space, outcome))
     })
@@ -505,6 +507,7 @@ pub(crate) async fn change<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![Uuid::parse_str(&space.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((space, outcome))
     })

@@ -30,6 +30,7 @@ pub struct Model {
     pub status: Option<i16>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub result_ids: Option<Json>,
+    pub erasure_entry_id: Option<Uuid>,
     pub received_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
 }

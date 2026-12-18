@@ -14,6 +14,7 @@ import {
   type TaskRecord,
   type TaskResultRecord,
 } from "../flows";
+import { newIdempotencyKey } from "../idempotency";
 import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
 
@@ -148,23 +149,34 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     }
   });
 
+  const waitingTitle = "Choose the status page host";
   const [waiting, lapsed, resumed] =
     await test.step("the agent asks about one task and goes quiet on two", async () => {
-      const waiting = await start("Choose the status page host");
+      const waiting = await start(waitingTitle);
       const spaces = toolRecord<{
         items: readonly { caller_person_id: string }[];
       }>(await agent.call("list_spaces", {}));
-      toolRecord(
+      const to = spaces.items[0]?.caller_person_id;
+      const question = toolRecord<{ key: string }>(
         await toolWrite(agent, "ask_question", {
           space_id: space.id,
-          to: spaces.items[0]?.caller_person_id,
+          to,
           question: "Should the status page stay on our own servers?",
           task_id: waiting.task_id,
           wait: true,
         }),
       );
+      const approval = toolRecord<{ key: string }>(
+        await toolWrite(agent, "ask_approval", {
+          space_id: space.id,
+          task_id: waiting.task_id,
+          to,
+          action: "Move the status page DNS record",
+          values: [{ name: "Target", value: "status.example.net" }],
+        }),
+      );
       return [
-        waiting,
+        { ...waiting, questionKey: question.key, approvalKey: approval.key },
         await start("Review the vendor contract"),
         await start("Rebuild the search index"),
       ] as const;
@@ -292,12 +304,20 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     }
   });
 
-  await test.step("the person confirms the server's preview and cancels a lapsed task from its page", async () => {
+  await test.step("the person dismisses a cancel preview, then previews and confirms a lapsed task from its page", async () => {
     const reason = "The vendor dropped out";
     await taskPage.open(org.slug, space.slug, lapsed.key);
     await taskPage.expectState("Working");
-    const dialog = await taskPage.openCancel("Review the vendor contract");
+    let dialog = await taskPage.openCancel("Review the vendor contract");
     await expect(taskPage.blockedCancel(dialog)).toBeDisabled();
+    await taskPage.cancelReason(dialog).fill(reason);
+    await taskPage.previewCancel(dialog, lapsed.key);
+    await taskPage.dismissCancel(dialog);
+    const kept = toolRecord<TaskRecord>(
+      await agent.call("get_task", { task_id: lapsed.task_id }),
+    );
+    expect(kept.state).toBe("working");
+    dialog = await taskPage.openCancel("Review the vendor contract");
     await taskPage.cancelReason(dialog).fill(reason);
     await taskPage.previewCancel(dialog, lapsed.key);
     await taskPage.confirmCancel(dialog);
@@ -330,5 +350,30 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     await taskPage.leaveRefusedCancel(dialog);
     await taskPage.expectState("Working");
     await taskPage.expectNoCancel("Rebuild the search index");
+  });
+
+  await test.step("old list and task addresses redirect after space rename and show both holds in panel and page", async () => {
+    const newSlug = `${space.slug}-renamed`;
+    const headers = {
+      "content-type": "application/json",
+      "idempotency-key": newIdempotencyKey(),
+    };
+    const path = `v1/namespaces/${org.slug}/spaces/${space.id}`;
+    const body = JSON.stringify({ slug: newSlug });
+    const renamed = await asPerson(discovery, session, path, {
+      method: "PATCH",
+      headers,
+      body,
+    });
+    expect(renamed.status).toBe(200);
+    const list = (s: string) => `${org.slug}/${s}/tasks?own=1&state=waiting`;
+    await taskPage.openAt(list(space.slug), list(newSlug));
+    const panel = await taskPage.openPanel(waiting.key, waitingTitle);
+    await taskPage.expectWaitingHolds(waiting, panel);
+    await taskPage.closePanel(panel, list(newSlug));
+    const taskPath = (s: string) => `${org.slug}/${s}/tasks/${waiting.key}`;
+    await taskPage.openAt(taskPath(space.slug), taskPath(newSlug));
+    await taskPage.expectTitle(waitingTitle);
+    await taskPage.expectWaitingHolds(waiting);
   });
 });

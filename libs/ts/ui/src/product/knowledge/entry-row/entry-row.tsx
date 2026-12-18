@@ -14,6 +14,7 @@ import { Tile } from "../../../primitives/tile";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { partClassName } from "../../../styles/part-class-name";
 import type { ActorIdentity } from "../../shared/actor-mark";
+import { personInitials } from "../../shared/person-initials";
 import styles from "./entry-row.module.css";
 
 export type EntryRowListProps = PartProps<"ul">;
@@ -63,7 +64,9 @@ function EntryActor({ actor }: { actor: EntryRowActor }) {
     <>
       <Avatar aria-hidden="true" size="xs">
         {actor.src && <AvatarImage src={actor.src} alt="" />}
-        <AvatarFallback>{actor.initials ?? initial}</AvatarFallback>
+        <AvatarFallback>
+          {actor.initials ?? personInitials(actor.name)}
+        </AvatarFallback>
       </Avatar>
       <VisuallyHidden>approved by {actor.name}</VisuallyHidden>
     </>

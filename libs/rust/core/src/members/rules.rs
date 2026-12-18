@@ -531,6 +531,7 @@ async fn save_person_member(
                 space_id: Set(space),
                 account_id: Set(person),
                 role: Set(role.as_str().to_owned()),
+                context_revision: Set(Some(Uuid::now_v7())),
                 created_at: Set(now),
                 updated_at: Set(now),
                 ..Default::default()

@@ -231,6 +231,7 @@ pub struct KnowledgeProposal {
     pub rationale: Option<String>,
     pub base_path: Option<String>,
     pub base_name: Option<String>,
+    pub base_name_explicit: bool,
     pub decided_by: Option<String>,
     pub decided_at: Option<i64>,
     pub reject_reason: Option<String>,
@@ -1009,6 +1010,7 @@ impl RequestProjection<'_> {
             base_name: child.base_path.as_ref().map(|path| {
                 super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref())
             }),
+            base_name_explicit: child.base_display_name.is_some(),
             decided_by: child
                 .decided_by
                 .map(|id| person_name(self.names, id))

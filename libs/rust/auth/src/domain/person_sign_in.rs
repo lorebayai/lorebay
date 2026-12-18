@@ -972,6 +972,7 @@ async fn log_out_cli(
             &RecordedOutcome {
                 status: 200_u16,
                 result_ids: vec![sign_in_id],
+                erasure_entry_id: None,
             },
         )
         .await?;
@@ -1018,6 +1019,7 @@ async fn log_out_session(
             &RecordedOutcome {
                 status: 200_u16,
                 result_ids: vec![session_id],
+                erasure_entry_id: None,
             },
         )
         .await?;

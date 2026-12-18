@@ -85,6 +85,7 @@ fn person() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpacePerson::CreatedAt))
         .col(timestamp_with_time_zone_null(SpacePerson::RemovedAt))
         .col(boolean(SpacePerson::Left).default(false))
+        .col(uuid(SpacePerson::ContextOwner))
         .col(text_null(SpacePerson::TakesOwnerless))
         .check(
             Expr::col(SpacePerson::TakesOwnerless)

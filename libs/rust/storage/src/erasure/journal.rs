@@ -26,7 +26,8 @@ use crate::entity::{
 };
 use crate::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
-    JOURNAL_ENTRY_MAX_BYTES, JOURNAL_TIMEOUT, JournalEntry, PurgeClass, Scope, StorageError,
+    JOURNAL_ENTRY_MAX_BYTES, JOURNAL_TIMEOUT, JournalEntry, PurgeClass, Scope, ScopeKind,
+    StorageError,
 };
 
 const JOURNAL_BATCH: u64 = 100;
@@ -88,6 +89,7 @@ impl TombstoneForm {
 }
 
 /// Journals unjournaled entries oldest first for the record and its tombstone owners.
+/// An empty `tombstone_ids` list journals only the record's own `entry_id`.
 /// Confirms all in one write; without `erasure_journal` it does nothing. Errors propagate.
 pub async fn journal_entry(
     database: &Database,
@@ -450,21 +452,39 @@ async fn apply_entry(
         TryInsertResult::Inserted(_) => (),
     }
     let erasures = replay_erasures(registry, form)?;
+    let reserved = registry.personal_context_name();
+    if let Some(name) = reserved
+        && let Some(part) = form.parts.get(name)
+    {
+        replay_part(tx, registry, name, part).await?;
+    }
     for (name, part) in &form.parts {
-        registry
-            .replay(name)
-            .ok_or_else(|| {
-                StorageError::InvalidScope(format!("unregistered erasure part: {name}"))
-            })?
-            .replay(tx, part)
-            .await?;
+        if reserved == Some(name.as_str()) {
+            continue;
+        }
+        replay_part(tx, registry, name, part).await?;
     }
     // Each tombstone locks its key root to leaf before recording the dependent purge row.
     for (id, erasure) in erasures {
-        erase_key(tx, &erasure, now).await?;
+        if erasure.scope.kind != ScopeKind::PersonalContext {
+            erase_key(tx, &erasure, now).await?;
+        }
         record_tombstone(tx, &erasure, form.id, TombstoneStamp { id, created_at }).await?;
     }
     Ok(true)
+}
+
+async fn replay_part(
+    tx: &DatabaseTransaction,
+    registry: &ErasureRegistry,
+    name: &str,
+    part: &Value,
+) -> Result<(), StorageError> {
+    registry
+        .replay(name)
+        .ok_or_else(|| StorageError::InvalidScope(format!("unregistered erasure part: {name}")))?
+        .replay(tx, part)
+        .await
 }
 
 fn replay_erasures(
@@ -484,6 +504,15 @@ fn replay_erasures(
             Ok((tombstone.id, erasure))
         })
         .collect::<Result<Vec<_>, StorageError>>()?;
+    if erasures
+        .iter()
+        .any(|(_, erasure)| erasure.scope.kind == ScopeKind::PersonalContext)
+        && !registry
+            .personal_context_name()
+            .is_some_and(|name| form.parts.contains_key(name))
+    {
+        return Err(StorageError::Corrupt);
+    }
     erasures.sort_by_key(|(_, erasure)| (lock_order(erasure.scope.kind), erasure.scope.id));
     Ok(erasures)
 }

@@ -365,7 +365,8 @@ async fn seed_core_read_fixture(
             for (id, tid, name, rem, left) in [(p1, org, "Removed", Some(now), false), (p2, org, "Left", None, true), (p3, t2, "Active", None, false)] {
                 db_insert! { tx, "space_person";
                     "id" => id, "tenant_id" => tid, "username" => id.to_string(), "name" => name,
-                    "name_folded" => name.to_ascii_lowercase(), "created_at" => now, "removed_at" => rem, "left" => left
+                    "name_folded" => name.to_ascii_lowercase(), "created_at" => now, "removed_at" => rem, "left" => left,
+                    "context_owner" => Uuid::now_v7()
                 };
             }
             for (id, name) in [(s1, "Admitted Space"), (s2, "Hidden Space")] {
@@ -378,7 +379,8 @@ async fn seed_core_read_fixture(
             }
             db_insert! { tx, "member";
                 "id" => Uuid::now_v7(), "tenant_id" => org, "space_id" => s1, "account_id" => person, "state" => "active",
-                "role" => "contributor", "admitted_at" => Some(now), "created_at" => now, "updated_at" => now
+                "role" => "contributor", "admitted_at" => Some(now), "created_at" => now, "updated_at" => now,
+                "context_revision" => Uuid::now_v7()
             };
             db_insert! { tx, "space_knowledge";
                 "id" => kw, "tenant_id" => org, "space_id" => s1, "number" => 1_i64, "path" => "doc.md",

@@ -51,9 +51,11 @@ pub async fn erase<C: ConnectionTrait>(
     let mut ordered: Vec<_> = erasures.iter().collect();
     ordered.sort_by_key(|erasure| (lock_order(erasure.scope.kind), erasure.scope.id));
     let mut ids = BTreeMap::new();
-    // Erased keys lock root to leaf, matching publishers.
+    // Erased keys lock root to leaf, matching publishers; private scopes hold no key row.
     for erasure in ordered {
-        erase_key(tx, erasure, now).await?;
+        if erasure.scope.kind != ScopeKind::PersonalContext {
+            erase_key(tx, erasure, now).await?;
+        }
         let id = record_tombstone(
             tx,
             erasure,
@@ -277,7 +279,8 @@ fn validate(
             .any(|erasure| erasure.scope.kind == ScopeKind::Export)
     {
         return Err(StorageError::InvalidScope(
-            "erasure requires tenant, account, space, record, file or version scopes".to_owned(),
+            "erasure requires tenant, account, space, record, file, version or personal_context scopes"
+                .to_owned(),
         ));
     }
     for erasure in erasures {
@@ -286,6 +289,17 @@ fn validate(
                 "unregistered erasure pair".to_owned(),
             ));
         }
+    }
+    if erasures
+        .iter()
+        .any(|erasure| erasure.scope.kind == ScopeKind::PersonalContext)
+        && !registry
+            .personal_context_name()
+            .is_some_and(|name| parts.contains_key(name))
+    {
+        return Err(StorageError::InvalidScope(
+            "personal_context erasure requires Core's part".to_owned(),
+        ));
     }
     for name in parts.keys() {
         if !registry
@@ -308,5 +322,6 @@ pub(super) fn lock_order(kind: ScopeKind) -> u8 {
         ScopeKind::Record => 2,
         ScopeKind::File => 3,
         ScopeKind::Export | ScopeKind::Version => 4,
+        ScopeKind::PersonalContext => 5,
     }
 }
