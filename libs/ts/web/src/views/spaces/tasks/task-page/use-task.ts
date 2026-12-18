@@ -37,6 +37,7 @@ import type {
 } from "../../requests/step-up/step-up-view";
 import type { DecisionDetails } from "../../requests/request";
 import {
+  isUnrequestedDelivery,
   questionBindingKey,
   taskDeclineDetails,
   taskResultFor,
@@ -500,7 +501,10 @@ export function useTask(
     (props.canDecideResult ??
       (canAccept || (canAnswer && request?.kind === "verdict")));
   const canRequestReview =
-    canAct && props.canRequestReview === true && request?.kind !== "verdict";
+    canAct &&
+    props.canRequestReview === true &&
+    isUnrequestedDelivery(base) &&
+    request?.kind !== "verdict";
   const decisionAsk =
     canAct &&
     (canAnswer || request?.kind === "prompt") &&

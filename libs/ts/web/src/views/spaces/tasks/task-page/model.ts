@@ -221,6 +221,17 @@ export interface Scene {
   comments: number;
 }
 
+export function isUnrequestedDelivery(
+  scene: Pick<Scene, "kind" | "word" | "status" | "noReviewerReason">,
+) {
+  return (
+    scene.kind === "delivered" &&
+    scene.word === "Delivered" &&
+    (!scene.status || scene.status === "delivered") &&
+    !scene.noReviewerReason
+  );
+}
+
 export interface TaskActor {
   initials?: string;
   /** Set for an agent, whose tool may not be known. */

@@ -27,7 +27,10 @@ import {
   type FileRecords,
 } from "../views/spaces/files/file-view/file-record";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
-import type { Tested } from "../views/spaces/tasks/task-page/model";
+import {
+  isUnrequestedDelivery,
+  type Tested,
+} from "../views/spaces/tasks/task-page/model";
 import type { Suggestion } from "../views/spaces/tasks/task-page/views";
 import { TaskPageView } from "../views/spaces/tasks/task-page/task-page-view";
 import type {
@@ -1166,11 +1169,14 @@ function TaskState({
           : sample.reviewers
       }
       canRequestReview={
-        (record?.canAct ?? sample.canAct) &&
-        scene.kind === "delivered" &&
-        scene.viewer === scene.sponsor
+        sample.canRequestReview ??
+        ((record?.canAct ?? sample.canAct) &&
+          isUnrequestedDelivery(scene) &&
+          scene.viewer === scene.sponsor)
       }
-      canDecideResult={record?.canReview ?? sample.canAct}
+      canDecideResult={
+        record?.canReview ?? sample.canDecideResult ?? sample.canAct
+      }
       content={{
         ...(servedSnapshot?.content ?? sample.content),
         history: outline?.history ?? sample.content.history,

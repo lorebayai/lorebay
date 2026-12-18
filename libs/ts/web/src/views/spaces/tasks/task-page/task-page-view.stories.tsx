@@ -1707,7 +1707,12 @@ export const CompareAttempts: Story = {
       await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
         1,
       );
+      await expect(view.getByText("Waiting on you")).toBeVisible();
     });
+    await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
+    await expect(
+      view.queryByRole("region", { name: "No review asked" }),
+    ).not.toBeInTheDocument();
     const versionSelect = await view.findByRole("combobox", {
       name: "Result version",
     });
@@ -1723,6 +1728,9 @@ export const CompareAttempts: Story = {
         view.getByText(/Needs the live staging link/u),
       ).toBeVisible();
     });
+    await expect(
+      view.queryByRole("region", { name: "No review asked" }),
+    ).not.toBeInTheDocument();
     await userEvent.click(versionSelect);
     await userEvent.click(
       await page.findByRole("option", { name: "Attempt 2 · Version 2" }),
@@ -1772,6 +1780,9 @@ export const NewAttemptInProgress: Story = {
     await expect(
       await view.findByRole("button", { name: "Check this" }),
     ).toBeEnabled();
+    await expect(
+      view.queryByRole("region", { name: "No review asked" }),
+    ).not.toBeInTheDocument();
   },
 };
 
@@ -1805,7 +1816,12 @@ export const CheckCouldNotBeSaved: Story = {
   name: "Check could not be saved",
   args: { state: "served-check-error" },
   async play(context) {
-    await submitFailedCheck(context);
+    const { view } = await submitFailedCheck(context);
+    await expect(view.getByText("Waiting on you")).toBeVisible();
+    await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
+    await expect(
+      view.queryByRole("region", { name: "No review asked" }),
+    ).not.toBeInTheDocument();
   },
 };
 

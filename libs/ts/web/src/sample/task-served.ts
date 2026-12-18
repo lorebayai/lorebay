@@ -133,9 +133,9 @@ const compareV2Scene: Scene = {
   spaceId: "crew",
   kind: "delivered",
   status: "to review",
-  word: "To review",
+  word: "Waiting on you",
   tone: "wait",
-  why: "Waiting on Elena · T-73 · Review · 1 h",
+  why: "1 h ago · v2 to review",
   key: "T-73",
   title: "Onboarding guide and portal redirect",
   space: "crew",
@@ -151,7 +151,7 @@ const compareV2Scene: Scene = {
     {
       id: "wait",
       label: "Waiting on",
-      value: "Elena",
+      value: "you",
       sub: "T-73 · Review · 1 h",
       keepSub: true,
       who: "Elena Ortiz",
@@ -213,7 +213,19 @@ const checkErrorScene: Scene = {
   key: "T-75",
   title: "Verify staging portal links",
   viewer: "Elena Ortiz",
+  why: "1 h ago · to review",
   headline: "Added staging links across every onboarding note.",
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "you",
+      sub: "T-75 · Review · 1 h",
+      keepSub: true,
+      who: "Elena Ortiz",
+    },
+  ],
 };
 
 export const servedReleased: ReadonlySet<string> = new Set(["space_pages"]);
@@ -1039,6 +1051,8 @@ export function servedSample<T extends object>(
   initialCheck?: string;
   initialTestedRow?: string;
   verifiedCount?: string;
+  canRequestReview?: boolean;
+  canDecideResult?: boolean;
   resultChoices?: readonly ResultChoice[];
 } {
   if (!Object.hasOwn(servedScenes, state)) return sample;
