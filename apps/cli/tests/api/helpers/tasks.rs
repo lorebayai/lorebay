@@ -264,8 +264,8 @@ pub async fn task_waiting_for_review(
     read_task(server, space, task["key"].as_str().unwrap()).await
 }
 
-pub async fn update_task(server: &Server, task: &Value, agent: &Value, changes: Value) {
-    call_task_tool(server, task, agent, "update_task", changes).await;
+pub async fn change_task(server: &Server, task: &Value, agent: &Value, changes: Value) {
+    call_task_tool(server, task, agent, "change_task", changes).await;
 }
 
 pub async fn task_id_from_show(server: &Server, space: &str, key: &str, mode: &str) -> String {

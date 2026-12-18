@@ -12,11 +12,14 @@ pub const TOOLS: &[&str] = &[
     "add_checkpoint",
     "ask_approval",
     "ask_question",
+    "cancel_task",
+    "change_task",
     "claim_task",
     "propose_knowledge",
     "create_space",
     "create_task",
     "decline_task",
+    "finish_task",
     "get_file",
     "get_file_url",
     "get_knowledge",
@@ -38,8 +41,8 @@ pub const TOOLS: &[&str] = &[
     "return_task",
     "review_task",
     "revise_request",
+    "start_task",
     "withdraw_request",
-    "update_task",
     "upload_file",
     "verify_task",
 ];
@@ -174,6 +177,9 @@ fn arguments(name: &str, target: &Target) -> Value {
         "create_space" => {
             json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})
         }
+        "start_task" => {
+            json!({"space_id":target.space["id"], "title":"foreign write"})
+        }
         "create_task" => {
             json!({"space_id":target.space["id"], "parent":target.task["task_id"], "title":"foreign write"})
         }
@@ -181,7 +187,13 @@ fn arguments(name: &str, target: &Target) -> Value {
         | "list_requests" => {
             json!({"space_id":target.space["id"]})
         }
-        "update_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
+        "change_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
+        "finish_task" => {
+            json!({"task_id":target.task["task_id"], "state":"done", "result":{"headline":"foreign write"}})
+        }
+        "cancel_task" => {
+            json!({"task_id":target.task["task_id"], "reason":{"code":"not_needed", "words":"foreign cancel"}})
+        }
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }

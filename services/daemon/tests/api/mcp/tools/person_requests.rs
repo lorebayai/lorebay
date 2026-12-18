@@ -21,7 +21,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
     call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id":task["task_id"], "state":"done", "result":{"headline":"Done"}}),
     )
     .await;

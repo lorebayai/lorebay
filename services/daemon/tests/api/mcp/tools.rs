@@ -26,7 +26,7 @@ mod update;
 const RULE_AGENT_ENDING: &str = "Follow this Rule. When it conflicts with what a person asks you, ask that person before acting.";
 
 #[tokio::test]
-async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
+async fn call_start_task_fails_with_error_result_when_argument_is_unknown() {
     let (server, person, agent) = tasks::setup().await;
     let malformed = (StatusCode::BAD_REQUEST, "validation.malformed");
     let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
@@ -43,7 +43,7 @@ async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
     ] {
         let mut arguments = body.clone();
         arguments["space_id"] = json!(server.space_id());
-        let error = call_error(&server, &agent, "create_task", arguments).await;
+        let error = call_error(&server, &agent, "start_task", arguments).await;
         assert_eq!(error["code"], "validation.failed");
         let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
         let problem = assert_problem(response, status, code).await;
@@ -446,7 +446,7 @@ async fn call_create_task_returns_task_id_and_key() {
     let refused = call_error(
         &server,
         &agent,
-        "create_task",
+        "start_task",
         json!({"space_id":server.space_id(),"title":"Unjoined"}),
     )
     .await;
@@ -485,16 +485,51 @@ async fn call_create_task_returns_task_id_and_key() {
     assert_eq!(rejoined["outcome"], "done");
     assert_eq!(rejoined["agent"]["name"], "Research agent");
     let title = "Research #K-999";
-    let created = call(
+    let missing_parent = call_error(
         &server,
         &agent,
         "create_task",
+        json!({"space_id":server.space_id(), "title":"Missing parent"}),
+    )
+    .await;
+    assert_eq!(missing_parent["code"], "validation.failed");
+    assert_eq!(
+        missing_parent["errors"],
+        json!([{"field":"parent", "code":"required", "detail":"`parent` is required."}])
+    );
+    let created = call(
+        &server,
+        &agent,
+        "start_task",
         json!({"space_id":server.space_id(), "title":title}),
     )
     .await;
+    assert_eq!(created["outcome"], "done");
     assert_eq!(created["key"], task_key(1));
     assert_eq!(created["task_title"], title);
+    assert_eq!(created["state"], "working");
+    assert_eq!(created["person"], "alice");
+    assert_eq!(created["holder"], "Research agent");
+    assert!(created["claim"].is_object());
     assert_eq!(created["task_id"].as_str().unwrap().len(), 26);
+    let planned = call(
+        &server,
+        &agent,
+        "create_task",
+        json!({"space_id":server.space_id(), "title":"Queued child", "parent":created["task_id"]}),
+    )
+    .await;
+    assert_eq!(planned["outcome"], "done");
+    assert_eq!(planned["task_title"], "Queued child");
+    assert_eq!(planned["state"], "planned");
+    assert_eq!(planned["holder"], Value::Null);
+    assert_eq!(planned["claim"], Value::Null);
+    assert_eq!(planned["planner"], "alice");
+    assert_eq!(planned["planner_agent_name"], "Research agent");
+    assert_eq!(
+        planned["parent"],
+        json!({"task_id":created["task_id"], "key":created["key"]})
+    );
     let task = tasks::read(&server, &person, &task_key(1)).await;
     assert_eq!(task["task_id"], created["task_id"]);
     assert_eq!(task["title"], title);
@@ -510,6 +545,14 @@ async fn call_create_task_returns_task_id_and_key() {
         .await,
         tasks::mcp_task(task)
     );
+    let invalid_parent_plan = call_error(
+        &server,
+        &agent,
+        "create_task",
+        json!({"space_id":server.space_id(), "title":"Bad parent", "parent":""}),
+    )
+    .await;
+    assert_eq!(invalid_parent_plan["code"], "not_found.generic");
     assert_multi_agent_selection(&server, &person, &agent, &prompt, &joined).await;
     server.stop().await;
 }
@@ -602,7 +645,7 @@ async fn assert_multi_agent_selection(
         call_error(
             server,
             agent,
-            "create_task",
+            "start_task",
             json!({"space_id":server.space_id(),"title":"Unselected identity"})
         )
         .await["code"],
@@ -669,7 +712,7 @@ async fn assert_multi_agent_selection(
     let agent_two_task = call(
         server,
         agent,
-        "create_task",
+        "start_task",
         json!({"space_id":server.space_id(),"title":"Second agent task","session_id":"sess-b"}),
     )
     .await;
@@ -798,7 +841,7 @@ async fn call_add_checkpoint_returns_task_title() {
         let created = call_version(
             &server,
             &agent,
-            "create_task",
+            "start_task",
             json!({"space_id":server.space_id(), "title":version}),
             version,
         )
@@ -1889,7 +1932,7 @@ async fn assert_session_space_delivery(server: &Server, agent: &Value, annual: &
     let ops_task = call(
         server,
         agent,
-        "create_task",
+        "start_task",
         json!({"space_id": ops["id"], "title": "Ops task", "session_id": "s-setup"}),
     )
     .await;
@@ -2187,7 +2230,7 @@ async fn seed_mcp_knowledge_and_proposal(
     let task = call(
         server,
         agent,
-        "create_task",
+        "start_task",
         json!({"space_id": annual["id"], "title": "Draft knowledge"}),
     )
     .await;

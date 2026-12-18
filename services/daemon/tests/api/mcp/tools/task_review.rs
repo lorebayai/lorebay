@@ -20,7 +20,7 @@ async fn claim_task_names_other_party_and_explains_final_states() {
     call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id":done_task["task_id"],"state":"done","result":{"headline":"Done"}}),
     )
     .await;
@@ -38,18 +38,23 @@ async fn claim_task_names_other_party_and_explains_final_states() {
     }
     for state in ["failed", "canceled"] {
         let task = tasks::create(&server, &agent, SPACE, "Final work").await;
-        let reason = if state == "canceled" {
-            json!({"code":"wont_do","words":"Stopped"})
+        if state == "canceled" {
+            call(
+                &server,
+                &agent,
+                "cancel_task",
+                json!({"task_id":task["task_id"],"reason":{"code":"wont_do","words":"Stopped"}}),
+            )
+            .await;
         } else {
-            json!("Stopped")
-        };
-        call(
-            &server,
-            &agent,
-            "update_task",
-            json!({"task_id":task["task_id"],"state":state,"reason":reason}),
-        )
-        .await;
+            call(
+                &server,
+                &agent,
+                "finish_task",
+                json!({"task_id":task["task_id"],"state":"failed","reason":"Stopped"}),
+            )
+            .await;
+        }
         let error = refused_claim(&server, &agent, &task).await;
         assert_eq!(error["code"], "task.state_invalid");
         let message = error["detail"].as_str().unwrap();
@@ -65,21 +70,20 @@ async fn claim_task_names_other_party_and_explains_final_states() {
 }
 
 #[tokio::test]
-async fn update_task_to_planned_refuses_before_and_after_work() {
+async fn draft_and_finish_tools_refuse_planned_state_by_schema() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Started work").await;
-    let before_work = call_error(
-        &server,
-        &agent,
-        "update_task",
-        json!({"task_id":task["task_id"], "state":"planned"}),
-    )
-    .await;
-    assert_eq!(before_work["code"], "task.state_invalid");
-    assert_eq!(
-        before_work["detail"],
-        "Operation is not allowed while the task is working; end the task instead"
-    );
+    for tool in ["change_task", "finish_task"] {
+        let before_work = call_error(
+            &server,
+            &agent,
+            tool,
+            json!({"task_id":task["task_id"], "state":"planned"}),
+        )
+        .await;
+        assert_eq!(before_work["code"], "validation.failed");
+        assert_eq!(before_work["errors"][0]["field"], "state");
+    }
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"
@@ -92,18 +96,17 @@ async fn update_task_to_planned_refuses_before_and_after_work() {
     )
     .await;
     let after_checkpoint = tasks::read(&server, &person, &task_key(1)).await;
-    let after_work = call_error(
-        &server,
-        &agent,
-        "update_task",
-        json!({"task_id":task["task_id"], "state":"planned"}),
-    )
-    .await;
-    assert_eq!(after_work["code"], "task.state_invalid");
-    assert_eq!(
-        after_work["detail"],
-        "Operation is not allowed while the task is working; end the task instead"
-    );
+    for tool in ["change_task", "finish_task"] {
+        let after_work = call_error(
+            &server,
+            &agent,
+            tool,
+            json!({"task_id":task["task_id"], "state":"planned"}),
+        )
+        .await;
+        assert_eq!(after_work["code"], "validation.failed");
+        assert_eq!(after_work["errors"][0]["field"], "state");
+    }
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await,
         after_checkpoint
@@ -111,11 +114,19 @@ async fn update_task_to_planned_refuses_before_and_after_work() {
     let ended = call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id":task["task_id"], "state":"done", "result":{"headline":"Done"}}),
     )
     .await;
     assert_eq!(ended["state"], "done");
+    let final_edit = call_error(
+        &server,
+        &agent,
+        "change_task",
+        json!({"task_id":task["task_id"], "title":"After done"}),
+    )
+    .await;
+    assert_eq!(final_edit["code"], "task.state_invalid");
     server.stop().await;
 }
 

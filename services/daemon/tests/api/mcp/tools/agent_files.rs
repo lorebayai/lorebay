@@ -63,7 +63,7 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
         let task = call_version(
             &server,
             &agent,
-            "create_task",
+            "start_task",
             json!({"space_id":server.space_id(),"title":version}),
             version,
         )
@@ -330,8 +330,8 @@ async fn call_upload_agent_file_refuses_publication_when_task_is_done() {
     let ended = call(
         &server,
         &agent,
-        "update_task",
-        json!({"task_id":task["task_id"],"title":"Paused upload","state":"done","result":{"headline":"Done"}}),
+        "finish_task",
+        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"}}),
     )
     .await;
     let error = call_error(
@@ -534,7 +534,7 @@ async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
             call(
                 server,
                 agent,
-                "update_task",
+                "finish_task",
                 json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"}}),
             )
             .await;
@@ -752,7 +752,7 @@ async fn create_other_space_task(server: &Server, person: &Value) -> (Value, Val
     let other_task = call(
         server,
         &other_agent,
-        "create_task",
+        "start_task",
         json!({"space_id": other_space["id"], "title": "Other task"}),
     )
     .await;
@@ -1166,7 +1166,7 @@ async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
     call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id": done_task["task_id"], "state": "done", "result": {"headline": "Done"}}),
     )
     .await;
@@ -1174,7 +1174,7 @@ async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
     call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id": failed_task["task_id"], "state": "failed", "reason": "Stopped"}),
     )
     .await;
@@ -1182,10 +1182,9 @@ async fn call_link_file_records_updates_reads_sanitizes_and_refuses() {
     call(
         &server,
         &agent,
-        "update_task",
+        "cancel_task",
         json!({
             "task_id": canceled_task["task_id"],
-            "state": "canceled",
             "reason": {"code": "not_needed", "words": "Dropped"}
         }),
     )
@@ -1224,7 +1223,7 @@ async fn upload_file_completion_by_another_session_returns_task_id() {
     let task = call(
         &server,
         &agent,
-        "create_task",
+        "start_task",
         json!({"space_id": server.space_id(), "title": "Cross-session upload", "session_id": "session-a"}),
     )
     .await;

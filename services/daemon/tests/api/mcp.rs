@@ -754,7 +754,10 @@ fn assert_task_tool_schema(tool: &Value, name: &str) {
                 properties["reason"]["properties"]["code"]["enum"],
                 json!(["duplicate", "not_needed", "stopped", "wont_do"])
             );
-            assert_eq!(properties["reason"]["properties"]["words"]["maxLength"], 2000);
+            assert_eq!(
+                properties["reason"]["properties"]["words"]["maxLength"],
+                2000
+            );
             assert_eq!(properties["side_effects"]["maxLength"], 20_000);
             assert!(properties.get("state").is_none());
         }

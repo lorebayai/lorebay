@@ -67,7 +67,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
   const { task_id, request } =
     await test.step("the agent's change waits for the person", async () => {
       const { task_id } = toolRecord<{ task_id: string }>(
-        await toolWrite(agent, "create_task", {
+        await toolWrite(agent, "start_task", {
           space_id: space.id,
           title: "Cut the release",
         }),
@@ -143,7 +143,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       items: readonly { caller_person_id: string }[];
     }>(await agent.call("list_spaces", {}));
     const task = toolRecord<TaskRecord>(
-      await toolWrite(agent, "create_task", {
+      await toolWrite(agent, "start_task", {
         space_id: space.id,
         title: "Confirm the release",
       }),

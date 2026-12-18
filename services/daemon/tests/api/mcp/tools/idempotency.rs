@@ -11,16 +11,21 @@ const KEY: &str = "0f3b1c52-7a44-4d19-9d3e-2f6a0c1b8e01";
 #[tokio::test]
 async fn write_tools_answer_first_outcome_when_call_is_resent() {
     let (server, person, agent) = tasks::setup().await;
-    let parent = tasks::create(&server, &agent, tasks::SPACE, "Planning work").await;
-    let arguments = json!({"space_id":server.space_id(), "title":"password=secret12", "parent":parent["task_id"], "idempotency_key":KEY});
-    let mut missing_space = arguments.clone();
+    tasks::space_member(&server, &person, reqwest::Method::POST, "admin").await;
+    let parent_args =
+        json!({"space_id":server.space_id(), "title":"password=secret12", "idempotency_key":KEY});
+    let mut missing_space = parent_args.clone();
     missing_space["space_id"] = json!(Uuid::now_v7());
     assert_eq!(
-        call_error(&server, &agent, "create_task", missing_space).await["code"],
+        call_error(&server, &agent, "start_task", missing_space).await["code"],
         "not_found.generic",
         "a refused write leaves its key free"
     );
-    let task = resend(&server, &agent, "create_task", arguments).await;
+    let parent = resend(&server, &agent, "start_task", parent_args).await;
+    assert_eq!(parent["state"], "working");
+    let plan_args = json!({"space_id":server.space_id(), "title":"Child password=secret12", "parent":parent["task_id"]});
+    let task = resend(&server, &agent, "create_task", plan_args).await;
+    assert_eq!(task["state"], "planned");
     let task_arguments = json!({"task_id":task["task_id"]});
     resend(&server, &agent, "claim_task", task_arguments.clone()).await;
     call(&server, &agent, "claim_task", task_arguments).await;
@@ -44,7 +49,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     let updated = resend(
         &server,
         &agent,
-        "update_task",
+        "change_task",
         json!({"task_id":task["task_id"], "result":{"headline":"Half done"}}),
     )
     .await;
@@ -62,11 +67,69 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     )
     .await;
     assert_eq!(revised["proposals"][0]["revision"], 2);
-    for (tool, count) in [("list_tasks", 2), ("list_requests", 1)] {
+    assert_withdraw_replay(&server, &agent, &request).await;
+    let finished = resend(
+        &server,
+        &agent,
+        "finish_task",
+        json!({"task_id":task["task_id"], "state":"done", "review":true, "result":{"headline":"Done cleanly"}}),
+    )
+    .await;
+    assert_eq!(finished["result_version"], 1);
+    assert_eq!(finished["review"], "unreviewed");
+    let canceled_target = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"Cancel replay"}),
+    )
+    .await;
+    let canceled = resend(
+        &server,
+        &agent,
+        "cancel_task",
+        json!({"task_id":canceled_target["task_id"], "reason":{"code":"not_needed", "words":"Superseded"}}),
+    )
+    .await;
+    assert_eq!(canceled["state"], "canceled");
+    assert_eq!(
+        call(
+            &server,
+            &agent,
+            "get_task",
+            json!({"task_id":canceled_target["task_id"]})
+        )
+        .await["state"],
+        "canceled"
+    );
+    let child_after = call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":task["task_id"], "include_results":true}),
+    )
+    .await;
+    assert_eq!(child_after["results"]["items"].as_array().unwrap().len(), 1);
+    let child_requests = call(
+        &server,
+        &agent,
+        "list_requests",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_eq!(
+        child_requests["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "result")
+            .count(),
+        1
+    );
+    for (tool, count) in [("list_tasks", 3), ("list_requests", 2)] {
         let page = call(&server, &agent, tool, json!({"space_id":server.space_id()})).await;
         assert_eq!(page["items"].as_array().unwrap().len(), count);
     }
-    assert_withdraw_replay(&server, &agent, &request).await;
     let outline = tasks::outline(&server, &person, task["key"].as_str().unwrap()).await;
     assert_eq!(outline.as_array().unwrap().len(), 1);
     server.stop().await;
@@ -108,18 +171,38 @@ async fn assert_link_file_replay(server: &Server, agent: &Value, task: &Value) {
 async fn write_tools_write_nothing_when_key_is_refused() {
     let (server, _, agent) = tasks::setup().await;
     let arguments = json!({"space_id":server.space_id(), "title":"First", "idempotency_key":KEY});
-    let task = call(&server, &agent, "create_task", arguments.clone()).await;
-    let mut default_spelled_out = arguments.clone();
-    default_spelled_out["planned"] = json!(false);
+    let task = call(&server, &agent, "start_task", arguments.clone()).await;
     assert_eq!(
-        call_error(&server, &agent, "create_task", default_spelled_out).await["code"],
+        call_error(
+            &server,
+            &agent,
+            "create_task",
+            json!({"space_id":server.space_id(), "title":"Missing parent", "idempotency_key":KEY}),
+        )
+        .await["code"],
         "validation.failed",
-        "the removed selector is rejected"
+        "validation refusal does not report key reuse"
     );
     let mut other_title = arguments.clone();
     other_title["title"] = json!("Second");
     for (tool, arguments) in [
-        ("create_task", other_title),
+        ("start_task", other_title.clone()),
+        (
+            "create_task",
+            json!({"space_id":server.space_id(), "title":"Child", "parent":task["task_id"], "idempotency_key":KEY}),
+        ),
+        (
+            "change_task",
+            json!({"task_id":task["task_id"], "title":"Edited", "idempotency_key":KEY}),
+        ),
+        (
+            "finish_task",
+            json!({"task_id":task["task_id"], "state":"done", "result":{"headline":"Done"}, "idempotency_key":KEY}),
+        ),
+        (
+            "cancel_task",
+            json!({"task_id":task["task_id"], "reason":{"code":"not_needed", "words":"Dropped"}, "idempotency_key":KEY}),
+        ),
         (
             "claim_task",
             json!({"task_id":task["task_id"], "idempotency_key":KEY}),
@@ -137,7 +220,7 @@ async fn write_tools_write_nothing_when_key_is_refused() {
     for key in [json!("first-write"), json!(""), json!(7), Value::Null] {
         let mut malformed = arguments.clone();
         malformed["idempotency_key"] = key;
-        let error = call_error(&server, &agent, "create_task", malformed).await;
+        let error = call_error(&server, &agent, "start_task", malformed).await;
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], "idempotency_key");
     }
@@ -220,7 +303,19 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
         assert!(!output.to_string().contains(secret));
     }
     let mut first = output["structuredContent"].clone();
-    if tool == "create_task" {
+    if tool == "start_task" {
+        let mut other = arguments.clone();
+        other["title"] = json!("Other title");
+        assert_eq!(
+            call_error(server, agent, tool, other).await["code"],
+            "idempotency.key_reused"
+        );
+        assert_eq!(first["task_title"], "password=[secret removed by Lorebay]");
+        assert_eq!(
+            first["removed"],
+            json!(["1 secret removed from T-1's title; rotate it."])
+        );
+    } else if tool == "create_task" {
         let mut changed_parent = arguments.clone();
         changed_parent["parent"] = json!("00000000000000000000000000");
         assert_eq!(
@@ -230,7 +325,7 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
         call(
             server,
             agent,
-            "update_task",
+            "finish_task",
             json!({"task_id":arguments["parent"],"state":"done","result":{"headline":"Done"}}),
         )
         .await;
@@ -240,7 +335,10 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
             call_error(server, agent, tool, fresh).await["code"],
             "task.state_invalid"
         );
-        assert_eq!(first["task_title"], "password=[secret removed by Lorebay]");
+        assert_eq!(
+            first["task_title"],
+            "Child password=[secret removed by Lorebay]"
+        );
         assert_eq!(
             first["removed"],
             json!(["1 secret removed from T-2's title; rotate it."])
@@ -258,10 +356,15 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
     first.as_object_mut().unwrap().remove("was_outdated");
     let repeated = call(server, agent, tool, arguments).await;
     assert!(repeated.get("removed").is_none());
+    assert!(repeated.get("say").is_none());
     let removed = first.as_object_mut().unwrap().remove("removed");
+    let say = first.as_object_mut().unwrap().remove("say");
     assert_eq!(repeated, first, "{tool} answers its first write");
     if let Some(removed) = removed {
         first["removed"] = removed;
+    }
+    if let Some(say) = say {
+        first["say"] = say;
     }
     first
 }
