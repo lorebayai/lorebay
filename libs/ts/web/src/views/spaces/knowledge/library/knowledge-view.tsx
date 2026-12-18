@@ -59,6 +59,7 @@ import {
   knowledgeHref,
   levelsAt,
   searchKnowledge,
+  syntheticRulesFolderId,
   type Entry,
   type Folder,
   type Location,
@@ -278,7 +279,9 @@ function KnowledgeLibrary(
     record?: Entry,
   ) {
     const rulesFolder =
-      !record && targetPath.length === 1 && targetPath[0] === "rules";
+      !record &&
+      targetPath.length === 1 &&
+      targetPath[0] === syntheticRulesFolderId;
     return allowedRouteHref(
       webBase,
       navigation,
@@ -423,7 +426,7 @@ function KnowledgeLibrary(
     asOf,
     availableEntries,
   };
-  const limit = at.id === "rules" && (
+  const limit = at.id === syntheticRulesFolderId && (
     <RulesLimit
       count={entryCount(at)}
       percent={props.ruleUse}

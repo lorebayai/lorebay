@@ -31,6 +31,7 @@ import {
   levelsAt,
   knowledgeFolderOptions,
   knowledgeHref,
+  syntheticRulesFolderId,
   totalReads,
   type Entry,
   type Folder,
@@ -360,13 +361,14 @@ function KnowledgeScenario({
     search = "",
   ) {
     const params = new URLSearchParams();
-    if (path[0] === "rules") params.set("view", "rules");
+    if (path[0] === syntheticRulesFolderId) params.set("view", "rules");
     if (search) params.set("q", search);
     if (order && order !== "name") params.set("sort", order);
     const suffix = params.size ? `?${params.toString()}` : "";
     return (
-      (path[0] === "rules" ? home : knowledgeHref(home, levelsAt(root, path))) +
-      suffix
+      (path[0] === syntheticRulesFolderId
+        ? home
+        : knowledgeHref(home, levelsAt(root, path))) + suffix
     );
   }
 
@@ -538,7 +540,7 @@ function KnowledgeScenario({
     if (pathname === home || pathname.startsWith(`${home}/`)) {
       const location =
         view === "rules"
-          ? { path: ["rules"] }
+          ? { path: [syntheticRulesFolderId] }
           : spaceKnowledgeLocation(
               root,
               pathname === home

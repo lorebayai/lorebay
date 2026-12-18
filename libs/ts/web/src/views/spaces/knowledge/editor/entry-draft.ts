@@ -57,15 +57,42 @@ export function seedDraft(entry: Entry, folder: string): Draft {
   };
 }
 
+export function slugifyKnowledgeSegment(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function customFolderPathSegments(folder: string): string[] | undefined {
+  const trimmed = folder.trim();
+  if (!trimmed || trimmed === "Knowledge") return [];
+  const rawParts = trimmed
+    .split("/")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const cleanParts = rawParts.map(slugifyKnowledgeSegment);
+  if (
+    rawParts.length === 0 ||
+    cleanParts.some((part) => !part || part === "." || part === "..")
+  ) {
+    return undefined;
+  }
+  return cleanParts;
+}
+
 export function sameEntryPath(
-  first: Pick<Draft, "folder" | "name">,
-  second: Pick<Draft, "folder" | "name">,
+  first: Pick<Draft, "folder" | "folderPath" | "name">,
+  second: Pick<Draft, "folder" | "folderPath" | "name">,
 ) {
   const normalized = (value: string) => value.trim().toLowerCase();
-  return (
-    normalized(first.folder) === normalized(second.folder) &&
-    normalized(first.name) === normalized(second.name)
-  );
+  const sameFolder =
+    first.folderPath !== undefined && second.folderPath !== undefined
+      ? sameFolderPaths(first.folderPath, second.folderPath, true)
+      : normalized(first.folder) === normalized(second.folder);
+  return sameFolder && normalized(first.name) === normalized(second.name);
 }
 
 export function ruleNote(spaceName: string) {
@@ -83,13 +110,20 @@ export const cleanPaste = (text: string) => {
   return { value, removed };
 };
 
-function sameFolderPaths(
+export function sameFolderPaths(
   first?: readonly string[],
   second?: readonly string[],
+  ignoreCase = false,
 ): boolean {
   if (first === undefined && second === undefined) return true;
   if (!first || !second || first.length !== second.length) return false;
-  return first.every((segment, index) => segment === second[index]);
+  return first.every((segment, index) => {
+    const other = second[index];
+    if (other === undefined) return false;
+    return ignoreCase
+      ? segment.toLowerCase() === other.toLowerCase()
+      : segment === other;
+  });
 }
 
 export function hasDraftChanges(draft: Draft, original: Draft): boolean {

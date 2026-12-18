@@ -26,8 +26,11 @@ import { Face } from "@lorebay/ui/space-list";
 import { useId, useRef, useState } from "react";
 import {
   cleanPaste,
+  customFolderPathSegments,
   hasDraftChanges,
   sameEntryPath,
+  sameFolderPaths,
+  slugifyKnowledgeSegment,
   ruleImpact,
   ruleNote,
   type Draft,
@@ -36,18 +39,6 @@ import type { Entry, KnowledgeFolderOption } from "../library/model";
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
-
-function sameFolderPath(
-  first?: readonly string[],
-  second?: readonly string[],
-): boolean {
-  return Boolean(
-    first &&
-    second &&
-    first.length === second.length &&
-    first.every((segment, index) => segment === second[index]),
-  );
-}
 
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
@@ -148,7 +139,7 @@ export function EntryEditor({
         .filter(({ id, proposed, canonicalPath }) => {
           if (proposed) return false;
           if (draft.folderPath !== undefined && canonicalPath !== undefined) {
-            return sameFolderPath(canonicalPath, draft.folderPath);
+            return sameFolderPaths(canonicalPath, draft.folderPath);
           }
           return folderOf(id) === draft.folder;
         })
@@ -264,11 +255,27 @@ export function EntryEditor({
           );
           return;
         }
+        const intendedSlug = slugifyKnowledgeSegment(draft.name);
         if (
           (creating || !sameEntryPath(draft, initial)) &&
-          entries.some(({ id, name }) =>
-            sameEntryPath({ folder: folderOf(id), name }, draft),
-          )
+          entries.some(({ id, name, slug, canonicalPath }) => {
+            if (
+              sameEntryPath(
+                { folder: folderOf(id), folderPath: canonicalPath, name },
+                draft,
+              )
+            ) {
+              return true;
+            }
+            return Boolean(
+              creating &&
+              draft.folderPath !== undefined &&
+              canonicalPath !== undefined &&
+              sameFolderPaths(canonicalPath, draft.folderPath, true) &&
+              intendedSlug &&
+              slug?.toLowerCase() === intendedSlug,
+            );
+          })
         ) {
           setError(
             "This entry’s path is taken. Choose a new name in its folder.",
@@ -392,10 +399,11 @@ export function EntryEditor({
               disabled={!newFolder.trim()}
               onClick={() => {
                 const name = newFolder.trim();
+                const customPath = customFolderPathSegments(name);
                 setCustomFolders((prev) =>
                   prev.includes(name) ? prev : [...prev, name],
                 );
-                update({ ...draft, folder: name, folderPath: undefined });
+                update({ ...draft, folder: name, folderPath: customPath });
                 setNamingFolder(false);
               }}
             >
