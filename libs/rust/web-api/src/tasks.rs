@@ -1675,8 +1675,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .review_words(task.review_words)
             .review_reason(task.review_reason)
             .review_revision(task.review_revision)
-            .review_request(task.review_request.map(TryInto::try_into).transpose()?)
-            .waiting_request(task.waiting_request.map(TryInto::try_into).transpose()?)
+            .review_request(task.review_request.map(Into::into))
+            .waiting_request(task.waiting_request.map(Into::into))
             .person(task.person)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
@@ -1775,20 +1775,18 @@ pub(crate) struct TaskWaitingRequestResponse {
     asked_at: ApiTime,
 }
 
-impl TryFrom<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
-    type Error = ApiProblem;
-
-    fn try_from(request: lorebay_core::TaskWaitingRequest) -> Result<Self, Self::Error> {
-        Ok(Self {
+impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
+    fn from(request: lorebay_core::TaskWaitingRequest) -> Self {
+        Self {
             id: request.id,
             key: request.key,
             kind: request.kind,
-            asked_at: api_time(request.asked_at)?,
+            asked_at: request.asked_at,
             waits_on: request.waits_on.map(|person| TaskWaitingPersonResponse {
                 id: person.id,
                 name: person.name,
             }),
-        })
+        }
     }
 }
 
@@ -1808,8 +1806,8 @@ impl TryFrom<TaskRead> for TaskResponse {
             .waiting_requests(
                 read.waiting_requests
                     .into_iter()
-                    .map(TaskWaitingRequestResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
+                    .map(TaskWaitingRequestResponse::from)
+                    .collect::<Vec<_>>(),
             )
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())

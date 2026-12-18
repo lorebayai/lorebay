@@ -95,6 +95,7 @@ export function TaskClient({
     () => {
       router.refresh();
     },
+    clock.now,
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref

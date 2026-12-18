@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 use std::collections::HashMap;
 use std::slice::from_ref;
 
+use lorebay_http::ApiTime;
 use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -293,7 +294,7 @@ pub struct TaskWaitingRequest {
     pub key: String,
     pub kind: String,
     pub waits_on: Option<TaskWaitingPerson>,
-    pub asked_at: i64,
+    pub asked_at: ApiTime,
 }
 
 #[derive(Clone, Debug)]
@@ -1586,7 +1587,7 @@ pub(super) fn waiting_request_record(
                 Ok::<_, DbErr>(TaskWaitingPerson { id, name })
             })
             .transpose()?,
-        asked_at: wire_time(row.created_at),
+        asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
     })
 }
 

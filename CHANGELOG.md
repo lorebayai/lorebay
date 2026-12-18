@@ -8,6 +8,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
+  `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
+  `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
+  omitted when absent) on `waiting` tasks with an active holding request;
+  OpenAPI `TaskSummaryResponse` and `TaskResponse` expose optional
+  `waiting_request`. **Breaking (Library):** `lorebay_core::Task` and
+  `lorebay_core::TaskSummary` add the public field `waiting_request:
+  Option<TaskWaitingRequest>`.
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
   `upload_file` completion responses include `task_id` so `PostToolUse` tracks

@@ -334,7 +334,7 @@ export const readTaskOutline = {
 const taskRequestScope = scope.extend({ request: z.string() });
 const requestWriteResult = z.looseObject({
   outcome: z.enum(["done", "waiting", "partly_done"]),
-  hold: requestHold.optional(),
+  hold: requestHold.nullable().optional(),
   detail: z.string().optional(),
 });
 
