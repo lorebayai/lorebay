@@ -65,7 +65,98 @@ pub async fn accounts(
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
     device(server, fixture, ledger).await?;
+    notification_settings(server, fixture, &alice_cli, ledger).await?;
     cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
+}
+
+async fn notification_settings(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    alice_cli: &TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let has_email = discovery(server).await?["capabilities"]["notifier_channels"]
+        .as_array()
+        .is_some_and(|channels| channels.iter().any(|channel| channel == "email"));
+    let path = "/v1/me/notification-settings";
+    if !has_email {
+        settings_without_email(server, fixture, path).await?;
+    } else {
+        settings_with_email(server, fixture, alice_cli, path).await?;
+    }
+    record(ledger, "GET", path);
+    record(ledger, "PATCH", path);
+    Ok(())
+}
+
+async fn settings_without_email(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    path: &str,
+) -> Result<()> {
+    for response in [
+        server
+            .request(Method::GET, path, Some(&fixture.alice.browser))
+            .send()
+            .await?,
+        server
+            .request(Method::PATCH, path, Some(&fixture.bob.browser))
+            .json(&json!({"waiting_on_you":"off"}))
+            .send()
+            .await?,
+        server
+            .request(Method::PATCH, path, None)
+            .json(&json!({"unsubscribe_token":"invalid"}))
+            .send()
+            .await?,
+    ] {
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn settings_with_email(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    alice_cli: &TokenHandle,
+    path: &str,
+) -> Result<()> {
+    let alice_before = read(server, path, &fixture.alice.browser).await?;
+    ensure!(
+        read(server, path, alice_cli).await? == alice_before,
+        "CLI read diverged for Alice settings"
+    );
+    let response = server
+        .request(Method::PATCH, path, Some(&fixture.bob.browser))
+        .json(&json!({"waiting_on_you":"off"}))
+        .send()
+        .await?;
+    ensure!(response.status() == StatusCode::OK, "Bob settings write");
+    ensure!(
+        read(server, path, &fixture.alice.browser).await? == alice_before,
+        "foreign notification settings changed Alice"
+    );
+    let invalid = server
+        .request(Method::PATCH, path, None)
+        .json(&json!({"unsubscribe_token":"invalid"}))
+        .send()
+        .await?;
+    problem(
+        invalid,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "notifications.unsubscribe_token_invalid",
+    )
+    .await?;
+    ensure!(
+        read(server, path, &fixture.alice.browser).await? == alice_before,
+        "unsubscribe refusal changed Alice"
+    );
+    Ok(())
 }
 
 async fn profiles(

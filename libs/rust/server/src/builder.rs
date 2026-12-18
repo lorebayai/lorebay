@@ -892,6 +892,7 @@ fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.jobs.clone());
     parts.insert(config.live.clone());
     parts.insert(config.notifications.clone());
+    parts.insert(lorebay_notifications::DigestTimer(config.timers.digest));
     parts.insert(config.previews.clone());
     parts.insert(config.org.clone());
     parts.insert(config.notifier.clone());

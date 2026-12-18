@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::env;
 use std::fs;
 use std::mem::take;
@@ -33,16 +33,16 @@ use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_notifications::{
-    Channel, Delivery, DeliverySettings, DeliveryWorker, EmailClass, NoDigestSections,
+    Channel, Delivery, DeliverySettings, DeliveryWorker, EmailClass, NoDigestSections, NoNotifier,
     NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory, RenderContext,
-    RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, inbox_routes,
+    RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes,
 };
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, Scope, ScopeKind,
     default_blob_store,
 };
 use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
-use lorebay_types::{Bases, Clock, Parts, Secret, Surface, SystemClock};
+use lorebay_types::{Bases, Clock, Parts, Released, Secret, Surface, SystemClock};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DeriveIden};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
@@ -344,6 +344,14 @@ impl InboxHarness {
             .body(Body::empty())?;
         let app = InboxApp {
             auth: self.auth.clone(),
+            notifications: NotificationsState::builder()
+                .clock(self.auth.clock.clone())
+                .database(self.auth.database.clone())
+                .library(self.auth.library.clone())
+                .notifier(Arc::new(NoNotifier) as Arc<dyn Notifier>)
+                .registry(Arc::new(TypeRegistry::new(core_types())?))
+                .released(Released::builder().surfaces(HashSet::new()).build())
+                .build(),
         };
         let response = inbox_routes().with_state(app).oneshot(request).await?;
         let status = response.status();
@@ -718,6 +726,7 @@ pub(super) fn request_facts() -> Result<RequestFacts> {
 #[builder(field_defaults(setter(into)))]
 struct InboxApp {
     auth: AuthState,
+    notifications: NotificationsState,
 }
 
 impl FromRef<InboxApp> for AuthState {
@@ -727,8 +736,8 @@ impl FromRef<InboxApp> for AuthState {
 }
 
 impl FromRef<InboxApp> for NotificationsState {
-    fn from_ref(_state: &InboxApp) -> Self {
-        Self::default()
+    fn from_ref(state: &InboxApp) -> Self {
+        state.notifications.clone()
     }
 }
 

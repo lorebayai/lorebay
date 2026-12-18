@@ -20,6 +20,8 @@ export interface Facts {
   readonly taskClaimLeaseMs?: number;
   /** How long the account store waits before it sends an email again, in milliseconds. */
   readonly resendCooldownMs?: number;
+  /** How long a digest period lasts on this target, in milliseconds. */
+  readonly digestPeriodMs?: number;
 }
 
 export interface Person {

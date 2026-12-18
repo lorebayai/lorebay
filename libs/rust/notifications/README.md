@@ -36,29 +36,27 @@ Each copy has 24 hours to send from its original slot.
 `list_inbox` lists tenant and account candidates by descending ID, with exact
 space, kind key and agent filters. Stored kinds outlive their declarations.
 `unread_count` takes visible spaces, with account updates and space removals;
-`inbox_routes()` serves browser-session counts; `openapi()` describes them. `find_update` finds
-an account's canonical code across namespaces. Check account, namespace and
-update access before exposing or marking updates. Render fields in
-`RenderContext` with names from `with_moment_facts`, the reader's Profile zone,
-release gates, email capability, optional web base and namespace slugs.
+`inbox_routes()` serves browser-session counts; `settings_routes()` serves
+`GET`/`PATCH /me/notification-settings` (bearer settings and signed-out
+`unsubscribe_token`; `501` without email, `422 notifications.unsubscribe_token_invalid`
+when unaccepted); `openapi()` describes them. `state(parts)` reads Config and
+`DigestTimer`. `find_update` finds canonical codes across namespaces; check access
+before exposing or marking updates. Render fields in `RenderContext` with
+`with_moment_facts`, Profile zone, release gates, email capability, web base and
+namespace slugs.
 
-Use `mark_read` and `mark_unread` with the account, update IDs and bus.
-Account-wide updates share read state across namespaces. Read and set Digest and
-Waiting on You with `notification_preferences` and
-`set_notification_preference`. Both default to `On`, which clears an override.
-`set_digest_setting` stores the schedule and email choice together; `digest_defaults_consumer`, `ensure_digest_settings_in` and `backfill_digest_settings` initialize `Daily` 08:00 `skip_quiet` defaults for Personal creations and existing accounts while skipping deleting or erased accounts and preserving existing settings.
+Use `mark_read` and `mark_unread` with account, update IDs and bus. Read and
+set Digest and Waiting on You with `notification_preferences` and
+`set_notification_preference` (`On` clears overrides). `set_digest_setting`,
+`digest_defaults_consumer`, `ensure_digest_settings_in` and `backfill_digest_settings`
+manage schedules and initialize `Daily` 08:00 `skip_quiet` defaults for active accounts.
 
-Codes are account-scoped, with lowercase `up_` and 4 to 8 Crockford base32
-characters. `parse_update_code` accepts surrounding whitespace and an optional
-prefix and normalizes case and `o`, `i` and `l`. At the Inbox boundary require
-the prefix and 4 to 8 code characters, case-insensitively, before normalization.
+Codes use lowercase `up_` + 4–8 Crockford base32 characters (`parse_update_code`
+normalizes whitespace, optional prefix, case and `o`/`i`/`l`).
 
-Register `NotificationRetentionJob` with the same bus and clock and `LibraryState` in the runner's `Parts`. It expires
-updates by event time in bounded batches after 90 days and queues an Inbox
-hint per affected account. It clears read state when the last generation
-disappears, holds codes at least 90 more days and keeps held counts accurate. It prunes event intents after their source disappears and slot intents after expiry.
-Auth's previous addresses are removed after active intake fully applies their events, excluding partial and unapplied parked events, even without email sending.
-Give `retention_rules` (batch windows, assigned relay items) to `RetentionJob` and `purge_functions` to the erasure registry.
+`NotificationRetentionJob` expires 90-day updates, clears read state, holds
+codes 90+ days, prunes old intents, removes auth's previous addresses after active
+intake, and registers `retention_rules` and `purge_functions` with storage.
 
 Run the checks from the repository root. Postgres integration needs Docker.
 

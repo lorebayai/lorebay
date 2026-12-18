@@ -11,7 +11,7 @@ use axum::Router;
 use axum::extract::FromRef;
 use chrono::{DateTime, TimeDelta, Utc};
 use jiff::tz::TimeZone;
-use lorebay_auth::{AccountInbound, AuthState, OutsideAccount, SignUpMode};
+use lorebay_auth::{AccountInbound, AuthState, OutsideAccount, SignUpMode, delete_account};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Event, NotificationObjectKind, NotificationReadCandidate,
     NotificationReadDecision, active_tenant_links_in, read_notifications_in,
@@ -19,17 +19,17 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{
-    Action, DeliveryState, DigestFrequency, DigestSetting, EmailRule, Fields, HostKind, InboxQuery,
-    KindGroup, NotificationClass, NotificationType, NotifierAdapter, QuietDays, RenderContext,
-    RenderedText, TypeHandler, UpdateKind, list_deliveries, list_inbox, notification_instances,
-    set_digest_setting,
+    Action, Choice, DeliveryState, DigestFrequency, DigestSetting, EmailRule, Fields, HostKind,
+    InboxQuery, KindGroup, NotificationClass, NotificationType, NotifierAdapter, QuietDays,
+    RenderContext, RenderedText, TypeHandler, UpdateKind, list_deliveries, list_inbox,
+    notification_instances, notification_preferences, set_digest_setting,
 };
 use lorebay_server::{AppState, Server, ServerBuilder, ServerConfig};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
     purge_functions as storage_purge_functions,
 };
-use lorebay_testkit::MailStub;
+use lorebay_testkit::{MailStub, RecordedMail};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, OnConflict, Query, SelectStatement, SimpleExpr};
 use sea_orm::{
@@ -38,8 +38,10 @@ use sea_orm::{
 use serde_json::json;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
+use url::Url;
 use uuid::Uuid;
 
+use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{Fixture, browser_session, users_file_builder, write_users_file};
 use crate::listeners::{configure, serve};
 
@@ -214,19 +216,38 @@ async fn verify_berlin_slot_and_mixed_batch(
     let request_id = seed_short_digest_and_mixed_batch(&cfg, account).await?;
     sleep(Duration::from_millis(3100)).await;
 
-    let (work_serving, _, work_auth) = serve_auth(Server::builder(cfg)).await?;
+    let (work_serving, internal, work_auth) = serve_auth(Server::builder(cfg)).await?;
+    let mail = wait_berlin_mail(stub).await?;
+    assert_berlin_deliveries(stub, &work_auth, account, request_id).await?;
+    verify_deleting_account_unsubscribe(internal, &work_auth, account, &mail).await?;
+    work_serving.abort();
+    let _ = work_serving.await;
+    Ok(())
+}
+
+async fn wait_berlin_mail(stub: &MailStub) -> Result<RecordedMail> {
     wait_for(|| async {
         let m = stub.messages();
         let sec = m
             .iter()
             .any(|x| x.to.as_deref() == Some("alice-c@example.com"));
-        let dig = m.iter().any(|x| {
-            x.domain == "act.example.com" && x.to.as_deref() == Some("alice-d@example.com")
-        });
-        Ok((sec && dig).then_some(()))
+        let dig = m
+            .iter()
+            .find(|x| {
+                x.domain == "act.example.com" && x.to.as_deref() == Some("alice-d@example.com")
+            })
+            .cloned();
+        Ok(sec.then_some(dig).flatten())
     })
-    .await?;
+    .await
+}
 
+async fn assert_berlin_deliveries(
+    stub: &MailStub,
+    work_auth: &AuthState,
+    account: Uuid,
+    request_id: Uuid,
+) -> Result<()> {
     sleep(Duration::from_millis(200)).await;
     let msgs = stub.messages();
     let dig_mails: Vec<_> = msgs
@@ -250,10 +271,48 @@ async fn verify_berlin_slot_and_mixed_batch(
         .filter(|d| d.purpose == "digest" && d.state == DeliveryState::Sent)
         .collect();
     let dig_keys: HashSet<_> = dig_sent.iter().map(|d| &d.source_key).collect();
+    assert!(!dig_keys.is_empty());
     assert_eq!(dig_sent.len(), dig_keys.len());
     assert_eq!(dig_mails.len(), dig_keys.len());
-    work_serving.abort();
-    let _ = work_serving.await;
+    Ok(())
+}
+
+async fn verify_deleting_account_unsubscribe(
+    internal: SocketAddr,
+    auth: &AuthState,
+    account: Uuid,
+    mail: &RecordedMail,
+) -> Result<()> {
+    let link = mail
+        .fields
+        .get("h:List-Unsubscribe")
+        .context("unsubscribe header")?;
+    let token = Url::parse(link.trim_matches(['<', '>']))?
+        .query_pairs()
+        .find_map(|(k, v)| (k == "token").then(|| v.into_owned()))
+        .context("token query parameter")?;
+    delete_account(auth, account).await?;
+    let res = mounted_request(
+        internal,
+        (
+            "PATCH",
+            "/v1/me/notification-settings",
+            None,
+            "Content-Type: application/json\r\n",
+            &json!({"unsubscribe_token": token}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(
+        mounted_body(&res, 200),
+        json!({"outcome": "done", "category": "digest"})
+    );
+    assert_eq!(
+        notification_preferences(auth.database.connection(), account)
+            .await?
+            .digest,
+        Choice::On
+    );
     Ok(())
 }
 

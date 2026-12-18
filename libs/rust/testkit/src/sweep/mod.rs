@@ -172,6 +172,7 @@ macro_rules! isolation_sweep {
             BindAgentSession => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             ChangeKnowledgeEntry => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),
             ChangeMember => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),
+            ChangeNotificationSettings => $crate::IsolationWriteDriver::Http("PATCH", "/v1/me/notification-settings"),
             ChangePerson => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/people/{person}"),
             ChangePersonGrants => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             ChangeProfile => $crate::IsolationWriteDriver::Http("POST", "/v1/me/username/accept"),

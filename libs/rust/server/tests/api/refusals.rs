@@ -27,6 +27,7 @@ use crate::helpers::{Fixture, host_job, write_users_file};
 
 const MOUNTED_PATHS: &[&str] = &[
     "/v1/discovery",
+    "/v1/me/notification-settings",
     "/v1/namespaces/team",
     "/v1/sign-in",
     "/oauth/token",
@@ -437,15 +438,17 @@ async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key(
     };
     let mut config = fixture.config.clone();
     config.data_directory = fixture.directory.path().join("refused");
-    let core = Server::builder(config.clone())
-        .problem_codes(vec![declared("not_found.generic")])
-        .build()
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(core.downcast_ref::<ServerError>(), Some(ServerError::HostProblemCodeInCoreCategory { code }) if code == "not_found.generic")
-    );
-    assert!(core.to_string().contains("not_found.generic"));
+    for code in ["not_found.generic", "notifications.taken"] {
+        let core = Server::builder(config.clone())
+            .problem_codes(vec![declared(code)])
+            .build()
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(core.downcast_ref::<ServerError>(), Some(ServerError::HostProblemCodeInCoreCategory { code: actual }) if actual == code)
+        );
+        assert!(core.to_string().contains(code));
+    }
     let twice = Server::builder(config)
         .problem_codes(vec![declared("ref.taken"), declared("ref.taken")])
         .build()

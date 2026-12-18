@@ -331,7 +331,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     live presence focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "account_deletion appearance
-    single_key_shortcuts notifications unsubscribe inbox personal_spaces";
+    single_key_shortcuts inbox personal_spaces";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     previews rich_previews seen_state knowledge_search file_search space_looks
@@ -1292,6 +1292,9 @@ async fn assert_release_documents() {
         json!({}),
         json!({"web_api":false}),
         json!({"profile":false}),
+        json!({"notifications":false}),
+        json!({"unsubscribe":false}),
+        json!({"notifications":false,"unsubscribe":false}),
         json!({"sign_in":false}),
         json!({"sign_in_security":false}),
         json!({"sign_in":false,"sign_in_security":false}),
@@ -1321,6 +1324,7 @@ async fn assert_release_documents() {
         assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
         assert_documented_routes(public.unwrap(), internal, &discovery, DOCUMENTED_ROUTES).await;
         assert_current_session_surface(internal, &discovery).await;
+        assert_settings_basic_auth(internal, &overrides).await;
         serving.abort();
         let _ = serving.await;
         fixture.close().await;
@@ -1328,12 +1332,12 @@ async fn assert_release_documents() {
 }
 
 fn surfaces_on(discovery: &Value, surfaces: &str) -> bool {
-    surfaces.split(',').all(|surface| {
-        surface == "-"
-            || discovery["surfaces"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(surface))
+    let listed = discovery["surfaces"].as_array().unwrap();
+    surfaces.split(',').all(|group| {
+        group == "-"
+            || group
+                .split('|')
+                .any(|surface| listed.contains(&json!(surface)))
     })
 }
 
@@ -1382,6 +1386,16 @@ async fn assert_config_documents(
                 !public_only
             );
         }
+        if overrides["notifications"] == false {
+            assert!(!document["components"]["schemas"]["NotificationSettingsResponse"].is_object());
+            assert!(
+                !document["components"]["schemas"]["ChangeNotificationSettingsRequest"].is_object()
+            );
+        }
+        if overrides["unsubscribe"] == false {
+            assert!(!document["components"]["schemas"]["UnsubscribeResponse"].is_object());
+            assert!(!document["components"]["schemas"]["UnsubscribeTokenRequest"].is_object());
+        }
         if public_only {
             if let Some(previous) = &previous {
                 assert_eq!(previous, &document);
@@ -1400,6 +1414,12 @@ fn expected_operations(routes: &str, discovery: &Value, public_only: bool) -> BT
                 .then(|| format!("{} {}", columns[0], columns[1]))
         })
         .collect()
+}
+
+fn email_offered(discovery: &Value) -> bool {
+    discovery["capabilities"]["notifier_channels"]
+        .as_array()
+        .is_some_and(|channels| channels.contains(&json!("email")))
 }
 
 async fn assert_documented_routes(
@@ -1430,31 +1450,49 @@ async fn assert_documented_routes(
                 mounted_body(&response, 404);
                 continue;
             }
-            let disabled = columns[2]
-                .split(',')
-                .find(|surface| !surfaces_on(discovery, surface));
-            assert_eq!(
-                response.starts_with("HTTP/1.1 501"),
-                disabled.is_some(),
-                "{prefix} {row}: {response}"
-            );
-            if let Some(surface) = disabled {
-                let body = mounted_body(&response, 501);
-                assert_eq!(body["code"], "server.feature_unsupported");
-                assert_eq!(
-                    body["detail"],
-                    format!(
-                        "This Lorebay server doesn't support {}.",
-                        surface.replace('_', "-")
-                    )
-                );
-            } else if let Some(status) = columns.get(4) {
-                assert!(
-                    response.starts_with(&format!("HTTP/1.1 {status} ")),
-                    "enabled operations remain callable: {response}"
-                );
-            }
+            assert_documented_outcome(&response, discovery, row, &columns, prefix);
         }
+    }
+}
+
+fn assert_documented_outcome(
+    response: &str,
+    discovery: &Value,
+    row: &str,
+    columns: &[&str],
+    prefix: &str,
+) {
+    let surfaces = if columns[0] == "patch" && columns[1] == "/v1/me/notification-settings" {
+        "web_api,unsubscribe"
+    } else {
+        columns[2]
+    };
+    let disabled = surfaces
+        .split(',')
+        .find(|surface| !surfaces_on(discovery, surface))
+        .map(|group| group.split('|').next().unwrap_or(group));
+    let feature = disabled
+        .map(|surface| surface.replace('_', "-"))
+        .or_else(|| {
+            (columns.contains(&"email") && !email_offered(discovery)).then(|| "email".into())
+        });
+    assert_eq!(
+        response.starts_with("HTTP/1.1 501"),
+        feature.is_some(),
+        "{prefix} {row}: {response}"
+    );
+    if let Some(feature) = feature {
+        let body = mounted_body(response, 501);
+        assert_eq!(body["code"], "server.feature_unsupported");
+        assert_eq!(
+            body["detail"],
+            format!("This Lorebay server doesn't support {feature}.")
+        );
+    } else if let Some(status) = columns.get(4).filter(|&&flag| flag != "email") {
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status} ")),
+            "enabled operations remain callable: {response}"
+        );
     }
 }
 
@@ -1531,6 +1569,8 @@ get /v1/namespaces/{namespace}/spaces/{space}/viewers web_api,presence internal-
 get /v1/discovery - public
 get /v1/me/device-requests/{user_code} cli_sign_in internal-only
 post /v1/me/device-requests/{user_code} cli_sign_in internal-only
+get /v1/me/notification-settings web_api,notifications public email
+patch /v1/me/notification-settings web_api,notifications|unsubscribe public email
 get /v1/me/profile web_api,profile public
 patch /v1/me/profile web_api,profile public
 get /v1/me/sessions web_api,sign_in_security public
@@ -1651,4 +1691,18 @@ async fn assert_current_session_surface(internal: SocketAddr, discovery: &Value)
             "server.feature_unsupported"
         );
     }
+}
+
+async fn assert_settings_basic_auth(internal: SocketAddr, overrides: &Value) {
+    if overrides["notifications"] != false || overrides["unsubscribe"] == false {
+        return;
+    }
+    let headers = "Authorization: Basic eA==\r\nContent-Type: application/json\r\n";
+    let res = mounted_request(
+        internal,
+        ("PATCH", "/v1/me/notification-settings", None, headers, "{}"),
+    )
+    .await;
+    assert!(res.contains("www-authenticate: Bearer\r\n"), "{res}");
+    assert_eq!(mounted_body(&res, 401)["code"], "auth.unauthorized");
 }

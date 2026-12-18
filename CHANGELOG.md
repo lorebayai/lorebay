@@ -8,6 +8,21 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Notification settings and signed-out unsubscribe over HTTP:
+  `lorebay_notifications::settings_routes()` serves `GET` and `PATCH`
+  `/v1/me/notification-settings` across both listeners (checking bearer
+  authentication before `501 server.feature_unsupported` when email is not
+  configured), supports idempotent atomic updates (`waiting_on_you`,
+  `digest.frequency`, `digest.hour`, `digest.skip_quiet_days`), reflects
+  configured `always_sent` categories, and accepts signed-out
+  `{ "unsubscribe_token" }` requests (`422 notifications.unsubscribe_token_invalid`
+  when unaccepted or when the server does not offer `Activity` email).
+  `lorebay-server` enables the `notifications` and `unsubscribe` release
+  surfaces by default, reserves the `"notifications"` problem category for Core,
+  adds `WriteOperation::ChangeNotificationSettings`, exports `lorebay_auth::PersonAccount`,
+  `lorebay_notifications::{DigestTimer, settings_routes}`, and updates
+  `lorebay_notifications::state` to return `Result<NotificationsState>` from
+  `Parts`.
 - Notification log consumption and email delivery in `lorebay-server`:
   `Server::builder` now constructs the configured `Notifier` (`NoNotifier`
   or `MailgunNotifier` when `notifier.adapter` is `"mailgun"`, falling back to
