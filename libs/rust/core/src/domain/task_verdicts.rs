@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
+use super::request_arrivals::NewArrival;
 use super::request_decide::{decided_channel_and_device, event_parts, format_channel};
 use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
 use super::spaces::space_identity;
@@ -744,6 +745,7 @@ async fn persist_verdict(
             updated_at: Set(now_db),
         })
         .await?;
+    queue_acceptance_arrival(write, caller, (task, result_row), payload.verdict, now_db)?;
     TaskResultRepository::builder()
         .connection(write.transaction())
         .build()
@@ -768,6 +770,28 @@ async fn persist_verdict(
         (inserted, sequence),
     )
     .await
+}
+
+fn queue_acceptance_arrival(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (task, result_row): (&space_task::Model, &space_task_result::Model),
+    verdict: TaskReviewState,
+    now: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
+    if verdict == TaskReviewState::Accepted {
+        write.queue_arrival(
+            task.tenant_id,
+            NewArrival::acceptance(
+                (task.space_id, result_row.agent_id),
+                task.id,
+                result_row.version,
+                require_stored_id(caller.person_id())?,
+                now,
+            ),
+        );
+    }
+    Ok(())
 }
 
 async fn resolve_open_result_request(
@@ -991,7 +1015,7 @@ pub(super) fn verdict_from_row(
     })
 }
 
-pub(super) fn format_verdict_words(
+pub(crate) fn format_verdict_words(
     verdict: TaskReviewState,
     version: i64,
     by_name: &str,

@@ -17,9 +17,11 @@ use crate::repository::{
 use crate::{Caller, Refs, Write, WriteOperation};
 
 use super::id::primary_key;
+use super::request_arrivals::NewArrival;
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space, tenant_space,
 };
+use super::stored::require_stored_id;
 use super::time::now_millis;
 use super::{PersonRequestError, lock_tenant_for_write};
 
@@ -115,14 +117,14 @@ fn assignment_model(
     from: Option<Uuid>,
     to: Option<Uuid>,
     cause: &str,
-) -> Result<space_request_assignment::ActiveModel, PersonRequestError> {
-    Ok(space_request_assignment::ActiveModel {
-        id: Set(primary_key()),
-        request_id: Set(request),
-        from_person_id: Set(from),
-        to_person_id: Set(to),
-        cause: Set(cause.to_owned()),
-        created_at: Set(stored_time(now_millis()?)?),
+) -> Result<space_request_assignment::Model, PersonRequestError> {
+    Ok(space_request_assignment::Model {
+        id: primary_key(),
+        request_id: request,
+        from_person_id: from,
+        to_person_id: to,
+        cause: cause.to_owned(),
+        created_at: stored_time(now_millis()?)?,
     })
 }
 
@@ -134,6 +136,7 @@ pub(crate) async fn pass_ineligible_requests(
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> anyhow::Result<()> {
     let mut handoffs = Vec::new();
+    let mut arrivals = Vec::new();
     let (mut changes, mut assignments) = (Vec::new(), Vec::new());
     let (pending, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
@@ -146,7 +149,7 @@ pub(crate) async fn pass_ineligible_requests(
             .get(&space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
         let Some((from, to, waiter)) = next_waiter(
-            write.transaction(),
+            write,
             &row,
             roster,
             (person, removing_lead),
@@ -167,11 +170,13 @@ pub(crate) async fn pass_ineligible_requests(
         if row.status != "pending" {
             continue;
         }
-        assignments.push(assignment_model(row.id, from, to, cause)?);
+        let assignment = assignment_model(row.id, from, to, cause)?;
+        push_handoff_arrivals(&mut arrivals, &row, &assignment);
+        assignments.push(assignment.into_active_model());
         changes.push((row.id, waiter));
         handoffs.push(handoff_record(&row, waiter, cause));
     }
-    commit_handoffs(write, tenant, &changes, assignments, handoffs).await
+    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await
 }
 
 pub(super) async fn pass_rule_requests(
@@ -191,30 +196,35 @@ pub(super) async fn pass_rule_requests(
         .build()
         .active_in_space(tenant, &space.to_string())
         .await?;
-    let (mut changes, mut assignments, mut handoffs) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut changes, mut assignments, mut handoffs, mut arrivals) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for row in requests.iter_mut() {
         let Some(person) = row.waits_on else {
             continue;
         };
         let Some((from, to, waiter)) =
-            next_waiter(write.transaction(), row, &roster, (person, None), true).await?
+            next_waiter(write, row, &roster, (person, None), true).await?
         else {
             continue;
         };
-        assignments.push(assignment_model(row.id, from, to, "role_changed")?);
+        let assignment = assignment_model(row.id, from, to, "role_changed")?;
+        push_handoff_arrivals(&mut arrivals, row, &assignment);
+        assignments.push(assignment.into_active_model());
         changes.push((row.id, waiter));
         handoffs.push(handoff_record(row, waiter, "role_changed"));
         row.waits_on = waiter;
     }
-    commit_handoffs(write, tenant, &changes, assignments, handoffs).await
+    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await
 }
+
+type HandoffBatch = (Vec<(Refs, BTreeMap<String, Value>)>, Vec<NewArrival>);
 
 async fn commit_handoffs(
     write: &mut Write<'_>,
     tenant: &str,
     changes: &[(Uuid, Option<Uuid>)],
     assignments: Vec<space_request_assignment::ActiveModel>,
-    handoffs: Vec<(Refs, BTreeMap<String, Value>)>,
+    (handoffs, arrivals): HandoffBatch,
 ) -> anyhow::Result<()> {
     if changes.is_empty() {
         return Ok(());
@@ -237,7 +247,33 @@ async fn commit_handoffs(
             metadata,
         );
     }
+    write.queue_arrivals(require_stored_id(tenant)?, arrivals);
     Ok(())
+}
+
+fn push_handoff_arrivals(
+    arrivals: &mut Vec<NewArrival>,
+    row: &space_person_request::Model,
+    assignment: &space_request_assignment::Model,
+) {
+    if let Some(agent_id) = row.requester_agent_id {
+        arrivals.push(NewArrival::handoff(
+            (row.space_id, agent_id),
+            row.id,
+            row.from_task_id,
+            assignment.id,
+            assignment.created_at,
+        ));
+    }
+    if let Some(person_id) = assignment.to_person_id {
+        arrivals.push(NewArrival::request(
+            row.space_id,
+            person_id,
+            row.id,
+            row.from_task_id,
+            assignment.created_at,
+        ));
+    }
 }
 
 fn handoff_record(
@@ -257,21 +293,18 @@ fn handoff_record(
 }
 
 async fn next_waiter(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     row: &space_person_request::Model,
     roster: &[member::Model],
     (person, removing_lead): (Uuid, Option<Uuid>),
     rule_change: bool,
 ) -> anyhow::Result<Option<(Option<Uuid>, Option<Uuid>, Option<Uuid>)>> {
     if row.kind == "agent_join" {
-        return Ok(super::agent_approval_departure::pass_join_lead(
-            transaction,
-            row,
-            person,
-            roster,
-        )
-        .await?
-        .map(|(owner, waiter)| (Some(person), owner, waiter)));
+        return Ok(
+            super::agent_approval_departure::pass_join_lead(write, row, person, roster)
+                .await?
+                .map(|(owner, waiter)| (Some(person), owner, waiter)),
+        );
     }
     let Some(successor) = planned_pass(row, roster, (person, removing_lead), &[], rule_change)
     else {

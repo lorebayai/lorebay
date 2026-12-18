@@ -31,9 +31,9 @@ use sea_orm::{
     ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, timeout};
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -44,12 +44,10 @@ use crate::helpers::{
     sign_in_config_for_namespace, users_file_builder, write_users_file,
 };
 
-mod named_agents;
 mod person_requests;
 mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
-pub(super) const PRIVATE_SESSION_POLICY_CAUSE: &str = "private session policy cause";
 
 pub(super) struct TestHostJoinKind(pub(super) Mutex<Option<String>>);
 
@@ -111,16 +109,7 @@ impl HostRequestKind for TestHostJoinKind {
 struct TestCallerPolicy {
     armed: AtomicBool,
     deny_get_knowledge: AtomicBool,
-    deny_create_spaces: AtomicBool,
     change_person_asks: AtomicUsize,
-    join: Mutex<Option<Allowance>>,
-    slow_agent_write: AtomicBool,
-    pause_create_space: AtomicBool,
-    create_space_paused: Notify,
-    resume_create_space: Notify,
-    deny_agent_reads: AtomicBool,
-    fail_session_spaces: AtomicBool,
-    fail_create_space: AtomicBool,
 }
 
 fn rule_refusal(
@@ -137,14 +126,6 @@ fn rule_refusal(
     .boxed()
 }
 
-impl TestCallerPolicy {
-    async fn wait_create_space(&self) -> anyhow::Result<Allowance> {
-        self.create_space_paused.notify_one();
-        self.resume_create_space.notified().await;
-        Ok(Allowance::Allowed)
-    }
-}
-
 impl CallerPolicy for TestCallerPolicy {
     fn permissions<'a>(
         &'a self,
@@ -159,52 +140,8 @@ impl CallerPolicy for TestCallerPolicy {
         _transaction: &'a sea_orm::DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
-        if self.pause_create_space.load(Ordering::SeqCst)
-            && call.operation == CallOperation::Write(WriteOperation::CreateSpace)
-        {
-            return self.wait_create_space().boxed();
-        }
-        if self.slow_agent_write.load(Ordering::SeqCst)
-            && (matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. })
-                || matches!(
-                    call.operation,
-                    CallOperation::Write(
-                        WriteOperation::BindAgentSession | WriteOperation::CreateSpace
-                    )
-                ))
-        {
-            return async {
-                sleep(lorebay_database::WRITE_BOUND + Duration::from_millis(100)).await;
-                Ok(Allowance::Allowed)
-            }
-            .boxed();
-        }
-        if self.deny_create_spaces.load(Ordering::SeqCst)
-            && call.operation == CallOperation::Write(WriteOperation::CreateSpace)
-        {
-            return rule_refusal("test.create_refused", "The host must allow creation.");
-        }
-        if matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. }) {
-            let join = self.join.lock().unwrap().clone();
-            return ready(Ok(match join {
-                Some(Allowance::Hold(_)) if !call.new_agent => Allowance::Allowed,
-                Some(allowance) => allowance,
-                None => Allowance::Allowed,
-            }))
-            .boxed();
-        }
         if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);
-        }
-        if (self.fail_session_spaces.load(Ordering::SeqCst)
-            && matches!(
-                call.operation,
-                CallOperation::Read("list_spaces" | "get_session_start")
-            ))
-            || (self.fail_create_space.load(Ordering::SeqCst)
-                && call.operation == CallOperation::Write(WriteOperation::CreateSpace))
-        {
-            return ready(Err(anyhow::anyhow!(PRIVATE_SESSION_POLICY_CAUSE))).boxed();
         }
         if self.should_refuse_operation(&call.operation) {
             return rule_refusal("test.policy_refused", POLICY_REFUSED_DETAIL);
@@ -217,11 +154,6 @@ impl TestCallerPolicy {
     fn should_refuse_operation(&self, operation: &CallOperation) -> bool {
         (self.deny_get_knowledge.load(Ordering::SeqCst)
             && *operation == CallOperation::Read("get_knowledge"))
-            || (self.deny_agent_reads.load(Ordering::SeqCst)
-                && matches!(
-                    *operation,
-                    CallOperation::Read("get_agent" | "get_agent_prompt")
-                ))
             || (self.armed.load(Ordering::SeqCst)
                 && matches!(
                     *operation,

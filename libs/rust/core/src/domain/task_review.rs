@@ -307,6 +307,16 @@ pub(super) async fn ask_task_review(
         return Ok(ReviewAskOutcome::NoReviewerYet);
     };
     let row = insert_result_request(write.transaction(), caller, task, reviewer_id, now).await?;
+    write.queue_arrival(
+        row.tenant_id,
+        super::request_arrivals::NewArrival::request(
+            row.space_id,
+            reviewer_id,
+            row.id,
+            row.from_task_id,
+            row.created_at,
+        ),
+    );
     let refs = vec![object_refs("request", row.id, row.space_id)];
     let metadata = request_event_metadata(&row, REQUEST_CREATED, false);
     write.record_kind_metadata(

@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
+use super::request_arrivals::NewArrival;
 use super::space_access::tenant_space;
 use crate::domain::request_routing::next_leads;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -22,7 +23,7 @@ use crate::repository::{
 use crate::{
     AgentIdentity, CallTarget, Caller, CallerError, HeldJoin, HostTarget, LibraryState,
     RequestForm, RouteAsk, SpaceAccessError, SpaceIdentity, SpaceRole, Write, WriteOperation,
-    person_by_id, read_role, require_live_tenant,
+    lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
 };
 
 #[derive(Debug, Error)]
@@ -289,13 +290,19 @@ pub async fn admit_named_agent(
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
     let found = space_for_join(write.transaction(), caller, &input.code).await?;
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
     let agent = require_stored_id(&input.agent.id)?;
     let prepared_hold =
         prepare_held_join(write, caller, &found, agent, input.held.as_ref()).await?;
-    let waiter_ids: Vec<String> = prepared_hold
-        .as_ref()
-        .map(|(_, waiter, _)| vec![waiter.to_string()])
-        .unwrap_or_default();
+    let (waiter_ids, agent) = (
+        prepared_hold
+            .as_ref()
+            .map(|(_, waiter, _)| vec![waiter.to_string()])
+            .unwrap_or_default(),
+        agent,
+    );
     lock_join_waiters(write.transaction(), caller, &waiter_ids).await?;
     let space = SpaceRepository::builder()
         .connection(write.transaction())
@@ -329,21 +336,32 @@ pub async fn admit_named_agent(
     if let Some(ref existing) = existing
         && matches!(existing.state.as_str(), "active" | "pending")
     {
-        let answer = admission_for_member(write.transaction(), existing).await?;
-        if input.graph_changed {
-            write.record_agent(
-                (None, None),
-                &caller.tenant_id,
-                vec![object_refs("agent", agent, Some(space.id))],
-                input.agent,
-            );
-        } else {
-            write.finish_without_record();
-        }
-        return Ok(answer);
+        return finish_existing_admission(write, caller, &space, existing, input).await;
     }
     let admitted = admit_membership(write, caller, (space, role, existing), input, locked_hold);
     Box::pin(admitted).await
+}
+
+async fn finish_existing_admission(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &space::Model,
+    existing: &member::Model,
+    input: AgentAdmissionInput,
+) -> Result<AgentAdmission, AgentMembershipError> {
+    let answer = admission_for_member(write.transaction(), existing).await?;
+    let agent = require_stored_id(&input.agent.id)?;
+    if input.graph_changed {
+        write.record_agent(
+            (None, None),
+            &caller.tenant_id,
+            vec![object_refs("agent", agent, Some(space.id))],
+            input.agent,
+        );
+    } else {
+        write.finish_without_record();
+    }
+    Ok(answer)
 }
 
 async fn lock_held_request(
@@ -1390,14 +1408,7 @@ async fn open_pending_join_requests(
     held_join: Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>,
 ) -> Result<(), AgentMembershipError> {
     if let Some(lead_waiter) = lead_waiter {
-        Box::pin(open_join_request(
-            write.transaction(),
-            caller,
-            member,
-            lead_waiter,
-            now,
-        ))
-        .await?;
+        Box::pin(open_join_request(write, caller, member, lead_waiter, now)).await?;
     }
     if let Some((held, host_waiter, existing_r)) = held_join {
         Box::pin(attach_or_open_host_request(
@@ -1479,11 +1490,19 @@ async fn open_host_request(
         (host_kind, target_kind, target, time),
     )?;
     let r_id = r.id;
+    let r_tenant = r.tenant_id;
+    let r_space = r.space_id;
+    let r_task = r.from_task_id;
+    let r_created = r.created_at;
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .insert_many(vec![r.clone().into_active_model()])
         .await?;
+    write.queue_arrival(
+        r_tenant,
+        NewArrival::request(r_space, host_waiter, r_id, r_task, r_created),
+    );
     let (refs, mut metadata) = super::request_decide::event_parts(&r, "");
     let recipients: Vec<_> = r
         .waits_on
@@ -1560,6 +1579,9 @@ async fn locked_join_request(
         .filter(|row| row.kind == "agent_join")
         .ok_or(AgentMembershipError::NotFound)?;
     let space_id = discovered.space_id.ok_or(AgentMembershipError::NotFound)?;
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
     SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1620,12 +1642,13 @@ async fn validate_join_waiters(
 }
 
 async fn open_join_request(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     caller: &Caller,
     membership: &member::Model,
     lead_waiter: Uuid,
     now: i64,
 ) -> Result<(), AgentMembershipError> {
+    let transaction = write.transaction();
     let id = Uuid::now_v7();
     let number = SpaceRepository::builder()
         .connection(transaction)
@@ -1665,6 +1688,10 @@ async fn open_join_request(
         .build()
         .insert_many(vec![model])
         .await?;
+    write.queue_arrival(
+        require_stored_id(&caller.tenant_id)?,
+        NewArrival::request(Some(membership.space_id), lead_waiter, id, None, time),
+    );
     Ok(())
 }
 
@@ -1866,18 +1893,20 @@ async fn apply_join_decision(
         .filter(|row| row.id != target.id && row.state == "pending")
         .collect();
     let terminal = !approve || remaining.is_empty();
-    let mut updated_parent = parent.clone().into_active_model();
-    updated_parent.waits_on = Set(if terminal {
+    let next_waiter = if terminal {
         None
     } else {
         remaining.first().map(|row| row.person_id)
-    });
+    };
+    let decision_id = terminal.then(Uuid::now_v7);
+    let mut updated_parent = parent.clone().into_active_model();
+    updated_parent.waits_on = Set(next_waiter);
     if terminal {
         let (channel, device) = super::request_decide::decided_channel_and_device(caller);
         updated_parent.status = Set("resolved".into());
         updated_parent.decided_by = Set(Some(decider));
         updated_parent.decided_at = Set(Some(now));
-        updated_parent.decision_id = Set(Some(Uuid::now_v7()));
+        updated_parent.decision_id = Set(decision_id);
         updated_parent.resolution_decision = Set(Some(
             if approve { "ok_agent" } else { "decline_agent" }.into(),
         ));
@@ -1906,7 +1935,48 @@ async fn apply_join_decision(
         .build()
         .update(updated_parent)
         .await?;
+    record_join_decision_arrival(
+        write,
+        parent,
+        (terminal, decision_id, decider, next_waiter),
+        now,
+    );
     Ok(())
+}
+
+fn record_join_decision_arrival(
+    write: &mut Write<'_>,
+    parent: &space_person_request::Model,
+    (terminal, decision_id, decider, next_waiter): (bool, Option<Uuid>, Uuid, Option<Uuid>),
+    now: DateTimeWithTimeZone,
+) {
+    if terminal {
+        if let Some(agent_id) = parent.requester_agent_id {
+            write.queue_arrival(
+                parent.tenant_id,
+                NewArrival::answer(
+                    (parent.space_id, agent_id),
+                    (parent.id, parent.from_task_id),
+                    decision_id,
+                    Some(decider),
+                    now,
+                ),
+            );
+        }
+    } else if next_waiter != parent.waits_on
+        && let Some(person_id) = next_waiter
+    {
+        write.queue_arrival(
+            parent.tenant_id,
+            NewArrival::request(
+                parent.space_id,
+                person_id,
+                parent.id,
+                parent.from_task_id,
+                now,
+            ),
+        );
+    }
 }
 
 async fn update_member_join_outcome(

@@ -590,6 +590,7 @@ async fn assert_tools(version: &str, response: Response) {
         ("get_request", true),
         ("revise_request", false),
         ("withdraw_request", false),
+        ("list_arrivals", true),
     ];
     assert_agent_tools(tools, expected.len());
     for (tool, (name, read_only)) in tools.iter().zip(expected) {

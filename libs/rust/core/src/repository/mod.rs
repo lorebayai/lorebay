@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 pub(crate) use agent_activity::AgentActivityRepository;
 pub(crate) use agent_approval::AgentApprovalRepository;
+pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
     AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
 };
@@ -40,6 +41,7 @@ pub(crate) use tenant_slug::TenantSlugRepository;
 
 mod agent_activity;
 mod agent_approval;
+mod agent_arrival;
 mod agent_departure_notice;
 pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod agent_file;
