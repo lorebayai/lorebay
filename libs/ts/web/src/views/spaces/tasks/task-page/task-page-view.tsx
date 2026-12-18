@@ -28,7 +28,7 @@ import { FileText } from "lucide-react";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
 import { Dock } from "@lorebay/ui/dock";
-import { SidePanel } from "@lorebay/ui/side-panel";
+import { SidePanelActions } from "@lorebay/ui/side-panel";
 import { WaitingCard } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -258,13 +258,12 @@ function TaskPage({
   paymentCapture: DecisionCapture;
 }) {
   const view = useTask(props, paymentCapture);
-  const { phone, scene, setTight, taskHref } = view;
+  const { phone, scene, setTight } = view;
   const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
   const foot = useRef<HTMLDivElement>(null);
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
-  const [localPanelOpen, setLocalPanelOpen] = useState(true);
   const [manualReturn, setManualReturn] = useState<string>();
   const [manualReturnAttempt, setManualReturnAttempt] = useState(0);
   const wasFocused = useRef(view.stepUp);
@@ -650,46 +649,29 @@ function TaskPage({
       </article>
     );
   }
-  if (panel)
+  if (panel) {
+    const pinnedActions =
+      !view.historyRequest && (view.decisionAsk || receipt) ? (
+        <Foot view={view} />
+      ) : (
+        retry
+      );
     return (
-      <article ref={page} className={css.split} data-task-panel="">
-        <SidePanel
-          className={css.panelLayout}
-          label={scene.title}
-          list={view.panelList}
-          open={view.panelOpen ?? localPanelOpen}
-          onOpenChange={view.onPanelOpenChange ?? setLocalPanelOpen}
-          onExpand={
-            taskHref
-              ? () => {
-                  view.navigate(taskHref);
-                }
-              : undefined
-          }
-          contentKey={scene.key}
-          footer={
-            !view.historyRequest && (view.decisionAsk || receipt) ? (
-              <Foot view={view} />
-            ) : (
-              retry || undefined
-            )
-          }
-        >
-          <div className={css.panelBody}>
-            <Header view={view} level={2} />
-            <TaskBody view={view} compact />
-            {!view.historyRequest && (
-              <>
-                <DeliveredActs view={view} />
-                <Facts view={view} />
-              </>
-            )}
-          </div>
-        </SidePanel>
+      <article ref={page} className={css.panelBody} data-task-panel="">
+        <Header view={view} level={2} />
+        <TaskBody view={view} compact />
+        {!view.historyRequest && (
+          <>
+            <DeliveredActs view={view} />
+            <Facts view={view} />
+          </>
+        )}
+        {pinnedActions && <SidePanelActions main={pinnedActions} />}
         {cancel}
         {extraVerdict}
       </article>
     );
+  }
 
   const content = (
     <>
