@@ -371,7 +371,7 @@ export const OnPhone: Story = {
     <div className={styles.phone}>
       <PhoneStoryShell tab="Me" push={{ back: "Me", title: "Notifications" }}>
         <div className={styles.phoneBody}>
-          <p>These apply in every organization.</p>
+          <p>These apply in every namespace.</p>
           <NotificationSettings phone />
         </div>
       </PhoneStoryShell>

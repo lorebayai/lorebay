@@ -10,8 +10,8 @@ use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
-    AgentMembershipError, KnowledgeError, KnowledgeMap, KnowledgeMapItem, PageOptions, SessionRule,
-    SpaceError, resolve_caller_namespace as read_namespace,
+    AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
+    PageOptions, SessionRule, SpaceError, resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::{
     ApiTime, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed,
@@ -996,6 +996,9 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::SponsorRequired => {
             return lorebay_core::CallerError::PersonRequired.into();
         }
+        NamedAgentError::Validation { field, detail } => {
+            return field_problem(*field, "invalid", detail).into();
+        }
         NamedAgentError::VendorMismatch => ("agent.name_other_vendor", 409, 1),
         NamedAgentError::Ended => ("agent_sign_in.ended", 401, 3),
         _ => return internal_problem(&error, "agent operation failed").into(),
@@ -1110,6 +1113,51 @@ pub(crate) async fn session_start(
         .await
         .map_err(named_problem)
         .and_then(session_response)?,
+    ))
+}
+
+#[derive(Clone, Debug, Default, Deserialize, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[into_params(parameter_in = Query)]
+pub(crate) struct ArrivalsQuery {
+    session_id: Option<String>,
+    seen: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path="/v1/namespaces/{namespace}/agents/{agent}/arrivals",
+    operation_id="list_arrivals",
+    params(
+        ("namespace"=String,Path),
+        ("agent"=String,Path),
+        ArrivalsQuery,
+    ),
+    responses(
+        (status=200,body=ArrivalsList),
+        (status=401,description="auth.unauthorized; agent_sign_in.ended; caller.account_deleted",body=ProblemDocument,content_type="application/problem+json"),
+        (status=403,description="agent.declined; agent.disconnected; task.agent_only; space.sponsor_removed",body=ProblemDocument,content_type="application/problem+json"),
+        (status=404,description="not_found.generic",body=ProblemDocument,content_type="application/problem+json"),
+        (status=422,description="validation.failed",body=ProblemDocument,content_type="application/problem+json")
+    )
+)]
+pub(crate) async fn agent_arrivals(
+    State(state): State<AuthState>,
+    caller: VerifiedCaller,
+    Path(path): Path<AgentPath>,
+    Query(query): Query<ArrivalsQuery>,
+) -> Result<Json<ArrivalsList>, AuthProblem> {
+    read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
+    Ok(Json(
+        crate::list_agent_arrivals(
+            &state,
+            &caller.library_caller(),
+            &path.agent,
+            query.session_id.as_deref(),
+            query.seen.as_deref(),
+        )
+        .await
+        .map_err(named_problem)?,
     ))
 }
 

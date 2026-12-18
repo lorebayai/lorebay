@@ -428,7 +428,7 @@ export function NotificationRows({
     <SettingsTray
       heading="Notifications"
       icon={Bell}
-      description="These apply in every organization."
+      description="These apply in every namespace."
     >
       <NotificationRow
         {...waitingOnYou}

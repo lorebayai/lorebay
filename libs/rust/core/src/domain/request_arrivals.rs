@@ -1,195 +1,1060 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use sea_orm::{DatabaseTransaction, DbErr};
+use chrono::{DateTime, Utc};
+use lorebay_http::ApiTime;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::domain::stored::wire_time;
-use crate::entity::{space_person_request, space_request_assignment, space_task};
-use crate::repository::{PersonRequestRepository, RequestAssignmentRepository, TaskRepository};
-use crate::{CallTarget, Caller, LibraryState};
+use crate::domain::stored::{require_stored_id, stored_time};
+use crate::entity::{
+    agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval,
+    space_knowledge_proposal, space_person_request, space_request_assignment, space_request_hold,
+    space_task,
+};
+use crate::operation::{ArrivalRoute, OperationHandle};
+use crate::repository::{
+    AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, KnowledgeProposalRepository,
+    MemberRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
+    SpaceSlugRepository, TaskRepository, WaitingAccess, WaitingRequestRepository,
+};
+use crate::{
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, RequestAudience, ServerWordsInput,
+};
 
-use super::key::{KeyKind, format_key};
+use super::agent_waiting::{
+    allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
+};
 use super::people::people_names;
-use super::person_request_list::person as named_person;
-use super::{PersonRequestError, PersonRequestPerson};
+use super::person_request_list::{RequestProjectionMode, project_requests_at};
+use super::request_arrivals_format::{
+    ArrivalLookups, format_acceptance, format_answer, format_cancellation, format_handoff,
+    format_readable_request, format_unreadable_request,
+};
+use super::request_decide::database_now;
+use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub struct RequestArrival {
+pub struct ArrivalItem {
     pub id: String,
     pub kind: String,
-    pub request_id: String,
-    pub key: String,
-    pub words: String,
-    pub at: i64,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    pub at: ApiTime,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub waits_on: Option<PersonRequestPerson>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_kind: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
 }
 
-/// The asking agent's latest passing-on facts in spaces it can still read; stable IDs allow a lost response to be replayed.
-pub async fn request_arrivals(
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ArrivalsList {
+    pub items: Vec<ArrivalItem>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct NewArrival {
+    pub space_id: Option<Uuid>,
+    pub agent_id: Option<Uuid>,
+    pub person_id: Option<Uuid>,
+    pub kind: &'static str,
+    pub request_id: Option<Uuid>,
+    pub task_id: Option<Uuid>,
+    pub source_id: Option<Uuid>,
+    pub actor_person_id: Option<Uuid>,
+    pub captured_target: Option<(Uuid, String)>,
+    pub version: Option<i64>,
+    pub created_at: DateTimeWithTimeZone,
+}
+
+impl NewArrival {
+    pub(super) fn handoff(
+        (space_id, agent_id): (Option<Uuid>, Uuid),
+        request_id: Uuid,
+        task_id: Option<Uuid>,
+        assignment_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id,
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "handoff",
+            request_id: Some(request_id),
+            task_id,
+            source_id: Some(assignment_id),
+            actor_person_id: None,
+            captured_target: None,
+            version: None,
+            created_at,
+        }
+    }
+
+    pub(super) fn answer(
+        (space_id, agent_id): (Option<Uuid>, Uuid),
+        (request_id, task_id): (Uuid, Option<Uuid>),
+        source_id: Option<Uuid>,
+        actor_person_id: Option<Uuid>,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id,
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "answer",
+            request_id: Some(request_id),
+            task_id,
+            source_id,
+            actor_person_id,
+            captured_target: None,
+            version: None,
+            created_at,
+        }
+    }
+
+    pub(super) fn cancellation(
+        (space_id, agent_id): (Uuid, Uuid),
+        task_id: Uuid,
+        actor_person_id: Option<Uuid>,
+        target_session: Option<(Uuid, String)>,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "cancellation",
+            request_id: None,
+            task_id: Some(task_id),
+            source_id: None,
+            actor_person_id,
+            captured_target: target_session,
+            version: None,
+            created_at,
+        }
+    }
+
+    pub(super) fn acceptance(
+        (space_id, agent_id): (Uuid, Uuid),
+        task_id: Uuid,
+        version: i64,
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "acceptance",
+            request_id: None,
+            task_id: Some(task_id),
+            source_id: None,
+            actor_person_id: Some(actor_person_id),
+            captured_target: None,
+            version: Some(version),
+            created_at,
+        }
+    }
+
+    pub(super) fn request(
+        space_id: Option<Uuid>,
+        person_id: Uuid,
+        request_id: Uuid,
+        task_id: Option<Uuid>,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id,
+            agent_id: None,
+            person_id: Some(person_id),
+            kind: "request",
+            request_id: Some(request_id),
+            task_id,
+            source_id: None,
+            actor_person_id: None,
+            captured_target: None,
+            version: None,
+            created_at,
+        }
+    }
+}
+
+/// Lists arrivals strictly after `seen` (or the session's stored watermark) without advancing the watermark past returned items.
+pub async fn list_arrivals(
     state: &LibraryState,
     caller: &Caller,
-) -> Result<Vec<RequestArrival>, PersonRequestError> {
-    let agent = caller.agent()?;
-    state
-        .run_read(
-            caller,
-            "get_request_arrivals",
-            CallTarget::None,
-            async |handle| {
-                handle
-                    .check_live_tenant(&caller.tenant_id)
-                    .await
-                    .map_err(super::SpaceAccessError::from)?;
-                load_request_arrivals(handle.transaction(), caller, agent).await
-            },
-        )
+    seen: Option<&str>,
+) -> Result<ArrivalsList, PersonRequestError> {
+    let seen = seen.map(parse_seen_uuid).transpose()?;
+    read_session_arrivals(state, caller, ArrivalDelivery::Seen(seen)).await
+}
+
+/// Reads and immediately acknowledges arrivals for an ordinary MCP tool response.
+pub async fn deliver_ordinary_arrivals(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<ArrivalsList, PersonRequestError> {
+    read_session_arrivals(state, caller, ArrivalDelivery::Ordinary).await
+}
+
+/// Opens a session at the current stream position without changing an existing cursor.
+pub async fn open_session_cursor(
+    write: &mut crate::Write<'_>,
+    caller: &Caller,
+) -> Result<(), DbErr> {
+    let Some(agent) = caller.agent_id() else {
+        return Ok(());
+    };
+    let key = session_key_of(caller, agent)?;
+    let now = stored_time(
+        write
+            .now_millis()
+            .map_err(|error| DbErr::Custom(error.to_string()))?,
+    )?;
+    AgentArrivalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_ack(key, now)
         .await
 }
 
-async fn load_request_arrivals(
+/// Records the request floor of the Part 4 snapshot without advancing the seen position.
+pub async fn record_session_start_floor(
+    state: &LibraryState,
+    caller: &Caller,
+    floor_seq: i64,
+) -> Result<(), PersonRequestError> {
+    state
+        .run_write(async |write| {
+            write.begin_server_operation()?;
+            super::space_access::check_active_person(write.handle(), caller).await?;
+            open_session_cursor(write, caller).await?;
+            let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
+            let repo = AgentArrivalRepository::builder()
+                .connection(write.transaction())
+                .build();
+            let ack = required_ack(&repo, key).await?;
+            repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
+                .await?;
+            write.finish_without_record();
+            Ok::<_, PersonRequestError>(())
+        })
+        .await
+}
+
+#[derive(Clone, Copy)]
+enum ArrivalDelivery {
+    Ordinary,
+    Seen(Option<Uuid>),
+}
+
+struct RenderedArrivals {
+    items: Vec<ArrivalItem>,
+    max_seq: Option<i64>,
+    session_row_ids: Vec<Uuid>,
+}
+
+struct ArrivalContext {
+    agent_id: Uuid,
+    person_id: Uuid,
+    audience: RequestAudience,
+    now: DateTime<Utc>,
+    words_input: ServerWordsInput,
+    allowed_agent_spaces: HashSet<Uuid>,
+    join_answer_spaces: HashSet<Uuid>,
+    eligible_sponsor_spaces: HashSet<Uuid>,
+    readable_waiting_spaces: HashSet<Uuid>,
+}
+
+struct LoadedLookups {
+    names: HashMap<String, String>,
+    space_slugs: HashMap<Uuid, String>,
+    tasks: HashMap<Uuid, space_task::Model>,
+    requests: HashMap<Uuid, space_person_request::Model>,
+    assignments: HashMap<Uuid, space_request_assignment::Model>,
+    proposals: HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    holds: Vec<space_request_hold::Model>,
+    pending_approvals: HashSet<Uuid>,
+    projected_requests: HashMap<Uuid, PersonRequestListItem>,
+}
+
+async fn read_session_arrivals(
+    state: &LibraryState,
+    caller: &Caller,
+    delivery: ArrivalDelivery,
+) -> Result<ArrivalsList, PersonRequestError> {
+    let agent_id = require_stored_id(caller.agent()?)?;
+    let person_id = require_stored_id(caller.person_id())?;
+    state
+        .run_write(async |write| {
+            write.begin_server_operation()?;
+            super::space_access::check_active_person(write.handle(), caller).await?;
+            allow_arrivals_call(state, write.transaction(), caller).await?;
+            open_session_cursor(write, caller).await?;
+            let key = session_key_of(caller, agent_id)?;
+            let now = stored_time(write.now_millis()?)?;
+            let repo = AgentArrivalRepository::builder()
+                .connection(write.transaction())
+                .build();
+            let mut ack = required_ack(&repo, key).await?;
+            if let ArrivalDelivery::Seen(Some(id)) = delivery {
+                ack = acknowledge_session(&repo, key, (person_id, id), ack, now).await?;
+            }
+            // READ COMMITTED gives each query a new snapshot; both scopes must cover one prefix.
+            let bounds = (ack.seen_seq, repo.max_seq(key.tenant_id).await?);
+            let mut rows = repo.lock_session_rows(key, bounds).await?;
+            rows.extend(
+                repo.audience_rows(key, person_id, bounds, ack.request_floor_seq)
+                    .await?,
+            );
+            rows.sort_by_key(|row| row.seq);
+            let rendered =
+                render_rows(state, write.handle(), caller, (agent_id, person_id), rows).await?;
+            if matches!(delivery, ArrivalDelivery::Ordinary)
+                && let Some(seq) = rendered.max_seq
+            {
+                repo.advance_ack(ack, seq, now).await?;
+                repo.acknowledge_ids(key, &rendered.session_row_ids).await?;
+            }
+            write.finish_without_record();
+            Ok(ArrivalsList {
+                items: rendered.items,
+            })
+        })
+        .await
+}
+
+async fn required_ack(
+    repo: &AgentArrivalRepository<'_, DatabaseTransaction>,
+    key: AckSessionKey<'_>,
+) -> Result<AckModel, DbErr> {
+    repo.lock_ack(key)
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("Arrival cursor is missing".into()))
+}
+
+async fn acknowledge_session(
+    repo: &AgentArrivalRepository<'_, DatabaseTransaction>,
+    key: AckSessionKey<'_>,
+    (person, id): (Uuid, Uuid),
+    ack: AckModel,
+    now: DateTimeWithTimeZone,
+) -> Result<AckModel, DbErr> {
+    let Some(seq) = repo.resolve_seen(key, person, id).await? else {
+        return Ok(ack);
+    };
+    if seq <= ack.seen_seq {
+        return Ok(ack);
+    }
+    let ack = repo.advance_ack(ack, seq, now).await?;
+    repo.acknowledge_session_upto(key, seq).await?;
+    Ok(ack)
+}
+
+async fn allow_arrivals_call(
+    state: &LibraryState,
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    agent: &str,
-) -> Result<Vec<RequestArrival>, PersonRequestError> {
-    let requests = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .asked_by_agent(&caller.tenant_id, &caller.person_id, agent)
-        .await?;
-    if requests.is_empty() {
-        return Ok(Vec::new());
+) -> Result<(), PersonRequestError> {
+    state
+        .allow_call(
+            transaction,
+            &CallContext {
+                caller,
+                operation: CallOperation::Read("list_arrivals"),
+                target: CallTarget::None,
+                person_add: None,
+                new_agent: false,
+            },
+        )
+        .await?
+        .map_err(PersonRequestError::Caller)
+}
+
+async fn render_rows(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (agent_id, person_id): (Uuid, Uuid),
+    rows: Vec<agent_arrival::Model>,
+) -> Result<RenderedArrivals, PersonRequestError> {
+    if rows.is_empty() {
+        return Ok(RenderedArrivals {
+            items: Vec::new(),
+            max_seq: None,
+            session_row_ids: Vec::new(),
+        });
     }
-    let tasks = request_tasks(transaction, &requests).await?;
-    let requests: Vec<_> = requests
+    let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
+    let mut lookups = load_lookups(handle, caller, &context, &rows).await?;
+    let filtered = filter_rows(&context, &lookups, rows);
+    if filtered.is_empty() {
+        return Ok(RenderedArrivals {
+            items: Vec::new(),
+            max_seq: None,
+            session_row_ids: Vec::new(),
+        });
+    }
+    lookups.projected_requests = load_projected_requests(
+        state,
+        handle,
+        caller,
+        (&context, &filtered, &lookups.requests),
+    )
+    .await?;
+    assemble_items(&context, &lookups, filtered)
+}
+
+async fn load_context(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (agent_id, person_id): (Uuid, Uuid),
+    rows: &[agent_arrival::Model],
+) -> Result<ArrivalContext, PersonRequestError> {
+    let tx = handle.transaction();
+    let now = database_now(tx).await?;
+    let audience = state.request_audience(tx, caller).await?;
+    let agent_name = caller
+        .agent
+        .as_ref()
+        .map_or("", |agent| agent.name.as_str());
+    let words_input = waiting_words_input(state.settings(), tx, caller, agent_name).await?;
+    let space_ids: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
         .into_iter()
-        .filter(|request| {
-            let task = request.from_task_id.and_then(|id| tasks.get(&id));
-            arrival_reaches_session(task, caller)
-        })
         .collect();
-    if requests.is_empty() {
+    let (allowed_agent_spaces, join_answer_spaces) =
+        load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
+    let eligible = WaitingRequestRepository::builder()
+        .now(now)
+        .connection(tx)
+        .tenant(caller.tenant_id.as_str())
+        .person(caller.person_id())
+        .access(WaitingAccess::EligibleSponsor)
+        .build()
+        .sponsor_spaces()
+        .await?;
+    let readable = readable_waiting_spaces(state, tx, caller, "list_arrivals", &eligible).await?;
+    Ok(ArrivalContext {
+        agent_id,
+        person_id,
+        audience,
+        now,
+        words_input,
+        allowed_agent_spaces,
+        join_answer_spaces,
+        eligible_sponsor_spaces: eligible.into_iter().collect(),
+        readable_waiting_spaces: readable.into_iter().collect(),
+    })
+}
+
+async fn load_agent_arrival_spaces(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (agent_id, person_id): (Uuid, Uuid),
+    space_ids: &[Uuid],
+) -> Result<(HashSet<Uuid>, HashSet<Uuid>), PersonRequestError> {
+    if space_ids.is_empty() {
+        return Ok((HashSet::new(), HashSet::new()));
+    }
+    let memberships = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .agent_memberships(agent_id, space_ids)
+        .await?;
+    let mut allowed = HashSet::new();
+    let mut join_answer = HashSet::new();
+    for membership in memberships {
+        if membership.account_id != person_id {
+            continue;
+        }
+        let active = membership.state == "active";
+        let join_eligible = active || matches!(membership.state.as_str(), "pending" | "declined");
+        if !join_eligible
+            || !allow_waiting_space_policy(state, tx, caller, "list_arrivals", membership.space_id)
+                .await?
+        {
+            continue;
+        }
+        join_answer.insert(membership.space_id);
+        if active {
+            allowed.insert(membership.space_id);
+        }
+    }
+    Ok((allowed, join_answer))
+}
+
+async fn load_lookups(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    context: &ArrivalContext,
+    rows: &[agent_arrival::Model],
+) -> Result<LoadedLookups, PersonRequestError> {
+    let tx = handle.transaction();
+    let request_ids: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|row| row.request_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let requests: HashMap<Uuid, space_person_request::Model> = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&request_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let tasks = load_tasks(tx, rows, &requests).await?;
+    let assignments = load_latest_assignments(tx, rows, &requests).await?;
+    let proposals = load_proposals_by_request(tx, rows, &requests).await?;
+    let holds = load_holds(tx, &request_ids).await?;
+    let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
+    let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
+    let names = load_people_names(
+        tx,
+        &caller.tenant_id,
+        rows,
+        (&requests, &tasks, &assignments, &proposals),
+    )
+    .await?;
+    Ok(LoadedLookups {
+        names,
+        space_slugs,
+        tasks,
+        requests,
+        assignments,
+        proposals,
+        holds,
+        pending_approvals,
+        projected_requests: HashMap::new(),
+    })
+}
+
+async fn load_tasks(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    requests: &HashMap<Uuid, space_person_request::Model>,
+) -> Result<HashMap<Uuid, space_task::Model>, DbErr> {
+    let task_ids: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|row| row.task_id)
+        .chain(requests.values().filter_map(|row| row.from_task_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&task_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect())
+}
+
+async fn load_holds(
+    tx: &DatabaseTransaction,
+    request_ids: &[Uuid],
+) -> Result<Vec<space_request_hold::Model>, DbErr> {
+    if request_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let ids: Vec<_> = requests.iter().map(|request| request.id).collect();
-    let assignments = RequestAssignmentRepository::builder()
-        .connection(transaction)
+    RequestHoldRepository::builder()
+        .connection(tx)
+        .build()
+        .for_requests(request_ids)
+        .await
+}
+
+async fn load_projected_requests(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (context, rows, requests): (
+        &ArrivalContext,
+        &[agent_arrival::Model],
+        &HashMap<Uuid, space_person_request::Model>,
+    ),
+) -> Result<HashMap<Uuid, PersonRequestListItem>, PersonRequestError> {
+    let readable_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "request")
+        .filter_map(|row| row.request_id.and_then(|id| requests.get(&id)))
+        .filter(|req| {
+            req.space_id
+                .is_some_and(|sid| context.readable_waiting_spaces.contains(&sid))
+        })
+        .cloned()
+        .collect();
+    if readable_rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(project_requests_at(
+        (handle, &state.settings().request_kinds),
+        &caller.tenant_id,
+        Some(caller),
+        &readable_rows,
+        (RequestProjectionMode::Summary, context.now),
+    )
+    .await?
+    .into_iter()
+    .filter_map(|item| Uuid::parse_str(&item.id).ok().map(|id| (id, item)))
+    .collect())
+}
+
+async fn load_latest_assignments(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    requests: &HashMap<Uuid, space_person_request::Model>,
+) -> Result<HashMap<Uuid, space_request_assignment::Model>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "handoff")
+        .filter_map(|row| row.request_id)
+        .filter(|id| requests.contains_key(id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let list = RequestAssignmentRepository::builder()
+        .connection(tx)
         .build()
         .for_requests(&ids)
         .await?;
     let mut latest = HashMap::new();
-    for assignment in assignments {
-        latest.insert(assignment.request_id, assignment);
+    for item in list {
+        latest.insert(item.request_id, item);
     }
-    let names = people_names(
-        transaction,
-        &caller.tenant_id,
-        &latest
-            .values()
-            .flat_map(|assignment| [assignment.from_person_id, assignment.to_person_id])
-            .flatten()
-            .map(|id| id.to_string())
-            .collect::<Vec<_>>(),
-    )
-    .await?;
-    let mut arrivals = Vec::new();
-    for request in requests {
-        let Some(assignment) = latest.remove(&request.id) else {
-            continue;
-        };
-        arrivals.push(arrival(&request, &assignment, &names)?);
-    }
-    arrivals.sort_by(|left, right| (left.at, &left.id).cmp(&(right.at, &right.id)));
-    Ok(arrivals)
+    Ok(latest)
 }
 
-fn arrival(
-    request: &space_person_request::Model,
-    assignment: &space_request_assignment::Model,
-    names: &HashMap<String, String>,
-) -> Result<RequestArrival, PersonRequestError> {
-    let waits_on = assignment
-        .to_person_id
-        .map(|id| named_person(names, id))
-        .transpose()?;
-    let from = assignment
-        .from_person_id
-        .map(|id| named_person(names, id))
-        .transpose()?;
-    let key = format_key(
-        KeyKind::Request,
-        request
-            .number
-            .ok_or_else(|| anyhow::anyhow!("Space request is missing its number"))?,
-    );
-    let words = passing_words(&key, from.as_ref(), waits_on.as_ref(), &assignment.cause);
-    Ok(RequestArrival {
-        id: assignment.id.to_string(),
-        kind: "handoff".to_owned(),
-        request_id: request.id.to_string(),
-        key,
-        words,
-        at: wire_time(assignment.created_at),
-        waits_on,
-    })
-}
-
-fn passing_words(
-    key: &str,
-    from: Option<&PersonRequestPerson>,
-    to: Option<&PersonRequestPerson>,
-    cause: &str,
-) -> String {
-    let previous = from.map_or("the previous waiter", |person| person.name.as_str());
-    let reason = match cause {
-        "role_changed" => "their space role changed",
-        "member_removed" => "they were removed from the space",
-        "member_left" => "they left the space",
-        "person_removed" => "they were removed from the org",
-        "person_left" => "they left the org",
-        _ => cause,
-    };
-    if let Some(person) = to {
-        format!(
-            "{key} passed to {} from {previous}: {reason}. It now waits on {}.",
-            person.name, person.name
-        )
-    } else {
-        format!(
-            "{key} is unassigned after {previous}'s departure: no Owner remains. Its proposals stay open."
-        )
-    }
-}
-
-async fn request_tasks(
-    transaction: &DatabaseTransaction,
-    requests: &[space_person_request::Model],
-) -> Result<HashMap<Uuid, space_task::Model>, DbErr> {
-    let task_ids: Vec<_> = requests
+async fn load_proposals_by_request(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    requests: &HashMap<Uuid, space_person_request::Model>,
+) -> Result<HashMap<Uuid, Vec<space_knowledge_proposal::Model>>, DbErr> {
+    let ids: Vec<Uuid> = rows
         .iter()
-        .filter_map(|request| request.from_task_id)
+        .filter(|row| row.kind == "answer")
+        .filter_map(|row| row.request_id)
+        .filter(|id| {
+            requests
+                .get(id)
+                .is_some_and(|request| request.kind == "knowledge")
+        })
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let tasks = TaskRepository::builder()
-        .connection(transaction)
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let children = KnowledgeProposalRepository::builder()
+        .connection(tx)
         .build()
-        .by_ids(&task_ids)
+        .children(&ids)
         .await?;
-    Ok(tasks.into_iter().map(|task| (task.id, task)).collect())
+    let mut map: HashMap<Uuid, Vec<space_knowledge_proposal::Model>> = HashMap::new();
+    for (child, _) in children {
+        map.entry(child.request_id).or_default().push(child);
+    }
+    Ok(map)
 }
 
-fn arrival_reaches_session(task: Option<&space_task::Model>, caller: &Caller) -> bool {
-    let Some(task) = task else {
-        return true;
-    };
-    if task.holder.is_some() && task.holder == caller.agent_id() {
-        return task
-            .holding_sign_in_id
-            .zip(task.holding_session_key.as_deref())
-            == caller.holding_session();
+async fn load_pending_approvals(
+    tx: &DatabaseTransaction,
+    person_id: Uuid,
+    rows: &[agent_arrival::Model],
+    requests: &HashMap<Uuid, space_person_request::Model>,
+) -> Result<HashSet<Uuid>, DbErr> {
+    let join_ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "request")
+        .filter_map(|row| row.request_id)
+        .filter(|id| {
+            requests
+                .get(id)
+                .is_some_and(|request| request.kind == "agent_join")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if join_ids.is_empty() {
+        return Ok(HashSet::new());
     }
-    task.holder.is_some() || matches!(task.state.as_str(), "done" | "failed" | "canceled")
+    let approvals: Vec<space_agent_approval::Model> = AgentApprovalRepository::builder()
+        .connection(tx)
+        .build()
+        .for_requests(&join_ids)
+        .await?;
+    Ok(approvals
+        .into_iter()
+        .filter(|approval| approval.person_id == person_id && approval.state == "pending")
+        .map(|approval| approval.request_id)
+        .collect())
+}
+
+async fn load_space_slugs(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+    requests: &HashMap<Uuid, space_person_request::Model>,
+    tasks: &HashMap<Uuid, space_task::Model>,
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|row| row.space_id)
+        .chain(requests.values().filter_map(|req| req.space_id))
+        .chain(tasks.values().map(|task| task.space_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(SpaceSlugRepository::builder()
+        .connection(tx)
+        .build()
+        .current_of(&ids)
+        .await?
+        .into_iter()
+        .map(|slug| (slug.space_id, slug.slug))
+        .collect())
+}
+
+type PeopleSources<'a> = (
+    &'a HashMap<Uuid, space_person_request::Model>,
+    &'a HashMap<Uuid, space_task::Model>,
+    &'a HashMap<Uuid, space_request_assignment::Model>,
+    &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+);
+
+async fn load_people_names(
+    tx: &DatabaseTransaction,
+    tenant_id: &str,
+    rows: &[agent_arrival::Model],
+    (requests, tasks, assignments, proposals): PeopleSources<'_>,
+) -> Result<HashMap<String, String>, DbErr> {
+    let mut ids = BTreeSet::new();
+    for row in rows {
+        ids.extend(row.actor_person_id);
+    }
+    for req in requests.values() {
+        ids.extend(req.decided_by);
+    }
+    for task in tasks.values() {
+        ids.extend(task.state_changed_by);
+    }
+    for assignment in assignments.values() {
+        ids.extend(
+            [assignment.from_person_id, assignment.to_person_id]
+                .into_iter()
+                .flatten(),
+        );
+    }
+    for list in proposals.values() {
+        for proposal in list {
+            ids.extend(proposal.decided_by);
+        }
+    }
+    let id_strings: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+    people_names(tx, tenant_id, &id_strings).await
+}
+
+fn filter_rows(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    rows: Vec<agent_arrival::Model>,
+) -> Vec<agent_arrival::Model> {
+    let mut latest_request_seq: HashMap<Uuid, i64> = HashMap::new();
+    for row in &rows {
+        if row.kind == "request"
+            && let Some(request_id) = row.request_id
+        {
+            latest_request_seq.insert(request_id, row.seq);
+        }
+    }
+    rows.into_iter()
+        .filter(|row| row_reaches_caller(context, lookups, row, &latest_request_seq))
+        .collect()
+}
+
+fn row_reaches_caller(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    row: &agent_arrival::Model,
+    latest_request_seq: &HashMap<Uuid, i64>,
+) -> bool {
+    if row.kind == "request" {
+        return request_row_reaches_caller(context, lookups, row, latest_request_seq);
+    }
+    if row
+        .space_id
+        .is_some_and(|space| !space_reaches_non_request(context, lookups, row, space))
+    {
+        return false;
+    }
+    match row.kind.as_str() {
+        "handoff" => handoff_reaches_caller(lookups, row),
+        "answer" => answer_reaches_caller(lookups, row),
+        "cancellation" | "acceptance" => row
+            .task_id
+            .is_some_and(|id| lookups.tasks.contains_key(&id)),
+        _ => false,
+    }
+}
+
+fn space_reaches_non_request(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    row: &agent_arrival::Model,
+    space: Uuid,
+) -> bool {
+    if context.allowed_agent_spaces.contains(&space) {
+        return true;
+    }
+    row.kind == "answer"
+        && row.agent_id == Some(context.agent_id)
+        && row
+            .request_id
+            .and_then(|id| lookups.requests.get(&id))
+            .is_some_and(|req| req.kind == "agent_join")
+        && context.join_answer_spaces.contains(&space)
+}
+
+fn handoff_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    let Some(req) = row.request_id.and_then(|id| lookups.requests.get(&id)) else {
+        return false;
+    };
+    if req.status != "pending" {
+        return false;
+    }
+    let Some(assignment) = lookups.assignments.get(&req.id) else {
+        return false;
+    };
+    !row.source_id.is_some_and(|source| source != assignment.id)
+}
+
+fn answer_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    row.request_id
+        .is_some_and(|id| lookups.requests.contains_key(&id))
+}
+
+fn request_row_reaches_caller(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    row: &agent_arrival::Model,
+    latest_request_seq: &HashMap<Uuid, i64>,
+) -> bool {
+    let Some(req_id) = row.request_id else {
+        return false;
+    };
+    if latest_request_seq.get(&req_id) != Some(&row.seq) {
+        return false;
+    }
+    let Some(req) = lookups.requests.get(&req_id) else {
+        return false;
+    };
+    if req.requester_agent_id == Some(context.agent_id)
+        || req.status != "pending"
+        || is_hold_expired(req, &lookups.holds, context.now)
+    {
+        return false;
+    }
+    let waiting_on_person = req.waits_on == Some(context.person_id)
+        || (req.kind == "agent_join" && lookups.pending_approvals.contains(&req.id));
+    if !waiting_on_person {
+        return false;
+    }
+    req.space_id.is_none_or(|space_id| {
+        context.eligible_sponsor_spaces.contains(&space_id)
+            || lookups.pending_approvals.contains(&req.id)
+    })
+}
+
+fn is_hold_expired(
+    req: &space_person_request::Model,
+    holds: &[space_request_hold::Model],
+    now: DateTime<Utc>,
+) -> bool {
+    req.host_kind.is_none()
+        && holds.iter().any(|hold| {
+            hold.request_id == req.id && hold.state == "held" && hold.deadline_at <= now
+        })
+}
+
+fn assemble_items(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    filtered: Vec<agent_arrival::Model>,
+) -> Result<RenderedArrivals, PersonRequestError> {
+    let format_lookups = ArrivalLookups {
+        names: &lookups.names,
+        space_slugs: &lookups.space_slugs,
+        tasks: &lookups.tasks,
+        requests: &lookups.requests,
+        assignments: &lookups.assignments,
+        proposals: &lookups.proposals,
+        words_input: &context.words_input,
+        audience: context.audience,
+    };
+    let mut unreadable_count = 0_u64;
+    let mut last_unreadable: Option<agent_arrival::Model> = None;
+    let mut ordered: Vec<(i64, ArrivalItem)> = Vec::new();
+    let mut session_row_ids = Vec::new();
+    for row in filtered {
+        if row.kind == "request" {
+            if let Some((seq, item)) = render_request_row(context, lookups, &row) {
+                ordered.push((seq, item));
+            } else {
+                unreadable_count += 1;
+                last_unreadable = Some(row);
+            }
+            continue;
+        }
+        if let Some(item) = render_agent_row(&row, &format_lookups)? {
+            if row.route == "session" {
+                session_row_ids.push(row.id);
+            }
+            ordered.push((row.seq, item));
+        }
+    }
+    if let Some(last) = last_unreadable {
+        ordered.push((last.seq, format_unreadable_request(&last, unreadable_count)));
+    }
+    ordered.sort_by_key(|(seq, _)| *seq);
+    let max_seq = ordered.last().map(|(seq, _)| *seq);
+    let items = ordered.into_iter().map(|(_, item)| item).collect();
+    Ok(RenderedArrivals {
+        items,
+        max_seq,
+        session_row_ids,
+    })
+}
+
+fn render_request_row(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    row: &agent_arrival::Model,
+) -> Option<(i64, ArrivalItem)> {
+    let req_id = row.request_id?;
+    let is_readable = lookups
+        .requests
+        .get(&req_id)
+        .and_then(|req| req.space_id)
+        .is_some_and(|sid| context.readable_waiting_spaces.contains(&sid));
+    if !is_readable {
+        return None;
+    }
+    let projected = lookups.projected_requests.get(&req_id)?;
+    let item = format_readable_request(
+        row,
+        projected.clone(),
+        &context.words_input,
+        context.audience,
+    );
+    Some((row.seq, item))
+}
+
+fn render_agent_row(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Result<Option<ArrivalItem>, PersonRequestError> {
+    match row.kind.as_str() {
+        "handoff" => format_handoff(row, lookups),
+        "answer" => Ok(format_answer(row, lookups)),
+        "cancellation" => Ok(format_cancellation(row, lookups)),
+        "acceptance" => Ok(format_acceptance(row, lookups)),
+        _ => Ok(None),
+    }
+}
+
+fn parse_seen_uuid(raw: &str) -> Result<Uuid, PersonRequestError> {
+    let parsed = Uuid::parse_str(raw)
+        .ok()
+        .filter(|id| raw.len() == 36 && id.hyphenated().to_string().eq_ignore_ascii_case(raw));
+    parsed.ok_or_else(|| PersonRequestError::Validation {
+        field: "seen",
+        detail: "Send an arrival ID this call returned.".into(),
+    })
+}
+
+fn session_key_of(caller: &Caller, agent_id: Uuid) -> Result<AckSessionKey<'_>, DbErr> {
+    let (sign_in_id, session_key) = caller.holding_session().unwrap_or_else(|| {
+        (
+            agent_id,
+            caller
+                .agent_session_key
+                .as_deref()
+                .unwrap_or_else(|| caller.agent.as_ref().map_or("", |agent| agent.id.as_str())),
+        )
+    });
+    Ok(AckSessionKey::builder()
+        .tenant_id(require_stored_id(&caller.tenant_id)?)
+        .agent_id(agent_id)
+        .sign_in_id(sign_in_id)
+        .session_key(session_key)
+        .build())
+}
+
+pub(crate) fn arrival_active_model(
+    tenant_id: Uuid,
+    seq: i64,
+    item: NewArrival,
+    route: ArrivalRoute,
+) -> agent_arrival::ActiveModel {
+    let (route, target) = match route {
+        ArrivalRoute::Agent => ("agent", None),
+        ArrivalRoute::Person => ("person", None),
+        ArrivalRoute::Task => ("task", None),
+        ArrivalRoute::Session(s, k) => ("session", Some((s, k))),
+    };
+    let (sign_in, session) = target.map_or((None, None), |(s, k)| (Some(s), Some(k)));
+    agent_arrival::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        tenant_id: Set(tenant_id),
+        seq: Set(seq),
+        space_id: Set(item.space_id),
+        agent_id: Set(item.agent_id),
+        person_id: Set(item.person_id),
+        kind: Set(item.kind.to_owned()),
+        request_id: Set(item.request_id),
+        task_id: Set(item.task_id),
+        source_id: Set(item.source_id),
+        actor_person_id: Set(item.actor_person_id),
+        route: Set(route.to_owned()),
+        version: Set(item.version),
+        target_sign_in_id: Set(sign_in),
+        target_session_key: Set(session),
+        acknowledged: Set(false),
+        created_at: Set(item.created_at),
+    }
 }

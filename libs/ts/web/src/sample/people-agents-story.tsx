@@ -77,7 +77,6 @@ import {
   moss,
   newGoalHref,
   renamePrompt,
-  retryPrompt,
   rosterSample,
   sampleAgent,
   stopPrompt,
@@ -139,10 +138,11 @@ function startingSelection(
 
   phone: boolean,
 ): Selection {
-  if (mode === "viewer-detail" || mode === "details" || mode === "closing")
+  if (mode === "viewer-detail" || mode === "details")
     return { kind: "agent", id: moss.id };
   if (mode === "reconnect") return { kind: "agent", id: tern.id };
-  if (mode === "failed" && phone) return { kind: "agent", id: cedar.id };
+  if (mode === "waiting-on-another" && phone)
+    return { kind: "agent", id: cedar.id };
   if (
     [
       "join-prompt",
@@ -653,8 +653,6 @@ export function PeopleAgentsStory({
         ]),
       ),
       ...(!viewer && {
-        retryPrompt:
-          record.status === "Failed" ? retryPrompt(record) : undefined,
         followUpPrompt: followUpPrompt(record),
         renamePrompt: renamePrompt(record),
         addSpace: () => {

@@ -1,0 +1,873 @@
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::helpers::{approve, body, creation, requests_path, submit};
+use crate::helpers::{
+    DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for,
+    authorize_for_client, authorize_for_client_with, call, call_error, confirm_agent_join,
+    create_password_session_ok, create_space, create_space_with_slug, invoke, join_agent_in_space,
+    login, named_agent_id, namespace_path, namespace_space_path, request, two_people,
+};
+use crate::person_requests::actions::person_id;
+use crate::tasks::helpers::{abandon, create as create_task, space_member, tasks_path};
+
+#[tokio::test]
+async fn list_arrivals_replays_approval_until_seen() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let mut proposal = creation("Arrived guide");
+    proposal["rationale"] = json!("Improve the guide");
+    let proposed = submit(&server, &agent, proposal).await;
+    approve(&server, &owner, proposed["key"].as_str().unwrap()).await;
+    let id = named_agent_id(&server, &agent).await;
+    let arrived = list_arrivals_web(&server, &agent, &id, Some("sess-a"), None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 1);
+    let item = &arrived["items"][0];
+    assert_eq!(item["kind"], "answer");
+    assert_eq!(item["request_id"], proposed["id"]);
+    assert_eq!(item["key"], proposed["key"]);
+    assert!(Uuid::parse_str(item["id"].as_str().unwrap()).is_ok());
+    assert!(chrono::DateTime::parse_from_rfc3339(item["at"].as_str().unwrap()).is_ok());
+    assert!(item["address"].as_str().unwrap().contains("/requests/R-"));
+    let words = item["words"].as_str().unwrap();
+    assert!(
+        words.contains(proposed["key"].as_str().unwrap())
+            && words.contains("alice")
+            && words.contains(" at ")
+    );
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-a", None).await,
+        arrived
+    );
+    assert_eq!(
+        list_arrivals_web(
+            &server,
+            &agent,
+            &id,
+            Some("sess-a"),
+            Some(item["id"].as_str().unwrap())
+        )
+        .await["items"],
+        json!([])
+    );
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-a", None).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_refuses_other_agent_person_and_malformed_seen() {
+    let (server, owner, agent) = fixture().await;
+    let other = authorize_for(&server, &owner, "Other agent").await;
+    let id = named_agent_id(&server, &agent).await;
+    let other_id = named_agent_id(&server, &other).await;
+    for (token, target, status, code) in [
+        (
+            &agent,
+            other_id.as_str(),
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+        (
+            &owner,
+            id.as_str(),
+            StatusCode::FORBIDDEN,
+            "task.agent_only",
+        ),
+    ] {
+        assert_arrivals_refusal(&server, token, (target, None, None), (status, code)).await;
+    }
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let q = ask_question(&server, &agent, "sess-a", None, "alice").await;
+    answer_question(&server, &owner, &q).await;
+    assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::GET,
+            &arrivals_path(&id, Some("sess-a"), Some("bad")),
+            Value::Null,
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let replay = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(
+        list_arrivals_web(
+            &server,
+            &agent,
+            &id,
+            Some("sess-a"),
+            Some(&Uuid::now_v7().to_string())
+        )
+        .await,
+        replay
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_gives_acceptance_once_without_result_request() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let task = create_task(&server, &agent, "team", "Accepted work").await;
+    finish_result(&server, &agent, &task).await;
+    accept_result(&server, &owner, &task).await;
+    accept_result(&server, &owner, &task).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 1);
+    let item = &arrived["items"][0];
+    assert_eq!(item["kind"], "acceptance");
+    assert_eq!(item["task_id"], task["task_id"]);
+    assert_eq!(item["key"], task["key"]);
+    assert!(item["address"].as_str().unwrap().contains("/tasks/T-"));
+    assert!(
+        item["words"]
+            .as_str()
+            .unwrap()
+            .contains("accepted v1 by alice")
+    );
+    assert!(chrono::DateTime::parse_from_rfc3339(item["at"].as_str().unwrap()).is_ok());
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-a", None).await,
+        arrived
+    );
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-a", item["id"].as_str()).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_gives_one_acceptance_when_result_request_resolves() {
+    let (server, owner, agent) = fixture().await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let bob = login(&server, "bob").await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let task = create_task(&server, &agent, "team", "Reviewed work").await;
+    finish_result(&server, &agent, &task).await;
+    let reviewed = post_json(
+        &server,
+        &agent,
+        &task_path(&task, "review"),
+        json!({"reviewer":"bob"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        reviewed["request"].is_object() || reviewed["review_request"].is_object(),
+        "{reviewed}"
+    );
+    accept_result(&server, &bob, &task).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 1, "{arrived}");
+    assert_eq!(arrived["items"][0]["kind"], "acceptance");
+    assert!(
+        arrived["items"][0]["words"]
+            .as_str()
+            .unwrap()
+            .contains("accepted v1 by bob")
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_gives_each_session_only_its_held_tasks() {
+    let (server, owner, agent) = fixture().await;
+    let a = session_task(&server, &agent, "sess-a").await;
+    let b = session_task(&server, &agent, "sess-b").await;
+    let qa = ask_question(&server, &agent, "sess-a", Some(&a), "alice").await;
+    let qb = ask_question(&server, &agent, "sess-b", Some(&b), "alice").await;
+    answer_question(&server, &owner, &qa).await;
+    answer_question(&server, &owner, &qb).await;
+    for (session, question) in [("sess-a", qa), ("sess-b", qb)] {
+        let arrived = list_arrivals_mcp(&server, &agent, session, None).await;
+        assert_eq!(arrived["items"].as_array().unwrap().len(), 1);
+        assert_eq!(arrived["items"][0]["request_id"], question["id"]);
+        assert_eq!(
+            list_arrivals_mcp(&server, &agent, session, arrived["items"][0]["id"].as_str()).await["items"],
+            json!([])
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ordinary_mcp_error_leaves_arrivals_unacknowledged() {
+    let (server, owner, agent) = fixture().await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    let q = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
+    answer_question(&server, &owner, &q).await;
+    let error = call_error(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":"00000000000000000000000000","session_id":"sess-a"}),
+    )
+    .await;
+    assert_eq!(error["code"], "not_found.generic");
+    assert!(error.get("arrived").is_none(), "{error}");
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 1);
+    assert_eq!(arrived["items"][0]["request_id"], q["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_moves_unacknowledged_answer_to_finishing_session() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-b", None).await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    let q = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
+    answer_question(&server, &owner, &q).await;
+    let finished = call(
+        &server,
+        &agent,
+        "update_task",
+        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"},"review":false,"session_id":"sess-b"}),
+    )
+    .await;
+    assert_eq!(finished["arrived"]["items"][0]["request_id"], q["id"]);
+    for session in ["sess-a", "sess-b"] {
+        assert_eq!(
+            list_arrivals_mcp(&server, &agent, session, None).await["items"],
+            json!([])
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn claim_task_moves_waiting_answer_to_claiming_session() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-b", None).await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    let q = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
+    answer_question(&server, &owner, &q).await;
+    let claimed = call(
+        &server,
+        &agent,
+        "claim_task",
+        json!({"task_id":task["task_id"],"session_id":"sess-b"}),
+    )
+    .await;
+    assert_eq!(claimed["arrived"]["items"][0]["request_id"], q["id"]);
+    let next = ask_question(&server, &agent, "sess-b", Some(&task), "alice").await;
+    answer_question(&server, &owner, &next).await;
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-a", None).await["items"],
+        json!([])
+    );
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-b", None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 1);
+    assert_eq!(arrived["items"][0]["request_id"], next["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn cancel_task_delivers_cancellation_to_holding_session() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-b", None).await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    abandon(&server, &task).await;
+    post_json(
+        &server,
+        &owner,
+        &task_path(&task, "cancel"),
+        json!({"reason":"No longer needed","confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let item = &arrived["items"][0];
+    assert_eq!(item["kind"], "cancellation");
+    assert_eq!(item["task_id"], task["task_id"]);
+    assert_eq!(item["key"], task["key"]);
+    assert!(item["address"].is_string() && item["at"].is_string());
+    assert!(
+        item["words"]
+            .as_str()
+            .unwrap()
+            .contains("canceled by alice")
+    );
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-b", None).await["items"],
+        json!([])
+    );
+    list_arrivals_mcp(&server, &agent, "sess-a", item["id"].as_str()).await;
+    let own = session_task(&server, &agent, "sess-a").await;
+    let canceled = call(&server, &agent, "update_task", json!({"task_id":own["task_id"],"state":"canceled","reason":{"code":"stopped","words":"Self stopped"},"session_id":"sess-a"})).await;
+    assert!(canceled.get("arrived").is_none());
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-a", None).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_counts_requests_in_unreadable_spaces() {
+    let (server, owner, agent) = fixture().await;
+    let bob = login(&server, "bob").await;
+    for slug in ["alpha", "beta"] {
+        create_space_with_slug(&server, &bob, slug, slug).await;
+        add_space_member_as(&server, &bob, &namespace_space_path(slug), "alice", "owner").await;
+    }
+    let asking = authorize_for(&server, &bob, "Bob helper").await;
+    for slug in ["alpha", "beta"] {
+        join_agent_in_space(&server, &bob, &asking, slug, "Bob helper").await;
+    }
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let alice_id = person_id(&server, &owner, "alice").await;
+    for slug in ["alpha", "beta"] {
+        post_json(
+            &server,
+            &asking,
+            &format!("{}/requests/ask", namespace_space_path(slug)),
+            json!({"to":alice_id,"question":"Private?","wait":false}),
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 1);
+    let item = &arrived["items"][0];
+    assert_eq!(item["kind"], "request");
+    assert_eq!(item["count"], 2);
+    for field in ["request_id", "key", "address", "words"] {
+        assert!(item.get(field).is_none(), "{item}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_gives_readable_request_not_shown_in_session_start() {
+    let (server, owner, agent) = fixture().await;
+    let other = authorize_for(&server, &owner, "Asking agent").await;
+    let first = ask_question(&server, &other, "other", None, "alice").await;
+    let start = call(
+        &server,
+        &agent,
+        "get_session_start",
+        json!({"session_id":"sess-a"}),
+    )
+    .await;
+    assert_eq!(start["waiting"]["items"][0]["request_id"], first["id"]);
+    let second = ask_question(&server, &other, "other", None, "alice").await;
+    let arrived = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 1, "{arrived}");
+    let item = &arrived["items"][0];
+    assert_eq!(item["request_id"], second["id"]);
+    assert_eq!(item["request_kind"], "question");
+    for field in ["title", "address", "words"] {
+        assert!(item[field].as_str().is_some_and(|s| !s.is_empty()));
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_gives_shared_channel_generic_links() {
+    let (server, owner, _) = fixture().await;
+    let agent = connect_shared_agent(&server, &owner).await;
+    list_arrivals_mcp(&server, &agent, "shared", None).await;
+    let other = authorize_for(&server, &owner, "Other helper").await;
+    let answered = ask_question(&server, &agent, "shared", None, "alice").await;
+    let waiting = ask_question(&server, &other, "other", None, "alice").await;
+    answer_question(&server, &owner, &answered).await;
+    let arrived = list_arrivals_mcp(&server, &agent, "shared", None).await;
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 2, "{arrived}");
+    for (kind, req, prefix) in [
+        ("request", waiting, "A request is waiting"),
+        ("answer", answered, "A request was decided"),
+    ] {
+        let item = arrived["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["kind"] == kind)
+            .unwrap();
+        assert_eq!(item["request_id"], req["id"]);
+        assert!(
+            item["words"].as_str().unwrap().starts_with(prefix),
+            "{item}"
+        );
+        assert!(item["address"].as_str().unwrap().contains("/requests/"));
+        for field in ["key", "title", "request_kind", "waits_on"] {
+            assert!(item.get(field).is_none(), "{item}");
+        }
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_skips_item_acknowledged_by_ordinary_call() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let first = ask_question(&server, &agent, "sess-a", None, "alice").await;
+    let second = ask_question(&server, &agent, "sess-a", None, "alice").await;
+    answer_question(&server, &owner, &first).await;
+    let seen = list_arrivals_mcp(&server, &agent, "sess-a", None).await["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    answer_question(&server, &owner, &second).await;
+    let ordinary = invoke(
+        &server,
+        &agent,
+        "list_knowledge",
+        json!({"space_id":server.space_id(),"session_id":"sess-a"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(
+        ordinary["structuredContent"]["arrived"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(ordinary["content"].as_array().unwrap().iter().any(|block| {
+        block["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Arrived\n") && text.contains("answered"))
+    }));
+    for seen in [None, Some(seen.as_str())] {
+        assert_eq!(
+            list_arrivals_mcp(&server, &agent, "sess-a", seen).await["items"],
+            json!([])
+        );
+    }
+    assert!(
+        call(
+            &server,
+            &agent,
+            "list_knowledge",
+            json!({"space_id":server.space_id(),"session_id":"sess-a"})
+        )
+        .await
+        .get("arrived")
+        .is_none()
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_refuses_disconnected_agent() {
+    let (server, owner, agent) = fixture().await;
+    let id = named_agent_id(&server, &agent).await;
+    add_second_carried_agent(&server, &owner, &agent).await;
+    post_json(
+        &server,
+        &owner,
+        &namespace_path(&format!("/agents/{id}/disconnect")),
+        json!({"confirm":true}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::GET,
+            &arrivals_path(&id, None, None),
+            Value::Null,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "agent.disconnected",
+    )
+    .await;
+    assert_eq!(
+        call_error(&server, &agent, "list_arrivals", json!({"agent_id":id})).await["code"],
+        "agent.disconnected"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_keeps_held_answer_from_sibling_session() {
+    let (server, owner, agent) = fixture().await;
+    list_arrivals_mcp(&server, &agent, "sess-b", None).await;
+    let task = session_task(&server, &agent, "sess-a").await;
+    let question = ask_question(&server, &agent, "sess-a", Some(&task), "alice").await;
+    answer_question(&server, &owner, &question).await;
+    let finished = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Done"},"session_id":"sess-a"})).await;
+    assert_eq!(
+        finished["arrived"]["items"][0]["request_id"],
+        question["id"]
+    );
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-b", None).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_gives_new_session_nothing_from_before_first_call() {
+    let (server, owner, agent) = fixture().await;
+    pending_second_join(&server, &owner, &agent).await;
+    let to = person_id(&server, &owner, "alice").await;
+    let question = post_json(
+        &server,
+        &agent,
+        &format!("{}/ask", requests_path()),
+        json!({"to":to,"question":"Ordinary?","wait":false}),
+        StatusCode::CREATED,
+    )
+    .await;
+    answer_question(&server, &owner, &question).await;
+    assert_eq!(
+        list_arrivals_mcp(&server, &agent, "sess-new", None).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_keeps_unseen_items_across_a_claim_bounce() {
+    let (server, owner, a) = fixture().await;
+    let client = server.register_client("Arrival agent").await;
+    let b = authorize_for_client(&server, &client, &owner).await.tokens;
+    let id = named_agent_id(&server, &a).await;
+    list_arrivals_web(&server, &a, &id, None, None).await;
+    list_arrivals_web(&server, &b, &id, None, None).await;
+    let t1 = create_task(&server, &a, "team", "First task").await;
+    let t2 = create_task(&server, &a, "team", "Second task").await;
+    let q1 = web_question(&server, &a, &t1).await;
+    answer_question(&server, &owner, &q1).await;
+    let first = list_arrivals_web(&server, &a, &id, None, None).await;
+    let old_id = first["items"][0]["id"].as_str().unwrap();
+    let q2 = web_question(&server, &a, &t2).await;
+    answer_question(&server, &owner, &q2).await;
+    post_json(
+        &server,
+        &b,
+        &task_path(&t1, "claim"),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
+    let moved = list_arrivals_web(&server, &b, &id, None, None).await;
+    assert_ne!(moved["items"][0]["id"], old_id);
+    let a_waiting = list_arrivals_web(&server, &a, &id, None, Some(old_id)).await;
+    assert_eq!(a_waiting["items"].as_array().unwrap().len(), 1);
+    assert_eq!(a_waiting["items"][0]["request_id"], q2["id"]);
+    post_json(
+        &server,
+        &a,
+        &task_path(&t1, "claim"),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
+    let bounced = list_arrivals_web(&server, &a, &id, None, Some(old_id)).await;
+    assert_eq!(bounced["items"].as_array().unwrap().len(), 2, "{bounced}");
+    assert_eq!(bounced["items"][0]["request_id"], q2["id"]);
+    assert_eq!(bounced["items"][1]["request_id"], q1["id"]);
+    assert_ne!(bounced["items"][1]["id"], moved["items"][0]["id"]);
+    assert_ne!(bounced["items"][1]["id"], old_id);
+    assert_eq!(
+        list_arrivals_web(&server, &b, &id, None, None).await["items"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+async fn fixture() -> (Server, Value, Value) {
+    let server = two_people().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let agent = authorize_for(&server, &owner, "Arrival agent").await;
+    (server, owner, agent)
+}
+
+async fn list_arrivals_mcp(
+    server: &Server,
+    agent: &Value,
+    session: &str,
+    seen: Option<&str>,
+) -> Value {
+    let mut args = json!({"session_id":session});
+    if let Some(seen) = seen {
+        args["seen"] = json!(seen);
+    }
+    call(server, agent, "list_arrivals", args).await
+}
+
+async fn session_task(server: &Server, agent: &Value, session: &str) -> Value {
+    call(
+        server,
+        agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Held task","session_id":session}),
+    )
+    .await
+}
+
+async fn ask_question(
+    server: &Server,
+    agent: &Value,
+    session: &str,
+    task: Option<&Value>,
+    to: &str,
+) -> Value {
+    let to = person_id(server, agent, to).await;
+    let mut args = json!({"space_id":server.space_id(),"to":to,"question":"Which lane?","wait":false,"session_id":session});
+    if let Some(task) = task {
+        args["task_id"] = task["task_id"].clone();
+    }
+    call(server, agent, "ask_question", args).await
+}
+
+async fn web_question(server: &Server, agent: &Value, task: &Value) -> Value {
+    let to = person_id(server, agent, "alice").await;
+    post_json(
+        server,
+        agent,
+        &format!("{}/ask", requests_path()),
+        json!({"to":to,"task_id":task["task_id"],"question":"Which lane?","wait":false}),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn answer_question(server: &Server, owner: &Value, question: &Value) {
+    post_json(
+        server,
+        owner,
+        &format!(
+            "{}/{}/answer",
+            requests_path(),
+            question["id"].as_str().unwrap()
+        ),
+        json!({"text":"Use north lane"}),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+fn task_path(task: &Value, action: &str) -> String {
+    format!(
+        "{}/{}/{action}",
+        tasks_path(),
+        task["task_id"].as_str().unwrap()
+    )
+}
+
+async fn finish_result(server: &Server, agent: &Value, task: &Value) {
+    let finished = post_json(
+        server,
+        agent,
+        &task_path(task, "finish"),
+        json!({"state":"done","result":{"headline":"Done"},"review":false}),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(finished["review_request"].is_null(), "{finished}");
+}
+
+async fn accept_result(server: &Server, owner: &Value, task: &Value) {
+    post_json(
+        server,
+        owner,
+        &task_path(task, "accept"),
+        json!({"version":1}),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+async fn list_arrivals_web(
+    server: &Server,
+    caller: &Value,
+    agent_id: &str,
+    session_id: Option<&str>,
+    seen: Option<&str>,
+) -> Value {
+    let path = arrivals_path(agent_id, session_id, seen);
+    let response = request(server, caller, Method::GET, &path, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+fn arrivals_path(agent_id: &str, session_id: Option<&str>, seen: Option<&str>) -> String {
+    let mut query = Vec::new();
+    if let Some(session_id) = session_id {
+        query.push(format!("session_id={session_id}"));
+    }
+    if let Some(seen) = seen {
+        query.push(format!("seen={seen}"));
+    }
+    let suffix = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", query.join("&"))
+    };
+    namespace_path(&format!("/agents/{agent_id}/arrivals{suffix}"))
+}
+
+async fn post_json(
+    server: &Server,
+    caller: &Value,
+    path: &str,
+    payload: Value,
+    status: StatusCode,
+) -> Value {
+    body(
+        request(server, caller, Method::POST, path, payload).await,
+        status,
+    )
+    .await
+}
+
+async fn add_space_member_as(
+    server: &Server,
+    actor: &Value,
+    space_path: &str,
+    person: &str,
+    role: &str,
+) {
+    post_json(
+        server,
+        actor,
+        &format!("{space_path}/members"),
+        json!({"person":person,"role":role}),
+        StatusCode::CREATED,
+    )
+    .await;
+}
+
+async fn connect_shared_agent(server: &Server, owner: &Value) -> Value {
+    let client = server
+        .register_client_with(json!({
+            "client_name": "Shared bot",
+            "redirect_uris": [REDIRECT_URI],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "posts": true
+        }))
+        .await;
+    authorize_for_client_with(server, &client, owner, REDIRECT_URI, Some(true))
+        .await
+        .tokens
+}
+
+async fn add_second_carried_agent(server: &Server, alice: &Value, agent: &Value) {
+    create_space_with_slug(server, alice, "Second", "second").await;
+    let prompt_resp = server
+        .internal(
+            Method::GET,
+            &format!("{}/join-prompt?tool=other", namespace_space_path("second")),
+            "127.0.0.1",
+        )
+        .bearer_auth(alice["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(prompt_resp.status(), StatusCode::OK);
+    let prompt: Value = prompt_resp.json().await.unwrap();
+    let waiting = call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Second carried agent","code":prompt["join_code"],"new_agent":true}),
+    )
+    .await;
+    confirm_agent_join(server, alice, &waiting).await;
+    let joined = call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Second carried agent","code":prompt["join_code"],"new_agent":true}),
+    )
+    .await;
+    assert_eq!(joined["outcome"], "done");
+}
+
+async fn assert_arrivals_refusal(
+    server: &Server,
+    token: &Value,
+    (agent, session, seen): (&str, Option<&str>, Option<&str>),
+    (status, code): (StatusCode, &str),
+) {
+    assert_problem(
+        request(
+            server,
+            token,
+            Method::GET,
+            &arrivals_path(agent, session, seen),
+            Value::Null,
+        )
+        .await,
+        status,
+        code,
+    )
+    .await;
+}
+
+async fn pending_second_join(server: &Server, owner: &Value, agent: &Value) {
+    create_space_with_slug(server, owner, "Second", "second").await;
+    let second = namespace_space_path("second");
+    body(
+        request(
+            server,
+            owner,
+            Method::PATCH,
+            &second,
+            json!({"agent_ok":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let prompt = server
+        .internal(
+            Method::GET,
+            &format!("{second}/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let joined = call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Arrival agent","code":prompt["join_code"],"session_id":"joining"}),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending", "{joined}");
+    approve_join(
+        server,
+        joined["agent"]["id"].as_str().unwrap(),
+        prompt["space"]["id"].as_str().unwrap(),
+    )
+    .await;
+}
+
+async fn approve_join(server: &Server, agent: &str, space: &str) {
+    let browser = create_password_session_ok(server, DEVICE_A).await;
+    let response = server
+        .internal(
+            Method::POST,
+            &namespace_path(&format!("/agents/{agent}/ok")),
+            "127.0.0.1",
+        )
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .json(&json!({"space":space}))
+        .send()
+        .await
+        .unwrap();
+    body(response, StatusCode::OK).await;
+}

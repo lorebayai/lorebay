@@ -1,0 +1,394 @@
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use lorebay_http::ApiTime;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use uuid::Uuid;
+
+use crate::entity::{
+    agent_arrival, space_knowledge_proposal, space_person_request, space_request_assignment,
+    space_task,
+};
+use crate::{RequestAudience, ServerWordsInput};
+
+use super::agent_waiting::worded_request;
+use super::id::encode_task_id;
+use super::key::{KeyKind, format_key};
+use super::person_request_list::person as named_person;
+use super::request_arrivals::ArrivalItem;
+use super::request_decide::{decision_channel, decision_outcome};
+use super::spaces::space_address;
+use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
+
+pub(super) struct ArrivalLookups<'a> {
+    pub names: &'a HashMap<String, String>,
+    pub space_slugs: &'a HashMap<Uuid, String>,
+    pub tasks: &'a HashMap<Uuid, space_task::Model>,
+    pub requests: &'a HashMap<Uuid, space_person_request::Model>,
+    pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
+    pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    pub words_input: &'a ServerWordsInput,
+    pub audience: RequestAudience,
+}
+
+pub(super) fn format_handoff(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Result<Option<ArrivalItem>, PersonRequestError> {
+    let Some(request_id) = row.request_id else {
+        return Ok(None);
+    };
+    let Some(request) = lookups.requests.get(&request_id) else {
+        return Ok(None);
+    };
+    let Some(assignment) = lookups.assignments.get(&request_id) else {
+        return Ok(None);
+    };
+    if row.source_id.is_some_and(|source| source != assignment.id) {
+        return Ok(None);
+    }
+    let task = row
+        .task_id
+        .or(request.from_task_id)
+        .and_then(|id| lookups.tasks.get(&id));
+    let key = request
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
+    let address = request_web_address(lookups, request.space_id, key.as_deref());
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
+    let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
+    let words = if shared {
+        format!("A request is waiting · open in Lorebay: {address}")
+    } else {
+        let key_label = key.as_deref().unwrap_or("The request");
+        passing_words(
+            key_label,
+            from.as_ref(),
+            waits_on.as_ref(),
+            &assignment.cause,
+        )
+    };
+    Ok(Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("handoff")
+            .request_id(Some(request.id.to_string()))
+            .task_id(task.map(|task| encode_task_id(task.random_id)))
+            .key((!shared).then_some(key).flatten())
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .waits_on(waits_on)
+            .build(),
+    ))
+}
+
+fn person_if_private(
+    shared: bool,
+    id: Option<Uuid>,
+    names: &HashMap<String, String>,
+) -> Result<Option<PersonRequestPerson>, PersonRequestError> {
+    if shared {
+        return Ok(None);
+    }
+    id.map(|person_id| named_person(names, person_id))
+        .transpose()
+}
+
+pub(super) fn format_answer(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let request = lookups.requests.get(&row.request_id?)?;
+    let task = row
+        .task_id
+        .or(request.from_task_id)
+        .and_then(|id| lookups.tasks.get(&id));
+    let key = request
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
+    let address = request_web_address(lookups, request.space_id, key.as_deref());
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A request was decided · open in Lorebay: {address}")
+    } else {
+        answer_words(row, request, key.as_deref(), lookups)
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("answer")
+            .request_id(Some(request.id.to_string()))
+            .task_id(task.map(|task| encode_task_id(task.random_id)))
+            .key((!shared).then_some(key).flatten())
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_cancellation(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A task was canceled · open in Lorebay: {address}")
+    } else {
+        let decider = person_name(lookups.names, row.actor_person_id.or(task.state_changed_by));
+        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        let reason = task
+            .state_reason
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("canceled");
+        format!("{key} canceled by {decider} at {hhmm}: {reason}")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("cancellation")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_acceptance(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let actor = person_name(lookups.names, row.actor_person_id);
+    let words = if shared {
+        format!("A task was accepted · open in Lorebay: {address}")
+    } else {
+        let verdict = super::task_verdicts::format_verdict_words(
+            super::TaskReviewState::Accepted,
+            row.version?,
+            &actor,
+            false,
+            (None, None),
+        );
+        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        format!("{key} {verdict} at {hhmm}")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("acceptance")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_readable_request(
+    row: &agent_arrival::Model,
+    projected: PersonRequestListItem,
+    words_input: &ServerWordsInput,
+    audience: RequestAudience,
+) -> ArrivalItem {
+    let shared = audience == RequestAudience::SharedChannel;
+    let key = (!shared).then(|| projected.key.clone()).flatten();
+    let request_kind = (!shared).then(|| projected.kind.clone());
+    let title = (!shared).then(|| projected.verb.clone());
+    let request_id = projected.id.clone();
+    let (waiting, line) = worded_request(projected, words_input, shared);
+    ArrivalItem::builder()
+        .id(row.id.to_string())
+        .kind("request")
+        .request_id(Some(request_id))
+        .key(key)
+        .address(Some(waiting.address))
+        .words(Some(line))
+        .at(ApiTime(row.created_at.with_timezone(&Utc)))
+        .request_kind(request_kind)
+        .title(title)
+        .build()
+}
+
+pub(super) fn format_unreadable_request(row: &agent_arrival::Model, count: u64) -> ArrivalItem {
+    ArrivalItem::builder()
+        .id(row.id.to_string())
+        .kind("request")
+        .at(ApiTime(row.created_at.with_timezone(&Utc)))
+        .count(Some(count))
+        .build()
+}
+
+pub(super) fn passing_words(
+    key: &str,
+    from: Option<&PersonRequestPerson>,
+    to: Option<&PersonRequestPerson>,
+    cause: &str,
+) -> String {
+    let previous = from.map_or("the previous waiter", |person| person.name.as_str());
+    let reason = match cause {
+        "role_changed" => "their space role changed",
+        "member_removed" => "they were removed from the space",
+        "member_left" => "they left the space",
+        "person_removed" => "they were removed from the org",
+        "person_left" => "they left the org",
+        _ => cause,
+    };
+    if let Some(person) = to {
+        format!(
+            "{key} passed to {} from {previous}: {reason}. It now waits on {}.",
+            person.name, person.name
+        )
+    } else {
+        format!(
+            "{key} is unassigned after {previous}'s departure: no Owner remains. Its proposals stay open."
+        )
+    }
+}
+
+fn answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    key: Option<&str>,
+    lookups: &ArrivalLookups<'_>,
+) -> String {
+    let label = key.unwrap_or("The request");
+    match request.kind.as_str() {
+        "knowledge" => knowledge_answer_words(row, request, label, lookups),
+        "question" => {
+            let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
+            let hhmm = decided_hhmm(request.decided_at, row.created_at);
+            let channel = decision_channel(request);
+            let outcome = decision_outcome(request);
+            format!("{label} answered by {decider} {channel} at {hhmm}: '{outcome}'")
+        }
+        "approval" => approval_answer_words(row, request, label, lookups),
+        "agent_join" => {
+            let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
+            let hhmm = decided_hhmm(request.decided_at, row.created_at);
+            let verb = if request.resolution_decision.as_deref() == Some("ok_agent") {
+                "approved"
+            } else {
+                "declined"
+            };
+            format!("{label} {verb} by {decider} at {hhmm}")
+        }
+        _ => format!("{label} answered"),
+    }
+}
+
+fn knowledge_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> String {
+    let proposal = lookups.proposals.get(&request.id).and_then(|list| {
+        row.source_id
+            .and_then(|decision| list.iter().find(|item| item.decision_id == Some(decision)))
+            .or_else(|| list.iter().find(|item| item.status != "pending"))
+    });
+    let approved = proposal.is_none_or(|item| item.status == "approved");
+    let decider_id = proposal
+        .and_then(|item| item.decided_by)
+        .or(request.decided_by)
+        .or(row.actor_person_id);
+    let decider = person_name(lookups.names, decider_id);
+    let hhmm = decided_hhmm(
+        proposal
+            .and_then(|item| item.decided_at)
+            .or(request.decided_at),
+        row.created_at,
+    );
+    if approved {
+        return format!("{label} approved by {decider} at {hhmm}");
+    }
+    let reason = proposal
+        .and_then(|item| item.reject_reason.as_deref())
+        .filter(|value| !value.is_empty());
+    match reason {
+        Some(reason) => format!("{label} declined by {decider} at {hhmm}: '{reason}'"),
+        None => format!("{label} declined by {decider} at {hhmm}"),
+    }
+}
+
+fn approval_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> String {
+    let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
+    let hhmm = decided_hhmm(request.decided_at, row.created_at);
+    let channel = decision_channel(request);
+    if request.resolution_decision.as_deref() == Some("approve_request") {
+        return format!("{label} approved by {decider} {channel} at {hhmm}");
+    }
+    let reason = request
+        .resolution_text
+        .as_deref()
+        .filter(|value| !value.is_empty());
+    match reason {
+        Some(reason) => format!("{label} declined by {decider} {channel} at {hhmm}: '{reason}'"),
+        None => format!("{label} declined by {decider} {channel} at {hhmm}"),
+    }
+}
+
+fn request_web_address(
+    lookups: &ArrivalLookups<'_>,
+    space_id: Option<Uuid>,
+    key: Option<&str>,
+) -> String {
+    let words = lookups.words_input;
+    if let (Some(space_id), Some(key)) = (space_id, key)
+        && let Some(slug) = lookups.space_slugs.get(&space_id)
+    {
+        return format!(
+            "{}/requests/{}",
+            space_address(&words.host, &words.namespace, slug),
+            key
+        );
+    }
+    format!("{}/inbox?namespace={}", words.host, words.namespace)
+}
+
+fn task_web_address(lookups: &ArrivalLookups<'_>, space_id: Uuid, key: &str) -> String {
+    let words = lookups.words_input;
+    if let Some(slug) = lookups.space_slugs.get(&space_id) {
+        return format!(
+            "{}/tasks/{}",
+            space_address(&words.host, &words.namespace, slug),
+            key
+        );
+    }
+    format!("{}/inbox?namespace={}", words.host, words.namespace)
+}
+
+fn person_name(names: &HashMap<String, String>, id: Option<Uuid>) -> String {
+    id.and_then(|id| names.get(&id.to_string()))
+        .cloned()
+        .unwrap_or_else(|| "Someone".into())
+}
+
+fn decided_hhmm(
+    decided_at: Option<DateTimeWithTimeZone>,
+    fallback: DateTimeWithTimeZone,
+) -> String {
+    hhmm_utc(decided_at.unwrap_or(fallback).with_timezone(&Utc))
+}
+
+fn hhmm_utc(time: DateTime<Utc>) -> String {
+    time.format("%H:%M").to_string()
+}

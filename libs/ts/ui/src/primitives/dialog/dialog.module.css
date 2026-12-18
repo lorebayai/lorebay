@@ -148,6 +148,8 @@
   width: auto;
   max-width: none;
   max-height: calc(100dvh - var(--space-xl));
+  border-inline: 0;
+  border-block-end: 0;
   border-radius: var(--phone-sheet-rounded) var(--phone-sheet-rounded) 0 0;
   padding: var(--space-xs) var(--space-sm) var(--phone-sheet-padding);
   padding-right: max(var(--space-sm), env(safe-area-inset-right));
@@ -393,7 +395,7 @@
     [data-layout="full"]
   )[data-presentation="sheet"]:not(:has(> .footer))
   > .body {
-  padding-block-end: calc(var(--space-md) + env(safe-area-inset-bottom));
+  padding-block-end: calc(var(--space-lg) + env(safe-area-inset-bottom));
 }
 
 .content:is([data-layout="divided"], [data-layout="full"])
