@@ -172,6 +172,7 @@ export default function FrameRoute({
             }),
         ).href
       : undefined;
+  const openSpace = match?.params.space;
   const currentSpace = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
     : undefined;
@@ -278,8 +279,15 @@ export default function FrameRoute({
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug);
+      // Next.js also intercepts a push from another space's page, and draws the task as missing.
+      const opensAlone =
+        destination?.id === "task" && destination.params.space !== openSpace;
       return pendingPost.current.then(() => {
         if (signingOut.current) return;
+        if (opensAlone) {
+          window.location.assign(target.href);
+          return;
+        }
         if (withinNamespace && target.pathname !== window.location.pathname) {
           return new Promise<void>((finish) => {
             pendingNavigation.current?.();
@@ -291,7 +299,7 @@ export default function FrameRoute({
         else window.location.assign(target.href);
       });
     },
-    [base, baseOrigin, basePath, namespace.slug, router, pages],
+    [base, baseOrigin, basePath, namespace.slug, openSpace, router, pages],
   );
 
   const countsScope = useRef<{ id: string; latest: number } | null>(null);

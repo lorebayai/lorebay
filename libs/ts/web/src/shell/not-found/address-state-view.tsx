@@ -16,6 +16,7 @@ export type AddressStateViewProps =
       state: "unknown" | "no-access";
       outside?: boolean | "decision" | "standalone";
       phone?: boolean;
+      headingLevel?: 1 | 2;
       backLabel?: string;
       onBack?: () => void;
       backHref?: string;
@@ -25,6 +26,7 @@ export type AddressStateViewProps =
       state: "error" | "offline";
       outside?: boolean | "decision" | "standalone";
       phone?: boolean;
+      headingLevel?: 1 | 2;
       status?: string;
       detail?: string;
     } & (
@@ -142,6 +144,7 @@ export function AddressStateView(props: AddressStateViewProps) {
       <div className={styles.moment}>
         <ErrorState
           variant="generic"
+          headingLevel={props.headingLevel}
           title={unavailableAddressTitle}
           detail={[]}
           home={back("lg")}
@@ -181,6 +184,7 @@ export function AddressStateView(props: AddressStateViewProps) {
     <div className={styles.moment}>
       <ErrorState
         variant={props.state}
+        headingLevel={props.headingLevel}
         appearance="shell"
         size={props.phone ? "compact" : "full"}
         detail={detail}

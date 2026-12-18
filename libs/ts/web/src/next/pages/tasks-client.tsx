@@ -1,7 +1,7 @@
 "use client";
 
 import type { FilterField } from "@lorebay/ui/filter-bar";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { startTransition, useOptimistic, useRef, useState } from "react";
 
 import {
@@ -178,6 +178,7 @@ export function TasksClient({
   people: readonly Option[];
 }) {
   const router = useRouter();
+  const { key: openTask } = useParams<{ key?: string }>();
   const phone = useTasksPhone();
   const [optimistic, showQuery] = useOptimistic(query);
   const [searchDraft, setSearchDraft] = useState({
@@ -200,6 +201,7 @@ export function TasksClient({
   const address = {
     ...listAddress(optimistic),
     query: searchDraft.value,
+    record: openTask,
   };
 
   function onAddress(next: TasksListAddress) {
@@ -270,7 +272,9 @@ export function TasksClient({
 
   function onOpen(key: string) {
     const href = sceneRouteHref(webBase, scene, "task", key);
-    if (href) router.push(href);
+    if (!href || key === openTask) return;
+    if (openTask === undefined) router.push(href, { scroll: false });
+    else router.replace(href, { scroll: false });
   }
 
   const { paging, cursors, counts, rows, now } = current;

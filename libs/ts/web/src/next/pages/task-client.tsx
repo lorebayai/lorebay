@@ -1,5 +1,6 @@
 "use client";
 
+import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -37,6 +38,7 @@ function newestTask(first: TaskDetail, answered: TaskDetail | undefined) {
 }
 
 export function TaskClient({
+  layout,
   scene,
   webBase,
   reader,
@@ -44,6 +46,7 @@ export function TaskClient({
   first,
   clock,
 }: {
+  layout: "page" | "panel";
   scene: SceneNavigation;
   webBase: string;
   reader: string | undefined;
@@ -52,7 +55,9 @@ export function TaskClient({
   clock: TaskClock;
 }) {
   const router = useRouter();
-  const phone = useTasksPhone();
+  const pagePhone = useTasksPhone();
+  const panelPhone = useSidePanelPhone();
+  const phone = layout === "panel" ? panelPhone : pagePhone;
   const [answered, setAnswered] = useState<TaskDetail>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [previewFile, setPreviewFile] = useState<string | null>(null);
@@ -92,7 +97,7 @@ export function TaskClient({
       taskId={task.task_id}
       taskKey={task.key}
       taskHref={sceneRouteHref(webBase, scene, "task", task.key)}
-      layout="page"
+      layout={layout}
       device={phone ? "phone" : "desktop"}
       availability="ready"
       version={version}

@@ -16,10 +16,11 @@ import {
   SpacePageFailure,
 } from "./space-page";
 import { TaskClient } from "./task-client";
+import { TaskPanelFailure } from "./task-panel-error";
 
-type Params = { namespace: string; space: string; key: string };
+export type TaskParams = { namespace: string; space: string; key: string };
 
-async function readTaskPage({ namespace, space, key }: Params) {
+async function readTaskPage({ namespace, space, key }: TaskParams) {
   const [page, task, timeZone] = await Promise.all([
     readSpacePage({ namespace, space }),
     call(readTask, {
@@ -40,10 +41,16 @@ async function readTaskPage({ namespace, space, key }: Params) {
   } as const;
 }
 
-export default async function TaskPage({
+export default function TaskPage({ params }: { params: Promise<TaskParams> }) {
+  return <TaskRoute params={params} layout="page" />;
+}
+
+export async function TaskRoute({
   params,
+  layout,
 }: {
-  params: Promise<Params>;
+  params: Promise<TaskParams>;
+  layout: "page" | "panel";
 }) {
   const address = await requestAddress();
   const result = await guardedRead(address, async () => {
@@ -52,15 +59,22 @@ export default async function TaskPage({
     return readTaskPage(await params);
   });
   if (result.kind === "failed")
-    return <SpacePageFailure address={address} detail={result.detail} />;
+    return layout === "panel" ? (
+      <TaskPanelFailure detail={result.detail} />
+    ) : (
+      <SpacePageFailure address={address} detail={result.detail} />
+    );
   if (result.value.kind === "notice") return <LinkNoticePage />;
   const { namespace, space, navigation, task, clock } = result.value;
   redirectToCurrentSpace(address, "task", await params, space.slug);
   return (
     <>
-      <DrawnNamespace id={namespace.id} address={address} />
+      {layout === "page" && (
+        <DrawnNamespace id={namespace.id} address={address} />
+      )}
       <TaskClient
         key={viewStateKey(namespace.id, space.id, task.task_id)}
+        layout={layout}
         scene={{
           namespace: namespace.slug,
           spaceId: space.id,
