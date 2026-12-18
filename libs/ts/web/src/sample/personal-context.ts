@@ -160,7 +160,7 @@ export function samplePersonalContext(state: string): PersonalContextProps {
     };
   }
   // Another tool saves once, just before this person's first write.
-  let interrupted = state !== "changed";
+  let interrupted = !state.startsWith("changed");
   function outdated(revision: string) {
     if (!interrupted) {
       interrupted = true;

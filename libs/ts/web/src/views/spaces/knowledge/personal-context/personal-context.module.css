@@ -23,8 +23,14 @@
   outline: none;
 }
 
+.proposal,
 .version {
   gap: var(--space-xs);
+}
+
+.proposal {
+  padding-block-start: var(--space-md);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .writer {
