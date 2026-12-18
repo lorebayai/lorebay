@@ -1,7 +1,10 @@
 "use client";
 
 import { isReleased } from "../../../../capabilities";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   allowedRouteHref,
@@ -50,7 +53,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Entry } from "../library/model";
+import type { Entry, KnowledgeFolderOption } from "../library/model";
 import { hasDraftChanges, ruleImpact, type Draft } from "./entry-draft";
 import { EntryEditor } from "./entry-editor";
 import css from "./entry-workflow.module.css";
@@ -443,9 +446,12 @@ export type EntryEditorPageProps = SceneNavigation & {
   base: Draft;
   draft: Draft;
   entries: readonly Entry[];
-  folders: readonly string[];
+  folders: readonly (string | KnowledgeFolderOption)[];
   creating: boolean;
   canSetReviewDate: boolean;
+  canMarkRule?: boolean;
+  // TODO(#718): Remove once Move lands in Entry editor.
+  canMove?: boolean;
   impact: ReturnType<typeof ruleImpact>;
   today: string;
   removedSecrets?: number;
@@ -468,6 +474,8 @@ export function EntryEditorPage({
   folders,
   creating,
   canSetReviewDate,
+  canMarkRule = true,
+  canMove = true,
   impact,
   today,
   removedSecrets,
@@ -510,6 +518,8 @@ export function EntryEditorPage({
           creating={creating}
           formId={formId}
           canSetReviewDate={canSetReviewDate}
+          canMarkRule={canMarkRule}
+          canMove={canMove}
           removedSecrets={removedSecrets}
           conflict={conflict}
           today={today}
@@ -586,21 +596,22 @@ export function EntryEditorActions({
       {!phone && reason}
     </>
   );
+  const dockActions = (
+    <div
+      className={css.phoneDock}
+      role="group"
+      aria-label="Knowledge editor actions"
+    >
+      <Dock>
+        <div className={css.phoneDockActions}>{actions}</div>
+      </Dock>
+    </div>
+  );
   if (workspace) {
-    return (
-      <div
-        className={css.phoneDock}
-        role="group"
-        aria-label="Knowledge editor actions"
-      >
-        <Dock>
-          <div className={css.phoneDockActions}>{actions}</div>
-        </Dock>
-      </div>
-    );
+    return dockActions;
   }
   return phone ? (
-    <Dock>{actions}</Dock>
+    <PhoneWorkspaceFooter>{dockActions}</PhoneWorkspaceFooter>
   ) : (
     <footer className={css.actions}>{actions}</footer>
   );
@@ -890,6 +901,7 @@ export function EntryConfirmation({
   const details = (
     <form
       id={formId}
+      className={css.confirmationForm}
       onSubmit={(event) => {
         event.preventDefault();
         if (
@@ -947,7 +959,9 @@ export function EntryConfirmation({
           ]}
         />
       )}
-      {!takingBack && (base.rule || target.rule) && <p>{impact.text}</p>}
+      {!takingBack && ruleLimit.max > 0 && (base.rule || target.rule) && (
+        <p>{impact.text}</p>
+      )}
       {!takingBack && target.attachment && <p>Attaches {target.attachment}</p>}
       {!takingBack && contributor && (
         <EntryFold title="Preview as approved">

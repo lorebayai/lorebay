@@ -62,15 +62,19 @@ import {
 } from "lucide-react";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../capabilities";
 import { routePath, routes, type PageRoutes, type RouteId } from "../routes";
@@ -120,6 +124,19 @@ export interface FrameSpace {
 
 export const FrameSpaceScope = createContext<FrameSpace | undefined>(undefined);
 export const FrameWebBase = createContext("");
+
+type PhoneFooterSlot = {
+  host: HTMLDivElement | null;
+  mount: () => () => void;
+};
+const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
+
+export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
+  const slot = useContext(FramePhoneFooter);
+  useLayoutEffect(() => slot?.mount(), [slot]);
+  if (!slot) return <>{children}</>;
+  return slot.host ? createPortal(children, slot.host) : null;
+}
 
 export type FramePersonalLinks = {
   settings: string;
@@ -422,6 +439,27 @@ export function AppFrame({
   const currentSpace = useContext(FrameSpaceScope);
   const webBase = useContext(FrameWebBase);
   const frameHref = (id: RouteId) => webBase + routePath(id);
+  const [portalCount, setPortalCount] = useState(0);
+  const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
+  const mountPortalFooter = useCallback(() => {
+    setPortalCount((count) => count + 1);
+    return () => {
+      setPortalCount((count) => Math.max(0, count - 1));
+    };
+  }, []);
+  const phoneFooterSlot = useMemo<PhoneFooterSlot | null>(
+    () =>
+      phoneWorkspaceFooter != null
+        ? null
+        : { host: footerHost, mount: mountPortalFooter },
+    [footerHost, mountPortalFooter, phoneWorkspaceFooter],
+  );
+  const hasMountedPhoneFooter = phoneWorkspaceFooter == null && portalCount > 0;
+  const resolvedPhoneFooter =
+    phoneWorkspaceFooter ??
+    (hasMountedPhoneFooter ? (
+      <div ref={setFooterHost} className={css.phoneFooterHost} />
+    ) : undefined);
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
   const [meOpen, setMeOpen] = useState(false);
@@ -1237,14 +1275,16 @@ export function AppFrame({
           .filter(Boolean)
           .join(" ")}
         areas={[...navigation, ...routeItems("rail"), ...hostItems]}
-        scrollPhoneWorkspace={taskRecordReader || scrollPhoneWorkspace}
+        scrollPhoneWorkspace={
+          taskRecordReader || scrollPhoneWorkspace || hasMountedPhoneFooter
+        }
         scrollDesktopNavigation={
           scrollDesktopNavigation ||
           hostItems.length > 0 ||
           routeItems("rail").length > 0
         }
         hideDesktopHeader={hideDesktopHeader}
-        phoneWorkspaceFooter={phoneWorkspaceFooter}
+        phoneWorkspaceFooter={resolvedPhoneFooter}
         phoneTabs={phoneTabs}
         areasLabel="Areas"
         phoneTabsLabel="Phone navigation"
@@ -1371,10 +1411,14 @@ export function AppFrame({
                   className={css.spacePage}
                   data-compact={compact || undefined}
                 >
-                  {page}
+                  <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                    {page}
+                  </FramePhoneFooter.Provider>
                 </div>
               ) : (
-                page
+                <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                  {page}
+                </FramePhoneFooter.Provider>
               )}
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces
