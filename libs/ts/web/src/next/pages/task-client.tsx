@@ -187,7 +187,8 @@ export function TaskClient({
       cancelRefused={cancel.refused}
       onCancel={cancel.onCancel}
       navigate={(href) => {
-        router.push(href);
+        if (layout === "panel") router.replace(href, { scroll: false });
+        else router.push(href, { scroll: false });
       }}
       onRetry={() => {
         router.refresh();

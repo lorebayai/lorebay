@@ -113,7 +113,10 @@ import { fileRoutes, fileSource, tombstoneWords } from "./file-record";
 
 export interface FileViewProps extends SceneNavigation {
   phone: boolean;
+  panel?: boolean;
+  headingLevel?: 1 | 2;
   paneHeader?: boolean;
+  hideBack?: boolean;
   state?:
     | "ready"
     | "loading"
@@ -546,6 +549,7 @@ export function FileView(props: FileViewProps) {
     address,
     state = "ready",
     phone,
+    headingLevel,
     onRetry,
     onBack,
     navigation,
@@ -583,6 +587,7 @@ export function FileView(props: FileViewProps) {
     <AddressStateView
       state="unknown"
       phone={phone}
+      headingLevel={headingLevel}
       backLabel="Back to Spaces"
       onBack={onBack}
     />
@@ -596,9 +601,23 @@ export function FileView(props: FileViewProps) {
       : fileRoutes.some((route) => routeIsVisible(navigation, route)));
   if (!routeAdmitted) return unknown;
   if (state === "loading")
-    return <SpacePageLoading page="file-view" release={1} phone={phone} />;
+    return (
+      <SpacePageLoading
+        page="file-view"
+        release={1}
+        phone={phone}
+        headingLevel={headingLevel}
+      />
+    );
   if (state === "offline-empty")
-    return <AddressStateView state="offline" phone={phone} onRetry={onRetry} />;
+    return (
+      <AddressStateView
+        state="offline"
+        phone={phone}
+        headingLevel={headingLevel}
+        onRetry={onRetry}
+      />
+    );
   if (state === "error")
     return (
       <PageListState
@@ -616,7 +635,12 @@ export function FileView(props: FileViewProps) {
   ) {
     if (state === "offline")
       return (
-        <AddressStateView state="offline" phone={phone} onRetry={onRetry} />
+        <AddressStateView
+          state="offline"
+          phone={phone}
+          headingLevel={headingLevel}
+          onRetry={onRetry}
+        />
       );
     return unknown;
   }
@@ -642,7 +666,10 @@ function FileRecordView({
   webBase,
   operations,
   phone,
+  panel,
+  headingLevel,
   paneHeader,
+  hideBack,
   state = "ready",
   blockedReason,
   readOnlyNotice,
@@ -870,13 +897,18 @@ function FileRecordView({
           pinsReleased ? pinFor?.({ kind: "link", link }) : undefined,
           !inactive && canLead,
         )}
+        headingLevel={headingLevel}
         hideTitle={paneHeader}
+        hideBack={hideBack}
+        panel={panel}
         spaceBanner={spaceBanner}
         fileContext={
           file &&
           copy && {
             metadata: [
-              file.filename,
+              file.filename && file.filename.trim() !== link.title.trim()
+                ? file.filename
+                : undefined,
               showVersions ? `File v${String(copy.number)}` : undefined,
               copy.verdict,
             ]
@@ -914,6 +946,7 @@ function FileRecordView({
       <AddressStateView
         state="unknown"
         phone={phone}
+        headingLevel={headingLevel}
         backLabel="Back to Spaces"
         onBack={onBack}
       />
@@ -1642,6 +1675,7 @@ function FileRecordView({
     <article
       className={css.root}
       data-phone={phone || undefined}
+      data-panel={panel || undefined}
       aria-labelledby={fileId}
     >
       {blockedReason &&
@@ -1657,36 +1691,59 @@ function FileRecordView({
       ) : (
         <Header
           reflowTitle={phone}
+          headingLevel={headingLevel}
           title={<span id={fileId}>{file.title}</span>}
           actions={!phone && pin ? <PinIconButton {...pin} /> : undefined}
           menu={more}
-          detail={
-            <span className={css.fileDetails}>
-              <span className={css.filename}>{file.filename}</span>
-              {(comparing || showVersions) && (
-                <span className={css.version}>
-                  {comparing
-                    ? `Compare v${String(first.number)} and v${String(last.number)}`
-                    : `File v${String(copy.number)}`}
-                </span>
-              )}
-              {!comparing && opening && copy.verdict && (
-                <Dot
-                  word={verdictWords[copy.verdict]}
-                  tone={copy.verdict === "to review" ? "attention" : "quiet"}
-                />
-              )}
-              {scanNotice}
-              {comparing && doc && !source && (
-                <span
-                  className={[ink, css.compareLegend].filter(Boolean).join(" ")}
-                  aria-label="Difference key"
-                >
-                  <ins>Added</ins> <del>Removed</del>
-                </span>
-              )}
-            </span>
-          }
+          detail={(() => {
+            const distinctFilename =
+              file.filename && file.filename.trim() !== file.title.trim()
+                ? file.filename
+                : undefined;
+            const showVerdict = !comparing && opening && copy.verdict;
+            const showLegend = comparing && doc && !source;
+            if (
+              !distinctFilename &&
+              !comparing &&
+              !showVersions &&
+              !showVerdict &&
+              !scanNotice &&
+              !showLegend
+            ) {
+              return undefined;
+            }
+            return (
+              <span className={css.fileDetails}>
+                {distinctFilename && (
+                  <span className={css.filename}>{distinctFilename}</span>
+                )}
+                {(comparing || showVersions) && (
+                  <span className={css.version}>
+                    {comparing
+                      ? `Compare v${String(first.number)} and v${String(last.number)}`
+                      : `File v${String(copy.number)}`}
+                  </span>
+                )}
+                {showVerdict && copy.verdict && (
+                  <Dot
+                    word={verdictWords[copy.verdict]}
+                    tone={copy.verdict === "to review" ? "attention" : "quiet"}
+                  />
+                )}
+                {scanNotice}
+                {showLegend && (
+                  <span
+                    className={[ink, css.compareLegend]
+                      .filter(Boolean)
+                      .join(" ")}
+                    aria-label="Difference key"
+                  >
+                    <ins>Added</ins> <del>Removed</del>
+                  </span>
+                )}
+              </span>
+            );
+          })()}
         />
       )}
       {!paneHeader && spaceBanner}
@@ -1727,32 +1784,34 @@ function FileRecordView({
         </div>
       )}
       <div className={css.toolbar}>
-        <Button
-          className={css.back}
-          size={size}
-          variant="ghost"
-          leadingIcon={ArrowLeft}
-          onClick={backHref ? undefined : back}
-          render={
-            backHref ? (
-              <a
-                href={backHref}
-                onClick={(event) => {
-                  followRouteLink(event, backHref, onNavigate);
-                }}
-              />
-            ) : undefined
-          }
-        >
-          {comparing
-            ? "Back to file"
-            : (origin?.label ??
-              (libraryHref
-                ? "All files"
-                : taskBackHref
-                  ? "Back to Tasks"
-                  : "Go back"))}
-        </Button>
+        {(!hideBack || comparing) && (
+          <Button
+            className={css.back}
+            size={size}
+            variant="ghost"
+            leadingIcon={ArrowLeft}
+            onClick={backHref ? undefined : back}
+            render={
+              backHref ? (
+                <a
+                  href={backHref}
+                  onClick={(event) => {
+                    followRouteLink(event, backHref, onNavigate);
+                  }}
+                />
+              ) : undefined
+            }
+          >
+            {comparing
+              ? "Back to file"
+              : (origin?.label ??
+                (libraryHref
+                  ? "All files"
+                  : taskBackHref
+                    ? "Back to Tasks"
+                    : "Go back"))}
+          </Button>
+        )}
         <div className={css.toolActions}>
           <IconButton
             className={css.phoneControl}

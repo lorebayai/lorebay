@@ -328,6 +328,43 @@ export function countFilesSummary(groups: readonly FileGroup[]): string {
   return countFileItems(groups.flatMap((group) => group.files));
 }
 
+export function spaceFileRoleLabel(
+  file: Pick<SpaceFileSummary, "role" | "link">,
+  linkFallback?: string,
+): string | undefined {
+  if (file.link) {
+    return file.link.role === "evidence"
+      ? "Evidence"
+      : file.link.role === "produced"
+        ? "Produced"
+        : file.link.role === "used"
+          ? "Used"
+          : linkFallback;
+  }
+  return file.role === "requested"
+    ? "Requested"
+    : file.role === "supporting"
+      ? "Supporting"
+      : undefined;
+}
+
+export function isSameSpacePanelHref(
+  base: string,
+  spaceSlug: string,
+  href: string,
+): boolean {
+  const baseUrl = URL.parse(base, probeOrigin);
+  const target = URL.parse(href, baseUrl ?? probeOrigin);
+  if (!target || (baseUrl && target.origin !== baseUrl.origin)) return false;
+  const prefix = baseUrl ? baseUrl.pathname.replace(/\/+$/u, "") : "";
+  if (prefix && !target.pathname.startsWith(prefix + "/")) return false;
+  const matched = matchRoute(target.pathname.slice(prefix.length) || "/");
+  return (
+    (matched?.id === "task" || matched?.id === "file") &&
+    matched.params.space === spaceSlug
+  );
+}
+
 export function fileBasename(path: string): string {
   const slash = path.lastIndexOf("/");
   return slash >= 0 ? path.slice(slash + 1) : path;

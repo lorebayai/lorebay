@@ -99,7 +99,7 @@ export function AllFilesView(props: AllFilesViewProps) {
   );
   const hasTools = Boolean(
     (searchable && !props.searchInPage) ||
-    (props.phone && props.fields.length > 0) ||
+    props.fields.length > 0 ||
     (props.phone && !props.heading && props.onCopy),
   );
   const isFiltered = Boolean(
@@ -190,23 +190,27 @@ export function AllFilesView(props: AllFilesViewProps) {
           {searchable && !props.searchInPage && (
             <SearchField
               data-section-search=""
+              className={css.search}
               value={props.search}
               onValueChange={props.onSearch}
               placeholder="Search files"
               label="Search all files"
             />
           )}
-          {props.phone && props.fields.length > 0 && (
-            <FilterBar
-              variant="staged"
-              defaultOpen={props.phoneFiltersOpen}
-              fields={props.fields}
-              value={props.filters}
-              onValueChange={props.onFilters}
-              getResultCount={props.filterCount}
-              labels={{ results: (count) => `${String(count)} files` }}
-            />
-          )}
+          {props.fields.length > 0 &&
+            (props.phone ? (
+              <FilterBar
+                variant="staged"
+                defaultOpen={props.phoneFiltersOpen}
+                fields={props.fields}
+                value={props.filters}
+                onValueChange={props.onFilters}
+                getResultCount={props.filterCount}
+                labels={{ results: (count) => `${String(count)} files` }}
+              />
+            ) : (
+              fields
+            ))}
           {props.phone && !props.heading && props.onCopy && (
             <IconButton
               icon={LinkIcon}
@@ -216,7 +220,6 @@ export function AllFilesView(props: AllFilesViewProps) {
           )}
         </div>
       )}
-      {!props.phone && props.fields.length > 0 && fields}
       {visiblePresets.length > 1 && (
         <Tabs
           value={props.preset}
@@ -291,9 +294,13 @@ export function AllFilesView(props: AllFilesViewProps) {
               id={`${id}-${group.id}`}
               key={`group:${group.id}`}
             >
-              <CardTitle>{group.title}</CardTitle>
-              {group.byline}
-              <p>{group.summary}</p>
+              <div className={css.groupTitle}>
+                <CardTitle>{group.title}</CardTitle>
+                {group.byline}
+              </div>
+              {group.summary && (
+                <span className={css.groupSummary}>{group.summary}</span>
+              )}
             </li>,
             ...group.rows.map((file) => (
               <FileListRow

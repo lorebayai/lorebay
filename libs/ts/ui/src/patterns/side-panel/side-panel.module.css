@@ -14,7 +14,7 @@
   block-size: min(48rem, calc(100dvh - 2 * var(--space-2xl)));
 }
 
-.root[data-record-header] .split[data-open] {
+.root[data-record-header] > .split[data-open] {
   column-gap: var(--space-md);
 }
 
@@ -79,7 +79,7 @@
   background: var(--color-surface);
 }
 
-.split[data-open] .pushPanel::before {
+.split[data-open] > .pushPanel::before {
   position: absolute;
   z-index: 1;
   inset-block: 0;
@@ -184,7 +184,7 @@
 }
 
 .body[data-swapping],
-.split:not([data-open]) .body {
+.split:not([data-open]) > .pushPanel .body {
   --side-panel-fade-duration: calc(var(--side-panel-fade-size) * 0.75);
 
   opacity: 0;
@@ -224,11 +224,11 @@
     grid-template-columns: 0 minmax(0, 1fr);
   }
 
-  .split[data-open] .list {
+  .split[data-open] > .list {
     visibility: hidden;
   }
 
-  .pin {
+  .split[data-open] > .pushPanel > .pin {
     inline-size: 100%;
   }
 }
@@ -244,11 +244,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .split[data-open] .list {
+  .split[data-open] > .list {
     visibility: visible;
   }
 
-  .split[data-open] .pushPanel {
+  .split[data-open] > .pushPanel {
     box-shadow: none;
     transform: none;
   }

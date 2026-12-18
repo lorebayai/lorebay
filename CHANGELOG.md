@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Opening a stored file or recorded link from a space's Files page, All files,
+  or a task's Files tab now displays it in the space side panel at its file
+  address (with Expand to the full page and Back / ✕ / Escape returning to the
+  underlying page).
 - A space's Files page now shows its latest results, opens All files
   (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
   stored file pages, renders recorded link cards at `.../files/F-<n>`, and

@@ -309,9 +309,19 @@
   padding: var(--space-lg);
 }
 
+.root[data-panel]:not([data-phone]) {
+  padding: 0;
+}
+
 @container file-view (width < 5rem) {
-  .toolbar {
+  .root:not([data-panel]) .toolbar {
     margin-inline: calc(var(--space-xs) - var(--space-lg));
+  }
+}
+@container file-view (width < 42rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-lg);
   }
 }
 

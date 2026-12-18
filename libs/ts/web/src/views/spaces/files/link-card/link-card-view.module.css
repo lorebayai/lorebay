@@ -145,7 +145,11 @@
 }
 
 @media (width >= 1280px) {
-  .root:not([data-phone]) {
+  .root:not([data-phone], [data-panel]) {
     padding-inline: var(--space-lg);
   }
+}
+
+.root[data-panel]:not([data-phone]) {
+  padding-block-start: 0;
 }

@@ -15,7 +15,7 @@ import {
   Sheet,
   type LucideIcon,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
@@ -50,6 +50,7 @@ import {
   spaceFileTargetPath,
   spaceFilesHref,
   spaceFileKindLabel,
+  spaceFileRoleLabel,
   type FilesAnswer,
   type FilesQuery,
   type TaskDelivery,
@@ -202,6 +203,12 @@ export function FilesClient({
   timeZone: string;
 }) {
   const router = useRouter();
+  const params = useParams<{ path?: string[] }>();
+  const openFile = Boolean(params.path?.length);
+  const openFileRoute = (href: string) => {
+    if (openFile) router.replace(href, { scroll: false });
+    else router.push(href, { scroll: false });
+  };
   const phone = usePhone();
 
   const [stored, setWindow] = useState(() => initialWindow(first, readAt));
@@ -531,18 +538,16 @@ export function FilesClient({
                       ? spaceFileDownloadHref(webBase, scene, file.id)
                       : undefined,
                 },
-                mark: unscanned
-                  ? "Not scanned for secrets"
-                  : file.role === "requested"
-                    ? "Requested"
-                    : file.role === "supporting"
-                      ? "Supporting"
-                      : undefined,
+                mark: file.link
+                  ? spaceFileRoleLabel(file, "Link")
+                  : unscanned
+                    ? "Not scanned for secrets"
+                    : spaceFileRoleLabel(file),
                 warning: unscanned,
                 phone,
                 onOpen: href
                   ? () => {
-                      router.push(href, { scroll: false });
+                      openFileRoute(href);
                     }
                   : undefined,
               };
@@ -614,7 +619,7 @@ export function FilesClient({
               today,
               readerId: reader,
               onOpenResult: (result) => {
-                router.push(result.href, { scroll: false });
+                openFileRoute(result.href);
               },
             }
       }

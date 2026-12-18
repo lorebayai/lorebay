@@ -301,9 +301,10 @@ export default function FrameRoute({
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug);
-      // Next.js also intercepts a push from another space's page, and draws the task as missing.
+      // Next.js also intercepts a push from another space's page, and draws the record as missing.
       const opensAlone =
-        destination?.id === "task" && destination.params.space !== openSpace;
+        (destination?.id === "task" || destination?.id === "file") &&
+        destination.params.space !== openSpace;
       return pendingPost.current.then(() => {
         if (signingOut.current) return;
         if (opensAlone) {
@@ -311,7 +312,9 @@ export default function FrameRoute({
           return;
         }
         const pushOptions =
-          destination?.id === "agent" ? { scroll: false } : undefined;
+          destination?.id === "agent" || destination?.id === "file"
+            ? { scroll: false }
+            : undefined;
         if (withinNamespace && target.pathname !== window.location.pathname) {
           return new Promise<void>((finish) => {
             pendingNavigation.current?.();
