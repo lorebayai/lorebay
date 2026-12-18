@@ -1,9 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { newIdempotencyKey } from "../../shell/action-result";
+import { FrameContext } from "../../shell/frame-context";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import type {
   AddPersonCandidate,
@@ -14,6 +22,7 @@ import type {
   SpaceRole,
 } from "../../views/spaces/spaces/members/members-model";
 import {
+  MembersAddDock,
   MembersView,
   type MembersAddress,
 } from "../../views/spaces/spaces/members/members-view";
@@ -21,11 +30,14 @@ import type { RemovalData } from "../../views/spaces/spaces/remove-someone/remov
 import {
   addMemberAction,
   changeMemberAction,
+  previewViewerRoleAction,
   removeMemberAction,
 } from "../actions/space-members";
 import {
   apiRole,
   buildRemovalData,
+  buildViewerRemovalData,
+  memberActionRefusal,
   membersAddress,
   membersSearch,
   queryPatchFromAddress,
@@ -84,6 +96,8 @@ export function SpaceMembersClient({
 }) {
   const router = useRouter();
   const phone = usePhone();
+  const frame = useContext(FrameContext);
+  const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
   const [shownQuery, changeQuery] = useAddressQuery(query, membersSearch);
   const [record, setRecord] = useState<string>();
   const [agentOffsets, setAgentOffsets] =
@@ -98,6 +112,36 @@ export function SpaceMembersClient({
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
+
+  const showPhoneAddDock = Boolean(
+    setPhoneFooter &&
+    phone &&
+    namespace.kind !== "personal" &&
+    add &&
+    navigation.permissions?.has("write_content") &&
+    rows.length > 0 &&
+    !record,
+  );
+  const openAddDialog = useEffectEvent(() => {
+    handleDialog({ kind: "add" });
+  });
+  useEffect(() => {
+    if (!setPhoneFooter) return;
+    if (!showPhoneAddDock) {
+      setPhoneFooter(undefined);
+      return;
+    }
+    setPhoneFooter(
+      <MembersAddDock
+        onAdd={() => {
+          openAddDialog();
+        }}
+      />,
+    );
+    return () => {
+      setPhoneFooter(undefined);
+    };
+  }, [setPhoneFooter, showPhoneAddDock]);
 
   function clearConfirmationState() {
     confirmKeyRef.current = undefined;
@@ -141,8 +185,16 @@ export function SpaceMembersClient({
         setRemoval({
           agents: [],
           goals: [],
-          refusal:
-            answer.detail ?? "Lorebay couldn’t load the removal details.",
+          refusal: memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t load the removal details.",
+            {
+              action: "remove",
+              targetName: person.name,
+              spaceName: space.name,
+            },
+          ),
         });
         setDialog({ kind: "remove", id: person.id });
         return;
@@ -169,10 +221,64 @@ export function SpaceMembersClient({
     }
   }
 
+  async function openViewerDialog(person: RosterPerson) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    confirmKeyRef.current = undefined;
+    setConfirmPending(false);
+    setConfirmError(undefined);
+    setReceipt(undefined);
+    setRefusal(undefined);
+    try {
+      const answer = await previewViewerRoleAction({
+        namespace: namespace.slug,
+        space: space.slug,
+        memberId: person.id,
+        agentIds: person.agents
+          .filter(
+            (agent) => !agent.left && agent.status !== "Waiting for an OK",
+          )
+          .map((agent) => agent.id),
+      });
+      if (!answer.ok) {
+        setRemoval({
+          agents: [],
+          goals: [],
+          refusal: memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t load the change details.",
+            {
+              action: "changeRole",
+              targetName: person.name,
+              spaceName: space.name,
+            },
+          ),
+        });
+        setDialog({ kind: "viewer", id: person.id });
+        return;
+      }
+      setRemoval(buildViewerRemovalData(answer.value, person, rows));
+      setDialog({ kind: "viewer", id: person.id });
+    } catch (error) {
+      if (isRedirect(error)) return;
+      setRemoval({
+        agents: [],
+        goals: [],
+        refusal: "Lorebay couldn’t load the change details.",
+      });
+      setDialog({ kind: "viewer", id: person.id });
+    } finally {
+      inFlightRef.current = false;
+    }
+  }
+
   function handleDialog(next?: MemberDialog) {
     if (confirmPending) return;
     if (!next) {
+      const hadUnansweredConfirm = confirmKeyRef.current !== undefined;
       clearConfirmationState();
+      if (hadUnansweredConfirm) router.refresh();
       return;
     }
     if (next.kind === "remove") {
@@ -200,7 +306,18 @@ export function SpaceMembersClient({
         idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
-        setRefusal(answer.detail ?? "Lorebay couldn’t add that person.");
+        setRefusal(
+          memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t add that person.",
+            {
+              action: "add",
+              targetName: person.name,
+              spaceName: space.name,
+            },
+          ),
+        );
         return;
       }
       setReceipt(`${person.name} was added to ${space.name}.`);
@@ -220,13 +337,7 @@ export function SpaceMembersClient({
     if (!("username" in target) || !target.username) return;
     if (target.role === role || inFlightRef.current) return;
     if (role === "Viewer") {
-      confirmKeyRef.current = undefined;
-      setConfirmPending(false);
-      setConfirmError(undefined);
-      setReceipt(undefined);
-      setRefusal(undefined);
-      setRemoval({ agents: [], goals: [] });
-      setDialog({ kind: "viewer", id: target.id });
+      void openViewerDialog(target);
       return;
     }
     inFlightRef.current = true;
@@ -241,7 +352,18 @@ export function SpaceMembersClient({
         idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
-        setRefusal(answer.detail ?? "Lorebay couldn’t change that role.");
+        setRefusal(
+          memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t change that role.",
+            {
+              action: "changeRole",
+              targetName: target.name,
+              spaceName: space.name,
+            },
+          ),
+        );
         return;
       }
       setReceipt(`${target.name} is now ${role}.`);
@@ -294,7 +416,16 @@ export function SpaceMembersClient({
         setRemoval({
           agents: [],
           goals: [],
-          refusal: answer.detail ?? "Lorebay couldn’t change that role.",
+          refusal: memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t change that role.",
+            {
+              action: "changeRole",
+              targetName: person.name,
+              spaceName: space.name,
+            },
+          ),
         });
         return;
       }
@@ -327,7 +458,19 @@ export function SpaceMembersClient({
         agents: current?.agents ?? [],
         goals: current?.goals ?? [],
         ...(current?.requests ? { requests: current.requests } : {}),
-        refusal: answer.detail ?? "Lorebay couldn’t remove this person.",
+        ...(current?.requestGroups
+          ? { requestGroups: current.requestGroups }
+          : {}),
+        refusal: memberActionRefusal(
+          answer.code,
+          answer.detail,
+          "Lorebay couldn’t remove this person.",
+          {
+            action: "remove",
+            targetName: person.name,
+            spaceName: space.name,
+          },
+        ),
       }));
     } catch (error) {
       if (isRedirect(error)) {
@@ -368,6 +511,7 @@ export function SpaceMembersClient({
       }
       spaceBanner={spaceBanner}
       personalSpaceLineEnd={personalSpaceLineEnd}
+      workspaceDock={showPhoneAddDock}
       rows={rows}
       address={membersAddress(shownQuery, { record, agentOffsets })}
       dialog={targetGoneRefusal ? undefined : dialog}

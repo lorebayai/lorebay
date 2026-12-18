@@ -278,7 +278,6 @@ const sections = [
     label: "Members",
     icon: Users,
     route: "space_members",
-    lead: true,
   },
   {
     id: "settings",
@@ -1245,9 +1244,7 @@ export function AppFrame({
           sectionLinks.length > 0 && (
             <AppShellSections
               label={`${space.name} sections`}
-              sections={sectionLinks.filter(
-                ({ id }) => id !== "members" && id !== "settings",
-              )}
+              sections={sectionLinks}
             />
           )
         }

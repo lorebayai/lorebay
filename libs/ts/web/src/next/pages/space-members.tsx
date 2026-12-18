@@ -64,8 +64,9 @@ async function readSpaceMembers(
   }
 
   const personal = page.namespace.kind === "personal";
-  const isOrgLead =
-    !personal && page.namespace.permissions.has("manage_members");
+  const availableRoles = addRolesFor(page.space.role ?? undefined, {
+    personal,
+  });
   const spaceScope = {
     namespace: page.namespace.slug,
     space: page.space.slug,
@@ -76,7 +77,7 @@ async function readSpaceMembers(
     walkMembers(spaceScope.namespace, spaceScope.space, true),
     readFrameTimeZone(),
     readDiscovery(),
-    isOrgLead
+    availableRoles !== undefined
       ? readAllPeople(spaceScope.namespace).catch((error: unknown) => {
           endSessionOnRefusal(error, address);
           return [] as Person[];
@@ -93,7 +94,7 @@ async function readSpaceMembers(
     discovery,
     people,
     query: membersQuery(search),
-    isOrgLead,
+    availableRoles,
     clock: Date.now(),
   } as const;
 }
@@ -137,20 +138,15 @@ export default async function SpaceMembersPage({
     discovery,
     people,
     query,
-    isOrgLead,
+    availableRoles,
     clock,
   } = result.value;
 
-  const personal = namespace.kind === "personal";
   const rows = rosterRows(current, former, {
     reader: namespace.person_id,
     role: space.role ?? undefined,
     timeZone,
     clock,
-  });
-  const availableRoles = addRolesFor(space.role ?? undefined, {
-    isOrgLead,
-    personal,
   });
   const ctx = slotContext(discovery, namespace, {
     id: space.id,

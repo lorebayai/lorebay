@@ -76,7 +76,6 @@ const memberWriteAnswer = z.object({
 
 export type SpaceMemberWrite = z.infer<typeof memberWriteAnswer>;
 
-/** Lists current or former people in a space with their agents under each person. */
 export const listMembers = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members",
@@ -90,7 +89,45 @@ export const listMembers = endpoint({
   caller: "web_session",
 });
 
-/** Adds an org person to a space with a starting role. */
+export const spaceRequestSummary = z.object({
+  id: z.string(),
+  key: z.string().nullable(),
+  kind: z.string(),
+  status: z.string(),
+  requester_agent_id: z.string().nullable(),
+  waits_on: z
+    .object({
+      id: z.string(),
+      username: z.string().optional(),
+      name: z.string(),
+    })
+    .nullable(),
+  task: z
+    .object({
+      task_id: z.string(),
+      key: z.string(),
+    })
+    .nullable(),
+});
+
+export type SpaceRequestSummary = z.infer<typeof spaceRequestSummary>;
+
+export const listSpaceRequests = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests",
+  input: scope.extend({
+    status: z.string().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(spaceRequestSummary),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
 export const addMember = endpoint({
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members",
@@ -103,7 +140,6 @@ export const addMember = endpoint({
   caller: "web_session",
 });
 
-/** Changes a current member's role in a space. */
 export const changeMember = endpoint({
   method: "PATCH",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
@@ -115,7 +151,6 @@ export const changeMember = endpoint({
   caller: "web_session",
 });
 
-/** Previews or confirms removing a member from a space. */
 export const removeMember = endpoint({
   method: "DELETE",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",

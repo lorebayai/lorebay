@@ -15,10 +15,9 @@ import {
 } from "../../views/spaces/spaces/members/members-model";
 import type { MembersAddress } from "../../views/spaces/spaces/members/members-view";
 import type { RemovalData } from "../../views/spaces/spaces/remove-someone/remove-someone-view";
-import type { RemovalPreview } from "../actions/space-members";
+import type { RemovalPreview, ViewerPreview } from "../actions/space-members";
 import { oneOf, pageNumber, words, type Search } from "./query-values";
 
-/** Parsed URL query parameters for a space's Members page. */
 export interface MembersQuery {
   q?: string;
   roles?: SpaceRole[];
@@ -42,12 +41,10 @@ const roleToApi: Readonly<Record<SpaceRole, SpaceMemberRole>> = {
   Viewer: "viewer",
 };
 
-/** Maps an API role string to the view's capitalized role label. */
 export function viewRole(role: SpaceMemberRole): SpaceRole {
   return roleToView[role];
 }
 
-/** Maps a view role label back to the API's lowercase role string. */
 export function apiRole(role: SpaceRole): SpaceMemberRole {
   return roleToApi[role];
 }
@@ -87,7 +84,6 @@ function canonicalRoles(
   return ordered.length ? ordered : undefined;
 }
 
-/** Parses URL search parameters into a clean query, ignoring invalid values. */
 export function membersQuery(search: Search): MembersQuery {
   return {
     q: words(search.q),
@@ -100,7 +96,6 @@ export function membersQuery(search: Search): MembersQuery {
   };
 }
 
-/** Serializes non-default query parameters back into URL search parameters. */
 export function membersSearch({
   q,
   roles: selectedRoles,
@@ -121,7 +116,6 @@ export function membersSearch({
   return params;
 }
 
-/** Projects the URL query and local view state into `MembersView`'s address shape. */
 export function membersAddress(
   query: MembersQuery,
   local: {
@@ -148,7 +142,6 @@ export function membersAddress(
   };
 }
 
-/** Computes the query patch when the toolbar filters, search, sort, or page change. */
 export function queryPatchFromAddress(
   next: MembersAddress,
   current: MembersQuery,
@@ -182,12 +175,11 @@ export function queryPatchFromAddress(
   };
 }
 
-/** Returns the roles the signed-in reader can assign when adding people. */
 export function addRolesFor(
   readerRole: SpaceMemberRole | null | undefined,
-  options: { isOrgLead: boolean; personal: boolean },
+  options: { personal: boolean },
 ): readonly SpaceRole[] | undefined {
-  if (options.personal || !options.isOrgLead) return undefined;
+  if (options.personal) return undefined;
   if (readerRole === "owner") return roles;
   if (readerRole === "admin") return ["Admin", "Contributor", "Viewer"];
   return undefined;
@@ -227,19 +219,22 @@ function projectAgent(
   const effectiveRole: SpaceMemberRole =
     sponsorRole === "viewer" ? "viewer" : entry.role;
   const role = viewRole(effectiveRole);
-  const status =
-    entry.state === "pending"
+  const status = entry.former
+    ? "Former"
+    : entry.state === "pending"
       ? "Waiting for an OK"
       : effectiveRole === "viewer"
         ? "Reads only"
         : "Active";
-  const tone =
-    entry.state === "pending"
+  const tone = entry.former
+    ? undefined
+    : entry.state === "pending"
       ? ("attention" as const)
       : effectiveRole === "viewer"
         ? undefined
         : ("good" as const);
   const joinedIso = entry.former?.joined_at ?? entry.joined_at ?? undefined;
+  const leftIso = entry.former?.left_at ?? undefined;
   return {
     id: entry.agent.id,
     name: entry.agent.name,
@@ -248,10 +243,10 @@ function projectAgent(
     ...(tone ? { tone } : {}),
     reason: "",
     ...(joinedIso ? { joined: noticeDate(joinedIso, timeZone, clock) } : {}),
+    ...(leftIso ? { left: noticeDate(leftIso, timeZone, clock) } : {}),
   };
 }
 
-/** Projects current and former space-member API walks into view rows. */
 export function rosterRows(
   current: readonly SpaceMemberGroup[],
   former: readonly SpaceMemberGroup[],
@@ -264,31 +259,19 @@ export function rosterRows(
 ): RosterPerson[] {
   const { reader, role, timeZone, clock } = options;
 
-  const activeRows = current.map((item): RosterPerson => {
-    const samePerson = reader !== undefined && item.person.id === reader;
-    return {
-      id: item.person.id,
-      username: item.person.username,
-      name: item.person.name,
-      role: viewRole(item.role),
-      joined: noticeDate(item.joined_at, timeZone, clock),
-      agents: item.agents.map((agent) =>
-        projectAgent(agent, item.role, timeZone, clock),
-      ),
-      roleChoices: roleChoicesFor(role, item.role, {
-        samePerson,
-        former: false,
-      }),
-      mayRemove: mayRemoveMember(role, item.role, {
-        samePerson,
-        former: false,
-      }),
-    };
-  });
-
   // The `former: true` query also returns active people who have removed agents without `item.former`.
+  const formerAgentsBySponsor = new Map<string, RosterAgent[]>();
   const formerRows = former.flatMap((item): RosterPerson[] => {
-    if (!item.former) return [];
+    if (!item.former) {
+      if (item.agents.length > 0) {
+        const list = formerAgentsBySponsor.get(item.person.id) ?? [];
+        for (const agent of item.agents) {
+          list.push(projectAgent(agent, item.role, timeZone, clock));
+        }
+        formerAgentsBySponsor.set(item.person.id, list);
+      }
+      return [];
+    }
     return [
       {
         id: item.person.id,
@@ -305,10 +288,33 @@ export function rosterRows(
     ];
   });
 
+  const activeRows = current.map((item): RosterPerson => {
+    const samePerson = reader !== undefined && item.person.id === reader;
+    const formerAgents = formerAgentsBySponsor.get(item.person.id);
+    return {
+      id: item.person.id,
+      username: item.person.username,
+      name: item.person.name,
+      role: viewRole(item.role),
+      joined: noticeDate(item.joined_at, timeZone, clock),
+      agents: item.agents.map((agent) =>
+        projectAgent(agent, item.role, timeZone, clock),
+      ),
+      ...(formerAgents?.length ? { formerAgents } : {}),
+      roleChoices: roleChoicesFor(role, item.role, {
+        samePerson,
+        former: false,
+      }),
+      mayRemove: mayRemoveMember(role, item.role, {
+        samePerson,
+        former: false,
+      }),
+    };
+  });
+
   return [...activeRows, ...formerRows];
 }
 
-/** Projects active organization members into Add people search candidates. */
 export function candidates(people: readonly Person[]): AddPersonCandidate[] {
   return people
     .filter((person) => person.removed_at === null)
@@ -323,7 +329,30 @@ function pluralCount(value: number, singular: string, plural: string): string {
   return `${String(value)} ${value === 1 ? singular : plural}`;
 }
 
-/** Projects the server's removal preview into `RemoveSomeoneView` dialog data. */
+function agentEffects(item: {
+  tasks_canceled: number;
+  planned_tasks_returned: number;
+  requests_withdrawn: number;
+}): { label: string }[] {
+  const effects: { label: string }[] = [];
+  if (item.tasks_canceled > 0) {
+    effects.push({
+      label: `${pluralCount(item.tasks_canceled, "task", "tasks")} canceled`,
+    });
+  }
+  if (item.planned_tasks_returned > 0) {
+    effects.push({
+      label: `${pluralCount(item.planned_tasks_returned, "planned task", "planned tasks")} returned to Planned`,
+    });
+  }
+  if (item.requests_withdrawn > 0) {
+    effects.push({
+      label: `${pluralCount(item.requests_withdrawn, "request", "requests")} withdrawn`,
+    });
+  }
+  return effects;
+}
+
 export function buildRemovalData(
   preview: RemovalPreview,
   person: RosterPerson,
@@ -338,45 +367,112 @@ export function buildRemovalData(
       status: "Active",
       reason: "",
     };
-    const effects: { label: string }[] = [];
-    if (item.tasks_canceled > 0) {
-      effects.push({
-        label: `${pluralCount(item.tasks_canceled, "task", "tasks")} canceled`,
-      });
-    }
-    if (item.planned_tasks_returned > 0) {
-      effects.push({
-        label: `${pluralCount(item.planned_tasks_returned, "planned task", "planned tasks")} returned to Planned`,
-      });
-    }
-    if (item.requests_withdrawn > 0) {
-      effects.push({
-        label: `${pluralCount(item.requests_withdrawn, "request", "requests")} withdrawn`,
-      });
-    }
-    return { agent, effects };
+    return { agent, effects: agentEffects(item) };
   });
 
-  const requestTotal = preview.requests.reduce(
-    (sum, group) => sum + group.count,
-    0,
-  );
-  const chosenGroup =
-    (reader
-      ? preview.requests.find((group) => group.recipient.id === reader)
-      : undefined) ?? preview.requests[0];
+  const requestGroups = preview.requests
+    .filter((group) => group.count > 0)
+    .map((group) => {
+      const countWord = pluralCount(
+        group.count,
+        "open request",
+        "open requests",
+      );
+      const verb = group.count === 1 ? "passes" : "pass";
+      return {
+        id: `requests:${group.recipient.id}`,
+        label: `${countWord} ${verb} to ${group.recipient.name}`,
+        defaultName: group.recipient.name,
+      };
+    });
+
+  const singleRequest =
+    requestGroups.length === 1 &&
+    reader &&
+    preview.requests[0]?.recipient.id === reader
+      ? requestGroups[0]
+      : requestGroups.length === 1
+        ? requestGroups[0]
+        : undefined;
 
   return {
     agents,
     goals: [],
-    ...(requestTotal > 0 && chosenGroup
-      ? {
-          requests: {
-            id: "requests",
-            label: `${pluralCount(requestTotal, "open request", "open requests")} passing on`,
-            defaultName: chosenGroup.recipient.name,
-          },
-        }
-      : {}),
+    ...(singleRequest ? { requests: singleRequest } : {}),
+    ...(requestGroups.length > 0 ? { requestGroups } : {}),
   };
+}
+
+export function buildViewerRemovalData(
+  preview: ViewerPreview,
+  person: RosterPerson,
+  rows: readonly RosterPerson[],
+): RemovalData {
+  const countsByAgent = new Map(
+    preview.agents.map((item) => [item.agent_id, item]),
+  );
+  const agents = person.agents.map((agent) => {
+    const counts = countsByAgent.get(agent.id);
+    return {
+      agent,
+      effects: counts ? agentEffects(counts) : [],
+    };
+  });
+
+  const requestGroups =
+    preview.passingRequests > 0
+      ? (() => {
+          const owners = rows.filter(
+            (row) => !row.left && row.id !== person.id && row.role === "Owner",
+          );
+          const targetName =
+            owners.length === 1 && owners[0] ? owners[0].name : "an Owner";
+          const countWord = pluralCount(
+            preview.passingRequests,
+            "open request",
+            "open requests",
+          );
+          const verb = preview.passingRequests === 1 ? "passes" : "pass";
+          return [
+            {
+              id: "requests",
+              label: `${countWord} ${verb} to ${targetName}`,
+            },
+          ];
+        })()
+      : [];
+
+  return {
+    agents,
+    goals: [],
+    ...(requestGroups.length > 0 ? { requestGroups } : {}),
+  };
+}
+
+export function memberActionRefusal(
+  code: string,
+  detail: string | undefined,
+  fallback: string,
+  context: {
+    action: "remove" | "changeRole" | "add";
+    targetName?: string;
+    spaceName: string;
+  },
+): string {
+  if (code === "access.role_not_allowed") {
+    if (context.action === "remove") {
+      return `Your role doesn’t allow removing ${context.targetName ?? "this person"} from ${context.spaceName}. Ask a space Owner to do it.`;
+    }
+    if (context.action === "changeRole") {
+      return `Your role doesn’t allow changing ${context.targetName ?? "this person"}’s role in ${context.spaceName}. Ask a space Owner to do it.`;
+    }
+    return `Your role doesn’t allow adding people to ${context.spaceName}. Ask a space Owner to do it.`;
+  }
+  if (code === "space.last_owner") {
+    return `Make someone else Owner in ${context.spaceName} first.`;
+  }
+  if (code === "unavailable") {
+    return "Lorebay couldn’t get the result of this change. Try again.";
+  }
+  return detail ?? fallback;
 }

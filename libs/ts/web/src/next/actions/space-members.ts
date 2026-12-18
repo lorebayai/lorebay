@@ -5,10 +5,13 @@ import { z } from "zod";
 import {
   addMember,
   changeMember,
+  listSpaceRequests,
   removeMember,
   spaceRole,
   type SpaceMemberWrite,
+  type SpaceRequestSummary,
 } from "../../api/space-members";
+import { listTasks, type TaskSummary } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -80,13 +83,28 @@ export type RemovalPreviewRequests = Omit<
   "kind"
 >;
 
-/** Structured consequences returned before removing a member from a space. */
+const previewViewerSchema = z.strictObject({
+  namespace: liveSlug,
+  space: liveSlug,
+  memberId: z.string().min(1),
+  agentIds: z.array(z.string().min(1)),
+});
+
+export type ViewerPreviewAgent = Omit<
+  z.infer<typeof previewAgentItem>,
+  "kind" | "agent_name"
+>;
+
+export type ViewerPreview = {
+  agents: ViewerPreviewAgent[];
+  passingRequests: number;
+};
+
 export type RemovalPreview = {
   agents: RemovalPreviewAgent[];
   requests: RemovalPreviewRequests[];
 };
 
-/** The result of removing a member, or the server preview awaiting confirmation. */
 export type MemberRemovalAnswer =
   { kind: "removed" } | ({ kind: "preview" } & RemovalPreview);
 
@@ -166,7 +184,193 @@ function parseRemovalPreview(preview: unknown): RemovalPreview {
   return { agents, requests };
 }
 
-/** Adds an organization member to a space at the given role. */
+const activeTaskGroups = new Set<string>([
+  "working",
+  "waiting_on_people",
+  "to_review",
+  "failed_or_quiet",
+]);
+
+async function walkTaskGroupRemaining(
+  namespace: string,
+  space: string,
+  startCursor: string | null,
+): Promise<TaskSummary[]> {
+  const extra: TaskSummary[] = [];
+  let cursor = startCursor ?? undefined;
+  while (cursor) {
+    const page = await call(listTasks, {
+      namespace,
+      space,
+      limit: 20,
+      cursor,
+    });
+    extra.push(...page.items);
+    const next = page.next_cursor ?? undefined;
+    if (next === cursor) break;
+    cursor = next;
+  }
+  return extra;
+}
+
+async function walkPendingRequests(
+  namespace: string,
+  space: string,
+): Promise<SpaceRequestSummary[]> {
+  const items: SpaceRequestSummary[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await call(listSpaceRequests, {
+      namespace,
+      space,
+      status: "pending",
+      limit: 100,
+      cursor,
+    });
+    items.push(...page.items);
+    const next = page.next_cursor ?? undefined;
+    if (next === cursor) break;
+    cursor = next;
+  } while (cursor);
+  return items;
+}
+
+export async function previewViewerRoleAction(
+  input: z.input<typeof previewViewerSchema>,
+): Promise<ActionResult<ViewerPreview>> {
+  const checked = previewViewerSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { namespace, space, memberId, agentIds } = checked.data;
+  const result = await answerAction(async (): Promise<ViewerPreview> => {
+    await ensureMembersPageReleased();
+    const agentSet = new Set(agentIds);
+    const counts = new Map<string, ViewerPreviewAgent>(
+      agentIds.map((id) => [
+        id,
+        {
+          agent_id: id,
+          tasks_canceled: 0,
+          planned_tasks_returned: 0,
+          requests_withdrawn: 0,
+        },
+      ]),
+    );
+
+    const [firstTasks, pendingRequests] = await Promise.all([
+      agentIds.length > 0
+        ? call(listTasks, { namespace, space, limit: 20 })
+        : Promise.resolve(undefined),
+      walkPendingRequests(namespace, space),
+    ]);
+
+    const taskByAgent = new Map<string, string>();
+    const canceledTaskIds = new Map<string, string>();
+
+    if (firstTasks) {
+      const remainingActive = await Promise.all(
+        (firstTasks.groups ?? [])
+          .filter(
+            (group) =>
+              activeTaskGroups.has(group.group) && group.next_cursor !== null,
+          )
+          .map((group) =>
+            walkTaskGroupRemaining(namespace, space, group.next_cursor),
+          ),
+      );
+      const allActive = [
+        ...firstTasks.items.filter(
+          (item) => item.group !== null && activeTaskGroups.has(item.group),
+        ),
+        ...remainingActive.flat(),
+      ];
+
+      for (const task of allActive) {
+        if (task.state !== "working" && task.state !== "waiting") continue;
+        const holder = task.holder_id ?? task.agent_id;
+        if (!holder || !agentSet.has(holder)) continue;
+        const entry = counts.get(holder);
+        if (!entry) continue;
+        taskByAgent.set(task.task_id, holder);
+        if (task.planner === null) {
+          entry.tasks_canceled += 1;
+          canceledTaskIds.set(task.task_id, holder);
+        } else {
+          entry.planned_tasks_returned += 1;
+        }
+      }
+
+      if (canceledTaskIds.size > 0) {
+        const plannedCursor =
+          firstTasks.groups?.find((group) => group.group === "planned")
+            ?.next_cursor ?? null;
+        const remainingPlanned = plannedCursor
+          ? await walkTaskGroupRemaining(namespace, space, plannedCursor)
+          : [];
+        const planned = [
+          ...firstTasks.items.filter((item) => item.group === "planned"),
+          ...remainingPlanned,
+        ];
+
+        // Becoming a Viewer cancels planned descendant tasks whose parent cancels.
+        let added = true;
+        while (added) {
+          added = false;
+          for (const task of planned) {
+            if (
+              task.state !== "planned" ||
+              task.planner === null ||
+              canceledTaskIds.has(task.task_id)
+            ) {
+              continue;
+            }
+            const parentId = task.parent?.task_id;
+            const agentId = parentId
+              ? canceledTaskIds.get(parentId)
+              : undefined;
+            if (!agentId) continue;
+            canceledTaskIds.set(task.task_id, agentId);
+            taskByAgent.set(task.task_id, agentId);
+            const entry = counts.get(agentId);
+            if (entry) entry.tasks_canceled += 1;
+            added = true;
+          }
+        }
+      }
+    }
+
+    const withdrawnRequestIds = new Set<string>();
+    let passingRequests = 0;
+    for (const request of pendingRequests) {
+      if (request.status !== "pending") continue;
+      if (request.kind !== "agent_join") {
+        const taskAgent = request.task
+          ? taskByAgent.get(request.task.task_id)
+          : undefined;
+        const requesterAgent =
+          request.requester_agent_id && agentSet.has(request.requester_agent_id)
+            ? request.requester_agent_id
+            : undefined;
+        const agentId = requesterAgent ?? taskAgent;
+        if (agentId) {
+          withdrawnRequestIds.add(request.id);
+          const entry = counts.get(agentId);
+          if (entry) entry.requests_withdrawn += 1;
+          continue;
+        }
+      }
+      if (request.waits_on?.id === memberId) {
+        passingRequests += 1;
+      }
+    }
+
+    return {
+      agents: Array.from(counts.values()),
+      passingRequests,
+    };
+  }, unavailableMessage);
+  return result.ok ? result : formatActionFailure(result);
+}
+
 export async function addMemberAction(
   input: z.input<typeof addSchema>,
 ): Promise<ActionResult<SpaceMemberWrite>> {
@@ -180,7 +384,6 @@ export async function addMemberAction(
   return result.ok ? result : formatActionFailure(result);
 }
 
-/** Changes a current member's role in a space. */
 export async function changeMemberAction(
   input: z.input<typeof changeSchema>,
 ): Promise<ActionResult<SpaceMemberWrite>> {
@@ -194,7 +397,6 @@ export async function changeMemberAction(
   return result.ok ? result : formatActionFailure(result);
 }
 
-/** Previews or confirms removing a member from a space. */
 export async function removeMemberAction(
   input: z.input<typeof removeSchema>,
 ): Promise<ActionResult<MemberRemovalAnswer>> {

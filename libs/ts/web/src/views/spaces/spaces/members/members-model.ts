@@ -28,6 +28,7 @@ export interface RosterAgent {
   tone?: Tone;
   reason: string;
   joined?: string;
+  left?: string;
   task?: MemberTask;
   waiting?: Request;
   waitingFor?: string;
@@ -46,6 +47,7 @@ export interface RosterPerson {
   passedRequests?: readonly MemberTask[];
   workSummary?: string;
   agents: readonly RosterAgent[];
+  formerAgents?: readonly RosterAgent[];
   capReason?: string;
   roleChoices?: readonly RoleChoice[];
   lockReason?: string;

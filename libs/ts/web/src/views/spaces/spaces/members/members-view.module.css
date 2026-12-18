@@ -57,9 +57,6 @@
   display: none;
   margin-inline: var(--space-2xs);
 }
-.roleDetail {
-  color: var(--color-on-surface-muted);
-}
 @container rows (width < 14rem) {
   .staticStatus > .roleDetail {
     display: block;
@@ -220,6 +217,9 @@
 .page:not([data-space-phone]) {
   padding-block: var(--space-lg);
 }
+.page[data-space-phone]:has(> [data-space-dock]) .roster {
+  margin-block-end: var(--space-md);
+}
 .readOnlyLine {
   margin: 0;
   font: var(--type-body-md);
@@ -264,9 +264,23 @@
 }
 
 .personalLine {
-  align-self: center;
-  align-content: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
   min-block-size: var(--space-control-lg);
   margin: 0;
+  padding-inline: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+:global([data-space-dock]) .personalLine {
+  justify-content: center;
+  border: 0;
+  padding-inline: 0;
+  background: transparent;
   font: var(--type-body-md);
 }

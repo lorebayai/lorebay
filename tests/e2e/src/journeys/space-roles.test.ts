@@ -239,7 +239,34 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   };
   await test.step("becoming a Viewer ends the sponsored agent's work", async () => {
     const work = await seedWork("demotion", "done");
-    const sponsor = await setRole("viewer");
+    const sponsor = cliRecord<{ name: string }>(
+      await owners.cli.run(
+        "member",
+        "change",
+        member.username,
+        "--role",
+        "contributor",
+        "--space",
+        space.slug,
+      ),
+    );
+    if (test.needs("surface.space_pages")) {
+      const membersPage = new SpaceMembersPage(
+        owners.page,
+        org.web ?? discovery.bases.web,
+      );
+      await membersPage.open(org.slug, space.slug);
+      await membersPage.openMember(sponsor.name);
+      await membersPage.chooseRole(sponsor.name, "Viewer");
+      await membersPage.expectViewerDialog(sponsor.name, "Reviewer", [
+        "1 task canceled",
+        "1 planned task returned to Planned",
+        "2 requests withdrawn",
+      ]);
+      await membersPage.confirmViewer(sponsor.name);
+    } else {
+      await setRole("viewer");
+    }
     await checkDeparture(
       work,
       `${sponsor.name} became a Viewer of Roles ${owner.username}`,
@@ -250,6 +277,24 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     await test.step("an admin writes Knowledge directly", async () => {
       const admin = await setRole("admin");
       const access = cliRecord<EntryRecord>(await createEntry("access.md"));
+      if (test.needs("surface.space_pages")) {
+        const ownerRecord = await owners.cli.run(
+          "member",
+          "change",
+          owner.username,
+          "--role",
+          "owner",
+          "--space",
+          space.slug,
+        );
+        const ownerDisplayName = cliRecord<{ name: string }>(ownerRecord).name;
+        const adminMembersPage = new SpaceMembersPage(
+          members.page,
+          org.web ?? discovery.bases.web,
+        );
+        await adminMembersPage.open(org.slug, space.slug);
+        await adminMembersPage.expectAddPeoplePerson(ownerDisplayName);
+      }
       return { admin, access };
     });
 
@@ -270,6 +315,9 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await membersPage.expectRemoveDialog(admin.name, "Reviewer");
       await membersPage.confirmRemove(admin.name);
       await membersPage.expectRemovedReceipt(admin.name, spaceName);
+      await membersPage.filterFormer();
+      await membersPage.expectMemberListed(admin.name);
+      await membersPage.expectFormerAgent("Reviewer");
     } else {
       cliRecord(
         await owners.cli.run(

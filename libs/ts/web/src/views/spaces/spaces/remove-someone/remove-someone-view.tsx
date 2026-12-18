@@ -38,6 +38,7 @@ export interface RemovalData {
   agents: readonly { agent: RosterAgent; effects: readonly Effect[] }[];
   goals: readonly MemberHandoff[];
   requests?: MemberHandoff;
+  requestGroups?: readonly MemberHandoff[];
   refusal?: string;
 }
 export interface RemoveSomeoneViewProps {
@@ -84,11 +85,16 @@ export function RemoveSomeoneView({
   onClose,
   onConfirm,
 }: RemoveSomeoneViewProps) {
-  const { agents, goals, requests, refusal } = data;
+  const { agents, goals, requests, requestGroups, refusal } = data;
   const first = person.name.split(" ")[0] ?? person.name;
   const leaving = change.kind === "leave";
   const demoting = change.kind === "viewer";
-  const options = requests ? [...goals, requests] : goals;
+  const requestList = requestGroups?.length
+    ? requestGroups
+    : requests
+      ? [requests]
+      : [];
+  const options = [...goals, ...requestList];
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
   const recipients = Object.fromEntries(
     options.map(({ id, defaultId, recipients }) => {
@@ -219,7 +225,9 @@ export function RemoveSomeoneView({
                 <div key={agent.id}>
                   <div className={css.agentEffect}>
                     <Agent {...agent} label />
-                    <span>{demoting ? "Reads only" : "Disconnects"}</span>
+                    <span className={css.agentRoleOutcome}>
+                      {demoting ? "Reads only" : "Disconnects"}
+                    </span>
                   </div>
                   {effects.length > 0 && (
                     <div className={css.agentEffects}>
@@ -260,21 +268,43 @@ export function RemoveSomeoneView({
               </ConsequenceGroup>
             </section>
           )}
-          {requests && (
+          {requestList.length > 0 && (
             <section
               className={css.consequences}
               aria-label="Open requests passing on"
             >
-              <ConsequenceGroup label={requests.label}>
-                {!!requests.records?.length && (
-                  <ul className={css.list}>
-                    {requests.records.map(({ id, title }) => (
-                      <li key={id}>{title}</li>
+              {requestList.some(
+                (handoff) =>
+                  Boolean(handoff.records?.length) ||
+                  (!phone && Boolean(handoff.recipients?.length)),
+              ) ? (
+                requestList.map((handoff) => (
+                  <ConsequenceGroup key={handoff.id} label={handoff.label}>
+                    {!!handoff.records?.length && (
+                      <ul className={css.list}>
+                        {handoff.records.map(({ id, title }) => (
+                          <li key={id}>{title}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {recipient(handoff)}
+                  </ConsequenceGroup>
+                ))
+              ) : (
+                <>
+                  <h3>Open requests passing on</h3>
+                  <ul className={css.requestLines}>
+                    {requestList.map((handoff) => (
+                      <li key={handoff.id}>
+                        {handoff.defaultName &&
+                        !handoff.label.includes(handoff.defaultName)
+                          ? `${handoff.label} · Pass to ${handoff.defaultName}`
+                          : handoff.label}
+                      </li>
                     ))}
                   </ul>
-                )}
-                {recipient(requests)}
-              </ConsequenceGroup>
+                </>
+              )}
             </section>
           )}
           {phone && options.some(({ recipients }) => recipients?.length) && (

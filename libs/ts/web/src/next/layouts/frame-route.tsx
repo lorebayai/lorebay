@@ -493,6 +493,18 @@ export default function FrameRoute({
     setSpaceVisit({ namespace: namespaceId, id: currentSpace.id, section });
   const lastSpace =
     spaceVisit?.namespace === namespaceId ? spaceVisit : undefined;
+  const [phoneWorkspaceFooter, setPhoneWorkspaceFooter] = useState<{
+    path: string;
+    node: ReactNode;
+  }>();
+  const activePhoneFooter =
+    phoneWorkspaceFooter?.path === path ? phoneWorkspaceFooter.node : undefined;
+  const setPhoneFooter = useCallback(
+    (node?: ReactNode) => {
+      setPhoneWorkspaceFooter(node === undefined ? undefined : { path, node });
+    },
+    [path],
+  );
   const frameProps: Omit<AppFrameProps, "children"> = {
     ...frame,
     area,
@@ -518,6 +530,9 @@ export default function FrameRoute({
       changed: space.changed || currentChanges?.spaces.has(space.id) === true,
     })),
     rail,
+    spacePageLayout: section === "members",
+    scrollPhoneWorkspace: activePhoneFooter != null,
+    phoneWorkspaceFooter: activePhoneFooter,
     singleKeyShortcuts,
     singleKeyShortcutsRefused,
     onSingleKeyShortcutsChange: (on) => {
@@ -571,6 +586,7 @@ export default function FrameRoute({
             lastSpace,
             navigate: follow,
             leave,
+            setPhoneWorkspaceFooter: setPhoneFooter,
           }}
         >
           {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}

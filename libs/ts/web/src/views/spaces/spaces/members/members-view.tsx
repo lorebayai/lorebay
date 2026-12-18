@@ -214,7 +214,11 @@ function RoleControl({
           <SelectValue>{role}</SelectValue>
         </SelectTrigger>
       </span>
-      <SelectContent sheetTitle={`Role for ${name}`}>
+      <SelectContent
+        align="end"
+        collisionPadding={16}
+        sheetTitle={`Role for ${name}`}
+      >
         <SelectList>
           {choices.map(({ role, disabled }) => (
             <SelectItem
@@ -431,17 +435,23 @@ function Roster({
   const filters = personal && access ? personalFilters : address.filters;
   const current = rows.filter(({ left }) => !left);
   const currentAgents = current.flatMap(({ agents }) =>
-    agents.filter(({ join }) => !join),
+    agents.filter(({ join, left }) => !join && !left),
   );
   const roleCounts = roles.flatMap((role) => {
     const total = current.filter((person) => person.role === role).length;
     return total ? [count(total, role)] : [];
   });
+  const allAgentsOf = (person: RosterPerson) =>
+    person.formerAgents
+      ? [...person.agents, ...person.formerAgents]
+      : person.agents;
   const selectedPerson = rows.find(({ id }) => id === address.record);
-  const sponsor = rows.find(({ agents }) =>
-    agents.some(({ id }) => id === address.record),
+  const sponsor = rows.find((person) =>
+    allAgentsOf(person).some(({ id }) => id === address.record),
   );
-  const selectedAgent = sponsor?.agents.find(({ id }) => id === address.record);
+  const selectedAgent = sponsor
+    ? allAgentsOf(sponsor).find(({ id }) => id === address.record)
+    : undefined;
   const changingPerson =
     dialog && "id" in dialog
       ? rows.find(({ id }) => id === dialog.id)
@@ -458,19 +468,28 @@ function Roster({
     const matchesRole = (role: SpaceRole) =>
       !selectedRoles.length || selectedRoles.includes(role);
     return rows.flatMap((person) => {
-      if (Boolean(person.left) !== former) return [];
+      const personFormer = Boolean(person.left);
+      if (!former && personFormer) return [];
+      const groupAgents = former
+        ? personFormer
+          ? person.agents
+          : (person.formerAgents ?? [])
+        : person.agents;
+      if (former && !personFormer && !groupAgents.length) return [];
       const includePerson =
+        (!former || personFormer) &&
         audience !== "Agents" &&
         matchesRole(person.role) &&
         isMatch(person.name);
       const agents =
         audience !== "People"
-          ? person.agents.filter(
+          ? groupAgents.filter(
               (agent) =>
                 matchesRole(agent.role) &&
                 (isMatch(agent.name) || isMatch(person.name)),
             )
           : [];
+      if (former && !personFormer && !agents.length) return [];
       return includePerson || agents.length
         ? [
             {
@@ -675,6 +694,9 @@ function Roster({
           ...(selectedAgent.joined
             ? [{ label: "Joined", value: keepTogether(selectedAgent.joined) }]
             : []),
+          ...(selectedAgent.left
+            ? [{ label: "Left", value: keepTogether(selectedAgent.left) }]
+            : []),
         ]
       : [];
 
@@ -761,7 +783,10 @@ function Roster({
               });
             }
             return (
-              <div className={css.personGroup} key={person.id}>
+              <div
+                className={css.personGroup}
+                key={person.left ? `${person.id}:${person.left}` : person.id}
+              >
                 {includePerson && (
                   <Row
                     title={person.name}
@@ -790,7 +815,9 @@ function Roster({
                   <div className={css.agentRows}>
                     {shown.map((agent) => (
                       <Row
-                        key={agent.id}
+                        key={
+                          agent.left ? `${agent.id}:${agent.left}` : agent.id
+                        }
                         title={agent.name}
                         reason={agent.reason}
                         role={
