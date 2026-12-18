@@ -2,11 +2,15 @@
 
 import { useCallback, useRef, useState } from "react";
 
-import type { AgentEffects, ListedAgent } from "../../api/agents";
+import type { AgentEffects, AgentSignIn, ListedAgent } from "../../api/agents";
 import { newIdempotencyKey } from "../../shell/action-result";
-import type { DisconnectSelection } from "../../views/agents/disconnect/disconnect-dialog";
+import {
+  DisconnectBlocked,
+  type DisconnectSelection,
+} from "../../views/agents/disconnect/disconnect-dialog";
 import {
   disconnectAgentAction,
+  disconnectSignInAction,
   type DisconnectTaskDetail,
 } from "../actions/agents";
 import { taskTitleKey } from "./agents-data";
@@ -131,7 +135,7 @@ export function useAgentDisconnect({
   namespaceSlug: string;
   namespaceName: string;
   viewerId: string;
-  readUnfilteredAll: () => Promise<ListedAgent[]>;
+  readUnfilteredAll?: () => Promise<ListedAgent[]>;
   reloadRoster: () => Promise<void>;
   onReceipt: (message: string) => void;
 }) {
@@ -226,7 +230,7 @@ export function useAgentDisconnect({
   );
 
   const openAll = useCallback(async () => {
-    if (busy.current) return;
+    if (!readUnfilteredAll || busy.current) return;
     busy.current = true;
     try {
       let allItems: ListedAgent[];
@@ -400,5 +404,106 @@ export function useAgentDisconnect({
     viewerId,
   ]);
 
-  return { selection, openOne, openAll };
+  const openSignIn = useCallback(
+    async (target: {
+      signIn: AgentSignIn;
+      agentId: string;
+      agentLiveSignInCount: number;
+    }) => {
+      if (busy.current) return;
+      busy.current = true;
+      const toolName = target.signIn.tool.name;
+      try {
+        const preview = await networkResult(
+          () =>
+            disconnectSignInAction({
+              namespace: namespaceSlug,
+              signIn: target.signIn.id,
+              confirm: false,
+              idempotencyKey: newIdempotencyKey(),
+            }),
+          `Couldn’t preview disconnect for ${toolName}.`,
+        );
+        if (!preview.ok || preview.value.outcome !== "preview") {
+          onReceipt(
+            preview.ok
+              ? `Couldn’t preview disconnect for ${toolName}.`
+              : (preview.detail ??
+                  `Couldn’t preview disconnect for ${toolName}.`),
+          );
+          return;
+        }
+        const carried = preview.value.agents;
+        const agents = carried.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          harness: preview.value.agentDetails?.[agent.id]?.harness,
+          keepsWorking:
+            preview.value.agentDetails?.[agent.id]?.keepsWorking ??
+            (agent.id === target.agentId && target.agentLiveSignInCount > 1),
+        }));
+        const shared =
+          agents.length > 1 ||
+          target.signIn.agents.some(
+            (agent) => agent.id !== target.agentId && agent.ended_at === null,
+          );
+        let confirmKey = newIdempotencyKey();
+        setSelection({
+          subject: {
+            kind: shared ? "shared" : "sign-in",
+            namespaceId,
+            namespace: namespaceName,
+            signInId: target.signIn.id,
+            tool: toolName,
+            agents,
+          },
+          onClose: close,
+          onConfirm: async () => {
+            const confirmed = await networkResult(
+              () =>
+                disconnectSignInAction({
+                  namespace: namespaceSlug,
+                  signIn: target.signIn.id,
+                  confirm: true,
+                  idempotencyKey: confirmKey,
+                }),
+              `Couldn’t disconnect ${toolName}. Try again.`,
+            );
+            if (!confirmed.ok || confirmed.value.outcome !== "done") {
+              if (confirmed.ok || confirmed.code !== "unavailable") {
+                confirmKey = newIdempotencyKey();
+              }
+              if (
+                !confirmed.ok &&
+                confirmed.code === "agent_sign_in.only_one"
+              ) {
+                const owner =
+                  agents.find(({ id }) => id === target.agentId)?.name ??
+                  agents[0]?.name ??
+                  "This agent";
+                throw new DisconnectBlocked(
+                  `${owner} has no other sign-in that works, so ${toolName} stays connected. Connect another tool first.`,
+                );
+              }
+              throw new Error(
+                confirmed.ok
+                  ? `Couldn’t disconnect ${toolName}. Try again.`
+                  : (confirmed.detail ??
+                      `Couldn’t disconnect ${toolName}. Try again.`),
+              );
+            }
+            await reloadRoster().catch(() => undefined);
+            onReceipt(`${toolName} disconnected.`);
+          },
+        });
+      } catch {
+        onReceipt(`Couldn’t preview disconnect for ${toolName}.`);
+      } finally {
+        busy.current = false;
+      }
+    },
+    [close, namespaceId, namespaceName, namespaceSlug, onReceipt, reloadRoster],
+  );
+
+  return { selection, openOne, openAll, openSignIn };
 }

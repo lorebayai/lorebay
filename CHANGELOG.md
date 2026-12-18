@@ -28,6 +28,11 @@ that depends on a crate under `libs/rust/` can observe.
   `ChangeNotificationSettings` (exhaustive enum), `lorebay-server` enables
   the `notifications` and `unsubscribe` release surfaces by default, and
   `lorebay-server` reserves the `"notifications"` problem category for Core.
+- Serves `/agents/<name>` both directly as a full page and in an overlay side
+  panel from in-app agent links, showing waiting entries, connected and
+  private spaces, live and disconnected sign-ins (with unverified mark and
+  shared-tool details), on-demand copy prompts (`stop`, `follow_up`, `retry`,
+  and `rename`), and single or shared sign-in disconnection.
 - Notification log consumption and email delivery in `lorebay-server`:
   `Server::builder` now constructs the configured `Notifier` (`NoNotifier`
   or `MailgunNotifier` when `notifier.adapter` is `"mailgun"`, falling back to
@@ -1039,6 +1044,8 @@ that depends on a crate under `libs/rust/` can observe.
   agents and Knowledge counts, search, and Create a space.
 - The web app serves an org's settings from the namespace menu, and Members
   with each person's record, where an admin changes a role or removes a person.
+- The web app serves an org's audit log to its admins, with filters kept in
+  the address and a CSV export through `GET /web/audit-events`.
 - `@lorebay/web` and `apps/app` serve `/settings`, `/settings/profile`,
   `/settings/security`, and `/settings/notifications` with `@lorebay/web` server
   reads and Server Actions (`GET`/`PATCH /v1/me/profile`,

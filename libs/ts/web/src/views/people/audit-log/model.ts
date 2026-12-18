@@ -2,6 +2,7 @@ import type { AuditIdentity } from "@lorebay/ui/audit-row";
 import type { DateRangeValue } from "@lorebay/ui/date-picker";
 import { initials, peopleText } from "../members/model";
 
+/** A removed person whose name was erased has an empty `name`. */
 export type AuditPerson = { id: string; name: string; former?: boolean };
 export type AuditAgent = {
   id: string;
@@ -68,7 +69,12 @@ export function auditDate(at: string, today: string) {
 }
 
 function personName({ name, former }: AuditPerson) {
+  if (!name) return "Former member";
   return peopleText(name) + (former ? ", former member" : "");
+}
+
+function agentLetter(name: string) {
+  return Array.from(name.trim())[0] ?? "";
 }
 
 function agentName({ name, sponsor }: AuditAgent) {
@@ -93,11 +99,13 @@ export function auditActor(actor: AuditActorRecord): AuditIdentity {
       return {
         name: personName(actor.person),
         initials: initials(actor.person.name),
+        former: actor.person.former,
       };
     case "agent":
       return {
         name: peopleText(actor.agent.name),
-        initials: initials(actor.agent.name),
+        initials: agentLetter(actor.agent.name),
+        agent: true,
         harness: actor.agent.harness && peopleText(actor.agent.harness),
         actorNote: ` for ${personName(actor.agent.sponsor)}`,
       };
@@ -105,6 +113,7 @@ export function auditActor(actor: AuditActorRecord): AuditIdentity {
       return {
         name: personName(actor.person),
         initials: initials(actor.person.name),
+        former: actor.person.former,
         actorNote: ` via token ${peopleText(actor.token.name)}`,
       };
     case "lorebay":

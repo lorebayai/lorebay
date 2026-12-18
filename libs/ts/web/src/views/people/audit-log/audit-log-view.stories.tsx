@@ -88,6 +88,8 @@ function AuditStory({
   initial = "all",
   records: seed = visibleSeed,
   initialFilters,
+  initialPage = 1,
+  pageSize = 4,
   withPrivate = true,
   availability,
   exportOutcome,
@@ -96,6 +98,8 @@ function AuditStory({
   initial?: "all" | "agents" | "export";
   records?: readonly AuditEvent[];
   initialFilters?: AuditFilters;
+  initialPage?: number;
+  pageSize?: number;
   withPrivate?: boolean;
   availability?: AuditLogViewProps["availability"];
   exportOutcome?: WriteOutcome;
@@ -109,7 +113,7 @@ function AuditStory({
           ? { range: lastThirtyDays }
           : {}),
   );
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initialPage);
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [records, setRecords] = useState(seed);
@@ -120,7 +124,7 @@ function AuditStory({
   const visible = newestAuditEvents(
     records.filter((event) => matches(event, filters)),
   );
-  const size = 4;
+  const size = pageSize;
   const frame = settingsStoryFrame(undefined, {
     singleKeyShortcuts: shortcuts,
     onSingleKeyShortcutsChange: setShortcuts,
@@ -211,6 +215,20 @@ export const AuditLog: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Previous audit log page" }),
     );
+  },
+};
+
+export const PageTwo: Story = {
+  name: "Page two of the audit log",
+  args: { initialPage: 2, pageSize: 3 },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("2 of 3")).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Previous audit log page" }),
+    ).toBeEnabled();
+    await expect(
+      canvas.getByRole("button", { name: "Next audit log page" }),
+    ).toBeEnabled();
   },
 };
 
