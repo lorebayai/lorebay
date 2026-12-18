@@ -494,7 +494,10 @@ export function FilesClient({
         groups: filteredGroups.map(({ task, files }) => {
           const shownAll = Boolean(expanded[task.task_id]);
           const visible = shownAll ? files : files.slice(0, 5);
-          const duplicateNames = duplicateStoredFileNames(files);
+          const duplicateNames = duplicateStoredFileNames(
+            current.groups.find((group) => group.task.task_id === task.task_id)
+              ?.files ?? files,
+          );
           return {
             id: task.task_id,
             title: `${task.key} · ${task.title}`,
