@@ -12,16 +12,9 @@
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.header[data-phone] {
-  padding-block-start: max(var(--space-xs), env(safe-area-inset-top));
-  padding-inline-start: max(var(--space-sm), env(safe-area-inset-left));
-  padding-inline-end: max(var(--space-sm), env(safe-area-inset-right));
-}
-
 .title {
   margin: 0;
   min-inline-size: 0;
-  font: var(--type-title-md);
   color: var(--color-on-surface);
   overflow-wrap: anywhere;
 }
@@ -31,11 +24,16 @@
 }
 
 .drawerBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   min-inline-size: 0;
+  min-block-size: 0;
+  --answer-options-inbox-width: 100%;
 }
 
-.drawerBody[data-phone] {
-  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
+.drawerBody > section {
+  max-block-size: 100%;
 }
 
 .page {
@@ -65,35 +63,81 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
   min-block-size: var(--space-control-sm);
-  border-radius: var(--radius-sm);
   color: var(--color-on-surface-muted);
   font: var(--type-label-md);
-  text-decoration: none;
+  overflow-wrap: anywhere;
   transition: color var(--duration-fast) var(--easing-out);
 }
 
-@media (hover: hover) {
+.backLink > svg {
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
   .backLink:hover {
     color: var(--color-on-surface);
   }
 }
 
-.backLink:focus-visible {
-  outline: var(--space-focus-ring) solid var(--color-outline-strong);
-  outline-offset: 2px;
-}
-
 .page[data-phone] .backLink {
+  --link-touch-hit-area: "";
   min-block-size: var(--space-target-touch);
 }
 
 .requestKey {
   color: var(--color-on-surface-muted);
-  font: var(--type-label-md);
+  font: var(--type-mono-md);
   font-variant-numeric: tabular-nums;
 }
 
 .pageCard {
   min-inline-size: 0;
+  --answer-options-inbox-width: 100%;
+}
+
+.recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.recovery[data-phone] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.recoveryCopy {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.unsentText {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.recovery button {
+  flex: none;
+}
+
+.recovery[data-phone] button {
+  inline-size: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backLink {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .backLink {
+  transition: none;
 }

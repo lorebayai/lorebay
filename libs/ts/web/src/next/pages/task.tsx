@@ -13,7 +13,10 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
-import { projectFocusedRequest } from "./request-projection";
+import {
+  isSupportedFocusedRequest,
+  projectFocusedRequest,
+} from "./request-projection";
 import {
   readSpacePage,
   redirectToCurrentSpace,
@@ -89,16 +92,23 @@ async function readTaskPage(
   ) {
     notFound();
   }
+  if (
+    focusedRaw &&
+    focusedRaw.kind !== "result" &&
+    !isSupportedFocusedRequest(focusedRaw)
+  ) {
+    notFound();
+  }
   const now = Date.now();
-  const focusedRequest = focusedRaw
-    ? projectFocusedRequest(focusedRaw, {
-        readerPersonId: page.namespace.person_id,
-        webBase: host.bases.web,
-        now,
-        timeZone,
-        namespace: page.namespace.slug,
-      })
-    : undefined;
+  const focusedRequest =
+    focusedRaw && isSupportedFocusedRequest(focusedRaw)
+      ? projectFocusedRequest(focusedRaw, {
+          webBase: host.bases.web,
+          now,
+          timeZone,
+          namespace: page.namespace.slug,
+        })
+      : undefined;
   return {
     kind: "open",
     ...page,

@@ -1,5 +1,5 @@
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { getNamespacePersonRequest } from "../../api/requests";
@@ -29,6 +29,7 @@ import {
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
 import {
+  isSupportedFocusedRequest,
   projectFocusedRequest,
   type FocusedRequestModel,
 } from "./request-projection";
@@ -129,8 +130,26 @@ async function readNamespacePage(requestQuery: string | undefined) {
       }),
     ]);
     if (!focusedRaw) notFound();
+    if (focusedRaw.space !== null) {
+      return {
+        kind: "redirect",
+        href: webAddress(
+          host.bases,
+          routePath("request", {
+            namespace: namespace.slug,
+            space: focusedRaw.space.slug,
+            key: focusedRaw.key ?? focusedRaw.id,
+          }),
+        ).href,
+      } as const;
+    }
+    if (!isSupportedFocusedRequest(focusedRaw)) {
+      if (namespace.kind === "personal" || access.kind === "notice") {
+        return { kind: "notice" } as const;
+      }
+      notFound();
+    }
     focusedRequest = projectFocusedRequest(focusedRaw, {
-      readerPersonId: namespace.person_id,
       webBase: host.bases.web,
       now: Date.now(),
       timeZone,
@@ -167,14 +186,14 @@ export default async function NamespacePage({
       />
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "redirect") redirect(result.value.href);
   const { namespace, focusedRequest, personalNotice, released } = result.value;
   if (personalNotice) {
     return (
       <>
         <DrawnNamespace id={namespace.id} address={address} />
-        <LinkNoticePage />
         <FocusedRequestClient
-          variant="drawer"
+          variant="page"
           model={focusedRequest}
           navigation={{
             released,

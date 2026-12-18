@@ -9,7 +9,10 @@ import type {
   DecisionDetails,
   Outcome,
 } from "../../views/spaces/requests/request";
-import { FocusedRequestView } from "../../views/spaces/requests/focused-request/focused-request-view";
+import {
+  FocusedRequestRecovery,
+  FocusedRequestView,
+} from "../../views/spaces/requests/focused-request/focused-request-view";
 import { answerRequestAction, decideApprovalAction } from "../actions/request";
 import { networkResult } from "./network-result";
 import type {
@@ -31,6 +34,56 @@ const refreshErrorCodes = new Set([
   "not_found.generic",
 ]);
 
+type ClientHold = {
+  optionId: string;
+  optionLabel: string;
+  until: number;
+};
+
+type WriteIntent =
+  | { kind: "undo"; version: number }
+  | { kind: "option"; optionId: string; label: string; version: number }
+  | { kind: "text"; text: string; version: number }
+  | { kind: "approve"; version: number }
+  | { kind: "decline"; reason?: string; version: number };
+
+type FailedWrite = {
+  intent: WriteIntent;
+  idempotencyKey: string;
+  detail: string;
+};
+
+function clientHold(
+  hold: FocusedRequestHold | undefined,
+): ClientHold | undefined {
+  if (!hold) return undefined;
+  return {
+    optionId: hold.optionId,
+    optionLabel: hold.optionLabel,
+    until: Date.now() + hold.remainingMs,
+  };
+}
+
+function sameWriteIntent(
+  left: WriteIntent | undefined,
+  right: WriteIntent,
+): boolean {
+  if (!left || left.kind !== right.kind || left.version !== right.version) {
+    return false;
+  }
+  switch (right.kind) {
+    case "undo":
+    case "approve":
+      return true;
+    case "option":
+      return left.kind === "option" && left.optionId === right.optionId;
+    case "text":
+      return left.kind === "text" && left.text === right.text;
+    case "decline":
+      return left.kind === "decline" && left.reason === right.reason;
+  }
+}
+
 function holdFromResult(result: {
   hold?:
     | {
@@ -42,7 +95,7 @@ function holdFromResult(result: {
       }
     | null
     | undefined;
-}): FocusedRequestHold | undefined {
+}): ClientHold | undefined {
   const hold = result.hold;
   if (
     !hold ||
@@ -64,7 +117,6 @@ function holdFromResult(result: {
   };
 }
 
-/** Interactive wrapper driving Server Actions, hold Undo timers, and URL closing for FocusedRequestView. */
 export function FocusedRequestClient({
   variant,
   model,
@@ -88,10 +140,13 @@ export function FocusedRequestClient({
 
   const [tracked, setTracked] = useState(model);
   const [closing, setClosing] = useState(false);
-  const [hold, setHold] = useState<FocusedRequestHold | undefined>(model?.hold);
+  const [hold, setHold] = useState<ClientHold | undefined>(() =>
+    clientHold(model?.hold),
+  );
   const [optimisticOutcome, setOptimisticOutcome] = useState<
     Outcome | undefined
   >();
+  const [failedWrite, setFailedWrite] = useState<FailedWrite>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -100,8 +155,11 @@ export function FocusedRequestClient({
     if (tracked?.id !== model?.id) {
       setClosing(false);
       setError(undefined);
+      setFailedWrite(undefined);
+    } else if (model?.status !== "pending") {
+      setFailedWrite(undefined);
     }
-    setHold(model?.hold);
+    setHold(clientHold(model?.hold));
     setOptimisticOutcome(undefined);
   }
 
@@ -141,36 +199,131 @@ export function FocusedRequestClient({
       ? { verb: "Answered", answer: activeHold.optionLabel }
       : currentModel.outcome);
 
-  async function handleUndo() {
-    const version = currentModel.decisionVersions.answer;
-    if (!activeHold || busy || version === undefined) return;
+  async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     setBusy(true);
     setError(undefined);
-    const result = await networkResult(
-      () =>
-        answerRequestAction({
-          ...currentModel.writeTarget,
-          undo: true,
-          version,
-          idempotencyKey: newIdempotencyKey(),
-        }),
-      requestUnavailable,
-    );
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.detail ?? requestUnavailable);
-      if (refreshErrorCodes.has(result.code)) {
-        setHold(undefined);
-        router.refresh();
+    try {
+      const result = await networkResult(async () => {
+        switch (intent.kind) {
+          case "undo":
+            return answerRequestAction({
+              ...currentModel.writeTarget,
+              undo: true,
+              version: intent.version,
+              idempotencyKey,
+            });
+          case "option":
+            return answerRequestAction({
+              ...currentModel.writeTarget,
+              option: intent.optionId,
+              version: intent.version,
+              idempotencyKey,
+            });
+          case "text":
+            return answerRequestAction({
+              ...currentModel.writeTarget,
+              text: intent.text,
+              version: intent.version,
+              idempotencyKey,
+            });
+          case "approve":
+            return decideApprovalAction({
+              ...currentModel.writeTarget,
+              operation: "approve_request",
+              version: intent.version,
+              idempotencyKey,
+            });
+          case "decline":
+            return decideApprovalAction({
+              ...currentModel.writeTarget,
+              operation: "decline_request",
+              reason: intent.reason,
+              version: intent.version,
+              idempotencyKey,
+            });
+        }
+      }, requestUnavailable);
+
+      if (!result.ok) {
+        if (result.code === "unavailable") {
+          setFailedWrite({
+            intent,
+            idempotencyKey,
+            detail: result.detail ?? requestUnavailable,
+          });
+          return;
+        }
+        setFailedWrite(undefined);
+        setError(result.detail ?? requestUnavailable);
+        if (refreshErrorCodes.has(result.code)) {
+          if (intent.kind === "undo") setHold(undefined);
+          router.refresh();
+        }
+        return;
       }
-      return;
+
+      setFailedWrite(undefined);
+      switch (intent.kind) {
+        case "undo":
+          setHold(undefined);
+          setOptimisticOutcome(undefined);
+          router.refresh();
+          return;
+        case "option": {
+          const nextHold = holdFromResult(result.value);
+          if (nextHold) {
+            setHold(nextHold);
+            setOptimisticOutcome({
+              verb: "Answered",
+              answer: nextHold.optionLabel,
+            });
+            return;
+          }
+          setOptimisticOutcome({ verb: "Answered", answer: intent.label });
+          router.refresh();
+          return;
+        }
+        case "text":
+          setOptimisticOutcome({ verb: "Answered", answer: intent.text });
+          router.refresh();
+          return;
+        case "approve":
+          setOptimisticOutcome({
+            verb: "Approved",
+            answer: currentModel.request.question,
+          });
+          router.refresh();
+          return;
+        case "decline":
+          setOptimisticOutcome({
+            verb: "Declined",
+            answer: currentModel.request.question,
+            message: intent.reason ? `Declined · ${intent.reason}` : undefined,
+          });
+          router.refresh();
+          return;
+      }
+    } finally {
+      setBusy(false);
     }
-    setHold(undefined);
-    setOptimisticOutcome(undefined);
-    router.refresh();
   }
 
-  async function handleDecision(
+  function submitIntent(intent: WriteIntent) {
+    if (busy) return;
+    const key =
+      failedWrite && sameWriteIntent(failedWrite.intent, intent)
+        ? failedWrite.idempotencyKey
+        : newIdempotencyKey();
+    void runWrite(intent, key);
+  }
+
+  function handleUndo() {
+    const version = currentModel.decisionVersions.answer;
+    if (!activeHold || busy || version === undefined) return;
+    submitIntent({ kind: "undo", version });
+  }
+
+  function handleDecision(
     verb: string,
     answer: string,
     _pointer?: boolean,
@@ -181,48 +334,21 @@ export function FocusedRequestClient({
     if (verb === "Answered") {
       const version = currentModel.decisionVersions.answer;
       if (version === undefined) return;
-      setBusy(true);
-      setError(undefined);
       const pickedOptionId = details?.pickedOptionId;
-      const result = await networkResult(
-        () =>
-          answerRequestAction({
-            ...currentModel.writeTarget,
-            ...(pickedOptionId !== undefined
-              ? { option: pickedOptionId }
-              : { text: answer }),
-            version,
-            idempotencyKey: newIdempotencyKey(),
-          }),
-        requestUnavailable,
-      );
-      setBusy(false);
-      if (!result.ok) {
-        setError(result.detail ?? requestUnavailable);
-        if (refreshErrorCodes.has(result.code)) {
-          router.refresh();
-        }
-        return;
-      }
       if (pickedOptionId !== undefined) {
-        const nextHold = holdFromResult(result.value);
-        if (nextHold) {
-          setHold(nextHold);
-          setOptimisticOutcome({
-            verb: "Answered",
-            answer: nextHold.optionLabel,
-          });
-          return;
-        }
+        submitIntent({
+          kind: "option",
+          optionId: pickedOptionId,
+          label: answer,
+          version,
+        });
+      } else {
+        submitIntent({ kind: "text", text: answer, version });
       }
-      setOptimisticOutcome({ verb: "Answered", answer });
-      router.refresh();
       return;
     }
 
     if (verb === "Approved" || verb === "Declined") {
-      const operation =
-        verb === "Approved" ? "approve_request" : "decline_request";
       const declineReason =
         verb === "Declined" ? details?.reason?.trim() : undefined;
       const version =
@@ -230,35 +356,43 @@ export function FocusedRequestClient({
           ? currentModel.decisionVersions.approve
           : currentModel.decisionVersions.decline;
       if (version === undefined) return;
-      setBusy(true);
-      setError(undefined);
-      const result = await networkResult(
-        () =>
-          decideApprovalAction({
-            ...currentModel.writeTarget,
-            operation,
-            reason: declineReason || undefined,
-            version,
-            idempotencyKey: newIdempotencyKey(),
-          }),
-        requestUnavailable,
-      );
-      setBusy(false);
-      if (!result.ok) {
-        setError(result.detail ?? requestUnavailable);
-        if (refreshErrorCodes.has(result.code)) {
-          router.refresh();
-        }
-        return;
+      if (verb === "Approved") {
+        submitIntent({ kind: "approve", version });
+      } else {
+        submitIntent({
+          kind: "decline",
+          reason: declineReason || undefined,
+          version,
+        });
       }
-      setOptimisticOutcome({
-        verb,
-        answer: currentModel.request.question,
-        message: declineReason || undefined,
-      });
-      router.refresh();
     }
   }
+
+  const recovery = failedWrite ? (
+    <FocusedRequestRecovery
+      detail={failedWrite.detail}
+      unsentLabel={
+        failedWrite.intent.kind === "text"
+          ? "Unsent answer"
+          : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
+            ? "Unsent reason"
+            : undefined
+      }
+      unsentText={
+        failedWrite.intent.kind === "text"
+          ? failedWrite.intent.text
+          : failedWrite.intent.kind === "decline"
+            ? failedWrite.intent.reason
+            : undefined
+      }
+      busy={busy}
+      phone={phone}
+      onRetry={() => {
+        if (busy) return;
+        void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
+      }}
+    />
+  ) : undefined;
 
   return (
     <FocusedRequestView
@@ -273,10 +407,8 @@ export function FocusedRequestClient({
       receipt={currentModel.receipt}
       notice={currentModel.notice}
       held={activeHold ? { until: activeHold.until } : undefined}
-      onUndo={activeHold ? () => void handleUndo() : undefined}
-      onDecision={(verb, answer, pointer, details) =>
-        void handleDecision(verb, answer, pointer, details)
-      }
+      onUndo={activeHold ? handleUndo : undefined}
+      onDecision={handleDecision}
       isDecisionAllowed={(verb) =>
         currentModel.status === "pending" &&
         !activeHold &&
@@ -287,6 +419,7 @@ export function FocusedRequestClient({
       navigation={{ ...navigation, onNavigate }}
       phone={phone}
       error={error}
+      recovery={recovery}
       back={back}
     />
   );

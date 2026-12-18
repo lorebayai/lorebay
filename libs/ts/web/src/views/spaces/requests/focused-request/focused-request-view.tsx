@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@lorebay/ui/button";
 import {
   Drawer,
   DrawerBackdrop,
@@ -10,9 +11,11 @@ import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
+import { PhonePane } from "@lorebay/ui/request-pane";
 import { ArrowLeft, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   followRouteLink,
   type RouteNavigation,
@@ -48,6 +51,7 @@ export interface FocusedRequestViewProps {
   phone: boolean;
   offline?: boolean;
   error?: string;
+  recovery?: ReactNode;
   back?: { href: string; label: string };
   settled?: Settled;
 }
@@ -55,7 +59,40 @@ export interface FocusedRequestViewProps {
 const emptySettled: Settled = {};
 const noop = () => {};
 
-/** Renders a focused Question or Approval inside either an inline-end drawer or a standalone space page. */
+export function FocusedRequestRecovery({
+  detail,
+  unsentLabel,
+  unsentText,
+  busy = false,
+  phone = false,
+  onRetry,
+}: {
+  detail: string;
+  unsentLabel?: string;
+  unsentText?: string;
+  busy?: boolean;
+  phone?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <Notice tone="danger" variant="boxed" role="alert">
+      <div className={css.recovery} data-phone={phone || undefined}>
+        <div className={css.recoveryCopy}>
+          <span>{detail}</span>
+          {unsentText && (
+            <span className={css.unsentText}>
+              {unsentLabel ? `${unsentLabel}: ` : ""}“{unsentText}”
+            </span>
+          )}
+        </div>
+        <Button size={phone ? "touch" : "sm"} loading={busy} onClick={onRetry}>
+          Try again
+        </Button>
+      </div>
+    </Notice>
+  );
+}
+
 export function FocusedRequestView({
   variant,
   open = true,
@@ -76,6 +113,7 @@ export function FocusedRequestView({
   phone,
   offline = false,
   error,
+  recovery,
   back,
   settled = emptySettled,
 }: FocusedRequestViewProps) {
@@ -84,42 +122,54 @@ export function FocusedRequestView({
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
   const heading = request.targetRequestId
-    ? `${request.targetRequestId} · ${request.kind}`
-    : request.kind;
+    ? `Request ${request.targetRequestId}`
+    : "Request";
+  const detailRequest =
+    variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
+  const detailSpace = variant === "page" && back ? undefined : space;
 
   const detail = (
-    <div
-      ref={answerScope}
-      className={css.drawerBody}
-      data-phone={phone || undefined}
-    >
-      <RequestDetail
-        request={request}
-        shortcuts
-        answerScope={answerScope}
-        actor={actor}
-        space={space}
-        provenance={provenance}
-        outcome={outcome}
-        receipt={receipt}
-        notice={notice}
-        held={held}
-        onUndo={onUndo}
-        onDecision={onDecision}
-        isDecisionAllowed={isDecisionAllowed}
-        actionsSuspended={actionsSuspended}
-        navigation={navigation}
-        viewed={viewed}
-        onView={(changes) => {
-          setViewed((current) => [...new Set([...current, ...changes])]);
-        }}
-        settled={settled}
-        phone={phone}
-        offline={offline}
-        error={error}
-      />
-    </div>
+    <RequestDetail
+      request={detailRequest}
+      shortcuts
+      answerScope={answerScope}
+      actor={actor}
+      space={detailSpace}
+      provenance={provenance}
+      outcome={outcome}
+      receipt={receipt}
+      notice={notice}
+      held={held}
+      onUndo={onUndo}
+      onDecision={onDecision}
+      isDecisionAllowed={isDecisionAllowed}
+      actionsSuspended={actionsSuspended}
+      navigation={navigation}
+      viewed={viewed}
+      onView={(changes) => {
+        setViewed((current) => [...new Set([...current, ...changes])]);
+      }}
+      settled={settled}
+      phone={phone}
+      offline={offline}
+      error={error}
+      recovery={recovery}
+    />
   );
+
+  if (variant === "drawer" && phone) {
+    return (
+      <PhonePane
+        open={open}
+        title={heading}
+        back={back?.label ?? "Back"}
+        close={onClose ?? noop}
+        bodyRef={answerScope}
+      >
+        {detail}
+      </PhonePane>
+    );
+  }
 
   if (variant === "drawer") {
     return (
@@ -133,10 +183,9 @@ export function FocusedRequestView({
         <DrawerBackdrop />
         <DrawerContent
           className={css.sheet}
-          layout={phone ? "contained" : undefined}
           initialFocus={() => drawerTitle.current}
         >
-          <header className={css.header} data-phone={phone || undefined}>
+          <header className={css.header}>
             <DrawerTitle
               ref={drawerTitle}
               className={css.title}
@@ -147,7 +196,9 @@ export function FocusedRequestView({
             </DrawerTitle>
             <IconButton icon={X} label="Close" onClick={onClose ?? noop} />
           </header>
-          {detail}
+          <div ref={answerScope} className={css.drawerBody}>
+            {detail}
+          </div>
         </DrawerContent>
       </Drawer>
     );
@@ -176,7 +227,9 @@ export function FocusedRequestView({
           )}
         </div>
       )}
-      <div className={css.pageCard}>{detail}</div>
+      <div ref={answerScope} className={css.pageCard}>
+        {detail}
+      </div>
     </div>
   );
 }

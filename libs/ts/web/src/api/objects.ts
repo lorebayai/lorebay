@@ -139,7 +139,7 @@ const request = z.object({
       question: z.string().optional(),
       action: z.string().optional(),
     })
-    .optional(),
+    .nullish(),
   decisions: z.array(requestDecision),
 });
 

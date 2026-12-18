@@ -1,128 +1,95 @@
-import type { KindActor } from "@lorebay/ui/kind-mark";
-import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
-import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
-import { routePath } from "../../../../routes";
-import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
-import type { DecisionDetails, HeldPick, Outcome, Request } from "../request";
 import {
+  focusedCrewSpace,
+  focusedHarbor,
+  focusedOpsSpace,
+  focusedQuill,
+  focusedRecoverySample,
+  focusedResolvedOutcome,
+  focusedResolvedReceipt,
+  focusedScout,
+  focusedSpacelessQuestion,
+  focusedStaleNotice,
+  focusedStaleOutcome,
+  focusedStandaloneQuestion,
+  focusedTaskApproval,
+  focusedTaskQuestion,
+  focusedWithdrawnNotice,
+} from "../../../../sample/focused-request";
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import type { DecisionDetails, HeldPick, Outcome, Receipt } from "../request";
+import {
+  FocusedRequestRecovery,
   FocusedRequestView,
   type FocusedRequestViewProps,
 } from "./focused-request-view";
 
-const marketingSpace = {
-  href: routePath("space", {
-    namespace: world.org.slug,
-    space: "marketing",
-  }),
-  label: "Marketing",
-};
-
-const quillActor: KindActor = {
-  name: "Quill",
-  type: "agent",
-  tint: 1,
-};
-
-const quillProvenance: readonly ProvenanceSegment[] = [
-  { kind: "agent", name: "Quill", forName: world.me.name },
-];
-
-const standaloneQuestion: Request = {
-  id: "R-12",
-  targetRequestId: "R-12",
-  kind: "Question",
-  asker: "Quill",
-  askerSponsor: world.me.name,
-  age: "2 min",
-  minutes: 2,
-  blocking: false,
-  target: {
-    spaceId: "marketing",
-    section: "tasks",
-    title: "Marketing",
-    href: marketingSpace.href,
-  },
-  question: "Should Quill archive October campaign banners after launch?",
-  options: [
-    { id: "opt-archive", label: "Archive October drafts", recommended: true },
-    { id: "opt-keep", label: "Keep both folders active" },
-  ],
-  why: "The campaign folder hits 40 older variants once Friday's assets publish.",
-  meanwhile: "Preparing the final asset index.",
-};
-
-const taskApproval: Request = {
-  id: "R-14",
-  targetRequestId: "R-14",
-  kind: "Approval",
-  asker: "Quill",
-  askerSponsor: world.me.name,
-  age: "4 min",
-  minutes: 4,
-  blocking: true,
-  target: {
-    spaceId: "marketing",
-    section: "tasks",
-    objectKey: "T-18",
-    title: "Publish updated product release notes to site",
-    href: routePath("task", {
-      namespace: world.org.slug,
-      space: "marketing",
-      key: "T-18",
-    }),
-  },
-  question: "Publish updated product release notes to site",
-  approval: {
-    values: [
-      { name: "Environment", value: "Production web" },
-      { name: "Window", value: "Tue 09:00 UTC" },
-    ],
-  },
-  meanwhile: "Waiting on approval before deploy.",
-};
-
-const spacelessQuestion: Request = {
-  ...standaloneQuestion,
-  id: "019ba8d1-c480-7e21-9a4b-6c0d8e2f1a35",
-  targetRequestId: undefined,
-  question: "Keep Friday morning launch digests at 09:00 UTC?",
-  options: [
-    { id: "opt-friday", label: "Keep Friday 09:00 UTC", recommended: true },
-    { id: "opt-monday", label: "Move to Monday 09:00 UTC" },
-  ],
-  why: "Digest delivery summarizes launches across your workspace every Friday.",
-  target: {
-    spaceId: "",
-    section: "tasks",
-    title: "Direct request",
-  },
+type RecoverySample = {
+  detail: string;
+  unsentLabel?: string;
+  unsentText?: string;
+  outcome: Outcome;
+  receipt: Receipt;
 };
 
 function InteractiveFocusedRequest({
   initialOutcome,
-  initialHeld,
+  initialReceipt,
+  initialHoldMs,
+  initialRecovery,
   allowedVerbs = ["Answered", "Approved", "Declined"],
   ...props
 }: Omit<
   FocusedRequestViewProps,
-  "onDecision" | "isDecisionAllowed" | "navigation"
+  "onDecision" | "isDecisionAllowed" | "navigation" | "recovery"
 > & {
   initialOutcome?: Outcome;
-  initialHeld?: HeldPick;
+  initialReceipt?: Receipt;
+  initialHoldMs?: number;
+  initialRecovery?: RecoverySample;
   allowedVerbs?: readonly string[];
 }) {
+  const [open, setOpen] = useState(true);
   const [outcome, setOutcome] = useState<Outcome | undefined>(initialOutcome);
-  const [held, setHeld] = useState<HeldPick | undefined>(initialHeld);
+  const [receipt, setReceipt] = useState<Receipt | undefined>(initialReceipt);
+  const [held, setHeld] = useState<HeldPick | undefined>(() =>
+    initialHoldMs === undefined
+      ? undefined
+      : { until: Date.now() + initialHoldMs },
+  );
+  const [failedWrite, setFailedWrite] = useState<RecoverySample | undefined>(
+    initialRecovery,
+  );
+
+  const recovery = failedWrite ? (
+    <FocusedRequestRecovery
+      detail={failedWrite.detail}
+      unsentLabel={failedWrite.unsentLabel}
+      unsentText={failedWrite.unsentText}
+      phone={props.phone}
+      onRetry={() => {
+        setOutcome(failedWrite.outcome);
+        setReceipt(failedWrite.receipt);
+        setFailedWrite(undefined);
+      }}
+    />
+  ) : undefined;
 
   return (
     <FocusedRequestView
       {...props}
+      open={props.open ?? open}
+      onClose={() => {
+        setOpen(false);
+        props.onClose?.();
+      }}
       navigation={sampleNavigation(sharedFrame)}
       outcome={outcome}
+      receipt={receipt}
       held={held}
+      recovery={recovery}
       onUndo={
         held
           ? () => {
@@ -132,7 +99,7 @@ function InteractiveFocusedRequest({
           : undefined
       }
       isDecisionAllowed={(verb) =>
-        !outcome && !held && allowedVerbs.includes(verb)
+        !outcome && !held && !failedWrite && allowedVerbs.includes(verb)
       }
       onDecision={(
         verb: string,
@@ -148,7 +115,12 @@ function InteractiveFocusedRequest({
         setOutcome({
           verb,
           answer,
-          message: details?.reason,
+          message:
+            verb === "Declined"
+              ? details?.reason
+                ? `Declined · ${details.reason}`
+                : "Declined"
+              : details?.reason,
         });
       }}
     />
@@ -169,23 +141,23 @@ export const QuestionPage: Story = {
   args: {
     variant: "page",
     phone: false,
-    request: standaloneQuestion,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
-    back: { href: marketingSpace.href, label: "Back to Marketing" },
+    request: focusedStandaloneQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+    back: { href: focusedCrewSpace.href, label: "Back to Crew launch" },
     allowedVerbs: ["Answered"],
   },
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas }) => {
     await userEvent.click(
-      await canvas.findByRole("button", { name: /Archive October drafts/i }),
+      await canvas.findByRole("button", { name: /Dec 10/i }),
     );
     await expect(
       await canvas.findByRole("button", { name: "Undo" }),
     ).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Undo" }));
     await expect(
-      await canvas.findByRole("button", { name: /Archive October drafts/i }),
+      await canvas.findByRole("button", { name: /Dec 10/i }),
     ).toBeEnabled();
   },
 };
@@ -193,14 +165,8 @@ export const QuestionPage: Story = {
 export const QuestionPagePhone: Story = {
   name: "Phone · standalone Question page",
   args: {
-    variant: "page",
+    ...QuestionPage.args,
     phone: true,
-    request: standaloneQuestion,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
-    back: { href: marketingSpace.href, label: "Back to Marketing" },
-    allowedVerbs: ["Answered"],
   },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
@@ -210,13 +176,22 @@ export const ApprovalPage: Story = {
   args: {
     variant: "page",
     phone: false,
-    request: taskApproval,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
-    back: { href: marketingSpace.href, label: "Back to Marketing" },
+    request: focusedTaskApproval,
+    actor: focusedScout.actor,
+    space: focusedOpsSpace,
+    provenance: focusedScout.provenance,
+    back: { href: focusedOpsSpace.href, label: "Back to Ops & support" },
     allowedVerbs: ["Approved", "Declined"],
   },
+};
+
+export const ApprovalPagePhone: Story = {
+  name: "Phone · standalone Approval page",
+  args: {
+    ...ApprovalPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const ReadOnlyPage: Story = {
@@ -224,13 +199,22 @@ export const ReadOnlyPage: Story = {
   args: {
     variant: "page",
     phone: false,
-    request: taskApproval,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
-    back: { href: marketingSpace.href, label: "Back to Marketing" },
+    request: focusedTaskApproval,
+    actor: focusedScout.actor,
+    space: focusedOpsSpace,
+    provenance: focusedScout.provenance,
+    back: { href: focusedOpsSpace.href, label: "Back to Ops & support" },
     allowedVerbs: [],
   },
+};
+
+export const ReadOnlyPagePhone: Story = {
+  name: "Phone · standalone viewer without decision access",
+  args: {
+    ...ReadOnlyPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const ResolvedPage: Story = {
@@ -238,18 +222,23 @@ export const ResolvedPage: Story = {
   args: {
     variant: "page",
     phone: false,
-    request: standaloneQuestion,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
-    initialOutcome: { verb: "Answered", answer: "Archive October drafts" },
-    receipt: {
-      words: `${world.me.name} answered “Archive October drafts”`,
-      detail: `${world.me.name} · on the web`,
-      when: "09:14",
-    },
+    request: focusedStandaloneQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+    initialOutcome: focusedResolvedOutcome,
+    initialReceipt: focusedResolvedReceipt,
     allowedVerbs: [],
   },
+};
+
+export const ResolvedPagePhone: Story = {
+  name: "Phone · standalone settled receipt",
+  args: {
+    ...ResolvedPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const WithdrawnPage: Story = {
@@ -257,17 +246,70 @@ export const WithdrawnPage: Story = {
   args: {
     variant: "page",
     phone: false,
-    request: standaloneQuestion,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
-    notice: {
-      words: "Request withdrawn",
-      detail: "Quill withdrew this request.",
-      when: "09:20",
-    },
+    request: focusedStandaloneQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+    notice: focusedWithdrawnNotice,
     allowedVerbs: [],
   },
+};
+
+export const WithdrawnPagePhone: Story = {
+  name: "Phone · standalone withdrawn request",
+  args: {
+    ...WithdrawnPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const StalePage: Story = {
+  name: "Standalone request page · stale conflict",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedStandaloneQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+    initialOutcome: focusedStaleOutcome,
+    notice: focusedStaleNotice,
+    allowedVerbs: [],
+  },
+};
+
+export const StalePagePhone: Story = {
+  name: "Phone · standalone stale conflict",
+  args: {
+    ...StalePage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RecoveryPage: Story = {
+  name: "Standalone request page · retry recovery",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedStandaloneQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+    back: { href: focusedCrewSpace.href, label: "Back to Crew launch" },
+    initialRecovery: focusedRecoverySample,
+    allowedVerbs: ["Answered"],
+  },
+};
+
+export const RecoveryPagePhone: Story = {
+  name: "Phone · standalone retry recovery",
+  args: {
+    ...RecoveryPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const TaskDrawer: Story = {
@@ -275,17 +317,17 @@ export const TaskDrawer: Story = {
   args: {
     variant: "drawer",
     phone: false,
-    request: standaloneQuestion,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
+    request: focusedTaskQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
     allowedVerbs: ["Answered"],
   },
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
     await expect(await body.findByRole("dialog")).toBeVisible();
     await userEvent.click(
-      await body.findByRole("button", { name: /Keep both folders active/i }),
+      await body.findByRole("button", { name: /Send the email alone/i }),
     );
     await expect(
       await body.findByRole("button", { name: "Undo" }),
@@ -293,31 +335,57 @@ export const TaskDrawer: Story = {
   },
 };
 
+export const TaskDrawerPhone: Story = {
+  name: "Phone · request drawer",
+  args: {
+    ...TaskDrawer.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const TaskDrawerApproval: Story = {
+  name: "Request drawer · pending Approval",
+  args: {
+    variant: "drawer",
+    phone: false,
+    request: focusedTaskApproval,
+    actor: focusedScout.actor,
+    space: focusedOpsSpace,
+    provenance: focusedScout.provenance,
+    allowedVerbs: ["Approved", "Declined"],
+  },
+};
+
+export const TaskDrawerApprovalPhone: Story = {
+  name: "Phone · request drawer Approval",
+  args: {
+    ...TaskDrawerApproval.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const TaskDrawerHeld: Story = {
   name: "Request drawer · held pick with Undo",
   args: {
     variant: "drawer",
     phone: false,
-    request: standaloneQuestion,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
-    initialOutcome: { verb: "Answered", answer: "Archive October drafts" },
-    initialHeld: { until: Date.now() + 9000 },
+    request: focusedTaskQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+    initialOutcome: { verb: "Answered", answer: "Link the Crew FAQ" },
+    initialHoldMs: 9000,
     allowedVerbs: ["Answered"],
   },
 };
 
-export const TaskDrawerPhone: Story = {
-  name: "Phone · request drawer",
+export const TaskDrawerHeldPhone: Story = {
+  name: "Phone · request drawer held pick with Undo",
   args: {
-    variant: "drawer",
+    ...TaskDrawerHeld.args,
     phone: true,
-    request: standaloneQuestion,
-    actor: quillActor,
-    space: marketingSpace,
-    provenance: quillProvenance,
-    allowedVerbs: ["Answered"],
   },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
@@ -327,9 +395,18 @@ export const SpacelessDrawer: Story = {
   args: {
     variant: "drawer",
     phone: false,
-    request: spacelessQuestion,
-    actor: quillActor,
-    provenance: quillProvenance,
+    request: focusedSpacelessQuestion,
+    actor: focusedQuill.actor,
+    provenance: focusedQuill.provenance,
     allowedVerbs: ["Answered"],
   },
+};
+
+export const SpacelessDrawerPhone: Story = {
+  name: "Phone · namespace drawer spaceless request",
+  args: {
+    ...SpacelessDrawer.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

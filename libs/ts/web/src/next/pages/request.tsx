@@ -12,12 +12,11 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
-import { projectFocusedRequest } from "./request-projection";
 import {
-  readSpacePage,
-  redirectToCurrentSpace,
-  SpacePageFailure,
-} from "./space-page";
+  isSupportedFocusedRequest,
+  projectFocusedRequest,
+} from "./request-projection";
+import { readSpacePage, SpacePageFailure } from "./space-page";
 
 type Params = { namespace: string; space: string; key: string };
 
@@ -89,15 +88,20 @@ export default async function RequestPage({
   }
 
   if (target) redirect(target.href);
+  if (!isSupportedFocusedRequest(req)) notFound();
 
-  redirectToCurrentSpace(
-    address,
-    "request",
-    { namespace, space, key },
-    page.space.slug,
-  );
+  if (key !== requestKey || space !== page.space.slug) {
+    const canonical = webAddress(
+      host.bases,
+      routePath("request", {
+        ...scope,
+        key: requestKey,
+      }),
+    );
+    canonical.search = new URL(address, host.bases.web).search;
+    redirect(canonical.href);
+  }
   const model = projectFocusedRequest(req, {
-    readerPersonId: page.namespace.person_id,
     webBase: host.bases.web,
     now,
     timeZone,

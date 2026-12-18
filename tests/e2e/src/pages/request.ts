@@ -2,7 +2,6 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { at } from "../address";
 
-/** Page helpers for the focused request page (`…/requests/[key]`) and `?request=` drawer. */
 export class FocusedRequestPage {
   constructor(
     private readonly page: Page,
@@ -98,12 +97,14 @@ export class FocusedRequestPage {
     await expect(surface.getByText(/Approved/i)).toBeVisible();
   }
 
-  async decline(reason: string, inDrawer = true): Promise<void> {
+  async decline(reason = "", inDrawer = true): Promise<void> {
     const surface = this.scope(inDrawer);
     await surface
       .getByRole("button", { name: "Decline…", exact: true })
       .click();
-    await surface.getByRole("textbox", { name: "Why decline?" }).fill(reason);
+    if (reason.length > 0) {
+      await surface.getByRole("textbox", { name: "Why decline?" }).fill(reason);
+    }
     await surface
       .getByRole("button", { name: /Decline approval|Decline payment/i })
       .click();

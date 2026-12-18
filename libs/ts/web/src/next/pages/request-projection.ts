@@ -10,11 +10,7 @@ import {
   type Request,
   type Target,
 } from "../../views/spaces/requests/request";
-import {
-  activityTime,
-  operationVerb,
-  resolutionOutcome,
-} from "./inbox-projection";
+import { activityTime, operationVerb } from "./inbox-projection";
 
 const minute = 60_000;
 
@@ -27,7 +23,7 @@ export type RequestWriteTarget = {
 export type FocusedRequestHold = {
   optionId: string;
   optionLabel: string;
-  until: number;
+  remainingMs: number;
 };
 
 export type FocusedRequestModel = {
@@ -160,9 +156,7 @@ function buildResolvedState(
   const res = req.resolution;
   if (!res) return {};
 
-  const outcome: Outcome = resolutionOutcome({
-    resolution: res,
-  } as Parameters<typeof resolutionOutcome>[0]) ?? {
+  const outcome: Outcome = {
     verb: operationVerb(res.decision) ?? "Resolved",
     actor: res.by?.name,
     answer: res.outcome,
@@ -181,11 +175,20 @@ function buildResolvedState(
   if (req.kind === "question") {
     words = `${actorName} answered “${res.outcome}”`;
   } else if (res.decision === "decline_request") {
-    words = res.outcome
-      ? `${actorName} declined: “${res.outcome}”`
-      : `${actorName} declined`;
+    words =
+      res.outcome && res.outcome !== "Declined"
+        ? `${actorName} declined: “${res.outcome}”`
+        : `${actorName} declined`;
   } else {
-    words = `${actorName} approved`;
+    const verb = operationVerb(res.decision);
+    const verbText =
+      verb === "Changes requested"
+        ? "requested changes"
+        : (verb ?? "Resolved").toLowerCase();
+    words =
+      res.outcome && res.outcome !== verb && res.outcome !== "Returned"
+        ? `${actorName} ${verbText}: “${res.outcome}”`
+        : `${actorName} ${verbText}`;
   }
 
   return {
@@ -194,16 +197,26 @@ function buildResolvedState(
       words,
       detail,
       when,
-      trail: pickedUp ? { answered: when, pickedUp } : undefined,
+      trail:
+        req.kind === "question"
+          ? {
+              answered: when,
+              ...(pickedUp ? { pickedUp } : {}),
+            }
+          : undefined,
     },
   };
 }
 
-/** Projects a `PersonRequestDetail` API record into `<RequestDetail>` view props and write metadata. */
+export function isSupportedFocusedRequest(
+  req: Pick<PersonRequestDetail, "kind">,
+): boolean {
+  return req.kind === "question" || req.kind === "approval";
+}
+
 export function projectFocusedRequest(
   req: PersonRequestDetail,
   ctx: {
-    readerPersonId?: string;
     webBase: string;
     now: number;
     timeZone: string;
@@ -315,31 +328,34 @@ export function projectFocusedRequest(
   let outcome: Outcome | undefined;
   let receipt: Receipt | undefined;
 
-  if (req.status === "pending" && req.hold?.kind === "pick") {
-    if (req.hold.state === "held") {
-      const remainingMs = Math.max(
-        0,
-        Date.parse(req.hold.deadline) - Date.parse(req.hold.server_time),
-      );
-      hold = {
-        optionId: req.hold.option.id,
-        optionLabel: req.hold.option.label,
-        until: ctx.now + remainingMs,
-      };
-      outcome = { verb: "Answered", answer: req.hold.option.label };
-    } else if (req.hold.state === "beaten") {
-      notice = {
-        words: `Already answered by ${req.hold.beaten_by.by.name}`,
-        detail: decisionChannelText(req.hold.beaten_by.channel),
-        when: clockAt(req.hold.beaten_by.at, ctx.timeZone, ctx.now),
-      };
-    }
+  if (
+    req.status === "pending" &&
+    req.hold?.kind === "pick" &&
+    req.hold.state === "held"
+  ) {
+    const remainingMs = Math.max(
+      0,
+      Date.parse(req.hold.deadline) - Date.parse(req.hold.server_time),
+    );
+    hold = {
+      optionId: req.hold.option.id,
+      optionLabel: req.hold.option.label,
+      remainingMs,
+    };
+    outcome = { verb: "Answered", answer: req.hold.option.label };
   } else if (
     req.status === "resolved" ||
     req.status === "approved" ||
     req.status === "rejected"
   ) {
     ({ outcome, receipt } = buildResolvedState(req, ctx));
+    if (req.hold?.kind === "pick" && req.hold.state === "beaten") {
+      notice = {
+        words: `Already answered by ${req.hold.beaten_by.by.name}`,
+        detail: decisionChannelText(req.hold.beaten_by.channel),
+        when: clockAt(req.hold.beaten_by.at, ctx.timeZone, ctx.now),
+      };
+    }
   } else if (req.status === "withdrawn") {
     notice = {
       words: "Request withdrawn",
@@ -381,6 +397,7 @@ export function projectFocusedRequest(
     meanwhile: words?.meanwhile ?? undefined,
     ifNoAnswer,
     due: due !== undefined && Number.isFinite(due) ? due : undefined,
+    person: !req.requester_agent_id,
     approval,
     targetRequestId: key,
   };

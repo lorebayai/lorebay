@@ -392,6 +392,53 @@ function ProvideAnswer({
   return children ? children({ fields, actions }) : fields;
 }
 
+function stepUpHandoffHref(
+  base: string,
+  request: Request,
+  navigation: RouteNavigation,
+) {
+  if (!needsStepUp(request) || !isReleased("step_up", navigation.released))
+    return;
+  const scope = request.stepUpScope;
+  return allowedRouteHref(
+    base,
+    navigation,
+    request.stepUpHref,
+    ["request_link", "goal_link", "step_up_link"],
+    { spaceId: scope?.spaceId ?? (request.target.spaceId || undefined) },
+  );
+}
+
+export function hasDecisionActions({
+  request,
+  navigation,
+  isDecisionAllowed = () => true,
+  presentation,
+  base = "",
+}: {
+  request: Request;
+  navigation: RouteNavigation;
+  isDecisionAllowed?: (verb: string) => boolean;
+  presentation?: "record" | "compact-record" | "proposal";
+  base?: string;
+}) {
+  const stepUp = needsStepUp(request);
+  const href = stepUpHandoffHref(base, request, navigation);
+  if (stepUp) return Boolean(href);
+  if (request.goalAction === "provide") return isDecisionAllowed("Provided");
+  const decisions = decisionsFor(request, presentation === "proposal");
+  if (!decisions)
+    return (
+      isDecisionAllowed("Accepted") ||
+      isDecisionAllowed("Changes requested") ||
+      isDecisionAllowed("Declined")
+    );
+  return (
+    isDecisionAllowed(decisions.verb) ||
+    decisions.others.some((other) => isDecisionAllowed(other.verb))
+  );
+}
+
 export function DecisionActions({
   request,
   phone,
@@ -434,16 +481,7 @@ export function DecisionActions({
 
   const stepUp = needsStepUp(request);
   const scope = request.stepUpScope;
-  const href =
-    stepUp && isReleased("step_up", navigation.released)
-      ? allowedRouteHref(
-          base,
-          navigation,
-          request.stepUpHref,
-          ["request_link", "goal_link", "step_up_link"],
-          { spaceId: scope?.spaceId ?? (request.target.spaceId || undefined) },
-        )
-      : undefined;
+  const href = stepUpHandoffHref(base, request, navigation);
   const handoff = href && (
     <Button
       render={<a href={href} />}
@@ -639,6 +677,11 @@ export function DecisionActions({
       </ReasonForm>
     );
 
+  const showPrimary = !stepUp && isDecisionAllowed(verb);
+  const visibleOthers = others.filter((other) => isDecisionAllowed(other.verb));
+  if (!handoff && !showPrimary && visibleOthers.length === 0 && !dialogCancel)
+    return finish(null);
+
   return finish(
     <ActionRow
       ref={buttons}
@@ -648,7 +691,7 @@ export function DecisionActions({
       data-stacked={stacked || undefined}
     >
       {handoff}
-      {!stepUp && isDecisionAllowed(verb) && (
+      {showPrimary && (
         <Button
           variant="primary"
           size={size}

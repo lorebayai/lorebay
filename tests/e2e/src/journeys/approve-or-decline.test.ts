@@ -281,6 +281,14 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
             values: [{ name: "Channel", value: "Changelog" }],
           }),
         );
+        const reasonlessApproval = toolRecord<{ id: string; key: string }>(
+          await toolWrite(agent, "ask_approval", {
+            space_id: space.id,
+            to: spaces.items[0]?.caller_person_id,
+            action: "Update release tag index",
+            values: [{ name: "Tag", value: "v3.2.0" }],
+          }),
+        );
 
         const observerSession = await signIn(org, observer);
         const observerView = new FocusedRequestPage(
@@ -310,8 +318,17 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         await focused.openSpaceRequest(
           org.slug,
           space.slug,
-          standaloneQuestion.key,
+          standaloneQuestion.id,
         );
+        await expect(session.page).toHaveURL(
+          focused.requestAddress(org.slug, space.slug, standaloneQuestion.key)
+            .href,
+        );
+        await expect(
+          session.page
+            .locator('a[aria-current="page"]')
+            .filter({ hasText: /^(Overview|Goals|Tasks|Knowledge)$/u }),
+        ).toHaveCount(0);
         await focused.holdQuestionOption("Archive old notes", false);
         await session.page.reload();
         await expect(
@@ -329,10 +346,12 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
           ),
         ).toBeVisible();
 
-        await focused.openSpaceRequest(
-          org.slug,
-          space.slug,
-          standaloneApproval.key,
+        await session.page.goto(
+          focused.namespaceRequestAddress(org.slug, standaloneApproval.id).href,
+        );
+        await expect(session.page).toHaveURL(
+          focused.requestAddress(org.slug, space.slug, standaloneApproval.key)
+            .href,
         );
         await focused.approve(false);
         await session.page.reload();
@@ -349,6 +368,16 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         await expect(
           session.page.getByText("Wait for partner sign-off first."),
         ).toBeVisible();
+
+        await focused.openSpaceRequest(
+          org.slug,
+          space.slug,
+          reasonlessApproval.key,
+        );
+        await focused.decline("", false);
+        await session.page.reload();
+        await expect(session.page.getByText(/declined/iu)).toBeVisible();
+        await expect(session.page.getByText(/“Declined”/u)).toHaveCount(0);
 
         const missingSpaceReq = await session.page.goto(
           focused.requestAddress(org.slug, space.slug, "R-99999").href,

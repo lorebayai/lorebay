@@ -105,6 +105,10 @@
   padding: var(--space-md);
 }
 
+.phonePaneBody .paneBody:last-child {
+  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
+}
+
 .phonePaneBody .decisionFoot {
   padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }

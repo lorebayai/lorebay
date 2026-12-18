@@ -70,6 +70,7 @@ export function RequestPane({
 }
 
 export type PhonePaneProps = {
+  open?: boolean;
   title: string;
   back?: string;
   close: () => void;
@@ -80,6 +81,7 @@ export type PhonePaneProps = {
 };
 
 export function PhonePane({
+  open = true,
   title,
   back = "Back to list",
   close,
@@ -90,10 +92,10 @@ export function PhonePane({
 }: PhonePaneProps) {
   return (
     <Dialog
-      open
+      open={open}
       presentation="dialog"
-      onOpenChange={(open) => {
-        if (!open) close();
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) close();
       }}
     >
       <DialogBackdrop className={styles.phoneDecisionBackdrop} />
@@ -104,7 +106,12 @@ export function PhonePane({
       >
         <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
         <div className={styles.phonePaneHead}>
-          <Button variant="ghost" leadingIcon={ArrowLeft} onClick={close}>
+          <Button
+            variant="ghost"
+            size="touch"
+            leadingIcon={ArrowLeft}
+            onClick={close}
+          >
             {back}
           </Button>
           {headerStatus && (
