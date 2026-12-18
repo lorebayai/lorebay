@@ -16,7 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   listSpaceFiles,
@@ -40,6 +40,7 @@ import {
   countFileItems,
   countFilesSummary,
   duplicateStoredFileNames,
+  fileBasename,
   filesSearchParams,
   spaceActor,
   spaceFileDownloadHref,
@@ -107,11 +108,6 @@ function mergeGroups(
   for (const group of existing) ingest(group);
   for (const group of incoming) ingest(group);
   return ordered.map(({ task, files }) => ({ task, files }));
-}
-
-function fileBasename(path: string): string {
-  const slash = path.indexOf("/");
-  return slash >= 0 ? path.slice(slash + 1) : path;
 }
 
 function fileKindIcon(kind: string): LucideIcon {
@@ -214,6 +210,19 @@ export function FilesClient({
     {},
   );
   const [search, setSearch] = useState("");
+  const autoSearchDrain = useEffectEvent(() => {
+    void onMoreFiles();
+  });
+  useEffect(() => {
+    if (
+      query.all &&
+      search.trim() &&
+      current.nextCursor !== null &&
+      !current.paging
+    ) {
+      autoSearchDrain();
+    }
+  }, [query.all, search, current.nextCursor, current.paging]);
   const filesHref = spaceFilesHref(webBase, scene) ?? "";
   const spaceHref = sceneRouteHref(webBase, scene, "space");
 
@@ -397,10 +406,33 @@ export function FilesClient({
   const count =
     current.nextCursor === null ? countFilesSummary(current.groups) : "";
   const filteredGroups = filterGroupsBySearch(current.groups, search);
+  const searchingIncomplete =
+    current.nextCursor !== null && Boolean(search.trim());
+  const searchPagingError =
+    current.paging === "failed" || current.paging === "offline";
+  const rawFilteredSummary = countFilesSummary(filteredGroups);
   const filteredCount =
-    current.nextCursor === null || search.trim()
-      ? countFilesSummary(filteredGroups) || "0 files"
+    current.nextCursor === null
+      ? rawFilteredSummary || "0 files"
+      : searchingIncomplete
+        ? rawFilteredSummary
+          ? `${rawFilteredSummary} (${searchPagingError ? "in loaded files" : "searching more…"})`
+          : searchPagingError
+            ? "No match in loaded files"
+            : "Searching remaining files…"
+        : "";
+  const noMatchMessage = searchingIncomplete
+    ? searchPagingError
+      ? "No match in loaded files"
+      : "Searching remaining files…"
+    : undefined;
+  const [onlyGroup] = filteredGroups;
+  const singleGroupSummary =
+    filteredGroups.length === 1 && onlyGroup
+      ? countFileItems(onlyGroup.files) || "0 files"
       : "";
+  const headerResultCount =
+    singleGroupSummary === filteredCount ? "" : filteredCount;
 
   const moreLabel =
     current.paging === "offline"
@@ -436,7 +468,8 @@ export function FilesClient({
         orders: allOrders,
         order: "newest",
         onOrder: noop,
-        resultCount: filteredCount,
+        resultCount: headerResultCount,
+        noMatchMessage,
         onClear:
           query.task || query.name || search
             ? () => {

@@ -8,6 +8,7 @@ import {
 } from "../../../primitives/avatar";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { joinNames } from "../../shared/join-names";
+import { personInitials } from "../../shared/person-initials";
 import styles from "./link-card.module.css";
 
 export interface LinkReporter {
@@ -98,9 +99,7 @@ export function LinkReports({
                 {faces.map(({ id, name, imageSrc }) => (
                   <Avatar key={id} size="xs" className={styles.avatar}>
                     {imageSrc && <AvatarImage src={imageSrc} alt="" />}
-                    <AvatarFallback>
-                      {(Array.from(name.trim())[0] ?? "").toLocaleUpperCase()}
-                    </AvatarFallback>
+                    <AvatarFallback>{personInitials(name)}</AvatarFallback>
                   </Avatar>
                 ))}
               </span>

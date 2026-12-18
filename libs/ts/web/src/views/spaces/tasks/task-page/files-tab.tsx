@@ -132,7 +132,7 @@ function Group({
               kind: file.kind,
               draft: file.draft,
               preview: file.preview,
-              image: file.asset?.thumbnail,
+              image: file.asset?.thumbnail ?? file.thumbnail,
               monogram: file.sourceMark,
             }}
             mark={

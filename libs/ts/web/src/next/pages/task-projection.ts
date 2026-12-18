@@ -263,6 +263,11 @@ function taskFile(
   task: TaskDetail,
   duplicateNames?: ReadonlySet<string>,
   fileHref?: (name: string) => string | undefined,
+  fileThumbnail?: (file: {
+    id: string;
+    key: string;
+    file_name: string;
+  }) => string | undefined,
 ): FileRecord {
   const record = {
     id: file.id,
@@ -284,12 +289,14 @@ function taskFile(
   const targetPath = duplicateNames?.has(file.file_name)
     ? file.key
     : `${task.key}/${file.file_name}`;
+  const kind = fileNameKind(file.file_name);
   return {
     ...record,
     title: file.file_name,
     filename: file.file_name,
     href: fileHref?.(targetPath),
-    kind: fileNameKind(file.file_name),
+    thumbnail: kind === "image" ? fileThumbnail?.(file) : undefined,
+    kind,
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
     summary: file.summary,
@@ -455,6 +462,7 @@ export function projectTask(
     checkpoints,
     result,
     fileHref,
+    fileThumbnail,
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
@@ -463,6 +471,11 @@ export function projectTask(
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;
     fileHref?: (name: string) => string | undefined;
+    fileThumbnail?: (file: {
+      id: string;
+      key: string;
+      file_name: string;
+    }) => string | undefined;
   },
 ) {
   const agent = agentName(task) ?? task.person;
@@ -513,7 +526,7 @@ export function projectTask(
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: task.files.map((file) =>
-      taskFile(file, task, duplicateNames, fileHref),
+      taskFile(file, task, duplicateNames, fileHref, fileThumbnail),
     ),
     taskRecord: {
       created: day(task.created_at, clock),

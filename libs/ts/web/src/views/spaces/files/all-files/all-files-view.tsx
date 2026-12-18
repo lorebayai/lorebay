@@ -60,6 +60,7 @@ export type AllFilesViewProps = SceneNavigation & {
   resultCount: string;
   groups: readonly Group[];
   matches?: readonly { id: string; title: string; count: string }[];
+  noMatchMessage?: string;
   onClear?: () => void;
   heading?: boolean;
   back?: { label: string; href: string };
@@ -266,7 +267,7 @@ export function AllFilesView(props: AllFilesViewProps) {
       {props.groups.length === 0 &&
         (isFiltered ? (
           <NoListMatches
-            message="No match"
+            message={props.noMatchMessage ?? "No match"}
             onClear={
               hasFilters && !props.search && props.preset === "all"
                 ? undefined

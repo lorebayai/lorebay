@@ -34,6 +34,7 @@ import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
 import { ScanNotice } from "../../knowledge/scan-notice";
 import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
+import { personInitials } from "../../shared/person-initials";
 import { StatusLabel } from "../../shared/status-label";
 import { Figures } from "../file-thumbnail/figures";
 import {
@@ -179,9 +180,7 @@ function Attribution({
         <Avatar size="xs" aria-hidden="true">
           <AvatarFallback>
             {(
-              source.initial ??
-              Array.from(source.name.trim())[0] ??
-              ""
+              source.initial ?? personInitials(source.name)
             ).toLocaleUpperCase()}
           </AvatarFallback>
         </Avatar>

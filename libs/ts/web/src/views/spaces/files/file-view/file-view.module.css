@@ -238,19 +238,12 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  padding-block-end: var(--space-sm);
 }
 .root[data-phone]:has(> header) {
   padding-block-start: var(--space-sm);
 }
-.phoneDock {
-  display: grid;
-  grid-auto-rows: minmax(var(--space-target-touch), auto);
-  margin-block-start: auto;
-  padding: var(--space-md) 0 var(--space-xs);
-}
-.phoneDock > button {
-  inline-size: 100%;
+.root[data-phone] > .layout {
+  padding-block-end: var(--space-md);
 }
 .root[data-phone] .layout {
   grid-template-columns: minmax(0, 1fr);

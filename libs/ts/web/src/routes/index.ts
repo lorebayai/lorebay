@@ -486,7 +486,7 @@ const sharedRoutes = {
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
-    hints: ["files"],
+    hints: ["files", "tasks", "requests"],
     searchName: "Files",
   },
   file: {

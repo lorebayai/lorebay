@@ -17,6 +17,7 @@ import type { LinkCardRecord } from "../../views/spaces/files/link-card/link-car
 import { sizeText } from "../../views/spaces/tasks/task-page/files-model";
 import {
   duplicateStoredFileNames,
+  fileBasename,
   linkAudienceText,
   spaceActor,
   spaceFileDownloadHref,
@@ -61,9 +62,13 @@ function siblingFileRecord(
     title: sibling.title,
     filename: sibling.link
       ? (URL.parse(sibling.link.address)?.host ?? "")
-      : sibling.name,
+      : fileBasename(sibling.name),
     kind: sibling.link ? "Link" : spaceFileKindLabel(sibling.kind),
     role: roleLabelOf(sibling),
+    scanReason:
+      !sibling.link && sibling.scanned === false
+        ? "Lorebay doesn’t extract text from this file, so it can’t check it for secrets."
+        : undefined,
     description: sibling.summary,
     versions: [
       {
@@ -129,7 +134,7 @@ export function FileClient({
     title: file.title,
     filename: file.link
       ? (URL.parse(file.link.address)?.host ?? "")
-      : file.name,
+      : fileBasename(file.name),
     kind: file.link ? "Link" : spaceFileKindLabel(file.kind),
     role: roleLabelOf(file),
     scanReason:

@@ -258,3 +258,8 @@ export function countFileItems(
 export function countFilesSummary(groups: readonly FileGroup[]): string {
   return countFileItems(groups.flatMap((group) => group.files));
 }
+
+export function fileBasename(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash >= 0 ? path.slice(slash + 1) : path;
+}

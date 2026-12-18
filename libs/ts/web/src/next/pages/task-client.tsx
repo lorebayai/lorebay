@@ -13,6 +13,7 @@ import {
   TaskPageView,
   type TaskPageViewProps,
 } from "../../views/spaces/tasks/task-page/task-page-view";
+import { spaceFileDownloadHref } from "./files-data";
 import {
   canActInSpace,
   canCancelTask,
@@ -98,6 +99,7 @@ export function TaskClient({
             space: scene.spaceSlug,
             path: name,
           }),
+        fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
       })}
       navigation={navigation}
       webBase={webBase}

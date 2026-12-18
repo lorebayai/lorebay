@@ -16,13 +16,17 @@
   color: var(--color-on-surface-muted);
 }
 
-.filesCard.filesCard {
+.frame .filesCard.filesCard {
   padding: var(--space-xs);
   background: transparent;
   box-shadow: none;
 }
 
-.frame:not([data-size="phone"]) .filesCard {
+.frame[data-size="phone"] .filesCard.filesCard {
+  padding-inline: var(--space-2xs);
+}
+
+.frame:not([data-size="phone"]) .filesCard.filesCard {
   padding-inline: 0;
 }
 

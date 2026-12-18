@@ -30,22 +30,21 @@ const taskReviewState = z.enum([
   "unreviewed",
 ]);
 
+const taskReviewRequest = z.object({
+  id: z.string(),
+  key: z.string(),
+  kind: z.string(),
+  waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
+  asked_at: z.string(),
+});
+
 const taskSummary = z.object({
   task_id: z.string(),
   key: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
   review: taskReviewState.nullable().optional(),
-  review_request: z
-    .object({
-      id: z.string(),
-      key: z.string(),
-      kind: z.string(),
-      waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
-      asked_at: z.string(),
-    })
-    .nullable()
-    .optional(),
+  review_request: taskReviewRequest.nullable().optional(),
   state_reason: z.string().nullable(),
   state_changed_at: z.string(),
   group: z.enum(taskGroupNames).nullable(),
@@ -277,6 +276,8 @@ const taskDetail = z.object({
   task_id: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
+  review: taskReviewState.nullable().optional(),
+  review_request: taskReviewRequest.nullable().optional(),
   person: z.string(),
   person_id: z.string(),
   agent_id: z.string().nullable(),

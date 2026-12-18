@@ -46,6 +46,7 @@ import {
 import { ScanNotice } from "@lorebay/ui/scan-notice";
 import {
   Agent,
+  Dock,
   Dot,
   Face,
   Header,
@@ -1844,7 +1845,7 @@ function FileRecordView({
           </aside>
         )}
       </div>
-      {phone && primary && <div className={css.phoneDock}>{primary}</div>}
+      {phone && primary && <Dock>{primary}</Dock>}
       <OverlayPresence
         selectionKey={
           commentRecord
