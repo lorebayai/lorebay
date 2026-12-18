@@ -371,6 +371,7 @@ export function stream<In extends z.ZodType, Out extends z.ZodType>(
     input,
     {},
     request.signal,
-    endpoint.surface === "live" ? "text/event-stream" : "*/*",
+    endpoint.accept ??
+      (endpoint.surface === "live" ? "text/event-stream" : "*/*"),
   );
 }
