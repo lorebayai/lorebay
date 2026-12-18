@@ -642,7 +642,14 @@ export function SecurityOverlay({
 }) {
   const presentation = phone ? "sheet" : "dialog";
   const close = (open: boolean) => {
-    if (!open) onClose();
+    if (
+      !open &&
+      !(
+        (dialog.kind === "sign-out" || dialog.kind === "sign-out-browser") &&
+        dialog.busy
+      )
+    )
+      onClose();
   };
   switch (dialog.kind) {
     case "setup":
@@ -709,35 +716,91 @@ export function SecurityOverlay({
           title="Sign out everywhere else?"
           description="Every other browser signed in to your account is signed out."
           consequences={
-            <ConsequenceList
-              rows={[
-                {
-                  id: "current",
-                  label: "This browser",
-                  content: "Stays signed in",
-                },
-                {
-                  id: "cli",
-                  label: "CLI sign-ins",
-                  content: "End on every device",
-                },
-                ...(tokenCount
-                  ? [
-                      {
-                        id: "tokens",
-                        label: "Personal tokens",
-                        content: `All ${String(tokenCount)} end`,
-                      },
-                    ]
-                  : []),
-                { id: "agents", label: "Agents", content: "Stay connected" },
-              ]}
-            />
+            <>
+              <ConsequenceList
+                rows={[
+                  {
+                    id: "current",
+                    label: "This browser",
+                    content: "Stays signed in",
+                  },
+                  {
+                    id: "cli",
+                    label: "CLI sign-ins",
+                    content: "End on every device",
+                  },
+                  ...(tokenCount
+                    ? [
+                        {
+                          id: "tokens",
+                          label: "Personal tokens",
+                          content: `All ${String(tokenCount)} end`,
+                        },
+                      ]
+                    : []),
+                  { id: "agents", label: "Agents", content: "Stay connected" },
+                ]}
+              />
+              {dialog.error && (
+                <Notice tone="danger" role="alert">
+                  {dialog.error}
+                </Notice>
+              )}
+            </>
           }
+          confirmDisabled={Boolean(dialog.busy)}
           cancelLabel="Keep other browsers signed in"
-          confirmLabel="Sign out everywhere else"
+          confirmLabel={
+            dialog.busy ? "Signing out…" : "Sign out everywhere else"
+          }
           onConfirm={() => {
             onSubmit({ kind: "sign-out" });
+          }}
+        />
+      );
+    case "sign-out-browser":
+      return (
+        <ConfirmDialog
+          {...presence}
+          presentation={presentation}
+          onOpenChange={close}
+          tone="danger"
+          title={`Sign out ${dialog.session.name}?`}
+          description={`${dialog.session.name} will need to sign in again.`}
+          consequences={
+            <>
+              <ConsequenceList
+                rows={[
+                  {
+                    id: "target",
+                    label: dialog.session.name,
+                    content: "Signs out",
+                  },
+                  {
+                    id: "current",
+                    label: "This browser",
+                    content: "Stays signed in",
+                  },
+                  {
+                    id: "other",
+                    label: "Other browsers & CLI",
+                    content: "Stay signed in",
+                  },
+                  { id: "agents", label: "Agents", content: "Stay connected" },
+                ]}
+              />
+              {dialog.error && (
+                <Notice tone="danger" role="alert">
+                  {dialog.error}
+                </Notice>
+              )}
+            </>
+          }
+          confirmDisabled={Boolean(dialog.busy)}
+          cancelLabel="Keep signed in"
+          confirmLabel={dialog.busy ? "Signing out…" : "Sign out browser"}
+          onConfirm={() => {
+            onSubmit({ kind: "sign-out-browser", id: dialog.session.id });
           }}
         />
       );

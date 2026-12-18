@@ -213,6 +213,22 @@ export function ProfileEditor({
             </FieldDescription>
           )}
           {message && <FieldError>{message}</FieldError>}
+          {field === "username" &&
+            !edited &&
+            save?.state === "error" &&
+            save.suggestion && (
+              <Button
+                size="page-action"
+                variant="ghost"
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  change(save.suggestion ?? "");
+                }}
+              >
+                Try {save.suggestion}
+              </Button>
+            )}
         </Field>
       )}
       <div className={styles.actions}>

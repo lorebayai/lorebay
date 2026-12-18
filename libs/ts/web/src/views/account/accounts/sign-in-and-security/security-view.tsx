@@ -42,6 +42,7 @@ export type SecurityViewProps = AccountPageProps & {
   requiredBy?: string;
   affectedOrganizations?: readonly string[];
   tokenCount: number;
+  showSecurityEmails?: boolean;
   dialog?: SecurityDialog;
   feedback?: string;
   section?: "sessions" | "two-step";
@@ -70,6 +71,8 @@ function operationKey(dialog: SecurityDialog) {
     return `${prefix}password-${operation.isNew ? "set" : "change"}`;
   if (operation.kind === "provider")
     return `${prefix}${operation.change}-${operation.provider.id}`;
+  if (operation.kind === "sign-out-browser")
+    return `${prefix}sign-out-browser-${operation.session.id}`;
   return `${prefix}${operation.kind}`;
 }
 
@@ -142,6 +145,7 @@ export function SecurityView({
   requiredBy,
   affectedOrganizations = [],
   tokenCount,
+  showSecurityEmails = true,
   dialog,
   feedback,
   section,
@@ -178,21 +182,25 @@ export function SecurityView({
           if (showSecondStep || !changesSecondStep(change.kind)) onOpen(change);
         });
         const required = showSecondStep && !authenticator && requiredBy;
-        const scrollBrowsers = phone && browsers.length > 5;
-        const ways = (
-          <SettingsTray heading="Ways to sign in" icon={KeyRound}>
-            <div>
-              {methods.map((entry) => (
-                <SignInMethodRow
-                  key={securityMethodKey(entry.method)}
-                  entry={entry}
-                  phone={phone}
-                  onOpen={openChange}
-                />
-              ))}
-            </div>
-          </SettingsTray>
+        const otherLiveBrowsers = browsers.filter(
+          (browser) => !browser.current && browser.live !== false,
         );
+        const scrollBrowsers = phone && browsers.length > 5;
+        const ways =
+          methods.length > 0 ? (
+            <SettingsTray heading="Ways to sign in" icon={KeyRound}>
+              <div>
+                {methods.map((entry) => (
+                  <SignInMethodRow
+                    key={securityMethodKey(entry.method)}
+                    entry={entry}
+                    phone={phone}
+                    onOpen={openChange}
+                  />
+                ))}
+              </div>
+            </SettingsTray>
+          ) : null;
         const step = showSecondStep && (
           <div
             ref={
@@ -292,10 +300,30 @@ export function SecurityView({
                         <span>Signed in {browser.lastSignIn}</span>
                       </span>
                     }
+                    action={
+                      browser.current ? undefined : browser.live === false ? (
+                        <span className={styles.muted}>Signed out</span>
+                      ) : (
+                        <Button
+                          size="page-action"
+                          variant="ghost"
+                          data-security-sign-out={browser.id}
+                          aria-label={`Sign out ${browser.name}`}
+                          onClick={() => {
+                            openChange({
+                              kind: "sign-out-browser",
+                              session: browser,
+                            });
+                          }}
+                        >
+                          Sign out…
+                        </Button>
+                      )
+                    }
                   />
                 ))}
               </div>
-              {browsers.some((browser) => !browser.current) && (
+              {otherLiveBrowsers.length > 0 ? (
                 <div
                   className={styles.sessionsFoot}
                   data-phone={phone || undefined}
@@ -342,6 +370,10 @@ export function SecurityView({
                     )}
                   </p>
                 </div>
+              ) : (
+                <p className={styles.onlyBrowser}>
+                  This is the only browser signed in.
+                </p>
               )}
             </SettingsTray>
           </div>
@@ -377,9 +409,11 @@ export function SecurityView({
                 {where}
               </>
             )}
-            <p className={styles.securityEmails}>
-              Security emails are always sent.
-            </p>
+            {showSecurityEmails && (
+              <p className={styles.securityEmails}>
+                Security emails are always sent.
+              </p>
+            )}
             <ConfirmDialogPresence
               selection={activeDialog}
               waitForExitOnReplacement={(current, next) =>
@@ -392,6 +426,7 @@ export function SecurityView({
                 (dialog.kind === "remove" ||
                   dialog.kind === "new" ||
                   dialog.kind === "sign-out" ||
+                  dialog.kind === "sign-out-browser" ||
                   (dialog.kind === "provider" && dialog.change === "unlink"))
                   ? "sheet"
                   : "dialog"

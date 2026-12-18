@@ -59,11 +59,17 @@
 
 .sessionsFoot p,
 .securityEmails,
+.onlyBrowser,
 .muted {
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   text-wrap: pretty;
+}
+
+.onlyBrowser {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-sm);
 }
 
 .securityEmails {

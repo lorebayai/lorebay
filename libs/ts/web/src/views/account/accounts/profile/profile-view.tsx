@@ -55,7 +55,11 @@ function matchesDeletion(
   account: ProfileAccount,
   deletion: Pick<DeleteAccount, "accountId" | "email">,
 ) {
-  return deletion.accountId === account.id && deletion.email === account.email;
+  return (
+    Boolean(account.email) &&
+    deletion.accountId === account.id &&
+    deletion.email === account.email
+  );
 }
 
 function Address({ value }: { value: string }) {
@@ -140,7 +144,7 @@ function PendingEmail({
   );
 }
 
-function ProfileLoading({ rows }: { rows: number }) {
+export function ProfileLoading({ rows }: { rows: number }) {
   return (
     <SettingsTray heading="Your profile" icon={UserRound}>
       <div role="status" aria-label="Loading profile" aria-busy="true">
@@ -201,15 +205,32 @@ function ProfileContent({
   const hasTokens = isReleased("tokens", frame.released);
   const hasWebhooks = isReleased("webhooks", frame.released);
   const offline = props.state === "offline-cached";
-  const canDelete =
+  const editable = props.editableFields
+    ? new Set<ProfileField | "photo">(props.editableFields)
+    : null;
+  const visibleFields = detailFields.filter(
+    (field) => field !== "email" || Boolean(email),
+  );
+  const canDelete = Boolean(
     canShowDeletion &&
     !deletionRefusal &&
     deletion &&
-    matchesDeletion(account, deletion);
-  const reviewDelete = canShowDeletion && props.reviewPhoneDeletion === true;
+    props.onDelete &&
+    matchesDeletion(account, deletion),
+  );
+  const reviewDelete =
+    canShowDeletion &&
+    Boolean(props.onDelete) &&
+    props.reviewPhoneDeletion === true;
   const active =
     offline ||
-    (props.panel === "delete" && (!canDelete || (compact && !reviewDelete)))
+    (props.panel === "photo" && !props.onSavePhoto) ||
+    (props.panel === "delete" && (!canDelete || (compact && !reviewDelete))) ||
+    (props.panel !== null &&
+      props.panel !== "photo" &&
+      props.panel !== "delete" &&
+      editable &&
+      !editable.has(props.panel))
       ? null
       : props.panel;
   const previousPanel = useRef<ProfilePanel | null>(null);
@@ -254,7 +275,15 @@ function ProfileContent({
     display: string,
     className: string | undefined,
   ): ReactNode {
-    if (offline || (active === name && name !== "photo" && name !== "delete"))
+    if (
+      offline ||
+      (name === "photo" && !props.onSavePhoto) ||
+      (name !== "photo" &&
+        name !== "delete" &&
+        editable &&
+        !editable.has(name)) ||
+      (active === name && name !== "photo" && name !== "delete")
+    )
       return null;
     return (
       <ProfileRowAction
@@ -355,7 +384,7 @@ function ProfileContent({
             {editor("name")}
           </div>
           <section aria-label="Profile details" className={styles.rows}>
-            {detailFields.map((field) => (
+            {visibleFields.map((field) => (
               <div className={styles.record} key={field}>
                 <SettingsRow
                   variant="profile"
@@ -483,7 +512,7 @@ function ProfileContent({
                 reviewDelete ||
                 !window.matchMedia(settingsCompactViewport).matches
               )
-                props.onDelete(action);
+                props.onDelete?.(action);
             }}
             finalFocus={() =>
               profile.current?.querySelector("[data-profile-edit=delete]") ??
@@ -603,7 +632,9 @@ export function ProfileView(props: ProfileViewProps) {
 
   const ready = "account" in props;
   const photo =
-    state === "ready" && props.panel === "photo" ? props : undefined;
+    state === "ready" && props.onSavePhoto && props.panel === "photo"
+      ? props
+      : undefined;
   const settings = (() => {
     if (ready)
       return (
@@ -665,7 +696,7 @@ export function ProfileView(props: ProfileViewProps) {
               container={photoLayout.container}
               lifecycle={lifecycle}
               onSave={(file) => {
-                if (lifecycle.open) photo?.onSavePhoto(file);
+                if (lifecycle.open) photo?.onSavePhoto?.(file);
               }}
               onClose={() => {
                 if (

@@ -1,0 +1,177 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
+
+import { routePath } from "../../routes";
+import { newIdempotencyKey } from "../../shell/action-result";
+import type {
+  BrowserSession,
+  SecurityChange,
+  SecurityDialog,
+  SecuritySubmission,
+} from "../../views/account/accounts/sign-in-and-security/security-model";
+import { SecurityView } from "../../views/account/accounts/sign-in-and-security/security-view";
+import { networkResult } from "./network-result";
+import { PersonalSection } from "./personal-section";
+
+export function SettingsSecurityClient({
+  viewerId,
+  initialBrowsers,
+  showSecurityEmails,
+}: {
+  viewerId: string;
+  initialBrowsers: readonly BrowserSession[];
+  showSecurityEmails: boolean;
+}) {
+  const router = useRouter();
+  const [browsers, setBrowsers] = useState(initialBrowsers);
+  const [prevInitial, setPrevInitial] = useState(initialBrowsers);
+  if (prevInitial !== initialBrowsers) {
+    setPrevInitial(initialBrowsers);
+    setBrowsers(initialBrowsers);
+  }
+  const [dialog, setDialog] = useState<SecurityDialog | undefined>();
+  const [feedback, setFeedback] = useState<string>();
+  const pendingRetry = useRef<{ target: string; key: string } | null>(null);
+  const submittingRef = useRef(false);
+
+  const returnPath = routePath("settings_security");
+
+  const closeDialog = () => {
+    if (submittingRef.current) return;
+    pendingRetry.current = null;
+    setDialog(undefined);
+  };
+
+  const openChange = (change: SecurityChange) => {
+    pendingRetry.current = null;
+    setFeedback(undefined);
+    if (change.kind === "sign-out") {
+      setDialog({ kind: "sign-out" });
+    } else if (change.kind === "sign-out-browser") {
+      setDialog({ kind: "sign-out-browser", session: change.session });
+    }
+  };
+
+  const handleSubmit = (submission: SecuritySubmission) => {
+    if (
+      submission.kind !== "sign-out" &&
+      submission.kind !== "sign-out-browser"
+    )
+      return;
+    if (submittingRef.current) return;
+    const target = submission.kind === "sign-out" ? "others" : submission.id;
+    const idempotencyKey =
+      pendingRetry.current?.target === target
+        ? pendingRetry.current.key
+        : newIdempotencyKey();
+
+    submittingRef.current = true;
+    if (dialog?.kind === "sign-out" || dialog?.kind === "sign-out-browser") {
+      setDialog({ ...dialog, busy: true, error: undefined });
+    }
+
+    void (async () => {
+      const { deleteSessionAction } =
+        await import("../actions/personal-settings");
+      return networkResult(
+        () =>
+          deleteSessionAction({
+            viewerId,
+            idempotencyKey,
+            returnPath,
+            target,
+          }),
+        "We couldn’t end that sign-in. Try again.",
+      );
+    })()
+      .then((result) => {
+        if (result.ok) {
+          pendingRetry.current = null;
+          setDialog(undefined);
+          if (target === "others") {
+            setBrowsers((items) =>
+              items.map((item) =>
+                item.current ? item : { ...item, live: false },
+              ),
+            );
+            setFeedback("Signed out everywhere else.");
+          } else {
+            const label = browsers.find((item) => item.id === target)?.name;
+            setBrowsers((items) =>
+              items.map((item) =>
+                item.id === target ? { ...item, live: false } : item,
+              ),
+            );
+            setFeedback(label ? `Signed out ${label}.` : "Browser signed out.");
+          }
+          router.refresh();
+          return;
+        }
+        if (
+          result.code === "not_found.generic" ||
+          result.code === "sign_out.only_browser"
+        ) {
+          pendingRetry.current = null;
+          setDialog(undefined);
+          setFeedback(
+            result.detail ??
+              (result.code === "sign_out.only_browser"
+                ? "This is the only browser signed in."
+                : "That sign-in has already ended."),
+          );
+          router.refresh();
+          return;
+        }
+        if (result.code === "unavailable") {
+          pendingRetry.current = { target, key: idempotencyKey };
+        } else {
+          pendingRetry.current = null;
+        }
+        setDialog((current) =>
+          current?.kind === "sign-out" || current?.kind === "sign-out-browser"
+            ? {
+                ...current,
+                busy: false,
+                error:
+                  result.detail ?? "We couldn’t end that sign-in. Try again.",
+              }
+            : current,
+        );
+      })
+      .finally(() => {
+        submittingRef.current = false;
+      });
+  };
+
+  return (
+    <PersonalSection title="Sign-in & security">
+      {({ compact, offline, frame, guardChange }) => (
+        <SecurityView
+          compact={compact}
+          frame={frame}
+          guardChange={guardChange}
+          state={offline ? "offline" : "ready"}
+          methods={[]}
+          browsers={browsers}
+          supportsSecondStep={false}
+          tokenCount={0}
+          showSecurityEmails={showSecurityEmails}
+          dialog={dialog}
+          feedback={feedback}
+          onOpen={openChange}
+          onClose={closeDialog}
+          onQrOpenChange={() => {}}
+          onSubmit={handleSubmit}
+          onRetry={() => {
+            router.refresh();
+          }}
+          onBack={() => {
+            router.refresh();
+          }}
+        />
+      )}
+    </PersonalSection>
+  );
+}

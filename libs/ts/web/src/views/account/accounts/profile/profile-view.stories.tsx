@@ -3,7 +3,7 @@ import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { sampleBases } from "../../../../sample/ways-in";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
-import { expect } from "storybook/test";
+import { expect, userEvent } from "storybook/test";
 import { accountProviders } from "../../../../sample/account";
 import {
   deletionSample,
@@ -383,5 +383,82 @@ export const DeletionScope: Story = {
       canvas.getByRole("button", { name: "Apply the server’s deletion rule" }),
     );
     await expect(canvas.queryByRole("button", signIn)).toBeNull();
+  },
+};
+
+const staticStoryFrame = settingsStoryFrame(undefined, {
+  onNavigate: () => {},
+  singleKeyShortcuts: false,
+  onSingleKeyShortcutsChange: () => {},
+});
+
+function FixedAccountExample() {
+  const compact = useMedia(settingsCompactViewport);
+  return (
+    <main>
+      <ProfileView
+        state="ready"
+        compact={compact}
+        frame={staticStoryFrame}
+        webBase={sampleBases.web}
+        account={{ ...profileAccount, email: "" }}
+        editableFields={["name", "zone"]}
+        panel={null}
+        onPanelChange={() => {}}
+        timeZones={[profileAccount.zone, "UTC"]}
+        onDismissZoneOffer={() => {}}
+        onSaveField={() => {}}
+      />
+    </main>
+  );
+}
+
+function UsernameSuggestionExample() {
+  const compact = useMedia(settingsCompactViewport);
+  const [panel, setPanel] = useState<"username" | null>("username");
+  return (
+    <main>
+      <ProfileView
+        state="ready"
+        compact={compact}
+        frame={staticStoryFrame}
+        webBase={sampleBases.web}
+        account={profileAccount}
+        panel={panel}
+        onPanelChange={(next) => {
+          setPanel(next === "username" ? "username" : null);
+        }}
+        initialDraft="elena"
+        save={{
+          field: "username",
+          state: "error",
+          message: "rowanfield.example/elena is taken. Try elena-ortiz-2.",
+          suggestion: "elena-ortiz-2",
+        }}
+        timeZones={[profileAccount.zone, "UTC"]}
+        onDismissZoneOffer={() => {}}
+        onSaveField={() => {}}
+      />
+    </main>
+  );
+}
+
+export const FixedUsernameNoEmail: Story = {
+  ...story("default"),
+  name: "Fixed username and no email",
+  render: () => <FixedAccountExample />,
+};
+
+export const UsernameSuggestionRetry: Story = {
+  ...story("default"),
+  name: "Username refusal with server suggestion",
+  render: () => <UsernameSuggestionExample />,
+  play: async ({ canvas }) => {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Try elena-ortiz-2" }),
+    );
+    await expect(canvas.getByLabelText("Username")).toHaveValue(
+      "elena-ortiz-2",
+    );
   },
 };
