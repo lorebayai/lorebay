@@ -1,3 +1,4 @@
+import type { NotificationSettings } from "../../../../api/notifications";
 import type { Request } from "../../../spaces/requests/request";
 
 type DigestFrequency = "daily" | "weekly";
@@ -56,6 +57,38 @@ export function digestTime(time: number) {
   const hours = String(Math.floor(time / 60)).padStart(2, "0");
   const minutes = String(time % 60).padStart(2, "0");
   return `${hours}:${minutes}`;
+}
+
+export function parseDigestHour(hour: string): number {
+  const match = /^([01][0-9]|2[0-3]):00$/.exec(hour);
+  return match ? Number(match[1]) * 60 : 8 * 60;
+}
+
+export function formatDigestHour(time: number): string | null {
+  if (
+    !Number.isInteger(time) ||
+    time < 0 ||
+    time >= 24 * 60 ||
+    time % 60 !== 0
+  ) {
+    return null;
+  }
+  return `${String(time / 60).padStart(2, "0")}:00`;
+}
+
+export function preferencesFromSettings(
+  settings: NotificationSettings,
+): NotificationPreferences {
+  return {
+    requestEmails: settings.waiting_on_you === "on",
+    digest: {
+      enabled: settings.digest.frequency !== "off",
+      frequency: settings.digest.frequency === "weekly" ? "weekly" : "daily",
+      time: parseDigestHour(settings.digest.hour),
+      timeZone: settings.digest.time_zone,
+      skipQuiet: settings.digest.skip_quiet_days === "on",
+    },
+  };
 }
 
 export const frequencyLabels = {

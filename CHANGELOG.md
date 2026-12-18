@@ -12,6 +12,13 @@ that depends on a crate under `libs/rust/` can observe.
   (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
   stored file pages, renders recorded link cards at `.../files/F-<n>`, and
   serves signed-in file downloads through `/web/downloads/<id>`.
+- Serves `/agents` ("My agents") from the merged web host, listing the signed-in
+  person's sponsored agents with server-backed status, space, tool, connection,
+  search, and sort controls, cursor paging, multi-namespace agent counts, and
+  single or bulk agent disconnection, alongside the 4-group status model
+  (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
+  empty state.
+
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
   `upload_file` completion responses include `task_id` so `PostToolUse` tracks

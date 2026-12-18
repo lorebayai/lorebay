@@ -406,3 +406,26 @@ export const MissingSetupDestination: Story = {
     ).not.toBeInTheDocument();
   },
 };
+
+export const Plain: Story = {
+  parameters: { controls: { disable: true } },
+  render: () => (
+    <main className={styles.scene}>
+      <SetupCard
+        plain
+        step="connect"
+        data={{ tool: "your tool", space: research.name, agent: "Your agent" }}
+      />
+    </main>
+  ),
+  play: async ({ canvasElement }) => {
+    const card = within(
+      within(canvasElement).getByRole("region", { name: "Get started" }),
+    );
+    await expect(card.getByText("Connect your tool")).toBeVisible();
+    await expect(card.getByText("Paste the join prompt")).toBeVisible();
+    await expect(card.getByText(/Set a goal/)).toBeVisible();
+    await expect(card.queryAllByRole("button")).toHaveLength(0);
+    await expect(card.queryAllByRole("link")).toHaveLength(0);
+  },
+};

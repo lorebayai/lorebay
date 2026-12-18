@@ -140,10 +140,13 @@ export const RequestOnItsOwnPagePhone: Story = {
   ...story("own-page", true),
   name: "Request on its own page on a phone",
 };
-export const FailedAgent: Story = { ...story("failed"), name: "Failed agent" };
-export const FailedAgentPhone: Story = {
-  ...story("failed", true),
-  name: "Failed agent on a phone",
+export const WaitingOnAnotherPerson: Story = {
+  ...story("waiting-on-another"),
+  name: "Waiting on another person",
+};
+export const WaitingOnAnotherPersonPhone: Story = {
+  ...story("waiting-on-another", true),
+  name: "Waiting on another person on a phone",
 };
 export const Answered: Story = { ...story("answered"), name: "Answered" };
 export const AnsweredPhone: Story = {
@@ -310,11 +313,6 @@ export const Reconnect: Story = { ...story("reconnect"), name: "Reconnect" };
 export const ReconnectPhone: Story = {
   ...story("reconnect", true),
   name: "Reconnect on a phone",
-};
-export const Closing: Story = { ...story("closing"), name: "Closing" };
-export const ClosingPhone: Story = {
-  ...story("closing", true),
-  name: "Closing on a phone",
 };
 export const NoMatch: Story = { ...story("no-match"), name: "No match" };
 export const NoMatchPhone: Story = {

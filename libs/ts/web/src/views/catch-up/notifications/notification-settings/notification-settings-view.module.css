@@ -50,8 +50,27 @@
   max-inline-size: 100%;
 }
 
-.previewButton {
-  --button-padding: calc(var(--space-xs) - var(--space-border));
+.fieldError {
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.saveNotice {
+  padding-block: var(--space-xs) var(--space-md);
+}
+
+.noEmail {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.offNote {
+  inline-size: 100%;
+  padding-block-end: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .stickyPreview {
@@ -192,8 +211,18 @@
 }
 
 .digestItem {
+  display: grid;
+  gap: var(--space-3xs);
   min-inline-size: 0;
   font: var(--type-body-lg);
+}
+
+.digestRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3xs) var(--space-xs);
+  min-inline-size: 0;
 }
 
 .digestBlocking {
@@ -212,7 +241,6 @@
 }
 
 .digestItem .digestDetail {
-  margin-block-start: var(--space-3xs);
   color: var(--color-on-surface);
   font: var(--type-body-lg);
 }
