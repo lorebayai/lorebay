@@ -445,9 +445,11 @@ export function SettingsFrame({
                   title={inlineIndex ? "Settings" : title}
                   description={inlineIndex ? undefined : description}
                   headerAction={
-                    typeof headerAction === "function"
-                      ? headerAction({ compact })
-                      : headerAction
+                    !inlineIndex && !showHandoff
+                      ? typeof headerAction === "function"
+                        ? headerAction({ compact })
+                        : headerAction
+                      : undefined
                   }
                   hideHeading={!inlineIndex && hideHeading}
                   back={

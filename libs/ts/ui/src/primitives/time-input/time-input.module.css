@@ -37,8 +37,13 @@
 }
 
 .time[data-size]:is([aria-invalid="true"], [data-invalid]):focus {
+  border-color: var(--color-danger);
   box-shadow: 0 0 0 var(--input-focus-size)
     color-mix(in oklab, var(--color-danger) 20%, transparent);
+}
+
+.time[data-size]:is([aria-invalid="true"], [data-invalid]):focus-visible {
+  outline-color: var(--color-danger);
 }
 
 .time[data-size][data-disabled] {

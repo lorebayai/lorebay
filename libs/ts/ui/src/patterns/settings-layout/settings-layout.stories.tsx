@@ -183,7 +183,7 @@ export const InShell: Story = {
       title="Notifications"
       render={<main aria-label="Notification settings" />}
     >
-      <p>These choices apply in every organization.</p>
+      <p>These choices apply in every namespace.</p>
     </SettingsLayout>
   ),
 };

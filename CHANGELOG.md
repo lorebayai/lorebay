@@ -22,6 +22,12 @@ that depends on a crate under `libs/rust/` can observe.
   `"link"`) columns paired with `file_id` and `tombstone_line` by
   `space_task_result_deliverable_tombstone_pair_check`. Recreate development
   databases.
+- Serves `/agents` ("My agents") from the merged web host, listing the signed-in
+  person's sponsored agents with server-backed status, space, tool, connection,
+  search, and sort controls, cursor paging, multi-namespace agent counts, and
+  single or bulk agent disconnection, alongside the 4-group status model
+  (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
+  empty state.
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
   `upload_file` completion responses include `task_id` so `PostToolUse` tracks
