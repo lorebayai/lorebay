@@ -1223,12 +1223,17 @@ function baseTaskSample(
       ? {
           next: "Pick the send date for the Starter email.",
           decisions: [],
-          deadEnd: "",
-          note: "The prices and limits still disagree.",
+          deadEnds: [],
+          notes: ["The prices and limits still disagree."],
         }
       : empty || fileState === "none"
-        ? { next: "", decisions: [], deadEnd: "", note: "" }
-        : { next: nextStep, decisions, deadEnd, note: otherNote },
+        ? { next: "", decisions: [], deadEnds: [], notes: [] }
+        : {
+            next: nextStep,
+            decisions,
+            deadEnds: [deadEnd],
+            notes: [otherNote],
+          },
     content: fileState === "none" ? {} : content,
   } satisfies Partial<TaskPageViewProps> & {
     earlierTested: TaskPageViewProps["tested"];

@@ -255,6 +255,9 @@ export function TestedRows({
 }
 
 export function TestedTab({ view }: { view: TaskView }) {
+  if (!view.tested.length && !view.confidence?.words) {
+    return <p className={css.empty}>None stated</p>;
+  }
   return (
     <>
       <TestedRows view={view} />

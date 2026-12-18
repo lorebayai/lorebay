@@ -136,7 +136,6 @@ export function TaskClient({
       stale={false}
       earlierVerdicts={[]}
       reviewers={[]}
-      tested={[]}
       documents={[]}
       planSheet=""
       previewFile={previewFile}
@@ -151,7 +150,6 @@ export function TaskClient({
       onAnswer={noop}
       onUndoAnswer={noop}
       onReview={noop}
-      onTest={noop}
     />
   );
 }

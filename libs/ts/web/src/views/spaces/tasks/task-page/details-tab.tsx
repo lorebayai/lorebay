@@ -33,7 +33,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
     ({ label }) => label === `${view.scene.agent} asks you:`,
   )?.words;
   const noteCount =
-    Number(Boolean(reviewerQuestion)) + Number(Boolean(details?.note));
+    Number(Boolean(reviewerQuestion)) + (details?.notes.length ?? 0);
   const recorded = details
     ? [
         {
@@ -66,14 +66,21 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "dead-end",
           name: "Didn’t work",
-          meta: details.deadEnd ? (
-            <span className={css.detailCount}>1</span>
+          meta: details.deadEnds.length ? (
+            <span className={css.detailCount}>{details.deadEnds.length}</span>
           ) : (
             "None stated"
           ),
-          body: details.deadEnd && (
-            <Says words={details.deadEnd} about="" agent={view.scene.agent} />
-          ),
+          body:
+            details.deadEnds.length > 0 &&
+            details.deadEnds.map((entry, index) => (
+              <Says
+                key={`${String(index)}-${entry}`}
+                words={entry}
+                about=""
+                agent={view.scene.agent}
+              />
+            )),
         },
         {
           id: "notes",
@@ -93,9 +100,14 @@ export function DetailsTab({ view }: { view: TaskView }) {
                   <WhenAppeared view={view} id="question" />
                 </>
               )}
-              {details.note && (
-                <Says words={details.note} about="" agent={view.scene.agent} />
-              )}
+              {details.notes.map((entry, index) => (
+                <Says
+                  key={`${String(index)}-${entry}`}
+                  words={entry}
+                  about=""
+                  agent={view.scene.agent}
+                />
+              ))}
             </>
           ) : null,
         },
