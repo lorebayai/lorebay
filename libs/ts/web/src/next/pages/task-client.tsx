@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import type { TaskDetail, TaskRequestDetail } from "../../api/tasks";
 import {
+  basedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
@@ -13,6 +14,7 @@ import {
   TaskPageView,
   type TaskPageViewProps,
 } from "../../views/spaces/tasks/task-page/task-page-view";
+import { spaceFileDownloadHref } from "./files-data";
 import {
   canActInSpace,
   canCancelTask,
@@ -124,6 +126,13 @@ export function TaskClient({
     result,
     waitingRequest,
     taskHref: fullTaskHref,
+    fileHref: (name) =>
+      basedRouteHref(webBase, "file", {
+        namespace: scene.namespace,
+        space: scene.spaceSlug,
+        path: name,
+      }),
+    fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
     downloadUrl,
   });
   const activeAskKey = projected.scene.ask

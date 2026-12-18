@@ -357,6 +357,42 @@ export function allowedSourceHref(
   return externalWebHref(base, href);
 }
 
+/** Keeps only same-origin file download URLs under the configured mount prefix. */
+export function allowedDownloadHref(base: string, href: string | undefined) {
+  if (
+    !href ||
+    href !== href.trim() ||
+    href.startsWith("//") ||
+    href.includes("\\")
+  )
+    return;
+  const configured = configuredBase(base);
+  if (!configured) return;
+  const inputIsAbsolute = URL.parse(href) !== null;
+  const target = URL.parse(href, configured.origin);
+  if (
+    !target ||
+    target.origin !== configured.origin ||
+    !["http:", "https:"].includes(target.protocol) ||
+    target.username ||
+    target.password ||
+    (inputIsAbsolute && !configured.absolute)
+  )
+    return;
+  const downloadsPrefix = `${configured.prefix}/web/downloads`;
+  if (
+    !isWithin(target.pathname, downloadsPrefix) ||
+    target.pathname.length <= downloadsPrefix.length + 1
+  )
+    return;
+  const suffix = target.href.slice(
+    configured.origin.length + target.pathname.length,
+  );
+  return (
+    (configured.absolute ? configured.origin : "") + target.pathname + suffix
+  );
+}
+
 /** Allows only the app's authenticated file-content download handler within the active space scope. */
 export function allowedFileContentHref(
   base: string,
