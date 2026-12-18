@@ -203,7 +203,7 @@ export function taskDeliveryFromRecord(
   },
 ): TaskDelivery | undefined {
   const deliveredAt = task.ended_at ?? task.state_changed_at;
-  if (task.group === "to_review" || task.review === "unreviewed") {
+  if (task.group === "to_review") {
     return {
       review: "to-review",
       deliveredAt: task.state_changed_at,
