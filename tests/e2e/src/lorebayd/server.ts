@@ -306,7 +306,6 @@ function serverConfig(
     render_listen_address: options.at.render,
     web_process_url: `http://${options.at.webProcess}`,
     bases: { web: options.at.web },
-    audit: true,
     org,
     telemetry: { log_format: "json" },
     timers: { claim_lease: "10s" },

@@ -10,13 +10,13 @@ import type { Person } from "../../api/people";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
 import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import { readAllPeople } from "../../server/people-data";
 import { endSessionOnRefusal } from "../../server/session";
-import { SettingsReadFailure } from "../../shell/settings-section";
 import type { AuditFilterChoice } from "../../views/people/audit-log/model";
 import { DrawnNamespace } from "../layouts/current-namespace";
-import { AuditLogClient } from "./audit-log-client";
+import { AuditLogClient, AuditLogFailure } from "./audit-log-client";
 import { auditEvent } from "./audit-projection";
 import { auditInput, auditQuery, type AuditQuery } from "./audit-query";
 import LinkNoticePage from "./link-notice";
@@ -37,13 +37,13 @@ async function readAuditPage(
 }> {
   const start = (page - 1) * auditPageSize;
   const end = page * auditPageSize;
-  const needMoreThanEnd = page < maxAuditPage;
-  const collected: AuditItem[] = [];
+  const targetOffset = page < maxAuditPage ? end + 1 : end;
+  const items: AuditItem[] = [];
   let hidden: AuditHiddenCounts | undefined;
   let cursor: string | undefined;
-  let hasNextCursor = false;
+  let offset = 0;
 
-  do {
+  for (;;) {
     const answer = await call(listAuditEvents, {
       namespace,
       ...filter,
@@ -53,28 +53,38 @@ async function readAuditPage(
     if (hidden === undefined && page === 1 && answer.hidden) {
       hidden = answer.hidden;
     }
-    collected.push(...answer.items);
-    hasNextCursor = answer.next_cursor !== null;
+    const from = Math.max(0, start - offset);
+    const to = Math.max(from, Math.min(answer.items.length, end - offset));
+    if (to > from) items.push(...answer.items.slice(from, to));
+    offset += answer.items.length;
     cursor = answer.next_cursor ?? undefined;
-    if (answer.items.length === 0) break;
-  } while (
-    cursor !== undefined &&
-    (needMoreThanEnd ? collected.length <= end : collected.length < end)
-  );
+    if (
+      offset >= targetOffset ||
+      cursor === undefined ||
+      answer.items.length === 0
+    ) {
+      break;
+    }
+  }
 
-  const items = collected.slice(start, end);
-  const hasNext =
-    page < maxAuditPage &&
-    (collected.length > end || (collected.length === end && hasNextCursor));
+  const hasNext = page < maxAuditPage && offset > end;
   return { items, hasNext, ...(hidden ? { hidden } : {}) };
 }
 
 function whoChoices(people: readonly Person[]): AuditFilterChoice[] {
-  const nameCounts = new Map<string, number>();
+  const byUsername = new Map<string, Person>();
   for (const person of people) {
+    const existing = byUsername.get(person.username);
+    if (!existing || (existing.removed_at && !person.removed_at)) {
+      byUsername.set(person.username, person);
+    }
+  }
+  const unique = [...byUsername.values()];
+  const nameCounts = new Map<string, number>();
+  for (const person of unique) {
     nameCounts.set(person.name, (nameCounts.get(person.name) ?? 0) + 1);
   }
-  return people
+  return unique
     .map((person) => ({
       value: person.username,
       label:
@@ -91,7 +101,6 @@ export default async function AuditLogPage({
   searchParams: Promise<Search>;
 }) {
   const address = await requestAddress();
-  const full = new URL(address, host.bases.web);
   const search = await searchParams;
   const today = new Date().toISOString().slice(0, 10);
 
@@ -99,14 +108,15 @@ export default async function AuditLogPage({
     const access = await gate("audit_log");
     if (access.kind === "notice") return { kind: "notice" } as const;
 
-    const { namespace, navigation } = await readNamespaceNavigation();
+    const namespace = await pageNamespace();
     if (namespace.kind === "personal") return { kind: "personal" } as const;
 
     const query: AuditQuery = auditQuery(search);
     const filter = auditInput(query, today);
 
-    const [page, people] = await Promise.all([
+    const [page, { navigation }, people] = await Promise.all([
       readAuditPage(namespace.slug, filter, query.page),
+      readNamespaceNavigation(),
       readAllPeople(namespace.slug).catch((error: unknown) => {
         endSessionOnRefusal(error, address);
         return [] as Person[];
@@ -136,13 +146,7 @@ export default async function AuditLogPage({
   });
 
   if (result.kind === "failed") {
-    return (
-      <SettingsReadFailure
-        detail={result.detail}
-        retryHref={full.href}
-        sectionTitle="Audit log"
-      />
-    );
+    return <AuditLogFailure query={auditQuery(search)} today={today} />;
   }
   if (result.value.kind === "notice") return <LinkNoticePage />;
   if (result.value.kind === "personal") notFound();

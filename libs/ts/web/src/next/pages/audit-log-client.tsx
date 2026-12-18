@@ -2,7 +2,11 @@
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
+import { useContext } from "react";
 
+import { matchRoute, routes } from "../../routes";
+import { FrameWebBase } from "../../shell/app-frame";
+import { FrameContext } from "../../shell/frame-context";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
 import { AuditLogExport } from "../../views/people/audit-log/audit-log-export";
@@ -13,7 +17,10 @@ import type {
   AuditFilters,
   AuditHidden,
 } from "../../views/people/audit-log/model";
-import type { PeopleNamespace } from "../../views/people/members/model";
+import type {
+  MembersAvailability,
+  PeopleNamespace,
+} from "../../views/people/members/model";
 import {
   auditChange,
   auditFilters,
@@ -36,7 +43,6 @@ function saveCsvBlob(blob: Blob) {
   }, 1000);
 }
 
-/** Client controls and CSV export for the organization audit log. */
 export function AuditLogClient({
   namespace,
   released,
@@ -50,6 +56,8 @@ export function AuditLogClient({
   hasNext,
   who,
   today,
+  availability,
+  onRetry,
 }: {
   namespace: PeopleNamespace;
   released: readonly string[];
@@ -63,6 +71,8 @@ export function AuditLogClient({
   hasNext: boolean;
   who: readonly AuditFilterChoice[];
   today: string;
+  availability?: MembersAvailability;
+  onRetry?: () => void;
 }) {
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
@@ -135,8 +145,48 @@ export function AuditLogClient({
         onPageChange={(nextPage) => {
           changeQuery({ page: nextPage });
         }}
+        availability={availability}
+        onRetry={onRetry}
         canReadSettings
       />
     </SettingsSection>
+  );
+}
+
+export function AuditLogFailure({
+  query,
+  today,
+}: {
+  query: AuditQuery;
+  today: string;
+}) {
+  const context = useContext(FrameContext);
+  const webBase = useContext(FrameWebBase);
+  const router = useRouter();
+  const match = context
+    ? matchRoute(context.path, context.frame.pageRoutes ?? routes)
+    : undefined;
+  const slug = match?.params.namespace ?? "";
+  const name = context?.frame.namespace.name ?? "";
+  return (
+    <AuditLogClient
+      namespace={{ id: slug, slug, name }}
+      released={[...(context?.frame.released ?? [])]}
+      permissions={[]}
+      restrictedTo={
+        context?.frame.restrictedTo ? [...context.frame.restrictedTo] : null
+      }
+      spaces={context?.frame.spaces ?? []}
+      webBase={webBase}
+      events={[]}
+      query={query}
+      hasNext={false}
+      who={[]}
+      today={today}
+      availability="failed"
+      onRetry={() => {
+        router.refresh();
+      }}
+    />
   );
 }

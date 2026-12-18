@@ -4,7 +4,7 @@ const auditWordPairs = [
   ["person.added", "Added a person"],
   ["person.changed", "Changed a role"],
   ["person.removed", "Removed a person"],
-  ["person.grants_changed", "Changed a person's access"],
+  ["person.grants_changed", "Changed a person’s access"],
   ["member.added", "Added a member to a space"],
   ["member.joined", "Joined a space"],
   ["member.changed", "Changed a space role"],
@@ -23,15 +23,15 @@ const auditWordPairs = [
   ["agent_sign_in.disconnected", "Disconnected an agent sign-in"],
   ["space.created", "Created a space"],
   ["space.changed", "Changed a space"],
-  ["space.join_code_rotated", "Replaced a space's join code"],
+  ["space.join_code_rotated", "Replaced a space’s join code"],
   ["task.planned", "Planned a task"],
   ["task.claimed", "Claimed a task"],
   ["task.started", "Started a task"],
   ["task.unclaimed", "Returned a task to Planned"],
   ["task.changed", "Changed a task"],
   ["task.checkpoint_added", "Added a checkpoint"],
-  ["task.flags_changed", "Changed a task's flags"],
-  ["task.item_verified", "Verified a task's item"],
+  ["task.flags_changed", "Changed a task’s flags"],
+  ["task.item_verified", "Verified a task’s item"],
   ["task.review_asked", "Asked for a review"],
   ["task.finished", "Finished a task"],
   ["task.accepted", "Accepted a task"],
@@ -48,7 +48,7 @@ const auditWordPairs = [
   ["knowledge.rule_changed", "Changed a Knowledge rule"],
   ["file.uploaded", "Uploaded a file"],
   ["file.linked", "Linked a file"],
-  ["file.version_deleted", "Deleted a file's version"],
+  ["file.version_deleted", "Deleted a file’s version"],
   ["file.store_ended", "Ended an unfinished upload"],
   ["request.created", "Made a request"],
   ["request.revised", "Revised a request"],
@@ -70,7 +70,7 @@ export const auditKinds: readonly AuditFilterChoice[] = auditWordPairs.map(
   ([value, label]) => ({ value, label }),
 );
 
-/** Formats a wire audit event kind into a human-readable action phrase. */
+/** Unknown kinds replace dots and underscores with spaces and capitalize the first letter. */
 export function auditAction(kind: string): string {
   const known = auditWords.get(kind);
   if (known !== undefined) return known;

@@ -308,88 +308,98 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
 
   if (
     test.needs("surface.namespace_settings") &&
-    test.needs("surface.audit_log") &&
-    (!permissions || permissions.has("read_audit_log"))
+    test.needs("surface.audit_log")
   ) {
-    await test.step("org settings open Audit log, export CSV, and hide it from a non-admin member", async () => {
-      await signedIn.goto(at(web, `${org.slug}/settings`).href);
-      await shell.settingsItem("Audit log").click();
-      await signedIn.waitForURL(at(web, `${org.slug}/settings/audit-log`).href);
-      await expect(
-        signedIn.getByRole("heading", {
-          level: 1,
-          name: "Audit log",
-          exact: true,
-        }),
-      ).toBeVisible();
+    await test.step("org settings open Audit log for admins and hide it from a non-admin member", async () => {
+      const canReadAuditLog = !permissions || permissions.has("read_audit_log");
+      if (canReadAuditLog) {
+        await signedIn.goto(at(web, `${org.slug}/settings`).href);
+        await shell.settingsItem("Audit log").click();
+        await signedIn.waitForURL(
+          at(web, `${org.slug}/settings/audit-log`).href,
+        );
+        await expect(
+          signedIn.getByRole("heading", {
+            level: 1,
+            name: "Audit log",
+            exact: true,
+          }),
+        ).toBeVisible();
 
-      await signedIn.getByRole("combobox", { name: /^Actor, / }).click();
-      await signedIn
-        .getByRole("option", { name: "People", exact: true })
-        .click();
-      await signedIn.waitForURL(
-        (url) => url.searchParams.get("actor") === "people",
-      );
-      await signedIn.getByRole("combobox", { name: /^Actor, / }).click();
-      await signedIn
-        .getByRole("option", { name: "People and agents", exact: true })
-        .click();
-      await signedIn.waitForURL((url) => !url.searchParams.has("actor"));
+        await signedIn.getByRole("combobox", { name: /^Actor, / }).click();
+        await signedIn
+          .getByRole("option", { name: "People", exact: true })
+          .click();
+        await signedIn.waitForURL(
+          (url) => url.searchParams.get("actor") === "people",
+        );
+        await signedIn.getByRole("combobox", { name: /^Actor, / }).click();
+        await signedIn
+          .getByRole("option", { name: "People and agents", exact: true })
+          .click();
+        await signedIn.waitForURL((url) => !url.searchParams.has("actor"));
 
-      const hasEvents =
-        (await signedIn
-          .getByRole("list", { name: "Audit events", exact: true })
-          .count()) > 0;
-      const downloadPromise = signedIn.waitForEvent("download");
-      await signedIn
-        .getByRole("button", { name: "Export CSV", exact: true })
-        .click();
-      const download = await downloadPromise;
-      expect(download.suggestedFilename()).toBe("audit-log.csv");
-      const csvPath = await download.path();
-      expect(csvPath).toBeTruthy();
-      const csv = await readFile(csvPath, "utf8");
-      expect(csv.startsWith("event_id,occurred_at,kind,")).toBe(true);
-      if (hasEvents) {
+        const downloadPromise = signedIn.waitForEvent("download");
+        await signedIn
+          .getByRole("button", { name: "Export CSV", exact: true })
+          .click();
+        const download = await downloadPromise;
+        expect(download.suggestedFilename()).toBe("audit-log.csv");
+        const csvPath = await download.path();
+        expect(csvPath).toBeTruthy();
+        const csv = await readFile(csvPath, "utf8");
+        expect(csv.startsWith("event_id,occurred_at,kind,")).toBe(true);
         await expect(
           signedIn
             .getByRole("list", { name: "Audit events", exact: true })
             .getByText(/Exported the audit log/)
             .first(),
         ).toBeVisible();
+
+        await shell.usePhone();
+        try {
+          await expect(
+            signedIn.getByText("Open the audit log on a computer."),
+          ).toBeVisible();
+          await signedIn
+            .getByRole("link", {
+              name: new RegExp(`^Back to ${escapeRegExp(org.name)} settings$`),
+            })
+            .click();
+          await signedIn.waitForURL(at(web, `${org.slug}/settings`).href);
+        } finally {
+          await signedIn.setViewportSize({ width: 1280, height: 720 });
+        }
       }
 
-      await shell.usePhone();
-      try {
-        await expect(
-          signedIn.getByText("Open the audit log on a computer."),
-        ).toBeVisible();
-        await signedIn
-          .getByRole("link", {
-            name: new RegExp(`^Back to ${escapeRegExp(org.name)} settings$`),
-          })
-          .click();
-        await signedIn.waitForURL(at(web, `${org.slug}/settings`).href);
-      } finally {
-        await signedIn.setViewportSize({ width: 1280, height: 720 });
-      }
-
-      if (canReadPermissions && permissions?.has("manage_members")) {
-        const memberSession = nonAdminSession ?? (await signIn(org, other));
+      if (
+        !canReadAuditLog ||
+        (canReadPermissions && permissions?.has("manage_members"))
+      ) {
+        const memberSession = canReadAuditLog
+          ? (nonAdminSession ?? (await signIn(org, other)))
+          : session;
         const memberPage = memberSession.page;
         const memberShell = new Shell(memberPage, web);
         await memberPage.goto(at(web, `${org.slug}/settings`).href);
+        await expect(memberShell.settingsItem("Members")).toBeVisible();
         await expect(memberShell.settingsItem("Audit log")).toHaveCount(0);
         await memberPage.goto(at(web, `${org.slug}/settings/audit-log`).href);
         await expectGenericPage(memberPage);
-        const refused = await asPerson(
-          discovery,
-          memberSession,
-          `v1/namespaces/${encodeURIComponent(org.slug)}/audit-events`,
-        );
-        httpRefusal(refused.status);
+        if (canReadPermissions) {
+          const refused = await asPerson(
+            discovery,
+            memberSession,
+            `v1/namespaces/${encodeURIComponent(org.slug)}/audit-events`,
+          );
+          await refused.body?.cancel();
+          httpRefusal(refused.status);
+        }
       }
-      await openInbox(signedIn, web, org.slug, org.name);
+
+      if (canReadAuditLog) {
+        await openInbox(signedIn, web, org.slug, org.name);
+      }
     });
   }
 

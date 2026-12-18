@@ -67,6 +67,18 @@
   inline-size: min(100%, 24rem);
 }
 
+.event:nth-of-type(2) .loadingWords {
+  inline-size: min(100%, 19rem);
+}
+
+.event:nth-of-type(3) .loadingWords {
+  inline-size: min(100%, 28rem);
+}
+
+.event:nth-of-type(4) .loadingWords {
+  inline-size: min(100%, 21rem);
+}
+
 .hiddenEvents {
   margin: 0;
   color: var(--color-on-surface-muted);

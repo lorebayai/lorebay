@@ -114,7 +114,6 @@ function projectTarget(
   };
 }
 
-/** Projects a wire audit item into a view event with authorized target links. */
 export function auditEvent(
   item: AuditItem,
   context: {

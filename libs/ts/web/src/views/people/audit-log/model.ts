@@ -98,6 +98,7 @@ export function auditActor(actor: AuditActorRecord): AuditIdentity {
       return {
         name: peopleText(actor.agent.name),
         initials: initials(actor.agent.name),
+        agent: true,
         harness: actor.agent.harness && peopleText(actor.agent.harness),
         actorNote: ` for ${personName(actor.agent.sponsor)}`,
       };

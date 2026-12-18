@@ -10,6 +10,7 @@ import styles from "./audit-row.module.css";
 export type AuditIdentity = {
   name: string;
   initials: string;
+  agent?: boolean;
   harness?: string;
   actorNote?: string;
   system?: boolean;
@@ -17,7 +18,8 @@ export type AuditIdentity = {
 
 function ActorMark({ actor }: { actor: AuditIdentity }) {
   if (actor.system) return <Icon icon={Landmark} size="md" />;
-  if (actor.harness) return <Tile size="xs" letter={actor.initials} />;
+  if (actor.agent || actor.harness)
+    return <Tile size="xs" letter={actor.initials} />;
   return (
     <Avatar aria-hidden="true">
       <AvatarFallback>{actor.initials}</AvatarFallback>

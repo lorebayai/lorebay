@@ -120,7 +120,7 @@ export function auditInput(
       fromDay = presetStart(query.range, today) ?? undefined;
       toDay = today;
     }
-  } else if (fromDay && toDay && fromDay > toDay) {
+  } else if (fromDay && fromDay > (toDay ?? today)) {
     fromDay = undefined;
     toDay = undefined;
   }
