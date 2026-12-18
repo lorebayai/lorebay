@@ -1166,7 +1166,8 @@ export function AppFrame({
         account={accountMenu()}
         sidebar={
           settingsNavigation?.sidebar ??
-          (area === "spaces" && canSwitchSpaces ? (
+          (area === "spaces" &&
+          (canSwitchSpaces || (restrictedTo == null && hasSpacePages)) ? (
             <Sidebar
               layout="shell"
               aria-label={

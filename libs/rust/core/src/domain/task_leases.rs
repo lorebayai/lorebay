@@ -10,7 +10,8 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::stored::{require_stored_id, stored_time, wire_time};
+use super::request_arrivals::NewArrival;
+use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_access::{TaskAction, check_task};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use crate::entity::{space, space_person_request as request, space_task as task};
@@ -119,6 +120,7 @@ pub async fn record_agent_call(state: &LibraryState, caller: &Caller) -> anyhow:
                 .build()
                 .record(tenant, agent, now)
                 .await?;
+            super::request_arrivals::open_session_cursor(write, caller).await?;
             write.finish_without_record();
             Ok::<_, anyhow::Error>(())
         })
@@ -151,6 +153,11 @@ pub async fn cancel_task(
     )
     .await?;
     confirm_abandoned(write, caller, &row, input.confirm).await?;
+    let target_agent = row.holder.or(row.agent_id);
+    let target_session = row
+        .holder
+        .filter(|holder| Some(*holder) == target_agent)
+        .and(row.holding_sign_in_id.zip(row.holding_session_key.clone()));
     let before = flags(&row, now);
     super::task_state::change_state(
         &mut row,
@@ -172,6 +179,7 @@ pub async fn cancel_task(
     )
     .await
     .map_err(anyhow::Error::from)?;
+    record_cancel_arrival(write, caller, &row, (target_agent, target_session), now).await?;
     task_event(
         write,
         &caller.tenant_id,
@@ -180,6 +188,33 @@ pub async fn cancel_task(
         now,
     )?;
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
+}
+
+async fn record_cancel_arrival(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &task::Model,
+    (target_agent, target_session): (Option<Uuid>, Option<(Uuid, String)>),
+    now: i64,
+) -> Result<(), TaskError> {
+    if caller.is_agent() {
+        return Ok(());
+    }
+    let Some(agent_id) = target_agent else {
+        return Ok(());
+    };
+    let created_at = row.ended_at.unwrap_or(stored_time(now)?);
+    write.queue_arrival(
+        require_stored_id(&caller.tenant_id)?,
+        NewArrival::cancellation(
+            (row.space_id, agent_id),
+            row.id,
+            stored_id(caller.person_id()),
+            target_session,
+            created_at,
+        ),
+    );
+    Ok(())
 }
 
 pub(super) fn flags(row: &task::Model, now: i64) -> Vec<TaskFlag> {
@@ -300,11 +335,15 @@ async fn renew_with(
     }
     require_live_claim(write, caller, row, now)?;
     let before = flags(row, now);
-    if matches!(mode, LeaseRenewal::HolderWrite) {
+    let session_moved = if matches!(mode, LeaseRenewal::HolderWrite) {
+        let prev_session = row.holding_sign_in_id.zip(row.holding_session_key.clone());
         super::task_holds::set_holding_session(row, caller);
         row.last_holder_write_at = stored_time(write.now_millis()?)?;
         row.quiet = false;
-    }
+        prev_session.as_ref().map(|(id, key)| (*id, key.as_str())) != caller.holding_session()
+    } else {
+        false
+    };
     row.claim_lapsed_at = None;
     row.lapsed_holder = None;
     let deadline = stored_time(now + millis(write.task_timers().claim_lease)?)?;
@@ -316,6 +355,9 @@ async fn renew_with(
         .reset_all()
         .update(write.transaction())
         .await?;
+    if session_moved {
+        write.queue_arrival_move(row);
+    }
     Ok(())
 }
 

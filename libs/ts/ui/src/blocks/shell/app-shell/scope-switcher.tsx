@@ -136,35 +136,39 @@ export function AppShellScopeSwitcher({
         side={anchor && !compact ? "right" : undefined}
       >
         {compact && currentSpaceMenu}
-        <MenuRadioGroup
-          aria-labelledby={title}
-          value={current.id}
-          onValueChange={onSelect}
-        >
-          <MenuGroupLabel id={title}>{groupLabel}</MenuGroupLabel>
-          {ordered.map((scope) => (
-            <MenuRadioItem
-              value={scope.id}
-              key={scope.id}
-              className={styles.scopeRow}
-              closeOnSelect
-              label={scope.label}
+        {ordered.length > 0 && (
+          <>
+            <MenuRadioGroup
+              aria-labelledby={title}
+              value={current.id}
+              onValueChange={onSelect}
             >
-              <Tile
-                icon={scope.icon}
-                tone={scope.tone}
-                size="sm"
-                className={styles.scopeRowTile}
-              />
-              <span className={styles.scopeLabel}>{scope.label}</span>
-              {scope.changed && <Badge variant="dot" />}
-              <Badge count={scope.count} />
-              <MenuItemIndicator keepMounted />
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-        <MenuSeparator />
-        {onArrange && (
+              <MenuGroupLabel id={title}>{groupLabel}</MenuGroupLabel>
+              {ordered.map((scope) => (
+                <MenuRadioItem
+                  value={scope.id}
+                  key={scope.id}
+                  className={styles.scopeRow}
+                  closeOnSelect
+                  label={scope.label}
+                >
+                  <Tile
+                    icon={scope.icon}
+                    tone={scope.tone}
+                    size="sm"
+                    className={styles.scopeRowTile}
+                  />
+                  <span className={styles.scopeLabel}>{scope.label}</span>
+                  {scope.changed && <Badge variant="dot" />}
+                  <Badge count={scope.count} />
+                  <MenuItemIndicator keepMounted />
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+            <MenuSeparator />
+          </>
+        )}
+        {onArrange && ordered.length > 0 && (
           <MenuItem value="arrange" onSelect={onArrange}>
             <Icon icon={ArrowDownUp} size="sm" />
             Arrange spaces

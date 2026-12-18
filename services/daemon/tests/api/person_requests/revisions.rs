@@ -66,6 +66,8 @@ async fn revise_request_keeps_key_and_allows_only_the_proposing_agent() {
         third["proposals"][0]["reviser_agent_name"],
         "Submitting agent"
     );
+    let arrived = third.as_object_mut().unwrap().remove("arrived").unwrap();
+    assert_eq!(arrived["items"].as_array().unwrap().len(), 2, "{arrived}");
     assert_final_revision(&server, &person, &peer, &first, &third).await;
     server.stop().await;
 }

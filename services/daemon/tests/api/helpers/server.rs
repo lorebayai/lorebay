@@ -94,6 +94,7 @@ impl Server {
                 "internal_listen_address":"127.0.0.1:0",
                 "render_listen_address":"127.0.0.1:0",
                 "users_file":users, "data_directory":directory.path().join("data"),
+                "server_admins": [{"name": TEST_USERNAME, "username": TEST_USERNAME}],
                 "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
                 "org": {"name":"Team", "slug":"team"},
                 "identity": {"hash_key": Server::TEST_HASH_KEY}
@@ -774,6 +775,9 @@ async fn create_space_body(server: &Server, tokens: &Value, body: Value) -> Valu
 async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
     let users_file = directory.path().join("users.json");
     write_users(&users_file, users).await;
+    let admin = users
+        .first()
+        .map_or(TEST_USERNAME, |(username, _)| *username);
     let public_url_file = directory.path().join("bases-web");
     let public_url = if public_url_file.exists() {
         fs::read_to_string(&public_url_file).unwrap()
@@ -786,6 +790,7 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
         "render_listen_address": "127.0.0.1:0",
         "data_directory": directory.path().join("data"),
         "users_file": users_file,
+        "server_admins": [{"name": admin, "username": admin}],
         "bases":{"web":public_url},
         "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
         "org": {"name":"Team", "slug":"team"},

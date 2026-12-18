@@ -26,7 +26,7 @@ import {
   useTaskCancel,
   useTaskOutline,
 } from "./task-session";
-import { useTasksPhone } from "./tasks-loading";
+import { usePhone } from "./use-phone";
 
 const noop = () => {};
 
@@ -54,7 +54,7 @@ export function TaskClient({
   clock: TaskClock;
 }) {
   const router = useRouter();
-  const phone = useTasksPhone();
+  const phone = usePhone();
   const [answered, setAnswered] = useState<TaskDetail>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [previewFile, setPreviewFile] = useState<string | null>(null);

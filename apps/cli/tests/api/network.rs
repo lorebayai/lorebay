@@ -19,14 +19,13 @@ use url::{Url, form_urlencoded};
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
     agents_path, api, assert_success, assert_usage, body, create, create_task, knowledge_json,
-    list_items, next_command, oauth, output_args, path_commands, promote_admin, run_list_hint,
+    list_items, next_command, oauth, output_args, path_commands, run_list_hint,
 };
 
 #[tokio::test]
 async fn audit_csv_rejects_invalid_counts_and_incomplete_body() {
     let proxy = Proxy::configured(json!({"audit": true})).await;
     proxy.login().await;
-    promote_admin(&proxy.server, &proxy.server.username).await;
     let valid = proxy.server.run(&["audit", "list", "--csv"]).await;
     assert_success(&valid);
     for fault in [

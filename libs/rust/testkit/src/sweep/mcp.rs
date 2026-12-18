@@ -27,6 +27,7 @@ pub const TOOLS: &[&str] = &[
     "get_task_history",
     "join_space",
     "link_file",
+    "list_arrivals",
     "list_files",
     "list_knowledge",
     "list_members",
@@ -191,7 +192,7 @@ fn arguments(name: &str, target: &Target) -> Value {
             "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"})
         }
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
-        "get_session_start" => json!({"agent_id":target.agent_id}),
+        "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
         "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
         "revise_request" => json!({"request_id":target.request["id"],
             "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
@@ -235,8 +236,11 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
             result["structuredContent"] == json!({"items":[], "total":0, "next_cursor":null}),
             "foreign person listed: {result}"
         );
-    } else if matches!(name, "create_space" | "get_session_start" | "join_space") {
-        let expected = if matches!(name, "create_space" | "get_session_start") {
+    } else if matches!(
+        name,
+        "create_space" | "get_session_start" | "join_space" | "list_arrivals"
+    ) {
+        let expected = if matches!(name, "create_space" | "get_session_start" | "list_arrivals") {
             "not_found.generic"
         } else {
             "space.join_code_invalid"

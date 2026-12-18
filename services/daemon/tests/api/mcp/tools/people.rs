@@ -5,8 +5,8 @@ use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER,
     assert_problem, authorize_for, call, call_error, create_password_session_ok, create_space,
-    grant_org_admin, list_page, list_response, login, named_agent_id, namespace_path,
-    namespace_space_path, request, request_body, two_people, with_millis,
+    list_page, list_response, login, named_agent_id, namespace_path, namespace_space_path, request,
+    request_body, two_people, with_millis,
 };
 
 #[tokio::test]
@@ -21,6 +21,7 @@ async fn call_list_people_returns_filtered_sorted_pages_matching_web_api() {
         |config| {
             config["identity"]["sign_up"] = json!("open");
             config["identity"]["issuers"] = json!([issuer.settings()]);
+            config["server_admins"] = json!([{"name": "bob", "username": "bob"}]);
         },
     )
     .await;
@@ -34,9 +35,12 @@ async fn call_list_people_returns_filtered_sorted_pages_matching_web_api() {
         .unwrap();
     let (viewer, live) = directory_agents(&server).await;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(
+    let server = Server::restart_with_users_configured(
         directory,
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["server_admins"] = json!([{"name": "bob", "username": "bob"}]);
+        },
     )
     .await;
     assert_directory_pages(&server, &viewer, &live).await;
@@ -46,7 +50,6 @@ async fn call_list_people_returns_filtered_sorted_pages_matching_web_api() {
 
 async fn directory_agents(server: &Server) -> (Value, Value) {
     let alice = server.tokens().await;
-    grant_org_admin(server, &alice, "bob").await;
     let bob = login(server, "bob").await;
     create_space(server, &bob, "Team").await;
     let added = request(

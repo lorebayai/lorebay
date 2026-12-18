@@ -22,8 +22,8 @@ use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
-    member, space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_person, space_tenant,
+    space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_tenant,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -358,11 +358,23 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     }
 
     pub async fn locked_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.lock_ids_with(ids, LockType::NoKeyUpdate).await
+    }
+
+    pub async fn share_ids(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        self.lock_ids_with(ids, LockType::KeyShare).await?;
+        Ok(())
+    }
+
+    async fn lock_ids_with(&self, ids: &[Uuid], lock: LockType) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut query = Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::NoKeyUpdate);
+            query = query.lock(lock);
         }
         query.all(self.connection).await
     }
@@ -586,35 +598,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Number)
             .limit(request.limit)
-            .all(self.connection)
-            .await
-    }
-    pub async fn asked_by_agent(
-        &self,
-        tenant: &str,
-        person: &str,
-        agent: &str,
-    ) -> Result<Vec<Model>, DbErr> {
-        let accessible = Query::select()
-            .column(member::Column::SpaceId)
-            .from(member::Entity)
-            .and_where(Expr::col(member::Column::AccountId).eq(stored_id(person)))
-            .and_where(member::Column::AgentId.eq(stored_id(agent)))
-            .and_where(member::Column::State.eq("active"))
-            .to_owned();
-        let active = Query::select()
-            .column(space_person::Column::Id)
-            .from(space_person::Entity)
-            .and_where(Expr::col(space_person::Column::TenantId).eq(stored_id(tenant)))
-            .and_where(Expr::col(space_person::Column::RemovedAt).is_null())
-            .to_owned();
-        Entity::find()
-            .filter(Column::TenantId.eq(stored_id(tenant)))
-            .filter(Column::RequestedBy.eq(stored_id(person)))
-            .filter(Column::RequestedBy.in_subquery(active))
-            .filter(Column::RequesterAgentId.eq(stored_id(agent)))
-            .filter(Column::Status.eq("pending"))
-            .filter(Column::SpaceId.in_subquery(accessible))
             .all(self.connection)
             .await
     }

@@ -29,12 +29,8 @@
   font: var(--type-body-sm);
 }
 
-.name {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  max-inline-size: 100%;
-  min-block-size: var(--space-target-min);
+.identity .name {
+  display: inline;
   padding: 0;
   border: 0;
   background: transparent;
@@ -56,9 +52,11 @@
 }
 
 .chevron {
-  flex: none;
+  display: inline-block;
   inline-size: 14px;
   block-size: var(--space-ledger-goal-bar-height);
+  margin-inline-start: var(--space-2xs);
+  vertical-align: middle;
   color: var(--color-on-surface-muted);
   transform: scaleX(var(--inline-direction-sign));
 }
@@ -241,6 +239,10 @@
   font: var(--type-lead);
 }
 
+.holding .dot {
+  margin-inline: var(--space-2xs);
+}
+
 .holding svg {
   flex: none;
   color: var(--color-primary);
@@ -339,28 +341,13 @@
   }
 
   .joinableRow .name {
-    display: inline;
     overflow-wrap: normal;
-  }
-
-  .joinableRow .name .chevron {
-    margin-inline-start: var(--space-2xs);
-    vertical-align: middle;
   }
 }
 
 @container space-ledger (inline-size < 19rem) {
   .identity {
     gap: var(--space-xs);
-  }
-
-  .name {
-    display: inline;
-  }
-
-  .name .chevron {
-    margin-inline-start: var(--space-2xs);
-    vertical-align: middle;
   }
 }
 

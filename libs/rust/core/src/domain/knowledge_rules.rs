@@ -1,13 +1,17 @@
+use std::collections::BTreeSet;
+
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals};
 use lorebay_types::SortKey;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{
-    append_version, check_version, display_name_or_derived, knowledge_write_space, latest,
-    locked_entry, locked_target, named_entry, next_version,
+    SpaceWriteLock, append_version, check_version, display_name_or_derived,
+    knowledge_write_space_with_lock, latest, locked_entry, locked_target, named_entry,
+    next_version,
 };
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
@@ -17,7 +21,7 @@ use crate::entity::{space_knowledge, space_knowledge_proposal};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeRuleRow, KnowledgeVersionRepository,
-    PersonRequestRepository,
+    PersonRequestRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeTarget,
@@ -135,7 +139,12 @@ pub async fn rule_knowledge(
             CallTarget::Space(space),
         )
         .await??;
-    let (space, role) = knowledge_write_space(write, caller, space).await?;
+    let lock = if rule {
+        SpaceWriteLock::Exclusive
+    } else {
+        SpaceWriteLock::Share
+    };
+    let (space, role) = knowledge_write_space_with_lock(write, caller, space, lock).await?;
     let entry = locked_entry(write.transaction(), &space, &target.target).await?;
     if role == SpaceRole::Contributor {
         let changes =
@@ -369,11 +378,23 @@ async fn pass_pending_rule_parents(
     if ids.is_empty() {
         return Ok(());
     }
-    let mut parents = PersonRequestRepository::builder()
+    let requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let task_ids: Vec<Uuid> = requests
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter_map(|row| row.from_task_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    TaskRepository::builder()
         .connection(write.transaction())
         .build()
-        .locked_ids(&ids)
+        .share_ids(&task_ids)
         .await?;
+    let mut parents = requests.locked_ids(&ids).await?;
     let mut targets: Vec<_> = parents.iter_mut().collect();
     super::request_routing::pass_rule_requests(write, tenant, entry.space_id, &mut targets).await?;
     Ok(())
