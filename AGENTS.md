@@ -47,19 +47,20 @@ Repository orientation:
 - `rust-toolchain.toml` pins one stable Rust release, and `rust-version` in
   `[workspace.package]` names the same release. A toolchain bump changes
   both, and the minimum Rust release in [core/README.md](libs/rust/core/README.md),
-  with a breaking entry in [CHANGELOG.md](CHANGELOG.md), in one pull
-  request.
+  in one pull request, whose title marks it breaking.
 
 ### Releases
 
 - The release PR sets the workspace version, README and skill tags, every
-  version-bound deployment reference and `CHANGELOG.md`; it merges last.
+  version-bound deployment reference; it merges last.
 - A maintainer runs `moon run services/daemon:deny apps/cli:deny` on
   `main`'s head, then tags and pushes `v<version>`. The workflow checks
   dependencies, smokes both images before any push, attests downloads and
   the manifest, and drafts a release. Each pre-release image push needs the
   user's word; a failure after any image push burns the version. The user
   names the next version; never move or reuse tags.
+- A release's notes are the notes GitHub generates from the pull request
+  titles since the last tag.
 
 ### Milestone acceptance
 

@@ -17,6 +17,6 @@ These rules cover every crate under `libs/rust/`.
   - a new major release of a dependency whose types the public API exposes;
   - raising the minimum Rust version.
 - Features stay additive.
-- Every change a Host can observe adds an entry under `## Unreleased` in
-  the root [CHANGELOG.md](../../CHANGELOG.md), in the same pull request,
-  and marks a breaking change as breaking.
+- A breaking change marks its pull request title with `!` after the type or
+  scope (`feat(core)!: …`), and its body states what breaks and how a Host
+  migrates.

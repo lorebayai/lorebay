@@ -24,6 +24,8 @@ A **project folder** is a folder with its own manifest (`Cargo.toml`,
 `tests/` or `tools/`.
 
 - Each fact has one home. Link to it instead of copying it.
+- Repos keep no changelog file. A release's notes are generated from the
+  titles of its pull requests.
 - Write in American English.
 - Committed docs describe the current state. History lives in git and pull
   requests.
@@ -65,7 +67,7 @@ sections that apply.
 
 | Content | Its home |
 | --- | --- |
-| Change history: "now supports", "previously", "no longer", dates, versions | Git log, the PR description, `CHANGELOG.md` for released artifacts |
+| Change history: "now supports", "previously", "no longer", dates, versions | Git log, the PR description and a release's generated notes |
 | Issue keys and PR numbers | The PR or issue |
 | Design rationale, trade-offs, findings, benchmarks | A design doc in the repo that plans the product, or else the issue or pull request |
 | Links to individual design docs | One link to the design home's `overview.md` |
