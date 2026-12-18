@@ -213,8 +213,8 @@
   align-items: center;
   justify-self: start;
   min-block-size: var(--space-target-touch);
-  margin-block: calc(-1 * var(--space-xs));
-  padding: 0;
+  margin-block: calc(-1 * var(--space-2xs));
+  padding: var(--space-xs) 0;
   color: inherit;
   font: var(--type-label-md);
   text-align: start;
@@ -245,7 +245,8 @@
   align-items: center;
   justify-self: start;
   min-block-size: var(--space-target-touch);
-  margin-block: calc(-1 * var(--space-xs));
+  margin-block: calc(-1 * var(--space-2xs));
+  padding-block: var(--space-xs);
   font: var(--type-label-md);
   text-align: start;
   overflow-wrap: anywhere;
@@ -293,6 +294,7 @@
 
 .cancel:not([data-phone]) {
   justify-self: start;
+  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
 }
 
 .cancel[data-phone] {
@@ -347,7 +349,7 @@
 
 .outcomeRow {
   display: grid;
-  gap: var(--space-3xs);
+  gap: var(--space-2xs);
   justify-items: start;
 }
 

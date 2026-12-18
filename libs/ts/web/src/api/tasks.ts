@@ -24,6 +24,8 @@ export const taskStates = [
   "canceled",
 ] as const;
 
+const taskFlags = z.array(z.object({ kind: z.string(), words: z.string() }));
+
 const taskReviewStates = [
   "unreviewed",
   "changes_requested",
@@ -84,7 +86,6 @@ const taskVerdict = z.object({
 export type TaskVerdictResponse = z.output<typeof taskVerdict>;
 
 const taskSummaryFields = {
-  flags: z.array(z.object({ kind: z.string(), words: z.string() })).optional(),
   parent: parentTask.nullable().optional(),
   task_id: z.string(),
   key: z.string(),
@@ -108,6 +109,7 @@ const taskSummaryFields = {
   planner_agent_name: z.string().nullable(),
   last_activity_at: z.string(),
   review_request: taskWaitingRequest.nullable(),
+  flags: taskFlags,
   waiting_request: taskWaitingRequest.nullish(),
   latest_checkpoint: z
     .object({ headline: z.string(), at: z.string() })
@@ -318,7 +320,6 @@ export const taskResultPage = page(taskResultVersion);
 
 const taskDetail = z.object({
   ...taskSummaryFields,
-  flags: z.array(z.object({ kind: z.string(), words: z.string() })),
   waiting_requests: z.array(taskWaitingRequest),
   space: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
   parent: parentTask.nullable(),

@@ -540,6 +540,7 @@ export function useResultVersions(
     read.firstLoaded,
     chosenSavedVersion,
     read.stale,
+    tracked.generation,
   ]);
 
   useEffect(() => {
@@ -551,7 +552,7 @@ export function useResultVersions(
     return () => {
       cancelled = true;
     };
-  }, [chosenSavedVersion, read.stale]);
+  }, [chosenSavedVersion, read.stale, tracked.generation]);
 
   function applyVerifiedItem(
     version: number,

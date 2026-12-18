@@ -33,6 +33,8 @@ Story: Task page, waiting on a person.
 
 - Question open on a phone
 - Ask-first approval
+- Waiting on a question and an approval
+- Waiting on a question and an approval on a phone
 
 ## Task page, a result waiting for review
 

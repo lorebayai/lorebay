@@ -188,7 +188,8 @@ export function TitleTools({ view }: { view: TaskView }) {
                       (view.scene.kind === "result" ||
                         (view.scene.kind === "delivered" &&
                           (view.scene.word === "To review" ||
-                            view.scene.word === "No reviewer yet"))))) && (
+                            view.scene.word === "No reviewer yet" ||
+                            view.scene.word === "Waiting on you"))))) && (
                     <MenuItem
                       onSelect={() => {
                         view.showVerdictDialog("accepted");

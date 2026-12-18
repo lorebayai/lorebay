@@ -86,6 +86,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       </div>
       {closeFocusVerdicts && <TitleTools view={view} />}
       <TaskStatus
+        scopeKey={view.selectedChoice ?? String(view.version)}
         scene={
           recordedReason
             ? { ...scene, why: `${scene.why} · ${recordedReason}` }
