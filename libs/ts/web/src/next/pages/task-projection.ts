@@ -23,6 +23,7 @@ import {
   longAge,
   stylesFor,
 } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
 
@@ -258,6 +259,8 @@ function taskStatus(
   }
 }
 
+const emptyDuplicates: ReadonlySet<string> = new Set();
+
 interface TaskFileOptions {
   duplicateNames?: ReadonlySet<string>;
   fileHref?: (name: string) => string | undefined;
@@ -296,9 +299,10 @@ function taskFile(
       url: address,
     };
   }
-  const targetPath = duplicateNames?.has(file.file_name)
-    ? file.key
-    : `${task.key}/${file.file_name}`;
+  const targetPath = spaceFileTargetPath(
+    { key: file.key, name: `${task.key}/${file.file_name}` },
+    duplicateNames ?? emptyDuplicates,
+  );
   const kind = fileNameKind(file.file_name);
   return {
     ...record,
@@ -526,18 +530,13 @@ export function projectTask(
   const actors: Record<string, TaskActor> = Object.fromEntries(
     agents.map((name) => [name, { agent: true }]),
   );
-  const storedNameCounts = new Map<string, number>();
-  for (const file of task.files) {
-    if ("link" in file) continue;
-    storedNameCounts.set(
-      file.file_name,
-      (storedNameCounts.get(file.file_name) ?? 0) + 1,
-    );
-  }
-  const duplicateNames = new Set<string>();
-  for (const [name, count] of storedNameCounts) {
-    if (count > 1) duplicateNames.add(name);
-  }
+  const duplicateNames = duplicateStoredFileNames(
+    task.files.map((file) =>
+      "link" in file
+        ? { name: "", link: file.link }
+        : { name: `${task.key}/${file.file_name}` },
+    ),
+  );
   const fileOptions: TaskFileOptions = {
     duplicateNames,
     fileHref,
@@ -685,9 +684,10 @@ function deliverableFiles(
       };
     }
     const kind = fileNameKind(item.title);
-    const targetPath = options.duplicateNames?.has(item.title)
-      ? item.key
-      : item.name;
+    const targetPath = spaceFileTargetPath(
+      item,
+      options.duplicateNames ?? emptyDuplicates,
+    );
     return {
       id: item.id,
       spaceId: task.space.id,

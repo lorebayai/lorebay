@@ -1,6 +1,5 @@
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
-import { z } from "zod";
 
 import { getSpaceFile, listSpaceFiles } from "../../api/files";
 import { routePath } from "../../routes";
@@ -11,7 +10,11 @@ import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { FileClient } from "./file-client";
-import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
+import {
+  duplicateStoredFileNames,
+  isFileKeyOrId,
+  spaceFileTargetPath,
+} from "./files-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import {
@@ -22,17 +25,11 @@ import {
 
 type Params = { namespace: string; space: string; path: string[] };
 
-const fileKeyPattern = /^F-[1-9][0-9]*$/iu;
-
-function isKeyOrId(path: string): boolean {
-  return fileKeyPattern.test(path) || z.uuid().safeParse(path).success;
-}
-
 async function readFileRoute({ namespace, space, path }: Params) {
   const rawPath = path.join("/");
   if (!rawPath) notFound();
 
-  if (isKeyOrId(rawPath)) {
+  if (isFileKeyOrId(rawPath)) {
     const [page, file, timeZone] = await Promise.all([
       readSpacePage({ namespace, space }),
       call(getSpaceFile, { namespace, space, file: rawPath }),

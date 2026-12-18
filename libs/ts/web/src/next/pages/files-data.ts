@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import type { z } from "zod";
+import { z } from "zod";
 
 import type {
   FileGroup,
@@ -8,6 +8,7 @@ import type {
   SpaceFileSummary,
 } from "../../api/files";
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
+import { matchRoute, routePath } from "../../routes";
 import type { FileActor } from "../../views/spaces/files/file-view/file-record";
 import {
   allowedRouteHref,
@@ -239,6 +240,35 @@ export function duplicateStoredFileNames(
   return duplicates;
 }
 
+const fileKeyPattern = /^F-[1-9][0-9]*$/iu;
+const probeOrigin = "https://lorebay.example.com";
+
+export function isFileKeyOrId(path: string): boolean {
+  return fileKeyPattern.test(path) || z.uuid().safeParse(path).success;
+}
+
+export function canRoundTripFilePath(name: string): boolean {
+  if (!name || isFileKeyOrId(name)) return false;
+  const parts = name.split("/");
+  if (parts.some((part) => !part || part === "." || part === "..")) {
+    return false;
+  }
+  try {
+    // Browser URL normalization collapses dot segments before FileRoute sees the path.
+    const path = routePath("file", {
+      namespace: "namespace",
+      space: "space",
+      path: name,
+    });
+    const normalized = URL.parse(path, probeOrigin);
+    if (!normalized || normalized.origin !== probeOrigin) return false;
+    const matched = matchRoute(normalized.pathname);
+    return matched?.id === "file" && matched.params.path === name;
+  } catch {
+    return false;
+  }
+}
+
 export function spaceFileTargetPath(
   file: {
     readonly key: string;
@@ -247,7 +277,11 @@ export function spaceFileTargetPath(
   },
   duplicates: ReadonlySet<string>,
 ): string {
-  return file.link || duplicates.has(file.name) ? file.key : file.name;
+  return file.link ||
+    duplicates.has(file.name) ||
+    !canRoundTripFilePath(file.name)
+    ? file.key
+    : file.name;
 }
 
 /** Picks a group's primary stored file and route destination for Latest results, if visible. */
