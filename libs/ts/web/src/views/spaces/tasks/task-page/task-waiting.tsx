@@ -14,6 +14,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Controls } from "./decision";
 import { AskForReview, AskSponsorDialog } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
+import { isUnrequestedDelivery } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
 import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
@@ -97,9 +98,10 @@ export function AskSponsor({
 }
 
 export function DeliveredActs({ view }: { view: TaskView }) {
+  const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   if (
-    view.scene.kind !== "delivered" ||
-    (!view.canAccept && !view.canRequestReview) ||
+    !isUnrequestedDelivery(view.scene) ||
+    (!view.canAccept && !canRequestReview) ||
     view.verdict ||
     view.reviewer
   )
@@ -118,7 +120,7 @@ export function DeliveredActs({ view }: { view: TaskView }) {
             Accept result
           </Button>
         )}
-        {view.canRequestReview && view.reviewers.length > 0 && (
+        {canRequestReview && (
           <AskForReview
             phone={view.phone}
             reviewers={view.reviewers}
@@ -276,7 +278,8 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
       ? ask.kind === "approval"
         ? "Decision recorded"
         : "Answered"
-      : (waitingOnReviewer ?? (ask.kind === "prompt" ? undefined : "Waiting on you"));
+      : (waitingOnReviewer ??
+        (ask.kind === "prompt" ? undefined : "Waiting on you"));
   return {
     id: ask.id,
     actor: view.embedded ? (
@@ -388,7 +391,14 @@ export function Side({
   if (view.historyRequest) return null;
   return (
     <aside className={css.side} aria-label="Task facts and decisions">
-      {!view.tight && (action || receipt) ? (
+      {!view.tight && view.taskConflictNotice && (
+        <WaitingNotice heading="Already updated">
+          <OutcomeLine
+            outcome={{ kind: "refused", message: view.taskConflictNotice }}
+          />
+        </WaitingNotice>
+      )}
+      {!view.tight && (action || receipt) && (
         <div className={css.decisionSlot} ref={rail}>
           <WaitingCard
             action={action}
@@ -397,15 +407,6 @@ export function Side({
             animate={view.animateVerdict}
           />
         </div>
-      ) : (
-        !view.tight &&
-        view.taskConflictNotice && (
-          <WaitingNotice heading="Already updated">
-            <OutcomeLine
-              outcome={{ kind: "refused", message: view.taskConflictNotice }}
-            />
-          </WaitingNotice>
-        )
       )}
       {retry}
       <NoReviewerCard view={view} />

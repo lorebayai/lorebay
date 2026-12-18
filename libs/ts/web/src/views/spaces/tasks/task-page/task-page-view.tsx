@@ -674,6 +674,7 @@ function TaskPage({
         <TaskBody view={view} compact />
         {!view.historyRequest && (
           <>
+            <NoReviewerCard view={view} />
             <DeliveredActs view={view} />
             <Facts view={view} />
           </>
@@ -736,7 +737,7 @@ function TaskPage({
   const additionalActions = (
     <>
       {phone && retry}
-      {phone && !waiting && !receipt && view.taskConflictNotice && (
+      {phone && view.taskConflictNotice && (
         <OutcomeLine
           outcome={{ kind: "refused", message: view.taskConflictNotice }}
         />

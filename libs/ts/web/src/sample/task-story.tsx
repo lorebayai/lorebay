@@ -27,6 +27,10 @@ import {
   type FileRecords,
 } from "../views/spaces/files/file-view/file-record";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
+import {
+  isUnrequestedDelivery,
+  type Tested,
+} from "../views/spaces/tasks/task-page/model";
 import type { Suggestion } from "../views/spaces/tasks/task-page/views";
 import { TaskPageView } from "../views/spaces/tasks/task-page/task-page-view";
 import type {
@@ -62,7 +66,13 @@ import { world } from "@lorebay/ui/story-data";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Tile } from "@lorebay/ui/tile";
 import { ChevronRight } from "lucide-react";
-import { useContext, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { sharedFrame } from "./frame";
 import {
   addressedTask,
@@ -86,7 +96,11 @@ import { faq } from "./task-documents";
 import { stepUpRecords } from "./people-step-up";
 import { firstReturn, review as crewResultAsk } from "./task-rows";
 import { linkedTaskStates, taskSample } from "./task";
-import { servedReleased, servedScenes } from "./task-served";
+import {
+  servedChoiceSnapshot,
+  servedReleased,
+  servedScenes,
+} from "./task-served";
 import { useServedCancel, useServedOutline } from "./task-served-session";
 import styles from "./task-story.module.css";
 
@@ -699,8 +713,16 @@ function TaskState({
   const [previewFile, setPreviewFile] = useState<string | null>(
     sample.previewFile ?? null,
   );
+  const served = Object.hasOwn(servedScenes, state);
   const [resultFile, setResultFile] = useState<string>();
   const [version, setVersion] = useState<number>(sample.version);
+  const [selectedChoice, setSelectedChoice] = useState<string>(
+    sample.resultChoices?.[0]?.key ?? "",
+  );
+  const servedSnapshot = served
+    ? servedChoiceSnapshot(state, selectedChoice)
+    : undefined;
+  const activeVersion = servedSnapshot?.version ?? version;
   const [chapter, setChapter] = useState(sample.chapter);
   const [dialog, setDialog] = useState<Verdict | null>(sample.dialog ?? null);
   const [mode, setMode] = useState<Mode>(sample.mode);
@@ -747,6 +769,7 @@ function TaskState({
     suggestions.length,
   );
   const [outcomes, setOutcomes] = useState<TestHistory>({});
+  const checkErrorFailed = useRef(false);
   const answerKey = `rowanfield-task-story:${state}:${sample.scene.key}`;
   const [localAnswer, setLocalAnswer] = useState(() =>
     initialAnswer(answerKey),
@@ -789,18 +812,19 @@ function TaskState({
           sub: question.status,
         }))
       : undefined;
+  const baseScene = servedSnapshot?.scene ?? sample.scene;
   const showing = answerController
     ? {
-        ...sample.scene,
-        ask: answerController.addressed ?? sample.scene.ask,
-        answerAlready: answerController.receipt ?? sample.scene.answerAlready,
+        ...baseScene,
+        ask: answerController.addressed ?? baseScene.ask,
+        answerAlready: answerController.receipt ?? baseScene.answerAlready,
         facts: [
-          ...sample.scene.facts,
+          ...baseScene.facts,
           ...(answerController.recordedFacts ?? []),
           ...(questionFacts ?? []),
         ],
       }
-    : sample.scene;
+    : baseScene;
   const currentScene: typeof showing = voidedVerdict
     ? {
         ...showing,
@@ -871,32 +895,34 @@ function TaskState({
           },
         }
       : currentScene;
-  const earlierVerdicts = record
-    ? [
-        ...Object.entries(record.resultVersions ?? {})
-          .sort(([a], [b]) => Number(b) - Number(a))
-          .flatMap(([value, result]) => {
-            const number = Number(value);
-            if (!result || number > version) return [];
-            const previous = result.priorVerdicts ?? [];
-            return result.decision && number < version
-              ? [
-                  taskVerdictHistory(
-                    result.decision,
-                    number,
-                    `decision:${value}`,
-                  ),
-                  ...previous,
-                ]
-              : previous;
-          }),
-        ...sample.earlierVerdicts.filter(
-          (past) =>
-            past.version < version &&
-            !record.resultVersions?.[past.version]?.decision,
-        ),
-      ]
-    : [...localPriorVerdicts, ...sample.earlierVerdicts];
+  const earlierVerdicts = servedSnapshot
+    ? servedSnapshot.earlierVerdicts
+    : record
+      ? [
+          ...Object.entries(record.resultVersions ?? {})
+            .sort(([a], [b]) => Number(b) - Number(a))
+            .flatMap(([value, result]) => {
+              const number = Number(value);
+              if (!result || number > version) return [];
+              const previous = result.priorVerdicts ?? [];
+              return result.decision && number < version
+                ? [
+                    taskVerdictHistory(
+                      result.decision,
+                      number,
+                      `decision:${value}`,
+                    ),
+                    ...previous,
+                  ]
+                : previous;
+            }),
+          ...sample.earlierVerdicts.filter(
+            (past) =>
+              past.version < version &&
+              !record.resultVersions?.[past.version]?.decision,
+          ),
+        ]
+      : [...localPriorVerdicts, ...sample.earlierVerdicts];
   const addressUnavailable =
     availability === "no-access" || availability === "not-found";
   const baseFrame = sharedFrame;
@@ -905,7 +931,6 @@ function TaskState({
     record?.readerFrame,
   );
   const webBase = useContext(FrameWebBase);
-  const served = Object.hasOwn(servedScenes, state);
   const frame = {
     ...baseFrame,
     ...record?.readerFrame,
@@ -1144,26 +1169,44 @@ function TaskState({
           : sample.reviewers
       }
       canRequestReview={
-        (record?.canAct ?? sample.canAct) &&
-        scene.kind === "delivered" &&
-        scene.viewer === scene.sponsor
+        sample.canRequestReview ??
+        ((record?.canAct ?? sample.canAct) &&
+          isUnrequestedDelivery(scene) &&
+          scene.viewer === scene.sponsor)
       }
-      canDecideResult={record?.canReview ?? sample.canAct}
+      canDecideResult={
+        record?.canReview ?? sample.canDecideResult ?? sample.canAct
+      }
       content={{
-        ...sample.content,
+        ...(servedSnapshot?.content ?? sample.content),
         history: outline?.history ?? sample.content.history,
-        now: sample.content.now && {
-          ...sample.content.now,
+        now: (servedSnapshot?.content ?? sample.content).now && {
+          ...(servedSnapshot?.content ?? sample.content).now,
           drafts:
             draftAddress === undefined
-              ? sample.content.now.drafts
-              : sample.content.now.drafts?.map((draft) => ({
-                  ...draft,
-                  href: draftAddress,
-                  url: undefined,
-                })),
+              ? (servedSnapshot?.content ?? sample.content).now?.drafts
+              : (servedSnapshot?.content ?? sample.content).now?.drafts?.map(
+                  (draft) => ({
+                    ...draft,
+                    href: draftAddress,
+                    url: undefined,
+                  }),
+                ),
           suggestions,
         },
+      }}
+      details={servedSnapshot?.details ?? sample.details}
+      confidence={
+        servedSnapshot ? servedSnapshot.confidence : sample.confidence
+      }
+      taskRecord={servedSnapshot?.taskRecord ?? sample.taskRecord}
+      selectedChoice={selectedChoice || undefined}
+      onSelectChoice={(choiceKey) => {
+        setSelectedChoice(choiceKey);
+        const choice = sample.resultChoices?.find(
+          ({ key }) => key === choiceKey,
+        );
+        if (choice) setVersion(choice.version);
       }}
       onSuggest={
         served
@@ -1201,7 +1244,7 @@ function TaskState({
       onPreviewFileChange={setPreviewFile}
       resultFile={resultFile}
       onResultFileChange={setResultFile}
-      version={version}
+      version={activeVersion}
       onVersionChange={setVersion}
       chapter={chapter}
       onChapterChange={setChapter}
@@ -1227,7 +1270,10 @@ function TaskState({
       showComments={showComments}
       onShowCommentsChange={setShowComments}
       verdict={verdict}
-      verdictReason={verdict ? localVerdict?.reason : recorded?.reason}
+      verdictReason={
+        servedSnapshot?.verdictReason ??
+        (verdict ? localVerdict?.reason : recorded?.reason)
+      }
       earlierVerdicts={earlierVerdicts}
       decidedNow={decidedNow}
       reviewer={reviewer}
@@ -1248,9 +1294,15 @@ function TaskState({
       voidedVerdict={voidedVerdict}
       undoable={answerRecord?.due !== undefined}
       tested={
-        record?.resultVersions?.[version]?.tested ??
-        outcomes[version] ??
-        (version === 1 ? sample.earlierTested : sample.tested)
+        record?.resultVersions?.[activeVersion]?.tested ??
+        outcomes[activeVersion] ??
+        servedSnapshot?.tested ??
+        (served || activeVersion !== 1 ? sample.tested : sample.earlierTested)
+      }
+      verifiedCount={
+        outcomes[activeVersion]
+          ? `${String(outcomes[activeVersion].filter(({ state }) => state === "passed").length)} of ${String(outcomes[activeVersion].length)} checked`
+          : (servedSnapshot?.verifiedCount ?? sample.verifiedCount)
       }
       stale={historical || sample.stale}
       latestVersion={
@@ -1389,27 +1441,61 @@ function TaskState({
           });
         else setReviewer(name);
       }}
-      onTest={(id, result, evidence, testedVersion) => {
-        const next = (
+      onTest={async (id, result, evidence, testedVersion) => {
+        if (state === "served-check-error") {
+          await new Promise((resolve) => window.setTimeout(resolve, 60));
+          if (!checkErrorFailed.current) {
+            checkErrorFailed.current = true;
+            return { ok: false, error: "Couldn’t save check. Try again." };
+          }
+        }
+        const source: readonly Tested[] =
           record?.resultVersions?.[testedVersion]?.tested ??
           outcomes[testedVersion] ??
-          (testedVersion === 1 ? sample.earlierTested : sample.tested)
-        ).map((item) =>
-          item.id !== id
-            ? item
-            : {
-                ...item,
-                state: result,
-                who: scene.viewer,
-                when: "just now",
-                words:
-                  evidence === ("evidence" in item ? item.evidence : undefined)
-                    ? undefined
-                    : evidence,
-              },
-        );
+          servedSnapshot?.tested ??
+          (served || testedVersion !== 1
+            ? sample.tested
+            : sample.earlierTested);
+        const next: Tested[] = source.map((item) => {
+          if (item.id !== id) return item;
+          const isLink =
+            !/[\s\p{Cc}]/u.test(evidence) && /^https?:\/\//iu.test(evidence);
+          const itemEvidence = item.evidence;
+          const explicitEvidence = isLink ? evidence : undefined;
+          const note = !isLink && evidence ? evidence : undefined;
+          const outcomeEvidence =
+            explicitEvidence ??
+            (result === "passed" && !note ? itemEvidence : undefined);
+          const priorOutcomes = item.outcomes ?? [];
+          const addedOutcome = {
+            id: `outcome-${String(priorOutcomes.length + 1)}`,
+            pass: result === "passed",
+            by: { kind: "person" as const, id: "reader", name: scene.viewer },
+            at: "just now",
+            evidence: outcomeEvidence,
+            note,
+            independent: true,
+          };
+          return {
+            ...item,
+            state: result,
+            stateLine:
+              result === "passed"
+                ? `${scene.viewer} checked this`
+                : `failure reported by ${scene.viewer}`,
+            who: scene.viewer,
+            when: "just now",
+            words:
+              note ??
+              (explicitEvidence && explicitEvidence !== itemEvidence
+                ? explicitEvidence
+                : undefined),
+            outcomes: [...priorOutcomes, addedOutcome],
+          };
+        });
         if (record?.onTestedChange) record.onTestedChange(testedVersion, next);
         else setOutcomes((prior) => ({ ...prior, [testedVersion]: next }));
+        return { ok: true };
       }}
       onCancel={(reason) => {
         if (servedCancel) servedCancel.send();

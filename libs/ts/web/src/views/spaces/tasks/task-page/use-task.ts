@@ -37,6 +37,7 @@ import type {
 } from "../../requests/step-up/step-up-view";
 import type { DecisionDetails } from "../../requests/request";
 import {
+  isUnrequestedDelivery,
   questionBindingKey,
   taskDeclineDetails,
   taskResultFor,
@@ -71,8 +72,7 @@ export type TaskApproval =
 
 export type TaskAnswer = { optionId: string; hold: true } | { text: string };
 export type TaskRequestOutcome =
-  | { ok: true }
-  | { ok: false; error: string; code?: string };
+  { ok: true } | { ok: false; error: string; code?: string; latest?: boolean };
 type TaskRequestAction<Args extends unknown[]> =
   | ((...args: Args) => void)
   | ((...args: Args) => TaskRequestOutcome | Promise<TaskRequestOutcome>);
@@ -122,11 +122,25 @@ export interface AnswerRecord {
 
 export interface EarlierVerdict {
   id?: string;
+  sequence?: number;
+  review?: "unreviewed" | "changes_requested" | "accepted" | "declined";
   who: string;
   version: number;
   when: string;
   words: string;
   channel: string;
+  reason?: string;
+  tag?: string;
+  declineReason?: string;
+  declineOfKey?: string;
+}
+
+export interface ResultChoice {
+  key: string;
+  label: string;
+  version: number;
+  attempt: number;
+  kind: "current" | "saved";
 }
 
 export type VoidedVerdict = EarlierVerdict & { mark: string };
@@ -187,14 +201,26 @@ export interface TaskPageViewProps extends SceneNavigation {
   fileComments?: readonly FileComment[];
   resultComments?: RecordComments;
   resultVersions?: readonly number[];
+  resultChoices?: readonly ResultChoice[];
+  selectedChoice?: string;
+  onSelectChoice?: (key: string) => void;
   versionPage?: {
     /** The version being read. */
     loading?: number;
     error?: string;
     onRetry: () => void;
   };
+  resultsPage?: {
+    hasMore: boolean;
+    loading: boolean;
+    error?: string;
+    onMore: () => void;
+    onRetry: () => void;
+  };
   reading?: ReviewReading;
   confidence?: { level: string; words: string };
+  returnReason?: string;
+  returnTag?: string;
   earlierVerdicts: readonly EarlierVerdict[];
   mode?: Mode;
   onModeChange?: (mode: Mode) => void;
@@ -215,6 +241,11 @@ export interface TaskPageViewProps extends SceneNavigation {
   onDialogChange: (dialog: Verdict | null) => void;
   initialCheck?: string;
   initialTestedRow?: string;
+  checkRecovery?: {
+    item: string;
+    version: number;
+    message: string;
+  };
   showComments?: boolean;
   onShowCommentsChange: (open: boolean) => void;
   verdict?: Verdict | null;
@@ -240,6 +271,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   reviewers: readonly string[];
   /** Items for the selected result version. */
   tested: readonly Tested[];
+  verifiedCount?: string;
   documents: readonly Doc[];
   files: readonly FileRecord[];
   planSheet: string;
@@ -270,12 +302,9 @@ export interface TaskPageViewProps extends SceneNavigation {
   onApproval?: TaskRequestAction<[ask: Ask, decision: TaskApproval]>;
   onUndoAnswer: TaskRequestAction<[ask: Ask, answer: AnswerRecord]>;
   onReview: (reviewer: string) => void;
-  onTest?: (
-    id: string,
-    result: "passed" | "failed",
-    evidence: string,
-    version: number,
-  ) => void;
+  onTest?: TaskRequestAction<
+    [id: string, result: "passed" | "failed", evidence: string, version: number]
+  >;
   onCancel: (reason: string) => void;
   onSuggest?: (words: string) => void;
   onWithdrawSuggestion?: (id: string) => void;
@@ -482,7 +511,10 @@ export function useTask(
     (props.canDecideResult ??
       (canAccept || (canAnswer && request?.kind === "verdict")));
   const canRequestReview =
-    canAct && props.canRequestReview === true && request?.kind !== "verdict";
+    canAct &&
+    props.canRequestReview === true &&
+    isUnrequestedDelivery(base) &&
+    request?.kind !== "verdict";
   const decisionAsk =
     canAct &&
     (canAnswer || request?.kind === "prompt") &&
@@ -1036,12 +1068,13 @@ export function useTask(
       props.onPreviewFileChange(null);
     },
     tested,
+    verifiedCount: props.verifiedCount,
     canCheck,
+    checkRecovery: props.checkRecovery,
     record(id: string, result: "passed" | "failed", words: string) {
       const item = tested.find((entry) => entry.id === id);
-      const evidence = words.trim() || item?.evidence;
-      if (canCheck && item && evidence)
-        props.onTest?.(id, result, evidence, version);
+      if (!canCheck || !item) return;
+      return props.onTest?.(id, result, words.trim(), version);
     },
     headline:
       verdict || base.word === "Returned" || base.word === "Accepted"

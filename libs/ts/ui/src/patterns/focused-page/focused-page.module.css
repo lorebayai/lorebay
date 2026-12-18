@@ -17,7 +17,7 @@
 }
 
 .page[data-width="wide"] {
-  --focused-page-width: 640px;
+  --focused-page-width: 680px;
 }
 
 .page[data-appearance="record"] {

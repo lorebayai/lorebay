@@ -3,6 +3,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -15,13 +16,16 @@ import {
   taskResultPage,
   type TaskCheckpoint,
   type TaskDetail,
+  type TaskResult,
   type TaskResultVersion,
+  type VerifiedItemResponse,
 } from "../../api/tasks";
 import { newIdempotencyKey } from "../../shell/action-result";
 import type { Ask } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
 import type {
   AnswerRecord,
+  ResultChoice,
   TaskAnswer,
   TaskApproval,
   TaskRequestOutcome,
@@ -159,60 +163,329 @@ export function useTaskOutline(
 }
 
 type ResultsRead = {
+  scope: string;
   rows: readonly TaskResultVersion[];
   /** Undefined before the first page, null after the last. */
   cursor?: string | null;
+  firstLoaded: boolean;
+  stale: boolean;
 };
 
-export function useResultVersions(source: TaskSource, task: TaskDetail) {
+type VerifiedPatch = {
+  key: string;
+  items: ReadonlyMap<string, VerifiedItemResponse>;
+  verifiedCount?: string;
+};
+
+function mergeResultRows(
+  current: readonly TaskResultVersion[],
+  added: readonly TaskResultVersion[],
+) {
+  const byVersion = new Map<number, TaskResultVersion>();
+  for (const row of current) byVersion.set(row.version, row);
+  for (const row of added) byVersion.set(row.version, row);
+  return [...byVersion.values()].sort((a, b) => b.version - a.version);
+}
+
+export function resultChoices(task: TaskDetail): ResultChoice[] {
+  if (task.state === "planned" || task.result_version === 0) return [];
+  const saved: ResultChoice[] = Array.from(
+    { length: task.result_version },
+    (_, index) => {
+      const version = task.result_version - index;
+      return {
+        key: `saved:${String(version)}`,
+        label:
+          version >= 2
+            ? `Attempt ${String(version)} · Version ${String(version)}`
+            : `Version ${String(version)}`,
+        version,
+        attempt: version,
+        kind: "saved",
+      };
+    },
+  );
+  if (task.state !== "done") {
+    return [
+      {
+        key: "current",
+        label: `Attempt ${String(task.attempt)} · Current`,
+        version: 0,
+        attempt: task.attempt,
+        kind: "current",
+      },
+      ...saved,
+    ];
+  }
+  return saved;
+}
+
+export function useResultVersions(
+  source: TaskSource,
+  task: TaskDetail,
+  tab: TaskPageViewProps["tab"] = "result",
+) {
   const newest = task.result_version;
+  const scope = `${task.task_id}:${String(newest)}`;
+  const choices = resultChoices(task);
   const [chosen, setChosen] = useState<number>();
-  const [read, setRead] = useState<ResultsRead>({ rows: [] });
+  const [read, setRead] = useState<ResultsRead>({
+    scope: task.task_id,
+    rows: [],
+    firstLoaded: false,
+    stale: false,
+  });
   const [loading, setLoading] = useState<number>();
   const [failure, setFailure] = useState<{ version: number; words: string }>();
-  const pending = useRef(false);
-  const older = read.rows.find(({ version }) => version === chosen);
+  const [moreStatus, setMoreStatus] = useState<"idle" | "loading" | "failed">(
+    "idle",
+  );
+  const [moreError, setMoreError] = useState<string>();
+  const [verifiedPatch, setVerifiedPatch] = useState<VerifiedPatch>();
+  const [tracked, setTracked] = useState({ task, generation: 0 });
+  const [followLatest, setFollowLatest] = useState(false);
+  const inFlight = useRef<{ seq: number; scope: string } | null>(null);
+  const seqRef = useRef(tracked.generation);
+  const activeScopeRef = useRef(scope);
 
-  async function onChoose(version: number) {
-    if (pending.current) return;
+  if (tracked.task !== task) {
+    setTracked({ task, generation: tracked.generation + 1 });
+    if (read.scope !== task.task_id) {
+      setChosen(undefined);
+      setFollowLatest(false);
+      setRead({
+        scope: task.task_id,
+        rows: [],
+        firstLoaded: false,
+        stale: false,
+      });
+      setLoading(undefined);
+      setFailure(undefined);
+      setMoreStatus("idle");
+      setMoreError(undefined);
+      setVerifiedPatch(undefined);
+    } else {
+      // Server refresh invalidates cached checks, verdicts, and prior request spinners.
+      setLoading(undefined);
+      setFailure(undefined);
+      setMoreStatus("idle");
+      setMoreError(undefined);
+      setVerifiedPatch(undefined);
+      if (followLatest) {
+        setFollowLatest(false);
+        if (task.state === "done") {
+          setChosen(undefined);
+        } else if (task.result_version > 0) {
+          setChosen(task.result_version);
+        }
+      }
+      if (!read.stale || read.firstLoaded) {
+        setRead((prior) =>
+          prior.stale && !prior.firstLoaded
+            ? prior
+            : { ...prior, stale: true, firstLoaded: false },
+        );
+      }
+    }
+  }
+
+  useLayoutEffect(() => {
+    seqRef.current = tracked.generation;
+    activeScopeRef.current = scope;
+  }, [tracked.generation, scope]);
+
+  function isPending() {
+    return (
+      inFlight.current !== null &&
+      inFlight.current.seq === seqRef.current &&
+      inFlight.current.scope === activeScopeRef.current
+    );
+  }
+
+  const preferFreshDone =
+    task.state === "done" && (chosen === undefined || chosen === newest);
+  const chosenSavedVersion = preferFreshDone ? undefined : chosen;
+  const rawChosenRow =
+    chosenSavedVersion === undefined
+      ? undefined
+      : read.rows.find(({ version }) => version === chosenSavedVersion);
+
+  function applyRowVerifiedPatch(
+    row: TaskResultVersion | undefined,
+  ): TaskResultVersion | undefined {
+    if (
+      !row ||
+      !verifiedPatch ||
+      verifiedPatch.key !== `${scope}:${String(row.version)}`
+    )
+      return row;
+    return {
+      ...row,
+      result: {
+        ...row.result,
+        verified_count:
+          verifiedPatch.verifiedCount ?? row.result.verified_count,
+        verified: row.result.verified.map(
+          (entry) => verifiedPatch.items.get(entry.key) ?? entry,
+        ),
+      },
+    };
+  }
+
+  function applyCurrentVerifiedPatch(
+    current: TaskResult | null,
+  ): TaskResult | null {
+    if (
+      !current ||
+      !verifiedPatch ||
+      verifiedPatch.key !== `${scope}:${String(newest)}`
+    )
+      return current;
+    return {
+      ...current,
+      verified_count: verifiedPatch.verifiedCount ?? current.verified_count,
+      verified: current.verified.map(
+        (entry) => verifiedPatch.items.get(entry.key) ?? entry,
+      ),
+    };
+  }
+
+  const selectedRow = applyRowVerifiedPatch(rawChosenRow);
+
+  async function fetchVersionPage(
+    cursor: string | undefined,
+  ): Promise<z.output<typeof taskResultPage> | undefined> {
+    const callSeq = seqRef.current;
+    const callScope = activeScopeRef.current;
+    const page = await readPage(source, "task-results", taskResultPage, cursor);
+    if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
+      return undefined;
+    return page;
+  }
+
+  async function loadFirstPage() {
+    if (isPending()) return;
+    const callSeq = seqRef.current;
+    const callScope = activeScopeRef.current;
+    inFlight.current = { seq: callSeq, scope: callScope };
+    setMoreStatus("loading");
+    setMoreError(undefined);
+    try {
+      const page = await fetchVersionPage(undefined);
+      if (!page) return;
+      setRead((prior) => ({
+        scope: task.task_id,
+        rows: prior.stale
+          ? mergeResultRows([], page.items)
+          : mergeResultRows(prior.rows, page.items),
+        cursor: page.next_cursor,
+        firstLoaded: true,
+        stale: false,
+      }));
+      setMoreStatus("idle");
+    } catch {
+      if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
+        return;
+      setMoreStatus("failed");
+      setMoreError("Couldn’t load earlier verdicts.");
+    } finally {
+      if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
+        inFlight.current = null;
+      }
+    }
+  }
+
+  async function loadMore() {
+    if (isPending() || read.cursor === null) return;
+    if (!read.firstLoaded || read.cursor === undefined) {
+      await loadFirstPage();
+      return;
+    }
+    const callSeq = seqRef.current;
+    const callScope = activeScopeRef.current;
+    inFlight.current = { seq: callSeq, scope: callScope };
+    setMoreStatus("loading");
+    setMoreError(undefined);
+    try {
+      const page = await fetchVersionPage(read.cursor);
+      if (!page) return;
+      setRead((prior) => ({
+        scope: task.task_id,
+        rows: mergeResultRows(prior.rows, page.items),
+        cursor: page.next_cursor,
+        firstLoaded: true,
+        stale: false,
+      }));
+      setMoreStatus("idle");
+    } catch {
+      if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
+        return;
+      setMoreStatus("failed");
+      setMoreError("Couldn’t load more verdicts.");
+    } finally {
+      if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
+        inFlight.current = null;
+      }
+    }
+  }
+
+  async function onChoose(version: number | "current") {
+    if (isPending()) return;
     setFailure(undefined);
-    if (version === newest) {
+    if (version === "current") {
       setChosen(undefined);
       return;
     }
-    if (read.rows.some((row) => row.version === version)) {
+    if (task.state === "done" && version === newest) {
+      setChosen(undefined);
+      return;
+    }
+    if (!read.stale && read.rows.some((row) => row.version === version)) {
       setChosen(version);
       return;
     }
-    pending.current = true;
+    const callSeq = seqRef.current;
+    const callScope = activeScopeRef.current;
+    inFlight.current = { seq: callSeq, scope: callScope };
     setLoading(version);
-    let { rows, cursor } = read;
+    let rows = read.stale ? [] : read.rows;
+    const baseCursor = read.stale ? undefined : read.cursor;
     const oldest = rows.at(-1)?.version;
     // Versions saved since the last read come before its cursor, so read from the newest again.
     let next =
       oldest !== undefined && version > oldest
         ? undefined
-        : (cursor ?? undefined);
+        : (baseCursor ?? undefined);
+    let cursor = baseCursor;
     try {
       for (;;) {
-        const page = await readPage(
-          source,
-          "task-results",
-          taskResultPage,
-          next,
-        );
-        const added = new Map(
-          [...rows, ...page.items].map((row) => [row.version, row]),
-        );
-        rows = [...added.values()].sort((a, b) => b.version - a.version);
-        if (page.items.at(-1)?.version === rows.at(-1)?.version)
+        const page = await fetchVersionPage(next);
+        if (!page) return;
+        rows = mergeResultRows(rows, page.items);
+        if (
+          page.items.at(-1)?.version === rows.at(-1)?.version ||
+          next === undefined
+        )
           cursor = page.next_cursor;
-        setRead({ rows, cursor });
         if (rows.some((row) => row.version === version)) {
+          setRead({
+            scope: task.task_id,
+            rows,
+            cursor,
+            firstLoaded: true,
+            stale: false,
+          });
           setChosen(version);
           break;
         }
         if (page.next_cursor === null) {
+          setRead({
+            scope: task.task_id,
+            rows,
+            cursor,
+            firstLoaded: true,
+            stale: false,
+          });
           setFailure({
             version,
             words: `Couldn’t find version ${String(version)}.`,
@@ -222,15 +495,104 @@ export function useResultVersions(source: TaskSource, task: TaskDetail) {
         next = page.next_cursor;
       }
     } catch {
+      if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
+        return;
       setFailure({
         version,
         words: `Couldn’t load version ${String(version)}.`,
       });
     } finally {
-      pending.current = false;
-      setLoading(undefined);
+      if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
+        inFlight.current = null;
+        setLoading(undefined);
+      }
     }
   }
+
+  const refreshHistoryOnDetails = useEffectEvent(() => {
+    void loadFirstPage();
+  });
+
+  const reloadChosenOnRefresh = useEffectEvent((target: number) => {
+    void onChoose(target);
+  });
+
+  const hasEarlierHistory = task.state === "done" ? newest > 1 : newest >= 1;
+
+  useEffect(() => {
+    if (
+      tab !== "details" ||
+      !hasEarlierHistory ||
+      read.firstLoaded ||
+      (chosenSavedVersion !== undefined && read.stale)
+    )
+      return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) refreshHistoryOnDetails();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    tab,
+    hasEarlierHistory,
+    read.firstLoaded,
+    chosenSavedVersion,
+    read.stale,
+    tracked.generation,
+  ]);
+
+  useEffect(() => {
+    if (chosenSavedVersion === undefined || !read.stale) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) reloadChosenOnRefresh(chosenSavedVersion);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [chosenSavedVersion, read.stale, tracked.generation]);
+
+  function applyVerifiedItem(
+    version: number,
+    item: VerifiedItemResponse,
+    verifiedCount: string,
+  ) {
+    const patchKey = `${scope}:${String(version)}`;
+    setVerifiedPatch((prior) => {
+      const nextMap =
+        prior && prior.key === patchKey ? new Map(prior.items) : new Map();
+      nextMap.set(item.key, item);
+      return { key: patchKey, items: nextMap, verifiedCount };
+    });
+    setRead((prior) => ({
+      ...prior,
+      rows: prior.rows.map((row) =>
+        row.version !== version
+          ? row
+          : {
+              ...row,
+              result: {
+                ...row.result,
+                verified_count: verifiedCount,
+                verified: row.result.verified.map((existing) =>
+                  existing.key === item.key ? item : existing,
+                ),
+              },
+            },
+      ),
+    }));
+  }
+
+  const selectedChoice =
+    chosenSavedVersion !== undefined
+      ? `saved:${String(chosenSavedVersion)}`
+      : task.state === "done"
+        ? newest > 0
+          ? `saved:${String(newest)}`
+          : undefined
+        : choices[0]?.key;
 
   const versionPage: TaskPageViewProps["versionPage"] = {
     loading,
@@ -239,13 +601,60 @@ export function useResultVersions(source: TaskSource, task: TaskDetail) {
       if (failure) void onChoose(failure.version);
     },
   };
+
+  const resultsPage: TaskPageViewProps["resultsPage"] = hasEarlierHistory
+    ? {
+        hasMore: Boolean(read.cursor),
+        loading: moreStatus === "loading",
+        error: moreError,
+        onMore: () => {
+          void loadMore();
+        },
+        onRetry: () => {
+          if (read.firstLoaded) void loadMore();
+          else void loadFirstPage();
+        },
+      }
+    : undefined;
+
   return {
-    version: older?.version ?? newest,
-    result: older?.result ?? task.result,
+    version: chosenSavedVersion ?? (task.state === "done" ? newest : 0),
+    selectedChoice,
+    resultChoices: choices,
+    selectedRow,
+    historyRows: read.rows,
+    result:
+      chosenSavedVersion !== undefined
+        ? (selectedRow?.result ?? null)
+        : task.state === "done"
+          ? applyCurrentVerifiedPatch(task.result)
+          : task.result,
     versionPage,
+    resultsPage,
     onVersionChange: (version: number) => {
+      setFollowLatest(false);
       void onChoose(version);
     },
+    onSelectChoice: (key: string) => {
+      setFollowLatest(false);
+      if (key === "current") {
+        void onChoose("current");
+        return;
+      }
+      if (key.startsWith("saved:")) {
+        const num = Number(key.slice("saved:".length));
+        if (Number.isInteger(num) && num > 0) void onChoose(num);
+      }
+    },
+    selectLatest: () => {
+      setFollowLatest(true);
+      if (task.state === "done") {
+        setChosen(undefined);
+      } else if (task.result_version > 0) {
+        void onChoose(task.result_version);
+      }
+    },
+    applyVerifiedItem,
   };
 }
 

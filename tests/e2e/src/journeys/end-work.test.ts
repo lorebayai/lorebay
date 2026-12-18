@@ -428,7 +428,9 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
         taskPage.waitingCard().getByText(/Answered Keep self-hosted/u),
       ).toBeVisible();
       await expect(
-        taskPage.waitingCard().getByRole("button", { name: "Undo", exact: true }),
+        taskPage
+          .waitingCard()
+          .getByRole("button", { name: "Undo", exact: true }),
       ).toBeVisible();
       await taskPage.undoHeldQuestion("Keep self-hosted");
 
@@ -482,9 +484,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       await taskPage.expectState("Working");
       await expect(
         session.page.locator('[data-outcome="refused"]'),
-      ).toContainText(
-        /Nothing new was recorded\..*was already declined/u,
-      );
+      ).toContainText(/Nothing new was recorded\..*was already declined/u);
 
       await toolWrite(agent, "ask_approval", {
         space_id: space.id,

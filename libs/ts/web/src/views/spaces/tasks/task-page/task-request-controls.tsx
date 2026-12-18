@@ -69,10 +69,7 @@ export function TaskApprovalEvidence({
     Boolean(goal || gate);
   if (!hasDetails) return null;
   return (
-    <div
-      className={css.evidence}
-      data-confirmation={confirmation || undefined}
-    >
+    <div className={css.evidence} data-confirmation={confirmation || undefined}>
       {values && values.length > 0 ? (
         <dl className={css.values}>
           {values.map(({ name, value }, index) => (
@@ -112,7 +109,13 @@ export function TaskApprovalEvidence({
   );
 }
 
-export function TaskQuestionControls({ view, ask }: { view: TaskView; ask: Ask }) {
+export function TaskQuestionControls({
+  view,
+  ask,
+}: {
+  view: TaskView;
+  ask: Ask;
+}) {
   const answer = view.answerRecord;
   const actor = useTaskActor(ask.who);
   const receipt = useRef<HTMLSpanElement>(null);
@@ -194,11 +197,7 @@ export function TaskQuestionControls({ view, ask }: { view: TaskView; ask: Ask }
           ) : (
             <div className={css.answerReceipt}>
               {(() => {
-                const detail = [
-                  view.scene.viewer,
-                  answer.date,
-                  answer.channel,
-                ]
+                const detail = [view.scene.viewer, answer.date, answer.channel]
                   .filter(Boolean)
                   .join(" · ");
                 return (
@@ -402,10 +401,7 @@ export function ReadOnlyTaskRequestDetail({
     );
   }
   const options = ask.options?.length ? (
-    <ul
-      className={css.readOnlyOptions}
-      data-compact={compact || undefined}
-    >
+    <ul className={css.readOnlyOptions} data-compact={compact || undefined}>
       {ask.options.map(({ id, label, recommended }) => (
         <li key={id}>
           {label}

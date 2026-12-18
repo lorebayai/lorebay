@@ -35,12 +35,28 @@ export function TitleTools({ view }: { view: TaskView }) {
   const comments = verdictOnly ? 0 : view.comments;
   const canCancelTask = !verdictOnly && view.canCancelTask;
   const loadingVersion = view.versionPage?.loading;
+  const choices =
+    view.resultChoices ??
+    view.resultVersions?.map((version) => ({
+      key: `saved:${String(version)}`,
+      label: `Version ${String(version)}`,
+      version,
+      attempt: version,
+      kind: "saved" as const,
+    })) ??
+    [];
+  const activeChoiceKey =
+    view.selectedChoice ??
+    (view.version > 0
+      ? `saved:${String(view.version)}`
+      : (choices[0]?.key ?? ""));
+  const activeChoice =
+    choices.find(({ key }) => key === activeChoiceKey) ?? choices[0];
   const showTools =
     !view.historyRequest &&
     Boolean(
-      view.resultComments ||
-      view.resultVersions?.length ||
-      comments ||
+      (!verdictOnly && (view.resultComments || choices.length > 1)) ||
+      comments > 0 ||
       link ||
       canCancelTask ||
       view.supplementVerdicts,
@@ -71,48 +87,51 @@ export function TitleTools({ view }: { view: TaskView }) {
       data-phone={view.phone || undefined}
       data-result-comments={Boolean(view.resultComments) || undefined}
       data-extra-result-actions={
-        Boolean(
-          view.resultComments &&
-          (comments || (view.resultVersions?.length ?? 0) > 1),
-        ) || undefined
+        Boolean(view.resultComments && (comments || choices.length > 1)) ||
+        undefined
       }
     >
-      {!verdictOnly &&
-        view.resultVersions &&
-        view.resultVersions.length > 1 && (
-          <>
-            <Select
-              value={String(view.version)}
-              readOnly={loadingVersion !== undefined}
-              onValueChange={(value) => {
-                const version = Number(value);
-                if (view.resultVersions?.includes(version))
-                  view.onVersionChange(version);
-              }}
+      {!verdictOnly && choices.length > 1 && (
+        <>
+          <Select
+            value={activeChoice?.key ?? ""}
+            readOnly={loadingVersion !== undefined}
+            onValueChange={(value) => {
+              if (!value) return;
+              const picked = choices.find(({ key }) => key === value);
+              if (!picked) return;
+              if (view.onSelectChoice) {
+                view.onSelectChoice(picked.key);
+              } else {
+                view.onVersionChange(picked.version);
+              }
+            }}
+          >
+            <SelectTrigger
+              className={css.version}
+              aria-label="Result version"
+              data-result-version=""
             >
-              <SelectTrigger
-                className={css.version}
-                aria-label="Result version"
-                data-result-version=""
-              >
-                <SelectValue>Version {view.version}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectList>
-                  {view.resultVersions.map((version) => (
-                    <SelectItem key={version} value={String(version)}>
-                      Version {version}
-                    </SelectItem>
-                  ))}
-                </SelectList>
-              </SelectContent>
-            </Select>
-            <VisuallyHidden role="status">
-              {loadingVersion !== undefined &&
-                `Loading version ${String(loadingVersion)}`}
-            </VisuallyHidden>
-          </>
-        )}
+              <SelectValue>
+                {activeChoice?.label ?? `Version ${String(view.version)}`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectList>
+                {choices.map((choice) => (
+                  <SelectItem key={choice.key} value={choice.key}>
+                    {choice.label}
+                  </SelectItem>
+                ))}
+              </SelectList>
+            </SelectContent>
+          </Select>
+          <VisuallyHidden role="status">
+            {loadingVersion !== undefined &&
+              `Loading version ${String(loadingVersion)}`}
+          </VisuallyHidden>
+        </>
+      )}
       {view.resultComments && !verdictOnly && (
         <Button
           variant="ghost"
@@ -168,7 +187,8 @@ export function TitleTools({ view }: { view: TaskView }) {
                     (!view.decisionAsk &&
                       (view.scene.kind === "result" ||
                         (view.scene.kind === "delivered" &&
-                          view.scene.word === "To review")))) && (
+                          (view.scene.word === "To review" ||
+                            view.scene.word === "Waiting on you"))))) && (
                     <MenuItem
                       onSelect={() => {
                         view.showVerdictDialog("accepted");

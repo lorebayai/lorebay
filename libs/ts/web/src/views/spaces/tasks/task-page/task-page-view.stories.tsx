@@ -1875,7 +1875,9 @@ export const QuestionHeldReload: Story = {
 export const QuestionHeldReloadPhone: Story = {
   name: "Waiting · active 10s Undo bar on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => <DecisionHarness mode="question" phone initialHeld initialOpen />,
+  render: () => (
+    <DecisionHarness mode="question" phone initialHeld initialOpen />
+  ),
 };
 
 export const QuestionConflictRefusal: Story = {
@@ -1907,5 +1909,265 @@ export const ApprovalReadOnly: Story = {
     await expect(
       page.queryByRole("button", { name: "Approve" }),
     ).not.toBeInTheDocument();
+  },
+};
+
+export const ReviewAsViewer: Story = {
+  name: "Review as a Viewer",
+  args: { state: "served-viewer" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await waitFor(async () => {
+      await expect(view.getByText("Miles Carter checked this")).toBeVisible();
+      await expect(view.getByText(/says it passes/u)).toBeVisible();
+      await expect(view.getByText("not run")).toBeVisible();
+      await expect(
+        view.getByText("failure reported by Priya Nair"),
+      ).toBeVisible();
+    });
+    await userEvent.click(
+      view.getByRole("button", {
+        name: /Sidebar navigation order matches help center index/u,
+      }),
+    );
+    await waitFor(async () => {
+      await expect(view.getByText("Miles Carter")).toBeVisible();
+      await expect(
+        view.getByText(/Confirmed against routes\.json on staging/u),
+      ).toBeVisible();
+    });
+    await userEvent.click(
+      view.getByRole("button", {
+        name: /Long verification report resolves for all onboarding pages/u,
+      }),
+    );
+    await waitFor(async () => {
+      await expect(
+        view.getByRole("link", {
+          name: /long-verification-run-report-output\.html/u,
+        }),
+      ).toBeVisible();
+    });
+    await userEvent.click(
+      view.getByRole("button", {
+        name: /Support hours banner matches weekday schedule/u,
+      }),
+    );
+    await waitFor(async () => {
+      await expect(view.getByText("Priya Nair")).toBeVisible();
+    });
+    await expect(
+      view.queryByRole("button", { name: "Check this" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      view.queryByRole("button", {
+        name: /^(Accept|Request changes|Decline)/u,
+      }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const ReviewAsViewerPanel: Story = {
+  name: "Review as a Viewer · panel",
+  args: { state: "served-viewer-panel" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await waitFor(async () => {
+      await expect(view.getByText("Miles Carter checked this")).toBeVisible();
+      await expect(view.getByText(/says it passes/u)).toBeVisible();
+    });
+    await userEvent.click(
+      view.getByRole("button", {
+        name: /Sidebar navigation order matches help center index/u,
+      }),
+    );
+    await waitFor(async () => {
+      await expect(view.getByText("Miles Carter")).toBeVisible();
+    });
+    await expect(
+      view.queryByRole("button", { name: "Check this" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const ReviewAsViewerPhone: Story = {
+  name: "Review as a Viewer on a phone",
+  args: { state: "served-viewer", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: ReviewAsViewer.play,
+};
+
+export const PanelNoReviewer: Story = {
+  name: "Side panel · no reviewer yet",
+  args: { state: "served-panel-no-reviewer" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    await expect(
+      await view.findByRole("region", { name: "No reviewer yet" }),
+    ).toBeVisible();
+    await expect(
+      view.getByText(/No reviewer has been requested yet/u),
+    ).toBeVisible();
+  },
+};
+
+export const TestedNoneStated: Story = {
+  name: "Tested · none stated",
+  args: { state: "served-empty-tested" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    await expect(await view.findByText("None stated")).toBeVisible();
+  },
+};
+
+export const CompareAttempts: Story = {
+  name: "Compare attempts",
+  args: { state: "served-compare" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
+        1,
+      );
+      await expect(view.getByText("Waiting on you")).toBeVisible();
+    });
+    await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
+    await expect(
+      view.queryByRole("region", { name: "No review asked" }),
+    ).not.toBeInTheDocument();
+    const versionSelect = await view.findByRole("combobox", {
+      name: "Result version",
+    });
+    await expect(versionSelect).toHaveTextContent("Attempt 2 · Version 2");
+    await userEvent.click(versionSelect);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Version 1" }),
+    );
+    await waitFor(async () => {
+      await expect(view.getAllByText("Lark").length).toBeGreaterThanOrEqual(1);
+      await expect(view.getByText("Returned")).toBeVisible();
+      await expect(
+        view.getByText(/Needs the live staging link/u),
+      ).toBeVisible();
+    });
+    await expect(
+      view.queryByRole("region", { name: "No review asked" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(versionSelect);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Attempt 2 · Version 2" }),
+    );
+    await waitFor(async () => {
+      await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
+        1,
+      );
+    });
+  },
+};
+
+export const CompareAttemptsPhone: Story = {
+  name: "Compare attempts on a phone",
+  args: { state: "served-compare", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: CompareAttempts.play,
+};
+
+export const NewAttemptInProgress: Story = {
+  name: "A new attempt in progress",
+  args: { state: "served-rework" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await view.findByText("Working")).toBeVisible();
+    await expect(view.getByText(/Needs the live staging link/u)).toBeVisible();
+    const versionSelect = await view.findByRole("combobox", {
+      name: "Result version",
+    });
+    await userEvent.click(versionSelect);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Version 1" }),
+    );
+    await waitFor(async () => {
+      await expect(view.getAllByText("Lark").length).toBeGreaterThanOrEqual(1);
+      await expect(
+        view.queryByText(/Re-running staging redirect smoke tests/u),
+      ).not.toBeInTheDocument();
+    });
+    await userEvent.click(view.getByRole("tab", { name: /Tested/u }));
+    await userEvent.click(
+      await view.findByRole("button", {
+        name: /Portal staging link resolves for signed-in support agents/u,
+      }),
+    );
+    await expect(
+      await view.findByRole("button", { name: "Check this" }),
+    ).toBeEnabled();
+    await expect(
+      view.queryByRole("region", { name: "No review asked" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const NewAttemptInProgressPhone: Story = {
+  name: "A new attempt in progress on a phone",
+  args: { state: "served-rework", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: NewAttemptInProgress.play,
+};
+
+async function submitFailedCheck({
+  canvasElement,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
+  const view = within(canvasElement);
+  await userEvent.click(await view.findByRole("button", { name: "Fail" }));
+  const note = await view.findByRole("textbox");
+  await userEvent.type(note, "Staging link returned 404 after redirect.");
+  const submit = view.getByRole("button", { name: "Record failure" });
+  await userEvent.click(submit);
+  await waitFor(async () => {
+    await expect(submit).toHaveAttribute("aria-busy", "true");
+  });
+  const error = await view.findByText("Couldn’t save check. Try again.");
+  await expect(error).toBeVisible();
+  await expect(note).toHaveValue("Staging link returned 404 after redirect.");
+  return { view, submit };
+}
+
+export const CheckCouldNotBeSaved: Story = {
+  name: "Check could not be saved",
+  args: { state: "served-check-error" },
+  async play(context) {
+    const { view } = await submitFailedCheck(context);
+    await expect(view.getByText("Waiting on you")).toBeVisible();
+    await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
+    await expect(
+      view.queryByRole("region", { name: "No review asked" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const CheckCouldNotBeSavedPhone: Story = {
+  name: "Check could not be saved on a phone",
+  args: { state: "served-check-error", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: CheckCouldNotBeSaved.play,
+};
+
+export const CheckSavedAfterRetry: Story = {
+  name: "Check could not be saved · saved on retry",
+  args: { state: "served-check-error" },
+  async play(context) {
+    const { view, submit } = await submitFailedCheck(context);
+    await context.userEvent.click(submit);
+    await waitFor(async () => {
+      await expect(
+        view.getByText("failure reported by Elena Ortiz"),
+      ).toBeVisible();
+      await expect(
+        view.getByText(/Staging link returned 404 after redirect\./u),
+      ).toBeVisible();
+    });
   },
 };

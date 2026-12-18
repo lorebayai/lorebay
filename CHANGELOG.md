@@ -8,6 +8,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Serves `/[namespace]/settings/agents` for administrators (`manage_agents`),
+  showing organization agents, live status and connection filters, disconnection
+  reviews (naming sponsors and keeping the runtime line without a stop prompt
+  for multi-agent or another sponsor's disconnection), and past resolved
+  approval requests, and serves `/auth/connector/claude-app` and
+  `/auth/connector/chatgpt` for any visitor with copyable setup values and
+  instructions.
 - **Breaking (schema):** `space_person` adds `context_owner`, `member` adds
   human-only `context_revision`, `idempotency_run` adds `erasure_entry_id`,
   storage `erasure_tombstones` and `purge_rows` checks allow
@@ -73,6 +80,11 @@ that depends on a crate under `libs/rust/` can observe.
 - The Tasks list shows the `To review` and `Returned` groups from live task
   summaries, displaying each review request's wait age, longest group wait,
   returned reasons, and paginated disclosure beyond two rows.
+- Task pages and side panels show attempt and result version selection across
+  `To review`, `Delivered`, `No reviewer yet`, `Accepted`, `Returned`,
+  `Declined`, and rework states, preserve all check outcomes and prior
+  verdicts in history, and record reader verification checks on the latest
+  saved result via `POST .../verified/{item}/verify`.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,

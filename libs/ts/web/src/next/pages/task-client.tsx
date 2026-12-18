@@ -2,7 +2,7 @@
 
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { TaskDetail, TaskRequestDetail } from "../../api/tasks";
 import {
@@ -30,6 +30,7 @@ import {
   useTaskOutline,
 } from "./task-session";
 import { waitingRequestsForReader } from "./task-request";
+import { useTaskReview } from "./use-task-review";
 import { usePhone } from "./use-phone";
 
 const noop = () => {};
@@ -74,7 +75,7 @@ export function TaskClient({
   const [chapter, setChapter] = useState<number>();
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [syncedAskKey, setSyncedAskKey] = useState<string>();
-  const task = newestTask(first, answered);
+  const task = useMemo(() => newestTask(first, answered), [first, answered]);
   const source = {
     webBase,
     namespace: scene.namespace,
@@ -82,13 +83,40 @@ export function TaskClient({
     task: task.task_id,
   };
   const { checkpoints, historyPage } = useTaskOutline(source, task, setChapter);
-  const { version, result, versionPage, onVersionChange } = useResultVersions(
-    source,
-    task,
-  );
+  const {
+    version,
+    selectedChoice,
+    resultChoices,
+    selectedRow,
+    historyRows,
+    result,
+    versionPage,
+    resultsPage,
+    onVersionChange,
+    onSelectChoice,
+    selectLatest,
+    applyVerifiedItem,
+  } = useResultVersions(source, task, tab);
   const permissions = scene.navigation.permissions;
   const writable = permissions?.has("write_content") ?? false;
   const canAct = writable && canActInSpace(space);
+  const allowCheck =
+    writable &&
+    reader !== undefined &&
+    canActInSpace(space) &&
+    version === task.result_version &&
+    task.result_version > 0;
+  const { onTest, checkRecovery, clearCheckRecovery } = useTaskReview(
+    source,
+    allowCheck,
+    task.result_version,
+    {
+      onVerified: applyVerifiedItem,
+      onRefresh: () => {
+        router.refresh();
+      },
+    },
+  );
   const canCancel = writable && canCancelTask(task, reader, space);
   const readerHolds = waitingRequestsForReader(task.waiting_requests, reader);
   const activeWaitingRequest =
@@ -123,7 +151,8 @@ export function TaskClient({
             if (previous) setSelectedRequestId(previous.id);
           },
           onNext: () => {
-            const next = readerHolds[(activeHoldIndex + 1) % readerHolds.length];
+            const next =
+              readerHolds[(activeHoldIndex + 1) % readerHolds.length];
             if (next) setSelectedRequestId(next.id);
           },
         }
@@ -166,6 +195,8 @@ export function TaskClient({
     clock,
     checkpoints,
     result,
+    selectedRow,
+    historyRows,
     waitingRequest: activeWaitingRequest,
     taskHref: fullTaskHref,
     fileHref: (name) =>
@@ -206,8 +237,18 @@ export function TaskClient({
               (_, index) => task.result_version - index,
             )
       }
+      resultChoices={resultChoices}
+      selectedChoice={selectedChoice}
+      onSelectChoice={(choiceKey) => {
+        clearCheckRecovery();
+        onSelectChoice(choiceKey);
+      }}
       versionPage={versionPage}
-      onVersionChange={onVersionChange}
+      resultsPage={resultsPage}
+      onVersionChange={(nextVersion) => {
+        clearCheckRecovery();
+        onVersionChange(nextVersion);
+      }}
       tab={tab}
       onTabChange={setTab}
       chapter={chapter}
@@ -235,7 +276,6 @@ export function TaskClient({
         router.refresh();
       }}
       stale={false}
-      earlierVerdicts={[]}
       reviewers={[]}
       documents={[]}
       planSheet=""
@@ -247,7 +287,11 @@ export function TaskClient({
       onDialogChange={noop}
       onShowCommentsChange={noop}
       onStepUpChange={noop}
-      onLatest={noop}
+      onLatest={() => {
+        clearCheckRecovery();
+        selectLatest();
+        router.refresh();
+      }}
       onVerdict={() => false}
       answerRecord={decision.answerRecord}
       requestPager={requestPager}
@@ -255,6 +299,8 @@ export function TaskClient({
       onApproval={decision.onApproval}
       onUndoAnswer={decision.onUndoAnswer}
       onReview={noop}
+      checkRecovery={checkRecovery}
+      onTest={allowCheck ? onTest : undefined}
     />
   );
 }

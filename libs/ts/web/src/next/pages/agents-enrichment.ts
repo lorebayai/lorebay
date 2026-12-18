@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import type { ListedAgent } from "../../api/agents";
+import {
+  listAgents,
+  type AgentListPage,
+  type ListedAgent,
+} from "../../api/agents";
 import type { Endpoint } from "../../api/endpoint";
 import { readTask, type TaskDetail } from "../../api/tasks";
 import { call } from "../../server/caller";
@@ -309,4 +313,29 @@ export async function readAgentPageFacts(
     waitingQuestions,
     actorNames,
   };
+}
+
+/** Counts agents disconnected in the last 30 days, reusing the unfiltered first page when complete. */
+export async function countDisconnectedAgents(
+  namespaceSlug: string,
+  page: AgentListPage,
+  narrowed: boolean,
+): Promise<number> {
+  if (!narrowed && page.next_cursor === null) {
+    return page.items.filter((item) => item.disconnected !== null).length;
+  }
+  let count = 0;
+  let cursor: string | undefined;
+  do {
+    const slice = await call(listAgents, {
+      namespace: namespaceSlug,
+      all: true,
+      connection: ["disconnected"],
+      limit: 100,
+      ...(cursor ? { cursor } : {}),
+    });
+    count += slice.items.length;
+    cursor = slice.next_cursor ?? undefined;
+  } while (cursor !== undefined);
+  return count;
 }

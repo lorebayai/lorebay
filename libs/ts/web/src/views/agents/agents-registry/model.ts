@@ -6,10 +6,8 @@ const statusLabels = {
     state: "waiting-you",
     label: "Waiting on you",
   },
-  failed: { object: "agent", state: "failed", label: "Failed" },
   quiet: { object: "agent", state: "quiet", label: "Quiet" },
   waiting_on: { object: "agent", state: "waiting", label: "Waiting" },
-  blocked: { object: "agent", state: "blocked", label: "Blocked" },
   working: { object: "agent", state: "working", label: "Working" },
   idle: { object: "agent", state: "idle", label: "Idle" },
 } as const satisfies Record<string, StatusLabelValue & { label: string }>;
@@ -31,14 +29,16 @@ export type RegistryAgentRecord = {
   spaces: readonly { id: string; name: string }[];
   private_spaces: number;
   status: AgentStatus;
+  connection?: string;
   last_task_at: string | null;
+  last_used_at?: string | null;
   sign_ins: readonly { last_used_at: string | null }[];
   disconnected: RegistryDisconnection | null;
 };
 
 export type RegistryStatusDetail = { who?: string; since?: string };
 export type RegistryFilters = Partial<
-  Record<"sponsor" | "vendor" | "space" | "status", string>
+  Record<"sponsor" | "vendor" | "space" | "status" | "connection", string>
 >;
 export type RegistryTarget = { id: string; sponsorId: string };
 export type RegistryDisconnectPreview = {
@@ -46,7 +46,7 @@ export type RegistryDisconnectPreview = {
   /** What stops for each agent; an agent left out has no open work. */
   agents: readonly { id: string; stops: readonly string[] }[];
   stays?: readonly string[];
-  stopPrompt: string;
+  stopPrompt?: string;
 };
 export type RegistryDisconnectResult = { id: string } & (
   | { disconnected: RegistryDisconnection }
@@ -89,15 +89,27 @@ export function registryStatus(record: RegistryAgentRecord) {
   return record.disconnected ? "disconnected" : record.status;
 }
 
-const statusOrder = [
+export function registryConnection(record: RegistryAgentRecord) {
+  if (record.connection) return record.connection;
+  return record.disconnected ? "disconnected" : "connected";
+}
+
+export const registryStatusOrder = [
   "waiting_on_you",
-  "failed",
   "quiet",
-  "working",
   "waiting_on",
-  "blocked",
+  "working",
   "idle",
 ] as const;
+
+export const registryConnectionLabels = {
+  connected: "Connected",
+  needs_sign_in: "Needs sign-in",
+  waiting_for_ok: "Waiting for OK",
+  unused: "Unused",
+  reads_only: "Reads only",
+  disconnected: "Disconnected",
+} as const;
 
 function tally(labels: readonly string[]) {
   const counts = new Map<string, number>();
@@ -114,7 +126,7 @@ export function registryCounts(
     sponsors: new Set(live.map(({ sponsor }) => sponsor.id)).size,
     vendors: tally(live.map(({ vendor }) => vendor.name)),
     statuses: tally(
-      statusOrder.flatMap((status) =>
+      registryStatusOrder.flatMap((status) =>
         live
           .filter((agent) => agent.status === status)
           .map(({ id }) => {
@@ -141,7 +153,10 @@ export function registryChoices(
     Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(
       (a, b) => a.label.localeCompare(b.label),
     );
-  const statuses = new Set(agents.map(registryStatus));
+  const statuses = new Set(
+    agents.filter((agent) => !agent.disconnected).map(({ status }) => status),
+  );
+  const connections = new Set(agents.map(registryConnection));
   return {
     sponsor: unique(agents.map(({ sponsor }) => [sponsor.id, sponsor.name])),
     vendor: unique(
@@ -152,17 +167,15 @@ export function registryChoices(
         spaces.map(({ id, name }) => [id, name] as const),
       ),
     ),
-    status: [
-      ...statusOrder
-        .filter((state) => statuses.has(state))
-        .map((state) => ({
-          value: state,
-          label: statusLabels[state].label,
-        })),
-      ...(statuses.has("disconnected")
-        ? [{ value: "disconnected", label: "Disconnected" }]
-        : []),
-    ],
+    status: registryStatusOrder
+      .filter((state) => statuses.has(state))
+      .map((state) => ({
+        value: state,
+        label: statusLabels[state].label,
+      })),
+    connection: Object.entries(registryConnectionLabels)
+      .filter(([value]) => connections.has(value))
+      .map(([value, label]) => ({ value, label })),
   };
 }
 
@@ -178,7 +191,9 @@ export function matchingRegistryAgents(
       (!filters.sponsor || agent.sponsor.id === filters.sponsor) &&
       (!filters.vendor || registryVendor(agent) === filters.vendor) &&
       (!filters.space || agent.spaces.some(({ id }) => id === filters.space)) &&
-      (!filters.status || registryStatus(agent) === filters.status),
+      (!filters.status ||
+        (!agent.disconnected && agent.status === filters.status)) &&
+      (!filters.connection || registryConnection(agent) === filters.connection),
   );
 }
 
@@ -207,8 +222,11 @@ export function registryAge(at: string | null, asOf: number) {
 }
 
 function latestUse(agent: RegistryAgentRecord) {
-  return agent.sign_ins.reduce<string | null>(
-    (current, { last_used_at }) =>
+  return [
+    agent.last_used_at,
+    ...agent.sign_ins.map(({ last_used_at }) => last_used_at),
+  ].reduce<string | null>(
+    (current, last_used_at) =>
       last_used_at &&
       Number.isFinite(Date.parse(last_used_at)) &&
       (!current || Date.parse(last_used_at) > Date.parse(current))

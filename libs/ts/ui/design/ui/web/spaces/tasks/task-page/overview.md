@@ -19,3 +19,7 @@ Its states, in [the wireframes](wireframes.md):
 - [Task page, canceled](wireframes.md#task-page-canceled)
 - [Cancel a task](wireframes.md#cancel-a-task)
 - [Phone, a result waiting for review](wireframes.md#phone-a-result-waiting-for-review)
+- [Review as a Viewer](wireframes.md#review-as-a-viewer)
+- [Compare attempts](wireframes.md#compare-attempts)
+- [A new attempt in progress](wireframes.md#a-new-attempt-in-progress)
+- [Check could not be saved](wireframes.md#check-could-not-be-saved)
