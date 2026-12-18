@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::authorization::assert_permission_set;
 use crate::oauth_token::assert_oauth_error;
 use api_helpers::{
-    DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
+    ADMIN_PERMISSIONS, DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
     create_password_session_ok, decode_claims, list, login, namespace_path, password_session,
     two_people,
 };
@@ -1824,19 +1824,7 @@ async fn assert_browser_namespace(server: &Server, access: &str) -> String {
         format!("{}/team", server.public_url.trim_end_matches('/'))
     );
     assert_eq!(org["role"], "admin");
-    assert_permission_set(
-        &org,
-        &[
-            "read_tenant",
-            "manage_tenant",
-            "manage_members",
-            "manage_agents",
-            "read_audit_log",
-            "export_org",
-            "read_content",
-            "write_content",
-        ],
-    );
+    assert_permission_set(&org, ADMIN_PERMISSIONS);
     org["id"].as_str().unwrap().to_owned()
 }
 

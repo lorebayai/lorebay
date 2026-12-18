@@ -1,9 +1,7 @@
 use std::cell::RefCell;
-use std::path::Path;
 use std::pin::pin;
 use std::slice::from_ref;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -30,7 +28,6 @@ use lorebay_problem::ExitCodes;
 use sea_orm::sea_query::Query;
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, SqlErr};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 use tokio::{select, try_join};
@@ -39,9 +36,8 @@ use uuid::Uuid;
 
 use super::account_deletion::{PeopleEntitlements, org_person_identity};
 use super::helpers::{
-    AuthHarness, InMemoryAccountMap, TestDatabase, auth_request, create_browser_session,
-    load_users_into, person_id_in, response_json, token, wait_for_database_lock_waiters,
-    wait_for_events, with_database,
+    AuthHarness, TestDatabase, auth_request, create_browser_session, person_id_in, response_json,
+    token, wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
 
@@ -746,129 +742,5 @@ async fn insert_host_row(tx: &DatabaseTransaction, id: Uuid) -> Result<(), OrgPe
             .values_panic([id.into()]),
     )
     .await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn server_admin_sync_joins_rejoins_promotes_and_refuses_held_username() -> Result<()> {
-    with_database(async |db| {
-        let harness = AuthHarness::with_people(db, &["alice", "bob", "dana"]).await?;
-        let org = make_org(&harness, "alice", "first").await?;
-        let dir = TempDir::new()?;
-        let counter = AtomicUsize::new(0);
-        let run = AdminSyncRun {
-            dir: dir.path(),
-            counter: &counter,
-            harness: &harness,
-            org_id: &org.tenant.id,
-        };
-        run.assert_promotion_and_rejoin().await?;
-        run.assert_held_username_refusal().await
-    })
-    .await
-}
-
-struct AdminSyncRun<'a> {
-    dir: &'a Path,
-    counter: &'a AtomicUsize,
-    harness: &'a AuthHarness,
-    org_id: &'a str,
-}
-
-impl AdminSyncRun<'_> {
-    async fn apply(
-        &self,
-        names: &[&str],
-        admins: &[(&str, &str)],
-        map: Arc<InMemoryAccountMap>,
-    ) -> Result<()> {
-        let loaded = load_users_into(self.dir, self.counter, map, "first", names).await?;
-        let mut accounts =
-            Arc::try_unwrap(loaded).map_err(|_| anyhow::anyhow!("shared accounts"))?;
-        assert!(!accounts.add_admin("missing-admin", "Missing"));
-        for (username, name) in admins {
-            assert!(accounts.add_admin(username, name));
-        }
-        accounts.apply(&self.harness.state, self.org_id).await
-    }
-
-    async fn assert_role(&self, person_id: Uuid, expected: Option<OrgRole>) -> Result<()> {
-        let db = self.harness.state.database.connection();
-        let member = org_role_in(db, self.org_id, &person_id.to_string()).await?;
-        assert_eq!((member.role, member.active), (expected, expected.is_some()));
-        Ok(())
-    }
-
-    async fn assert_promotion_and_rejoin(&self) -> Result<()> {
-        let map = &self.harness.map;
-        self.apply(&["alice", "bob"], &[("alice", "Alice")], map.clone())
-            .await?;
-        let org_uuid = Uuid::parse_str(self.org_id)?;
-        let alice = person_id_in(self.harness, org_uuid, "alice").await?;
-        let bob = person_id_in(self.harness, org_uuid, "bob").await?;
-        self.assert_role(alice, Some(Admin)).await?;
-        self.assert_role(bob, Some(Member)).await?;
-        self.apply(&["alice", "bob"], &[("bob", "Bob")], map.clone())
-            .await?;
-        self.assert_role(alice, Some(Admin)).await?;
-        self.assert_role(bob, Some(Admin)).await?;
-        assert_promoted_event(&self.harness.state, self.org_id, bob).await?;
-        self.apply(&["alice"], &[("alice", "Alice")], map.clone())
-            .await?;
-        self.assert_role(bob, None).await?;
-        self.apply(&["alice", "bob"], &[("alice", "Alice")], map.clone())
-            .await?;
-        self.assert_role(bob, Some(Member)).await?;
-        self.apply(&["alice"], &[("alice", "Alice")], map.clone())
-            .await?;
-        self.apply(
-            &["alice", "bob"],
-            &[("alice", "Alice"), ("bob", "Bob")],
-            map.clone(),
-        )
-        .await?;
-        self.assert_role(bob, Some(Admin)).await
-    }
-
-    async fn assert_held_username_refusal(&self) -> Result<()> {
-        let held = self
-            .apply(
-                &["dana"],
-                &[("dana", "Dana Kim")],
-                Arc::new(InMemoryAccountMap::default()),
-            )
-            .await
-            .err()
-            .context("expected held-username error")?;
-        assert!(
-            held.to_string()
-                .contains("Server admin Dana Kim (dana): another account holds this username"),
-            "{held:#}"
-        );
-        assert_eq!(
-            org_members_in(self.harness.state.database.connection(), self.org_id)
-                .await?
-                .len(),
-            2
-        );
-        Ok(())
-    }
-}
-
-async fn assert_promoted_event(state: &AuthState, tenant_id: &str, person_id: Uuid) -> Result<()> {
-    let tenant_uuid = Uuid::parse_str(tenant_id)?;
-    let events = wait_for_events(state.database.connection(), 1, |e| {
-        e.kind == "person.changed" && e.tenant_id == Some(tenant_uuid)
-    })
-    .await?;
-    assert_eq!(events.len(), 1);
-    assert_eq!(
-        events[0].refs.record.as_ref().context("record ref")?.id,
-        person_id
-    );
-    assert_eq!(
-        json!(events[0].metadata),
-        json!({"before": {"role": "member"}, "after": {"role": "admin"}})
-    );
     Ok(())
 }

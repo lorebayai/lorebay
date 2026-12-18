@@ -759,7 +759,14 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users[..1]).await;
     let owner = server.tokens().await;
-    assert_removed_bob_people(&server, &owner, &people, &task, &result).await;
+    assert_removed_bob_people(&server, &owner, &people).await;
+    let historical = read(&server, &owner, &task_key(1)).await;
+    assert_eq!(historical["person"], "bob");
+    assert_eq!(historical["agent_name"], "Bob agent");
+    assert_eq!(historical["result"], result["result"]);
+    assert_eq!(historical["task_id"], task["task_id"]);
+    assert_eq!(historical["result_version"], result["result_version"]);
+    assert_historical_task(&server, &owner, &task).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users).await;
     assert_readded_bob_cancels_prior_task(
@@ -780,13 +787,7 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     server.stop().await;
 }
 
-async fn assert_removed_bob_people(
-    server: &Server,
-    owner: &Value,
-    people: &str,
-    task: &Value,
-    result: &Value,
-) {
+async fn assert_removed_bob_people(server: &Server, owner: &Value, people: &str) {
     assert_eq!(list_page(server, owner, people, &[]).await["total"], 1);
     assert_eq!(
         list_page(server, owner, people, &[("former", "false")]).await["total"],
@@ -800,13 +801,6 @@ async fn assert_removed_bob_people(
         ("alice", "alice", Some("admin"), 0, false),
     );
     assert_person_item(&former_items[1], ("bob", "bob", Some("member"), 0, true));
-    let historical = read(server, owner, &task_key(1)).await;
-    assert_eq!(historical["person"], "bob");
-    assert_eq!(historical["agent_name"], "Bob agent");
-    assert_eq!(historical["result"], result["result"]);
-    assert_eq!(historical["task_id"], task["task_id"]);
-    assert_eq!(historical["result_version"], result["result_version"]);
-    assert_historical_task(server, owner, task).await;
 }
 
 async fn assert_renamed_robert(server: &Server, people: &str, alice_id: &str, bob_id: &str) {

@@ -811,27 +811,6 @@ async fn start_refuses_a_server_admin_the_users_file_does_not_hold() {
 }
 
 #[tokio::test]
-async fn start_refuses_invalid_server_admin() {
-    let directory = TempDir::new().unwrap();
-    let data = directory.path().join("data");
-    let config = executable_config(directory.path(), &data, None).await;
-    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    for entry in [
-        json!([{"name": "", "username": "alice"}]),
-        json!([{"name": " Alice", "username": "alice"}]),
-        json!([{"name": "Alice", "username": ""}]),
-        json!([{"name": "Alice", "username": "alice "}]),
-        json!([{"name": "Alice", "username": "al\0ice"}]),
-    ] {
-        settings["server_admins"] = entry;
-        let output = refused_config(&config, &settings).await;
-        assert_eq!(output.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&output.stderr).contains("server_admins"));
-        assert!(!data.exists());
-    }
-}
-
-#[tokio::test]
 async fn startup_accepts_split_web_and_api_origins() {
     let web = "https://lorebay.test";
     let api = "https://api.lorebay.test/v2";

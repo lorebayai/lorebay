@@ -9,9 +9,9 @@ use uuid::Uuid;
 
 use crate::helpers::join_agent_in_namespace;
 use crate::helpers::{
-    ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, PKCE_VERIFIER, REDIRECT_URI as TOKEN_REDIRECT_URI,
-    Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER, api, assert_problem,
-    create_password_session_ok, create_space, decode_claims, join_agent_in_space,
+    ACCEPT_TYPES, ADMIN_PERMISSIONS, DEVICE_A, NEWEST_VERSION, PKCE_VERIFIER,
+    REDIRECT_URI as TOKEN_REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER, api,
+    assert_problem, create_password_session_ok, create_space, decode_claims, join_agent_in_space,
     join_authorized_agent, list, list_page, mcp_call, mcp_path, namespace_path,
     namespace_space_path, oauth, password_session, request, request_body, two_people,
 };
@@ -959,19 +959,7 @@ async fn agent_token_binds_resource_tenant() {
     let org_id = org["id"].as_str().unwrap().to_owned();
     assert_eq!(org["address"], format!("{}/team", server.public_url));
     assert_eq!(org["role"], "admin");
-    assert_permission_set(
-        &org,
-        &[
-            "read_tenant",
-            "manage_tenant",
-            "manage_members",
-            "manage_agents",
-            "read_audit_log",
-            "export_org",
-            "read_content",
-            "write_content",
-        ],
-    );
+    assert_permission_set(&org, ADMIN_PERMISSIONS);
     let session = create_password_session_ok(&server, DEVICE_A).await;
     let alice_token = session["access_token"].as_str().unwrap();
     let (client_a, mut a) = authorize_bound_agent(
@@ -1257,19 +1245,7 @@ async fn assert_bound_org(server: &Server, tokens: &Value, slug: &str, expected_
         format!("{}/{slug}", server.public_url.trim_end_matches('/'))
     );
     assert_eq!(org["role"], "admin");
-    assert_permission_set(
-        &org,
-        &[
-            "read_tenant",
-            "manage_tenant",
-            "manage_members",
-            "manage_agents",
-            "read_audit_log",
-            "export_org",
-            "read_content",
-            "write_content",
-        ],
-    );
+    assert_permission_set(&org, ADMIN_PERMISSIONS);
     assert_problem(
         request(
             server,

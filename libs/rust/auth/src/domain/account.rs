@@ -10,7 +10,7 @@ use lorebay_core::{
     create_tenant, lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
     tenant_slug_availability,
 };
-use lorebay_database::{Database, begin_read};
+use lorebay_database::Database;
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, TransactionTrait};
 use typed_builder::TypedBuilder;
@@ -74,16 +74,20 @@ impl UsersFileAccounts {
         state: &AuthState,
         mapped: &BTreeMap<String, Uuid>,
     ) -> Result<()> {
-        let unmapped: Vec<_> = self
+        if self
             .admins
-            .iter()
-            .filter(|(username, _)| !mapped.contains_key(*username))
-            .collect();
-        if unmapped.is_empty() {
+            .keys()
+            .all(|username| mapped.contains_key(username))
+        {
             return Ok(());
         }
-        let transaction = begin_read(state.database.connection()).await?;
-        for (username, name) in unmapped {
+        let transaction = begin_org_write(&state.database).await?;
+        let current_mapped = self.map.all(&transaction).await?;
+        // Core's `tenant_slug_availability` checks one slug at a time, including retained slugs.
+        for (username, name) in &self.admins {
+            if current_mapped.contains_key(username) {
+                continue;
+            }
             let slug = TenantSlug::try_from(username.clone())?;
             let availability = tenant_slug_availability(&transaction, &slug).await?;
             ensure!(
@@ -439,7 +443,7 @@ async fn join_org(
         let links = AccountPersonRepository::builder()
             .connection(&transaction)
             .build();
-        let link = links.by_account_and_tenant(account_id, tenant_id).await?;
+        let link = links.lock_no_key_update(account_id, tenant_id).await?;
         let username = read_personal_slug(&transaction, account.namespace_tenant_id).await?;
         let (id, input) = if let Some(link) = &link {
             let person = person_by_id(&transaction, org_tenant_id, &link.person_id.to_string())

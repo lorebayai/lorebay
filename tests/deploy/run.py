@@ -63,7 +63,6 @@ class Suite:
         self.port = None
         self.stage = "configuration"
         self.people = [{"username": name, "password": secrets.token_urlsafe(32)} for name in self.config["people"]]
-        self.server_admins = [{"name": self.people[0]["username"], "username": self.people[0]["username"]}]
         self.journey_people = create_journey_people(self.prefix)
         self.all_people = self.people + [person for group in self.journey_people.values() for person in group]
         self.secrets += [person["password"] for person in self.all_people]
@@ -72,6 +71,7 @@ class Suite:
             len(self.people) == 2 and self.people[0]["username"] != self.people[1]["username"],
             "Configure two different people",
         )
+        self.server_admins = [{"name": self.people[0]["username"], "username": self.people[0]["username"]}]
         require(all(re.fullmatch(r"[a-zA-Z0-9_-]+", p["username"]) for p in self.people), "Invalid test username")
         require(re.fullmatch(r"[a-z0-9.-]+", self.domain) is not None, "Invalid domain")
         sources = {

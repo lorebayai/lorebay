@@ -25,7 +25,7 @@ install -m 0600 deploy/docker/example.env /srv/lorebay.env
 install -m 0644 deploy/docker/lorebayd.json /srv/inputs/lorebayd.json
 ```
 
-Edit that file using the table below, with users formatted as
+Edit `/srv/lorebay.env` using the table below and add `server_admins` to `/srv/inputs/lorebayd.json`, with users formatted as
 [documented](../README.md#usage) via `lorebayd hash-password` and an empty
 local data path. Before first start, check ownership, readability and running writers:
 
