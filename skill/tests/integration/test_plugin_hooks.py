@@ -3243,7 +3243,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     root = Path(tmp) / h
                     workdir = root / "repo"
                     workdir.mkdir(parents=True)
-                    env, state_dir = setup_fn(root / "home", mcp_url)
+                    env, state_dir = setup_fn(root / "home", mcp_url, token=None)
                     sessions_path = _state_file(h, state_dir, "sessions")
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-1", "key": "T-1", "state": "working"}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__finish_task", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-1", "state": "done"}), env)
@@ -3311,7 +3311,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     root = Path(tmp) / h
                     workdir = root / "repo"
                     workdir.mkdir(parents=True)
-                    env, state_dir = setup_fn(root / "home", mcp_url)
+                    env, state_dir = setup_fn(root / "home", mcp_url, token=None)
                     sessions_path = _state_file(h, state_dir, "sessions")
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__start_task", {}, {"task_id": "t-1", "key": "T-1", "state": "working"}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__ask_question", {"task_id": "t-1"}, {"from_task_id": "t-1", "from_task_key": "T-1", "blocking": True}), env)
