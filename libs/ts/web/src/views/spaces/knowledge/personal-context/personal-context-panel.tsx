@@ -4,6 +4,7 @@ import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Delayed } from "@lorebay/ui/delayed";
+import { PlainTextDiff } from "@lorebay/ui/diff-view";
 import {
   Field,
   FieldDescription,
@@ -27,6 +28,8 @@ import {
   type PersonalContextAccess,
   type PersonalContextDocument,
   type PersonalContextRemoval,
+  type PersonalContextShare,
+  type PersonalContextSharePreview,
   type PersonalContextSource,
 } from "./personal-context-model";
 import {
@@ -42,6 +45,7 @@ import {
   usePersonalContextSession,
   type PersonalContextSession,
 } from "./personal-context-session";
+import { SentStep, SharePreview, ShareStep } from "./personal-context-share";
 import css from "./personal-context.module.css";
 
 export type PersonalContextProps = {
@@ -75,7 +79,10 @@ function ReadStep({
   deleteButtonRef,
   retryButtonRef,
   onEdit,
+  onShare,
   onDelete,
+  onApprove,
+  onDecline,
 }: {
   session: PersonalContextSession;
   access: PersonalContextAccess;
@@ -87,7 +94,10 @@ function ReadStep({
   deleteButtonRef: RefObject<HTMLButtonElement | null>;
   retryButtonRef: RefObject<HTMLButtonElement | null>;
   onEdit: () => void;
+  onShare: () => void;
   onDelete: () => void;
+  onApprove: () => void;
+  onDecline: () => void;
 }) {
   const { document, readFailure, pending, readAgain } = session;
   const retryBox = useRef<HTMLDivElement>(null);
@@ -157,7 +167,17 @@ function ReadStep({
                   now={now}
                 />
               )}
-              <PlainText>{document.text}</PlainText>
+              {document.proposal ? (
+                <PlainText>
+                  <PlainTextDiff
+                    before={document.text}
+                    after={document.proposal.text}
+                    side="before"
+                  />
+                </PlainText>
+              ) : (
+                <PlainText>{document.text}</PlainText>
+              )}
             </>
           )}
           {(writes || (access.kind === "clear" && document.text !== null)) && (
@@ -169,6 +189,15 @@ function ReadStep({
                   onClick={onEdit}
                 >
                   Edit
+                </Button>
+              )}
+              {writes && document.text !== null && (
+                <Button
+                  size="page-action"
+                  disabled={Boolean(pending)}
+                  onClick={onShare}
+                >
+                  Propose to Knowledge
                 </Button>
               )}
               {document.text !== null && (
@@ -185,10 +214,56 @@ function ReadStep({
               )}
             </div>
           )}
+          {document.proposal && (
+            <div className={css.proposal}>
+              <h3>Suggested update</h3>
+              <WriterLine
+                writer={document.proposal.writer}
+                at={document.proposal.at}
+                now={now}
+              />
+              {document.text === null ? (
+                <PlainText>{document.proposal.text}</PlainText>
+              ) : (
+                <PlainText>
+                  <PlainTextDiff
+                    before={document.text}
+                    after={document.proposal.text}
+                    side="after"
+                  />
+                </PlainText>
+              )}
+            </div>
+          )}
           {access.kind !== "write" && (
             <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
           )}
           {!confirming && <StepOutcome session={session} />}
+          {writes && document.proposal && (
+            <SidePanelActions
+              onPhone="inline"
+              other={
+                <Button
+                  size="page-action"
+                  disabled={Boolean(pending) && pending !== "decline"}
+                  loading={pending === "decline"}
+                  onClick={onDecline}
+                >
+                  Decline
+                </Button>
+              }
+              main={
+                <Button
+                  size="page-action"
+                  disabled={Boolean(pending) && pending !== "approve"}
+                  loading={pending === "approve"}
+                  onClick={onApprove}
+                >
+                  Approve
+                </Button>
+              }
+            />
+          )}
         </>
       )}
     </PanelStep>
@@ -314,7 +389,23 @@ function EditStep({
 
 type Step =
   | { kind: "read"; removed: readonly PersonalContextRemoval[] }
-  | { kind: "edit"; start: PersonalContextDocument };
+  | { kind: "edit"; start: PersonalContextDocument }
+  | {
+      kind: "share";
+      start: PersonalContextDocument;
+      draft?: Partial<PersonalContextShare>;
+    }
+  | {
+      kind: "preview";
+      start: PersonalContextDocument;
+      share: PersonalContextShare;
+      preview: PersonalContextSharePreview;
+    }
+  | {
+      kind: "sent";
+      start: PersonalContextDocument;
+      share: PersonalContextShare;
+    };
 
 /** One opening of the panel. All private text lives here, so unmounting it clears the text. */
 export function PersonalContextPanel({
@@ -347,7 +438,8 @@ export function PersonalContextPanel({
   const deleteButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const confirming =
-    step.kind === "read" && deletion?.revision === document?.revision
+    (step.kind === "read" || step.kind === "sent") &&
+    deletion?.revision === document?.revision
       ? deletion
       : undefined;
   const agents = { href: myAgentsHref, onNavigate };
@@ -403,9 +495,36 @@ export function PersonalContextPanel({
             clearOutcome();
             go({ kind: "edit", start: document });
           }}
+          onShare={() => {
+            if (!document || document.text === null || pending) return;
+            clearOutcome();
+            go({ kind: "share", start: document });
+          }}
           onDelete={previewDeletion}
+          onApprove={() => {
+            if (!document || pending) return;
+            const { revision } = document;
+            void run(
+              "approve",
+              () => source.approve({ revision }),
+              () => {
+                showSaved();
+              },
+            );
+          }}
+          onDecline={() => {
+            if (!document || pending) return;
+            const { revision } = document;
+            void run(
+              "decline",
+              () => source.decline({ revision }),
+              () => {
+                showSaved();
+              },
+            );
+          }}
         />
-      ) : (
+      ) : step.kind === "edit" ? (
         <EditStep
           key={moves}
           session={session}
@@ -417,6 +536,64 @@ export function PersonalContextPanel({
             clearOutcome();
             showSaved();
           }}
+        />
+      ) : step.kind === "share" ? (
+        <ShareStep
+          key={moves}
+          session={session}
+          source={source}
+          start={step.start}
+          initial={step.draft}
+          moved={moves > 0}
+          onPreview={(preview, share, from) => {
+            go({ kind: "preview", start: from, share, preview });
+          }}
+          onCancel={() => {
+            clearOutcome();
+            showSaved();
+          }}
+        />
+      ) : step.kind === "preview" ? (
+        <SharePreview
+          key={moves}
+          session={session}
+          source={source}
+          start={step.start}
+          share={step.share}
+          preview={step.preview}
+          moved={moves > 0}
+          onSent={(from) => {
+            go({ kind: "sent", start: from, share: step.share });
+          }}
+          onBack={() => {
+            clearOutcome();
+            go({
+              kind: "share",
+              start: document ?? step.start,
+              draft:
+                document && document.revision !== step.start.revision
+                  ? { path: step.share.path, summary: step.share.summary }
+                  : step.share,
+            });
+          }}
+        />
+      ) : (
+        <SentStep
+          key={moves}
+          session={session}
+          source={source}
+          start={step.start}
+          share={step.share}
+          moved={moves > 0}
+          confirming={Boolean(confirming)}
+          agents={agents}
+          deleteButtonRef={deleteButton}
+          onKeep={() => {
+            clearOutcome();
+            showSaved();
+          }}
+          onRemoved={showSaved}
+          onDelete={previewDeletion}
         />
       )}
       <OverlayPresence selection={confirming}>

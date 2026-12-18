@@ -135,6 +135,7 @@ export function samplePersonalContext(state: string): PersonalContextProps {
             const clean = line.replace(/(password:\s*)\S+/iu, `$1${withheld}`);
             if (clean !== line)
               removed.push({
+                field: "text",
                 kind: "secret",
                 count: 1,
                 line: index + 1,
@@ -161,6 +162,21 @@ export function samplePersonalContext(state: string): PersonalContextProps {
         keep(null);
         return Promise.resolve({ ok: true, value: undefined });
       },
+      approve: () => Promise.resolve({ ok: true, value: undefined }),
+      decline: () => Promise.resolve({ ok: true, value: undefined }),
+      previewShare: ({ path, summary }) =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            name: path,
+            path,
+            summary,
+            body: "",
+            audience: "",
+            removed: [],
+          },
+        }),
+      share: () => Promise.resolve({ ok: true, value: undefined }),
     },
   };
 }

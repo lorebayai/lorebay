@@ -57,7 +57,7 @@ export function WriterLine({
   );
 }
 
-export function PlainText({ children }: { children: string }) {
+export function PlainText({ children }: { children: ReactNode }) {
   return (
     <p className={css.text} dir="auto">
       {children}

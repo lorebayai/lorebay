@@ -14,9 +14,16 @@ export type PersonalContextAgent = {
 export type PersonalContextWriter =
   ({ kind: "person" } & Person) | PersonalContextAgent;
 
+export type PersonalContextProposal = {
+  text: string;
+  writer: PersonalContextWriter;
+  at: string;
+};
+
 export type PersonalContextDocument = {
   revision: string;
   text: string | null;
+  proposal?: PersonalContextProposal;
   writer: PersonalContextWriter | null;
   approvedBy: Person | null;
   updatedAt: string | null;
@@ -24,10 +31,36 @@ export type PersonalContextDocument = {
 };
 
 export type PersonalContextRemoval = {
+  field: "text" | "summary";
   kind: "secret" | "hidden";
   count: number;
   line: number;
 };
+
+export type PersonalContextShare = {
+  firstLine: number;
+  lastLine: number;
+  path: string;
+  summary: string;
+};
+
+export type PersonalContextSharePreview = {
+  name: string;
+  path: string;
+  summary: string;
+  body: string;
+  audience: string;
+  removed: readonly PersonalContextRemoval[];
+};
+
+export type PersonalContextResult<T = undefined> =
+  | { ok: true; value: T }
+  | {
+      ok: false;
+      code: string;
+      detail?: string;
+      fields?: Partial<Record<"path" | "summary", string>>;
+    };
 
 type Based = { revision: string };
 
@@ -40,6 +73,14 @@ export type PersonalContextSource = {
   ) => Promise<ActionResult<{ removed: readonly PersonalContextRemoval[] }>>;
   previewDelete: (input: Based) => Promise<ActionResult<{ effect: string }>>;
   delete: (input: Based) => Promise<ActionResult>;
+  approve: (input: Based) => Promise<ActionResult>;
+  decline: (input: Based) => Promise<ActionResult>;
+  previewShare: (
+    input: Based & PersonalContextShare,
+  ) => Promise<PersonalContextResult<PersonalContextSharePreview>>;
+  share: (
+    input: Based & PersonalContextShare,
+  ) => Promise<PersonalContextResult>;
 };
 
 /** "clear" is a writer in an archived or held space. `reason` says why the rest is missing. */
@@ -48,6 +89,23 @@ export type PersonalContextAccess =
 
 export function normalizeText(text: string) {
   return text.replace(/\r\n?/gu, "\n");
+}
+
+export function linesOf(text: string) {
+  const lines = normalizeText(text).split("\n");
+  return lines.length > 1 && lines.at(-1) === "" ? lines.slice(0, -1) : lines;
+}
+
+export function textIn(text: string, first: number, last: number) {
+  return linesOf(text)
+    .slice(first - 1, last)
+    .join("\n");
+}
+
+export function withoutLines(text: string, first: number, last: number) {
+  const lines = linesOf(text);
+  const kept = [...lines.slice(0, first - 1), ...lines.slice(last)].join("\n");
+  return hasText(kept) ? kept : null;
 }
 
 export function characterCount(text: string) {
@@ -64,10 +122,21 @@ export function textProblem(text: string) {
     return `Personal context is ${count.toLocaleString("en-US")} characters. The limit is ${personalContextLimit.toLocaleString("en-US")}.`;
 }
 
-export function removalSentence({ kind, count, line }: PersonalContextRemoval) {
+export function removalSentence({
+  field,
+  kind,
+  count,
+  line,
+}: PersonalContextRemoval) {
   const amount = String(count);
+  const rotate = `Rotate ${count === 1 ? "it" : "them"}.`;
+  if (field === "summary") {
+    return kind === "hidden"
+      ? `${amount} hidden ${count === 1 ? "character" : "characters"} removed from the summary.`
+      : `${amount} ${count === 1 ? "secret" : "secrets"} removed from the summary. ${rotate}`;
+  }
   const place = `on line ${String(line)}.`;
   return kind === "hidden"
     ? `${amount} hidden ${count === 1 ? "character" : "characters"} removed ${place}`
-    : `${amount} ${count === 1 ? "secret" : "secrets"} removed from Personal context ${place} Rotate ${count === 1 ? "it" : "them"}.`;
+    : `${amount} ${count === 1 ? "secret" : "secrets"} removed from Personal context ${place} ${rotate}`;
 }

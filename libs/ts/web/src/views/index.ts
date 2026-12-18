@@ -457,7 +457,11 @@ export type { PersonalContextProps } from "./spaces/knowledge/personal-context/p
 export type {
   PersonalContextAccess,
   PersonalContextDocument,
+  PersonalContextProposal,
   PersonalContextRemoval,
+  PersonalContextResult,
+  PersonalContextShare,
+  PersonalContextSharePreview,
   PersonalContextSource,
 } from "./spaces/knowledge/personal-context/personal-context-model";
 export type {
