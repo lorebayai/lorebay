@@ -40,3 +40,23 @@ export const AskedByYouPhone = {
   ...scenario("asked-by-you", true),
   name: "Asked by you · phone",
 };
+
+export const WaitingOnPeopleEmpty = {
+  ...scenario("waiting-on-people-empty"),
+  name: "Nothing waiting on people",
+};
+
+export const WaitingOnPeopleEmptyPhone = {
+  ...scenario("waiting-on-people-empty", true),
+  name: "Nothing waiting on people on a phone",
+};
+
+export const AskedByYouEmpty = {
+  ...scenario("asked-by-you-empty"),
+  name: "Nothing asked by you",
+};
+
+export const AskedByYouEmptyPhone = {
+  ...scenario("asked-by-you-empty", true),
+  name: "Nothing asked by you · phone",
+};

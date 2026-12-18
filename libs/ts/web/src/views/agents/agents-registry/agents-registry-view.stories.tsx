@@ -136,6 +136,7 @@ function RegistryStory({
           filters={filters}
           onFiltersChange={setFilters}
           disconnect={disconnect}
+          bringInHref={routePath("my_agents")}
           navigation={{
             namespace: namespace.id,
             released: frame.released,

@@ -488,7 +488,11 @@ export function InboxStory({
   const [peopleMode, setPeopleMode] = useState<PeopleMode | undefined>(
     state === "asked-by-you" || state === "waiting-on-people"
       ? state
-      : undefined,
+      : state === "asked-by-you-empty"
+        ? "asked-by-you"
+        : state === "waiting-on-people-empty"
+          ? "waiting-on-people"
+          : undefined,
   );
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>(
     state === "refused"
@@ -1030,6 +1034,7 @@ export function InboxStory({
           <InboxPeoplePanel
             navigation={sampleNavigation(frame, me.navigateMounted)}
             mode={peopleMode}
+            spaceId={waitingOnOthers ? "crew" : undefined}
             view={{
               group: peopleGroup,
               filters: peopleFilters,
@@ -1037,7 +1042,13 @@ export function InboxStory({
               onFilters: setPeopleFilters,
             }}
             phone={phone}
-            records={waitingOnOthers ? waitingOnPeople : askedByYou}
+            records={
+              state.endsWith("-empty")
+                ? []
+                : waitingOnOthers
+                  ? waitingOnPeople
+                  : askedByYou
+            }
             spaces={currentSpaces}
             actors={actors}
             close={() => {

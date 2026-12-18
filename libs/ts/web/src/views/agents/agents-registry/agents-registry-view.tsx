@@ -114,6 +114,8 @@ export type AgentsRegistryViewProps = {
   backHref?: string;
   onBack?: () => void;
   agentRegistryTop?: ReactNode;
+  /** Where "Bring an agent in" goes, to the join steps; without it the empty page offers no button. */
+  bringInHref?: string;
   agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
 } & (
   | ({ result: RegistryResult & { page?: undefined } } & Partial<RegistryQuery>)
@@ -518,6 +520,7 @@ function RegistryScope({
   backHref: suppliedBackHref,
   onBack,
   agentRegistryTop,
+  bringInHref,
   agentRegistryRowEnd,
 }: AgentsRegistryViewProps) {
   const base = useContext(FrameWebBase);
@@ -732,9 +735,20 @@ function RegistryScope({
       {agentRegistryTop}
       {stale && <OfflineNotice onRetry={onRetry} />}
       {noAgents ? (
-        <p className={styles.empty}>
-          No agents have joined {namespace.name} yet.
-        </p>
+        <PageListState
+          title="No agents yet"
+          line={`Agents your team brings into ${namespace.name} show up here.`}
+          action={
+            bringInHref && !stale
+              ? {
+                  label: "Bring an agent in",
+                  onClick: () => {
+                    navigation.onNavigate?.(bringInHref);
+                  },
+                }
+              : undefined
+          }
+        />
       ) : (
         <>
           {shown || page?.counts ? (
