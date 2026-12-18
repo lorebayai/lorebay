@@ -21,6 +21,7 @@ import {
   type ReviewEdits,
 } from "./review-model";
 import css from "./focused-review.module.css";
+import { WithdrawnOutcome } from "./review-withdrawn";
 
 export type FormMode = "edit" | "decline";
 
@@ -55,6 +56,7 @@ export function ReviewChangeActions({
   onConfirm,
   onDecision,
   onMarkViewed,
+  editOnApprove = true,
 }: {
   change: ReviewChange;
   decisions: Decisions;
@@ -79,10 +81,22 @@ export function ReviewChangeActions({
   onConfirm: (change: ReviewChange, edits?: ReviewEdits) => void;
   onDecision: (change: ReviewChange, decision: Decision) => void;
   onMarkViewed: (id: string) => void;
+  editOnApprove?: boolean;
 }) {
-  const { id, kind, stale, staleRevision } = change;
+  const { id, kind, stale, staleRevision, withdrawn } = change;
   const decision = decisions[id];
   if (decidedElsewhere) return null;
+  if (withdrawn) {
+    return (
+      <p className={css.outcome} role="status">
+        <WithdrawnOutcome
+          withdrawal={withdrawn}
+          fallbackSubject="this change"
+          prefix="Withdrawn · "
+        />
+      </p>
+    );
+  }
   if (stale) {
     if (change.staleReason === "removed")
       return <p className={css.outcome}>Entry was removed</p>;
@@ -113,6 +127,7 @@ export function ReviewChangeActions({
   const viewed = isViewed(id);
   const mustView = revised && !viewed;
   const canEdit =
+    editOnApprove &&
     !ownParty &&
     !(rule && change.stepUp) &&
     kind !== "remove" &&
@@ -144,8 +159,8 @@ export function ReviewChangeActions({
               onDraftChange({ ...draft, decline });
             },
           }}
-          send={(reason) => {
-            onDecision(change, { kind: "declined", reason });
+          send={(reason, declineValue) => {
+            onDecision(change, { kind: "declined", reason, declineValue });
           }}
           cancel={onCancelForm}
         />

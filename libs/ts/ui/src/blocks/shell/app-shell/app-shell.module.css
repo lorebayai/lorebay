@@ -626,6 +626,9 @@ a:is(.area, .tab, .section) {
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
+    padding-block-end: calc(
+      var(--space-2xl) + env(safe-area-inset-bottom, 0px)
+    );
   }
 
   .workspaceFooter {

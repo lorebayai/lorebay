@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { at } from "../address";
+import { at, sameAddress } from "../address";
 
 /** A task's page in a space, with its history, files and cancel dialog. */
 export class TaskPage {
@@ -9,12 +9,38 @@ export class TaskPage {
     private readonly web: string,
   ) {}
 
+  private async expectAt(path: string): Promise<void> {
+    await expect(this.page).toHaveURL((url) =>
+      sameAddress(url, at(this.web, path)),
+    );
+  }
+
   async open(namespace: string, space: string, key: string): Promise<void> {
     const address = at(
       this.web,
       `${encodeURIComponent(namespace)}/${encodeURIComponent(space)}/tasks/${encodeURIComponent(key)}`,
     );
     await this.page.goto(address.href);
+  }
+
+  async openAt(path: string, expected = path): Promise<void> {
+    await this.page.goto(at(this.web, path).href);
+    await this.expectAt(expected);
+  }
+
+  async openPanel(key: string, title: string): Promise<Locator> {
+    const row = this.page.getByRole("link", { name: new RegExp(title) });
+    await row.focus();
+    await row.press("Enter");
+    const panel = this.page.getByRole("complementary", { name: `Task ${key}` });
+    await expect(panel).toBeVisible();
+    return panel;
+  }
+
+  async closePanel(panel: Locator, expected: string): Promise<void> {
+    await this.page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await this.expectAt(expected);
   }
 
   async openList(namespace: string, space: string): Promise<void> {
@@ -99,6 +125,21 @@ export class TaskPage {
     await expect(this.page.locator("[data-task-status]").first()).toContainText(
       word,
     );
+  }
+
+  async expectWaitingHolds(
+    { questionKey, approvalKey }: { questionKey: string; approvalKey: string },
+    container: Page | Locator = this.page,
+  ): Promise<void> {
+    const status = `Waiting on you.*${questionKey} · Question · Asked .* · 1 more request waiting`;
+    await expect(container.locator("[data-task-status]").first()).toContainText(
+      new RegExp(status),
+    );
+    await expect(
+      container
+        .getByRole("definition")
+        .filter({ hasText: `${approvalKey} · Approval` }),
+    ).toContainText("you");
   }
 
   async expectText(text: string): Promise<void> {
@@ -260,6 +301,10 @@ export class TaskPage {
     await expect(
       dialog.getByRole("button", { name: "Yes, cancel task", exact: true }),
     ).toBeDisabled();
+    await this.dismissCancel(dialog);
+  }
+
+  async dismissCancel(dialog: Locator): Promise<void> {
     await dialog
       .getByRole("button", { name: "Keep the task", exact: true })
       .click();

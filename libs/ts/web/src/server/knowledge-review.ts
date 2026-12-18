@@ -1,0 +1,581 @@
+import "server-only";
+
+import {
+  getKnowledgeRequest,
+  listKnowledgeRequests,
+  listKnowledgeRules,
+  readKnowledge,
+  type KnowledgeDeclineReason,
+  type KnowledgeEntry,
+  type KnowledgeProposalItem,
+  type SpaceRequest,
+  type SpaceRequestDetail,
+} from "../api/knowledge";
+import { noticeDate } from "../tables/notice-change";
+import { initials } from "../views/people/members/model";
+import {
+  deriveFolderName,
+  folderPathLabel,
+  type Folder,
+  type Waiting,
+} from "../views/spaces/knowledge/library/model";
+import type {
+  Decision,
+  Decisions,
+  ProposalWithdrawal,
+  ReviewChange,
+  ReviewProposal,
+  RuleLimit,
+} from "../views/spaces/knowledge/review/review-model";
+import { ageText } from "../views/spaces/requests/request";
+import { call, WebApiError } from "./caller";
+import { collectPages, mergeEntry, projectEntry } from "./knowledge";
+
+export interface ProposalChangeBinding {
+  proposalUuid: string;
+  hash: string;
+  requestId: string;
+  entryPath: string;
+}
+
+export interface KnowledgeReviewData {
+  root: Folder;
+  proposals: readonly ReviewProposal[];
+  decisions: Decisions;
+  otherWaits: readonly number[];
+  waiting?: Waiting;
+  hiddenRules: number;
+  bindings: Readonly<Record<string, ProposalChangeBinding>>;
+  focusedKey?: string;
+  ruleLimit?: RuleLimit;
+}
+
+// Core's Rules limit in characters; its usage answer is a whole percent of it.
+const rulesLimitCharacters = 10_000;
+
+const declineLabels: Record<KnowledgeDeclineReason, string> = {
+  duplicate: "Duplicate",
+  not_needed: "Not needed",
+  not_true: "Not true",
+  wrong_place: "Wrong place",
+};
+
+const hasOp = (ops: readonly { operation: string }[], ...names: string[]) =>
+  ops.some((d) => names.includes(d.operation));
+
+const canApproveProposal = (p: KnowledgeProposalItem) =>
+  hasOp(p.decisions, "approve", "approve_knowledge");
+
+const canDeclineProposal = (p: KnowledgeProposalItem) =>
+  hasOp(p.decisions, "decline", "decline_knowledge");
+
+const canApproveRequest = (req: SpaceRequest) =>
+  hasOp(req.decisions, "approve", "approve_knowledge") ||
+  req.proposals.some(canApproveProposal);
+
+const hidesRule = (req: SpaceRequest) =>
+  req.proposals.some(
+    (p) => (p.rule_change || p.new_rule === true) && !canApproveProposal(p),
+  );
+
+const parentSegments = (path: string | null | undefined) =>
+  path ? path.split("/").filter(Boolean).slice(0, -1) : [];
+
+const leafOf = (path: string | null | undefined) =>
+  path?.split("/").filter(Boolean).at(-1) ?? "";
+
+// Core derives an entry's name from its path's last segment when no name is set.
+const derivedNameOf = (path: string | null | undefined) =>
+  deriveFolderName(leafOf(path));
+
+const entryRefOf = (item: KnowledgeProposalItem) =>
+  item.target.id || item.base_path || item.target.path;
+
+const baseKeyOf = (item: KnowledgeProposalItem) =>
+  `${entryRefOf(item)}:${String(item.base_version ?? "")}`;
+
+function ageAndHours(createdAt: string, nowMs: number) {
+  const minutes = Math.max(
+    0,
+    Math.floor((nowMs - Date.parse(createdAt)) / 60_000),
+  );
+  return {
+    age: ageText(minutes),
+    hours: minutes / 60,
+  };
+}
+
+function changeKindOf(
+  item: KnowledgeProposalItem,
+  bodyChanged: boolean,
+  renamed: boolean,
+): ReviewChange["kind"] {
+  if (item.action === "create") return "new";
+  if (item.action === "delete") return "remove";
+  if (item.rule_change && item.new_rule) return "rule";
+  const basePath = item.base_path ?? item.target.path;
+  if (item.new_path && item.new_path !== basePath) return "move";
+  if (!bodyChanged && renamed) return "rename";
+  return "edit";
+}
+
+function proposedRuleFlag(
+  item: KnowledgeProposalItem,
+  existingIsRule: boolean,
+): boolean | undefined {
+  if (item.new_rule === true) return true;
+  if (item.new_rule === false) {
+    return item.rule_change || existingIsRule ? false : undefined;
+  }
+  return item.rule_change || existingIsRule ? true : undefined;
+}
+
+function declineReasonText(item: KnowledgeProposalItem): string | undefined {
+  const formatted = item.reject_reason?.trim();
+  if (formatted) return formatted;
+  if (!item.decline_reason) return undefined;
+  return item.decline_reason === "duplicate" && item.decline_duplicate_of
+    ? `Duplicate of ${item.decline_duplicate_of.path || item.decline_duplicate_of.key}`
+    : declineLabels[item.decline_reason];
+}
+
+function mapDecision(
+  item: KnowledgeProposalItem,
+  req: SpaceRequestDetail,
+  timeZone: string,
+): Decision | undefined {
+  if (
+    item.status === "pending" ||
+    item.status === "stale" ||
+    item.status === "withdrawn"
+  )
+    return undefined;
+  const kind: Decision["kind"] =
+    item.status === "approved" || item.status === "resolved"
+      ? "approved"
+      : "declined";
+  const actor = item.decided_by ?? req.decided_by ?? undefined;
+  const at = item.decided_at ?? req.decided_at ?? undefined;
+  return {
+    kind,
+    revision: String(item.revision),
+    ...(kind === "declined" ? { reason: declineReasonText(item) } : {}),
+    ...(actor && at
+      ? {
+          recordedBy: {
+            reviewer: {
+              kind: "person",
+              name: actor,
+              initials: initials(actor),
+            },
+            at: noticeDate(at, timeZone),
+          },
+        }
+      : {}),
+  };
+}
+
+function sameDayInZone(iso: string, timeZone: string, nowMs: number): boolean {
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone });
+  return format.format(new Date(iso)) === format.format(new Date(nowMs));
+}
+
+function withdrawalClock(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(new Date(iso));
+}
+
+function sentenceCase(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  const capped = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return /[.!?]$/.test(capped) ? capped : `${capped}.`;
+}
+
+function withdrawalCause(req: SpaceRequestDetail): string | undefined {
+  const reason = req.reason?.trim();
+  if (reason) return sentenceCase(reason);
+  if (!req.cause) return undefined;
+  if (req.cause === "task_ended") {
+    const taskKey = req.task?.key ?? req.from_task_key;
+    return sentenceCase(taskKey ? `${taskKey} ended` : "Task ended");
+  }
+  return sentenceCase(req.cause.replaceAll("_", " "));
+}
+
+function mapWithdrawal(
+  req: SpaceRequestDetail,
+  timeZone: string,
+  nowMs: number,
+  item?: KnowledgeProposalItem,
+): ProposalWithdrawal {
+  const cause = withdrawalCause(req);
+  const agent =
+    item?.requester_agent_name ?? req.requester_agent_name ?? undefined;
+  const requester = item?.requested_by ?? req.requested_by;
+  const rawActor = item?.decided_by ?? req.decided_by ?? undefined;
+  const at = item?.decided_at ?? req.decided_at ?? undefined;
+  // Manual withdrawals store the sponsor's person_id in decided_by even when the agent called withdraw_request; match Core's actor naming.
+  const by = cause ? (rawActor ?? "Lorebay") : (agent ?? rawActor ?? requester);
+  const clock = at ? withdrawalClock(at, timeZone) : undefined;
+  const date =
+    at && !sameDayInZone(at, timeZone, nowMs)
+      ? noticeDate(at, timeZone, nowMs)
+      : undefined;
+  const wholeRequest = !item || req.proposals.length <= 1;
+  return {
+    ...(cause ? { cause, ...(agent ? { told: agent } : {}) } : {}),
+    ...(by ? { by } : {}),
+    ...(wholeRequest && req.key ? { requestKey: req.key } : {}),
+    ...(clock ? { clock } : {}),
+    ...(date ? { date } : {}),
+    ...(at ? { isoDate: at } : {}),
+  };
+}
+
+function proposalTitle(req: SpaceRequest): string {
+  if (req.proposals.length > 1)
+    return `${String(req.proposals.length)} proposed changes`;
+  const first = req.proposals[0];
+  return (
+    req.target?.title ??
+    first?.new_name ??
+    first?.base_name ??
+    req.key ??
+    "Review changes"
+  );
+}
+
+async function safeGet<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error instanceof WebApiError && error.code === "not_found.generic")
+      return undefined;
+    throw error;
+  }
+}
+
+const isKnowledgeRequest = (row: {
+  kind: string;
+  proposals: readonly unknown[];
+}) => row.kind === "proposal" || row.proposals.length > 0;
+
+export async function readKnowledgeReviewData({
+  namespace,
+  space,
+  root,
+  timeZone,
+  viewerPersonId,
+  focusRequestKey,
+  includeAllOpen,
+}: {
+  namespace: string;
+  space: string;
+  root: Folder;
+  timeZone: string;
+  viewerPersonId?: string;
+  focusRequestKey?: string;
+  includeAllOpen: boolean;
+}): Promise<KnowledgeReviewData> {
+  const pending = await collectPages((cursor) =>
+    call(listKnowledgeRequests, {
+      namespace,
+      space,
+      status: "pending",
+      limit: 100,
+      cursor,
+    }),
+  );
+  const nowMs = Date.now();
+  const proposalRows = pending.filter(isKnowledgeRequest);
+  const waitingRow = proposalRows.find(
+    (req) =>
+      (viewerPersonId && req.waits_on?.id === viewerPersonId) ||
+      req.proposals.some(canApproveProposal),
+  );
+  const waiting: Waiting | undefined = waitingRow && {
+    title: proposalTitle(waitingRow),
+    age: ageAndHours(waitingRow.created_at, nowMs).age,
+    actor: waitingRow.requester_agent_name ?? waitingRow.requested_by,
+    harness: "",
+  };
+  const hiddenRules = proposalRows.filter(hidesRule).length;
+  const otherWaits = proposalRows
+    .filter(
+      (row) =>
+        !hidesRule(row) &&
+        !(
+          canApproveRequest(row) ||
+          row.proposals.some((p) => canDeclineProposal(p))
+        ),
+    )
+    .map((row) => ageAndHours(row.created_at, nowMs).hours);
+
+  const readDetail = (request: string) =>
+    safeGet(async () => {
+      const detail = await call(getKnowledgeRequest, {
+        namespace,
+        space,
+        request,
+      });
+      return isKnowledgeRequest(detail) ? detail : undefined;
+    });
+  const focusLower = focusRequestKey?.toLowerCase();
+  const [focus, ...others] = await Promise.all([
+    focusRequestKey ? readDetail(focusRequestKey) : undefined,
+    ...(includeAllOpen
+      ? proposalRows
+          .filter((row) => (row.key ?? row.id).toLowerCase() !== focusLower)
+          .map((row) => readDetail(row.key ?? row.id))
+      : []),
+  ]);
+  const seen = new Set<string>();
+  const detailed = [...others, focus].filter(
+    (item): item is SpaceRequestDetail => {
+      if (!item) return false;
+      const key = item.key ?? item.id;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    },
+  );
+  const focusedKey = focus ? (focus.key ?? focus.id) : undefined;
+
+  const entryReads = new Map<string, Promise<KnowledgeEntry | undefined>>();
+  const readEntry = (entry: string, r?: number) => {
+    const key = `${entry}:${String(r ?? "")}`;
+    let read = entryReads.get(key);
+    if (!read) {
+      read = safeGet(() =>
+        call(readKnowledge, { namespace, space, entry, ...(r ? { r } : {}) }),
+      );
+      entryReads.set(key, read);
+    }
+    return read;
+  };
+
+  const liveEntries = new Map<string, KnowledgeEntry>();
+  const baseEntries = new Map<string, KnowledgeEntry | undefined>();
+  await Promise.all(
+    detailed.flatMap((req) =>
+      req.proposals.map(async (p) => {
+        const entry = entryRefOf(p);
+        if (p.action === "create" || !entry) return;
+        const live = await readEntry(entry);
+        if (live) liveEntries.set(entry, live);
+        baseEntries.set(
+          baseKeyOf(p),
+          p.base_version && live?.version !== p.base_version
+            ? await readEntry(entry, p.base_version)
+            : live,
+        );
+      }),
+    ),
+  );
+
+  const needsRuleLimit = detailed.some(
+    (req) =>
+      canApproveRequest(req) &&
+      req.proposals.some(
+        (p) =>
+          p.rule_change ||
+          p.new_rule === true ||
+          baseEntries.get(baseKeyOf(p))?.rule ||
+          liveEntries.get(entryRefOf(p))?.rule,
+      ),
+  );
+  const ruleLimit: RuleLimit | undefined = needsRuleLimit
+    ? await call(listKnowledgeRules, { namespace, space, limit: 1 }).then(
+        ({ usage }) => ({
+          share: usage.share,
+          max: rulesLimitCharacters,
+        }),
+      )
+    : undefined;
+
+  let nextRoot = root;
+  for (const live of liveEntries.values()) {
+    nextRoot = mergeEntry(nextRoot, projectEntry(live, timeZone)).root;
+  }
+  const decisions: Record<string, Decision> = {};
+  const bindings: Record<string, ProposalChangeBinding> = {};
+  const proposals: ReviewProposal[] = detailed.map((req) => {
+    const requestKey = req.key ?? req.id;
+    const { age, hours } = ageAndHours(req.created_at, nowMs);
+    const canApprove = canApproveRequest(req);
+    const canDeclineOwn =
+      hasOp(req.decisions, "decline", "decline_knowledge") ||
+      req.proposals.some(canDeclineProposal);
+    const allDecided = req.proposals.every(
+      (p) => p.status !== "pending" && p.status !== "stale",
+    );
+    const withdrawn =
+      req.status === "withdrawn" ||
+      (req.proposals.length > 0 &&
+        req.proposals.every((p) => p.status === "withdrawn"));
+    const withdrawal = withdrawn
+      ? mapWithdrawal(req, timeZone, nowMs)
+      : undefined;
+    const condition: ReviewProposal["condition"] = withdrawn
+      ? "decided"
+      : !allDecided && !canApprove
+        ? canDeclineOwn
+          ? "own-party"
+          : "viewer"
+        : undefined;
+    const first = req.proposals[0];
+    const changes: ReviewChange[] = req.proposals.map((item) => {
+      const baseEntry = baseEntries.get(baseKeyOf(item));
+      const baseContent = baseEntry?.content ?? "";
+      const bodyChanged =
+        item.new_content !== undefined && item.new_content !== baseContent;
+      const basePath = item.base_path ?? item.target.path;
+      const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
+      const proposedPath = item.new_path ?? basePath;
+      // Approval derives the name from the proposed path when the name is cleared, or was never set and the path's last segment changes.
+      const nameFollowsPath =
+        item.clear_name === true ||
+        (!item.new_name &&
+          proposedPath !== basePath &&
+          !item.base_name_explicit);
+      const newName =
+        item.new_name ??
+        (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
+      const renamed = newName !== baseName;
+      const kind = changeKindOf(item, bodyChanged, renamed);
+      const baseLeaf = leafOf(basePath);
+      const newLeaf = leafOf(proposedPath);
+      const leafChanged = newLeaf !== baseLeaf;
+      const moves =
+        kind === "move" ||
+        (kind === "rule" &&
+          Boolean(item.new_path) &&
+          item.new_path !== basePath);
+      const fromSegments = parentSegments(basePath);
+      const targetSegments = parentSegments(proposedPath);
+      const placementFolder = folderPathLabel(nextRoot, targetSegments);
+      const decision = mapDecision(item, req, timeZone);
+      if (decision) decisions[item.id] = decision;
+      bindings[item.id] = {
+        proposalUuid: item.id,
+        hash: item.hash,
+        requestId: requestKey,
+        entryPath: item.target.path || (item.new_path ?? ""),
+      };
+      const withName = (name: string, body: string) =>
+        renamed ? `Name: ${name}\n\n${body}` : body;
+      let before: string;
+      let after: string;
+      if (item.action === "create") {
+        before = "";
+        after = item.new_content ?? item.new_name ?? "";
+      } else if (item.action === "delete") {
+        before = baseContent;
+        after = "";
+      } else if (!bodyChanged && kind === "rename") {
+        before = baseName;
+        after = newName;
+      } else if (!bodyChanged && kind === "move") {
+        before = `${folderPathLabel(nextRoot, fromSegments)} / ${leafChanged ? baseLeaf : baseName}`;
+        after = `${placementFolder} / ${leafChanged ? newLeaf : newName}`;
+      } else {
+        before = withName(baseName, baseContent);
+        after = withName(newName, item.new_content ?? baseContent);
+      }
+      const existingIsRule = Boolean(
+        baseEntry?.rule || liveEntries.get(entryRefOf(item))?.rule,
+      );
+      const proposedRule = proposedRuleFlag(item, existingIsRule);
+      const baseSummary =
+        item.action === "create" ? "" : (baseEntry?.summary ?? "");
+      const summary = item.new_summary ?? undefined;
+      return {
+        id: item.id,
+        title: newName,
+        entryId: item.target.id || item.target.key || item.target.path,
+        kind,
+        ...(item.new_name || renamed ? { name: newName } : {}),
+        ...(summary !== undefined
+          ? { summary, summaryBefore: baseSummary }
+          : {}),
+        ...(proposedRule !== undefined ? { rule: proposedRule } : {}),
+        before,
+        after,
+        ...(item.action !== "delete" && item.new_content !== undefined
+          ? { body: item.new_content }
+          : {}),
+        folderPath: targetSegments,
+        placement: moves
+          ? `Moves to ${placementFolder}${leafChanged ? ` / ${newLeaf}` : ""}.`
+          : placementFolder,
+        effects: [],
+        ...(moves
+          ? {
+              destinationPath: targetSegments,
+              destinationFolder: placementFolder,
+              ...(leafChanged ? { destinationSlug: newLeaf } : {}),
+            }
+          : {}),
+        ...(item.status === "stale"
+          ? { stale: true, staleReason: "removed" as const }
+          : item.outdated === true
+            ? {
+                stale: true,
+                ...(item.base_version
+                  ? { staleRevision: String(item.base_version) }
+                  : {}),
+              }
+            : {}),
+        ...(!withdrawn && item.status === "withdrawn"
+          ? { withdrawn: mapWithdrawal(req, timeZone, nowMs, item) }
+          : {}),
+        revision: String(item.revision),
+      };
+    });
+    const person = req.requester_agent_name
+      ? undefined
+      : { name: req.requested_by, initials: initials(req.requested_by) };
+
+    return {
+      id: requestKey,
+      title: proposalTitle(req),
+      folder:
+        parentSegments(
+          first?.base_path ?? first?.new_path ?? first?.target.path,
+        ).at(0) ?? "knowledge",
+      age,
+      hours,
+      agent: req.requester_agent_name ?? req.requested_by,
+      harness: "",
+      sponsor: req.requested_by,
+      ...(person ? { person } : {}),
+      rationale: first?.rationale ?? "",
+      group:
+        viewerPersonId && req.waits_on?.id === viewerPersonId
+          ? "you"
+          : canApprove
+            ? "also"
+            : "agents",
+      changes,
+      ...(condition ? { condition } : {}),
+      ...(withdrawal ? { withdrawal } : {}),
+    };
+  });
+
+  return {
+    root: nextRoot,
+    proposals,
+    decisions,
+    otherWaits,
+    waiting,
+    hiddenRules,
+    bindings,
+    ...(focusedKey ? { focusedKey } : {}),
+    ...(ruleLimit ? { ruleLimit } : {}),
+  };
+}

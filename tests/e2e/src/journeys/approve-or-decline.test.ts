@@ -17,6 +17,9 @@ import {
   type TaskRecord,
 } from "../flows";
 
+import { expectLinkNotice } from "../pages/notices";
+import { KnowledgePage } from "../pages/knowledge";
+
 test("core/spaces/knowledge: Approve or decline an agent's change before it applies", async ({
   target,
   discovery,
@@ -178,7 +181,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       state: "working",
       waiting_requests: [],
     });
-    await proposeEntryChange(
+    const proposed = await proposeEntryChange(
       agent,
       task.task_id,
       entry.id,
@@ -189,5 +192,70 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       state: "working",
       waiting_requests: [],
     });
+
+    const knowledge = new KnowledgePage(
+      session.page,
+      org.web ?? discovery.bases.web,
+    );
+    const hasPages = test.needs("surface.space_pages");
+    const hasFocused = test.needs("surface.focused_view");
+    if (hasPages && hasFocused) {
+      await test.step("a lead approves from Review and declines from the request address", async () => {
+        await knowledge.openReview(org.slug, space.slug);
+        await session.page
+          .getByRole("button", { name: "Approve", exact: true })
+          .click();
+        await expect(session.page.getByText(/Approved by/i)).toBeVisible();
+        await expect
+          .poll(
+            async () => (await showEntry(session, space, entry.key)).version,
+          )
+          .toBe(3);
+
+        const toDecline = await proposeEntryChange(
+          agent,
+          task.task_id,
+          entry.id,
+          3,
+          "# Release\n\nSkip checks.",
+        );
+        const requestUrl = knowledge.requestAddress(
+          org.slug,
+          space.slug,
+          toDecline.key,
+        ).href;
+        await session.page.goto(requestUrl);
+        await expect(session.page).toHaveURL(
+          new RegExp(
+            `/knowledge/release/checklist\\.md\\?request=${toDecline.key}$`,
+          ),
+        );
+        await knowledge.declineWithReason("Not true");
+        await expect(session.page.getByText(/Declined by/i)).toBeVisible();
+        await expect(session.page.getByText(/Not true/)).toBeVisible();
+
+        await session.page.goto(requestUrl);
+        await expect(session.page.getByText(/Declined by/i)).toBeVisible();
+        await expect(session.page.getByText(/Not true/)).toBeVisible();
+        expect(await showEntry(session, space, entry.key)).toMatchObject({
+          version: 3,
+          content: "# Release\n\nConfirm before publishing.",
+        });
+      });
+    } else if (!hasPages) {
+      await test.step("unreleased Knowledge shows the link notice", async () => {
+        await session.page.goto(
+          knowledge.reviewAddress(org.slug, space.slug).href,
+        );
+        await expectLinkNotice(session.page);
+      });
+    } else {
+      await test.step("unreleased Request shows the link notice", async () => {
+        await session.page.goto(
+          knowledge.requestAddress(org.slug, space.slug, proposed.key).href,
+        );
+        await expectLinkNotice(session.page);
+      });
+    }
   });
 });

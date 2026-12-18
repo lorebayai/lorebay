@@ -71,6 +71,8 @@ export interface ReviewViewProps extends SceneNavigation {
   spaceBanner?: ReactNode;
   paneRef?: Ref<HTMLElement>;
   commentsFor?: (proposal: ReviewProposal) => RecordComments | undefined;
+  editOnApprove?: boolean;
+  approveAll?: boolean;
 }
 
 export function ReviewView(props: ReviewViewProps) {
@@ -151,6 +153,8 @@ function KnowledgeReview({
   spaceBanner,
   paneRef,
   commentsFor,
+  editOnApprove = true,
+  approveAll = true,
 }: ReviewViewProps & {
   webBase: string;
   baseHref: string;
@@ -235,7 +239,8 @@ function KnowledgeReview({
       return {
         proposal,
         count: proposal.changes.filter(
-          (change) => !change.stale && !standing[change.id],
+          (change) =>
+            !change.stale && !change.withdrawn && !standing[change.id],
         ).length,
       };
     })
@@ -253,7 +258,6 @@ function KnowledgeReview({
         ? queue.find(({ proposal }) => proposal.group === "you")?.proposal.id
         : undefined;
   const current = proposals.find(({ id }) => id === active);
-  if (selected === undefined && current) setSelected(current.id);
   const outcome =
     current &&
     capture.results.get(viewStateKey(namespace, spaceId, current.id));
@@ -358,7 +362,10 @@ function KnowledgeReview({
           key={proposal.id}
           render={<li />}
           id={proposal.id}
-          actor={{ name: proposal.agent, type: "agent" }}
+          actor={{
+            name: proposal.agent,
+            type: proposal.person ? "person" : "agent",
+          }}
           kind="Review"
           words={
             proposal.changes[0]?.kind === "rule"
@@ -372,15 +379,19 @@ function KnowledgeReview({
             choose(proposal.id, keyboard);
           }}
           detail={
-            <>
-              {proposal.agent}{" "}
-              <HarnessLogo
-                className={css.harness}
-                harness={proposal.harness}
-                presentation="nested"
-              />{" "}
-              for {proposal.sponsor}
-            </>
+            proposal.person ? (
+              proposal.person.name
+            ) : (
+              <>
+                {proposal.agent}{" "}
+                <HarnessLogo
+                  className={css.harness}
+                  harness={proposal.harness}
+                  presentation="nested"
+                />{" "}
+                for {proposal.sponsor}
+              </>
+            )
           }
         />
       ))}
@@ -492,13 +503,17 @@ function KnowledgeReview({
             onViewedChange={(ids) => {
               setViewed((previous) => ({ ...previous, [revision]: ids }));
             }}
+            editOnApprove={editOnApprove}
+            approveAll={approveAll}
             onEntry={onEntry}
             onBack={backFromReview}
             focusOnOpen={focusPane}
             onDecision={(id, decision) => {
+              if (selected === undefined) setSelected(current.id);
               settle(current, { [id]: decision });
             }}
             onApproveAll={(results) => {
+              if (selected === undefined) setSelected(current.id);
               settle(current, results);
             }}
           />

@@ -266,6 +266,7 @@ pub(crate) struct KnowledgeProposalResponse {
     rationale: Option<String>,
     #[schema(required = true)]
     base_name: Option<String>,
+    base_name_explicit: bool,
     #[schema(required = true)]
     base_path: Option<String>,
     #[schema(required = true)]
@@ -616,6 +617,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             base_version: proposal.base_version,
             rationale: proposal.rationale,
             base_name: proposal.base_name,
+            base_name_explicit: proposal.base_name_explicit,
             base_path: proposal.base_path,
             decided_by: proposal.decided_by,
             decided_at: optional_time(proposal.decided_at)?,

@@ -463,6 +463,17 @@ export const OtherPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const WaitingHolds: Story = {
+  name: "Waiting on a question and an approval",
+  args: { state: "served-waiting-holds" },
+};
+
+export const WaitingHoldsPhone: Story = {
+  name: "Waiting on a question and an approval on a phone",
+  args: { state: "served-waiting-holds", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const CancelTask: Story = {
   name: "Cancel a task",
   args: { state: "cancel" },

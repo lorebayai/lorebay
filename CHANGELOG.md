@@ -118,6 +118,10 @@ that depends on a crate under `libs/rust/` can observe.
   single or bulk agent disconnection, alongside the 4-group status model
   (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
   empty state.
+- Move, restore, and remove Knowledge entries, review and decide open Knowledge
+  proposals at `?view=review` and `?request=<key>`, and route
+  `/[namespace]/[space]/requests/[key]` across single-entry proposals,
+  multi-proposal batches, and tasks.
 
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
@@ -1877,6 +1881,11 @@ that depends on a crate under `libs/rust/` can observe.
   MCP. Knowledge request decline reasons containing NUL bytes also answer
   `422 validation.failed` over the Web API. These inputs no longer fail on
   Postgres with `500 server.internal`.
+- Web task lists show `Quiet` with the quiet duration for quiet working tasks
+  while non-quiet tasks with lapsed claims stay `Working`; task pages show the
+  server's quiet wording in status, list every active holding request on
+  `Waiting` tasks (oldest in status, remaining holds in `Facts`), and render
+  non-canonical cancel warnings verbatim without extra client consequences.
 
 ### Removed
 
