@@ -2,9 +2,7 @@ use std::collections::BTreeSet;
 
 use lorebay_core::{BATCH_SIZE, FAN_OUT_PART};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{
-    Condition, Expr, ExprTrait, Func, JoinType, OnConflict, Query, SimpleExpr,
-};
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, JoinType, OnConflict, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, Select,
@@ -37,7 +35,7 @@ pub(crate) struct StoredUpdate {
 pub(crate) struct InboxBatchQuery<'a> {
     pub(crate) account_id: Uuid,
     #[builder(default = None)]
-    pub(crate) after: Option<Uuid>,
+    pub(crate) after: Option<(DateTimeWithTimeZone, Uuid)>,
     #[builder(default = None)]
     pub(crate) agent_id: Option<Uuid>,
     pub(crate) limit: u64,
@@ -378,32 +376,13 @@ fn with_read_state(account_id: Uuid) -> Select<Entity> {
         .filter(Column::Generation.in_subquery(active_generation()))
 }
 
-// The id keeps only the event's millisecond; occurrence time is the stored column.
-// Generations of one id share the event's time, and MAX keeps the subquery to one row.
-fn after_position(after: Uuid, newest_first: bool) -> Condition {
-    let after_at = SimpleExpr::SubQuery(
-        None,
-        Box::new(
-            Query::select()
-                .expr(Func::max(Expr::col(Column::OccurredAt)))
-                .from(Entity)
-                .and_where(Column::Id.eq(after))
-                .to_owned()
-                .into(),
-        ),
-    );
-    let at = Expr::col(Column::OccurredAt);
-    if newest_first {
-        Condition::any().add(at.clone().lt(after_at.clone())).add(
-            Condition::all()
-                .add(at.eq(after_at))
-                .add(Column::Id.lt(after)),
-        )
+fn after_position((at, id): (DateTimeWithTimeZone, Uuid), newest_first: bool) -> Condition {
+    let (past_at, past_id) = if newest_first {
+        (Column::OccurredAt.lt(at), Column::Id.lt(id))
     } else {
-        Condition::any().add(at.clone().gt(after_at.clone())).add(
-            Condition::all()
-                .add(at.eq(after_at))
-                .add(Column::Id.gt(after)),
-        )
-    }
+        (Column::OccurredAt.gt(at), Column::Id.gt(id))
+    };
+    Condition::any()
+        .add(past_at)
+        .add(Condition::all().add(Column::OccurredAt.eq(at)).add(past_id))
 }

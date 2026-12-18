@@ -254,7 +254,7 @@ struct ScanOutcome {
 }
 
 struct ScanRequest<'a> {
-    after: Option<Uuid>,
+    after: Option<(DateTime<Utc>, Uuid)>,
     base: &'a RenderContext,
     filter: &'a ScanFilter,
     order: InboxOrder,
@@ -322,31 +322,32 @@ impl<'a> InboxReader<'a> {
         base: &RenderContext,
         list_b: &CursorBinding,
         pos_b: &CursorBinding,
-    ) -> Result<Option<Uuid>, InboxReadError> {
+    ) -> Result<Option<(DateTime<Utc>, Uuid)>, InboxReadError> {
         if opts.cursor.is_some() && opts.after.is_some() {
             return Err(InboxReadError::InvalidAfter);
         }
         if let Some(c) = opts.cursor.as_deref() {
             return decode_keyset_cursor(list_b, c)
-                .map(|p| Some(p.id))
-                .map_err(|_| InboxReadError::InvalidCursor);
+                .ok()
+                .and_then(position)
+                .map(Some)
+                .ok_or(InboxReadError::InvalidCursor);
         }
         let Some(raw) = opts.after.as_deref() else {
             return Ok(None);
         };
         match decode_keyset_cursor(pos_b, raw) {
-            Ok(pos) => Ok(Some(pos.id)),
+            Ok(pos) => position(pos).map(Some).ok_or(InboxReadError::InvalidAfter),
             Err(CursorError::OtherBinding) => Err(InboxReadError::InvalidAfter),
             Err(CursorError::Malformed) => {
                 let code = parse_inbox_code(raw).ok_or(InboxReadError::InvalidAfter)?;
-                Ok(Some(
-                    self.visible_code(&code, base)
-                        .await?
-                        .ok_or_else(|| InboxReadError::NotFound(raw.to_owned()))?
-                        .update
-                        .row
-                        .id,
-                ))
+                let row = self
+                    .visible_code(&code, base)
+                    .await?
+                    .ok_or_else(|| InboxReadError::NotFound(raw.to_owned()))?
+                    .update
+                    .row;
+                Ok(Some((row.occurred_at.to_utc(), row.id)))
             }
         }
     }
@@ -361,7 +362,7 @@ impl<'a> InboxReader<'a> {
             let batch = NotificationRows::new(self.state.database.connection())
                 .inbox_batch(&InboxBatchQuery {
                     account_id: self.account_id,
-                    after: scan_after,
+                    after: scan_after.map(|(at, id)| (at.fixed_offset(), id)),
                     agent_id: req.filter.agent,
                     limit: SCAN_BATCH,
                     newest_first: req.order == InboxOrder::Newest,
@@ -375,7 +376,7 @@ impl<'a> InboxReader<'a> {
                 .await
                 .map_err(anyhow::Error::from)?;
             let done = (batch.len() as u64) < SCAN_BATCH;
-            scan_after = batch.last().map(|u| u.row.id);
+            scan_after = batch.last().map(|u| (u.row.occurred_at.to_utc(), u.row.id));
             let ready = self.evaluate_batch(batch, req.filter.kind).await?;
             self.collect_batch(ready, req, &mut out).await?;
             if done || (req.page.is_some() && req.after.is_some() && out.more) {
@@ -654,6 +655,13 @@ fn filter_hash(opts: &InboxListOptions, scope: &InboxScope) -> String {
         ))
         .unwrap_or_default(),
     )
+}
+
+fn position(position: KeysetPosition) -> Option<(DateTime<Utc>, Uuid)> {
+    match position.sort_key {
+        SortKey::Time(at) => Some((at.into(), position.id)),
+        _ => None,
+    }
 }
 
 fn binding(list: &str, account: Uuid) -> CursorBinding {
