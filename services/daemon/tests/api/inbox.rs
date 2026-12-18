@@ -1,15 +1,11 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::stream::{self, BoxStream, StreamExt};
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use lorebay_core::{Hint, LiveBus, LiveBusCapabilities, LiveMessage, Presence};
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_notifications::purge_functions as notification_purge_functions;
@@ -20,7 +16,7 @@ use lorebay_storage::{
 use lorebay_testkit::{MailStub, RecordedMail};
 use reqwest::{Method, StatusCode};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
@@ -29,18 +25,20 @@ use uuid::Uuid;
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
     Directory, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, create_space,
-    decode_claims, login, request,
+    login, request,
 };
 
 #[tokio::test]
 async fn get_inbox_counts_answers_browser_session() {
-    let server = Server::configured_with_users(
-        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |config| {
-            config["release"]["inbox"] = json!(true);
-        },
-    )
-    .await;
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let cfg = |config: &mut Value| {
+        config["release"]["inbox"] = json!(true);
+        config["identity"]["sign_up"] = json!("open");
+    };
+    let server = Server::configured_with_users(&users, cfg).await;
+    let discovery: Value = server.get("/v1/discovery").await.json().await.unwrap();
+    assert_eq!(discovery["capabilities"]["notifier_channels"], json!([]));
+
     let device = URL_SAFE_NO_PAD.encode([1_u8; 32]);
     let mut sessions = Vec::new();
     for username in [TEST_USERNAME, "bob"] {
@@ -58,6 +56,13 @@ async fn get_inbox_counts_answers_browser_session() {
             .unwrap();
     }
     let bob = sessions[1]["access_token"].as_str().unwrap();
+    wait_for_unread(&server, bob, "team", 1).await.unwrap();
+    let alice = login(&server, TEST_USERNAME).await;
+
+    let server = check_inbox_restart_and_erase(server, &users, cfg, &alice, bob)
+        .await
+        .unwrap();
+
     let document: Value = server
         .internal(Method::GET, "/openapi.json", "127.0.0.1")
         .send()
@@ -69,6 +74,50 @@ async fn get_inbox_counts_answers_browser_session() {
     assert!(document["paths"]["/v1/namespaces/{namespace}/inbox/counts"]["get"].is_object());
     assert_inbox_caller_boundaries(&server, access, bob).await;
     assert_inbox_release_gate(server, access).await;
+}
+
+async fn check_inbox_restart_and_erase(
+    server: Server,
+    users: &[(&str, &str)],
+    cfg: impl Fn(&mut Value) + Clone + Send + Sync + 'static,
+    alice: &Value,
+    bob: &str,
+) -> Result<Server> {
+    let first = create_space(&server, alice, "Team updates").await;
+    let first_id = Uuid::parse_str(first["id"].as_str().context("space id")?)?;
+    add_member(
+        &server,
+        alice,
+        first["slug"].as_str().context("slug")?,
+        "bob",
+    )
+    .await?;
+    wait_for_unread(&server, bob, "team", 2).await?;
+    let team_id = team_tenant_id(&server, alice).await?;
+
+    let server =
+        Server::restart_with_users_configured(server.stop().await, users, cfg.clone()).await;
+    sleep(Duration::from_millis(250)).await;
+    assert_eq!(unread_count(&server, bob, "team").await?, 2);
+
+    // Emit a new event after restart to confirm consumer resumption without duplicates.
+    let second = create_space(&server, alice, "After restart").await;
+    add_member(
+        &server,
+        alice,
+        second["slug"].as_str().context("slug")?,
+        "bob",
+    )
+    .await?;
+    wait_for_unread(&server, bob, "team", 3).await?;
+    sleep(Duration::from_millis(150)).await;
+    assert_eq!(unread_count(&server, bob, "team").await?, 3);
+
+    let dir = server.stop().await;
+    erase_space(&dir, team_id, first_id).await?;
+    let server = Server::restart_with_users_configured(dir, users, cfg).await;
+    wait_for_unread(&server, bob, "team", 2).await?;
+    Ok(server)
 }
 
 async fn assert_inbox_caller_boundaries(server: &Server, access: &str, bob: &str) {
@@ -187,69 +236,6 @@ impl LiveBus for NoopBus {
 }
 
 #[tokio::test]
-async fn inbox_fills_survives_restart_and_erases_with_space() -> Result<()> {
-    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
-    let cfg = |c: &mut Value| {
-        c["release"]["inbox"] = json!(true);
-        c["identity"]["sign_up"] = json!("open");
-    };
-    let server = Server::configured_with_users(&users, cfg).await;
-    let disc: Value = server.get("/v1/discovery").await.json().await?;
-    assert_eq!(disc["capabilities"]["notifier_channels"], json!([]));
-
-    let alice = login(&server, TEST_USERNAME).await;
-    let dev = URL_SAFE_NO_PAD.encode([1_u8; 32]);
-    let bob_r = server
-        .create_session(
-            "127.0.0.1",
-            Some(&dev),
-            None,
-            json!({"method": "password", "login": "bob", "password": TEST_PASSWORD}),
-        )
-        .await;
-    ensure!(bob_r.status() == StatusCode::CREATED);
-    let bob = bob_r.json::<Value>().await?;
-    let tok = bob["access_token"].as_str().context("bob access_token")?;
-    let sub = decode_claims(tok)["sub"]
-        .as_str()
-        .context("bob sub claim")?
-        .to_owned();
-    let bob_id = Uuid::parse_str(&sub)?;
-    wait_for_unread(&server, tok, "team", 1).await?;
-
-    let sp = create_space(&server, &alice, "Team updates").await;
-    let sp_id = Uuid::parse_str(sp["id"].as_str().context("space id")?)?;
-    add_member(
-        &server,
-        &alice,
-        sp["slug"].as_str().context("space slug")?,
-        "bob",
-    )
-    .await?;
-    wait_for_unread(&server, tok, "team", 2).await?;
-    let db = server.open_database().await;
-    let tid = team_tenant_id(&db).await?;
-    let counts = (
-        count_rows(&db, "notification_delivery", None, None, None).await?,
-        count_rows(&db, "notification", Some(bob_id), Some(tid), None).await?,
-        count_rows(&db, "notification", Some(bob_id), None, Some(sp_id)).await?,
-    );
-    assert_eq!(counts, (0, 2, 1));
-    db.close().await?;
-
-    let server = Server::restart_with_users_configured(server.stop().await, &users, cfg).await;
-    sleep(Duration::from_millis(250)).await;
-    assert_eq!(unread_count(&server, tok, "team").await?, 2);
-    let dir = server.stop().await;
-    erase_space(&dir, tid, sp_id).await?;
-    let server = Server::restart_with_users_configured(dir, &users, cfg).await;
-    wait_for_unread(&server, tok, "team", 1).await?;
-    wait_for_space_notifs(&server, bob_id, sp_id, 0).await?;
-    server.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_settings() -> Result<()>
 {
     let (issuer, stub) = (TestIssuer::start().await?, MailStub::start().await?);
@@ -259,10 +245,52 @@ async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_set
     assert_eq!(disc["capabilities"]["notifier_channels"], json!(["email"]));
 
     let alice = login(&server, TEST_USERNAME).await;
+    let (bob_id, jwt) = setup_hosted_bob(&server, &issuer, &stub).await?;
+    let team_unread = unread_count(&server, &jwt, "team").await?;
+
+    let server = send_digest_period(
+        server,
+        &alice,
+        &jwt,
+        ("Digest updates", team_unread + 1),
+        (&iss, &stub),
+    )
+    .await?;
+    let server = send_digest_period(
+        server,
+        &alice,
+        &jwt,
+        ("Period two", team_unread + 2),
+        (&iss, &stub),
+    )
+    .await?;
+
+    set_zone(&server, &jwt, "Europe/Berlin").await?;
+    let dir = server.stop().await;
+    delete_digest_setting(&dir, bob_id).await?;
+    let server =
+        Server::restart_configured(dir, |c| mailgun_cfg(c, &iss, &stub_url, Some("3s"))).await;
+    let server = send_digest_period(
+        server,
+        &alice,
+        &jwt,
+        ("After reset", team_unread + 3),
+        (&iss, &stub),
+    )
+    .await?;
+    server.stop().await;
+    Ok(())
+}
+
+async fn setup_hosted_bob(
+    server: &Server,
+    issuer: &TestIssuer,
+    stub: &MailStub,
+) -> Result<(Uuid, String)> {
     let claims =
         json!({"sub": "bob-mailgun-sub", "email": "bob@example.com", "email_verified": true});
     let jwt = issuer.sign(&claims)?;
-    hosted_device(&server, &jwt, 1).await?;
+    hosted_device(server, &jwt, 1).await?;
     let prof: Value = server
         .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
         .bearer_auth(&jwt)
@@ -273,56 +301,29 @@ async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_set
         .await?;
     let bob_raw = prof["id"].as_str().context("bob profile id")?;
     let bob_id = Uuid::parse_str(bob_raw)?;
-    link_org(&server, bob_raw, "bob", "member").await?;
+    link_org(server, bob_raw, "bob", "member").await?;
 
-    hosted_device(&server, &issuer.sign(&claims)?, 2).await?;
-    wait_for_mail(&stub, 0, "sec.example.com", "bob@example.com").await?;
-
-    let server =
-        send_digest_after_space(server, &alice, bob_id, ("Digest updates", 0), (&iss, &stub))
-            .await?;
-    let db = server.open_database().await;
-    assert_one_digest_per_period(&db, bob_id).await?;
-    db.close().await?;
-
-    set_zone(&server, &jwt, "Europe/Berlin").await?;
-    let dir = server.stop().await;
-    delete_digest_setting(&dir, bob_id).await?;
-    let server = Server::restart_configured(dir, |c| {
-        c["release"]["inbox"] = json!(true);
-        c["identity"]["sign_up"] = json!("open");
-        c["identity"]["issuers"] = json!([iss]);
+    hosted_device(server, &issuer.sign(&claims)?, 2).await?;
+    let sec = wait_for_mail(stub, 0, "sec.example.com", "bob@example.com", |m| {
+        m.subject
+            .as_deref()
+            .is_some_and(|s| s.contains("New sign-in"))
     })
-    .await;
-    let db = server.open_database().await;
-    assert_berlin_slot(&db, bob_id).await?;
-    db.close().await?;
-
-    let dir = server.stop().await;
-    delete_digest_setting(&dir, bob_id).await?;
-    let before = stub.messages().len();
-    let server =
-        Server::restart_configured(dir, |c| mailgun_cfg(c, &iss, &stub_url, Some("3s"))).await;
-    let server = send_digest_after_space(
-        server,
-        &alice,
-        bob_id,
-        ("After reset", before),
-        (&iss, &stub),
-    )
     .await?;
-    server.stop().await;
-    Ok(())
+    assert!(!sec.text.as_deref().unwrap_or_default().is_empty());
+    assert!(!sec.html.as_deref().unwrap_or_default().is_empty());
+    assert!(!sec.fields.contains_key("h:List-Unsubscribe"));
+    Ok((bob_id, jwt))
 }
 
-async fn send_digest_after_space(
+async fn send_digest_period(
     server: Server,
     alice: &Value,
-    bob_id: Uuid,
-    step: (&str, usize),
+    bob_jwt: &str,
+    step: (&str, u64),
     env: (&Value, &MailStub),
 ) -> Result<Server> {
-    let ((name, before), (iss, stub)) = (step, env);
+    let ((name, expected_unread), (iss, stub)) = (step, env);
     let url = stub.base_url()?;
     let sp = create_space(&server, alice, name).await;
     add_member(
@@ -332,15 +333,56 @@ async fn send_digest_after_space(
         "bob",
     )
     .await?;
-    let sid = Uuid::parse_str(sp["id"].as_str().context("sp id")?)?;
-    wait_for_space_notifs(&server, bob_id, sid, 1).await?;
-    wait_digest_due(&server, bob_id).await?;
+    wait_for_unread(&server, bob_jwt, "team", expected_unread).await?;
+    let before = stub.messages().len();
+    sleep(Duration::from_millis(3100)).await;
     let srv = Server::restart_configured(server.stop().await, |c| {
         mailgun_cfg(c, iss, &url, Some("3s"))
     })
     .await;
-    wait_for_mail(stub, before, "act.example.com", "bob@example.com").await?;
+    let team_mail = wait_for_mail(stub, before, "act.example.com", "bob@example.com", |m| {
+        mail_contains(m, name)
+    })
+    .await?;
+    assert_digest_mail(&team_mail, name);
+    sleep(Duration::from_millis(200)).await;
+    let sent: Vec<_> = stub
+        .messages()
+        .into_iter()
+        .skip(before)
+        .filter(|m| m.domain == "act.example.com" && mail_contains(m, name))
+        .collect();
+    ensure!(
+        sent.len() == 1,
+        "expected 1 digest for {name}, got {}",
+        sent.len()
+    );
     Ok(srv)
+}
+
+fn mail_contains(mail: &RecordedMail, needle: &str) -> bool {
+    mail.text.as_deref().is_some_and(|t| t.contains(needle))
+        && mail.html.as_deref().is_some_and(|h| h.contains(needle))
+}
+
+fn assert_digest_mail(mail: &RecordedMail, expected: &str) {
+    assert!(
+        mail.subject
+            .as_deref()
+            .is_some_and(|s| s.to_ascii_lowercase().contains("digest"))
+    );
+    assert!(mail_contains(mail, expected));
+    assert!(
+        mail.fields
+            .get("h:List-Unsubscribe")
+            .is_some_and(|v| v.contains("/web/email-unsubscribes?token="))
+    );
+    assert_eq!(
+        mail.fields
+            .get("h:List-Unsubscribe-Post")
+            .map(String::as_str),
+        Some("List-Unsubscribe=One-Click")
+    );
 }
 
 fn mailgun_cfg(c: &mut Value, iss: &Value, stub_url: &Url, digest: Option<&str>) {
@@ -408,6 +450,27 @@ async fn set_zone(server: &Server, bearer: &str, zone: &str) -> Result<()> {
     Ok(())
 }
 
+async fn team_tenant_id(server: &Server, owner: &Value) -> Result<Uuid> {
+    let r = request(
+        server,
+        owner,
+        Method::GET,
+        "/v1/namespaces/team",
+        Value::Null,
+    )
+    .await;
+    ensure!(
+        r.status() == StatusCode::OK,
+        "get namespace failed: {} {}",
+        r.status(),
+        r.text().await?
+    );
+    let body: Value = r.json().await?;
+    Ok(Uuid::parse_str(
+        body["id"].as_str().context("missing namespace id")?,
+    )?)
+}
+
 async fn unread_count(server: &Server, bearer: &str, ns: &str) -> Result<u64> {
     let path = format!("/v1/namespaces/{ns}/inbox/counts");
     let r = server
@@ -435,91 +498,27 @@ async fn wait_for_unread(server: &Server, bearer: &str, ns: &str, expected: u64)
     .await?
 }
 
-async fn wait_for_space_notifs(
-    server: &Server,
-    acc: Uuid,
-    space: Uuid,
-    expected: usize,
-) -> Result<()> {
+async fn wait_for_mail(
+    stub: &MailStub,
+    start: usize,
+    domain: &str,
+    to: &str,
+    pred: impl Fn(&RecordedMail) -> bool,
+) -> Result<RecordedMail> {
     timeout(TEST_TIMEOUT, async {
         loop {
-            let db = server.open_database().await;
-            let n = count_rows(&db, "notification", Some(acc), None, Some(space)).await?;
-            db.close().await?;
-            if n == expected {
-                return Ok::<_, anyhow::Error>(());
+            if let Some(found) = stub
+                .messages()
+                .into_iter()
+                .skip(start)
+                .find(|m| m.domain == domain && m.to.as_deref() == Some(to) && pred(m))
+            {
+                return Ok::<_, anyhow::Error>(found);
             }
             sleep(POLL).await;
         }
     })
     .await?
-}
-
-async fn wait_digest_due(server: &Server, account_id: Uuid) -> Result<()> {
-    let q = Query::select()
-        .column(Alias::new("next_slot_at"))
-        .from(Alias::new("digest_setting"))
-        .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
-        .to_owned();
-    let db = server.open_database().await;
-    let slot: DateTime<Utc> = db
-        .query_one(&q)
-        .await?
-        .context("missing digest_setting")?
-        .try_get_by_index::<Option<_>>(0)?
-        .context("missing next_slot_at")?;
-    db.close().await?;
-    if let Ok(wait) = (slot - Utc::now()).to_std() {
-        sleep(wait + Duration::from_millis(100)).await;
-    }
-    Ok(())
-}
-
-async fn wait_for_mail(stub: &MailStub, start: usize, domain: &str, to: &str) -> Result<()> {
-    let pred = |m: &RecordedMail| m.domain == domain && m.to.as_deref() == Some(to);
-    timeout(TEST_TIMEOUT, async {
-        while !stub.messages().iter().skip(start).any(pred) {
-            sleep(POLL).await;
-        }
-        Ok::<_, anyhow::Error>(())
-    })
-    .await?
-}
-
-async fn count_rows(
-    db: &DatabaseConnection,
-    table: &str,
-    acc: Option<Uuid>,
-    ten: Option<Uuid>,
-    sp: Option<Uuid>,
-) -> Result<usize> {
-    let mut q = Query::select()
-        .column(Alias::new("id"))
-        .from(Alias::new(table))
-        .to_owned();
-    if let Some(a) = acc {
-        q.and_where(Expr::col(Alias::new("account_id")).eq(a));
-    }
-    if let Some(t) = ten {
-        q.and_where(Expr::col(Alias::new("tenant_id")).eq(t));
-    }
-    if let Some(s) = sp {
-        q.and_where(Expr::col(Alias::new("space_id")).eq(s));
-    }
-    Ok(db.query_all(&q).await?.len())
-}
-
-async fn team_tenant_id(db: &DatabaseConnection) -> Result<Uuid> {
-    let q = Query::select()
-        .column(Alias::new("id"))
-        .from(Alias::new("space_tenant"))
-        .and_where(Expr::col(Alias::new("slug")).eq("team"))
-        .to_owned();
-    Ok(db
-        .query_one(&q)
-        .await?
-        .context("missing team tenant")?
-        .try_get_by_index(0)?)
 }
 
 async fn erase_space(dir: &Directory, tid: Uuid, sid: Uuid) -> Result<()> {
@@ -557,51 +556,5 @@ async fn delete_digest_setting(dir: &Directory, acc: Uuid) -> Result<()> {
         .and_where(Expr::col(Alias::new("account_id")).eq(acc));
     db.execute(&q).await?;
     db.close().await?;
-    Ok(())
-}
-
-async fn assert_one_digest_per_period(db: &DatabaseConnection, acc: Uuid) -> Result<()> {
-    let mut q = Query::select();
-    q.columns(["tenant_id", "digest_period_started_at"].map(Alias::new))
-        .from(Alias::new("notification_delivery"))
-        .and_where(Expr::col(Alias::new("recipient_id")).eq(acc))
-        .and_where(Expr::col(Alias::new("purpose")).eq("digest"));
-    let mut seen = HashSet::new();
-    for row in db.query_all(&q).await? {
-        let t: Option<Uuid> = row.try_get_by_index(0)?;
-        let p: DateTime<Utc> = row
-            .try_get_by_index::<Option<_>>(1)?
-            .context("missing period")?;
-        ensure!(
-            seen.insert((t, p)),
-            "duplicate digest intent for {t:?} in period {p}"
-        );
-    }
-    ensure!(!seen.is_empty(), "expected at least one digest period");
-    Ok(())
-}
-
-async fn assert_berlin_slot(db: &DatabaseConnection, acc: Uuid) -> Result<()> {
-    let mut q = Query::select();
-    q.columns(["frequency", "hour", "next_slot_at"].map(Alias::new))
-        .from(Alias::new("digest_setting"))
-        .and_where(Expr::col(Alias::new("account_id")).eq(acc));
-    let row = db
-        .query_one(&q)
-        .await?
-        .context("deleted digest_setting was not recreated")?;
-    assert_eq!(
-        (
-            row.try_get_by_index::<String>(0)?.as_str(),
-            row.try_get_by_index::<i16>(1)?
-        ),
-        ("daily", 8)
-    );
-    let slot: DateTime<Utc> = row
-        .try_get_by_index::<Option<_>>(2)?
-        .context("missing next_slot_at")?;
-    let ts = Timestamp::from_microsecond(slot.timestamp_micros())?;
-    let z = ts.to_zoned_datetime(TimeZone::get("Europe/Berlin")?);
-    assert_eq!((z.hour(), z.minute(), z.second()), (8, 0, 0));
     Ok(())
 }

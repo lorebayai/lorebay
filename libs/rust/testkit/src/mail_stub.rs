@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -14,11 +14,13 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
+use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
 /// One Mailgun message request captured by [`MailStub`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct RecordedMail {
     pub authorization: Option<String>,
     pub domain: String,
@@ -37,7 +39,6 @@ pub struct MailStub {
     address: SocketAddr,
     notify: Arc<Notify>,
     recorded: Arc<Mutex<Vec<RecordedMail>>>,
-    responses: Arc<Mutex<VecDeque<(StatusCode, Value)>>>,
     _server: Arc<ServerTask>,
 }
 
@@ -51,7 +52,6 @@ impl MailStub {
         let state = StubState {
             notify: Arc::new(Notify::new()),
             recorded: Arc::new(Mutex::new(Vec::new())),
-            responses: Arc::new(Mutex::new(VecDeque::new())),
         };
         let app = Router::new()
             .route("/v3/{domain}/messages", post(handle_post))
@@ -63,7 +63,6 @@ impl MailStub {
             address,
             notify: state.notify,
             recorded: state.recorded,
-            responses: state.responses,
             _server: Arc::new(ServerTask(handle)),
         })
     }
@@ -78,11 +77,6 @@ impl MailStub {
         lock(&self.recorded).clone()
     }
 
-    /// Queues one custom HTTP response for the next `POST` (defaults to `200 OK` JSON).
-    pub fn queue_response(&self, status: StatusCode, body: Value) {
-        lock(&self.responses).push_back((status, body));
-    }
-
     /// Waits until at least `count` requests arrive or `budget` elapses.
     pub async fn wait_for_messages(
         &self,
@@ -91,6 +85,9 @@ impl MailStub {
     ) -> Result<Vec<RecordedMail>> {
         let deadline = Instant::now() + budget;
         loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let current = self.messages();
             if current.len() >= count {
                 return Ok(current);
@@ -102,7 +99,7 @@ impl MailStub {
                     current.len()
                 ));
             }
-            let _ = timeout(remaining, self.notify.notified()).await;
+            let _ = timeout(remaining, notified).await;
         }
     }
 }
@@ -111,7 +108,6 @@ impl MailStub {
 struct StubState {
     notify: Arc<Notify>,
     recorded: Arc<Mutex<Vec<RecordedMail>>>,
-    responses: Arc<Mutex<VecDeque<(StatusCode, Value)>>>,
 }
 
 #[derive(Debug)]
@@ -140,28 +136,25 @@ async fn handle_post(
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok());
     let fields = ct.map(|c| parse_multipart(c, &body)).unwrap_or_default();
-    let entry = RecordedMail {
-        authorization,
-        domain,
-        from: fields.get("from").cloned(),
-        headers,
-        html: fields.get("html").cloned(),
-        subject: fields.get("subject").cloned(),
-        text: fields.get("text").cloned(),
-        to: fields.get("to").cloned(),
-        fields,
-    };
+    let entry = RecordedMail::builder()
+        .authorization(authorization)
+        .domain(domain)
+        .from(fields.get("from").cloned())
+        .headers(headers)
+        .html(fields.get("html").cloned())
+        .subject(fields.get("subject").cloned())
+        .text(fields.get("text").cloned())
+        .to(fields.get("to").cloned())
+        .fields(fields)
+        .build();
     lock(&state.recorded).push(entry);
     state.notify.notify_waiters();
-    match lock(&state.responses).pop_front() {
-        Some((status, body)) => (status, Json(body)),
-        None => (
-            StatusCode::OK,
-            Json(
-                json!({ "id": format!("<{}@mail-stub.local>", Uuid::now_v7()), "message": "Queued. Thank you." }),
-            ),
+    (
+        StatusCode::OK,
+        Json(
+            json!({ "id": format!("<{}@mail-stub.local>", Uuid::now_v7()), "message": "Queued. Thank you." }),
         ),
-    }
+    )
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

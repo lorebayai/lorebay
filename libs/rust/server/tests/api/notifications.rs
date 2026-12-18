@@ -1,26 +1,42 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::array::from_fn;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use axum::Router;
 use axum::extract::FromRef;
-use chrono::Utc;
+use chrono::{DateTime, TimeDelta, Utc};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use lorebay_auth::{AccountInbound, AuthState, OutsideAccount, SignUpMode};
-use lorebay_core::Event;
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, NotificationObjectKind, NotificationReadCandidate,
+    NotificationReadDecision, active_tenant_links_in, read_notifications_in,
+};
 use lorebay_database::Database;
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{
-    Action, EmailRule, Fields, HostKind, InboxQuery, InboxUpdate, KindGroup, NotificationClass,
+    Action, EmailRule, Fields, HostKind, InboxQuery, KindGroup, NotificationClass,
     NotificationType, NotifierAdapter, RenderContext, RenderedText, TypeHandler, UpdateKind,
     list_deliveries, list_inbox, notification_instances,
 };
-use lorebay_server::{AppState, Server, ServerBuilder};
+use lorebay_server::{AppState, Server, ServerBuilder, ServerConfig};
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
+    purge_functions as storage_purge_functions,
+};
 use lorebay_testkit::MailStub;
 use lorebay_types::Secret;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, OnConflict, Query, SelectStatement, SimpleExpr};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, QueryResult, TryGetable,
+};
 use serde_json::json;
+use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -29,6 +45,16 @@ use crate::listeners::{configure, serve};
 
 const POLL: Duration = Duration::from_millis(25);
 const BUDGET: Duration = Duration::from_secs(15);
+
+macro_rules! db_insert {
+    {$tx:expr, $table:literal $(, conflict $pk:literal)?; $($col:literal => $val:expr),+ $(,)?} => {{
+        let mut q = Query::insert();
+        q.into_table(Alias::new($table)).columns([$($col),+].map(Alias::new))
+            .values_panic(Vec::<SimpleExpr>::from([$($val.into()),+]));
+        $(q.on_conflict(OnConflict::column(Alias::new($pk)).do_nothing().to_owned());)?
+        $tx.execute(&q).await?
+    }};
+}
 
 #[derive(Debug)]
 struct HostMilestoneHandler;
@@ -43,14 +69,30 @@ impl TypeHandler for HostMilestoneHandler {
 
     fn render(&self, fields: &Fields, _: &RenderContext) -> Option<RenderedText> {
         let m = fields.0.get("milestone")?.as_str()?;
-        Some(
-            RenderedText::builder()
-                .subject(format!("Milestone {m}"))
-                .lines(vec![format!("Reached {m}.")])
-                .action(None::<Action>)
-                .build(),
-        )
+        let r = RenderedText::builder()
+            .subject(format!("Milestone {m}"))
+            .lines(vec![format!("Reached {m}.")])
+            .action(None::<Action>);
+        Some(r.build())
     }
+}
+
+#[derive(Clone)]
+struct PrevEmail(Uuid, i64, i64, String, DateTime<Utc>);
+
+fn milestone_type() -> NotificationType {
+    NotificationType::builder()
+        .key("acme.milestone")
+        .class(NotificationClass::Activity { category: None })
+        .update_kind(Some(UpdateKind::Host(HostKind {
+            key: "acme.milestone".into(),
+            label: "Milestones".into(),
+            group: KindGroup::Goals,
+        })))
+        .email(EmailRule::Never)
+        .moments(BTreeMap::from([("acme.milestone_reached".into(), vec![1])]))
+        .handler(Arc::new(HostMilestoneHandler))
+        .build()
 }
 
 #[tokio::test]
@@ -59,52 +101,36 @@ async fn host_notification_type_fills_the_inbox() -> Result<()> {
     configure(&mut fixture.config);
     let mut cfg = fixture.config.clone();
     cfg.bases.web = Some("http://localhost:8080".parse()?);
-    cfg.users_file = Some(write_users_file(
-        fixture.directory.path(),
-        "users.json",
-        &["alice"],
-    ));
-    let host_kind = HostKind {
-        key: "acme.milestone".into(),
-        label: "Milestones".into(),
-        group: KindGroup::Goals,
-    };
-    let milestone = NotificationType::builder()
-        .key("acme.milestone")
-        .class(NotificationClass::Activity { category: None })
-        .update_kind(Some(UpdateKind::Host(host_kind)))
-        .email(EmailRule::Never)
-        .moments(BTreeMap::from([(
-            "acme.milestone_reached".into(),
-            vec![1_i16],
-        )]))
-        .handler(Arc::new(HostMilestoneHandler))
-        .build();
-    let (builder, recv) = capture_auth(users_file_builder(cfg).notification_types(vec![milestone]));
-    let (serving, (_, internal, _)) = serve(builder).await;
-    let auth = recv.recv()?;
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    cfg.users_file = Some(users);
+    let b = users_file_builder(cfg).notification_types(vec![milestone_type()]);
+    let (serving, internal, auth) = serve_auth(b).await?;
     let org = Uuid::parse_str(auth.org_tenant.get().context("missing org")?)?;
     let _alice = browser_session(internal, "alice").await;
-    let (account, person) = org_person(&auth.database, org).await?;
-
-    let ev = Event::builder()
-        .id(Uuid::now_v7())
-        .kind("acme.milestone_reached")
-        .schema_version(1_i16)
-        .operation("HostMilestone")
-        .occurred_at(Utc::now())
-        .tenant_id(Some(org))
-        .recipients(vec![person])
-        .build();
-    let tx = auth.database.begin_write().await?;
-    auth.library.events().append(&tx, &[ev]).await?;
-    auth.library.finish_write(tx, &[], None).await?;
-
     let conn = auth.database.connection();
-    let update = wait_for_inbox_type(conn, account, org, "acme.milestone").await?;
+    let aq = qeq("account_person", "account_id,person_id", "tenant_id", org);
+    let row = conn
+        .query_one(&aq)
+        .await?
+        .context("missing account_person")?;
+    let (account, person): (Uuid, Uuid) = (col(&row, 0)?, col(&row, 1)?);
+    let ev_meta = ("acme.milestone_reached", "HostMilestone", org);
+    append_ev(&auth, ev_meta, None, vec![person]).await?;
+    let q = InboxQuery::builder()
+        .account_id(account)
+        .tenant_id(org)
+        .limit(20_u64)
+        .build();
+    let update = wait_for(|| async {
+        Ok(list_inbox(conn, &q)
+            .await?
+            .into_iter()
+            .find(|u| u.type_key == "acme.milestone"))
+    })
+    .await?;
     assert_eq!(update.kind.as_deref(), Some("acme.milestone"));
     assert!(list_deliveries(conn, account).await?.is_empty());
-
+    verify_core_notification_read_rules(&auth, org, person).await?;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -118,7 +144,7 @@ async fn account_inbound_email_changes_send_each_replaced_address_once() -> Resu
     configure(&mut fixture.config);
     fixture.config.bases.web = Some("http://localhost:8080".parse()?);
     fixture.config.identity.sign_up = SignUpMode::Open;
-    let account = seed_email_changes_before_intake(&fixture).await?;
+    let (account, saved_previous) = seed_email_changes_before_intake(&fixture).await?;
 
     let mut cfg = fixture.config.clone();
     cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
@@ -127,13 +153,11 @@ async fn account_inbound_email_changes_send_each_replaced_address_once() -> Resu
     cfg.notifier.security_key = Some(Secret::from("sec-key".to_owned()));
     cfg.notifier.mailgun_api_url = Some(stub.base_url()?);
 
-    let (builder, recv) = capture_auth(Server::builder(cfg.clone()));
-    let (serving, _) = serve(builder).await;
-    let auth = recv.recv()?;
+    let (serving, _, auth) = serve_auth(Server::builder(cfg.clone())).await?;
     let mails = stub.wait_for_messages(2, BUDGET).await?;
-    let recipients: BTreeSet<_> = mails.iter().filter_map(|m| m.to.as_deref()).collect();
+    let recips: BTreeSet<_> = mails.iter().filter_map(|m| m.to.as_deref()).collect();
     assert_eq!(
-        recipients,
+        recips,
         BTreeSet::from(["alice-a@example.com", "alice-b@example.com"])
     );
     assert!(mails.iter().all(|m| m.domain == "sec.example.com"));
@@ -143,21 +167,318 @@ async fn account_inbound_email_changes_send_each_replaced_address_once() -> Resu
     let before_seq = wait_for_consumer_seq(conn, 1).await?;
     serving.abort();
     let _ = serving.await;
-    reset_consumer_position(conn).await?;
+    reset_consumer_position(&auth.database, account, &saved_previous).await?;
     drop(auth);
 
-    let (retry_builder, retry_recv) = capture_auth(Server::builder(cfg));
-    let (retry_serving, _) = serve(retry_builder).await;
-    let retry_auth = retry_recv.recv()?;
+    let (retry_serving, _, retry_auth) = serve_auth(Server::builder(cfg.clone())).await?;
     let retry_conn = retry_auth.database.connection();
     wait_for_consumer_seq(retry_conn, before_seq).await?;
     sleep(Duration::from_millis(300)).await;
+    let parked = Query::select()
+        .column(Alias::new("event_id"))
+        .from(Alias::new("parked_event"))
+        .to_owned();
+    assert_eq!(retry_conn.query_all(&parked).await?.len(), 0);
     assert_eq!(stub.messages().len(), 2);
     assert_eq!(list_deliveries(retry_conn, account).await?.len(), 2);
-
     retry_serving.abort();
     let _ = retry_serving.await;
+    verify_berlin_slot_and_mixed_batch(&retry_auth.database, &stub, cfg, account).await?;
+    drop(retry_auth);
     fixture.close().await;
+    Ok(())
+}
+
+async fn verify_berlin_slot_and_mixed_batch(
+    database: &Database,
+    stub: &MailStub,
+    mut cfg: ServerConfig,
+    account: Uuid,
+) -> Result<()> {
+    database
+        .write(async |tx| {
+            let up = Query::update()
+                .table(Alias::new("account"))
+                .value(Alias::new("time_zone"), "Europe/Berlin")
+                .and_where(Expr::col(Alias::new("id")).eq(account))
+                .to_owned();
+            tx.execute(&up).await?;
+            del_digest_setting(tx, account).await
+        })
+        .await?;
+    cfg.notifier.activity_from = Some("activity@act.example.com".into());
+    cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
+    let uk = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
+    cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, uk)]);
+
+    let (router, auth) = build_auth(&cfg).await?;
+    assert_berlin_slot(auth.database.connection(), account).await?;
+    auth.database
+        .write(async |tx| del_digest_setting(tx, account).await)
+        .await?;
+    drop(router);
+    auth.database.connection().clone().close().await?;
+
+    cfg.timers.digest = Duration::from_secs(1);
+    let request_id = seed_short_digest_and_mixed_batch(&cfg, account).await?;
+    sleep(Duration::from_millis(1200)).await;
+
+    let (work_serving, _, work_auth) = serve_auth(Server::builder(cfg)).await?;
+    wait_for(|| async {
+        let m = stub.messages();
+        let sec = m
+            .iter()
+            .any(|x| x.to.as_deref() == Some("alice-c@example.com"));
+        let dig = m.iter().any(|x| {
+            x.domain == "act.example.com" && x.to.as_deref() == Some("alice-d@example.com")
+        });
+        Ok((sec && dig).then_some(()))
+    })
+    .await?;
+
+    let work_conn = work_auth.database.connection();
+    let dq = qeq("notification_delivery", "state", "id", request_id);
+    let row = work_conn
+        .query_one(&dq)
+        .await?
+        .context("missing delivery")?;
+    assert_eq!(col::<String>(&row, 0)?, "pending");
+    assert_one_digest_per_period(work_conn, account).await?;
+    work_serving.abort();
+    let _ = work_serving.await;
+    Ok(())
+}
+
+async fn del_digest_setting(tx: &DatabaseTransaction, account: Uuid) -> Result<(), DbErr> {
+    let q = Query::delete()
+        .from_table(Alias::new("digest_setting"))
+        .and_where(Expr::col(Alias::new("account_id")).eq(account))
+        .to_owned();
+    tx.execute(&q).await?;
+    Ok(())
+}
+
+async fn seed_short_digest_and_mixed_batch(cfg: &ServerConfig, account: Uuid) -> Result<Uuid> {
+    let (router, auth) = build_auth(cfg).await?;
+    let (now, req_id) = (Utc::now().fixed_offset(), Uuid::now_v7());
+    let (d, e, k) = (
+        TimeDelta::seconds(5),
+        TimeDelta::hours(1),
+        TimeDelta::days(1),
+    );
+    let (due, exp, kept) = (now - d, now + e, now + k);
+    auth.database
+        .write(async |tx| {
+            db_insert! { tx, "notification_delivery";
+                "id" => req_id, "source_key" => format!("test-req:{req_id}"), "slot_at" => Some(due),
+                "purpose" => "request", "recipient_kind" => "account", "recipient_id" => account,
+                "type_key" => "requests.waiting", "fields" => json!({}), "class" => "activity",
+                "lane" => 1_i16, "due_at" => due, "expires_at" => exp, "state" => "pending",
+                "attempts" => 0_i32, "next_attempt_at" => due, "kept_until" => kept,
+                "created_at" => now, "updated_at" => now
+            };
+            let up = Query::update().table(Alias::new("digest_setting")).value(Alias::new("skip_quiet"), false).and_where(Expr::col(Alias::new("account_id")).eq(account)).to_owned();
+            tx.execute(&up).await
+        })
+        .await?;
+    AccountInbound::new(auth.clone())
+        .change_account_email(account, "alice-d@example.com", Utc::now())
+        .await?;
+    drop(router);
+    auth.database.connection().clone().close().await?;
+    Ok(req_id)
+}
+
+async fn verify_core_notification_read_rules(
+    auth: &AuthState,
+    org: Uuid,
+    person: Uuid,
+) -> Result<()> {
+    let ids: [Uuid; 9] = from_fn(|_| Uuid::now_v7());
+    let &[other_t, del_t, rem_p, left_p, act_p, ..] = &ids;
+    seed_core_read_fixture(&auth.database, org, person, &ids).await?;
+    let a = Actor::builder()
+        .kind(ActorKind::Person)
+        .person_id(rem_p)
+        .channel(ActorChannel::Web)
+        .build();
+    let m = ("person.removed", "RemovePerson", other_t);
+    let ev_id = append_ev(auth, m, Some(a), vec![]).await?;
+    let conn = auth.database.connection();
+    let links = [(org, person), (org, rem_p), (org, left_p), (del_t, act_p)];
+    ensure!(active_tenant_links_in(conn, &links).await? == HashSet::from([(org, person)]));
+    assert_core_decisions(conn, org, person, &ids, ev_id).await
+}
+
+async fn append_ev(
+    auth: &AuthState,
+    meta: (&str, &str, Uuid),
+    actor: Option<Actor>,
+    recips: Vec<Uuid>,
+) -> Result<Uuid> {
+    let mut ev = Event::builder()
+        .id(Uuid::now_v7())
+        .kind(meta.0)
+        .schema_version(1_i16)
+        .operation(meta.1)
+        .occurred_at(Utc::now())
+        .tenant_id(Some(meta.2))
+        .recipients(recips)
+        .build();
+    ev.actor = actor;
+    let id = ev.id;
+    let tx = auth.database.begin_write().await?;
+    auth.library.events().append(&tx, &[ev]).await?;
+    auth.library.finish_write(tx, &[], None).await?;
+    Ok(id)
+}
+
+async fn seed_core_read_fixture(
+    database: &Database,
+    org: Uuid,
+    person: Uuid,
+    ids: &[Uuid; 9],
+) -> Result<()> {
+    let [t1, t2, p1, p2, p3, s1, s2, kw, pg] = *ids;
+    let now = Utc::now().fixed_offset();
+    let reg = ErasureRegistry::new(storage_purge_functions(), Vec::new())?;
+    database
+        .write(async |tx| {
+            for (id, name, del) in [(t1, "Other", None), (t2, "Gone", Some(now))] {
+                db_insert! { tx, "space_tenant"; "id" => id, "name" => name, "slug" => id.to_string(), "created_at" => now, "deleted_at" => del };
+            }
+            for (id, tid, name, rem, left) in [(p1, org, "Removed", Some(now), false), (p2, org, "Left", None, true), (p3, t2, "Active", None, false)] {
+                db_insert! { tx, "space_person";
+                    "id" => id, "tenant_id" => tid, "username" => id.to_string(), "name" => name,
+                    "name_folded" => name.to_ascii_lowercase(), "created_at" => now, "removed_at" => rem, "left" => left
+                };
+            }
+            for (id, name) in [(s1, "Admitted Space"), (s2, "Hidden Space")] {
+                db_insert! { tx, "space";
+                    "id" => id, "tenant_id" => org, "name" => name, "join_code" => format!("j-{id}"),
+                    "agent_ok" => true, "agent_role" => "contributor", "next_task_number" => 1_i64,
+                    "next_knowledge_number" => 1_i64, "next_agent_file_number" => 1_i64,
+                    "next_person_request_number" => 1_i64, "created_at" => now, "updated_at" => now
+                };
+            }
+            db_insert! { tx, "member";
+                "id" => Uuid::now_v7(), "space_id" => s1, "account_id" => person, "state" => "active",
+                "role" => "contributor", "admitted_at" => Some(now), "created_at" => now, "updated_at" => now
+            };
+            db_insert! { tx, "space_knowledge";
+                "id" => kw, "space_id" => s1, "number" => 1_i64, "path" => "doc.md",
+                "rule" => false, "deleted_at" => Some(now), "created_at" => now, "updated_at" => now
+            };
+            let erasures = [(kw, ErasureCause::Removal), (pg, ErasureCause::Deletion)].map(|(id, c)| {
+                let sc = Scope::builder().kind(ScopeKind::Record).id(id).build();
+                Erasure::builder().scope(sc).tenant_id(Some(org)).space_id(Some(s1)).cause(c).class(PurgeClass::Hour).build()
+            });
+            erase(tx, &reg, &erasures, &ErasureParts::new()).await.map_err(|e| DbErr::Custom(e.to_string()))?;
+            Ok::<_, DbErr>(())
+        })
+        .await?;
+    Ok(())
+}
+
+async fn assert_core_decisions(
+    conn: &DatabaseConnection,
+    org: Uuid,
+    person: Uuid,
+    ids: &[Uuid; 9],
+    ev_id: Uuid,
+) -> Result<()> {
+    let [t1, _, p1, _, _, s1, s2, kw, pg] = *ids;
+    let cands: Vec<_> = [
+        ("spaces.removed", Some(s2), vec![], None),
+        (
+            "knowledge.out_of_date",
+            Some(s1),
+            vec![("knowledge".into(), kw)],
+            None,
+        ),
+        ("spaces.added", Some(s1), vec![("task".into(), pg)], None),
+        ("spaces.added", None, vec![("tenant".into(), t1)], None),
+        ("tenancy.removed_from_org", None, vec![], Some(ev_id)),
+    ]
+    .into_iter()
+    .map(|(k, sp, r, ev)| {
+        NotificationReadCandidate::builder()
+            .agent_id(None)
+            .event_id(ev)
+            .id(Uuid::now_v7())
+            .kind(NotificationObjectKind::Notice)
+            .refs(r)
+            .space_id(sp)
+            .type_key(k)
+            .build()
+    })
+    .collect();
+    let dec = read_notifications_in(conn, Some(org), Some(person), &cands).await?;
+    ensure!(dec[&cands[2].id] == NotificationReadDecision::Denied);
+    ensure!(dec[&cands[3].id] == NotificationReadDecision::Denied);
+    for (i, skip, exp) in [
+        (0, vec![s2], None),
+        (1, vec![kw], Some((s1, "Admitted Space"))),
+        (4, vec![t1, p1], None),
+    ] {
+        let NotificationReadDecision::Ready {
+            names,
+            unresolved_ids,
+            ..
+        } = &dec[&cands[i].id]
+        else {
+            anyhow::bail!("unexpected Denial");
+        };
+        if let Some((id, want)) = exp {
+            ensure!(names.get(&id).map(String::as_str) == Some(want));
+        }
+        ensure!(
+            skip.iter()
+                .all(|id| !names.contains_key(id) && !unresolved_ids.contains(id))
+        );
+    }
+    Ok(())
+}
+
+fn col<T: TryGetable>(r: &QueryResult, i: usize) -> Result<T> {
+    Ok(r.try_get_by_index(i)?)
+}
+
+fn qeq<V: Into<SimpleExpr>>(table: &str, cols: &str, key: &str, val: V) -> SelectStatement {
+    Query::select()
+        .columns(cols.split(',').map(Alias::new))
+        .from(Alias::new(table))
+        .and_where(Expr::col(Alias::new(key)).eq(val))
+        .to_owned()
+}
+
+async fn assert_berlin_slot(db: &DatabaseConnection, acc: Uuid) -> Result<()> {
+    let c = "frequency,hour,next_slot_at";
+    let q = qeq("digest_setting", c, "account_id", acc);
+    let r = db.query_one(&q).await?.context("missing digest_setting")?;
+    let (f, h): (String, i16) = (col(&r, 0)?, col(&r, 1)?);
+    assert_eq!((f.as_str(), h), ("daily", 8));
+    let slot = col::<Option<DateTime<Utc>>>(&r, 2)?.context("missing next_slot_at")?;
+    let z = Timestamp::from_microsecond(slot.timestamp_micros())?
+        .to_zoned_datetime(TimeZone::get("Europe/Berlin")?);
+    assert_eq!((z.hour(), z.minute(), z.second()), (8, 0, 0));
+    Ok(())
+}
+
+async fn assert_one_digest_per_period(db: &DatabaseConnection, acc: Uuid) -> Result<()> {
+    let cols = "tenant_id,digest_period_started_at";
+    let q = qeq("notification_delivery", cols, "recipient_id", acc)
+        .and_where(Expr::col(Alias::new("purpose")).eq("digest"))
+        .to_owned();
+    let mut seen = HashSet::new();
+    for r in db.query_all(&q).await? {
+        let p = col::<Option<DateTime<Utc>>>(&r, 1)?.context("missing period")?;
+        ensure!(
+            seen.insert((col::<Option<Uuid>>(&r, 0)?, p)),
+            "duplicate digest intent for {p}"
+        );
+    }
+    ensure!(!seen.is_empty(), "expected at least one digest period");
     Ok(())
 }
 
@@ -173,24 +494,19 @@ fn capture_auth(builder: ServerBuilder) -> (ServerBuilder, Receiver<AuthState>) 
     (b, recv)
 }
 
-async fn org_person(db: &Database, org: Uuid) -> Result<(Uuid, Uuid)> {
-    let q = Query::select()
-        .columns(["account_id", "person_id"].map(Alias::new))
-        .from(Alias::new("account_person"))
-        .and_where(Expr::col(Alias::new("tenant_id")).eq(org))
-        .to_owned();
-    let row = db
-        .connection()
-        .query_one(&q)
-        .await?
-        .context("missing account_person row")?;
-    Ok((row.try_get_by_index(0)?, row.try_get_by_index(1)?))
+async fn build_auth(cfg: &ServerConfig) -> Result<(Router, AuthState)> {
+    let (b, recv) = capture_auth(Server::builder(cfg.clone()));
+    Ok((b.build().await?, recv.recv()?))
 }
 
-async fn seed_email_changes_before_intake(fixture: &Fixture) -> Result<Uuid> {
-    let (builder, recv) = capture_auth(Server::builder(fixture.config.clone()));
-    let router = builder.build().await?;
-    let auth = recv.recv()?;
+async fn serve_auth(b: ServerBuilder) -> Result<(JoinHandle<Result<()>>, SocketAddr, AuthState)> {
+    let (b, recv) = capture_auth(b);
+    let (h, (_, internal, _)) = serve(b).await;
+    Ok((h, internal, recv.recv()?))
+}
+
+async fn seed_email_changes_before_intake(fixture: &Fixture) -> Result<(Uuid, Vec<PrevEmail>)> {
+    let (router, auth) = build_auth(&fixture.config).await?;
     let inbound = AccountInbound::new(auth.clone());
     let outside = OutsideAccount::builder()
         .issuer("https://id.example.com")
@@ -199,38 +515,41 @@ async fn seed_email_changes_before_intake(fixture: &Fixture) -> Result<Uuid> {
         .email_verified(true)
         .build();
     let account = inbound.ensure_account(outside).await?;
-    inbound
-        .change_account_email(account, "alice-b@example.com", Utc::now())
-        .await?;
-    inbound
-        .change_account_email(account, "alice-c@example.com", Utc::now())
-        .await?;
+    for email in ["alice-b@example.com", "alice-c@example.com"] {
+        inbound
+            .change_account_email(account, email, Utc::now())
+            .await?;
+    }
     let conn = auth.database.connection();
-    ensure!(
-        list_deliveries(conn, account).await?.is_empty(),
-        "build() must not start intake jobs"
-    );
+    ensure!(list_deliveries(conn, account).await?.is_empty());
+    let c = "event_id,event_xid,event_seq,address,created_at";
+    let q = qeq("account_previous_email", c, "account_id", account);
+    let mut saved = Vec::new();
+    for r in conn.query_all(&q).await? {
+        let p = PrevEmail(
+            col(&r, 0)?,
+            col(&r, 1)?,
+            col(&r, 2)?,
+            col(&r, 3)?,
+            col(&r, 4)?,
+        );
+        saved.push(p);
+    }
+    ensure!(saved.len() == 2, "expected 2 account_previous_email rows");
     drop(router);
     conn.clone().close().await?;
-    Ok(account)
+    Ok((account, saved))
 }
 
-async fn wait_for_inbox_type(
-    conn: &DatabaseConnection,
-    account_id: Uuid,
-    tenant_id: Uuid,
-    type_key: &str,
-) -> Result<InboxUpdate> {
-    let query = InboxQuery::builder()
-        .account_id(account_id)
-        .tenant_id(tenant_id)
-        .limit(20_u64)
-        .build();
+async fn wait_for<T, F, Fut>(mut f: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Option<T>>>,
+{
     timeout(BUDGET, async {
         loop {
-            let items = list_inbox(conn, &query).await?;
-            if let Some(found) = items.into_iter().find(|u| u.type_key == type_key) {
-                return Ok::<_, anyhow::Error>(found);
+            if let Some(v) = f().await? {
+                return Ok::<_, anyhow::Error>(v);
             }
             sleep(POLL).await;
         }
@@ -246,48 +565,49 @@ async fn consumer_names(conn: &DatabaseConnection) -> Result<Vec<String>> {
         .collect())
 }
 
-async fn reset_consumer_position(conn: &DatabaseConnection) -> Result<()> {
-    let cols = [
-        "position_xid",
-        "position_seq",
-        "published_xid",
-        "published_seq",
-    ];
-    let q = Query::update()
-        .table(Alias::new("consumer_position"))
-        .values(cols.map(|c| (Alias::new(c), 0_i64.into())))
-        .and_where(Expr::col(Alias::new("consumer")).is_in(consumer_names(conn).await?))
-        .to_owned();
-    conn.execute(&q).await?;
+async fn reset_consumer_position(
+    database: &Database,
+    account: Uuid,
+    saved_previous: &[PrevEmail],
+) -> Result<()> {
+    let names = consumer_names(database.connection()).await?;
+    database
+        .write(async |tx| {
+            let cs = "position_xid,position_seq,published_xid,published_seq";
+            let cols = cs.split(',').map(|c| (Alias::new(c), 0_i64.into()));
+            let q = Query::update()
+                .table(Alias::new("consumer_position"))
+                .values(cols)
+                .and_where(Expr::col(Alias::new("consumer")).is_in(names))
+                .to_owned();
+            tx.execute(&q).await?;
+            for r in saved_previous {
+                db_insert! { tx, "account_previous_email", conflict "event_id";
+                    "event_id" => r.0, "account_id" => account, "event_xid" => r.1,
+                    "event_seq" => r.2, "address" => r.3.clone(), "created_at" => r.4.fixed_offset()
+                };
+            }
+            Ok::<_, DbErr>(())
+        })
+        .await?;
     Ok(())
 }
 
 async fn wait_for_consumer_seq(conn: &DatabaseConnection, min_seq: i64) -> Result<i64> {
     let names = consumer_names(conn).await?;
-    timeout(BUDGET, async {
-        loop {
-            let q = Query::select()
-                .column(Alias::new("position_seq"))
-                .from(Alias::new("consumer_position"))
-                .and_where(Expr::col(Alias::new("consumer")).is_in(names.clone()))
-                .to_owned();
-            let seqs: Vec<i64> = conn
-                .query_all(&q)
-                .await?
-                .into_iter()
-                .filter_map(|r| r.try_get_by_index(0).ok())
-                .collect();
-            if let Some(seq) = seqs
-                .iter()
-                .copied()
-                .min()
-                .filter(|_| !seqs.is_empty())
-                .filter(|&s| s >= min_seq)
-            {
-                return Ok::<_, anyhow::Error>(seq);
-            }
-            sleep(POLL).await;
-        }
+    wait_for(|| async {
+        let q = Query::select()
+            .column(Alias::new("position_seq"))
+            .from(Alias::new("consumer_position"))
+            .and_where(Expr::col(Alias::new("consumer")).is_in(names.clone()))
+            .to_owned();
+        let min_pos = conn
+            .query_all(&q)
+            .await?
+            .into_iter()
+            .filter_map(|r| col::<i64>(&r, 0).ok())
+            .min();
+        Ok(min_pos.filter(|&s| s >= min_seq))
     })
-    .await?
+    .await
 }

@@ -52,6 +52,7 @@ pub(crate) fn notification_jobs(
     let settings = DeliverySettings::builder()
         .notifier(notifier)
         .directory(directory.clone())
+        // TODO(#447): wire Core's DigestSections reader once #447 implements it.
         .sections(Arc::new(NoDigestSections) as Arc<dyn DigestSections>)
         .released(Arc::new(move |surface| released.contains(surface))
             as Arc<dyn Fn(Surface) -> bool + Send + Sync>)

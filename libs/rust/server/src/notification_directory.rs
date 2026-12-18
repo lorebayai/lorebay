@@ -10,7 +10,8 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     FactsReader, NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision,
-    moment_facts, namespace_slugs_in, notification_names_in, read_notifications_in,
+    active_tenant_links_in, moment_facts, namespace_slugs_in, notification_names_in,
+    read_notifications_in,
 };
 use lorebay_database::Database;
 use lorebay_notifications::{
@@ -88,17 +89,20 @@ impl RecipientDirectory for ServerNotificationDirectory {
             if cands.is_empty() {
                 return Ok(HashMap::new());
             }
-            if cands
+            // TODO(#472): stop filtering request candidates once Core request reads land.
+            let supported: Vec<_> = cands
                 .iter()
-                .any(|c| matches!(c.kind, NotificationReadKind::Request))
-            {
+                .filter(|c| !matches!(c.kind, NotificationReadKind::Request))
+                .collect();
+            if supported.is_empty() {
+                // TODO(#472): return request read decisions once #472 adds request reads.
                 bail!("request notifications are not supported yet");
             }
             if !account_is_readable(self.db(), r).await? {
-                let deny = |c: &NotificationCandidate| (c.id, CurrentNotification::Denied);
-                return Ok(cands.iter().map(deny).collect());
+                let deny = |c: &&NotificationCandidate| (c.id, CurrentNotification::Denied);
+                return Ok(supported.iter().map(deny).collect());
             }
-            let core: Vec<_> = cands.iter().map(core_candidate).collect();
+            let core: Vec<_> = supported.iter().map(|c| core_candidate(c)).collect();
             let dec = read_notifications_in(self.db(), r.tenant_id, r.person_id, &core).await?;
             let mut missing = BTreeSet::new();
             for d in dec.values() {
@@ -138,7 +142,21 @@ impl RecipientDirectory for ServerNotificationDirectory {
         &'a self,
         a: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, Vec<(Uuid, Uuid)>>>> {
-        Box::pin(async move { Ok(notification_tenant_links_in(self.db(), a).await?) })
+        Box::pin(async move {
+            let mut links = notification_tenant_links_in(self.db(), a).await?;
+            let pairs: Vec<_> = links
+                .values()
+                .flat_map(|entries| entries.iter().copied())
+                .collect();
+            if pairs.is_empty() {
+                return Ok(links);
+            }
+            let active = active_tenant_links_in(self.db(), &pairs).await?;
+            for entries in links.values_mut() {
+                entries.retain(|pair| active.contains(pair));
+            }
+            Ok(links)
+        })
     }
 
     fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
@@ -165,6 +183,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
         &'a self,
         _: &'a [IdenticalAsk],
     ) -> BoxFuture<'a, Result<HashSet<(Uuid, Uuid)>>> {
+        // TODO(#472): compare against Core's open questions once #472 adds the read.
         Box::pin(async { Err(anyhow!("identical-question check is not implemented yet")) })
     }
 
@@ -252,15 +271,15 @@ fn core_candidate(c: &NotificationCandidate) -> NotificationReadCandidate {
         .map(|i| (i.kind.clone(), i.id))
         .collect();
     refs.extend(c.refs.outermost.iter().map(|i| (i.kind.clone(), i.id)));
-    NotificationReadCandidate {
-        agent_id: c.agent_id,
-        event_id,
-        id: c.id,
-        kind,
-        refs,
-        space_id: c.space_id,
-        type_key: c.type_key.clone(),
-    }
+    NotificationReadCandidate::builder()
+        .agent_id(c.agent_id)
+        .event_id(event_id)
+        .id(c.id)
+        .kind(kind)
+        .refs(refs)
+        .space_id(c.space_id)
+        .type_key(c.type_key.clone())
+        .build()
 }
 
 async fn resolve_auth_names(
