@@ -939,6 +939,8 @@ that depends on a crate under `libs/rust/` can observe.
   `idempotency.in_progress` or, on SQLite, `server.timeout`.
 - The web app serves a space's settings to its leads: name, About line, address,
   agent rules, join code and join prompt.
+- The web app serves an org's page at `/<org>`: your spaces with their people,
+  agents and Knowledge counts, search, and Create a space.
 
 ### Changed
 
