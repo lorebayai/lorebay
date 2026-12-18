@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "../../primitives/button";
 import { SidePanel, SidePanelActions } from "./side-panel";
-import { PanelExample } from "./side-panel.examples";
+import { PanelExample, PinnedExample } from "./side-panel.examples";
 
 const meta = {
   title: "Patterns/SidePanel",
@@ -23,6 +23,11 @@ export const PhoneList: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const PhoneDetail: Story = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const Pinned: Story = { render: () => <PinnedExample /> };
+export const PinnedPhone: Story = {
+  ...Pinned,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const Overlay: Story = { args: { variant: "overlay" } };

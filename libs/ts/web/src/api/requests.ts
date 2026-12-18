@@ -121,6 +121,7 @@ const words = z.intersection(
   ]),
   z.object({ meanwhile: z.string().optional() }),
 );
+export const requestWords = words;
 const version = z.strictObject({ version: positive });
 const task = version.extend({ task: z.string() });
 const knowledge = z.strictObject({ proposal: id, hash: z.string() });
@@ -258,6 +259,7 @@ const row = ref.extend({
     addressed: keyed.nullable(),
   }),
 });
+export const requestDecision = decision;
 const open = row.extend({
   state: z.literal("open"),
   resolution: z.null(),

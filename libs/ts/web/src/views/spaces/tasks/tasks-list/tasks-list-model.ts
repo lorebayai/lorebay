@@ -65,6 +65,7 @@ export type Task = {
   cover?: FileThumbnailPreview | null;
   facts?: readonly { label: string; value: string }[];
   waiter?: string;
+  waiterId?: string;
   ask?: string;
   requests?: readonly Ask[];
   age?: string;

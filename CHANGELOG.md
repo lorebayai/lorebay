@@ -8,6 +8,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
+  `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
+  `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
+  omitted when absent) on `waiting` tasks with an active holding request;
+  OpenAPI `TaskSummaryResponse` and `TaskResponse` expose optional
+  `waiting_request`. **Breaking (Library):** `lorebay_core::Task` and
+  `lorebay_core::TaskSummary` add the public field `waiting_request:
+  Option<TaskWaitingRequest>`.
 - **Breaking (schema):** Adds `tenant_id`, parent composite unique keys, and
   `ON DELETE NO ACTION` composite foreign keys across `member`,
   `space_knowledge`, `space_person_request`, `space_request_hold`,
@@ -540,10 +548,12 @@ that depends on a crate under `libs/rust/` can observe.
   and `checkpoint_count`.
 - The web app serves a task's page at `/<namespace>/<space>/tasks/<key>` in
   every state, with its result and earlier versions, files, links, history
-  and waiting requests. A task's sponsor, or an owner or admin of the space,
-  can cancel it there once it is Working with a quiet agent or a lapsed claim,
-  or Planned and not started for 24 hours: they give a reason, then confirm
-  the server's preview.
+  and waiting requests. Opened from the Tasks list, the task shows in a side
+  panel over the list at the same address. A task's sponsor, or an owner or
+  admin of the space, can cancel it there once it is Working with a quiet
+  agent or a lapsed claim, Waiting with an agent silent for 24 hours, or
+  Planned and not started for 24 hours: they give a reason, then confirm the
+  server's preview.
 - When departure cancels a parent, its Planned descendants are canceled too,
   including held plans being released by that departure. Their parent links and
   planner history remain, and their open requests are withdrawn with the
