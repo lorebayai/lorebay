@@ -377,11 +377,11 @@ async fn seed_core_read_fixture(
                 };
             }
             db_insert! { tx, "member";
-                "id" => Uuid::now_v7(), "space_id" => s1, "account_id" => person, "state" => "active",
+                "id" => Uuid::now_v7(), "tenant_id" => org, "space_id" => s1, "account_id" => person, "state" => "active",
                 "role" => "contributor", "admitted_at" => Some(now), "created_at" => now, "updated_at" => now
             };
             db_insert! { tx, "space_knowledge";
-                "id" => kw, "space_id" => s1, "number" => 1_i64, "path" => "doc.md",
+                "id" => kw, "tenant_id" => org, "space_id" => s1, "number" => 1_i64, "path" => "doc.md",
                 "rule" => false, "deleted_at" => Some(now), "created_at" => now, "updated_at" => now
             };
             let erasures = [(kw, ErasureCause::Removal), (pg, ErasureCause::Deletion)].map(|(id, c)| {
