@@ -219,14 +219,22 @@ export function SettingsFrame({
     });
   }
   const index = phoneIndex === undefined ? visit.index : phoneIndex;
-  useMeSheetHistory(phoneIndex === undefined, (shouldOpen) => {
-    setVisit((current) => {
-      if (shouldOpen) return { index: "me", scope: namespace.href };
-      return current.index === "me"
-        ? { index: null, scope: namespace.href }
-        : current;
-    });
-  });
+  const routeKey =
+    controller?.path ??
+    (typeof window !== "undefined" ? window.location.pathname : undefined);
+  useMeSheetHistory(
+    phoneIndex === undefined,
+    (shouldOpen) => {
+      if (shouldOpen) skipMeFocus.current = false;
+      setVisit((current) => {
+        if (shouldOpen) return { index: "me", scope: namespace.href };
+        return current.index === "me"
+          ? { index: null, scope: namespace.href }
+          : current;
+      });
+    },
+    routeKey,
+  );
   const allowedRoute = (id: RouteId) => routeIsVisible(navigation, id);
   const personal = resolvePersonalLinks(webBase, navigation, personalLinks);
   const visiblePersonal = personalSections.filter(({ link }) => personal[link]);
@@ -491,10 +499,8 @@ export function SettingsFrame({
                             ? `Back to ${namespaceSettingsLabel}`
                             : "Back to Settings"
                         }
-                        onBack={() => {
-                          if (document.activeElement instanceof HTMLElement)
-                            origin.current = document.activeElement;
-                          setIndex(backIndex);
+                        onBack={(event) => {
+                          openIndex(backIndex, event.currentTarget);
                         }}
                       />
                     </>
@@ -530,14 +536,13 @@ export function SettingsFrame({
                   base={webBase}
                   viewer={viewer}
                   released={released}
-                  restrictedTo={restrictedTo}
                   personalLinks={personal}
                   personalSettingsNavItems={
                     inNamespace
                       ? frame.personalSettingsNavItems
-                      : (settingsNavItems ?? frame.personalSettingsNavItems)
+                      : (frame.personalSettingsNavItems ?? settingsNavItems)
                   }
-                  current={unavailable ? undefined : screen}
+                  current={unavailable || inNamespace ? undefined : screen}
                   summaries={
                     phoneNotificationsSummary
                       ? { notifications: phoneNotificationsSummary }

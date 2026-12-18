@@ -633,66 +633,75 @@ export function UserMenuMe({
         href,
       })),
     ];
+    const hasRows = rows.some(({ href }) => href);
     return (
       <div className={cx(styles.me, className)}>
         <AccountIdentity {...identity} phone />
-        {rows.some(({ href }) => href) && (
-          <Card className={styles.phoneCard}>
-            <Sidebar
-              layout="full"
-              appearance="settings-index"
-              className={styles.settingsIndex}
-              aria-label={labels.navigation}
-            >
-              {rows.map(
-                ({ id, label, icon, href, summary, disabled }, index) => {
-                  if (!href) return null;
-                  const rowSummaryId = `${baseSummaryId}-${id ?? String(index)}`;
-                  return (
-                    <SidebarItem
-                      current={id !== undefined && id === settingsIndex.current}
-                      key={id ?? href}
-                      icon={icon}
-                      href={disabled ? undefined : href}
-                      render={
-                        summary ? (
-                          (props) =>
-                            renderElement(
-                              "a",
-                              { ...props, "aria-labelledby": rowSummaryId },
-                              disabled ? <button type="button" /> : undefined,
+        {(hasRows || settingsIndex.showComputerOnly) && (
+          <div className={styles.indexGroup}>
+            {hasRows && (
+              <Card className={styles.phoneCard}>
+                <Sidebar
+                  layout="full"
+                  appearance="settings-index"
+                  className={styles.settingsIndex}
+                  aria-label={labels.navigation}
+                >
+                  {rows.map(
+                    ({ id, label, icon, href, summary, disabled }, index) => {
+                      if (!href) return null;
+                      const rowSummaryId = `${baseSummaryId}-${id ?? String(index)}`;
+                      return (
+                        <SidebarItem
+                          current={
+                            id !== undefined && id === settingsIndex.current
+                          }
+                          key={id ?? href}
+                          icon={icon}
+                          href={disabled ? undefined : href}
+                          render={
+                            summary ? (
+                              (props) =>
+                                renderElement(
+                                  "a",
+                                  { ...props, "aria-labelledby": rowSummaryId },
+                                  disabled ? (
+                                    <button type="button" />
+                                  ) : undefined,
+                                )
+                            ) : disabled ? (
+                              <button type="button" />
+                            ) : undefined
+                          }
+                          aria-disabled={disabled || undefined}
+                          className={styles.indexRow}
+                          trailing={
+                            summary && (
+                              <span className={styles.indexSummary}>
+                                {` ${summary}`}
+                                <span id={rowSummaryId} hidden>
+                                  {label} {summary}
+                                </span>
+                              </span>
                             )
-                        ) : disabled ? (
-                          <button type="button" />
-                        ) : undefined
-                      }
-                      aria-disabled={disabled || undefined}
-                      className={styles.indexRow}
-                      trailing={
-                        summary && (
-                          <span className={styles.indexSummary}>
-                            {` ${summary}`}
-                            <span id={rowSummaryId} hidden>
-                              {label} {summary}
-                            </span>
-                          </span>
-                        )
-                      }
-                      onClick={(event) => {
-                        if (disabled) return;
-                        settingsIndex.onNavigate(event, href);
-                      }}
-                    >
-                      {label}
-                    </SidebarItem>
-                  );
-                },
-              )}
-            </Sidebar>
-          </Card>
-        )}
-        {settingsIndex.showComputerOnly && (
-          <p className={styles.indexNote}>{labels.computerOnly}</p>
+                          }
+                          onClick={(event) => {
+                            if (disabled) return;
+                            settingsIndex.onNavigate(event, href);
+                          }}
+                        >
+                          {label}
+                        </SidebarItem>
+                      );
+                    },
+                  )}
+                </Sidebar>
+              </Card>
+            )}
+            {settingsIndex.showComputerOnly && (
+              <p className={styles.indexNote}>{labels.computerOnly}</p>
+            )}
+          </div>
         )}
         <Card className={styles.phoneCard}>
           <Sidebar
@@ -736,29 +745,31 @@ export function UserMenuMe({
   return (
     <div className={cx(styles.me, className)}>
       <AccountIdentity {...identity} phone />
-      <Card
-        render={<nav aria-label={labels.navigation} />}
-        className={styles.phoneCard}
-      >
-        <PhoneRow
-          label={labels.agents}
-          summary={summaries?.agents}
-          action={actions?.agents}
-        />
-        <PhoneRow
-          label={labels.notifications}
-          summary={summaries?.notifications}
-          action={actions?.notifications}
-        />
-        <PhoneAppearance {...appearance} labels={labels} />
-        <PhoneRow
-          label={labels.sessions}
-          summary={summaries?.sessions}
-          action={actions?.sessions}
-        />
-        <PhoneRow label={labels.help} action={actions?.help} />
-      </Card>
-      <p className={styles.note}>{labels.computerOnly}</p>
+      <div className={styles.indexGroup}>
+        <Card
+          render={<nav aria-label={labels.navigation} />}
+          className={styles.phoneCard}
+        >
+          <PhoneRow
+            label={labels.agents}
+            summary={summaries?.agents}
+            action={actions?.agents}
+          />
+          <PhoneRow
+            label={labels.notifications}
+            summary={summaries?.notifications}
+            action={actions?.notifications}
+          />
+          <PhoneAppearance {...appearance} labels={labels} />
+          <PhoneRow
+            label={labels.sessions}
+            summary={summaries?.sessions}
+            action={actions?.sessions}
+          />
+          <PhoneRow label={labels.help} action={actions?.help} />
+        </Card>
+        <p className={styles.note}>{labels.computerOnly}</p>
+      </div>
       <Card className={styles.phoneCard}>
         <PhoneRow label={labels.signOut} action={actions?.signOut} signOut />
       </Card>

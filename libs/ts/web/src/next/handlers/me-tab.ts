@@ -1,6 +1,6 @@
 import { getNotificationSettings } from "../../api/notifications";
-import { emailOffered, isReleased } from "../../capabilities";
-import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
+import { emailOffered, isReleased, releasedSurfaces } from "../../capabilities";
+import { readDiscovery } from "../../server/discovery";
 import { readProfile } from "../../server/frame";
 import { getViewer } from "../../server/session";
 import { readSessionDevices } from "../../server/session-devices";
@@ -16,16 +16,14 @@ function formatActiveBrowsers(count: number): string {
 export async function GET(): Promise<Response> {
   try {
     if (!(await getViewer())) return emptyResponse(401);
-    const released = await readReleasedSurfaces();
+    const discovery = await readDiscovery();
+    const released = releasedSurfaces(discovery);
     if (!isReleased("web", released) || !isReleased("me_tab", released)) {
       return emptyResponse(501);
     }
 
-    const canReadNotifications = isReleased("notifications", released);
-    const discovery = canReadNotifications ? await readDiscovery() : undefined;
     const canReadEmail =
-      canReadNotifications &&
-      discovery !== undefined &&
+      isReleased("notifications", released) &&
       emailOffered(discovery.capabilities);
 
     const [profile, devices, notificationSettings] = await Promise.all([

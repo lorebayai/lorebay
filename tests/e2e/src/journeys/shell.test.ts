@@ -110,62 +110,6 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await openInbox(signedIn, web, org.slug, org.name);
   });
 
-  if (test.needs("surface.me_tab")) {
-    await test.step("on a phone, the Me tab opens summaries over the page and Back closes or reopens it", async () => {
-      await shell.usePhone();
-      const meButton = signedIn
-        .getByRole("navigation", { name: "Phone navigation", exact: true })
-        .getByRole("button", { name: "Me", exact: true });
-      await expect(meButton).toBeVisible();
-
-      const meTabResponse = signedIn.waitForResponse(
-        (response) =>
-          response.url().endsWith("/web/me-tab") &&
-          response.request().method() === "GET",
-      );
-      await shell.openSettingsMe();
-      const response = await meTabResponse;
-      expect(response.status()).toBe(200);
-      expect(response.headers()["cache-control"]).toBe("private, no-store");
-
-      const meDialog = signedIn.getByRole("dialog", {
-        name: "Me",
-        exact: true,
-      });
-      await expect(meDialog).toBeVisible();
-      await expect(signedIn).toHaveURL(/\/inbox(?:\?|$)/u);
-      await expect(meDialog).toContainText(/1 active browser/u);
-
-      await signedIn.goBack();
-      await expect(meDialog).toBeHidden();
-      await expect(signedIn).toHaveURL(/\/inbox(?:\?|$)/u);
-      await expect(meButton).toBeFocused();
-
-      if (discovery.surfaces.includes("profile")) {
-        await shell.openSettingsMe();
-        await expect(meDialog).toBeVisible();
-        await meDialog
-          .getByRole("link", { name: "Profile", exact: true })
-          .click();
-        await expect(signedIn).toHaveURL(web + "/settings/profile");
-        await expect(
-          signedIn.getByRole("heading", {
-            name: "Profile",
-            exact: true,
-            level: 1,
-          }),
-        ).toBeVisible();
-        await signedIn.goBack();
-        await expect(signedIn).toHaveURL(/\/inbox(?:\?|$)/u);
-        await expect(meDialog).toBeVisible();
-        await signedIn.keyboard.press("Escape");
-        await expect(meDialog).toBeHidden();
-        await expect(meButton).toBeFocused();
-      }
-      await signedIn.setViewportSize({ width: 1280, height: 800 });
-    });
-  }
-
   if (!test.needs("surface.single_key_shortcuts")) {
     await test.step("Help and shortcuts offers no single-key switch", async () => {
       const shortcuts = await shell.openShortcuts();

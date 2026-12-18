@@ -11,7 +11,7 @@ import type { FramePersonalLinks } from "./app-frame";
 import { allowedRouteHref, basedRouteHref } from "./route-navigation";
 import { SettingsSheet } from "./settings-sheet";
 
-export const meTabDataSchema = z.object({
+const meTabDataSchema = z.object({
   name: z.string().optional(),
   summaries: z
     .object({
@@ -25,7 +25,7 @@ export type MeTabData = z.output<typeof meTabDataSchema>;
 
 const themes = { light: "Light", dark: "Dark", system: "Match my device" };
 
-export const meLabels: UserMenuMeLabels = {
+const meLabels: UserMenuMeLabels = {
   navigation: "Your account",
   agents: "My agents",
   notifications: "Notifications",
@@ -38,9 +38,7 @@ export const meLabels: UserMenuMeLabels = {
   themeChoices: themes,
 };
 
-export const personalRoutes: Readonly<
-  Record<keyof FramePersonalLinks, RouteId>
-> = {
+const personalRoutes: Readonly<Record<keyof FramePersonalLinks, RouteId>> = {
   settings: "settings",
   profile: "settings_profile",
   notifications: "settings_notifications",
@@ -118,7 +116,7 @@ function writeMeHistoryState() {
   window.history.pushState(nextState, "", window.location.href);
 }
 
-export function ensureMeHistoryListener() {
+function ensureMeHistoryListener() {
   if (typeof window === "undefined" || historyInitialized) return;
   historyInitialized = true;
   const navEntry = performance.getEntriesByType("navigation")[0] as
@@ -161,7 +159,7 @@ export function ensureMeHistoryListener() {
   });
 }
 
-export function consumePendingMePop(): boolean {
+function consumePendingMePop(): boolean {
   if (typeof window === "undefined") return false;
   ensureMeHistoryListener();
   if (popBackToMePending && hasMeState(window.history.state)) {
@@ -201,6 +199,7 @@ export function popMeHistoryState() {
   popBackToMePending = false;
   repushOnPop = false;
   activeMeHref = null;
+  if (pendingProgrammaticPops > 0) return;
   if (hasMeState(window.history.state)) {
     pendingProgrammaticPops += 1;
     window.history.back();
@@ -216,23 +215,37 @@ export function clearMeHistoryFlag() {
 export function useMeSheetHistory(
   enabled: boolean,
   onStateChange: (open: boolean) => void,
+  routeKey?: string,
 ) {
   const onStateChangeRef = useRef(onStateChange);
   const renderedPathRef = useRef("");
+  const prevRouteKeyRef = useRef(routeKey);
   useEffect(() => {
     onStateChangeRef.current = onStateChange;
   }, [onStateChange]);
-  useEffect(() => {
-    renderedPathRef.current = window.location.pathname;
-  });
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      prevRouteKeyRef.current = routeKey;
+      return;
+    }
+    const routeChanged = prevRouteKeyRef.current !== routeKey;
+    prevRouteKeyRef.current = routeKey;
+    renderedPathRef.current = window.location.pathname;
     ensureMeHistoryListener();
     let cancelled = false;
     if (consumePendingMePop()) {
       queueMicrotask(() => {
         if (!cancelled) onStateChangeRef.current(true);
+      });
+    } else if (
+      routeChanged &&
+      !hasMeState(window.history.state) &&
+      !(pendingProgrammaticPops > 0 && repushOnPop)
+    ) {
+      clearMeHistoryFlag();
+      queueMicrotask(() => {
+        if (!cancelled) onStateChangeRef.current(false);
       });
     }
     const subscriber = {
@@ -248,7 +261,18 @@ export function useMeSheetHistory(
         activePopSubscriber = null;
       }
     };
-  }, [enabled]);
+  }, [enabled, routeKey]);
+}
+
+function avatarInitials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/u)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0] ?? "")
+    .join("")
+    .toUpperCase();
 }
 
 export function MeSheet({
@@ -259,7 +283,6 @@ export function MeSheet({
   base,
   viewer,
   released,
-  restrictedTo,
   personalLinks,
   personalSettingsNavItems,
   current,
@@ -280,7 +303,6 @@ export function MeSheet({
     username?: string;
   };
   released: ReadonlySet<string>;
-  restrictedTo?: readonly string[] | null;
   personalLinks: Partial<FramePersonalLinks>;
   personalSettingsNavItems?: readonly NavEntry[];
   current?: string;
@@ -330,6 +352,8 @@ export function MeSheet({
 
   const activeLive = open ? live : undefined;
   const displayName = activeLive?.name ?? viewer.name;
+  const liveInitials = activeLive?.name ? avatarInitials(activeLive.name) : "";
+  const initials = liveInitials || viewer.initial;
   const showComputerOnly =
     Boolean(personalLinks.tokens) &&
     Boolean(personalLinks.profile) &&
@@ -342,13 +366,13 @@ export function MeSheet({
     ? (activeLive?.summaries?.notifications ?? summaries?.notifications)
     : undefined;
   const agentsSummary = personalLinks.agents ? summaries?.agents : undefined;
-  const entries = (personalSettingsNavItems ?? [])
-    .filter(({ id }) => restrictedTo == null || restrictedTo.includes(id))
-    .map(({ id, label, href }) => ({
+  const entries = (personalSettingsNavItems ?? []).map(
+    ({ id, label, href }) => ({
       id: `host:${id}`,
       label,
       href,
-    }));
+    }),
+  );
 
   return (
     <SettingsSheet
@@ -359,7 +383,7 @@ export function MeSheet({
     >
       <UserMenuMe
         name={displayName}
-        initials={viewer.initial}
+        initials={initials}
         email={viewer.email}
         username={viewer.username}
         labels={meLabels}

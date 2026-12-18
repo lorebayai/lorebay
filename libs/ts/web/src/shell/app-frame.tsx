@@ -587,10 +587,19 @@ export function AppFrame({
   const openInbox = personalLinks ? undefined : onInboxNavigate;
   const showMe =
     isReleased("me_tab", released) &&
-    (restrictedTo == null || restrictedTo.includes("settings")) &&
-    (settingsHref !== undefined || settingsNavigation !== undefined);
+    (restrictedTo == null || restrictedTo.includes("settings"));
   const compactAccount = !showMe;
-  useMeSheetHistory(showMe && !settingsNavigation, setMeOpen);
+  const routeKey =
+    frameController?.path ??
+    (typeof window !== "undefined" ? window.location.pathname : undefined);
+  useMeSheetHistory(
+    showMe && !settingsNavigation,
+    (open) => {
+      if (open) skipMeFocus.current = false;
+      setMeOpen(open);
+    },
+    routeKey,
+  );
 
   function openMe(invoker: HTMLElement) {
     skipMeFocus.current = false;
@@ -682,14 +691,19 @@ export function AppFrame({
     const phoneMe = frameRoot.current?.querySelector<HTMLElement>(
       'nav[aria-label="Phone navigation"] [data-area="me"]',
     );
-    const account = frameRoot.current?.querySelector<HTMLElement>(
-      '[aria-label$="your account"]',
-    );
+    const visiblePhoneMe = phoneMe?.getClientRects().length ? phoneMe : null;
+    const accounts = [
+      ...(frameRoot.current?.querySelectorAll<HTMLElement>(
+        '[aria-label$="your account"]',
+      ) ?? []),
+    ];
+    const account =
+      accounts.find((node) => node.getClientRects().length > 0) ?? accounts[0];
     helpOrigin.current =
       focused instanceof HTMLElement &&
       !focused.closest('[role="menu"], [role="dialog"]')
         ? focused
-        : (phoneMe ?? account ?? null);
+        : (visiblePhoneMe ?? account ?? null);
     setHelpOpen(true);
   }
 
@@ -1382,7 +1396,6 @@ export function AppFrame({
                   base={webBase}
                   viewer={viewer}
                   released={released}
-                  restrictedTo={restrictedTo}
                   personalLinks={meLinks}
                   personalSettingsNavItems={personalSettingsNavItems}
                   current={area === "agents" ? "agents" : undefined}
