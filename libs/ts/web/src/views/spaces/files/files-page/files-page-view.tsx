@@ -129,7 +129,7 @@ function isInFlight(outcome: FileActionResult) {
   return outcome?.kind === "pending" && !outcome.message;
 }
 
-function Loading() {
+export function FilesPageLoading() {
   return (
     <>
       <PageHeader className={css.loadingHeader} title="Files" />
@@ -184,7 +184,7 @@ export function FilesPageView(props: FilesPageViewProps) {
     !routeIsVisible(scope.navigation, "files")
   )
     return unknown;
-  if (props.state === "loading") return <Loading />;
+  if (props.state === "loading") return <FilesPageLoading />;
   if (props.state === "offline")
     return (
       <AddressStateView
@@ -691,7 +691,7 @@ function FilesPage(
     );
   return (
     <>
-      {props.phone ? (
+      {props.phone || library?.display === "page" ? (
         board
       ) : (
         <FileViewActivity value={fileOpen}>
