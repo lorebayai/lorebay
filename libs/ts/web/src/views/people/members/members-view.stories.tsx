@@ -43,6 +43,11 @@ export const MembersOnAPhone: Story = {
   globals: phone,
 };
 
+export const MembersOnANarrowScreen: Story = {
+  name: "Members on a narrow screen",
+  globals: phone,
+};
+
 export const MemberDetails: Story = {
   name: "Member details",
   args: { addressedUsername: "alex" },
