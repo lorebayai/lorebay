@@ -28,6 +28,7 @@ import {
   longAge,
   stylesFor,
 } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import {
   mergeEarlierVerdicts,
   projectCompletedReview,
@@ -269,10 +270,28 @@ function taskStatus(
   }
 }
 
+const emptyDuplicates: ReadonlySet<string> = new Set();
+
+interface TaskFileOptions {
+  duplicateNames?: ReadonlySet<string>;
+  fileHref?: (name: string) => string | undefined;
+  fileThumbnail?: (file: {
+    id: string;
+    key: string;
+    file_name: string;
+  }) => string | undefined;
+  downloadUrl?: (fileId: string) => FileRecord["download"];
+}
+
 function taskFile(
   file: TaskFile,
   task: TaskDetail,
-  downloadUrl?: (fileId: string) => FileRecord["download"],
+  {
+    duplicateNames,
+    fileHref,
+    fileThumbnail,
+    downloadUrl,
+  }: TaskFileOptions = {},
 ): FileRecord {
   const record = {
     id: file.id,
@@ -291,11 +310,18 @@ function taskFile(
       url: address,
     };
   }
+  const targetPath = spaceFileTargetPath(
+    { key: file.key, name: `${task.key}/${file.file_name}` },
+    duplicateNames ?? emptyDuplicates,
+  );
+  const kind = fileNameKind(file.file_name);
   return {
     ...record,
     title: file.file_name,
     filename: file.file_name,
-    kind: fileNameKind(file.file_name),
+    href: fileHref?.(targetPath),
+    thumbnail: kind === "image" ? fileThumbnail?.(file) : undefined,
+    kind,
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
     summary: file.summary,
@@ -604,6 +630,8 @@ export function projectTask(
     result,
     selectedRow,
     historyRows = [],
+    fileHref,
+    fileThumbnail,
     waitingRequest,
     taskHref,
     downloadUrl,
@@ -617,6 +645,12 @@ export function projectTask(
     /** Saved version selected from history or during rework, when not current. */
     selectedRow?: TaskResultVersion;
     historyRows?: readonly TaskResultVersion[];
+    fileHref?: (name: string) => string | undefined;
+    fileThumbnail?: (file: {
+      id: string;
+      key: string;
+      file_name: string;
+    }) => string | undefined;
     waitingRequest?: TaskRequestDetail;
     taskHref?: string;
     downloadUrl?: (fileId: string) => FileRecord["download"];
@@ -624,6 +658,19 @@ export function projectTask(
 ) {
   const isSponsor = isTaskSponsor(task, reader);
   const completed = selectedRow !== undefined || task.state === "done";
+  const duplicateNames = duplicateStoredFileNames(
+    task.files.map((file) =>
+      "link" in file
+        ? { name: "", link: file.link }
+        : { name: `${task.key}/${file.file_name}` },
+    ),
+  );
+  const fileOptions: TaskFileOptions = {
+    duplicateNames,
+    fileHref,
+    fileThumbnail,
+    downloadUrl,
+  };
 
   if (completed) {
     const review = projectCompletedReview(task, {
@@ -718,7 +765,7 @@ export function projectTask(
             completedResult.deliverables,
             task.files,
             task,
-            downloadUrl,
+            fileOptions,
           )
         : [],
       tested: completedResult
@@ -800,7 +847,7 @@ export function projectTask(
       ...taskContent(task, checkpoints, resultText(result)),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
-    files: task.files.map((file) => taskFile(file, task, downloadUrl)),
+    files: task.files.map((file) => taskFile(file, task, fileOptions)),
     tested: [] as readonly Tested[],
     verifiedCount: undefined,
     confidence: undefined,
@@ -882,7 +929,7 @@ function deliverableFiles(
   deliverables: TaskResult["deliverables"],
   taskFiles: readonly TaskFile[],
   task: TaskDetail,
-  downloadUrl?: (fileId: string) => FileRecord["download"],
+  options: TaskFileOptions = {},
 ): FileRecord[] {
   const byId = new Map(taskFiles.map((file) => [file.id, file]));
   return deliverables.map((item) => {
@@ -907,7 +954,7 @@ function deliverableFiles(
       };
     }
     const existing = byId.get(item.id);
-    if (existing) return taskFile(existing, task, downloadUrl);
+    if (existing) return taskFile(existing, task, options);
     if ("link" in item && item.link) {
       const { address, title } = item.link;
       return {
@@ -922,18 +969,32 @@ function deliverableFiles(
         url: address,
       };
     }
+    const kind = fileNameKind(item.title);
+    const targetPath = spaceFileTargetPath(
+      item,
+      options.duplicateNames ?? emptyDuplicates,
+    );
     return {
       id: item.id,
       spaceId: task.space.id,
       taskId: task.task_id,
       title: item.title,
       filename: item.title,
-      kind: fileNameKind(item.title),
+      href: options.fileHref?.(targetPath),
+      thumbnail:
+        kind === "image"
+          ? options.fileThumbnail?.({
+              id: item.id,
+              key: item.key,
+              file_name: item.title,
+            })
+          : undefined,
+      kind,
       group: item.role === "requested" ? "review" : "support",
       size: item.size ?? undefined,
       summary: item.summary ?? "",
       extracted: item.scanned,
-      download: downloadUrl?.(item.id),
+      download: options.downloadUrl?.(item.id),
     };
   });
 }
