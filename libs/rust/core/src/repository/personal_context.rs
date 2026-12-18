@@ -1,7 +1,7 @@
 use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    QuerySelect, TryInsertResult,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -106,6 +106,41 @@ impl<C: ConnectionTrait> PersonalContextRepository<'_, C> {
             query = query.lock(LockType::Update);
         }
         query.all(self.connection).await
+    }
+
+    /// Lists pending proposals for one active membership `(context_owner, revision)` in creation order.
+    pub async fn proposals_for_revision(
+        &self,
+        (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
+        (context_owner, revision): (Uuid, Uuid),
+    ) -> Result<Vec<proposal::Model>, DbErr> {
+        proposal::Entity::find()
+            .filter(proposal::Column::TenantId.eq(tenant_id))
+            .filter(proposal::Column::SpaceId.eq(space_id))
+            .filter(proposal::Column::PersonId.eq(person_id))
+            .filter(proposal::Column::ContextOwner.eq(context_owner))
+            .filter(proposal::Column::Revision.eq(revision))
+            .order_by_asc(proposal::Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn insert_proposal(&self, model: proposal::ActiveModel) -> Result<bool, DbErr> {
+        let result = proposal::Entity::insert(model)
+            .on_conflict(
+                OnConflict::columns([
+                    proposal::Column::TenantId,
+                    proposal::Column::SpaceId,
+                    proposal::Column::PersonId,
+                    proposal::Column::Revision,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .try_insert()
+            .exec(self.connection)
+            .await?;
+        Ok(matches!(result, TryInsertResult::Inserted(_)))
     }
 
     pub async fn delete_proposals_for_revision(

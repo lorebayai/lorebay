@@ -27,6 +27,18 @@ that depends on a crate under `libs/rust/` can observe.
   zero events); `lorebay_core::WriteOutcome` adds `erasure_records:
   Vec<ErasureRecord>`; and `lorebay_core::LibraryInterfaces` adds
   `personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>`.
+- Core Personal context private proposal workflow, chat-agreement `proposal_id`
+  matching, departure erasure, and backup-restore re-isolation
+  (`lorebay_core::{propose_personal_context, approve_personal_context_proposal,
+  decline_personal_context_proposal, ProposePersonalContextInput,
+  ProposePersonalContextResult, DecidePersonalContextProposalInput,
+  ApprovePersonalContextProposalResult, DeclinePersonalContextProposalResult,
+  unjournaled_person_personal_context_erasures}`), pending-proposal hydration
+  on human `get_personal_context` reads, O(1) owner and single-space revision
+  erasures with `context_owner`/`context_revision` rotation on member removal,
+  person departure, and restoration, unjournaled-entry lookup via
+  `lorebay_storage::unjournaled_entries_for_tenant`, and commit-before-progress
+  organization deletion journaling with pending-erasure retry in `lorebay_auth`.
 - Internal `POST /v1/namespaces/{namespace}/inbox/mark-read`
   (`lorebay_notifications::inbox_routes()`, behind `inbox`) toggles single
   updates (`{ "update", "read" }`) or marks visible unread updates through an

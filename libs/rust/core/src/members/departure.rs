@@ -60,11 +60,7 @@ pub(crate) async fn depart_memberships(
     )
     .await?;
     withdraw_host_joins(write, tenant, person, cause).await?;
-    MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .remove_people_by_accounts(&[person.to_owned()], lorebay_types::now_millis()?)
-        .await?;
+    remove_departed_memberships(write.transaction(), person, &memberships).await?;
     pass_ineligible_requests(
         write,
         tenant,
@@ -74,6 +70,24 @@ pub(crate) async fn depart_memberships(
     )
     .await?;
     Ok(effects)
+}
+
+async fn remove_departed_memberships(
+    transaction: &DatabaseTransaction,
+    person: &str,
+    memberships: &[member::Model],
+) -> anyhow::Result<()> {
+    let member_repo = MemberRepository::builder().connection(transaction).build();
+    member_repo
+        .remove_people_by_accounts(&[person.to_owned()], lorebay_types::now_millis()?)
+        .await?;
+    // Each departed membership rotates independently to its own fresh UUIDv7 revision.
+    for membership in memberships {
+        member_repo
+            .rotate_context_revision(membership.tenant_id, membership.id, Uuid::now_v7())
+            .await?;
+    }
+    Ok(())
 }
 
 async fn departure_spaces(

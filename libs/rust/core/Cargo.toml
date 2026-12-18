@@ -42,8 +42,11 @@ url.workspace = true
 uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
+bytes.workspace = true
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
+opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 lorebay-core = { path = ".", features = ["postgres", "sqlite"] }
 

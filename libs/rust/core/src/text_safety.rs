@@ -239,7 +239,7 @@ pub fn find_first_secret(text: &str) -> Option<SecretMatch> {
     Some(SecretMatch { range, line })
 }
 
-fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
+pub(crate) fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
     for item in removed {
         base.push(' ');
         base.push_str(&item.warning());
@@ -247,7 +247,7 @@ fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
     base
 }
 
-fn normalize_line_endings(text: &str) -> String {
+pub(crate) fn normalize_line_endings(text: &str) -> String {
     if !text.contains('\r') {
         return text.to_owned();
     }

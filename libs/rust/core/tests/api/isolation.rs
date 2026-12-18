@@ -1,18 +1,20 @@
 use std::env;
 
 use lorebay_core::{
-    Caller, CreatedTask, NewCheckpoint, NewTenant, PersonDetails, PersonGrantChanges, TaskInclude,
-    TaskRead, TenantDetails, TenantKind, add_checkpoint, add_person, change_person_grants,
-    create_tenant, delete_agent_file, delete_task, delete_tenant, list_namespace_tasks,
-    person_by_id, read_task, tenants_by_id,
+    Caller, CreatedTask, NewCheckpoint, NewTenant, PersonDetails, PersonGrantChanges,
+    PersonalContextAccess, RemovalConfirmation, SpaceRole, TaskInclude, TaskRead, TenantDetails,
+    TenantKind, add_checkpoint, add_person, add_space_member, change_person_grants,
+    change_space_member_role, create_tenant, delete_agent_file, delete_task, delete_tenant,
+    get_personal_context, list_namespace_tasks, person_by_id, read_task, tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, SPACE, complete_registered_file, new_space, new_task, page, register, target,
-    with_postgres, with_sqlite,
+    Fixture, Pc, SPACE, complete_registered_file, mk_space, new_space, new_task, org_member, page,
+    pc_err, register, target, uid, with_postgres, with_sqlite,
 };
+use super::personal_context::Harness;
 
 // A separate scenario is needed for operations with no daemon route. It uses
 // the library's real caller boundary, never a service-side database assertion.
@@ -74,7 +76,67 @@ async fn isolation(fixture: &Fixture) {
     super::person_requests::cross_tenant_pass(fixture, &other)
         .await
         .unwrap();
+    assert_same_space_personal_context_isolation(fixture).await;
     assert_other_tenant_survives(fixture, other, &task, before).await;
+}
+
+async fn assert_same_space_personal_context_isolation(fix: &Fixture) {
+    let h = Harness::from(fix, false);
+    h.resolver
+        .set_access("ben-tool", PersonalContextAccess::PersonalTool);
+    let (s, ana) = (&h.state, &h.person);
+    let (ben, bid) = org_member(s, &h.resolver, ana, "ben", &[SPACE]).await;
+    let g = PersonGrantChanges::new(Some(Some("first".into()))).unwrap();
+    s.run_write(async |w| change_person_grants(w, &ana.tenant_id, TenantKind::Org, &bid, g).await)
+        .await
+        .unwrap();
+    let mut ben_a = fix.agent_named(&ben, "ben-tool").await;
+    ben_a.agent_sign_in_id = Some("ben-tool".into());
+
+    let pc = Pc(s, SPACE);
+    let r = pc.get(ana).await.revision;
+    let saved = pc.set(ana, &r, "Ana private").await.unwrap();
+    let pid = pc
+        .prop(&h.agent, &saved.revision, "Ana prop")
+        .await
+        .unwrap()
+        .proposal
+        .id;
+    assert_ben_isolated(&pc, &ben, &ben_a, &pid).await;
+    change_space_member_role(s, ana, SPACE, "ben", SpaceRole::Owner)
+        .await
+        .unwrap();
+    assert_ben_isolated(&pc, &ben, &ben_a, &pid).await;
+
+    let ana_p = person_by_id(&fix.database, &ana.tenant_id, &ana.person_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let iso = mk_space(s, ana, "pc-iso").await;
+    add_space_member(s, ana, &iso, "ben", SpaceRole::Owner)
+        .await
+        .unwrap();
+    let pc_iso = Pc(s, &iso);
+    let ir = pc_iso.get(ana).await.revision;
+    pc_iso.set(ana, &ir, "Ana iso").await.unwrap();
+    let who = (ana_p.username.as_str(), Some(uid(&ana.person_id)));
+    pc_iso
+        .rm(&ben, who, RemovalConfirmation::Confirmed)
+        .await
+        .unwrap();
+    let ben_iso = pc_iso.get(&ben).await;
+    assert_eq!((ben_iso.text, ben_iso.proposals), (None, Some(vec![])));
+}
+
+async fn assert_ben_isolated(pc: &Pc<'_>, ben: &Caller, ben_agent: &Caller, pid: &str) {
+    let br = pc.get(ben).await;
+    assert_eq!((br.text, br.proposals), (None, Some(vec![])));
+    let ar = get_personal_context(pc.0, ben_agent, pc.1).await.unwrap();
+    assert_eq!((ar.text, ar.proposals), (None, None));
+    pc_err(pc.ok(ben, &br.revision, pid), "not_found.generic").await;
+    pc_err(pc.no(ben, &br.revision, pid), "not_found.generic").await;
+    let ag = pc.agree(ben_agent, &ar.revision, pid, "Ana prop");
+    pc_err(ag, "not_found.generic").await;
 }
 
 pub(super) async fn other_tenant(fixture: &Fixture) -> Caller {

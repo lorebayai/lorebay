@@ -2998,6 +2998,7 @@ name = "lorebay-core"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "bytes",
  "chrono",
  "futures-util",
  "getrandom 0.4.4",
@@ -3012,6 +3013,8 @@ dependencies = [
  "lorebay-storage",
  "lorebay-testkit",
  "lorebay-types",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "regex",
  "sea-orm",
  "sea-orm-migration",
