@@ -1,4 +1,5 @@
 import type { DecisionDetails } from "../views/spaces/requests/request";
+import { ageText } from "../views/spaces/requests/request";
 import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import { agent, world } from "@lorebay/ui/story-data";
@@ -709,52 +710,25 @@ const reviewTopics = [
   ["Admin audit log guide", "Verify retention examples before publishing."],
 ] as const;
 
-const reviewSubjects = [
-  ["Harbor", "Miles Carter"],
-  ["Quill", "Priya Nair"],
-  ["Lark", viewer],
-] as const;
+const longReturnedReason =
+  "Link to the Crew plan sheet from answer 9, verify the Starter and Fleet phone-support wording matches Support’s macro, and check every help center redirect before sharing.";
 
-function reviewMinutesLabel(minutes: number) {
-  if (minutes >= 1440) return `${String(Math.floor(minutes / 1440))} d`;
-  if (minutes >= 60) return `${String(Math.floor(minutes / 60))} h`;
-  return `${String(minutes)} min`;
-}
-
-function scaledReviewTasks(
-  total: number,
-  mode: "mixed" | "single" | "non-reader",
-): Task[] {
-  return Array.from({ length: total }, (_, index): Task => {
+function scaledReviewTasks(): Task[] {
+  const subjects = sponsors.slice(0, 3);
+  return Array.from({ length: 41 }, (_, index): Task => {
     const [agentName, sponsor] =
-      reviewSubjects[index % reviewSubjects.length] ?? reviewSubjects[0];
+      subjects[index % subjects.length] ?? sponsors[0];
     const [baseTitle, reason] =
       reviewTopics[index % reviewTopics.length] ?? reviewTopics[0];
     const suffix =
       index >= reviewTopics.length ? ` · batch ${String(index + 1)}` : "";
-    let waiter = viewer;
-    let waiterId = "elena";
-    let minutes = Math.max(15, 7200 - index * 90);
-    if (mode === "non-reader") {
-      waiter = "Priya Nair";
-      waiterId = "priya";
-    } else if (mode === "mixed") {
-      const readerLimit =
-        total > 24
-          ? 25
-          : total === 22
-            ? 2
-            : total === 21
-              ? 10
-              : Math.ceil(total / 2);
-      if (index >= readerLimit) {
-        const alt = index % 2 === 0;
-        waiter = alt ? "Priya Nair" : "Miles Carter";
-        waiterId = alt ? "priya" : "miles";
-        if (total > 24 && index === readerLimit) minutes = 12960;
-        else if (total === 22 && index === total - 1) minutes = 10080;
-      }
-    }
+    const readerQueue = index < 20;
+    const alt = index % 2 === 0;
+    const waiter = readerQueue ? viewer : alt ? "Priya Nair" : "Miles Carter";
+    const waiterId = readerQueue ? "elena" : alt ? "priya" : "miles";
+    const minutes = readerQueue
+      ? 7200 - index * 90
+      : 12960 - (index - 20) * 480;
     const key = "T-" + String(800 + index);
     return {
       id: key,
@@ -770,7 +744,7 @@ function scaledReviewTasks(
       waiter,
       waiterId,
       ask: reason,
-      age: reviewMinutesLabel(minutes),
+      age: ageText(minutes),
       minutes,
     };
   });
@@ -832,46 +806,38 @@ function initialTasks(worst: boolean, state: string): Task[] {
             waiter: undefined,
             ask: undefined,
           }
-        : state === "reviews-returned" && task.key === "T-66"
+        : state.startsWith("reviews-") && task.key === "T-66"
           ? {
-              ...task,
+              ...addPaneDetails(task),
               reviewActor: undefined,
-              reviewReason: "Link to the Crew plan sheet before sharing.",
-              reason: "Link to the Crew plan sheet before sharing.",
+              age: undefined,
+              minutes: undefined,
+              reviewReason:
+                state === "reviews-long-reason"
+                  ? longReturnedReason
+                  : task.reviewReason,
+              reason:
+                state === "reviews-long-reason"
+                  ? longReturnedReason
+                  : (task.reviewReason ?? task.reason),
             }
           : addPaneDetails(task),
     );
-  if (state === "reviews-returned") {
-    return [...records, ...extraSixReviews.map((task) => addPaneDetails(task))];
-  }
-  if (state === "reviews-single") {
+  if (state === "reviews-returned" || state === "reviews-single") {
     return [
       ...records,
       ...extraSixReviews.map((task) => addPaneDetails(task)),
     ].map((task) =>
-      task.group === "review" ? { ...task, waiter: viewer } : task,
+      state === "reviews-single" && task.group === "review"
+        ? { ...task, waiter: viewer }
+        : task,
     );
   }
-  const scaledCounts: Record<
-    string,
-    [number, "mixed" | "single" | "non-reader"]
-  > = {
-    "reviews-1": [1, "mixed"],
-    "reviews-2": [2, "mixed"],
-    "reviews-20": [20, "mixed"],
-    "reviews-21": [21, "mixed"],
-    "reviews-22-paging": [22, "mixed"],
-    "reviews-41": [41, "mixed"],
-    "reviews-41-paging": [41, "mixed"],
-    "reviews-group": [41, "mixed"],
-    "reviews-non-reader": [25, "non-reader"],
-  };
-  const scaled = scaledCounts[state];
-  if (scaled) {
-    const [count, mode] = scaled;
+  if (state === "reviews-long-reason") return records;
+  if (state === "reviews-41") {
     return [
       ...records.filter((task) => task.group !== "review"),
-      ...scaledReviewTasks(count, mode),
+      ...scaledReviewTasks(),
     ];
   }
   if (state === "two-waiters") {

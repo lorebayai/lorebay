@@ -37,7 +37,7 @@ When a space has tasks in `To review` and `Returned`, each group keeps its serve
 
 - The `To review` heading pairs the group count with the oldest loaded request age (`· oldest 5 days`). When more reviews remain on the server and the first loaded row is not proven by ID to be waiting on someone else, the heading qualifies the age (`· oldest 5 days or more`). When no loaded review has a valid request timestamp, only the count appears.
 - The first two review rows stay visible directly. Any remaining reviews stay collapsed behind a disclosure row reading `+ <N> more` when reviewers differ or might differ on later pages, or `+ <N> more, oldest first` when every loaded review shares one queue (or when a non-reader request is proven first by ID). Expanding reveals the remaining rows; `Show fewer` collapses them back to two and returns focus cleanly.
-- Each `To review` row shows the agent's ask (`review_words`, falling back to `state_reason`), state `To review`, and the request's wait age. Each `Returned` row shows `Returned`, state age, and `review_reason` (falling back to `state_reason`), without inventing a reviewer name when none is returned.
+- Each `To review` row shows the review status line (`review_words`, falling back to `state_reason`), state `To review`, and the request's wait age. Each `Returned` row shows `Returned` and `review_reason` (falling back to `state_reason`), wrapping the reason in the row (and keeping it in full on the record) without inventing a reviewer name or return time when absent on summaries.
 - Selecting any row opens its detail panel (`Back` closes it on a phone). On a 375 px phone, rows and disclosure actions stack cleanly with touch-sized targets and no horizontal scroll.
 
 Stories in Storybook
@@ -46,6 +46,8 @@ Stories in Storybook
 - To review and Returned on a phone
 - To review, single queue
 - To review, single queue on a phone
+- Long returned reason
+- Long returned reason on a phone
 
 ## More than twenty reviews
 
@@ -61,5 +63,3 @@ Stories in Storybook
 
 - More than twenty reviews
 - More than twenty reviews on a phone
-- To review group
-- To review group on a phone

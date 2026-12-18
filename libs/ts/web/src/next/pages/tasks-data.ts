@@ -83,15 +83,14 @@ function reviewRowFields(
       ...timing,
     };
   }
-  const timing = ageAt(summary.state_changed_at, now);
   if (group === "returned") {
     return {
       status: "returned",
       reviewReason: summary.review_reason ?? undefined,
       reason: summary.review_reason ?? summary.state_reason ?? "",
-      ...timing,
     };
   }
+  const timing = ageAt(summary.state_changed_at, now);
   if (group === "done") {
     const status =
       summary.review === "accepted"

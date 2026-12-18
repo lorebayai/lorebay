@@ -207,14 +207,7 @@ function TasksListScenario({
   const space = addressedSpace ?? (state === "ops-working" ? "ops" : "crew");
   const viewerFixture = state === "viewer" || state === "empty-viewer";
   const board = story.includes("board");
-  const paged =
-    story === "worst-case" ||
-    story === "reviews-21" ||
-    story === "reviews-22-paging" ||
-    story === "reviews-41" ||
-    story === "reviews-41-paging" ||
-    story === "reviews-group" ||
-    story === "reviews-non-reader";
+  const paged = story === "worst-case" || story === "reviews-41";
   const map =
     state === "map"
       ? goalMapSample("G-1")
@@ -368,9 +361,7 @@ function TasksListScenario({
               : { group: ["Returned"] }
           : state === "burst"
             ? { group: ["Planned"] }
-            : state === "one-group" ||
-                state === "fold" ||
-                state === "reviews-group"
+            : state === "one-group" || state === "fold"
               ? { group: ["To review"] }
               : {},
         sort: "priority",
@@ -953,11 +944,7 @@ function TasksListScenario({
             }
             settled={settled}
             canUseVerdicts={canAct}
-            initialReviewExpanded={
-              state === "fold" ||
-              state === "reviews-41" ||
-              state === "reviews-20"
-            }
+            initialReviewExpanded={state === "fold" || state === "reviews-41"}
             dataChanges={queued ? 1 : undefined}
             unseen={
               queued && !viewed.has(queuedKey)

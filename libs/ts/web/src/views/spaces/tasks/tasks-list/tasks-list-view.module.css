@@ -1,4 +1,5 @@
 .page[data-phone] {
+  --disclosure-row-height: var(--space-target-touch);
   --space-header-title-columns: minmax(0, 1fr);
 
   display: flex;
@@ -98,6 +99,9 @@
 .page[data-phone] .pager {
   justify-content: space-between;
 }
+.page[data-phone] .pager > button {
+  min-block-size: var(--space-target-touch);
+}
 .page[data-phone] .pageFailed {
   justify-content: start;
 }
@@ -110,6 +114,11 @@
   }
   .pageFailed {
     justify-content: start;
+  }
+}
+@media (width < 640px), (pointer: coarse) {
+  .page {
+    --disclosure-row-height: var(--space-target-touch);
   }
   .pager > button {
     min-block-size: var(--space-target-touch);
