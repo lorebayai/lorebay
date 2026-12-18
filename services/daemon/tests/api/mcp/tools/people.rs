@@ -229,7 +229,7 @@ async fn assert_departure_renewal_preserves_notice(
     let task = call(
         server,
         peer,
-        "create_task",
+        "start_task",
         json!({"space_id":server.space_id(),"title":"Departure renewal"}),
     )
     .await;

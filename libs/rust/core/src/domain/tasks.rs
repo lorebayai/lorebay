@@ -151,6 +151,18 @@ pub struct CreatedTask {
     pub claim: Option<super::TaskClaim>,
 }
 
+impl CreatedTask {
+    /// Reads the newly created task inside its creation transaction when callers need a full write response.
+    pub async fn into_task_write(
+        self,
+        write: &Write<'_>,
+        caller: &Caller,
+    ) -> Result<TaskWrite, TaskError> {
+        let task = readable_task(write.handle(), caller, self.task_id.expose()).await?;
+        task_write_response(write, caller, task, self.removed).await
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ParentTask {
@@ -1245,7 +1257,7 @@ async fn changed_task(
     changes: TaskChanges,
     now: i64,
 ) -> Result<(task::Model, Vec<String>), TaskError> {
-    check_task_changes(&task, &changes)?;
+    check_task_changes(&task)?;
     if let Some(state) = changes.state {
         change_state(&mut task, state, None, caller, now)?;
     }
@@ -2099,16 +2111,8 @@ fn check_checkpoint_body_length(key: &str, body: &str) -> Result<(), TaskError> 
     Ok(())
 }
 
-fn check_task_changes(task: &task::Model, changes: &TaskChanges) -> Result<(), TaskError> {
-    if matches!(task.state.as_str(), "done" | "failed" | "canceled") {
-        return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
-    }
-    if task.state == "planned"
-        && (changes
-            .state
-            .is_some_and(|state| state != TaskState::Planned)
-            || changes.result.is_some())
-    {
+fn check_task_changes(task: &task::Model) -> Result<(), TaskError> {
+    if !matches!(task.state.as_str(), "working" | "waiting") {
         return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
     }
     Ok(())

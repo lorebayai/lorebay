@@ -1201,6 +1201,7 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         after_result
     );
     let child = attach_uploaded_file_and_child(fixture, &task).await;
+    assert_planned_title_refused(&state, fixture, &child).await;
     assert_done_finish_and_post_end(&state, fixture, &task, &draft_headline, &records).await;
     assert_partial_results_on_failed_and_canceled(&state, fixture).await;
     fixture
@@ -1216,6 +1217,35 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         .await
         .unwrap();
     assert!(surviving_child.task.parent.is_none());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies Planned tasks refuse title edits"
+)]
+async fn assert_planned_title_refused(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    child: &CreatedTask,
+) {
+    let planned_edit = state
+        .run_write(async |write| {
+            change_task(
+                write,
+                &fixture.agent,
+                target(child),
+                TaskChanges {
+                    title: Some(helpers::title("Renamed planned")),
+                    state: None,
+                    result: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(planned_edit.code(), "task.state_invalid");
+    assert_eq!(fixture.read(child).await.task.title, "Planned child");
 }
 
 #[expect(

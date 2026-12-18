@@ -130,6 +130,26 @@ async fn list_tools_returns_tools_in_fixed_order() {
         mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
     )
     .await;
+    let mut unknown = request_body("tools/call", NEWEST_VERSION);
+    unknown["params"]["name"] = json!("update_task");
+    unknown["params"]["arguments"] = json!({"task_id": "missing", "state": "done"});
+    let unknown_response = server
+        .client
+        .post(format!("http://{}{}", server.address, mcp_path()))
+        .bearer_auth(token)
+        .header("accept", ACCEPT_TYPES)
+        .header(VERSION_HEADER, NEWEST_VERSION)
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "update_task")
+        .json(&unknown)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown_response.status(), StatusCode::OK);
+    let unknown_body = unknown_response.json::<Value>().await.unwrap();
+    assert_eq!(unknown_body["error"]["code"], -32602);
+    assert_eq!(unknown_body["error"]["message"], "Unknown tool");
+    assert!(unknown_body.get("result").is_none());
     server.stop().await;
 }
 
@@ -566,8 +586,11 @@ async fn assert_tools(version: &str, response: Response) {
         ("list_people", true),
         ("ask_approval", false),
         ("ask_question", false),
+        ("start_task", false),
         ("create_task", false),
-        ("update_task", false),
+        ("change_task", false),
+        ("finish_task", false),
+        ("cancel_task", false),
         ("list_tasks", true),
         ("get_task", true),
         ("get_task_history", true),
@@ -628,11 +651,12 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
     assert_eq!(tool["annotations"]["readOnlyHint"], read_only);
     assert_eq!(
         tool["annotations"]["destructiveHint"],
-        name == "update_task"
+        matches!(name, "change_task" | "finish_task" | "cancel_task")
     );
     assert_eq!(tool["annotations"]["openWorldHint"], false);
     assert_paged_tool(tool, name);
     assert_member_tool_schema(tool, name);
+    assert_task_tool_schema(tool, name);
     if name == "list_spaces" {
         assert_eq!(
             tool["inputSchema"]["properties"]["q"],
@@ -672,6 +696,18 @@ fn assert_member_tool_schema(tool: &Value, name: &str) {
         assert_eq!(properties["former"]["type"], "boolean");
         assert_eq!(properties["q"]["maxLength"], 200);
     }
+}
+
+fn assert_task_tool_schema(tool: &Value, name: &str) {
+    let required = match name {
+        "start_task" => json!(["space_id", "title"]),
+        "create_task" => json!(["space_id", "title", "parent"]),
+        "change_task" => json!(["task_id"]),
+        "finish_task" => json!(["task_id", "state"]),
+        "cancel_task" => json!(["task_id", "reason"]),
+        _ => return,
+    };
+    assert_eq!(tool["inputSchema"]["required"], required);
 }
 
 fn assert_proposal_schema(tool: &Value) {

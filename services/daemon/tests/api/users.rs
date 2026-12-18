@@ -751,7 +751,7 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     let result = call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Retained result"}}),
     )
     .await;

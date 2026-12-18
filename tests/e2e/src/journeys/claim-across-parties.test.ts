@@ -48,7 +48,7 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
   const { task_id, key } =
     await test.step("an agent plans a task while it works", async () => {
       const parent = toolRecord<TaskRecord>(
-        await toolWrite(planner, "create_task", {
+        await toolWrite(planner, "start_task", {
           space_id: space.id,
           title: "Prepare the release",
         }),
