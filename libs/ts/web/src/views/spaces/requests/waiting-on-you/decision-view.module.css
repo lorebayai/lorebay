@@ -254,7 +254,7 @@
 }
 
 @media (width <= 640px) {
-  .editor[data-focused] {
+  .editor:is([data-focused], [data-phone]) {
     --editor-actions-gap: var(--space-md);
     --input-height: var(--space-2xl);
     --input-typography: var(--type-body-lg);
@@ -263,6 +263,12 @@
   .fullChoice {
     min-block-size: var(--space-2xl);
   }
+}
+
+.editor[data-phone] {
+  --editor-actions-gap: var(--space-md);
+  --input-height: var(--space-2xl);
+  --input-typography: var(--type-body-lg);
 }
 
 .checks {

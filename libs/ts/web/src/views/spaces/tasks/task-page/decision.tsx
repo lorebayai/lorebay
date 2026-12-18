@@ -53,13 +53,23 @@ export function Verdict({
       )}
       {view.stale ? (
         <>
-          <p className={css.line} role="status">
-            Nothing was recorded.{" "}
-            {latestVersion === undefined
-              ? "A newer result version is available."
-              : `The result is at version ${String(latestVersion)}.`}{" "}
-            The answer was for version {view.staleFromVersion ?? version}.
-          </p>
+          <OutcomeLine
+            outcome={{
+              kind: "refused",
+              message:
+                view.verdictConflict?.kind === "version_changed"
+                  ? view.verdictConflict.message
+                  : `Nothing was recorded. ${
+                      latestVersion === undefined
+                        ? "A newer result version is available."
+                        : `The result is at version ${String(latestVersion)}.`
+                    } The answer was for version ${String(
+                      view.verdictConflict?.fromVersion ??
+                        view.staleFromVersion ??
+                        version,
+                    )}.`,
+            }}
+          />
           <div className={css.stack} data-phone={view.phone || undefined}>
             <Button
               variant="primary"
@@ -70,15 +80,40 @@ export function Verdict({
                 ? "Review latest version"
                 : `Review version ${String(latestVersion)}`}
             </Button>
+            {(view.phone || standalone) && (
+              <Button
+                variant="ghost"
+                size={view.buttonSize}
+                onClick={() => {
+                  if (onLeave) onLeave();
+                  else if (standalone) view.closeVerdictDialog();
+                  else view.openDecision(false);
+                }}
+              >
+                Dismiss
+              </Button>
+            )}
           </div>
         </>
       ) : (
         <>
-          {!mode && !canAccept && (
+          {!mode &&
+            !canAccept &&
+            scene.word !== "Accepted" &&
+            view.verdict !== "accepted" && (
+              <p className={css.line}>
+                {version > 0 ? `Version ${String(version)}. ` : ""}
+                {acceptanceAuthority ||
+                  "An owner or admin of this space may accept it."}
+              </p>
+            )}
+          {mode === "changes" && version > 0 && (
             <p className={css.line}>
-              {acceptanceAuthority ||
-                "An owner or admin of this space may accept it."}
+              Returning version {version} to <Name name={scene.agent} />.
             </p>
+          )}
+          {mode === "decline" && version > 0 && (
+            <p className={css.line}>Declining version {version}.</p>
           )}
           <div
             className={css.verdictActions}
@@ -87,7 +122,7 @@ export function Verdict({
           >
             <OutcomeLine
               outcome={
-                view.decisionError
+                !mode && view.decisionError
                   ? { kind: "refused", message: view.decisionError }
                   : undefined
               }
@@ -102,6 +137,9 @@ export function Verdict({
                 asker={scene.agent}
                 currentTaskKey={scene.key}
                 phone={view.phone}
+                disabled={view.pendingVerdict}
+                error={mode ? view.decisionError : undefined}
+                onClearError={view.clearDecisionError}
                 stacked={!inline}
                 fill={inline}
                 compactTaskKey={view.embedded ? scene.key : undefined}
@@ -113,7 +151,9 @@ export function Verdict({
                   )
                 }
                 confirmation={standalone || view.phone}
-                version={view.nameVerdictVersion ? version : undefined}
+                version={
+                  view.nameVerdictVersion && version > 0 ? version : undefined
+                }
                 canAccept={canAccept && scene.word !== "Accepted"}
                 canRequestChanges={scene.word !== "Returned"}
                 mode={mode}
@@ -137,7 +177,9 @@ export function Verdict({
               <CompactVerdictEffect scene={scene} />
             ) : (
               <p className={css.line}>
-                Accepting version {version}
+                {view.nameVerdictVersion && version > 0
+                  ? `Accepting version ${String(version)}`
+                  : "Accepting this result"}
                 {standalone ? " tells " : " closes this review and tells "}
                 <Name name={scene.agent} />.
               </p>
@@ -348,7 +390,11 @@ export function Foot({ view }: { view: TaskView }) {
       className={css.foot}
       data-phone={view.phone || undefined}
       aria-label={
-        ask && (!view.answerRecord || view.undoable) ? "Waiting on you" : "Sent"
+        ask && (!view.answerRecord || view.undoable)
+          ? ask.kind === "verdict" && !view.canAnswer
+            ? (view.waitingOnReviewer ?? "Waiting for reviewer")
+            : "Waiting on you"
+          : "Sent"
       }
     >
       <Receipt view={view} />
