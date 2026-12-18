@@ -20,7 +20,13 @@ const createSchema = z.strictObject({
 
 type CreateSpaceAnswer =
   | { ok: true; value: { slug: string } }
-  | { ok: false; code: string; detail?: string; field?: "name" | "slug" };
+  | {
+      ok: false;
+      code: string;
+      detail?: string;
+      suggestion?: string;
+      field?: "name" | "slug";
+    };
 
 export async function createSpaceAction(
   input: z.input<typeof createSchema>,
@@ -46,6 +52,7 @@ export async function createSpaceAction(
       ok: false,
       code: result.code,
       detail: result.detail,
+      suggestion: result.suggestion,
       field: "slug",
     };
   const fieldError = result.fieldErrors?.find(

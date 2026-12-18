@@ -14,6 +14,7 @@ import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
+import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   Select,
@@ -216,15 +217,16 @@ export function CreateASpaceView({
                 </Fragment>
               ))}
             </p>
-            <Button
-              size={size}
-              variant="ghost"
+            <Link
+              className={css.editAddress}
+              variant="prose"
+              render={<button type="button" />}
               onClick={() => {
                 setEdited(slug);
               }}
             >
               Edit address
-            </Button>
+            </Link>
           </div>
         ) : (
           <Field invalid={Boolean(addressMessage)}>

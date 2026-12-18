@@ -70,6 +70,7 @@ export function SpacePageLoading({
   return (
     <div
       className={css.loading}
+      data-page={page}
       data-phone={phone || undefined}
       role="status"
       aria-busy="true"
@@ -82,6 +83,11 @@ export function SpacePageLoading({
       {!showTitle ? null : knownTitle ? (
         <Header
           title={knownTitle}
+          actions={
+            page === "org-spaces" && !phone ? (
+              <Skeleton shape="block" className={css.create} />
+            ) : undefined
+          }
           detail={
             page === "members" ? <div className={css.facts} /> : undefined
           }

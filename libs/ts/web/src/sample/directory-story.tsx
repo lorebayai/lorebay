@@ -570,8 +570,7 @@ export function DirectoryStory({
                   visibility: "Open" as const,
                 },
                 field: "slug" as const,
-                message:
-                  "field-planning is taken in this namespace. Try field-planning-2.",
+                message: `field-planning is taken in ${emptyNamespace?.namespace.name ?? orgName}. Try field-planning-2.`,
               }
             : undefined,
         initialName:

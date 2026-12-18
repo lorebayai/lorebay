@@ -168,6 +168,7 @@ function SpacePages({
     <Pagination
       className={css.pager}
       aria-label={label}
+      size="regular"
       rangeTypography="body"
       page={page + 1}
       total={total}

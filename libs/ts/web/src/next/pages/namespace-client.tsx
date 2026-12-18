@@ -130,12 +130,23 @@ export function NamespaceClient({
       // Without an answer the space may exist, so retrying the same draft reuses its key.
       if (result.code !== "unavailable") attempt.current = undefined;
       setUnresolvedSlug(result.code === "unavailable" ? draft.slug : undefined);
+      const takenSuggestion =
+        result.code === "space.slug_taken" && "suggestion" in result
+          ? result.suggestion
+          : undefined;
+      const refusalMessage =
+        takenSuggestion !== undefined
+          ? `${draft.slug} is taken in ${organization}. Try ${takenSuggestion}.`
+          : (result.detail?.replace(
+              / is taken in this namespace\./u,
+              ` is taken in ${organization}.`,
+            ) ?? "Lorebay couldn’t create this space.");
       setCreation({
         pending: false,
         refusal: {
           draft,
           field: "field" in result ? result.field : undefined,
-          message: result.detail ?? "Lorebay couldn’t create this space.",
+          message: refusalMessage,
         },
       });
     } catch (error) {
