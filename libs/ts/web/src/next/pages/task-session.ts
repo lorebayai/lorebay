@@ -17,6 +17,7 @@ import type {
   AnswerRecord,
   TaskAnswer,
   TaskApproval,
+  TaskRequestOutcome,
 } from "../../views/spaces/tasks/task-page/use-task";
 import {
   answerTaskRequestAction,
@@ -357,6 +358,9 @@ export function useTaskCancel(
   };
 }
 
+const requestUnavailable =
+  "Lorebay couldn’t get the result of this change. Try again.";
+
 export function useTaskDecision(
   source: Pick<TaskSource, "namespace" | "space">,
   allowed: boolean,
@@ -376,8 +380,14 @@ export function useTaskDecision(
     setLocalAnswer(initialAnswer);
   }
 
-  async function answer(ask: Ask, input: TaskAnswer, channel: string) {
-    if (!allowed || pending.current || !ask.version) return;
+  async function answer(
+    ask: Ask,
+    input: TaskAnswer,
+    channel: string,
+  ): Promise<TaskRequestOutcome> {
+    const version = ask.version;
+    if (!allowed || pending.current || !version)
+      return { ok: false, error: requestUnavailable };
     pending.current = true;
     const optionId = "optionId" in input ? input.optionId : undefined;
     const words =
@@ -386,20 +396,30 @@ export function useTaskDecision(
         : ask.options?.find(({ id }) => id === optionId)?.label;
     if (!words) {
       pending.current = false;
-      return;
+      return { ok: false, error: requestUnavailable };
     }
     try {
-      const result = await answerTaskRequestAction({
-        namespace: source.namespace,
-        space: source.space,
-        request: ask.id,
-        version: ask.version,
-        ...(optionId !== undefined ? { option: optionId } : { text: words }),
-        idempotencyKey: newIdempotencyKey(),
-      });
+      const result = await networkResult(
+        () =>
+          answerTaskRequestAction({
+            namespace: source.namespace,
+            space: source.space,
+            request: ask.id,
+            version,
+            ...(optionId !== undefined
+              ? { option: optionId }
+              : { text: words }),
+            idempotencyKey: newIdempotencyKey(),
+          }),
+        requestUnavailable,
+      );
       if (!result.ok) {
         onDone();
-        return;
+        return {
+          ok: false,
+          error:
+            result.detail ?? "Lorebay couldn’t save this answer. Try again.",
+        };
       }
       const hold = result.value.hold;
       const due =
@@ -414,7 +434,7 @@ export function useTaskDecision(
         id: ask.id,
         taskId: ask.taskId,
         spaceId: ask.spaceId,
-        requestVersion: ask.version,
+        requestVersion: version,
         optionId,
         words,
         date: "just now",
@@ -422,58 +442,96 @@ export function useTaskDecision(
         channel,
       });
       onDone();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: requestUnavailable };
     } finally {
       pending.current = false;
     }
   }
 
-  async function undo(ask: Ask, record: AnswerRecord) {
-    if (!allowed || pending.current) return;
+  async function undo(
+    ask: Ask,
+    record: AnswerRecord,
+  ): Promise<TaskRequestOutcome> {
     const version = record.requestVersion ?? ask.version;
-    if (!version) return;
+    if (!allowed || pending.current || !version)
+      return { ok: false, error: requestUnavailable };
     pending.current = true;
     try {
-      const result = await answerTaskRequestAction({
-        namespace: source.namespace,
-        space: source.space,
-        request: ask.id,
-        version,
-        undo: true,
-        idempotencyKey: newIdempotencyKey(),
-      });
-      if (result.ok) setLocalAnswer(null);
+      const result = await networkResult(
+        () =>
+          answerTaskRequestAction({
+            namespace: source.namespace,
+            space: source.space,
+            request: ask.id,
+            version,
+            undo: true,
+            idempotencyKey: newIdempotencyKey(),
+          }),
+        requestUnavailable,
+      );
+      if (!result.ok) {
+        onDone();
+        return {
+          ok: false,
+          error:
+            result.detail ?? "Lorebay couldn’t undo this answer. Try again.",
+        };
+      }
+      setLocalAnswer(null);
       onDone();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: requestUnavailable };
     } finally {
       pending.current = false;
     }
   }
 
-  async function approve(ask: Ask, decision: TaskApproval) {
-    if (!allowed || pending.current) return;
+  async function approve(
+    ask: Ask,
+    decision: TaskApproval,
+  ): Promise<TaskRequestOutcome> {
+    if (!allowed || pending.current)
+      return { ok: false, error: requestUnavailable };
     pending.current = true;
     try {
-      const result = await decideTaskApprovalAction({
-        namespace: source.namespace,
-        space: source.space,
-        request: ask.id,
-        operation: decision.operation,
-        version: decision.version,
-        reason: "reason" in decision ? decision.reason : undefined,
-        idempotencyKey: newIdempotencyKey(),
-      });
-      if (result.ok) {
-        setLocalAnswer({
-          id: ask.id,
-          taskId: ask.taskId,
-          spaceId: ask.spaceId,
-          requestVersion: decision.version,
-          words:
-            decision.operation === "approve_request" ? "Approved" : "Declined",
-          date: "just now",
-          channel: "on the web",
-        });
+      const result = await networkResult(
+        () =>
+          decideTaskApprovalAction({
+            namespace: source.namespace,
+            space: source.space,
+            request: ask.id,
+            operation: decision.operation,
+            version: decision.version,
+            reason: "reason" in decision ? decision.reason : undefined,
+            idempotencyKey: newIdempotencyKey(),
+          }),
+        requestUnavailable,
+      );
+      if (!result.ok) {
+        onDone();
+        return {
+          ok: false,
+          error:
+            result.detail ?? "Lorebay couldn’t save this decision. Try again.",
+        };
       }
+      setLocalAnswer({
+        id: ask.id,
+        taskId: ask.taskId,
+        spaceId: ask.spaceId,
+        requestVersion: decision.version,
+        words:
+          decision.operation === "approve_request" ? "Approved" : "Declined",
+        date: "just now",
+        channel: "on the web",
+      });
       onDone();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: requestUnavailable };
     } finally {
       pending.current = false;
     }
@@ -481,14 +539,9 @@ export function useTaskDecision(
 
   return {
     answerRecord: localAnswer,
-    onAnswer: (ask: Ask, input: TaskAnswer, channel: string) => {
-      void answer(ask, input, channel);
-    },
-    onUndoAnswer: (ask: Ask, record: AnswerRecord) => {
-      void undo(ask, record);
-    },
-    onApproval: (ask: Ask, decision: TaskApproval) => {
-      void approve(ask, decision);
-    },
+    onAnswer: (ask: Ask, input: TaskAnswer, channel: string) =>
+      answer(ask, input, channel),
+    onUndoAnswer: (ask: Ask, record: AnswerRecord) => undo(ask, record),
+    onApproval: (ask: Ask, decision: TaskApproval) => approve(ask, decision),
   };
 }

@@ -66,6 +66,8 @@ export function TaskClient({
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [chapter, setChapter] = useState<number>();
+  const [decisionOpen, setDecisionOpen] = useState(false);
+  const [syncedAskKey, setSyncedAskKey] = useState<string>();
   const task = newestTask(first, answered);
   const source = {
     webBase,
@@ -105,17 +107,25 @@ export function TaskClient({
           permissions: new Set([...(permissions ?? []), "write_content"]),
         }
       : scene.navigation;
+  const projected = projectTask(task, {
+    reader,
+    clock,
+    checkpoints,
+    result,
+    waitingRequest,
+    taskHref: fullTaskHref,
+  });
+  const activeAskKey = projected.scene.ask
+    ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
+    : undefined;
+  if (activeAskKey !== syncedAskKey) {
+    setSyncedAskKey(activeAskKey);
+    if (decisionOpen) setDecisionOpen(false);
+  }
   return (
     <TaskPageView
       {...scene}
-      {...projectTask(task, {
-        reader,
-        clock,
-        checkpoints,
-        result,
-        waitingRequest,
-        taskHref: fullTaskHref,
-      })}
+      {...projected}
       navigation={navigation}
       webBase={webBase}
       taskId={task.task_id}
@@ -171,7 +181,8 @@ export function TaskClient({
       previewFile={previewFile}
       onPreviewFileChange={setPreviewFile}
       onResultFileChange={noop}
-      onDecisionOpenChange={noop}
+      decisionOpen={decisionOpen}
+      onDecisionOpenChange={setDecisionOpen}
       onDialogChange={noop}
       onShowCommentsChange={noop}
       onStepUpChange={noop}

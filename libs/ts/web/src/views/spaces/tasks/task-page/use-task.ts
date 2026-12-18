@@ -70,6 +70,23 @@ export type TaskApproval =
   | { operation: "decline_request"; version: number; reason?: string };
 
 export type TaskAnswer = { optionId: string; hold: true } | { text: string };
+export type TaskRequestOutcome = { ok: true } | { ok: false; error: string };
+type TaskRequestAction<Args extends unknown[]> =
+  | ((...args: Args) => void)
+  | ((...args: Args) => TaskRequestOutcome | Promise<TaskRequestOutcome>);
+
+function isFailedRequestOutcome(
+  outcome: unknown,
+): outcome is Extract<TaskRequestOutcome, { ok: false }> {
+  return (
+    typeof outcome === "object" &&
+    outcome !== null &&
+    "ok" in outcome &&
+    outcome.ok === false &&
+    "error" in outcome &&
+    typeof outcome.error === "string"
+  );
+}
 
 export function useQuestionAcceptance(readerId?: string) {
   const actions = useRef(new Map<string, "answered" | "undone">());
@@ -246,9 +263,9 @@ export interface TaskPageViewProps extends SceneNavigation {
     reason?: string,
     details?: DecisionDetails,
   ) => boolean;
-  onAnswer: (ask: Ask, answer: TaskAnswer, channel: string) => void;
-  onApproval?: (ask: Ask, decision: TaskApproval) => void;
-  onUndoAnswer: (ask: Ask, answer: AnswerRecord) => void;
+  onAnswer: TaskRequestAction<[ask: Ask, answer: TaskAnswer, channel: string]>;
+  onApproval?: TaskRequestAction<[ask: Ask, decision: TaskApproval]>;
+  onUndoAnswer: TaskRequestAction<[ask: Ask, answer: AnswerRecord]>;
   onReview: (reviewer: string) => void;
   onTest: (
     id: string,
@@ -353,6 +370,10 @@ export function useTask(
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
   const acceptedUndo = useRef<string>(undefined);
+  const [requestError, setRequestError] = useState<{
+    key: string;
+    message: string;
+  }>();
   const result = taskResultFor(
     props.result,
     props.spaceId,
@@ -492,16 +513,16 @@ export function useTask(
         decision.operation === operation &&
         requiresInboxHandoff(decision) === focused,
     );
-  const canApprovePayment =
-    !paymentAccepted &&
+  const canDirectApprove =
     !scopedAnswer &&
     !!props.onApproval &&
     approvalFor("approve_request", false);
-  const canDeclinePayment =
-    !paymentAccepted &&
+  const canDirectDecline =
     !scopedAnswer &&
     !!props.onApproval &&
     approvalFor("decline_request", false);
+  const canApprovePayment = !paymentAccepted && canDirectApprove;
+  const canDeclinePayment = !paymentAccepted && canDirectDecline;
   const focus = props.approvalStepUp;
   const focusState =
     focus?.view.state === "pending" || focus?.view.state === "decided"
@@ -597,11 +618,15 @@ export function useTask(
       approval?.amount,
       approval?.payee,
       approval?.period,
+      ...(approval?.values?.map(({ name, value }) =>
+        viewStateKey(name, value),
+      ) ?? []),
+      ...(approval?.preview ?? []),
       approval?.gate,
       approval?.goalHref,
-      canApprovePayment,
-      canDeclinePayment,
-      canAcceptFocusedPayment,
+      canDirectApprove,
+      canDirectDecline,
+      canFocusPayment,
     );
   if (focusKey !== undefined && request && focusKey !== paymentKey)
     setFocusKey(undefined);
@@ -613,6 +638,21 @@ export function useTask(
   function acceptPayment(run: () => void) {
     if (paymentKey && paymentCapture.claim(paymentKey)) run();
   }
+  const waitingKey =
+    paymentKey ??
+    (request &&
+      viewStateKey(
+        props.namespace,
+        props.spaceId,
+        props.taskId,
+        request.id,
+        request.version,
+      ));
+  const requestFailure =
+    waitingKey && requestError?.key === waitingKey
+      ? requestError.message
+      : undefined;
+
   const answerKey = request && viewStateKey(request.id, request.version);
   useLayoutEffect(() => {
     if (answerKey && !scopedAnswer && acceptedUndo.current === answerKey) {
@@ -728,6 +768,31 @@ export function useTask(
     props.onDialogChange(null);
   }
 
+  function runRequestWrite(
+    run: () => unknown,
+    onFailure: () => void,
+    fallback: string,
+  ) {
+    const errorKey = waitingKey;
+    setRequestError(undefined);
+    const release = (message: string) => {
+      onFailure();
+      if (errorKey) setRequestError({ key: errorKey, message });
+    };
+    try {
+      void Promise.resolve(run()).then(
+        (outcome) => {
+          if (isFailedRequestOutcome(outcome)) release(outcome.error);
+        },
+        () => {
+          release(fallback);
+        },
+      );
+    } catch {
+      release(fallback);
+    }
+  }
+
   function hasResultDocument(id: string) {
     return (
       scene.kind === "result" && props.documents.some((doc) => doc.id === id)
@@ -766,6 +831,8 @@ export function useTask(
     result,
     resultEditorKey,
     decisionError,
+    requestError: requestFailure,
+    approvalPending: paymentAccepted,
     phone,
     buttonSize: phone ? ("touch" as const) : ("lg" as const),
     tight: tight && !phone,
@@ -806,16 +873,22 @@ export function useTask(
           : !canDeclinePayment)
       )
         return;
+      const key = paymentKey;
+      const payload: TaskApproval =
+        operation === "approve_request"
+          ? { operation, version: approvalVersion }
+          : {
+              operation,
+              version: approvalVersion,
+              reason: reason?.trim() || undefined,
+            };
       acceptPayment(() => {
-        props.onApproval?.(
-          decisionAsk,
-          operation === "approve_request"
-            ? { operation, version: approvalVersion }
-            : {
-                operation,
-                version: approvalVersion,
-                reason: reason?.trim() || undefined,
-              },
+        runRequestWrite(
+          () => props.onApproval?.(decisionAsk, payload),
+          () => {
+            if (key) paymentCapture.release(key);
+          },
+          "Lorebay couldn’t save this decision. Try again.",
         );
       });
     },
@@ -887,14 +960,28 @@ export function useTask(
         return;
       if ("text" in input && !input.text.trim()) return;
       if (!answerKey || acceptedAnswers.current.has(answerKey)) return;
-      acceptedAnswers.current.add(answerKey);
-      props.onAnswer(decisionAsk, input, channel);
+      const key = answerKey;
+      acceptedAnswers.current.add(key);
+      runRequestWrite(
+        () => props.onAnswer(decisionAsk, input, channel),
+        () => {
+          acceptedAnswers.current.delete(key);
+        },
+        "Lorebay couldn’t save this answer. Try again.",
+      );
     },
     undo: () => {
       if (!held || !decisionAsk || !answerRecord) return;
       if (!answerKey || acceptedUndo.current === answerKey) return;
-      acceptedUndo.current = answerKey;
-      props.onUndoAnswer(decisionAsk, answerRecord);
+      const key = answerKey;
+      acceptedUndo.current = key;
+      runRequestWrite(
+        () => props.onUndoAnswer(decisionAsk, answerRecord),
+        () => {
+          if (acceptedUndo.current === key) acceptedUndo.current = undefined;
+        },
+        "Lorebay couldn’t undo this answer. Try again.",
+      );
     },
     undoable: held,
     tab,

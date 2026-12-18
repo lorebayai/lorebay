@@ -451,17 +451,6 @@ function decisionVersion(
   return typeof version === "number" ? version : undefined;
 }
 
-function approvalField(
-  values: ReadonlyArray<{ name: string; value: string }>,
-  names: readonly string[],
-  fallback?: string,
-) {
-  const lower = new Set(names);
-  return (
-    values.find(({ name }) => lower.has(name.toLowerCase()))?.value ?? fallback
-  );
-}
-
 function waitingAsk(
   task: TaskDetail,
   reader: string | undefined,
@@ -517,24 +506,10 @@ function waitingAsk(
       meanwhile: words.meanwhile,
       approval: {
         decisions: request.decisions,
-        amount:
-          approvalField(
-            words.values,
-            ["amount", "spend", "cost", "total"],
-            words.values[0]?.value,
-          ) ?? words.action,
-        payee:
-          approvalField(
-            words.values,
-            ["payee", "vendor", "merchant", "recipient", "to"],
-            words.values[1]?.value,
-          ) ?? "",
-        period:
-          approvalField(
-            words.values,
-            ["period", "month", "budget", "window"],
-            words.values[2]?.value,
-          ) ?? "",
+        values: words.values,
+        preview: words.preview?.filter(
+          (item): item is string => typeof item === "string",
+        ),
         goal: "",
         goalHref: "",
         gate: words.gate,

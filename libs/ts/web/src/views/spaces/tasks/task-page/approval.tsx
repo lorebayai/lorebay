@@ -1,6 +1,7 @@
 import { Button } from "@lorebay/ui/button";
 import { StepUpView } from "../../requests/step-up/step-up-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { TaskLink as Link } from "./frame";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useState } from "react";
@@ -16,18 +17,37 @@ function ApprovalEvidence({
   approval: NonNullable<Ask["approval"]>;
   confirmation?: boolean;
 }) {
-  const { amount, payee, period, goal, goalHref, gate } = approval;
+  const { values, preview, amount, payee, period, goal, goalHref, gate } =
+    approval;
   const subline = [payee, period].filter(Boolean).join(" · ");
   return (
     <div
       className={approvalCss.evidence}
       data-confirmation={confirmation || undefined}
     >
-      {(amount || subline) && (
-        <div className={approvalCss.terms}>
-          {amount && <strong>{amount}</strong>}
-          {subline && <span>{subline}</span>}
-        </div>
+      {values && values.length > 0 ? (
+        <dl className={approvalCss.values}>
+          {values.map(({ name, value }, index) => (
+            <div key={`${name}:${String(index)}`}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        (amount || subline) && (
+          <div className={approvalCss.terms}>
+            {amount && <strong>{amount}</strong>}
+            {subline && <span>{subline}</span>}
+          </div>
+        )
+      )}
+      {!!preview?.length && (
+        <ul className={approvalCss.preview}>
+          {preview.map((line, index) => (
+            <li key={index}>{line}</li>
+          ))}
+        </ul>
       )}
       {(goal || gate) && (
         <p className={approvalCss.policy}>
@@ -72,24 +92,34 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
   const [reason, setReason] = useState("");
   const approval = ask.approval;
   if (!approval) return null;
+  const declineAction =
+    approval.amount && !approval.values?.length
+      ? "Decline payment"
+      : "Decline approval";
   const eligible = view.canApprovePayment || view.canAcceptFocusedPayment;
   const { answerRecord } = view;
 
   return (
     <>
       <ApprovalEvidence approval={approval} />
+      <OutcomeLine
+        outcome={
+          view.requestError
+            ? { kind: "refused", message: view.requestError }
+            : undefined
+        }
+      />
       {answerRecord ? (
         <p className={css.line} role="status">
           {answerRecord.words} · {view.scene.viewer} · {answerRecord.date} ·{" "}
           {answerRecord.channel}
         </p>
-      ) : declining && view.canDeclinePayment ? (
+      ) : declining && (view.canDeclinePayment || view.approvalPending) ? (
         <form
           className={approvalCss.form}
           onSubmit={(event) => {
             event.preventDefault();
             view.decidePayment("decline_request", reason);
-            setDeclining(false);
           }}
           onKeyDown={(event) => {
             if (event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -123,12 +153,18 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
             />
           </Field>
           <div className={css.stack} data-phone={view.phone || undefined}>
-            <Button variant="primary" size={view.buttonSize} type="submit">
-              Decline payment
+            <Button
+              variant="primary"
+              size={view.buttonSize}
+              type="submit"
+              disabled={!view.canDeclinePayment}
+            >
+              {declineAction}
             </Button>
             <Button
               variant="ghost"
               size={view.buttonSize}
+              disabled={!view.canDeclinePayment}
               onClick={() => {
                 setDeclining(false);
               }}
