@@ -16,6 +16,10 @@ that depends on a crate under `libs/rust/` can observe.
   `waiting_request`. **Breaking (Library):** `lorebay_core::Task` and
   `lorebay_core::TaskSummary` add the public field `waiting_request:
   Option<TaskWaitingRequest>`.
+- Claude Code and Codex plugins deliver unread session arrivals (`Arrived`) on
+  `UserPromptSubmit` within 3 seconds, advance per-session `seen` watermarks
+  after flush and on MCP `list_arrivals` responses, and back off for 60 seconds
+  after timeouts.
 - **Breaking (Web API, OpenAPI, MCP, CLI, Library):**
   `lorebay_core::ResultDeliverableTombstone` adds `name: String` and
   `role: lorebay_core::TombstoneDeliverableRole` (`Link`, `Requested`,
