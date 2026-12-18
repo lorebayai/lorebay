@@ -86,6 +86,19 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         self.query_by_ids(tenant, ids, true).await
     }
 
+    pub async fn names_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Name])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn sponsored_counts(
         &self,
         tenant: Uuid,

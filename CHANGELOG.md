@@ -8,6 +8,23 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Notification log consumption and email delivery in `lorebay-server`:
+  `Server::builder` now constructs the configured `Notifier` (`NoNotifier`
+  or `MailgunNotifier` when `notifier.adapter` is `"mailgun"`, falling back to
+  `NoNotifier` and logging errors on invalid credentials or keys without key
+  material), while `ServerBuilder::run` runs one `NotificationConsumer` per
+  active or building generation instance over Core and Auth stores and
+  `DeliveryWorker`, `RelayCopyJob`, `DigestJob` and `NotificationRetentionJob`
+  (`ServerBuilder::build` wires and registers consumers and jobs without
+  starting them) while keeping the `notifications`, `unsubscribe` and `inbox`
+  release surfaces off by default; adds `lorebay_core::{active_tenant_links_in,
+  read_notifications_in, notification_names_in, namespace_slugs_in,
+  NotificationReadCandidate, NotificationObjectKind, NotificationReadDecision,
+  RelayDecisionRead}`, `lorebay_auth::{agent_names_in, sign_in_names_in}` and
+  `lorebay_testkit::MailStub`.
+- **Breaking (Library):** `lorebay_notifications::consumers` now takes
+  `(registry, settings, instances)` and `lorebay_notifications::jobs` now takes
+  `(registry, settings, bus, digest_timer)`.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
