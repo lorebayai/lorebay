@@ -484,3 +484,46 @@ pub(super) enum AgentActivity {
     TenantId,
     UpdatedAt,
 }
+
+#[derive(DeriveIden)]
+pub(super) enum AgentArrival {
+    Acknowledged,
+    ActorPersonId,
+    AgentId,
+    CreatedAt,
+    Id,
+    Kind,
+    PersonId,
+    RequestId,
+    Route,
+    Seq,
+    SourceId,
+    SpaceId,
+    Table,
+    TargetSessionKey,
+    TargetSignInId,
+    TaskId,
+    TenantId,
+    Version,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AgentArrivalAck {
+    AgentId,
+    CreatedAt,
+    Id,
+    RequestFloorSeq,
+    SeenSeq,
+    SessionKey,
+    SignInId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum AgentArrivalCounter {
+    LastSeq,
+    Table,
+    TenantId,
+}

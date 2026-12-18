@@ -89,6 +89,7 @@ def inputs(args):
         "domain": args.domain,
         "org_name": args.org_name,
         "org_slug": args.org_slug,
+        "admin": args.admin,
         "data": str(args.data),
         "files": {str(p): digest(p) for p in (args.users, args.certificate, args.key)},
     }
@@ -358,6 +359,7 @@ def install(args):
                 "internal_listen_address": "127.0.0.1:8081",
                 "render_listen_address": "127.0.0.1:8082",
                 "users_file": "/run/credentials/lorebay.service/users",
+                "server_admins": [{"name": args.admin, "username": args.admin}],
                 "http": {"trusted_proxies": ["127.0.0.1/32"]},
                 "identity": {
                     "hash_key": secrets.token_hex(32),
@@ -485,6 +487,7 @@ def main():
     add.add_argument("--certificate", type=input_path, required=True)
     add.add_argument("--key", type=input_path, required=True)
     add.add_argument("--data", type=input_path, required=True)
+    add.add_argument("--admin", required=True)
     source = add.add_mutually_exclusive_group()
     source.add_argument("--archives", type=input_path)
     source.add_argument(

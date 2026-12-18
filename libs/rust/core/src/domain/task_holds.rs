@@ -43,6 +43,7 @@ pub async fn claim_task(
         task.claim_lapsed_at = None;
         task.lapsed_holder = None;
     }
+
     super::task_leases::renew(write, caller, &mut task).await?;
     if matches!(original.state.as_str(), "planned" | "done") {
         super::task_leases::flag_event(
@@ -53,6 +54,11 @@ pub async fn claim_task(
             write.now_millis()?,
         )?;
     }
+    let session_moved = original.holder != Some(agent)
+        || original
+            .holding_sign_in_id
+            .zip(original.holding_session_key.as_deref())
+            != caller.holding_session();
     if unchanged {
         let result = full_task(
             &caller.tenant_id,
@@ -64,6 +70,9 @@ pub async fn claim_task(
         .await?;
         write.finish_without_record();
         return Ok(result);
+    }
+    if session_moved {
+        write.queue_arrival_move(&task);
     }
     save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
 }

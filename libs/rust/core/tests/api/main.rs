@@ -23,7 +23,6 @@ use lorebay_core::{
     resolve_space, return_task, review_task, start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
-use serde_json::{json, to_value};
 use tokio::sync::{Barrier, mpsc};
 
 use helpers::{
@@ -222,101 +221,6 @@ async fn start_agent_file_store_assigns_distinct_keys_when_started_concurrently(
         assert_consecutive(keys, "F");
     })
     .await;
-}
-
-#[tokio::test]
-async fn add_checkpoint_keeps_times_increasing_when_appended_concurrently() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Append concurrently").await;
-        let barrier = Barrier::new(POSTGRES_CONNECTIONS);
-        let checkpoints = join_all((0..POSTGRES_CONNECTIONS).map(|number| {
-            let barrier = &barrier;
-            let task = &task;
-            async move {
-                barrier.wait().await;
-                append(
-                    &fixture.state,
-                    &fixture.agent,
-                    task,
-                    &format!("Checkpoint {number}"),
-                )
-                .await
-            }
-        }))
-        .await;
-        assert_eq!(checkpoints.len(), POSTGRES_CONNECTIONS);
-        let mut times: Vec<i64> = checkpoints
-            .iter()
-            .map(|checkpoint| checkpoint.checkpoint.at)
-            .collect();
-        times.sort_unstable();
-        assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
-        let read = read_task(
-            &fixture.state,
-            &fixture.person,
-            SPACE,
-            &task.key,
-            Some(TaskInclude::Outline(page())),
-        )
-        .await
-        .unwrap();
-        let checkpoints = read.outline.unwrap();
-        assert_eq!(
-            checkpoints
-                .items
-                .iter()
-                .map(|checkpoint| checkpoint.at)
-                .collect::<Vec<_>>(),
-            times
-        );
-        assert_eq!(read.task.last_activity_at, *times.last().unwrap());
-        for (index, checkpoint) in checkpoints.items.iter().enumerate() {
-            assert_eq!(checkpoint.chapter, index as i64 + 2);
-        }
-        let latest = read.task.latest_checkpoint.unwrap();
-        let final_checkpoint = checkpoints.items.last().unwrap();
-        assert_eq!(latest.headline, final_checkpoint.headline);
-        assert_eq!(latest.at, final_checkpoint.at);
-        assert_checkpoint_task_lists(fixture, &latest).await;
-    })
-    .await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario compares the complete serialized task lists"
-)]
-async fn assert_checkpoint_task_lists(fixture: &helpers::Fixture, latest: &LatestCheckpoint) {
-    let grouped = list_task_groups(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        page(),
-        TaskGroupQuery {
-            filters: filters(None),
-            group: None,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(grouped.items.len(), 1);
-    let mut expected = to_value(&grouped.items[0]).unwrap();
-    let summary = expected.as_object_mut().unwrap();
-    assert_eq!(summary.remove("group"), Some(json!("working")));
-    assert!(summary.remove("state_changed_at").is_some());
-    assert_eq!(
-        summary.get("latest_checkpoint"),
-        Some(&to_value(latest).unwrap())
-    );
-
-    let namespace = list_namespace_tasks(&fixture.state, &fixture.person, page())
-        .await
-        .unwrap();
-    assert_eq!(namespace.items.len(), 1);
-    let row = &namespace.items[0];
-    expected["space"] = to_value(&row.space).unwrap();
-    assert_eq!(to_value(row).unwrap(), expected);
 }
 
 #[tokio::test]

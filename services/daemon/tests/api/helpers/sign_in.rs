@@ -609,7 +609,7 @@ pub async fn join_agent_in_namespace(
     }
 }
 
-async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value) {
+pub async fn confirm_agent_join(server: &Server, person: &Value, waiting: &Value) {
     let code = waiting["short_link"]
         .as_str()
         .unwrap()

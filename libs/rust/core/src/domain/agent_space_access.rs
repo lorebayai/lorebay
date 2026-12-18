@@ -35,7 +35,7 @@ pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
                 | WriteOperation::CreateSpace
         ) | CallOperation::Read(
             "get_session_start"
-                | "get_request_arrivals"
+                | "list_arrivals"
                 | "get_agent_admissions"
                 | "resolve_caller_namespace"
         )
