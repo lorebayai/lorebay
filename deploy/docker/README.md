@@ -22,6 +22,7 @@ gh attestation verify oci://ghcr.io/lorebayai/lorebayd:${VERSION#v} --repo loreb
 tar -xzf lorebay-deploy.tar.gz
 docker run --rm -i ghcr.io/lorebayai/lorebayd:${VERSION#v} hash-password < /srv/inputs/password.txt
 install -m 0600 deploy/docker/example.env /srv/lorebay.env
+install -m 0644 deploy/docker/lorebayd.json /srv/inputs/lorebayd.json
 ```
 
 Edit that file using the table below, with users formatted as
@@ -31,14 +32,15 @@ local data path. Before first start, check ownership, readability and running wr
 ```bash
 set -a; . /srv/lorebay.env; set +a
 test -d "$DATA_DIRECTORY"
-stat -c '%u:%g %a %n' "$DATA_DIRECTORY" "$USERS_FILE"
-test -r "$USERS_FILE"
+stat -c '%u:%g %a %n' "$DATA_DIRECTORY" "$USERS_FILE" "$CONFIG_FILE"
+test -r "$USERS_FILE" && test -r "$CONFIG_FILE"
 pgrep -a lorebayd || true
 docker ps --no-trunc --format '{{.Names}} {{.Mounts}}'
 sudo chown 65532:65532 "$DATA_DIRECTORY" "$USERS_FILE"
 sudo chmod 0700 "$DATA_DIRECTORY"
 sudo chmod 0400 "$USERS_FILE"
 sudo setpriv --reuid=65532 --regid=65532 --clear-groups test -r "$USERS_FILE"
+sudo setpriv --reuid=65532 --regid=65532 --clear-groups test -r "$CONFIG_FILE"
 sudo setpriv --reuid=65532 --regid=65532 --clear-groups test -w "$DATA_DIRECTORY"
 ```
 
@@ -87,14 +89,12 @@ All supplied paths are absolute; every bind refuses a missing source.
 | `DOMAIN` | Public DNS name without scheme or port; also nginx's server name |
 | `DATA_DIRECTORY` | Existing private local directory, writable by UID 65532 |
 | `USERS_FILE` | Existing users file, readable by UID 65532 |
-| `CONFIG_FILE` | Absolute path to `deploy/docker/lorebayd.json`; defaults only |
+| `CONFIG_FILE` | Absolute path to a copy of `deploy/docker/lorebayd.json` with `server_admins` added, such as `[{"name": "Alice", "username": "alice"}]`; each username must be in the users file |
 | `CERTIFICATE_DIRECTORY` | Managed directory with `live` pointing to a certificate pair |
 | `HTTPS_PORT` | Published nginx port; default `443` |
 | `HTTPS_SUFFIX` | Empty for `443`; otherwise `:<HTTPS_PORT>` for the public origin |
 
-nginx forwards IPs and limits callers; three app budgets are raised. Custom API
-prefixes update the upload location and registration, device and
-verification maps. Change the subnet in `compose.yml` and `lorebayd.json`
-together. nginx's 9 MiB body limit covers fixed 8 MiB parts. Run `nginx -t`,
-reload, then `moon run deploy:check`;
-[keys](../../services/daemon/README.md#configuration).
+nginx forwards IPs and limits callers; three app budgets are raised. Custom API prefixes
+update the upload location and registration, device and verification maps. Change the
+subnet in `compose.yml` and `lorebayd.json` together. nginx's 9 MiB body limit covers fixed
+8 MiB parts; run `nginx -t`, reload, then `moon run deploy:check`. [Keys](../../services/daemon/README.md#configuration).

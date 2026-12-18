@@ -45,6 +45,8 @@ pub struct ServerConfig {
     pub web_process_url: Option<String>,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
+    /// Users-file people each start joins or promotes as org admins.
+    pub server_admins: Vec<ServerAdmin>,
     #[builder(default = DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS)]
     pub credential_cleanup_interval_seconds: u64,
     pub audit: bool,
@@ -63,6 +65,15 @@ pub struct ServerConfig {
     pub org: OrgConfig,
     pub telemetry: lorebay_telemetry::Config,
     pub storage: lorebay_storage::Config,
+}
+
+/// One Server admin named in configuration.
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[serde(deny_unknown_fields)]
+#[builder(field_defaults(setter(into)))]
+pub struct ServerAdmin {
+    pub name: String,
+    pub username: String,
 }
 
 /// Omitted API and MCP bases derive from the web origin; previews stay on web.
@@ -152,6 +163,16 @@ impl ServerConfig {
             return Err(invalid(
                 "users_file",
                 "users_file needs the bootstrap org: remove users_file or set org.bootstrap to true",
+            ));
+        }
+        if self.server_admins.iter().any(|admin| {
+            [&admin.name, &admin.username]
+                .into_iter()
+                .any(|value| value.is_empty() || value.trim() != value || value.contains('\0'))
+        }) {
+            return Err(invalid(
+                "server_admins",
+                "each Server admin needs a name and a username without surrounding spaces",
             ));
         }
         self.validate_durations()?;

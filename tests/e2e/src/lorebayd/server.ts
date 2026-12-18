@@ -10,6 +10,8 @@ import { stripVTControlCharacters } from "node:util";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 
+export const serverAdmin = "server-admin";
+
 /** Four loopback ports for server `block`, counted from `LOREBAY_E2E_PORT`: public, internal, render and the web process. */
 export function addresses(block = 0) {
   const first = Number(process.env.LOREBAY_E2E_PORT ?? "27180");
@@ -298,6 +300,7 @@ function serverConfig(
     database_url: options.databaseUrl,
     data_directory: join(options.folder, "data"),
     users_file: options.users,
+    server_admins: [{ name: "Server admin", username: serverAdmin }],
     listen_address: options.at.listen,
     internal_listen_address: options.at.internal,
     render_listen_address: options.at.render,

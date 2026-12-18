@@ -958,8 +958,20 @@ async fn agent_token_binds_resource_tenant() {
     let org = read_namespace(&server, &alice, "team").await;
     let org_id = org["id"].as_str().unwrap().to_owned();
     assert_eq!(org["address"], format!("{}/team", server.public_url));
-    assert_eq!(org["role"], "member");
-    assert_permission_set(&org, &["read_tenant", "read_content", "write_content"]);
+    assert_eq!(org["role"], "admin");
+    assert_permission_set(
+        &org,
+        &[
+            "read_tenant",
+            "manage_tenant",
+            "manage_members",
+            "manage_agents",
+            "read_audit_log",
+            "export_org",
+            "read_content",
+            "write_content",
+        ],
+    );
     let session = create_password_session_ok(&server, DEVICE_A).await;
     let alice_token = session["access_token"].as_str().unwrap();
     let (client_a, mut a) = authorize_bound_agent(
@@ -1244,8 +1256,20 @@ async fn assert_bound_org(server: &Server, tokens: &Value, slug: &str, expected_
         org["address"],
         format!("{}/{slug}", server.public_url.trim_end_matches('/'))
     );
-    assert_eq!(org["role"], "member");
-    assert_permission_set(&org, &["read_tenant", "read_content", "write_content"]);
+    assert_eq!(org["role"], "admin");
+    assert_permission_set(
+        &org,
+        &[
+            "read_tenant",
+            "manage_tenant",
+            "manage_members",
+            "manage_agents",
+            "read_audit_log",
+            "export_org",
+            "read_content",
+            "write_content",
+        ],
+    );
     assert_problem(
         request(
             server,

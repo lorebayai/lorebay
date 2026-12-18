@@ -4,12 +4,13 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     Caller, CliSignInEndReason, LibraryState, NewTenant, OperationWriteRecord, Person,
-    PersonAddOffer, PersonDetails, PersonError, RecordRef, Refs, TenantDetails, TenantKind,
-    TenantSlug, Write, WriteOperation, WriteScope, add_person, add_person_as, add_person_for,
-    add_person_from_setup_link, create_tenant, lock_tenant_for_person_change, people_in_tenant,
-    person_by_id, remove_person,
+    PersonAddOffer, PersonChange, PersonDetails, PersonError, RecordRef, Refs, RoleChange,
+    TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope, add_person,
+    add_person_as, add_person_for, add_person_from_setup_link, change_person_with_role,
+    create_tenant, lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
+    tenant_slug_availability,
 };
-use lorebay_database::Database;
+use lorebay_database::{Database, begin_read};
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, TransactionTrait};
 use typed_builder::TypedBuilder;
@@ -33,42 +34,27 @@ impl UsersFileAccounts {
             !self.hashes.is_empty(),
             "users_file accounts cannot be empty"
         );
-        let database = &state.database;
-        let library = &state.library;
-        let (people, linked, mapped) =
-            read_sync_state(database, org_tenant_id, self.map.as_ref()).await?;
+        let snapshot = read_sync_state(&state.database, org_tenant_id, self.map.as_ref()).await?;
+        self.refuse_held_admin_usernames(state, &snapshot.mapped)
+            .await?;
         let mut resolved = BTreeMap::new();
         // Each person change and its product effects require their own handed transaction.
         for username in self.hashes.keys() {
-            let account = match mapped.get(username) {
-                Some(id) => *id,
-                None => provision_account(state, username, self.map.as_ref())
-                    .await
-                    .with_context(|| {
-                        format!("could not provision account for username {username}")
-                    })?,
-            };
+            let account = self
+                .sync_user(state, org_tenant_id, username, &snapshot)
+                .await?;
             resolved.insert(username.clone(), account);
-            if linked
-                .get(&account)
-                .is_some_and(|id| people.contains_key(&id.to_string()))
-            {
-                continue;
-            }
-            join_org(library, database, org_tenant_id, account)
-                .await
-                .with_context(|| format!("could not add username {username} to the org"))?;
         }
-        for (username, account_id) in &mapped {
+        for (username, account_id) in &snapshot.mapped {
             if resolved.contains_key(username) {
                 continue;
             }
-            if let Some(person_id) = linked.get(account_id)
-                && people.contains_key(&person_id.to_string())
+            if let Some(link) = snapshot.linked.get(account_id)
+                && snapshot.people.contains_key(&link.person_id.to_string())
             {
                 remove_member(
-                    library,
-                    database,
+                    &state.library,
+                    &state.database,
                     state.clock.as_ref(),
                     org_tenant_id,
                     *account_id,
@@ -81,6 +67,76 @@ impl UsersFileAccounts {
             .set(resolved)
             .map_err(|_| anyhow::anyhow!("users_file accounts are already applied"))?;
         Ok(())
+    }
+
+    async fn refuse_held_admin_usernames(
+        &self,
+        state: &AuthState,
+        mapped: &BTreeMap<String, Uuid>,
+    ) -> Result<()> {
+        let unmapped: Vec<_> = self
+            .admins
+            .iter()
+            .filter(|(username, _)| !mapped.contains_key(*username))
+            .collect();
+        if unmapped.is_empty() {
+            return Ok(());
+        }
+        let transaction = begin_read(state.database.connection()).await?;
+        for (username, name) in unmapped {
+            let slug = TenantSlug::try_from(username.clone())?;
+            let availability = tenant_slug_availability(&transaction, &slug).await?;
+            ensure!(
+                availability.available,
+                "Server admin {name} ({username}): another account holds this username"
+            );
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn sync_user(
+        &self,
+        state: &AuthState,
+        org_tenant_id: &str,
+        username: &str,
+        snapshot: &SyncSnapshot,
+    ) -> Result<Uuid> {
+        let account = match snapshot.mapped.get(username) {
+            Some(id) => *id,
+            None => provision_account(state, username, self.map.as_ref())
+                .await
+                .with_context(|| format!("could not provision account for username {username}"))?,
+        };
+        let named = self.admins.contains_key(username);
+        let active = snapshot
+            .linked
+            .get(&account)
+            .filter(|link| snapshot.people.contains_key(&link.person_id.to_string()));
+        if active.is_none() {
+            let role = if named {
+                OrgRole::Admin
+            } else {
+                OrgRole::Member
+            };
+            join_org(
+                &state.library,
+                &state.database,
+                org_tenant_id,
+                account,
+                role,
+            )
+            .await
+            .with_context(|| format!("could not add username {username} to the org"))?;
+        }
+        // Promote only: re-checked under lock, which also covers a peer process's join since the snapshot.
+        if named && active.is_none_or(|link| link.role.as_deref() != Some(OrgRole::Admin.as_str()))
+        {
+            promote_configured_admin(&state.library, &state.database, org_tenant_id, account)
+                .await
+                .with_context(|| format!("could not promote username {username} to org admin"))?;
+        }
+        Ok(account)
     }
 }
 
@@ -217,11 +273,11 @@ pub(crate) async fn add_linked_person(
     Ok(person)
 }
 
-type SyncSnapshot = (
-    BTreeMap<String, Person>,
-    BTreeMap<Uuid, Uuid>,
-    BTreeMap<String, Uuid>,
-);
+struct SyncSnapshot {
+    people: BTreeMap<String, Person>,
+    linked: BTreeMap<Uuid, account_person::Model>,
+    mapped: BTreeMap<String, Uuid>,
+}
 
 async fn read_sync_state(
     database: &Database,
@@ -241,12 +297,16 @@ async fn read_sync_state(
         .in_tenant(require_stored_id(org_tenant_id)?)
         .await?;
     let linked: BTreeMap<_, _> = links
-        .iter()
-        .map(|link| (link.account_id, link.person_id))
+        .into_iter()
+        .map(|link| (link.account_id, link))
         .collect();
     let mapped = map.all(&transaction).await?;
     transaction.commit().await?;
-    Ok((people, linked, mapped))
+    Ok(SyncSnapshot {
+        people,
+        linked,
+        mapped,
+    })
 }
 
 async fn provision_account(
@@ -363,6 +423,7 @@ async fn join_org(
     database: &Database,
     org_tenant_id: &str,
     account_id: Uuid,
+    role: OrgRole,
 ) -> Result<()> {
     let transaction = begin_org_write(database).await?;
     let result = async {
@@ -397,13 +458,20 @@ async fn join_org(
             .tenant_id(org_tenant_id)
             .person_id(id)
             .details(input)
-            .new_link_role(OrgRole::Member)
+            .new_link_role(role)
             .caller(None)
             .has_link(link.is_some())
             .build();
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
                 add_linked_person(write, &join).await?;
+                if join.has_link {
+                    AccountPersonRepository::builder()
+                        .connection(write.transaction())
+                        .build()
+                        .set_role(account_id, tenant_id, role.as_str())
+                        .await?;
+                }
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
@@ -411,6 +479,64 @@ async fn join_org(
     }
     .await;
     finish_write(state, transaction, result, "org join").await
+}
+
+async fn promote_configured_admin(
+    state: &LibraryState,
+    database: &Database,
+    org_tenant_id: &str,
+    account_id: Uuid,
+) -> Result<()> {
+    let transaction = database.begin_write().await?;
+    let result = async {
+        AccountRepository::builder()
+            .connection(&transaction)
+            .build()
+            .lock_key_share(account_id)
+            .await?
+            .context("missing account")?;
+        lock_tenant_for_person_change(&transaction, org_tenant_id).await?;
+        let tenant_id = require_stored_id(org_tenant_id)?;
+        let link = AccountPersonRepository::builder()
+            .connection(&transaction)
+            .build()
+            .lock_no_key_update(account_id, tenant_id)
+            .await?
+            .context("missing org account link")?;
+        let current = link
+            .role
+            .as_deref()
+            .and_then(OrgRole::parse)
+            .context("missing or invalid org role")?;
+        if current == OrgRole::Admin {
+            return Ok::<_, anyhow::Error>(PreparedWrite::empty(()));
+        }
+        let person_id = link.person_id.to_string();
+        let person = person_by_id(&transaction, org_tenant_id, &person_id)
+            .await?
+            .context("missing linked org person")?;
+        if person.removed_at.is_some() {
+            return Ok(PreparedWrite::empty(()));
+        }
+        let change = PersonChange::builder()
+            .details(PersonDetails::new(person.username, person.name)?)
+            .role(RoleChange::between(current, Some(OrgRole::Admin)))
+            .build();
+        let outcome = state
+            .run_write_in_transaction(&transaction, async |write| {
+                change_person_with_role(write, org_tenant_id, &person_id, change).await?;
+                AccountPersonRepository::builder()
+                    .connection(write.transaction())
+                    .build()
+                    .set_role(account_id, tenant_id, OrgRole::Admin.as_str())
+                    .await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await?;
+        Ok(PreparedWrite::from(outcome))
+    }
+    .await;
+    finish_write(state, transaction, result, "org admin promotion").await
 }
 
 async fn remove_member(

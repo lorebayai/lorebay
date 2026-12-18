@@ -63,6 +63,7 @@ class Suite:
         self.port = None
         self.stage = "configuration"
         self.people = [{"username": name, "password": secrets.token_urlsafe(32)} for name in self.config["people"]]
+        self.server_admins = [{"name": self.people[0]["username"], "username": self.people[0]["username"]}]
         self.journey_people = create_journey_people(self.prefix)
         self.all_people = self.people + [person for group in self.journey_people.values() for person in group]
         self.secrets += [person["password"] for person in self.all_people]
@@ -757,6 +758,7 @@ class Suite:
             "archives": "/srv/archives",
             "org-slug": "team",
             "org-name": "Team",
+            "admin": self.people[0]["username"],
         } | changes
         return [
             "python3",
@@ -883,6 +885,7 @@ class Suite:
             "org": {"name":"Team", "slug":"team"},
             "data_directory": "/srv/other-data",
             "users_file": "/srv/inputs/users.yaml",
+            "server_admins": self.server_admins,
             "listen_address": "127.0.0.1:18080",
             "internal_listen_address": "127.0.0.1:18081",
             "render_listen_address": "127.0.0.1:18082",
@@ -1169,12 +1172,17 @@ class Suite:
             shutil.copyfile(self.root / name, tls / "initial" / name)
             (tls / "initial" / name).chmod(0o600)
         (tls / "live").symlink_to("initial")
+        config = json.loads((self.bundle / "deploy/docker/lorebayd.json").read_text())
+        config["server_admins"] = self.server_admins
+        config_file = self.root / "lorebayd.json"
+        config_file.write_text(json.dumps(config))
+        config_file.chmod(0o644)
         env = self.root / "compose.env"
         env.write_text(
             f"HASH_KEY={secrets.token_hex(32)}\nORG_SLUG=team\nORG_NAME=Team\n"
             f"DOMAIN={self.domain}\nHTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
             f"DATA_DIRECTORY={data}\nUSERS_FILE={self.root}/users.yaml\n"
-            f"CONFIG_FILE={self.bundle}/deploy/docker/lorebayd.json\nCERTIFICATE_DIRECTORY={tls}\n"
+            f"CONFIG_FILE={config_file}\nCERTIFICATE_DIRECTORY={tls}\n"
         )
         override = self.root / "compose.json"
         override.write_text(
@@ -1334,6 +1342,7 @@ class Suite:
             "org": {"name":"Team", "slug":"team"},
             "data_directory": "/work/data",
             "users_file": "/work/users.yaml",
+            "server_admins": self.server_admins,
             "listen_address": "127.0.0.1:8080",
             "internal_listen_address": "127.0.0.1:8081",
             "render_listen_address": "127.0.0.1:8082",

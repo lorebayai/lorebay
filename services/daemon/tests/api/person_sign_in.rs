@@ -1823,8 +1823,20 @@ async fn assert_browser_namespace(server: &Server, access: &str) -> String {
         org["address"],
         format!("{}/team", server.public_url.trim_end_matches('/'))
     );
-    assert_eq!(org["role"], "member");
-    assert_permission_set(&org, &["read_tenant", "read_content", "write_content"]);
+    assert_eq!(org["role"], "admin");
+    assert_permission_set(
+        &org,
+        &[
+            "read_tenant",
+            "manage_tenant",
+            "manage_members",
+            "manage_agents",
+            "read_audit_log",
+            "export_org",
+            "read_content",
+            "write_content",
+        ],
+    );
     org["id"].as_str().unwrap().to_owned()
 }
 
@@ -1851,7 +1863,7 @@ async fn assert_browser_namespaces(server: &Server, access: &str, team_id: &str)
     assert_eq!(items[1]["slug"], "team");
     assert_eq!(items[1]["name"], "Team");
     assert_eq!(items[1]["kind"], "org");
-    assert_eq!(items[1]["role"], "member");
+    assert_eq!(items[1]["role"], "admin");
     assert_eq!(items[1]["waiting"], 0);
     assert!(DateTime::parse_from_rfc3339(items[1]["joined_at"].as_str().unwrap()).is_ok());
 }

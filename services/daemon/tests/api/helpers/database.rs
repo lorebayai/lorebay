@@ -103,7 +103,7 @@ impl Directory {
 }
 
 pub async fn promote_person_admin(directory: &Directory, person_id: &str) {
-    // The Users file fixture provisions no org admin, so this role cannot be granted through its API.
+    // A direct write grants the role without an admin's sign-in, which would add a session to the scenario.
     let database = directory.open_database().await;
     database
         .execute(

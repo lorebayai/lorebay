@@ -5,8 +5,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 use crate::helpers::{
-    Server, WAIT, assert_success, assert_write_retries, body, create, create_task, list_items,
-    next_command,
+    SECOND_USERNAME, Server, WAIT, assert_success, assert_write_retries, body, create, create_task,
+    list_items, next_command,
 };
 
 #[tokio::test]
@@ -80,6 +80,7 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
 async fn agent_disconnect_keeps_agent_and_connection_history() {
     let server = Server::start().await;
     server.login().await;
+    server.login_as(SECOND_USERNAME).await;
     let name = "Claude Code / home? #+%";
     let space = create(&server, "Work").await;
     let tokens = server.agent(name).await;
@@ -103,15 +104,18 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     assert_eq!(body(&output)["agent"]["state"], "disconnected");
     assert!(body(&output)["agent"]["sign_ins"].is_array());
     let repeated = server
-        .run(&[
-            "agent",
-            "disconnect",
-            &id,
-            "--sponsor",
-            &server.username,
-            "--yes",
-            "--json",
-        ])
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "agent",
+                "disconnect",
+                &id,
+                "--sponsor",
+                &server.username,
+                "--yes",
+                "--json",
+            ],
+        )
         .await;
     assert_eq!(repeated.status.code(), Some(1));
     let error: Value = serde_json::from_slice(&repeated.stderr).unwrap();
