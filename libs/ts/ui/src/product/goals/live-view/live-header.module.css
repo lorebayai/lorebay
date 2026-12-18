@@ -353,7 +353,6 @@
 .header[data-task-header] .titleRow h1 {
   text-wrap: balance;
   align-self: start;
-  overflow-wrap: normal;
 }
 .header[data-task-header] .titleRow {
   align-items: start;
@@ -407,18 +406,18 @@
   flex-wrap: wrap;
 }
 
-.titleRow:has(> .viewTools > .pinControls) {
+.titleRow:has(> .viewTools[data-pin]) {
   container: live-header / inline-size;
   flex-wrap: wrap;
 }
 
-.titleRow:has(> .viewTools > .pinControls) h1 {
-  flex: 1 1 min-content;
+.titleRow:has(> .viewTools[data-pin]) h1 {
+  flex: 1 1 12rem;
   max-inline-size: max-content;
   overflow-wrap: break-word;
 }
 
-.header .viewTools:has(> .pinControls) {
+.header .viewTools[data-pin] {
   justify-content: flex-end;
   max-inline-size: 100%;
   margin-inline-start: auto;
@@ -433,19 +432,4 @@
   .header[data-task-header]:not([data-phone]) .viewTools {
     max-block-size: none;
   }
-}
-
-@container live-header (inline-size < 18rem) {
-  .header[data-task-header][data-phone] .viewTools {
-    max-block-size: none;
-  }
-}
-
-.pinControls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-  max-inline-size: 100%;
 }

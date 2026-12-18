@@ -37,6 +37,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
+import { readerPin } from "@lorebay/ui/pin-button";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ChevronRight, X } from "lucide-react";
 import {
@@ -672,8 +673,8 @@ export function TaskLiveView(props: TaskLiveViewProps) {
         projectScene={projectScene}
         onBack={back}
         pin={
-          isReleased("pins", navigation.released) && writable
-            ? props.pin
+          isReleased("pins", navigation.released)
+            ? readerPin(props.pin, writable)
             : undefined
         }
         answers={answers}

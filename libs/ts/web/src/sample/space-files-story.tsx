@@ -1498,7 +1498,6 @@ function SpaceFilesStory({
         onAction: fileAction,
         pinFor: (target) =>
           recordPinControls({
-            phone,
             pins: linkSession.pins,
             record:
               target.kind === "file"

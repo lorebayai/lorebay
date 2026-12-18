@@ -70,7 +70,7 @@
 }
 
 .entryTools[data-on-cover] {
-  --pin-attribution-color: var(--cover-ink);
+  --icon-button-text-color: var(--cover-ink);
 }
 
 .attachmentByline,

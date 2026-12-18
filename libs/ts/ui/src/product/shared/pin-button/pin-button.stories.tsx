@@ -8,13 +8,14 @@ import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import { person, space, world } from "../../story-data/world";
 import {
   PinButton,
+  PinIconButton,
   PinMoreSheet,
-  PinTargetMenu,
   PinnedList,
   PinUndoRegion,
+  readerPin,
+  type PinIconButtonProps,
   type PinnedItem,
   type PinTarget,
-  type PinTargetMenuProps,
 } from "./index";
 import styles from "./pin-button-stories.module.css";
 
@@ -39,20 +40,43 @@ const refund = fixture(
 );
 const hiring = fixture(world.goals.find(({ key }) => key === "G-3"));
 const batch = fixture(world.tasks.find(({ key }) => key === "T-41"));
-const ops = fixture(space("research"));
+const crew = fixture(space("crew"));
+const ops = fixture(space("ops"));
+const research = fixture(space("research"));
 const miles = fixture(person("miles"));
-const pinTarget = `${ops.name} Overview`;
+const pinTarget = `${research.name} Overview`;
 const milesFirst = fixture(miles.name.split(" ")[0]);
 const targets = [
   { id: "home", label: "Home", pinned: true },
-  { id: ops.id, label: pinTarget, pinned: false },
+  { id: research.id, label: pinTarget, pinned: false },
 ] as const satisfies readonly PinTarget[];
+const threeTargets = [crew, ops, research].map((item) => ({
+  id: item.id,
+  label: `${item.name} Overview`,
+  pinned: true,
+})) satisfies PinTarget[];
+const viewerPin = fixture(
+  readerPin(
+    {
+      objectName: refund.title,
+      targets: [
+        {
+          id: "space",
+          label: "Overview",
+          pinned: true,
+          pinnedBy: miles.name,
+        },
+      ],
+    },
+    false,
+  ),
+);
 const pins = [
   {
     id: "refund-policy",
     name: refund.title,
     kind: "Knowledge",
-    space: ops.name,
+    space: research.name,
     pinnedBy: milesFirst,
     pinned: true,
   },
@@ -60,7 +84,7 @@ const pins = [
     id: hiring.key,
     name: hiring.name,
     kind: "Goal",
-    space: ops.name,
+    space: research.name,
     pinnedBy: "you",
     pinned: true,
   },
@@ -68,7 +92,7 @@ const pins = [
     id: batch.key,
     name: batch.title,
     kind: "Task",
-    space: ops.name,
+    space: research.name,
     pinnedBy: world.me.first,
     pinned: true,
   },
@@ -99,12 +123,10 @@ function ExampleRow({
 
 function ToggleExample({
   initialPinned = false,
-  attribution = refund.title,
   disabled,
   pending,
 }: {
   initialPinned?: boolean;
-  attribution?: string;
   disabled?: boolean;
   pending?: boolean;
 }) {
@@ -114,7 +136,6 @@ function ToggleExample({
       objectName={refund.title}
       pinned={pinned}
       onPinnedChange={setPinned}
-      attribution={attribution}
       disabled={disabled}
       pending={pending}
     />
@@ -130,14 +151,28 @@ export const WordToggle: Story = {
       <ExampleRow label="Pinned">
         <ToggleExample initialPinned />
       </ExampleRow>
-      <ExampleRow label={`Pinned by ${milesFirst}`}>
-        <ToggleExample
-          initialPinned
-          attribution={`${miles.name} pinned this to ${pinTarget}`}
+    </Stage>
+  ),
+};
+
+export const IconToggle: Story = {
+  render: () => (
+    <Stage>
+      <ExampleRow label="Not pinned">
+        <TargetExample
+          initialTargets={[{ id: "home", label: "Home", pinned: false }]}
         />
       </ExampleRow>
+      <ExampleRow label="Pinned">
+        <TargetExample
+          initialTargets={[{ id: "home", label: "Home", pinned: true }]}
+        />
+      </ExampleRow>
+      <ExampleRow label="Pinned to three">
+        <TargetExample initialTargets={threeTargets} defaultOpen={false} />
+      </ExampleRow>
       <ExampleRow label="Viewer">
-        <PinButton viewer attribution={`Pinned to Home by ${milesFirst}`} />
+        <PinIconButton {...viewerPin} />
       </ExampleRow>
     </Stage>
   ),
@@ -160,11 +195,13 @@ function TargetExample({
   phone = false,
   objectName = refund.title,
   initialTargets = targets,
+  defaultOpen = true,
   fullHome = false,
 }: {
   phone?: boolean;
   objectName?: string;
   initialTargets?: readonly PinTarget[];
+  defaultOpen?: boolean;
   fullHome?: boolean;
 }) {
   const [state, setState] = useState(initialTargets);
@@ -172,7 +209,7 @@ function TargetExample({
   const targetProps = {
     objectName,
     targets: state,
-    defaultOpen: true,
+    defaultOpen,
     onTargetChange: (id, pinned) => {
       if (fullHome && id === "home" && pinned) {
         setDeclined(true);
@@ -185,7 +222,7 @@ function TargetExample({
         ),
       );
     },
-  } satisfies PinTargetMenuProps;
+  } satisfies PinIconButtonProps;
 
   return phone ? (
     <PinMoreSheet {...targetProps}>
@@ -206,7 +243,7 @@ function TargetExample({
     </PinMoreSheet>
   ) : (
     <>
-      <PinTargetMenu {...targetProps} />
+      <PinIconButton {...targetProps} />
       {declined && (
         <Notice role="status">
           Home holds up to 100 pins. Unpin one to pin another.
@@ -220,6 +257,18 @@ export const TwoTargetMenu: Story = {
   render: () => (
     <Stage>
       <TargetExample />
+    </Stage>
+  ),
+};
+
+export const ThreeTargetMenu: Story = {
+  render: () => (
+    <Stage>
+      <TargetExample
+        initialTargets={threeTargets.map((target, index) =>
+          index === 1 ? { ...target, pinnedBy: miles.name } : target,
+        )}
+      />
     </Stage>
   ),
 };
@@ -278,7 +327,13 @@ export const OnAPhone: Story = {
   render: () => (
     <PhoneStoryShell space="research" section="Knowledge">
       <PinUndoRegion>
-        <TargetExample phone />
+        <TargetExample
+          phone
+          initialTargets={[
+            { ...targets[0], pinned: false },
+            { ...targets[1], pinned: true, pinnedBy: miles.name },
+          ]}
+        />
       </PinUndoRegion>
     </PhoneStoryShell>
   ),

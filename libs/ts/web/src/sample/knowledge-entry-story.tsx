@@ -16,6 +16,7 @@ import {
 } from "./space-story-route";
 import { arranged, widget } from "./space-overview-data";
 import {
+  colleaguePin,
   storyPinReader,
   useStoryRecordPin,
   useStoryPins,
@@ -1316,7 +1317,7 @@ function KnowledgeRecordStory({
       writable: writable && !archived,
       lead: spaceLead(access),
     },
-    phone,
+    state === "viewer" ? colleaguePin(entryPinRecord) : undefined,
   );
   useLayoutEffect(() => {
     for (const entry of routeSpace ? [] : entriesIn(root)) {

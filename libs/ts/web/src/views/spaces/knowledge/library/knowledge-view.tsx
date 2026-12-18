@@ -17,7 +17,7 @@ import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { Button } from "@lorebay/ui/button";
 import { TrailRow, useTrailMotion, type TrailItem } from "@lorebay/ui/column";
 import { Cover } from "@lorebay/ui/cover";
-import type { RecordPinControls } from "@lorebay/ui/pin-button";
+import { readerPin, type RecordPinControls } from "@lorebay/ui/pin-button";
 import { EntryMenu } from "@lorebay/ui/reading";
 import { Dock, SpacePageLoading } from "@lorebay/ui/space-list";
 import { PathBar, Spine } from "@lorebay/ui/spine";
@@ -439,8 +439,8 @@ function KnowledgeLibrary(
       ]
     : props.entryActions?.filter(({ id }) => id !== commentAction);
   const pin =
-    isReleased("pins", navigation.released) && canWrite && !invalidAddress
-      ? props.pin
+    isReleased("pins", navigation.released) && !invalidAddress
+      ? readerPin(props.pin, canWrite)
       : undefined;
 
   function focusEntryMenu() {

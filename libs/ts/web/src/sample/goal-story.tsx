@@ -10,6 +10,7 @@ import {
   type SpaceAccess,
 } from "./space-access";
 import {
+  colleaguePin,
   storyPinReader,
   useStoryRecordPin,
   withStoryPins,
@@ -111,6 +112,7 @@ import {
 export interface GoalStoryProps {
   state: string;
   phone?: boolean;
+  commentCount?: number;
 
   record?: GoalListGoal;
   initialCheck?: string;
@@ -308,6 +310,7 @@ function GoalRecordStory({
   requestMembers,
   recordViewer,
   recordFrame,
+  commentCount,
 }: GoalStoryProps) {
   const webBase = useContext(FrameWebBase);
   const clipboard = useSampleCopy(phone);
@@ -568,7 +571,7 @@ function GoalRecordStory({
         (!visible.viewOnly && state !== "offline"),
       lead: shareRole === "Owner" || shareRole === "Admin",
     },
-    phone,
+    currentState === "viewer" ? colleaguePin(pinRecord) : undefined,
   );
   const [online, setOnline] = useState(state !== "offline");
   const updatedFailure = Object.values(findings).some(
@@ -1701,7 +1704,7 @@ function GoalRecordStory({
                 : undefined
             }
             menu={menu}
-            commentCount={visible.hasAgent ? 2 : 0}
+            commentCount={commentCount ?? (visible.hasAgent ? 2 : 0)}
             onComments={() => {
               setLocation(visible.href + "#comments");
             }}

@@ -20,6 +20,8 @@ Stories in Storybook
 - How to stop
 - How to stop as sponsor
 - Pin a goal
+- No comments yet
+- Twelve comments
 
 ## A goal's page, sections open
 
@@ -82,6 +84,7 @@ Stories in Storybook
 - A goal’s page on a phone
 - Review the change
 - Pin a goal on a phone
+- Twelve comments on a phone
 
 ## A goal's page, proposed
 

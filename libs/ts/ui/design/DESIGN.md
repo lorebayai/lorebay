@@ -774,7 +774,10 @@ here.
   secondary icon button uses `outline-strong` for the glyph on `button-hover`.
   While it loads, an icon button keeps its size, color and focus, and a
   Spinner takes the glyph’s place as it does in a text button.
-  Give icon buttons accessible names. In dense rows, an unavailable action can
+  Give icon buttons accessible names. An object's header ends its title row
+  with comments, Pin and More, in that order, each a ghost icon button of
+  the same height. The comments button adds its count from one comment up.
+  On a phone, Pin moves into More. In dense rows, an unavailable action can
   take focus and explain why on hover, keyboard focus or tap. On touch,
   bordered icon buttons grow to `target-touch` and ghost icon buttons keep
   their compact size with a `target-touch` hit area. Where a toolbar or
@@ -1992,13 +1995,24 @@ here.
   A swipe never selects an action or an answer. The Goal record presentation
   uses a full-width question sheet with its own record actions. The compact
   record presentation uses smaller padding and section type in short landscape.
-- **PinButton.** Use Pin or Pinned beside the pin icon. A filled pin and
-  `primary-subtle` surface mark the pinned state. A two-target control
-  counts the selected destinations and labels each checkbox by the action
-  it takes. A viewer sees the pin attribution as text. The Pinned tray
-  counts its rows and offers Unpin on each. Unpin on the desktop offers
-  Undo for ten seconds. On a phone, the object's More sheet lists its pin
-  targets before Copy link and Archive.
+- **PinButton.** An object's header pins with an icon button: a muted
+  outline pin, or a filled `primary` pin on `primary-subtle` once the
+  object is pinned anywhere. It has no text and no count. Its tooltip reads
+  Pin, or lists the places, as in “Pinned to Crew launch, Support and
+  Marketing by Miles Carter”, with a name only when someone else pinned it.
+  When the reader and someone else each pinned it, the tooltip credits
+  each, the reader's own places first: “Pinned to Home, and to Overview by
+  Miles Carter”. Its accessible name adds the object. A single target
+  toggles at once; several open a menu that labels each checkbox by the
+  action it takes. A reader who can't change the pin gets the filled pin,
+  which takes focus and shows its tooltip on hover, focus or tap, and no pin
+  when nothing is pinned. On a phone, More opens with a Pin list above Copy
+  link and the other actions: one row per target, checked where pinned,
+  with who pinned it when that was someone else. A file's page also says
+  who pinned it, and where, beside its facts wherever the pointer can't
+  hover. Row controls, such as those in Arrange spaces, show Pin or Pinned
+  beside the icon. The Pinned tray counts its rows and offers Unpin on
+  each. Unpin offers Undo for ten seconds.
 - **PromptCopy.** In a task's tray, the button copies a prompt with the
   task's short link and shows where to paste it. The Copied check clears
   after two seconds while the instruction stays in place. If the clipboard
@@ -3285,7 +3299,6 @@ components:
   provenance-history-date: {width: 52px}
   provenance-undo-mark: {size: 34px}
   provenance-undo-timer: {height: 3px, width: "{spacing.target-touch}"}
-  pin-button-chevron: {size: 14px}
   pin-button-story: {width: 390px, height: 300px}
   pin-undo-timer: {height: 3px, width: "{spacing.target-touch}"}
   prompt-copy-title: {typography: "600 0.875rem/1.5 var(--font-instrument-sans)"}

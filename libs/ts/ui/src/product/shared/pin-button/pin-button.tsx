@@ -1,10 +1,11 @@
 "use client";
 
-import { Archive, ChevronDown, Check, Copy, Ellipsis, Pin } from "lucide-react";
+import { Archive, Check, Copy, Ellipsis, Pin } from "lucide-react";
 import {
   useId,
   useLayoutEffect,
   useRef,
+  type ComponentProps,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -30,49 +31,36 @@ import {
   MenuTrigger,
   type MenuProps,
 } from "../../../primitives/menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../../../primitives/tooltip";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
+import { joinNames } from "../join-names";
 import { usePinFeedback, type PinMutationResult } from "./pin-feedback";
 import styles from "./pin-button.module.css";
 
-interface PinActionProps {
+export interface PinButtonProps {
+  className?: string;
   objectName: string;
   pinned: boolean;
   onPinnedChange: (pinned: boolean, intent?: "undo") => PinMutationResult;
-  attribution?: string;
   disabled?: boolean;
   pending?: boolean;
 }
 
-export type PinButtonProps = { className?: string } & (
-  ({ viewer?: false } & PinActionProps) | { viewer: true; attribution: string }
-);
-
-export function PinButton(props: PinButtonProps) {
-  if (props.viewer) {
-    return (
-      <span className={cx(styles.attribution, props.className)}>
-        <Icon icon={Pin} />
-        {props.attribution}
-      </span>
-    );
-  }
-
-  return <PinToggle {...props} />;
-}
-
-function PinToggle({
+export function PinButton({
   className,
   objectName,
   pinned,
   onPinnedChange,
-  attribution,
   disabled,
   pending,
-}: PinActionProps & { className?: string }) {
+}: PinButtonProps) {
   const id = useId();
-  const description = useId();
   const button = useRef<HTMLButtonElement>(null);
   const feedback = usePinFeedback();
 
@@ -98,14 +86,12 @@ function PinToggle({
         leadingIcon={Pin}
         aria-label={`${pinned ? "Pinned" : "Pin"} ${objectName}`}
         aria-pressed={pinned}
-        aria-describedby={attribution ? description : undefined}
         disabled={disabled}
         loading={pending}
         onClick={toggle}
       >
         {pinned ? "Pinned" : "Pin"}
       </Button>
-      {attribution && <span id={description}>{attribution}</span>}
     </div>
   );
 }
@@ -115,37 +101,68 @@ export interface PinTarget {
   label: string;
   pinned: boolean;
   disabled?: boolean;
+  /** Who pinned it here, when that isn't the reader. */
+  pinnedBy?: string;
 }
 
-interface PinTargetsProps {
+export interface RecordPinControls {
   objectName: string;
   targets: readonly PinTarget[];
-  onTargetChange: (
+  /** Absent when the reader can't change the pins. */
+  onTargetChange?: (
     id: string,
     pinned: boolean,
     intent?: "undo",
   ) => PinMutationResult;
-  className?: string;
 }
 
-export type PinTargetMenuProps = PinTargetsProps &
-  Pick<MenuProps, "open" | "defaultOpen" | "onOpenChange"> & {
-    disabled?: boolean;
-  };
+export type PinIconButtonProps = RecordPinControls &
+  Pick<MenuProps, "open" | "defaultOpen" | "onOpenChange">;
 
-function targetAction({ label, pinned }: PinTarget) {
+function pinnedWords(targets: readonly PinTarget[]) {
+  const places = new Map<string | undefined, string[]>([[undefined, []]]);
+  for (const { label, pinned, pinnedBy } of targets)
+    if (pinned) places.set(pinnedBy, [...(places.get(pinnedBy) ?? []), label]);
+  return Array.from(places)
+    .filter(([, names]) => names.length > 0)
+    .map(([by, names]) => `to ${joinNames(names)}${by ? ` by ${by}` : ""}`)
+    .join(", and ");
+}
+
+/** The pins as a reader sees them: only what is pinned, and by whom, when they can't change it. */
+export function readerPin(
+  pin: RecordPinControls | undefined,
+  canChange: boolean,
+): RecordPinControls | undefined {
+  if (!pin) return undefined;
+  if (
+    canChange &&
+    pin.onTargetChange &&
+    pin.targets.some(({ disabled }) => !disabled)
+  )
+    return pin;
+  const pinned = pin.targets
+    .filter((target) => target.pinned)
+    .map((target) => ({ ...target, disabled: true }));
+  return pinned.length
+    ? { objectName: pin.objectName, targets: pinned }
+    : undefined;
+}
+
+function targetAction({ label, pinned, disabled }: PinTarget) {
+  if (pinned && disabled) return `Pinned to ${label}`;
   return pinned ? `Unpin from ${label}` : `Pin to ${label}`;
 }
 
 function useTargetChange(
-  onTargetChange: PinTargetsProps["onTargetChange"],
+  onTargetChange: RecordPinControls["onTargetChange"],
   trigger: RefObject<HTMLButtonElement | null>,
 ) {
   const id = useId();
   const feedback = usePinFeedback();
 
   return (target: PinTarget, pinned: boolean) => {
-    if (onTargetChange(target.id, pinned) === false) return;
+    if (!onTargetChange || onTargetChange(target.id, pinned) === false) return;
     const key = `${id}-${target.id}`;
     const message = `Pinned to ${target.label}`;
     if (pinned) {
@@ -160,72 +177,117 @@ function useTargetChange(
   };
 }
 
-export function PinTargetMenu({
+type PinTriggerProps = Omit<
+  ComponentProps<typeof TooltipTrigger>,
+  "children" | "render"
+> & {
+  name: string;
+  tip: string;
+  readOnly?: boolean;
+  "data-pinned"?: string;
+};
+
+function PinTrigger({ name, tip, readOnly, ...props }: PinTriggerProps) {
+  return (
+    <Tooltip toggleable={readOnly}>
+      <TooltipTrigger
+        {...props}
+        render={(triggerProps) => (
+          // The name already holds the tip's words.
+          <IconButton
+            {...triggerProps}
+            className={cx(
+              typeof triggerProps.className === "string" &&
+                triggerProps.className,
+              styles.pinIcon,
+            )}
+            icon={Pin}
+            label={name}
+            aria-describedby={undefined}
+            aria-disabled={readOnly || undefined}
+          />
+        )}
+      />
+      <TooltipContent align="center" sideOffset={6} aria-hidden="true">
+        {tip}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function PinIconButton({
   objectName,
   targets,
   onTargetChange,
-  className,
-  disabled,
   ...openProps
-}: PinTargetMenuProps) {
-  const id = useId();
+}: PinIconButtonProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const changeTarget = useTargetChange(onTargetChange, trigger);
-  const pinnedTargets = targets.filter(({ pinned }) => pinned);
-  const targetNames = pinnedTargets.map(({ label }) => label).join(" and ");
-  const triggerLabel = pinnedTargets.length
-    ? `Pinned · ${String(pinnedTargets.length)}`
-    : "Pin";
+  const words = pinnedWords(targets);
+  const tip = words ? `Pinned ${words}` : "Pin";
+  const name = words ? `Pinned ${objectName} ${words}` : `Pin ${objectName}`;
+
+  if (!onTargetChange) {
+    return <PinTrigger name={name} tip={tip} readOnly data-pinned="" />;
+  }
+
+  const [single] = targets.length === 1 ? targets : [];
+  if (single) {
+    return (
+      <PinTrigger
+        ref={trigger}
+        name={name}
+        tip={tip}
+        aria-pressed={single.pinned}
+        onClick={() => {
+          if (!single.disabled) changeTarget(single, !single.pinned);
+        }}
+      />
+    );
+  }
 
   return (
-    <div className={cx(styles.targetMenu, className)}>
-      <Menu presentation="popover" {...openProps}>
-        <MenuTrigger
-          ref={trigger}
-          disabled={disabled}
-          render={
-            <Button
-              className={styles.pin}
-              type="button"
-              leadingIcon={Pin}
-              data-pinned={pinnedTargets.length ? "" : undefined}
-              aria-label={`${triggerLabel}, pin targets for ${objectName}`}
-              aria-describedby={id}
-            />
-          }
-        >
-          <span className={styles.triggerLabel}>
-            {triggerLabel}
-            <Icon icon={ChevronDown} className={styles.chevron} />
-          </span>
-        </MenuTrigger>
-        <MenuContent aria-label={`Pin ${objectName}`}>
-          <MenuGroup>
-            <MenuGroupLabel>Pin {objectName}</MenuGroupLabel>
-            {targets.map((target) => (
-              <MenuCheckboxItem
-                key={target.id}
-                value={target.id}
-                label={targetAction(target)}
-                checked={target.pinned}
-                disabled={target.disabled}
-                closeOnSelect
-                onCheckedChange={(pinned) => {
-                  changeTarget(target, pinned);
-                }}
-              >
-                <Icon icon={Pin} />
-                <span>{targetAction(target)}</span>
-                <MenuItemIndicator />
-              </MenuCheckboxItem>
-            ))}
-          </MenuGroup>
-        </MenuContent>
-      </Menu>
-      <p id={id} className={styles.summary}>
-        {objectName} · {targetNames ? `pinned to ${targetNames}` : "not pinned"}
-      </p>
-    </div>
+    <Menu presentation="popover" {...openProps}>
+      <MenuTrigger
+        ref={trigger}
+        render={
+          <PinTrigger
+            name={name}
+            tip={tip}
+            data-pinned={words ? "" : undefined}
+          />
+        }
+      />
+      <MenuContent aria-label={`Pin ${objectName}`}>
+        <MenuGroup>
+          <MenuGroupLabel>Pin {objectName}</MenuGroupLabel>
+          {targets.map((target) => (
+            <MenuCheckboxItem
+              key={target.id}
+              value={target.id}
+              label={targetAction(target)}
+              checked={target.pinned}
+              disabled={target.disabled}
+              closeOnSelect
+              onCheckedChange={(pinned) => {
+                changeTarget(target, pinned);
+              }}
+            >
+              <Icon icon={Pin} />
+              <span className={styles.targetText}>
+                {targetAction(target)}
+                {target.pinned && target.pinnedBy && (
+                  <small className={styles.pinnedBy}>
+                    Pinned by {target.pinnedBy}
+                  </small>
+                )}
+              </span>
+              <MenuItemIndicator />
+            </MenuCheckboxItem>
+          ))}
+        </MenuGroup>
+      </MenuContent>
+    </Menu>
   );
 }
 
@@ -332,19 +394,15 @@ export function PinnedList({
   );
 }
 
-export type PinMoreSheetProps = PinTargetsProps &
+export type PinMoreSheetProps = RecordPinControls &
   Pick<PhoneSheetProps, "open" | "defaultOpen" | "onOpenChange"> & {
+    className?: string;
     children?: (trigger: ReactNode) => ReactNode;
     trigger?: ReactElement;
     actions?: ReactNode;
     onCopyLink?: () => void;
     onArchive?: () => void;
   };
-
-export type RecordPinControls = {
-  header?: ReactNode;
-  more?: Pick<PinMoreSheetProps, "objectName" | "targets" | "onTargetChange">;
-};
 
 export function PinMoreSheet({
   objectName,
@@ -358,6 +416,7 @@ export function PinMoreSheet({
   onArchive,
   ...openProps
 }: PinMoreSheetProps) {
+  const id = useId();
   const triggerButton = useRef<HTMLButtonElement>(null);
   const changeTarget = useTargetChange(onTargetChange, triggerButton);
   const trigger = (
@@ -383,19 +442,32 @@ export function PinMoreSheet({
         initialFocus="content"
         finalFocus={() => triggerButton.current}
       >
-        {targets.map((target) => (
-          <PhoneSheetAction
-            key={target.id}
-            icon={Pin}
-            disabled={target.disabled}
-            onClick={() => {
-              changeTarget(target, !target.pinned);
-            }}
-          >
-            <span>{targetAction(target)}</span>
-            {target.pinned && <Icon icon={Check} className={styles.check} />}
-          </PhoneSheetAction>
-        ))}
+        <div role="group" aria-labelledby={id} className={styles.sheetGroup}>
+          <span id={id} className={styles.sheetLabel}>
+            Pin
+          </span>
+          {targets.map((target) => (
+            <PhoneSheetAction
+              key={target.id}
+              icon={Pin}
+              disabled={target.disabled}
+              onClick={() => {
+                changeTarget(target, !target.pinned);
+              }}
+            >
+              <span className={styles.targetText}>
+                {targetAction(target)}
+                {target.pinned && target.pinnedBy && (
+                  <small className={styles.pinnedBy}>
+                    Pinned by {target.pinnedBy}
+                  </small>
+                )}
+              </span>
+              {target.pinned && <Icon icon={Check} className={styles.check} />}
+            </PhoneSheetAction>
+          ))}
+        </div>
+        {(actions === undefined || Boolean(actions)) && <hr />}
         {actions === undefined ? (
           <>
             <PhoneSheetAction

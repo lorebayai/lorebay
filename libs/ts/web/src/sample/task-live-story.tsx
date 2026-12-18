@@ -20,6 +20,7 @@ import { taskQuestionBinding } from "../views/spaces/outlines/task-live-view/mod
 import { matchRoute, routePath } from "../routes";
 
 import {
+  colleaguePin,
   storyPinReader,
   useStoryRecordPin,
   withStoryPins,
@@ -511,15 +512,16 @@ function StoryView({
   const shareRole =
     routedReader?.access.role ??
     (pinReader.id === "elena" ? "Owner" : "Viewer");
+  const livePinRecord = taskLivePin(scene, routedReader?.spaceId);
   const pin = useStoryRecordPin(
-    taskLivePin(scene, routedReader?.spaceId),
+    livePinRecord,
     pinReader,
     {
       readable: !unavailable && state !== "loading",
       writable,
       lead: shareRole === "Owner" || shareRole === "Admin",
     },
-    phone,
+    state === "viewer" ? colleaguePin(livePinRecord) : undefined,
   );
   const frame = {
     ...sharedFrame,

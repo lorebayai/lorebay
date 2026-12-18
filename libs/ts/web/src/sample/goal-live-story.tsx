@@ -23,6 +23,7 @@ import { sampleCounts } from "./frame";
 import { routePath } from "../routes";
 
 import {
+  colleaguePin,
   storyPinReader,
   useStoryRecordPin,
   withStoryPins,
@@ -1166,8 +1167,9 @@ function GoalOutlineStory({
     linked?.navigate ?? navigateLocation,
     mayWrite,
   );
+  const livePinRecord = goalLivePin(scene, routedPinReader?.spaceId);
   const pin = useStoryRecordPin(
-    goalLivePin(scene, routedPinReader?.spaceId),
+    livePinRecord,
     pinReader,
     {
       readable:
@@ -1178,7 +1180,7 @@ function GoalOutlineStory({
       writable,
       lead,
     },
-    phone,
+    state === "viewer" ? colleaguePin(livePinRecord) : undefined,
   );
   const renderView = (
     address: LiveViewAddress,

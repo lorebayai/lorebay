@@ -33,7 +33,11 @@ import {
   Maximize,
   type LucideIcon,
 } from "lucide-react";
-import { PinMoreSheet, type RecordPinControls } from "../../shared/pin-button";
+import {
+  PinIconButton,
+  PinMoreSheet,
+  type RecordPinControls,
+} from "../../shared/pin-button";
 import {
   CanvasActorTile,
   RecordHarness,
@@ -259,9 +263,13 @@ function LiveHeaderTools({
   onCopyLink: (href: string) => void;
   extraAction?: { label: string; run: () => void; icon?: LucideIcon };
 }) {
-  const pinMore = phone ? pin?.more : undefined;
+  const desktopPin = !phone && pin;
   const trigger = (
-    <IconButton size="page-action" icon={Ellipsis} label={menuLabel} />
+    <IconButton
+      size={phone ? "page-action" : "md"}
+      icon={Ellipsis}
+      label={menuLabel}
+    />
   );
   const copyLink = () => {
     onCopyLink(liveHref);
@@ -273,12 +281,12 @@ function LiveHeaderTools({
     });
   const pauseLabel = paused ? "Resume live view" : "Pause live view";
   return (
-    <div className={local.viewTools}>
+    <div className={local.viewTools} data-pin={desktopPin ? "" : undefined}>
       {viewSwitch}
-      {pin?.header && <div className={local.pinControls}>{pin.header}</div>}
-      {pinMore ? (
+      {desktopPin && <PinIconButton {...desktopPin} />}
+      {phone && pin ? (
         <PinMoreSheet
-          {...pinMore}
+          {...pin}
           trigger={trigger}
           actions={
             <>
