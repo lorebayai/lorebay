@@ -39,13 +39,9 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
-use crate::STARTUP_TIMEOUT;
-use crate::auth_boundary::{
-    SESSION_DEVICE, credential_body, credential_request, credential_request_with_device,
-};
 use crate::helpers::{
-    Commit, Fixture, Records, host_job, observed_library, rollback_library, sign_in_config,
-    users_file_builder, write_users_file,
+    Commit, Fixture, Records, observed_library, rollback_library, sign_in_config,
+    sign_in_config_for_namespace, users_file_builder, write_users_file,
 };
 
 mod named_agents;
@@ -244,7 +240,9 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let alice = sign_in_config(fixture.config.clone(), "alice")
         .await
         .unwrap();
-    let alice_personal = sign_in_namespace(fixture.config.clone(), "alice", "alice").await;
+    let alice_personal = sign_in_config_for_namespace(fixture.config.clone(), "alice", "alice")
+        .await
+        .unwrap();
     let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
     let carol = sign_in_config(fixture.config.clone(), "carol")
         .await
@@ -1210,91 +1208,6 @@ async fn write_held_past_the_bound_answers_timeout() {
     holder.close().await.unwrap();
     drop(router);
     fixture.close().await;
-}
-
-async fn auth_post(
-    auth: &lorebay_auth::AuthState,
-    path: &str,
-    body: Value,
-    bearer: Option<&str>,
-    status: StatusCode,
-) -> Value {
-    credential_body(
-        credential_request(auth, (Method::POST, path, body, bearer))
-            .await
-            .unwrap(),
-        status,
-    )
-    .await
-    .unwrap()
-}
-
-async fn approve_cli_for_namespace(
-    auth: &lorebay_auth::AuthState,
-    bearer: &str,
-    namespace: &str,
-) -> String {
-    let device = json!({"client_id":"lorebay-cli"});
-    let codes = auth_post(auth, "/oauth/device", device, None, StatusCode::OK).await;
-    let user_code = codes["user_code"].as_str().unwrap();
-    let confirm = json!({"decision":"confirm","namespace":namespace});
-    auth_post(
-        auth,
-        &format!("/me/device-requests/{user_code}"),
-        confirm,
-        Some(bearer),
-        StatusCode::OK,
-    )
-    .await;
-    let grant = json!({
-        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-        "client_id": "lorebay-cli",
-        "device_code": codes["device_code"],
-    });
-    let tokens = auth_post(auth, "/oauth/token", grant, None, StatusCode::OK).await;
-    tokens["access_token"].as_str().unwrap().to_owned()
-}
-
-async fn sign_in_namespace(
-    mut config: lorebay_server::ServerConfig,
-    username: &str,
-    namespace: &str,
-) -> String {
-    config.listen_address = "127.0.0.1:0".parse().unwrap();
-    config.internal_listen_address = Some("127.0.0.1:0".parse().unwrap());
-    config.render_listen_address = Some("127.0.0.1:0".parse().unwrap());
-    let role = config.roles[0];
-    let (send, receive) = oneshot::channel();
-    let builder = users_file_builder(config).jobs(vec![host_job(
-        "host.credentials.personal",
-        role,
-        4,
-        move |context| {
-            let _ = send.send(lorebay_auth::state(context.parts())?);
-            Ok(())
-        },
-    )]);
-    let serving = tokio::spawn(builder.command(lorebay_server::ServerCommand::Serve).run());
-    let auth = timeout(STARTUP_TIMEOUT, receive).await.unwrap().unwrap();
-    let login = json!({"method":"password","login":username,"password":"test-password"});
-    let session = credential_body(
-        credential_request_with_device(
-            &auth,
-            (Method::POST, "/me/sessions", login, None),
-            Some(SESSION_DEVICE),
-        )
-        .await
-        .unwrap(),
-        StatusCode::CREATED,
-    )
-    .await
-    .unwrap();
-    let token =
-        approve_cli_for_namespace(&auth, session["access_token"].as_str().unwrap(), namespace)
-            .await;
-    serving.abort();
-    let _ = serving.await;
-    token
 }
 
 async fn signed_in_server(fixture: &mut Fixture) -> Router {

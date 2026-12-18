@@ -33,9 +33,3 @@ export function membersSearch({
   if (page > 1) params.set("page", String(page));
   return params;
 }
-
-export function membersFilterCount(
-  query: Pick<MembersQuery, "role" | "former">,
-): number {
-  return Number(Boolean(query.role)) + Number(Boolean(query.former));
-}
