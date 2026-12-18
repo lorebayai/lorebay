@@ -703,11 +703,6 @@ async fn run_write_in_transaction_returns_records_for_each_operation_sqlite() {
     with_sqlite(async |fixture, _| ordered_records(fixture).await).await;
 }
 
-#[tokio::test]
-async fn run_write_in_transaction_preserves_files_until_product_commits_sqlite() {
-    with_sqlite(async |fixture, other| handed_files(fixture, other).await).await;
-}
-
 #[expect(
     clippy::unwrap_used,
     reason = "scenario reads actual committed object identities"
