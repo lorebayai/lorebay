@@ -81,7 +81,11 @@ export const PhoneInlineStepActions: Story = {
       <SidePanelActions
         onPhone="inline"
         other={<Button size="page-action">Decline</Button>}
-        main={<Button size="page-action">Approve</Button>}
+        main={
+          <Button size="page-action" variant="primary">
+            Approve
+          </Button>
+        }
       />
     </SidePanel>
   ),

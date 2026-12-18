@@ -353,12 +353,22 @@ export const ReadOnlySpaceFirstSuggestionPhone: Story = {
 
 export const ChoosingLines: Story = {
   ...story("saved", async (panel) => {
-    await fillShare(panel, {
-      first: 1,
-      last: 3,
-      path: "pricing/partner-rules",
-      summary: "Pricing rules and product naming for partners.",
-    });
+    await press(panel, "Propose to Knowledge");
+    await expect(
+      await panel.findByRole("button", { name: "Preview" }),
+    ).toBeDisabled();
+    await pickLines(panel, 1, 3);
+    await expect(
+      await panel.findByRole("button", { name: "Preview" }),
+    ).toBeEnabled();
+    await userEvent.type(
+      await panel.findByLabelText("Path"),
+      "pricing/partner-rules",
+    );
+    await userEvent.type(
+      await panel.findByLabelText("Summary"),
+      "Pricing rules and product naming for partners.",
+    );
     await panel.findByText("Lines 1 to 3 selected.");
   }),
   name: "Choosing lines",
@@ -474,6 +484,9 @@ export const ChangedWhileChoosing: Story = {
     );
     await panel.findByRole("button", { name: "Read it again" });
     await panel.findByText("Choose the first line.");
+    const preview = await panel.findByRole("button", { name: "Preview" });
+    await expect(preview).toBeDisabled();
+    await expect(preview).not.toHaveFocus();
   }),
   name: "Changed while choosing lines",
 };
@@ -541,12 +554,14 @@ export const SendUnanswered: Story = {
     await press(panel, "Preview");
     await press(panel, "Send for review");
     await panel.findByText(/No answer came back\. It may have gone through/u);
+    await panel.findByRole("button", { name: "Reload" });
     await expect(
       await panel.findByRole("button", { name: "Send for review" }),
     ).toHaveAttribute("aria-disabled", "true");
     await press(panel, "Cancel");
     await press(panel, "Preview");
     await panel.findByText(/No answer came back\. It may have gone through/u);
+    await panel.findByRole("button", { name: "Reload" });
     await expect(
       await panel.findByRole("button", { name: "Send for review" }),
     ).toHaveAttribute("aria-disabled", "true");
@@ -556,6 +571,30 @@ export const SendUnanswered: Story = {
 export const SendUnansweredPhone: Story = {
   ...onPhone(SendUnanswered),
   name: "Send with no answer on a phone",
+};
+
+export const ReloadAfterUnansweredSend: Story = {
+  ...story("unanswered", async (panel) => {
+    await fillShare(panel, {
+      path: "sales/partner-discounts",
+      summary: "Require manager approval before offering partner discounts.",
+    });
+    await press(panel, "Preview");
+    await press(panel, "Send for review");
+    await press(panel, "Cancel");
+    await press(panel, "Preview");
+    await press(panel, "Reload");
+    await panel.findByText(/Keep replies to three bullets/u);
+    await fillShare(panel, {
+      path: "sales/partner-discounts",
+      summary: "Require manager approval before offering partner discounts.",
+    });
+    await press(panel, "Preview");
+    await expect(
+      await panel.findByRole("button", { name: "Send for review" }),
+    ).toBeEnabled();
+  }),
+  name: "Reloading after an unanswered send clears the lock",
 };
 
 export const ReadItAgainKeepsShareDraft: Story = {

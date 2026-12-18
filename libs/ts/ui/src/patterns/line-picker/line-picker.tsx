@@ -7,10 +7,11 @@ import {
 } from "@ui-sdk/react/listbox";
 import { Check } from "lucide-react";
 import type { ReactNode } from "react";
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
+import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import styles from "./line-picker.module.css";
 
 /** Line numbers, counted from 1, with both ends included. */
@@ -80,58 +81,68 @@ export function LinePicker({
   className,
 }: LinePickerProps) {
   const guidanceId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
   const selected = numbersIn(value);
+
+  useLayoutEffect(() => {
+    const element = listRef.current;
+    if (!element) return;
+    return observeBlockScrollEdges(element);
+  }, []);
 
   return (
     <div className={cx(styles.picker, className)}>
       <p id={guidanceId} className={styles.guidance} role="status">
         <bdi dir="auto">{guidance(value)}</bdi>
       </p>
-      <Listbox
-        multiple
-        activation="manual"
-        loop={false}
-        readOnly={readOnly}
-        aria-label={label}
-        aria-describedby={guidanceId}
-        className={styles.lines}
-        value={selected}
-        onValueChange={(next, { reason }) => {
-          const changed = [
-            ...next.filter((line) => !selected.includes(line)),
-            ...selected.filter((line) => !next.includes(line)),
-          ];
-          const [line] = changed;
-          onValueChange(
-            reason === "item-press" &&
-              changed.length === 1 &&
-              line !== undefined
-              ? press(value, line)
-              : span(next),
-          );
-        }}
-      >
-        {lines.map((text, index) => (
-          <ListboxItem
-            key={index + 1}
-            value={index + 1}
-            label={text}
-            className={styles.line}
-          >
-            <span className={styles.number}>{index + 1}</span>
-            <span className={styles.text} dir="auto">
-              {text.trim() ? (
-                breakableText(text)
-              ) : (
-                <VisuallyHidden>Blank line</VisuallyHidden>
-              )}
-            </span>
-            <ListboxItemIndicator className={styles.check} keepMounted>
-              <Icon icon={Check} />
-            </ListboxItemIndicator>
-          </ListboxItem>
-        ))}
-      </Listbox>
+      <div className={styles.linesFrame}>
+        <Listbox
+          ref={listRef}
+          multiple
+          activation="manual"
+          loop={false}
+          readOnly={readOnly}
+          aria-label={label}
+          aria-describedby={guidanceId}
+          className={styles.lines}
+          value={selected}
+          onValueChange={(next, { reason }) => {
+            const changed = [
+              ...next.filter((line) => !selected.includes(line)),
+              ...selected.filter((line) => !next.includes(line)),
+            ];
+            const [line] = changed;
+            onValueChange(
+              reason === "item-press" &&
+                changed.length === 1 &&
+                line !== undefined
+                ? press(value, line)
+                : span(next),
+            );
+          }}
+        >
+          {lines.map((text, index) => (
+            <ListboxItem
+              key={index + 1}
+              value={index + 1}
+              label={text}
+              className={styles.line}
+            >
+              <span className={styles.number}>{index + 1}</span>
+              <span className={styles.text} dir="auto">
+                {text.trim() ? (
+                  breakableText(text)
+                ) : (
+                  <VisuallyHidden>Blank line</VisuallyHidden>
+                )}
+              </span>
+              <ListboxItemIndicator className={styles.check} keepMounted>
+                <Icon icon={Check} />
+              </ListboxItemIndicator>
+            </ListboxItem>
+          ))}
+        </Listbox>
+      </div>
     </div>
   );
 }

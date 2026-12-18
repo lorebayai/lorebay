@@ -136,6 +136,15 @@ export function usePersonalContextSession(source: PersonalContextSource) {
       setReadFailure(undefined);
       void read();
     },
+    reload: () => {
+      const current = opening.current;
+      if (!current || isOver(current) || busy.current) return;
+      setOutcome(undefined);
+      setReadFailure(undefined);
+      setShareUncertain(false);
+      setDocument(undefined);
+      void read();
+    },
     clearOutcome: () => {
       setOutcome(undefined);
     },

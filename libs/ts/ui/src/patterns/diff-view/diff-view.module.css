@@ -405,6 +405,6 @@
 
 .plainLine.redline .removal {
   color: var(--color-on-surface);
-  text-decoration-color: color-mix(in oklab, currentcolor 62%, transparent);
+  text-decoration-color: var(--color-on-surface-muted);
   text-decoration-thickness: var(--space-border);
 }

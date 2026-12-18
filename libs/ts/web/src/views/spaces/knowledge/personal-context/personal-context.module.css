@@ -79,9 +79,8 @@
   gap: var(--space-xs);
 }
 
-/* A lone quiet button lines its label up with the text above it. */
-.actions > [data-variant="ghost"]:only-child {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
+.sharePicker {
+  --line-picker-max-height: 18rem;
 }
 
 .outcome {
@@ -102,15 +101,8 @@
     display: grid;
   }
 
-  .actions > [data-variant="ghost"]:only-child {
-    margin-inline-start: 0;
-  }
-
-  .actions > [data-variant="ghost"]:not([data-disabled]),
-  .actions > [data-variant="ghost"][data-loading] {
-    --button-ghost-background-color: var(--button-secondary-background-color);
-    --button-ghost-text-color: var(--button-secondary-text-color);
-    box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+  .sharePicker {
+    --line-picker-max-height: min(12.5rem, 28dvh);
   }
 
   .text,

@@ -30,6 +30,7 @@ import { IconButton } from "../../primitives/icon-button";
 import { cx } from "../../styles/cx";
 import { InlineOverflow } from "../../styles/inline-overflow";
 import { useOverflowProps } from "../../styles/overflow";
+import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import styles from "./side-panel.module.css";
 
 type PanelProps = {
@@ -200,6 +201,12 @@ function PanelBody({
   if (!swapping && displayedChildren !== children) {
     setDisplayedChildren(children);
   }
+
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element) return;
+    return observeBlockScrollEdges(element);
+  }, []);
 
   useLayoutEffect(() => {
     if (open && scroll.current) scroll.current.scrollTop = 0;

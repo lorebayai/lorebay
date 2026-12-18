@@ -125,11 +125,13 @@ export function StepOutcome({
   session,
   onRetry,
   onReadAgain,
+  onReload,
   hideOutcome,
 }: {
   session: PersonalContextSession;
   onRetry?: () => void;
   onReadAgain?: () => void;
+  onReload?: () => void;
   hideOutcome?: boolean;
 }) {
   const line = useRef<HTMLDivElement>(null);
@@ -146,7 +148,9 @@ export function StepOutcome({
         action={
           visibleOutcome?.readAgain
             ? { label: "Read it again", onClick: onReadAgain ?? readAgain }
-            : undefined
+            : visibleOutcome?.kind === "unknown" && onReload
+              ? { label: "Reload", onClick: onReload }
+              : undefined
         }
       />
       <OutcomeLine outcome={readFailure} onRetry={readAgain} />

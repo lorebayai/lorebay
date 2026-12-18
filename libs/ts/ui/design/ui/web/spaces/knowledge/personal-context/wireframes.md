@@ -75,9 +75,9 @@ Stories in Storybook
 The saved and proposed texts both show in full, each under its own label.
 A changed line has a tint and a bar at its start in both. Words taken out are
 struck through in the current text, and words added are underlined in the
-proposed one. Approve and Decline look alike, and neither is chosen for the
-person. On a phone they follow the proposed text instead of staying at the
-foot of the screen. Approve replaces the saved text.
+proposed one. Approve is the main action. On a phone Approve and Decline follow
+the proposed text instead of staying at the foot of the screen. Approve replaces
+the saved text.
 
 Stories in Storybook
 

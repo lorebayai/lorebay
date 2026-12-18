@@ -216,7 +216,7 @@ function ReadStep({
                 <Button
                   ref={deleteButtonRef}
                   size="page-action"
-                  variant="ghost"
+                  variant="secondary"
                   disabled={Boolean(pending) && pending !== "preview-delete"}
                   loading={pending === "preview-delete"}
                   onClick={onDelete}
@@ -284,6 +284,7 @@ function ReadStep({
                 writes ? (
                   <Button
                     size="page-action"
+                    variant="primary"
                     disabled={Boolean(pending) && pending !== "approve"}
                     loading={pending === "approve"}
                     onClick={onApprove}
@@ -481,8 +482,16 @@ export function PersonalContextPanel({
   onClose: () => void;
 }) {
   const session = usePersonalContextSession(source);
-  const { document, pending, outcome, run, readAgain, clearOutcome, end } =
-    session;
+  const {
+    document,
+    pending,
+    outcome,
+    run,
+    readAgain,
+    reload,
+    clearOutcome,
+    end,
+  } = session;
   const [{ step, moves }, setView] = useState<{ step: Step; moves: number }>({
     step: { kind: "read", removed: [] },
     moves: 0,
@@ -646,6 +655,11 @@ export function PersonalContextPanel({
               draft: { path: step.share.path, summary: step.share.summary },
             });
             readAgain();
+          }}
+          onReload={() => {
+            setDeletion(undefined);
+            reload();
+            showSaved();
           }}
         />
       ) : (

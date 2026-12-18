@@ -104,6 +104,15 @@ export function ShareStep({
   const hasFieldErrors = Boolean(serverFields?.path || serverFields?.summary);
   const busy = Boolean(pending);
   const previewing = pending === "preview-share";
+  const wasChanged = useRef(changed);
+
+  useEffect(() => {
+    // Move focus to the step heading when a concurrent change clears the picked lines and disables Preview.
+    if (!wasChanged.current && changed) {
+      heading.current?.focus({ preventScroll: true });
+    }
+    wasChanged.current = changed;
+  }, [changed]);
 
   function readLinesAgain() {
     readAgain();
@@ -163,6 +172,7 @@ export function ShareStep({
         <Field invalid={Boolean(linesMissing)}>
           <div ref={linesBox}>
             <LinePicker
+              className={css.sharePicker}
               label="Lines to share"
               lines={lines}
               value={range}
@@ -229,7 +239,7 @@ export function ShareStep({
             <Button
               size="page-action"
               variant="primary"
-              disabled={busy && !previewing}
+              disabled={!range || (busy && !previewing)}
               loading={previewing}
               onClick={preview}
             >
@@ -252,6 +262,7 @@ export function SharePreview({
   onSent,
   onCancel,
   onReadAgain,
+  onReload,
 }: {
   session: PersonalContextSession;
   source: PersonalContextSource;
@@ -262,6 +273,7 @@ export function SharePreview({
   onSent: (from: PersonalContextDocument) => void;
   onCancel: () => void;
   onReadAgain: () => void;
+  onReload: () => void;
 }) {
   const { document, pending, outcome, shareUncertain, run } = session;
   const current = document ?? start;
@@ -288,7 +300,11 @@ export function SharePreview({
         {preview.audience}
       </Notice>
       {outcome || !shareUncertain ? (
-        <StepOutcome session={session} onReadAgain={onReadAgain} />
+        <StepOutcome
+          session={session}
+          onReadAgain={onReadAgain}
+          onReload={onReload}
+        />
       ) : (
         <div className={css.outcome}>
           <OutcomeLine
@@ -297,6 +313,7 @@ export function SharePreview({
               message:
                 "No answer came back. It may have gone through — reload before trying again.",
             }}
+            action={{ label: "Reload", onClick: onReload }}
           />
         </div>
       )}
