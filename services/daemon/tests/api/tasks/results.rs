@@ -214,7 +214,18 @@ fn assert_result_history(history: &Value, finished: &Value) {
     assert_eq!(
         with_millis(history["results"]["items"].clone()),
         json!([
-            {"version":1,"result":finished["result"],"person":"alice","agent_name":"Research agent","agent_id":finished["agent_id"],"created_at":millis(&finished["ended_at"])}
+            {
+                "version": 1,
+                "result": finished["result"],
+                "person": "alice",
+                "agent_name": "Research agent",
+                "agent_id": finished["agent_id"],
+                "created_at": millis(&finished["ended_at"]),
+                "review": "unreviewed",
+                "review_words": "Delivered to alice",
+                "review_revision": 0,
+                "verdicts": []
+            }
         ])
     );
     assert_eq!(history["results"]["next_cursor"], Value::Null);
@@ -1321,4 +1332,893 @@ async fn assert_failed_partial_result(server: &Server, person: &Value, agent: &V
         read(server, person, failed["key"].as_str().unwrap()).await["result"],
         failed["result"]
     );
+}
+
+#[tokio::test]
+async fn task_verdicts_and_next_attempt_web_api_flow() {
+    let (server, alice, _) = space_members::helpers::setup_with_space().await;
+    let bob = login(&server, "bob").await;
+    let carol = login(&server, "carol").await;
+    let dave = login(&server, "dave").await;
+    for (user, role) in [
+        ("bob", "contributor"),
+        ("carol", "admin"),
+        ("dave", "viewer"),
+    ] {
+        let added = request(
+            &server,
+            &alice,
+            Method::POST,
+            &format!("{}/members", namespace_space_path(SPACE)),
+            json!({"person": user, "role": role}),
+        )
+        .await;
+        assert_eq!(added.status(), StatusCode::CREATED);
+    }
+    let alice_agent = authorize_for(&server, &alice, "Alice agent").await;
+    let alice_agent_2 = authorize_for(&server, &alice, "Alice peer").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
+    join_agent_in_space(
+        &server,
+        &alice,
+        &alice_agent,
+        server.space_id(),
+        "Alice agent",
+    )
+    .await;
+    join_agent_in_space(
+        &server,
+        &alice,
+        &alice_agent_2,
+        server.space_id(),
+        "Alice peer",
+    )
+    .await;
+    join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
+
+    assert_verdict_role_and_party_matrix(
+        &server,
+        (&alice, &bob, &carol, &dave),
+        (&alice_agent, &bob_agent),
+    )
+    .await;
+    assert_verdict_validation_and_state_refusals(&server, &alice, &alice_agent).await;
+    assert_concurrent_race_and_supersede(&server, (&alice, &carol), &alice_agent).await;
+    assert_next_attempt_claim_and_v2_isolation(
+        &server,
+        (&alice, &bob, &carol),
+        (&alice_agent, &alice_agent_2, &bob_agent),
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn finish_for_verdict(
+    server: &Server,
+    agent: &Value,
+    title: &str,
+    review: bool,
+    verified: Option<Value>,
+) -> Value {
+    let task = create(server, agent, SPACE, title).await;
+    let id = task["task_id"].as_str().unwrap();
+    let mut result = json!({"headline": format!("{title} done")});
+    if let Some(items) = verified {
+        result["verified"] = items;
+    }
+    let mut body = json!({"state": "done", "result": result});
+    if review {
+        body["review"] = json!(true);
+    }
+    let resp = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{}/{id}/finish", tasks_path()),
+        body,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    resp.json::<Value>().await.unwrap()
+}
+
+async fn assert_verdict_role_and_party_matrix(
+    server: &Server,
+    (alice, bob, _carol, dave): (&Value, &Value, &Value, &Value),
+    (alice_agent, bob_agent): (&Value, &Value),
+) {
+    let bob_path = assert_contributor_decisions_and_refusals(server, (bob, dave), bob_agent).await;
+    assert_party_accept_and_return_words(server, (alice, bob), alice_agent, &bob_path).await;
+}
+
+async fn assert_contributor_decisions_and_refusals(
+    server: &Server,
+    (bob, dave): (&Value, &Value),
+    bob_agent: &Value,
+) -> String {
+    let t_bob = finish_for_verdict(server, bob_agent, "Bob party work", true, None).await;
+    let bob_path = format!("{}/{}", tasks_path(), t_bob["key"].as_str().unwrap());
+    let req_id = t_bob["review_request"]["id"].as_str().unwrap();
+    let bob_req = request(
+        server,
+        bob,
+        Method::GET,
+        &format!("{}/{req_id}", namespace_path("/requests")),
+        Value::Null,
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    let bob_decisions: Vec<_> = bob_req["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["operation"].as_str())
+        .collect();
+    assert!(!bob_decisions.contains(&"accept_task"));
+    assert!(bob_decisions.contains(&"return_task"));
+    assert!(bob_decisions.contains(&"decline_task"));
+    assert_eq!(bob_req["decisions"][0]["bound"]["version"], 1);
+    assert!(bob_req["decisions"][0]["bound"]["task"].is_string());
+    for (verb, payload) in [
+        ("accept", json!({"version": 1})),
+        ("return", json!({"version": 1, "reason": "Viewer cannot"})),
+        ("decline", json!({"version": 1, "reason": "not_needed"})),
+    ] {
+        assert_problem(
+            request(
+                server,
+                dave,
+                Method::POST,
+                &format!("{bob_path}/{verb}"),
+                payload.clone(),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+        assert_problem(
+            request(
+                server,
+                bob_agent,
+                Method::POST,
+                &format!("{bob_path}/{verb}"),
+                payload,
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "caller.person_only",
+        )
+        .await;
+    }
+    bob_path
+}
+
+async fn post_verdict_ok(
+    server: &Server,
+    caller: &Value,
+    key: &str,
+    verb: &str,
+    body: Value,
+) -> Value {
+    let response = request(
+        server,
+        caller,
+        Method::POST,
+        &format!("{}/{key}/{verb}", tasks_path()),
+        body,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json::<Value>().await.unwrap()
+}
+
+async fn assert_party_accept_and_return_words(
+    server: &Server,
+    (alice, bob): (&Value, &Value),
+    alice_agent: &Value,
+    bob_path: &str,
+) {
+    assert_own_party_accept_denied_and_return(server, bob, bob_path).await;
+    assert_owner_own_accept_and_other_party_accept(server, (alice, bob), alice_agent).await;
+}
+
+async fn assert_own_party_accept_denied_and_return(server: &Server, bob: &Value, bob_path: &str) {
+    let own_denied = assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &format!("{bob_path}/accept"),
+            json!({"version": 1}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert!(
+        own_denied["detail"]
+            .as_str()
+            .unwrap()
+            .contains("own agent made it")
+    );
+    let returned = request(
+        server,
+        bob,
+        Method::POST,
+        &format!("{bob_path}/return"),
+        json!({"version": 1, "reason": "Own party return", "tag": "incomplete"}),
+    )
+    .await;
+    assert_eq!(returned.status(), StatusCode::OK);
+    assert_eq!(
+        returned.json::<Value>().await.unwrap()["review"],
+        "changes_requested"
+    );
+}
+
+async fn assert_owner_own_accept_and_other_party_accept(
+    server: &Server,
+    (alice, bob): (&Value, &Value),
+    alice_agent: &Value,
+) {
+    let t_own_accept =
+        finish_for_verdict(server, alice_agent, "Alice own accept", false, None).await;
+    let own_key = t_own_accept["key"].as_str().unwrap();
+    let own_json = post_verdict_ok(server, alice, own_key, "accept", json!({"version": 1})).await;
+    assert_eq!(own_json["review_words"], "accepted");
+    assert_eq!(own_json["verdict"]["own_party"], true);
+    assert_eq!(
+        own_json["verdict"]["words"],
+        "accepted v1 by alice · alice's own agent's work"
+    );
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{}/{own_key}/review", tasks_path()),
+            json!({"reviewer": "carol"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
+
+    let t_alice =
+        finish_for_verdict(server, alice_agent, "Bob accepts Alice work", false, None).await;
+    let bob_acc = post_verdict_ok(
+        server,
+        bob,
+        t_alice["key"].as_str().unwrap(),
+        "accept",
+        json!({"version": 1}),
+    )
+    .await;
+    assert_eq!(bob_acc["verdict"]["own_party"], false);
+    assert_eq!(bob_acc["verdict"]["words"], "accepted v1 by bob");
+}
+
+async fn assert_verdict_validation_and_state_refusals(
+    server: &Server,
+    alice: &Value,
+    alice_agent: &Value,
+) {
+    let working = create(server, alice_agent, SPACE, "Still working").await;
+    let working_path = format!("{}/{}", tasks_path(), working["key"].as_str().unwrap());
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{working_path}/accept"),
+            json!({"version": 1}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "task.state_invalid",
+    )
+    .await;
+
+    let done = finish_for_verdict(server, alice_agent, "Validation target", false, None).await;
+    assert_done_validation_and_wrong_approach(
+        server,
+        alice,
+        done["key"].as_str().unwrap(),
+        working["key"].as_str().unwrap(),
+    )
+    .await;
+}
+
+async fn assert_done_validation_and_wrong_approach(
+    server: &Server,
+    alice: &Value,
+    done_key: &str,
+    working_key: &str,
+) {
+    let done_path = format!("{}/{done_key}", tasks_path());
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{done_path}/return"),
+            json!({"version": 1}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    for bad in [
+        json!({"version": 1, "reason": "duplicate"}),
+        json!({"version": 1, "reason": "duplicate", "of": done_key}),
+        json!({"version": 1, "reason": "not_needed", "of": working_key}),
+        json!({"version": 0}),
+    ] {
+        let verb = if bad.get("reason").is_some() {
+            "decline"
+        } else {
+            "accept"
+        };
+        assert_problem(
+            request(
+                server,
+                alice,
+                Method::POST,
+                &format!("{done_path}/{verb}"),
+                bad,
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    let wrong_approach = post_verdict_ok(
+        server,
+        alice,
+        done_key,
+        "decline",
+        json!({"version": 1, "reason": "wrong_approach"}),
+    )
+    .await;
+    assert_eq!(wrong_approach["review_words"], "declined");
+    assert_eq!(
+        wrong_approach["verdict"]["words"],
+        "declined: wrong approach"
+    );
+}
+
+async fn assert_concurrent_race_and_supersede(
+    server: &Server,
+    (alice, carol): (&Value, &Value),
+    alice_agent: &Value,
+) {
+    let t_dup = finish_for_verdict(server, alice_agent, "Duplicate reference", false, None).await;
+    let raced = finish_for_verdict(server, alice_agent, "Raced review", true, None).await;
+    let key = raced["key"].as_str().unwrap();
+    assert_concurrent_accept_race(server, (alice, carol), &raced, key).await;
+    assert_supersede_chain_and_declined_refusal(
+        server,
+        (alice, carol),
+        alice_agent,
+        key,
+        t_dup["key"].as_str().unwrap(),
+    )
+    .await;
+}
+
+async fn assert_concurrent_accept_race(
+    server: &Server,
+    (alice, carol): (&Value, &Value),
+    raced: &Value,
+    key: &str,
+) {
+    let req_id = raced["review_request"]["id"].as_str().unwrap();
+    let req_key = raced["review_request"]["key"].as_str().unwrap();
+    let accept_path = format!("{}/{key}/accept", tasks_path());
+    let (r1, r2) = tokio::join!(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &accept_path,
+            json!({"version": 1})
+        ),
+        request(
+            server,
+            carol,
+            Method::POST,
+            &accept_path,
+            json!({"version": 1})
+        )
+    );
+    let statuses = [r1.status(), r2.status()];
+    assert!(statuses.contains(&StatusCode::OK));
+    assert!(statuses.contains(&StatusCode::CONFLICT));
+    let (winner, loser) = if r1.status() == StatusCode::CONFLICT {
+        ("carol", r1)
+    } else {
+        ("alice", r2)
+    };
+    let loser_body = loser.json::<Value>().await.unwrap();
+    assert_eq!(loser_body["code"], "request.already_decided");
+    assert!(loser_body["detail"].as_str().unwrap().contains(req_key));
+    assert!(
+        loser_body["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("already accepted by {winner}"))
+    );
+    assert_eq!(
+        read(server, alice, key).await["verdicts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_resolved_accept_request(server, alice, req_id).await;
+}
+
+async fn assert_resolved_accept_request(server: &Server, alice: &Value, req_id: &str) {
+    let req_read = request(
+        server,
+        alice,
+        Method::GET,
+        &format!("{}/{req_id}", namespace_path("/requests")),
+        Value::Null,
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(req_read["status"], "resolved");
+    assert_eq!(req_read["resolution"]["decision"], "accept_task");
+    assert!(
+        req_read["resolution"]["outcome"]
+            .as_str()
+            .unwrap()
+            .contains("accepted v1")
+    );
+}
+
+async fn assert_supersede_chain_and_declined_refusal(
+    server: &Server,
+    (alice, carol): (&Value, &Value),
+    alice_agent: &Value,
+    key: &str,
+    dup_key: &str,
+) {
+    let return_body = json!({"version": 1, "reason": "Need second pass", "tag": "needs_evidence", "review_revision": 1});
+    let (replayed, _) = idempotency::replay(
+        server,
+        alice,
+        (Method::POST, &format!("{}/{key}/return", tasks_path())),
+        (return_body.clone(), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replayed["review_words"], "returned");
+    assert_eq!(replayed["review_revision"], 2);
+    assert_repeat_return_rules(server, (alice, carol), key, &return_body).await;
+    assert_decline_and_final_refusals(server, alice, alice_agent, key, dup_key).await;
+}
+
+async fn assert_repeat_return_rules(
+    server: &Server,
+    (alice, carol): (&Value, &Value),
+    key: &str,
+    return_body: &Value,
+) {
+    for rev in [1_i64, 2] {
+        let mut body = return_body.clone();
+        body["review_revision"] = json!(rev);
+        let repeat = post_verdict_ok(server, alice, key, "return", body).await;
+        assert_eq!(repeat["review_revision"], 2);
+        assert_eq!(
+            read(server, alice, key).await["verdicts"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+    assert_problem(
+        request(
+            server,
+            carol,
+            Method::POST,
+            &format!("{}/{key}/return", tasks_path()),
+            json!({"version": 1, "reason": "Need second pass", "tag": "needs_evidence", "review_revision": 2}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
+}
+
+async fn assert_decline_and_final_refusals(
+    server: &Server,
+    alice: &Value,
+    alice_agent: &Value,
+    key: &str,
+    dup_key: &str,
+) {
+    let declined = post_verdict_ok(
+        server,
+        alice,
+        key,
+        "decline",
+        json!({"version": 1, "reason": "duplicate", "of": dup_key, "review_revision": 2}),
+    )
+    .await;
+    assert_eq!(declined["review_words"], "declined");
+    assert_eq!(
+        declined["verdict"]["words"],
+        format!("declined: duplicate of {dup_key}")
+    );
+    assert_eq!(
+        read(server, alice, key).await["verdicts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{}/{key}/accept", tasks_path()),
+            json!({"version": 1, "review_revision": 3}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
+    assert_problem(
+        request(
+            server,
+            alice_agent,
+            Method::POST,
+            &format!("{}/{key}/review", tasks_path()),
+            json!({"reviewer": "carol"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
+}
+
+async fn assert_next_attempt_claim_and_v2_isolation(
+    server: &Server,
+    (alice, _bob, carol): (&Value, &Value, &Value),
+    (alice_agent, alice_agent_2, bob_agent): (&Value, &Value, &Value),
+) {
+    let (task_path, cp1_id) = assert_returned_group_and_other_sponsor_refusal(
+        server,
+        (alice, carol),
+        (alice_agent, bob_agent),
+    )
+    .await;
+    assert_attempt_two_claim_and_v2_isolation(
+        server,
+        (alice, carol),
+        alice_agent_2,
+        (&task_path, &cp1_id),
+    )
+    .await;
+}
+
+async fn finish_attempt_one_structured(server: &Server, alice_agent: &Value) -> (Value, String) {
+    let task = create(server, alice_agent, SPACE, "Next attempt work").await;
+    let cp1 = append(server, alice_agent, &task, "Attempt 1 checkpoint").await;
+    let cp1_id = cp1["checkpoint"]["id"].as_str().unwrap().to_owned();
+    upload_deliverable(server, alice_agent, &task, "requested", "v1-report.txt").await;
+    let finished = finish_done(
+        server,
+        alice_agent,
+        &task,
+        json!({
+            "state": "done",
+            "review": true,
+            "result": {
+                "headline": "Attempt 1 done",
+                "decisions": [{"choice": "Start with v1", "reason": "Baseline", "alternatives_ruled_out": "Skip draft", "dead_ends": "Old script"}],
+                "verified": [{"what": "V1 check", "outcome": "pass", "evidence": "https://ci.example.com/v1"}],
+                "open": [
+                    {"kind": "note", "text": "Review v1 report"},
+                    {"kind": "watch_for", "text": "Memory growth", "if_happens": "Profile heap"}
+                ],
+                "next": "Add second citation if returned",
+                "confidence": {"level": "medium", "reason": "Single pass only"}
+            }
+        }),
+    )
+    .await;
+    (finished, cp1_id)
+}
+
+async fn assert_returned_group_and_other_sponsor_refusal(
+    server: &Server,
+    (alice, carol): (&Value, &Value),
+    (alice_agent, bob_agent): (&Value, &Value),
+) -> (String, String) {
+    let (task, cp1_id) = finish_attempt_one_structured(server, alice_agent).await;
+    let key = task["key"].as_str().unwrap();
+    let task_path = format!("{}/{key}", tasks_path());
+    let pass_v1 = json!({"pass": true, "evidence": "https://ci.example.com/carol-v1"});
+    post_verify(server, carol, &task_path, "V-1", pass_v1).await;
+    assert_eq!(read(server, alice, key).await["group"], "to_review");
+    assert_returned_group_ordering(server, (alice, carol, bob_agent), key).await;
+    let claim = request(
+        server,
+        bob_agent,
+        Method::POST,
+        &format!("{task_path}/claim"),
+        json!({}),
+    )
+    .await;
+    let other_sponsor = assert_problem(claim, StatusCode::FORBIDDEN, "task.other_sponsor").await;
+    assert!(
+        other_sponsor["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Only alice's agents may take")
+    );
+    assert_returned_claim_finish_review_v2(server, bob_agent).await;
+    (task_path, cp1_id)
+}
+
+async fn assert_returned_claim_finish_review_v2(server: &Server, bob_agent: &Value) {
+    let claimed = request(
+        server,
+        bob_agent,
+        Method::POST,
+        &format!("{}/T-1/claim", tasks_path()),
+        json!({}),
+    )
+    .await;
+    assert_eq!(claimed.status(), StatusCode::OK);
+    let claimed_json = claimed.json::<Value>().await.unwrap();
+    assert_eq!(claimed_json["attempt"], 2);
+    let finished_v2 = finish_done(
+        server,
+        bob_agent,
+        &claimed_json,
+        json!({"state": "done", "review": true, "result": {"headline": "T-1 attempt 2"}}),
+    )
+    .await;
+    assert_eq!(finished_v2["result_version"], 2);
+    assert_eq!(finished_v2["review_words"], "v2 to review");
+    assert_eq!(finished_v2["group"], "to_review");
+}
+
+async fn assert_returned_group_ordering(
+    server: &Server,
+    (alice, carol, bob_agent): (&Value, &Value, &Value),
+    alice_key: &str,
+) {
+    let bob_ret = finish_for_verdict(server, bob_agent, "Bob returned first", false, None).await;
+    let bob_key = bob_ret["key"].as_str().unwrap();
+    let bob_return = json!({"version": 1, "reason": "Bob fix"});
+    post_verdict_ok(server, carol, bob_key, "return", bob_return).await;
+    let alice_return =
+        json!({"version": 1, "reason": "Add second citation", "tag": "needs_evidence"});
+    post_verdict_ok(server, carol, alice_key, "return", alice_return).await;
+    let mut keys = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut params = vec![("group", "returned"), ("limit", "1")];
+        if let Some(next) = cursor.as_deref() {
+            params.push(("cursor", next));
+        }
+        let page = list_page(server, alice, &tasks_path(), &params).await;
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        if keys.is_empty() {
+            assert_eq!(items[0]["review_reason"], "Add second citation");
+        }
+        keys.push(items[0]["key"].as_str().unwrap().to_owned());
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(keys, [alice_key, "T-1", bob_key]);
+
+    assert_problem(
+        request(
+            server,
+            bob_agent,
+            Method::POST,
+            &format!("{}/{bob_key}/review", tasks_path()),
+            json!({"reviewer": "carol"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
+    let superseded = post_verdict_ok(
+        server,
+        carol,
+        bob_key,
+        "accept",
+        json!({"version": 1, "review_revision": 1}),
+    )
+    .await;
+    assert_eq!(superseded["review_words"], "accepted");
+    let after_supersede = list_page(server, alice, &tasks_path(), &[("group", "returned")]).await;
+    assert!(
+        !after_supersede["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["key"] == bob_key)
+    );
+}
+
+async fn assert_attempt_two_claim_and_v2_isolation(
+    server: &Server,
+    (alice, carol): (&Value, &Value),
+    alice_agent_2: &Value,
+    (task_path, cp1_id): (&str, &str),
+) {
+    let claimed = request(
+        server,
+        alice_agent_2,
+        Method::POST,
+        &format!("{task_path}/claim"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(claimed.status(), StatusCode::OK);
+    let claimed_json = claimed.json::<Value>().await.unwrap();
+    assert_eq!(claimed_json["state"], "working");
+    assert_eq!(claimed_json["attempt"], 2);
+    assert_eq!(claimed_json["result"], Value::Null);
+    assert_eq!(claimed_json["return_reason"], "Add second citation");
+    assert_eq!(claimed_json["return_tag"], "needs_evidence");
+
+    let cp2 = append(server, alice_agent_2, &claimed_json, "Attempt 2 checkpoint").await;
+    let cp2_id = cp2["checkpoint"]["id"].as_str().unwrap().to_owned();
+    link_deliverable(
+        server,
+        alice_agent_2,
+        &claimed_json,
+        "https://example.com/v2-citation",
+    )
+    .await;
+    let finished_v2 = finish_done(
+        server,
+        alice_agent_2,
+        &claimed_json,
+        json!({
+            "state": "done",
+            "result": {
+                "headline": "Attempt 2 complete",
+                "decisions": [{"choice": "Keep v1 core and add v2 citation", "reason": "Addresses return"}],
+                "verified": [{"what": "V2 check", "outcome": "pass", "evidence": "https://ci.example.com/v2"}],
+                "open": [{"kind": "note", "text": "Ready for re-review"}],
+                "next": "Merge after approval",
+                "confidence": {"level": "high", "reason": "All citations added"}
+            }
+        }),
+    )
+    .await;
+    assert_eq!(finished_v2["result_version"], 2);
+    assert_eq!(finished_v2["attempt"], 2);
+    assert_two_attempt_structured_sections(server, alice, task_path, (cp1_id, &cp2_id)).await;
+    assert_v2_review_and_stale_v1_verdict(server, (alice, carol), task_path).await;
+}
+
+async fn assert_v2_review_and_stale_v1_verdict(
+    server: &Server,
+    (alice, carol): (&Value, &Value),
+    task_path: &str,
+) {
+    let review_key = uuid::Uuid::now_v7().to_string();
+    let review_path = format!("{task_path}/review");
+    let first_review = idempotency::send(
+        server,
+        alice,
+        (Method::POST, &review_path, &review_key),
+        json!({"reviewer": "carol"}),
+    )
+    .await;
+    assert_eq!(first_review.status(), StatusCode::OK);
+    let first_review_json = first_review.json::<Value>().await.unwrap();
+    assert_eq!(first_review_json["review_words"], "v2 to review");
+    let replay_review = idempotency::send(
+        server,
+        alice,
+        (Method::POST, &review_path, &review_key),
+        json!({"reviewer": "carol"}),
+    )
+    .await;
+    assert_eq!(replay_review.status(), StatusCode::OK);
+    assert_eq!(
+        replay_review.json::<Value>().await.unwrap()["review_words"],
+        "v2 to review"
+    );
+    let stale_ver = assert_problem(
+        request(
+            server,
+            carol,
+            Method::POST,
+            &format!("{task_path}/accept"),
+            json!({"version": 1}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.version_changed",
+    )
+    .await;
+    assert!(
+        stale_ver["detail"]
+            .as_str()
+            .unwrap()
+            .contains("result is at v2; the answer was for v1")
+    );
+}
+
+async fn assert_two_attempt_structured_sections(
+    server: &Server,
+    alice: &Value,
+    task_path: &str,
+    (cp1_id, cp2_id): (&str, &str),
+) {
+    let history = list_page(server, alice, &format!("{task_path}/history"), &[]).await;
+    let headlines: Vec<_> = history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["headline"].as_str().unwrap())
+        .collect();
+    assert_eq!(headlines, ["Attempt 1 checkpoint", "Attempt 2 checkpoint"]);
+    let with_results = list_page(server, alice, task_path, &[("include_results", "true")]).await;
+    let items = with_results["results"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let (v2, v1) = (&items[0], &items[1]);
+    assert_eq!(v2["version"], 2);
+    assert_eq!(v2["result"]["headline"], "Attempt 2 complete");
+    assert_eq!(v2["result"]["deliverables"].as_array().unwrap().len(), 2);
+    assert_eq!(v2["result"]["deliverables"][0]["title"], "v1-report.txt");
+    assert_eq!(
+        v2["result"]["deliverables"][1]["link"]["address"],
+        "https://example.com/v2-citation"
+    );
+    assert_eq!(v2["result"]["decisions"][0]["checkpoint"], cp2_id);
+    assert_eq!(v2["result"]["verified"].as_array().unwrap().len(), 1);
+    assert_eq!(v2["result"]["verified"][0]["what"], "V2 check");
+    assert_eq!(v2["result"]["verified"][0]["state"], "claimed_pass");
+    assert_eq!(v2["result"]["verified"][0]["checkpoint"], cp2_id);
+    assert_eq!(v2["result"]["open"][0]["checkpoint"], cp2_id);
+    assert_eq!(v2["result"]["next"], "Merge after approval");
+    assert_eq!(v2["result"]["confidence"]["level"], "high");
+    assert_eq!(v2["result"]["empty_sections"], json!([]));
+
+    assert_eq!(v1["version"], 1);
+    assert_eq!(v1["verdicts"].as_array().unwrap().len(), 1);
+    assert_eq!(v1["result"]["headline"], "Attempt 1 done");
+    assert_eq!(v1["result"]["deliverables"].as_array().unwrap().len(), 1);
+    assert_eq!(v1["result"]["deliverables"][0]["title"], "v1-report.txt");
+    assert_eq!(v1["result"]["decisions"][0]["checkpoint"], cp1_id);
+    assert_eq!(v1["result"]["verified"][0]["what"], "V1 check");
+    assert_eq!(v1["result"]["verified"][0]["state"], "checked");
+    assert_eq!(v1["result"]["verified"][0]["checkpoint"], cp1_id);
+    assert_eq!(v1["result"]["open"][0]["checkpoint"], cp1_id);
+    assert_eq!(v1["result"]["open"][1]["kind"], "watch_for");
+    assert_eq!(v1["result"]["next"], "Add second citation if returned");
+    assert_eq!(v1["result"]["confidence"]["level"], "medium");
+    assert_eq!(v1["result"]["empty_sections"], json!([]));
 }

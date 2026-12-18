@@ -123,7 +123,7 @@ const words = z.intersection(
 );
 export const requestWords = words;
 const version = z.strictObject({ version: positive });
-const task = version.extend({ task: id });
+const task = version.extend({ task: z.string() });
 const knowledge = z.strictObject({ proposal: id, hash: z.string() });
 const goal = z.strictObject({ goal: id });
 const goalVersion = version.extend({ goal: id });

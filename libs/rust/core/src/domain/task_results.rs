@@ -18,15 +18,17 @@ use super::task_result_sections::{
     resolve_decision_checkpoints, resolve_open_note_checkpoints, resolve_verified_checkpoints,
     snapshot_deliverables,
 };
+use super::task_review::{TaskReviewState, unreviewed_to_review_words};
+use super::task_verdicts::{TaskVerdict, build_verdicts_by_result};
 use super::task_verified::{insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
 use super::{Page, PageOptions, TaskError, TaskResult};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
-use crate::entity::{space_task, space_task_result};
+use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
-    CheckpointRepository, TaskResultDecisionRepository, TaskResultDeliverableRepository,
-    TaskResultOpenNoteRepository, TaskResultRepository, TaskVerifiedItemRepository,
-    TaskVerifiedOutcomeRepository,
+    CheckpointRepository, PersonRequestRepository, TaskResultDecisionRepository,
+    TaskResultDeliverableRepository, TaskResultOpenNoteRepository, TaskResultRepository,
+    TaskVerdictRepository, TaskVerifiedItemRepository, TaskVerifiedOutcomeRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
@@ -35,6 +37,10 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 pub struct TaskResultVersion {
     pub version: i64,
     pub result: TaskResult,
+    pub review: TaskReviewState,
+    pub review_words: String,
+    pub review_revision: i64,
+    pub verdicts: Vec<TaskVerdict>,
     pub person: String,
     pub agent_id: String,
     pub agent_name: String,
@@ -159,6 +165,8 @@ pub(super) async fn promote_draft_to_done(
                 person_id: Set(require_stored_id(&caller.person_id)?),
                 agent_id: Set(require_stored_id(caller.agent()?)?),
                 no_reviewer_yet: Set(false),
+                review_state: Set("unreviewed".to_owned()),
+                review_changed_at: Set(None),
                 created_at: Set(created_at),
                 updated_at: Set(created_at),
             })
@@ -172,7 +180,12 @@ pub(super) async fn promote_draft_to_done(
 pub(super) async fn delete_results_for_task(
     transaction: &DatabaseTransaction,
     task_id: Uuid,
+    now: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
+    let verdicts = TaskVerdictRepository::builder()
+        .connection(transaction)
+        .build();
+    verdicts.clear_decline_of(task_id, now).await?;
     let result_repo = TaskResultRepository::builder()
         .connection(transaction)
         .build();
@@ -180,6 +193,7 @@ pub(super) async fn delete_results_for_task(
     if result_ids.is_empty() {
         return Ok(());
     }
+    verdicts.delete_for_results(&result_ids).await?;
     let item_repo = TaskVerifiedItemRepository::builder()
         .connection(transaction)
         .build();
@@ -379,6 +393,8 @@ async fn insert_draft_row(
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(require_stored_id(caller.agent()?)?),
             no_reviewer_yet: Set(false),
+            review_state: Set("unreviewed".to_owned()),
+            review_changed_at: Set(None),
             created_at: Set(created_at),
             updated_at: Set(created_at),
         })
@@ -401,7 +417,12 @@ async fn build_result_versions(
     task: &space_task::Model,
     rows: Vec<space_task_result::Model>,
 ) -> Result<Vec<TaskResultVersion>, TaskError> {
-    let mut ids: Vec<_> = rows.iter().map(|row| row.person_id.to_string()).collect();
+    let mut ids: Vec<_> = rows
+        .iter()
+        .flat_map(|row| [Some(row.person_id), task.planner_person_id])
+        .flatten()
+        .map(|id| id.to_string())
+        .collect();
     ids.sort_unstable();
     ids.dedup();
     let names = people_names(handle.transaction(), &caller.tenant_id, &ids).await?;
@@ -414,22 +435,125 @@ async fn build_result_versions(
         Some(&agents),
     )
     .await?;
+    let (mut verdicts, open_result, last_accepted) =
+        load_result_reviews(handle.transaction(), &caller.tenant_id, task, &rows).await?;
     rows.into_iter()
         .map(|row| {
+            let result_id = row.id;
             let result = hydrated
-                .remove(&row.id)
-                .ok_or_else(|| anyhow::anyhow!("Missing hydrated task result {}", row.id))?;
+                .remove(&result_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing hydrated task result {result_id}"))?;
+            let row_verdicts = verdicts.remove(&result_id).unwrap_or_default();
+            let review = TaskReviewState::try_from(row.review_state.as_str())?;
+            let review_revision = row_verdicts.last().map_or(0, |verdict| verdict.sequence);
+            let person = names
+                .get(&row.person_id.to_string())
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?;
+            let planner = task_planner_name(task, &names, &agents);
+            let review_words = result_version_review_words(
+                &row,
+                review,
+                (open_result.as_ref(), last_accepted),
+                (&person, planner.as_deref()),
+            );
             Ok(TaskResultVersion {
                 version: row.version,
                 result,
-                person: names
-                    .get(&row.person_id.to_string())
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?,
+                review,
+                review_words,
+                review_revision,
+                verdicts: row_verdicts,
+                person,
                 agent_id: row.agent_id.to_string(),
                 agent_name: agent_name(&agents, row.agent_id)?,
                 created_at: wire_time(row.created_at),
             })
         })
         .collect()
+}
+
+type ResultReviewExtras = (
+    HashMap<Uuid, Vec<TaskVerdict>>,
+    Option<space_person_request::Model>,
+    Option<i64>,
+);
+
+async fn load_result_reviews(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    task: &space_task::Model,
+    rows: &[space_task_result::Model],
+) -> Result<ResultReviewExtras, TaskError> {
+    let result_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let result_versions: HashMap<Uuid, i64> =
+        rows.iter().map(|row| (row.id, row.version)).collect();
+    let verdict_rows = TaskVerdictRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_results(&result_ids)
+        .await?;
+    let verdicts =
+        build_verdicts_by_result(transaction, tenant, &result_versions, verdict_rows).await?;
+    let has_unreviewed = rows.iter().any(|row| row.review_state == "unreviewed");
+    let open_result = if task.state == "done" && has_unreviewed {
+        PersonRequestRepository::builder()
+            .connection(transaction)
+            .build()
+            .open_result_for_task(task.id)
+            .await?
+    } else {
+        None
+    };
+    let last_accepted = if rows
+        .iter()
+        .any(|row| row.version > 1 && row.review_state == "unreviewed")
+    {
+        TaskResultRepository::builder()
+            .connection(transaction)
+            .build()
+            .last_accepted_versions(&[task.id])
+            .await?
+            .remove(&task.id)
+    } else {
+        None
+    };
+    Ok((verdicts, open_result, last_accepted))
+}
+
+fn task_planner_name(
+    task: &space_task::Model,
+    names: &HashMap<String, String>,
+    agents: &HashMap<Uuid, String>,
+) -> Option<String> {
+    task.planner_agent_id
+        .and_then(|id| agents.get(&id).cloned())
+        .or_else(|| {
+            task.planner_person_id
+                .and_then(|id| names.get(&id.to_string()).cloned())
+        })
+}
+
+fn result_version_review_words(
+    row: &space_task_result::Model,
+    review: TaskReviewState,
+    (open_result, last_accepted): (Option<&space_person_request::Model>, Option<i64>),
+    (person, planner): (&str, Option<&str>),
+) -> String {
+    match review {
+        TaskReviewState::Accepted
+        | TaskReviewState::ChangesRequested
+        | TaskReviewState::Declined => review.group_words().to_owned(),
+        TaskReviewState::Unreviewed => {
+            if open_result.is_some_and(|req| req.target_version == row.version) {
+                unreviewed_to_review_words(row.version, last_accepted)
+            } else if row.no_reviewer_yet {
+                "No reviewer yet".to_owned()
+            } else if let Some(planner) = planner {
+                format!("for {planner}")
+            } else {
+                format!("Delivered to {person}")
+            }
+        }
+    }
 }

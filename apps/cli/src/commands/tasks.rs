@@ -4,7 +4,7 @@ use std::io::{IsTerminal, stdin};
 
 use crate::addressing::Space;
 use crate::args::{Page, TaskCommand, TaskFilters};
-use crate::constants::{CLI_CONNECTION, TASK_GROUP};
+use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::{self, Http};
@@ -15,6 +15,9 @@ use super::{Listing, display_field, display_value, list_page, page_outcome, read
 
 pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> {
     match command {
+        TaskCommand::Accept { .. } | TaskCommand::Decline { .. } | TaskCommand::Return { .. } => {
+            run_verdict(command, store).await
+        }
         TaskCommand::Cancel {
             space,
             task_id,
@@ -176,6 +179,88 @@ fn review_output(body: Value) -> Outcome {
     Outcome::new(body, Fields::builder().values(fields).build())
 }
 
+async fn post_verdict(space: &Space, task: &str, verb: &str, payload: Value) -> Result<Outcome> {
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS, task, verb])?,
+            Some(&payload),
+        )
+        .await?;
+    Ok(verdict_output(body))
+}
+
+fn verdict_output(body: Value) -> Outcome {
+    let verdict = &body["verdict"];
+    let mut fields = vec![
+        Field::SingleLine("Task", display_field(&body, "key")),
+        Field::SingleLine("Verdict", display_field(verdict, "words")),
+        Field::SingleLine("Review", display_field(&body, "review_words")),
+        Field::SingleLine("Review revision", display_field(&body, "review_revision")),
+        Field::SingleLine("Channel", display_field(verdict, "channel")),
+    ];
+    if let Some(reason) = verdict["reason"].as_str() {
+        fields.push(Field::SingleLine("Reason", reason.to_owned()));
+    }
+    Outcome::new(body, Fields::builder().values(fields).build())
+}
+
+async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
+    let (space, task, verb, payload) = match command {
+        TaskCommand::Accept {
+            space,
+            task,
+            version,
+            after,
+        } => (
+            space,
+            task,
+            "accept",
+            json!({"version": version, "review_revision": after}),
+        ),
+        TaskCommand::Return {
+            space,
+            task,
+            version,
+            reason,
+            tag,
+            after,
+        } => {
+            let mut payload = json!({
+                "version": version,
+                "reason": reason,
+                "review_revision": after,
+            });
+            if let Some(tag) = tag {
+                payload["tag"] = json!(tag.as_str());
+            }
+            (space, task, "return", payload)
+        }
+        TaskCommand::Decline {
+            space,
+            task,
+            version,
+            reason,
+            of,
+            after,
+        } => {
+            let mut payload = json!({
+                "version": version,
+                "reason": reason.as_str(),
+                "review_revision": after,
+            });
+            if let Some(of) = of {
+                payload["of"] = json!(of);
+            }
+            (space, task, "decline", payload)
+        }
+        _ => return Err(Failure::local(CLI_USAGE, "Unknown task verdict command.")),
+    };
+    let (space, task) = Space::task(store, space.as_deref(), &task)?;
+    post_verdict(&space, &task, verb, payload).await
+}
+
 pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
     let body = Http::new()?
         .authorized(
@@ -320,6 +405,11 @@ fn task_field(item: &Value, field: &str) -> String {
         )
     } else if field == "parent" {
         display_value(&item["parent"]["key"])
+    } else if field == "state_reason" {
+        item["review_reason"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| display_field(item, field))
     } else {
         display_field(item, field)
     }
@@ -423,6 +513,9 @@ fn task_output(body: Value) -> Outcome {
         push_standard_field(&body, &mut fields, label, field);
     }
     push_result_fields(&body, &mut fields);
+    if body["attempt"].as_i64().is_some_and(|attempt| attempt >= 2) {
+        fields.push(Field::SingleLine("Attempt", task_field(&body, "attempt")));
+    }
     fields.push(Field::Multiline("Files", task_files(&body["files"])));
     Outcome::new(body, Fields::builder().values(fields).build())
 }
@@ -526,17 +619,39 @@ fn push_result_fields(body: &Value, fields: &mut Vec<Field>) {
             task_field(body, "result_version"),
         ));
     }
+    push_review_fields(body, fields);
+}
+
+fn push_review_fields(body: &Value, fields: &mut Vec<Field>) {
     if let Some(words) = body["review_words"].as_str() {
         fields.push(Field::SingleLine("Review", words.to_owned()));
     }
     if let Some(reason) = body["review_reason"].as_str() {
         fields.push(Field::SingleLine("Review reason", reason.to_owned()));
     }
+    if let Some(revision) = body["review_revision"].as_i64() {
+        fields.push(Field::SingleLine("Review revision", revision.to_string()));
+    }
     if body["review_request"].is_object() {
         fields.push(Field::SingleLine(
             "Review request",
             format_waiting_request(&body["review_request"]),
         ));
+    }
+    if let Some(verdicts) = body["verdicts"].as_array().filter(|list| !list.is_empty()) {
+        let lines = verdicts
+            .iter()
+            .map(|verdict| {
+                format!(
+                    "{} ({}, {})",
+                    display_field(verdict, "words"),
+                    display_field(verdict, "channel"),
+                    display_field(verdict, "at")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n  ");
+        fields.push(Field::Multiline("Verdicts", format!("\n  {lines}")));
     }
 }
 

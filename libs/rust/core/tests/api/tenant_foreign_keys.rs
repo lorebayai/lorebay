@@ -3,11 +3,12 @@ use std::fmt::Debug;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
-    Caller, CreatedTask, DecisionInput, FileAt, LinkAddress, LinkText, NewAgentFileLink, NewSpace,
-    OpenNoteInput, OpenNoteKind, StorePart, TaskChanges, TaskEnding, TaskFinishInput,
-    TaskResultDraft, TaskResultInput, TaskState, VerifiedAgentOutcome, VerifiedItemInput,
-    VerifyTaskInput, change_task, create_space, finish_task, link_agent_file, plan_task,
-    put_agent_file_part, read_space, verify_task,
+    Caller, CreatedTask, DecisionInput, DeclineTaskInput, FileAt, LinkAddress, LinkText,
+    NewAgentFileLink, NewSpace, OpenNoteInput, OpenNoteKind, StorePart, TaskChanges,
+    TaskDeclineReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
+    TaskTarget, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, change_task,
+    create_space, decline_task, delete_task, finish_task, link_agent_file, plan_task,
+    put_agent_file_part, read_space, read_task, verify_task,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query, SimpleExpr};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, SqlErr, StatementBuilder};
@@ -177,6 +178,24 @@ enum SpaceTaskResultOpenNote {
 }
 
 #[derive(DeriveIden)]
+enum SpaceTaskVerdict {
+    CreatedAt,
+    DecidedBy,
+    DecidedChannel,
+    DeclineOfTaskId,
+    DeclineReason,
+    Id,
+    OwnParty,
+    Sequence,
+    SpaceId,
+    Table,
+    TaskResultId,
+    TenantId,
+    UpdatedAt,
+    Verdict,
+}
+
+#[derive(DeriveIden)]
 enum SpaceTaskVerifiedItem {
     AgentOutcome,
     CheckpointId,
@@ -254,6 +273,7 @@ async fn verify_task_and_file_foreign_keys(fixture: &Fixture) {
     let refs = seed_task_and_file_refs(fixture).await;
     verify_task_and_file_updates_and_no_action(fixture, &refs).await;
     verify_task_and_file_inserts(fixture, &refs).await;
+    verify_verdict_foreign_keys_and_delete(fixture, &refs).await;
 }
 
 async fn seed_task_and_file_refs(fixture: &Fixture) -> TaskFileRefs {
@@ -450,11 +470,7 @@ fn sample_result_draft() -> TaskResultInput {
     .unwrap()
 }
 
-async fn finish_and_verify_seeded_task(
-    fixture: &Fixture,
-    (person, agent): (&Caller, &Caller),
-    task: &CreatedTask,
-) -> Uuid {
+async fn finish_seeded_task(fixture: &Fixture, agent: &Caller, task: &CreatedTask) {
     let draft = sample_result_draft();
     fixture
         .state
@@ -492,6 +508,14 @@ async fn finish_and_verify_seeded_task(
         })
         .await
         .unwrap();
+}
+
+async fn finish_and_verify_seeded_task(
+    fixture: &Fixture,
+    (person, agent): (&Caller, &Caller),
+    task: &CreatedTask,
+) -> Uuid {
+    finish_seeded_task(fixture, agent, task).await;
     fixture
         .state
         .run_write(async |write| {
@@ -1341,6 +1365,299 @@ fn task_row_values(
         is_cancel.then_some("dup").into(),
         cancel_of.unwrap_or_else(|| Option::<Uuid>::None.into()),
     ]
+}
+
+async fn verify_verdict_foreign_keys_and_delete(fixture: &Fixture, refs: &TaskFileRefs) {
+    let dup_target = new_task(&fixture.state, &fixture.agent, "Verdict Dup Target A").await;
+    let verdict_task = new_task(&fixture.state, &fixture.agent, "Verdict A").await;
+    finish_seeded_task(fixture, &fixture.agent, &verdict_task).await;
+    fixture
+        .state
+        .run_write(async |write| {
+            decline_task(
+                write,
+                &fixture.person,
+                TaskTarget {
+                    path_space: Some(SPACE),
+                    task_id: &verdict_task.key,
+                },
+                DeclineTaskInput::builder()
+                    .version(1)
+                    .reason(TaskDeclineReason::Duplicate)
+                    .of(Some(dup_target.key.clone()))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let verdict_num = task_number(&verdict_task);
+    let dup_num = task_number(&dup_target);
+    verify_verdict_updates(fixture, refs, verdict_num).await;
+    verify_verdict_no_action_deletes(fixture, refs, verdict_num, dup_num).await;
+    verify_verdict_inserts(fixture, refs, dup_num).await;
+    verify_delete_task_with_verdicts(fixture, &dup_target, &verdict_task).await;
+}
+
+fn task_number(task: &CreatedTask) -> i64 {
+    task.key.strip_prefix("T-").unwrap().parse().unwrap()
+}
+
+type VerdictUpdateCase = (
+    &'static str,
+    SpaceTaskVerdict,
+    SimpleExpr,
+    Option<(SpaceTaskVerdict, SimpleExpr)>,
+);
+
+fn verdict_update_cases(refs: &TaskFileRefs) -> [VerdictUpdateCase; 6] {
+    [
+        (
+            "space_task_verdict cross-tenant space_id update",
+            SpaceTaskVerdict::SpaceId,
+            refs.space_b.into(),
+            None,
+        ),
+        (
+            "space_task_verdict cross-tenant task_result_id update",
+            SpaceTaskVerdict::TaskResultId,
+            result_id_expr(refs.space_b, 1, 1),
+            Some((SpaceTaskVerdict::Sequence, 99_i64.into())),
+        ),
+        (
+            "space_task_verdict cross-tenant decided_by update",
+            SpaceTaskVerdict::DecidedBy,
+            refs.person_b.into(),
+            None,
+        ),
+        (
+            "space_task_verdict cross-tenant decline_of_task_id update",
+            SpaceTaskVerdict::DeclineOfTaskId,
+            task_id_expr(refs.space_b, 1),
+            None,
+        ),
+        (
+            "space_task_verdict same-tenant cross-space decline_of_task_id update",
+            SpaceTaskVerdict::DeclineOfTaskId,
+            task_id_expr(refs.space_a2, 1),
+            None,
+        ),
+        (
+            "space_task_verdict cross-tenant tenant_id update",
+            SpaceTaskVerdict::TenantId,
+            refs.tenant_b.into(),
+            None,
+        ),
+    ]
+}
+
+async fn verify_verdict_updates(fixture: &Fixture, refs: &TaskFileRefs, verdict_num: i64) {
+    let res_verdict = result_id_expr(refs.space_a, verdict_num, 1);
+    for (label, col, val, extra) in verdict_update_cases(refs) {
+        let mut update = Query::update();
+        update
+            .table(SpaceTaskVerdict::Table)
+            .value(col, val)
+            .and_where(Expr::col(SpaceTaskVerdict::TaskResultId).eq(res_verdict.clone()));
+        if let Some((extra_col, extra_val)) = extra {
+            update.value(extra_col, extra_val);
+        }
+        exec_fk_error(fixture, &update, label).await;
+    }
+}
+
+async fn verify_verdict_no_action_deletes(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    verdict_num: i64,
+    dup_num: i64,
+) {
+    exec_fk_error(
+        fixture,
+        Query::delete()
+            .from_table(SpaceTaskResult::Table)
+            .and_where(
+                Expr::col(SpaceTaskResult::TaskId).eq(task_id_expr(refs.space_a, verdict_num)),
+            ),
+        "raw DELETE FROM space_task_result with space_task_verdict refused by ON DELETE NO ACTION",
+    )
+    .await;
+    exec_fk_error(
+        fixture,
+        Query::delete()
+            .from_table(SpaceTask::Table)
+            .and_where(Expr::col(SpaceTask::SpaceId).eq(refs.space_a))
+            .and_where(Expr::col(SpaceTask::Number).eq(dup_num)),
+        "raw DELETE FROM space_task with decline_of_task_id refused by ON DELETE NO ACTION",
+    )
+    .await;
+}
+
+type VerdictInsertCase = (
+    &'static str,
+    (Uuid, Uuid, SimpleExpr, Uuid),
+    Option<SimpleExpr>,
+    i64,
+);
+
+fn verdict_insert_cases(refs: &TaskFileRefs) -> [VerdictInsertCase; 6] {
+    let res_a = result_id_expr(refs.space_a, 1, 1);
+    let res_b = result_id_expr(refs.space_b, 1, 1);
+    let task_b = task_id_expr(refs.space_b, 1);
+    let task_a2 = task_id_expr(refs.space_a2, 1);
+    [
+        (
+            "space_task_verdict cross-tenant space_id insert",
+            (refs.tenant_a, refs.space_b, res_a.clone(), refs.person_a),
+            None,
+            101,
+        ),
+        (
+            "space_task_verdict cross-tenant task_result_id insert",
+            (refs.tenant_a, refs.space_a, res_b, refs.person_a),
+            None,
+            102,
+        ),
+        (
+            "space_task_verdict wrong tenant_id for task_result_id insert",
+            (refs.tenant_b, refs.space_b, res_a.clone(), refs.person_b),
+            None,
+            103,
+        ),
+        (
+            "space_task_verdict cross-tenant decided_by insert",
+            (refs.tenant_a, refs.space_a, res_a.clone(), refs.person_b),
+            None,
+            104,
+        ),
+        (
+            "space_task_verdict cross-tenant decline_of_task_id insert",
+            (refs.tenant_a, refs.space_a, res_a.clone(), refs.person_a),
+            Some(task_b),
+            105,
+        ),
+        (
+            "space_task_verdict same-tenant cross-space decline_of_task_id insert",
+            (refs.tenant_a, refs.space_a, res_a, refs.person_a),
+            Some(task_a2),
+            106,
+        ),
+    ]
+}
+
+async fn verify_verdict_inserts(fixture: &Fixture, refs: &TaskFileRefs, dup_num: i64) {
+    let res_a = result_id_expr(refs.space_a, 1, 1);
+    let dup_expr = task_id_expr(refs.space_a, dup_num);
+    insert_verdict_row(
+        fixture,
+        refs,
+        (refs.tenant_a, refs.space_a, res_a, refs.person_a),
+        Some(dup_expr),
+        100,
+    )
+    .await
+    .unwrap();
+    for (label, ids, decline_of, seq) in verdict_insert_cases(refs) {
+        assert_fk_error(
+            insert_verdict_row(fixture, refs, ids, decline_of, seq).await,
+            label,
+        );
+    }
+}
+
+async fn insert_verdict_row(
+    fixture: &Fixture,
+    refs: &TaskFileRefs,
+    (tenant_id, space_id, task_result_id, decided_by): (Uuid, Uuid, SimpleExpr, Uuid),
+    decline_of_task_id: Option<SimpleExpr>,
+    sequence: i64,
+) -> Result<sea_orm::ExecResult, DbErr> {
+    let is_dup = decline_of_task_id.is_some();
+    fixture
+        .database
+        .execute(
+            Query::insert()
+                .into_table(SpaceTaskVerdict::Table)
+                .columns([
+                    SpaceTaskVerdict::Id,
+                    SpaceTaskVerdict::TenantId,
+                    SpaceTaskVerdict::SpaceId,
+                    SpaceTaskVerdict::TaskResultId,
+                    SpaceTaskVerdict::Sequence,
+                    SpaceTaskVerdict::Verdict,
+                    SpaceTaskVerdict::DecidedBy,
+                    SpaceTaskVerdict::DecidedChannel,
+                    SpaceTaskVerdict::OwnParty,
+                    SpaceTaskVerdict::DeclineReason,
+                    SpaceTaskVerdict::DeclineOfTaskId,
+                    SpaceTaskVerdict::CreatedAt,
+                    SpaceTaskVerdict::UpdatedAt,
+                ])
+                .values_panic([
+                    Uuid::now_v7().into(),
+                    tenant_id.into(),
+                    space_id.into(),
+                    task_result_id,
+                    sequence.into(),
+                    if is_dup { "declined" } else { "accepted" }.into(),
+                    decided_by.into(),
+                    "web".into(),
+                    false.into(),
+                    is_dup.then_some("duplicate").into(),
+                    decline_of_task_id.unwrap_or_else(|| Option::<Uuid>::None.into()),
+                    refs.now.into(),
+                    refs.now.into(),
+                ]),
+        )
+        .await
+}
+
+async fn verify_delete_task_with_verdicts(
+    fixture: &Fixture,
+    dup_target: &CreatedTask,
+    verdict_task: &CreatedTask,
+) {
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(dup_target)).await)
+        .await
+        .unwrap();
+    let dup_err = read_task(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &dup_target.key,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(dup_err.code(), "task.not_found");
+    let read = read_task(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &verdict_task.key,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(read.task.verdicts.len(), 1);
+    assert!(read.task.verdicts[0].decline_of.is_none());
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(verdict_task)).await)
+        .await
+        .unwrap();
+    let verdict_err = read_task(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &verdict_task.key,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(verdict_err.code(), "task.not_found");
 }
 
 async fn exec_fk_error<S: StatementBuilder>(fixture: &Fixture, statement: &S, label: &str) {

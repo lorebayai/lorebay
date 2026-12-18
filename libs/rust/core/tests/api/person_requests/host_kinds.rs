@@ -63,11 +63,11 @@ impl HostRequestKind for HostKind {
                 operation,
                 label: label.into(),
                 required_parts: if operation == KindOperation::Decline {
-                    vec![DecisionRequiredParts {
+                    vec![DecisionRequiredParts::OneOf {
                         one_of: vec!["reason".into()],
                     }]
                 } else if operation == KindOperation::Answer {
-                    vec![DecisionRequiredParts {
+                    vec![DecisionRequiredParts::OneOf {
                         one_of: vec!["option".into(), "text".into()],
                     }]
                 } else {

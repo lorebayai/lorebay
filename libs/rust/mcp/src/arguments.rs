@@ -8,15 +8,16 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody, CheckpointHeadline,
-    CheckpointSteps, ConfidenceLevel, DecisionInput, HistoryPageInput, MAX_PEOPLE_FILTER_IDS,
-    NewCheckpoint, OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions,
-    PeopleListOptions, PeopleSort, ResultConfidence, ReviewTaskInput, ReviewerRef,
-    SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError,
-    TaskGroupQuery, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifyTaskInput, WriteOperation,
+    AcceptTaskInput, CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody,
+    CheckpointHeadline, CheckpointSteps, ConfidenceLevel, DecisionInput, DeclineTaskInput,
+    HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OpenNoteInput, OpenNoteKind, OrgRole,
+    PageArgument, PageOptions, PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput,
+    ReviewTaskInput, ReviewerRef, SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode,
+    TaskCancelReason, TaskChanges, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters,
+    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest,
+    TaskKeyword, TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState,
+    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
+    WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -262,6 +263,86 @@ impl Arguments {
             self.string("task_id")?,
             ReviewTaskInput::builder()
                 .reviewer(ReviewerRef::Id(self.string("reviewer")?))
+                .build(),
+        ))
+    }
+
+    pub fn accept_task(&self) -> Result<(String, AcceptTaskInput), ToolError> {
+        let task_id = self.string("task_id")?;
+        let version = self
+            .values
+            .get("version")
+            .and_then(Value::as_i64)
+            .ok_or_else(ToolError::internal)?;
+        let review_revision = self.optional_i64("review_revision").unwrap_or(0);
+        Ok((
+            task_id,
+            AcceptTaskInput::builder()
+                .version(version)
+                .review_revision(review_revision)
+                .build(),
+        ))
+    }
+
+    pub fn return_task(&self) -> Result<(String, ReturnTaskInput), ToolError> {
+        let task_id = self.string("task_id")?;
+        let version = self
+            .values
+            .get("version")
+            .and_then(Value::as_i64)
+            .ok_or_else(ToolError::internal)?;
+        let reason = TaskReason::try_from(self.string("reason")?)
+            .map_err(|error| ToolError::task_text("reason", error))?;
+        let tag = self
+            .optional_string("tag")
+            .as_deref()
+            .map(TaskReturnTag::try_from)
+            .transpose()?;
+        let review_revision = self.optional_i64("review_revision").unwrap_or(0);
+        Ok((
+            task_id,
+            ReturnTaskInput::builder()
+                .version(version)
+                .reason(reason)
+                .tag(tag)
+                .review_revision(review_revision)
+                .build(),
+        ))
+    }
+
+    pub fn decline_task(&self) -> Result<(String, DeclineTaskInput), ToolError> {
+        let task_id = self.string("task_id")?;
+        let version = self
+            .values
+            .get("version")
+            .and_then(Value::as_i64)
+            .ok_or_else(ToolError::internal)?;
+        let reason = TaskDeclineReason::try_from(self.string("reason")?.as_str())?;
+        let of = self.optional_string("of");
+        if reason == TaskDeclineReason::Duplicate
+            && of.as_deref().map(str::trim).is_none_or(str::is_empty)
+        {
+            return Err(ToolError::validation_field(
+                "of",
+                "required",
+                "Name another task in this space.",
+            ));
+        }
+        if reason != TaskDeclineReason::Duplicate && of.is_some() {
+            return Err(ToolError::validation_field(
+                "of",
+                "invalid",
+                "Send `of` only when reason is `duplicate`.",
+            ));
+        }
+        let review_revision = self.optional_i64("review_revision").unwrap_or(0);
+        Ok((
+            task_id,
+            DeclineTaskInput::builder()
+                .version(version)
+                .reason(reason)
+                .of(of)
+                .review_revision(review_revision)
                 .build(),
         ))
     }

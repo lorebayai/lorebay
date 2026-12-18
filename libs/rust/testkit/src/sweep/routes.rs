@@ -206,6 +206,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks"),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
     ),
     (
@@ -218,11 +222,19 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish",
     ),
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
     ),
     (
         "POST",

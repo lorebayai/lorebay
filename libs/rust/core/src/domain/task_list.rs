@@ -9,14 +9,18 @@ use uuid::Uuid;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::spaces::space_identity;
 use super::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
-use super::task_review::apply_task_review;
+use super::task_review::{TaskReviewContext, apply_task_review};
 use super::tasks::{
-    LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for, parents_for,
+    LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for,
+    parents_for, waiting_holding_for, waiting_request_record,
 };
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
-use crate::entity::space_task as task;
+use crate::entity::{
+    space_person_request, space_task as task, space_task_result, space_task_verdict,
+};
 use crate::repository::{
     PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultRepository,
+    TaskVerdictRepository,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
@@ -150,39 +154,9 @@ pub(super) async fn summaries(
     now: i64,
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let parents = parents_for(handle, &records).await?;
-    let done_ids: Vec<_> = records
-        .iter()
-        .filter(|row| row.state == "done")
-        .map(|row| row.id)
-        .collect();
-    let waiting_ids: Vec<_> = records
-        .iter()
-        .filter(|row| row.state == "waiting")
-        .map(|row| row.id)
-        .collect();
-    let requests = PersonRequestRepository::builder()
-        .connection(handle.transaction())
-        .build();
-    let mut open_results: HashMap<Uuid, _> = requests
-        .open_results_for_tasks(&done_ids)
-        .await?
-        .into_iter()
-        .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
-        .collect();
-    let mut waiting_holding = HashMap::new();
-    for row in requests
-        .effective_holding(&waiting_ids, stored_time(now)?.with_timezone(&chrono::Utc))
-        .await?
-    {
-        if let Some(task_id) = row.from_task_id {
-            waiting_holding.entry(task_id).or_insert(row);
-        }
-    }
-    let review_flags = TaskResultRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .latest_review_flags(&done_ids)
-        .await?;
+    let (mut open_results, latest_results, last_accepted, latest_verdicts) =
+        summary_review_context(handle, &records).await?;
+    let mut waiting_holding = waiting_holding_for(handle, &records, now).await?;
     let names = names_for(
         &caller.tenant_id,
         handle,
@@ -193,22 +167,26 @@ pub(super) async fn summaries(
             .filter_map(|row| row.waits_on.map(|id| id.to_string())),
     )
     .await?;
-    let space_name = review_space_name(handle, &records, &review_flags).await?;
+    let space_name = review_space_name(handle, &records, &latest_results).await?;
     records
         .into_iter()
         .map(|record| {
             let id = record.id;
             let mut task = named_task(record, &names, now, true, &parents)?;
             if let Some(request) = waiting_holding.remove(&id) {
-                task.waiting_request = Some(super::tasks::waiting_request_record(request, &names)?);
+                task.waiting_request = Some(waiting_request_record(request, &names)?);
             }
+            let result_row = latest_results.get(&id);
+            let latest_verdict = result_row.and_then(|row| latest_verdicts.get(&row.id));
             apply_task_review(
                 &mut task,
-                (
-                    open_results.remove(&id),
-                    review_flags.get(&id).copied().unwrap_or(false),
-                    space_name.as_deref(),
-                ),
+                TaskReviewContext {
+                    result_row,
+                    open_result: open_results.remove(&id),
+                    latest_verdict,
+                    last_accepted_version: last_accepted.get(&id).copied(),
+                    space_name: space_name.as_deref(),
+                },
                 &names,
                 true,
             )?;
@@ -217,14 +195,61 @@ pub(super) async fn summaries(
         .collect()
 }
 
+type SummaryReviewMaps = (
+    HashMap<Uuid, space_person_request::Model>,
+    HashMap<Uuid, space_task_result::Model>,
+    HashMap<Uuid, i64>,
+    HashMap<Uuid, space_task_verdict::Model>,
+);
+
+async fn summary_review_context(
+    handle: OperationHandle<'_>,
+    records: &[task::Model],
+) -> Result<SummaryReviewMaps, TaskError> {
+    let done_ids: Vec<_> = records
+        .iter()
+        .filter(|row| row.state == "done")
+        .map(|row| row.id)
+        .collect();
+    let open_results = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .open_results_for_tasks(&done_ids)
+        .await?
+        .into_iter()
+        .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
+        .collect();
+    let latest_results = TaskResultRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .latest_for_tasks(&done_ids)
+        .await?;
+    let last_accepted = TaskResultRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .last_accepted_versions(&done_ids)
+        .await?;
+    let result_ids: Vec<_> = latest_results.values().map(|row| row.id).collect();
+    let latest_verdicts = TaskVerdictRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .latest_for_results(&result_ids)
+        .await?;
+    Ok((open_results, latest_results, last_accepted, latest_verdicts))
+}
+
 async fn review_space_name(
     handle: OperationHandle<'_>,
     records: &[task::Model],
-    review_flags: &HashMap<Uuid, bool>,
+    latest_results: &HashMap<Uuid, space_task_result::Model>,
 ) -> Result<Option<String>, TaskError> {
     let Some(space_id) = records
         .first()
-        .filter(|_| review_flags.values().any(|flag| *flag))
+        .filter(|_| {
+            latest_results
+                .values()
+                .any(|row| row.review_state == "unreviewed" && row.no_reviewer_yet)
+        })
         .map(|row| row.space_id)
     else {
         return Ok(None);
@@ -334,7 +359,7 @@ fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32, time: Option<
                 .unwrap_or_default();
             format!("{group_word}:{agent}:{number}")
         }
-        TaskGroup::ToReview => {
+        TaskGroup::ToReview | TaskGroup::Returned => {
             format!("{group_word}:{flag}:{}:{number}", time.unwrap_or_default())
         }
         TaskGroup::WaitingOnPeople => {
@@ -382,7 +407,7 @@ fn parse_group_position(value: &str) -> Option<GroupPosition> {
                 Some(Uuid::parse_str(key).ok()?)
             },
         ),
-        TaskGroup::WaitingOnPeople | TaskGroup::ToReview => {
+        TaskGroup::WaitingOnPeople | TaskGroup::ToReview | TaskGroup::Returned => {
             let (flag, time) = key.split_once(':')?;
             let flag = flag
                 .parse::<i32>()

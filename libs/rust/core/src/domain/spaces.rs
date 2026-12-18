@@ -1066,11 +1066,11 @@ fn repeat_roles(
     operation: WriteOperation,
 ) -> Result<&'static [SpaceRole], CallerError> {
     use WriteOperation::{
-        AddCheckpoint, AddMember, ApprovePersonRequest, ChangeKnowledgeEntry, ChangeMember,
-        ChangeSpace, ClaimTask, CompleteAgentFile, CreateKnowledgeEntry, CreateSpace, CreateTask,
-        DeclineAgent, DeleteKnowledgeEntry, FinishTask, LinkFile, OkAgent, RegisterAgentFile,
-        RejectPersonRequest, RemoveMember, ReviewTask, RollBackKnowledgeEntry, RotateJoinCode,
-        RuleKnowledge, StartTask, VerifyTask,
+        AcceptTask, AddCheckpoint, AddMember, ApprovePersonRequest, ChangeKnowledgeEntry,
+        ChangeMember, ChangeSpace, ClaimTask, CompleteAgentFile, CreateKnowledgeEntry, CreateSpace,
+        CreateTask, DeclineAgent, DeclineTask, DeleteKnowledgeEntry, FinishTask, LinkFile, OkAgent,
+        RegisterAgentFile, RejectPersonRequest, RemoveMember, ReturnTask, ReviewTask,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, StartTask, VerifyTask,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
@@ -1085,9 +1085,12 @@ fn repeat_roles(
         | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent
+        | AcceptTask
+        | DeclineTask
         | DeleteKnowledgeEntry
         | OkAgent
         | RejectPersonRequest
+        | ReturnTask
         | RollBackKnowledgeEntry
         | RuleKnowledge => {
             caller.person()?;

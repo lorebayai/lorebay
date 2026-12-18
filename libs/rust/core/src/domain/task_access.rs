@@ -71,15 +71,18 @@ impl TaskAccessError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TaskAction {
+    Accept,
     AppendCheckpoint,
     Cancel,
     Change,
     Claim,
     CompleteAgentFile,
+    Decline,
     Delete,
     DeleteAgentFile,
     PlanChild,
     RegisterAgentFile,
+    Return,
     Review,
     SubmitPersonRequest,
     Verify,
@@ -267,7 +270,10 @@ fn check_party(
     role: SpaceRole,
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
-    if action == TaskAction::Verify {
+    if matches!(
+        action,
+        TaskAction::Accept | TaskAction::Decline | TaskAction::Return | TaskAction::Verify
+    ) {
         return if role == SpaceRole::Viewer {
             Err(SpaceAccessError::PermissionRequired.into())
         } else {
@@ -275,20 +281,7 @@ fn check_party(
         };
     }
     if action == TaskAction::Review {
-        if role == SpaceRole::Viewer {
-            return Err(SpaceAccessError::PermissionRequired.into());
-        }
-        let allowed = if caller.is_agent() {
-            task.agent_id == caller.agent_id()
-                && Some(task.person_id) == stored_id(caller.person_id())
-        } else {
-            Some(task.person_id) == stored_id(caller.person_id())
-        };
-        return if allowed {
-            Ok(())
-        } else {
-            Err(SpaceAccessError::PermissionRequired.into())
-        };
+        return check_review_party(task, caller, role);
     }
     if role != SpaceRole::Viewer
         && action != TaskAction::Claim
@@ -321,12 +314,30 @@ fn check_party(
         action,
         TaskAction::Cancel | TaskAction::Delete | TaskAction::DeleteAgentFile
     ) && matches!(role, SpaceRole::Owner | SpaceRole::Admin);
-    if (Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others)
-        || role == SpaceRole::Viewer
-    {
+    if Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others {
         return Err(TaskAccessError::PermissionRequired);
     }
     Ok(())
+}
+
+fn check_review_party(
+    task: &Model,
+    caller: &Caller,
+    role: SpaceRole,
+) -> Result<(), TaskAccessError> {
+    if role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    let allowed = if caller.is_agent() {
+        task.agent_id == caller.agent_id() && Some(task.person_id) == stored_id(caller.person_id())
+    } else {
+        Some(task.person_id) == stored_id(caller.person_id())
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(SpaceAccessError::PermissionRequired.into())
+    }
 }
 
 fn check_task_state(
@@ -335,7 +346,11 @@ fn check_task_state(
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
     let held = matches!(task.state.as_str(), "working" | "waiting");
-    if action == TaskAction::Review && task.state != "done" {
+    if matches!(
+        action,
+        TaskAction::Accept | TaskAction::Decline | TaskAction::Return | TaskAction::Review
+    ) && task.state != "done"
+    {
         return Err(TaskAccessError::StateInvalid(task.state.clone()));
     }
     if action == TaskAction::Cancel && !held && (caller.is_agent() || task.state != "planned") {
@@ -359,7 +374,7 @@ fn check_task_state(
     }
     let valid = match action {
         TaskAction::AppendCheckpoint | TaskAction::RegisterAgentFile => held,
-        TaskAction::Claim => held || task.state == "planned",
+        TaskAction::Claim => held || matches!(task.state.as_str(), "planned" | "done"),
         _ => true,
     };
     if valid {

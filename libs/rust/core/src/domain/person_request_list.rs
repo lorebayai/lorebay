@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
+use std::slice;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
@@ -17,6 +18,8 @@ use super::people::people_names;
 use super::request_decide::{database_now, decision_channel, decision_outcome, option_label};
 use super::space_access::{READ_ROLES, SpaceRole, check_space, roles_in_spaces};
 use super::spaces::SpaceIdentity;
+use super::task_verdicts::verdict_from_row;
+use super::tasks::ParentTask;
 use super::{
     ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, Page, PageOptions,
     PersonRequestAction, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
@@ -26,14 +29,14 @@ use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version, space_person_request,
-    space_request_assignment as assignment, space_request_hold, space_task,
+    space_request_assignment as assignment, space_request_hold, space_task, space_task_verdict,
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
     KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
-    TaskRepository, WaitingRequestRepository,
+    TaskRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{CallTarget, Caller, HostTarget, LibraryState, OperationHandle, RequestKinds};
 
@@ -42,6 +45,7 @@ use crate::{CallTarget, Caller, HostTarget, LibraryState, OperationHandle, Reque
 pub enum DecisionBound {
     Agent { agent: String, space: String },
     Proposal { proposal: String, hash: String },
+    Task { task: String, version: i64 },
     Version { version: i64 },
 }
 
@@ -60,10 +64,20 @@ pub struct ResultWords {
     pub headline: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct DecisionRequiredParts {
-    pub one_of: Vec<String>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum DecisionRequiredParts {
+    Name(String),
+    OneOf { one_of: Vec<String> },
+}
+
+impl DecisionRequiredParts {
+    pub(crate) fn parts(&self) -> &[String] {
+        match self {
+            Self::Name(name) => slice::from_ref(name),
+            Self::OneOf { one_of } => one_of,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -382,16 +396,47 @@ pub(super) async fn project_requests_at(
     let rows = rows.as_slice();
     let (children, assignments, approvals, versions, duplicates) =
         projection_history(handle, rows, &ids).await?;
+    let (verdicts, decline_tasks) = result_verdicts(handle, rows).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     people.extend(
         rows.iter()
             .filter_map(|row| row.decided_by)
             .chain(holds.iter().filter_map(|hold| hold.beaten_by))
+            .chain(verdicts.values().map(|verdict| verdict.decided_by))
             .map(|id| id.to_string()),
     );
     let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
+    let agents = request_agents(handle, tenant, rows).await?;
+    let projection = RequestProjection {
+        kinds,
+        holds: &holds,
+        now,
+        approvals: &approvals,
+        agents: &agents,
+        children: &children,
+        versions: &versions,
+        duplicates: &duplicates,
+        assignments: &assignments,
+        names: &names,
+        roles: &roles,
+        spaces: &spaces,
+        tasks: &tasks,
+        verdicts: &verdicts,
+        decline_tasks: &decline_tasks,
+        agent_counts: &agent_counts,
+        caller,
+        mode,
+    };
+    rows.iter().map(|row| projection.parent(row)).collect()
+}
+
+async fn request_agents(
+    handle: OperationHandle<'_>,
+    tenant: &str,
+    rows: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, String>, PersonRequestError> {
     let agent_spaces: Vec<Uuid> = if rows
         .iter()
         .any(|row| row.space_id.is_none() && row.requester_agent_id.is_some())
@@ -407,26 +452,7 @@ pub(super) async fn project_requests_at(
     } else {
         rows.iter().filter_map(|row| row.space_id).collect()
     };
-    let agents = agent_names(handle.transaction(), &agent_spaces).await?;
-    let projection = RequestProjection {
-        kinds,
-        holds: &holds,
-        now,
-        approvals: &approvals,
-        agents: &agents,
-        children: &children,
-        versions: &versions,
-        duplicates: &duplicates,
-        assignments: &assignments,
-        names: &names,
-        roles: &roles,
-        spaces: &spaces,
-        tasks: &tasks,
-        agent_counts: &agent_counts,
-        caller,
-        mode,
-    };
-    rows.iter().map(|row| projection.parent(row)).collect()
+    Ok(agent_names(handle.transaction(), &agent_spaces).await?)
 }
 
 fn projection_people(
@@ -469,6 +495,8 @@ struct RequestProjection<'a> {
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
+    verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
+    decline_tasks: &'a HashMap<Uuid, ParentTask>,
     agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode,
@@ -554,6 +582,8 @@ impl RequestProjection<'_> {
     ) -> Vec<RequestDecision> {
         if row.status != "pending" {
             Vec::new()
+        } else if row.kind == "result" {
+            self.result_decisions(row)
         } else if may_decide {
             [
                 agent_join_decision(row, "ok_agent", "Approve"),
@@ -671,23 +701,95 @@ impl RequestProjection<'_> {
         let at = row
             .decided_at
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
+        let verdict = if row.kind == "result" {
+            row.decision_id.and_then(|id| self.verdicts.get(&id))
+        } else {
+            None
+        };
+        let outcome = match verdict {
+            Some(verdict) => {
+                verdict_from_row(
+                    verdict.clone(),
+                    row.target_version,
+                    self.names,
+                    self.decline_tasks,
+                )?
+                .words
+            }
+            None => decision_outcome(row),
+        };
+        let bound = if row.kind == "agent_join" {
+            agent_bound(row)
+        } else if row.kind == "result" {
+            row.from_task_id.and_then(|id| self.tasks.get(&id)).map_or(
+                DecisionBound::Version {
+                    version: row.target_version,
+                },
+                |task| DecisionBound::Task {
+                    task: encode_task_id(task.random_id),
+                    version: row.target_version,
+                },
+            )
+        } else {
+            DecisionBound::Version {
+                version: row.target_version,
+            }
+        };
         Ok(Some(RequestResolution {
             by: person(self.names, by)?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
             channel: decision_channel(row),
             decision: decision.clone(),
-            outcome: decision_outcome(row),
+            outcome,
             version: row.target_version,
-            bound: if row.kind == "agent_join" {
-                agent_bound(row)
-            } else {
-                DecisionBound::Version {
-                    version: row.target_version,
-                }
-            },
+            bound,
             relay: None,
             not_me: None,
         }))
+    }
+
+    fn result_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
+        let Some(caller) = self.caller.filter(|caller| !caller.is_agent()) else {
+            return Vec::new();
+        };
+        let Some(role) = row
+            .space_id
+            .and_then(|space_id| self.roles.get(&space_id).copied().flatten())
+            .filter(|role| *role != SpaceRole::Viewer)
+        else {
+            return Vec::new();
+        };
+        let Some(task) = row.from_task_id.and_then(|id| self.tasks.get(&id)) else {
+            return Vec::new();
+        };
+        let bound = DecisionBound::Task {
+            task: encode_task_id(task.random_id),
+            version: row.target_version,
+        };
+        let mut decisions = Vec::new();
+        let can_accept = matches!(role, SpaceRole::Owner | SpaceRole::Admin)
+            || task.person_id.to_string() != caller.person_id();
+        if can_accept {
+            decisions.push(result_decision(
+                "accept_task",
+                "Accept",
+                Vec::new(),
+                bound.clone(),
+            ));
+        }
+        decisions.push(result_decision(
+            "return_task",
+            "Return",
+            vec![DecisionRequiredParts::Name("reason".into())],
+            bound.clone(),
+        ));
+        decisions.push(result_decision(
+            "decline_task",
+            "Decline",
+            vec![DecisionRequiredParts::Name("reason".into())],
+            bound,
+        ));
+        decisions
     }
 
     fn hold(
@@ -1148,13 +1250,29 @@ fn request_decision(operation: &str, label: &str, version: i64) -> RequestDecisi
         operation: operation.into(),
         label: label.into(),
         required_parts: if operation == "answer_request" {
-            vec![DecisionRequiredParts {
+            vec![DecisionRequiredParts::OneOf {
                 one_of: vec!["option".into(), "text".into()],
             }]
         } else {
             Vec::new()
         },
         bound: DecisionBound::Version { version },
+        requires_step_up: false,
+        channel_limit: "ordinary".into(),
+    }
+}
+
+fn result_decision(
+    operation: &str,
+    label: &str,
+    required_parts: Vec<DecisionRequiredParts>,
+    bound: DecisionBound,
+) -> RequestDecision {
+    RequestDecision {
+        operation: operation.into(),
+        label: label.into(),
+        required_parts,
+        bound,
         requires_step_up: false,
         channel_limit: "ordinary".into(),
     }
@@ -1216,6 +1334,45 @@ fn computed_requests(
             row
         })
         .collect()
+}
+
+type ResultVerdictContext = (
+    HashMap<Uuid, space_task_verdict::Model>,
+    HashMap<Uuid, ParentTask>,
+);
+
+async fn result_verdicts(
+    handle: OperationHandle<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<ResultVerdictContext, PersonRequestError> {
+    let verdict_ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "result" && row.status == "resolved")
+        .filter_map(|row| row.decision_id)
+        .collect();
+    let verdicts: HashMap<Uuid, space_task_verdict::Model> = TaskVerdictRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(&verdict_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let mut decline_ids: Vec<Uuid> = verdicts
+        .values()
+        .filter_map(|verdict| verdict.decline_of_task_id)
+        .collect();
+    decline_ids.sort_unstable();
+    decline_ids.dedup();
+    let decline_tasks: HashMap<Uuid, ParentTask> = TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(&decline_ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, ParentTask::from(&task)))
+        .collect();
+    Ok((verdicts, decline_tasks))
 }
 
 type RequestHistory = (

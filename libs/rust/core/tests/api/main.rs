@@ -4,20 +4,23 @@ use std::time::SystemTime;
 
 use futures_util::future::join_all;
 use lorebay_core::{
-    Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask, DecisionInput,
-    FileContentRead, LatestCheckpoint, LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace,
-    OpenNoteInput, OpenNoteKind, PageOptions, PersonDetails, REQUEST_CREATED, ResultConfidence,
-    ResultDeliverable, ResultSection, ReviewTaskInput, ReviewerRef, Space, SpaceChanges,
-    SpaceIdentity, SpaceRole, States, TASK_FINISHED, TASK_ITEM_VERIFIED, TASK_REVIEW_ASKED,
-    TaskChanges, TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroup,
-    TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskResultDraft, TaskResultInput,
-    TaskReviewState, TaskState, TaskTextError, TaskTitle, TenantKind, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation, add_checkpoint,
-    add_person, add_space_member, cancel_task, change_space, change_task, create_space,
-    create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
-    list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
-    read_space, read_space_knowledge_part5, read_task, read_task_by_id, read_task_results,
-    remove_person, resolve_space, review_task, start_agent_file_store, verify_task,
+    AcceptTaskInput, Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask,
+    DecisionInput, DeclineTaskInput, FileContentRead, LatestCheckpoint, LibraryState,
+    NewAgentFileStore, NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind, PageOptions,
+    PersonDetails, REQUEST_CREATED, REQUEST_RESOLVED, ResultConfidence, ResultDeliverable,
+    ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewerRef, Space, SpaceChanges,
+    SpaceIdentity, SpaceRole, States, TASK_ACCEPTED, TASK_DECLINED, TASK_FINISHED,
+    TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED, TaskChanges, TaskDeclineReason,
+    TaskEnding, TaskError, TaskFilterError, TaskFinishInput, TaskGroup, TaskGroupQuery,
+    TaskInclude, TaskKeyword, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskReturnTag, TaskReviewState, TaskState, TaskTarget, TaskTextError, TaskTitle, TenantKind,
+    VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation,
+    accept_task, add_checkpoint, add_person, add_space_member, cancel_task, change_space,
+    change_task, create_space, create_space_for_agent, create_task, decline_task, delete_task,
+    finish_task, list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
+    read_agent_session_start_tasks, read_space, read_space_knowledge_part5, read_task,
+    read_task_by_id, read_task_results, remove_person, resolve_space, return_task, review_task,
+    start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -2654,4 +2657,416 @@ async fn assert_to_review_survives_done_window(
         .unwrap();
     assert_eq!(still_waiting.task.group, Some(TaskGroup::ToReview));
     assert_eq!(still_waiting.task.review, Some(TaskReviewState::Unreviewed));
+}
+
+#[tokio::test]
+async fn task_verdicts_record_events_supersede_and_hold_returned_past_done_window_postgres() {
+    with_postgres(async |fixture| task_verdicts_core_flow(fixture).await).await;
+}
+
+#[tokio::test]
+async fn task_verdicts_record_events_supersede_and_hold_returned_past_done_window_sqlite() {
+    helpers::with_sqlite(async |fixture, _| task_verdicts_core_flow(fixture).await).await;
+}
+
+async fn task_verdicts_core_flow(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let bob_id = add_space_admin(fixture, "bob", "Bob").await;
+    let bob = Caller {
+        person_id: bob_id.clone(),
+        account_id: Some(uuid::Uuid::now_v7().to_string()),
+        agent: None,
+        ..fixture.person.clone()
+    };
+    let clock = Arc::new(task_claims::StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    let (t_acc_key, t_dec_key, t_dup_key, t_ret_key) =
+        assert_verdict_events_and_resolution(&state, fixture, &bob).await;
+    assert_verdict_supersede_and_delete(
+        &state,
+        fixture,
+        &bob,
+        (&t_acc_key, &t_dec_key, &t_dup_key),
+    )
+    .await;
+    assert_returned_survives_done_window(&state, fixture, &bob, &clock, &t_ret_key).await;
+}
+
+async fn assert_verdict_events_and_resolution(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    bob: &Caller,
+) -> (String, String, String, String) {
+    let (acc_key, ret_key, dec_key, dup_key) = record_initial_verdicts(state, fixture, bob).await;
+    assert_recorded_verdict_events(fixture, (&acc_key, &ret_key, &dec_key, &dup_key)).await;
+    (acc_key, dec_key, dup_key, ret_key)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper records accept, return and decline on fresh tasks"
+)]
+async fn record_initial_verdicts(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    bob: &Caller,
+) -> (String, String, String, String) {
+    let acc_key = create_and_finish_review(state, &fixture.agent, SPACE, "Accept target", true)
+        .await
+        .read
+        .task
+        .key;
+    let ret_key = finish_and_ask_review_on_delivered_by_alice(state, fixture, bob)
+        .await
+        .read
+        .task
+        .key;
+    let dup_key = create_and_finish_review(state, &fixture.agent, SPACE, "Dup target", false)
+        .await
+        .read
+        .task
+        .key;
+    let dec_key = create_and_finish_review(state, &fixture.agent, SPACE, "Decline target", false)
+        .await
+        .read
+        .task
+        .key;
+    let ret_reason = TaskReason::try_from("Secret sensitive return note".to_owned()).unwrap();
+    let accept_in = AcceptTaskInput::builder().version(1).build();
+    let return_in = ReturnTaskInput::builder()
+        .version(1)
+        .reason(ret_reason)
+        .tag(Some(TaskReturnTag::NeedsEvidence))
+        .build();
+    let decline_in = DeclineTaskInput::builder()
+        .version(1)
+        .reason(TaskDeclineReason::Duplicate)
+        .of(Some(dup_key.clone()))
+        .build();
+    state
+        .run_write(async |w| accept_task(w, bob, space_target(&acc_key), accept_in).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| return_task(w, bob, space_target(&ret_key), return_in).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| decline_task(w, bob, space_target(&dec_key), decline_in).await)
+        .await
+        .unwrap();
+    (acc_key, ret_key, dec_key, dup_key)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper opens Result request as the person on Done task"
+)]
+async fn finish_and_ask_review_on_delivered_by_alice(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    bob: &Caller,
+) -> lorebay_core::TaskWrite {
+    let delivered =
+        create_and_finish_review(state, &fixture.agent, SPACE, "Return target", false).await;
+    state
+        .run_write(async |write| {
+            review_task(
+                write,
+                &fixture.person,
+                space_target(&delivered.read.task.key),
+                ReviewTaskInput {
+                    reviewer: ReviewerRef::IdOrUsername(bob.person_id.clone()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    delivered
+}
+
+fn space_target(key: &str) -> TaskTarget<'_> {
+    TaskTarget {
+        path_space: Some(SPACE),
+        task_id: key,
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts verdict event payloads, recipients and zero free text"
+)]
+async fn assert_recorded_verdict_events(
+    fixture: &helpers::Fixture,
+    keys: (&str, &str, &str, &str),
+) {
+    let events = helpers::wait_for_events(&fixture.database, 9, |event| {
+        matches!(
+            event.kind.as_str(),
+            "task.finished"
+                | "task.accepted"
+                | "task.returned"
+                | "task.declined"
+                | "request.resolved"
+        )
+    })
+    .await
+    .unwrap();
+    assert_verdict_event_shapes(fixture, &events, keys);
+    assert_resolved_event_recipients(fixture, &events);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts task verdict events and absence of free text"
+)]
+fn assert_verdict_event_shapes(
+    fixture: &helpers::Fixture,
+    events: &[lorebay_core::Event],
+    (acc_key, ret_key, dec_key, dup_key): (&str, &str, &str, &str),
+) {
+    let alice_uuid = uuid::Uuid::parse_str(&fixture.person.person_id).unwrap();
+    let agent_id = fixture.agent.agent.as_ref().unwrap().id.clone();
+    let dup_uuid = events
+        .iter()
+        .find(|e| {
+            e.kind == TASK_FINISHED.name
+                && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(dup_key)
+        })
+        .and_then(|e| e.refs.record.as_ref().map(|r| r.id))
+        .unwrap();
+    let accepted = events
+        .iter()
+        .find(|e| e.kind == TASK_ACCEPTED.name)
+        .unwrap();
+    assert_eq!(accepted.operation, "AcceptTask");
+    assert_eq!(accepted.refs.version, Some(1));
+    assert_eq!(
+        accepted.states,
+        Some(States {
+            before: Some("unreviewed".into()),
+            after: Some("accepted".into())
+        })
+    );
+    assert_eq!(accepted.recipients, [alice_uuid]);
+    assert_eq!(accepted.metadata["agent"], agent_id);
+    assert_eq!(accepted.metadata["verdict"], "accepted");
+    assert_eq!(accepted.metadata["own_party"], false);
+    assert_eq!(
+        accepted.refs.record.as_ref().and_then(|r| r.key.as_deref()),
+        Some(acc_key)
+    );
+
+    let returned = events
+        .iter()
+        .find(|e| e.kind == TASK_RETURNED.name)
+        .unwrap();
+    assert_eq!(returned.operation, "ReturnTask");
+    assert_eq!(returned.recipients, [alice_uuid]);
+    assert_eq!(returned.metadata["tag"], "needs_evidence");
+    assert!(
+        !serde_json::to_string(returned)
+            .unwrap()
+            .contains("Secret sensitive return note")
+    );
+    assert_eq!(
+        returned.refs.record.as_ref().and_then(|r| r.key.as_deref()),
+        Some(ret_key)
+    );
+
+    let declined = events
+        .iter()
+        .find(|e| e.kind == TASK_DECLINED.name)
+        .unwrap();
+    assert_eq!(declined.operation, "DeclineTask");
+    assert_eq!(declined.metadata["reason"], "duplicate");
+    assert_eq!(declined.metadata["of"], dup_uuid.to_string());
+    assert_eq!(declined.recipients, [alice_uuid]);
+    assert_eq!(
+        declined.refs.record.as_ref().and_then(|r| r.key.as_deref()),
+        Some(dec_key)
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts request.resolved recipient policy for agent vs person asks"
+)]
+fn assert_resolved_event_recipients(fixture: &helpers::Fixture, events: &[lorebay_core::Event]) {
+    let alice_uuid = uuid::Uuid::parse_str(&fixture.person.person_id).unwrap();
+    let resolved_accept = events
+        .iter()
+        .find(|e| e.kind == REQUEST_RESOLVED.name && e.operation == "AcceptTask")
+        .unwrap();
+    assert!(resolved_accept.recipients.is_empty());
+    let resolved_return = events
+        .iter()
+        .find(|e| e.kind == REQUEST_RESOLVED.name && e.operation == "ReturnTask")
+        .unwrap();
+    assert_eq!(resolved_return.recipients, [alice_uuid]);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts superseding chain, stale zero-event refusal and explicit delete cleanup"
+)]
+async fn assert_verdict_supersede_and_delete(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    bob: &Caller,
+    (acc_key, dec_key, dup_key): (&str, &str, &str),
+) {
+    state
+        .run_write(async |w| {
+            return_task(
+                w,
+                bob,
+                space_target(acc_key),
+                ReturnTaskInput::builder()
+                    .version(1)
+                    .reason(TaskReason::try_from("Need extra check".to_owned()).unwrap())
+                    .review_revision(1)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| {
+            decline_task(
+                w,
+                &fixture.person,
+                space_target(acc_key),
+                DeclineTaskInput::builder()
+                    .version(1)
+                    .reason(TaskDeclineReason::NotNeeded)
+                    .review_revision(2)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let read = read_task(state, &fixture.person, SPACE, acc_key, None)
+        .await
+        .unwrap();
+    assert_eq!(read.task.verdicts.len(), 3);
+    assert_eq!(read.task.review, Some(TaskReviewState::Declined));
+    assert_stale_zero_events_and_delete(state, fixture, bob, (acc_key, dec_key, dup_key)).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts stale verdict emits 0 events and delete_task cleans verdicts"
+)]
+async fn assert_stale_zero_events_and_delete(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    bob: &Caller,
+    (acc_key, dec_key, dup_key): (&str, &str, &str),
+) {
+    let stale = state
+        .run_write(async |w| {
+            accept_task(
+                w,
+                bob,
+                space_target(acc_key),
+                AcceptTaskInput::builder().version(1).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "request.already_decided");
+    let verdict_events = |e: &lorebay_core::Event| {
+        matches!(
+            e.kind.as_str(),
+            "task.accepted" | "task.returned" | "task.declined"
+        )
+    };
+    let count = helpers::wait_for_events(&fixture.database, 5, verdict_events)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(verdict_events)
+        .count();
+    assert_eq!(count, 5);
+    for key in [dec_key, dup_key] {
+        state
+            .run_write(async |w| delete_task(w, &fixture.person, space_target(key)).await)
+            .await
+            .unwrap();
+        let err = read_task(state, &fixture.person, SPACE, key, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "task.not_found");
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts returned group survives 7-day done window"
+)]
+async fn assert_returned_survives_done_window(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    bob: &Caller,
+    clock: &task_claims::StepClock,
+    t_ret_key: &str,
+) {
+    let acc_expire =
+        create_and_finish_review(state, &fixture.agent, SPACE, "Expire done", false).await;
+    state
+        .run_write(async |w| {
+            accept_task(
+                w,
+                bob,
+                space_target(&acc_expire.read.task.key),
+                AcceptTaskInput::builder().version(1).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    clock.advance(8 * 86_400);
+    let q = TaskGroupQuery {
+        filters: filters(None),
+        group: None,
+    };
+    let listed = list_task_groups(state, &fixture.person, SPACE, page(), q)
+        .await
+        .unwrap();
+    let groups = listed.groups.as_ref().unwrap();
+    let returned = groups
+        .iter()
+        .find(|g| g.group == TaskGroup::Returned)
+        .unwrap();
+    let done = groups.iter().find(|g| g.group == TaskGroup::Done).unwrap();
+    assert!(returned.count >= 1);
+    assert_eq!(done.count, 0);
+    assert!(
+        listed
+            .items
+            .iter()
+            .any(|i| i.key == t_ret_key && i.group == Some(TaskGroup::Returned))
+    );
+    let expired = read_task(
+        state,
+        &fixture.person,
+        SPACE,
+        &acc_expire.read.task.key,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(expired.task.group, None);
+    let retained = read_task(state, &fixture.person, SPACE, t_ret_key, None)
+        .await
+        .unwrap();
+    assert_eq!(retained.task.group, Some(TaskGroup::Returned));
 }

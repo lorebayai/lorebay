@@ -8,6 +8,7 @@ use super::routes::{Target, problem, successful_tool};
 use super::{Ledger, text};
 
 pub const TOOLS: &[&str] = &[
+    "accept_task",
     "add_checkpoint",
     "ask_approval",
     "ask_question",
@@ -15,6 +16,7 @@ pub const TOOLS: &[&str] = &[
     "propose_knowledge",
     "create_space",
     "create_task",
+    "decline_task",
     "get_file",
     "get_file_url",
     "get_knowledge",
@@ -32,6 +34,7 @@ pub const TOOLS: &[&str] = &[
     "list_requests",
     "list_spaces",
     "list_tasks",
+    "return_task",
     "review_task",
     "revise_request",
     "withdraw_request",
@@ -199,6 +202,15 @@ fn arguments(name: &str, target: &Target) -> Value {
         }
         "review_task" => {
             json!({"task_id":target.task["task_id"], "reviewer":target.person_id})
+        }
+        "accept_task" => {
+            json!({"task_id":target.task["task_id"], "version":1})
+        }
+        "return_task" => {
+            json!({"task_id":target.task["task_id"], "version":1, "reason":"foreign return", "tag":"needs_evidence"})
+        }
+        "decline_task" => {
+            json!({"task_id":target.task["task_id"], "version":1, "reason":"not_needed"})
         }
         "verify_task" => {
             json!({"task_id":target.task["task_id"], "item":"V-1", "pass":true, "note":"foreign verify"})
