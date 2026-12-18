@@ -972,12 +972,31 @@ def _newest_arrival_id(items: Any) -> str | None:
     return newest
 
 
+def _resumed_task_refs_from_arrivals(items: Any) -> tuple[set[str], set[str]]:
+    if not isinstance(items, list):
+        return set(), set()
+    task_ids: set[str] = set()
+    task_keys: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict) or item.get("kind") != "answer":
+            continue
+        tid = _nonempty_str(item.get("task_id"))
+        if tid:
+            task_ids.add(tid)
+        else:
+            key = _nonempty_str(item.get("key"))
+            if key:
+                task_keys.add(key)
+    return task_ids, task_keys
+
+
 def _record_last_seen_arrival(
     sessions_path: Path,
     session_id: str,
     mcp_url: str,
-    arrival_id: str,
+    arrival_id: str | None,
     expected_agent_id: str | None = None,
+    resumed_task_refs: tuple[set[str], set[str]] | None = None,
 ) -> None:
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
@@ -985,10 +1004,33 @@ def _record_last_seen_arrival(
         if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
             return doc
         bound_agent = _nonempty_str(entry.get("agent_id"))
-        if not bound_agent or (expected_agent_id is not None and bound_agent != expected_agent_id):
-            return doc
+        same_agent = bool(bound_agent) and (expected_agent_id is None or bound_agent == expected_agent_id)
+        changed = False
         updated = dict(entry)
-        updated["last_seen_arrival_id"] = arrival_id
+        if arrival_id and same_agent:
+            updated["last_seen_arrival_id"] = arrival_id
+            changed = True
+        if resumed_task_refs and (resumed_task_refs[0] or resumed_task_refs[1]):
+            resumed_ids, resumed_keys = resumed_task_refs
+            tasks = updated.get("tasks")
+            if isinstance(tasks, dict):
+                next_tasks = dict(tasks)
+                tasks_changed = False
+                for tid, rec in tasks.items():
+                    if not isinstance(rec, dict) or rec.get("state") != "waiting":
+                        continue
+                    task_agent = _nonempty_str(rec.get("agent_id")) or bound_agent
+                    if expected_agent_id is not None and task_agent != expected_agent_id:
+                        continue
+                    rec_key = _nonempty_str(rec.get("key"))
+                    if tid in resumed_ids or (rec_key and rec_key in resumed_keys):
+                        next_tasks[tid] = {**rec, "state": "working"}
+                        tasks_changed = True
+                if tasks_changed:
+                    updated["tasks"] = next_tasks
+                    changed = True
+        if not changed:
+            return doc
         updated["updated_at"] = time.time()
         current[session_id] = updated
         return _sessions_doc(doc, current)
@@ -1071,8 +1113,16 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     # Flush stdout before updating last_seen_arrival_id so a timeout kill replays rather than loses items.
     _emit_hook_context("UserPromptSubmit", _format_arrivals(body, dict_items, agent_name))
     newest_id = _newest_arrival_id(dict_items)
-    if newest_id and (deadline - time.monotonic()) >= 0.2:
-        _record_last_seen_arrival(paths["sessions"], session_id, mcp_url, newest_id, expected_agent_id=agent_id)
+    resumed_refs = _resumed_task_refs_from_arrivals(dict_items)
+    if (newest_id or resumed_refs[0] or resumed_refs[1]) and (deadline - time.monotonic()) >= 0.2:
+        _record_last_seen_arrival(
+            paths["sessions"],
+            session_id,
+            mcp_url,
+            newest_id,
+            expected_agent_id=agent_id,
+            resumed_task_refs=resumed_refs,
+        )
     return 0
 
 
@@ -1245,7 +1295,11 @@ def _task_lease_change(
         if tid and result.get("state") in HELD_TASK_STATES:
             return ("track", tid)
         return None
-    tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
+    tid = (
+        _nonempty_str(result.get("task_id"))
+        or _nonempty_str(result.get("from_task_id"))
+        or _nonempty_str(tool_input.get("task_id"))
+    )
     if not tid:
         return None
     state = result.get("state")
@@ -1257,6 +1311,10 @@ def _task_lease_change(
         if isinstance(state, str) and state not in HELD_TASK_STATES:
             return None
         return ("track", tid)
+    if bare_name == "propose_knowledge":
+        return ("refresh", tid)
+    if bare_name in ("ask_question", "ask_approval"):
+        return ("track", tid) if result.get("blocking") is True else ("refresh", tid)
     return ("track", tid)
 
 
@@ -1301,7 +1359,7 @@ def _apply_task_lease_change(
     now: float,
     result: dict[str, Any] | None = None,
     bare_name: str = "",
-) -> None:
+) -> bool:
     action, tid = lease_change
     raw_tasks = updated.get("tasks")
     tasks = dict(raw_tasks) if isinstance(raw_tasks, dict) else {}
@@ -1311,7 +1369,9 @@ def _apply_task_lease_change(
             updated["tasks"] = tasks
         else:
             updated.pop("tasks", None)
-        return
+        return True
+    if action == "refresh" and not isinstance(tasks.get(tid), dict):
+        return False
     was_empty = not tasks
     prev = tasks.get(tid) if isinstance(tasks.get(tid), dict) else {}
     task_agent_id = (
@@ -1348,10 +1408,12 @@ def _apply_task_lease_change(
         if bare_name == "start_task":
             state = _nonempty_str(result.get("state")) if result else None
             task_rec["state"] = state if state in HELD_TASK_STATES else "working"
-        elif bare_name in {"claim_task", "change_task"} and result:
-            state = _nonempty_str(result.get("state"))
+        elif bare_name in {"claim_task", "change_task", "add_checkpoint"}:
+            state = _nonempty_str(result.get("state")) if result else None
             if state in HELD_TASK_STATES:
                 task_rec["state"] = state
+            elif bare_name in {"change_task", "add_checkpoint"} and prev.get("state") == "waiting":
+                task_rec["state"] = "working"
         elif bare_name in {"ask_question", "ask_approval"} and result:
             if result.get("blocking") is True:
                 task_rec["state"] = "waiting"
@@ -1389,6 +1451,7 @@ def _apply_task_lease_change(
     updated["tasks"] = tasks
     if was_empty:
         updated["last_renewed_at"] = now
+    return True
 
 
 def _record_lorebay_tool_use(
@@ -1411,14 +1474,17 @@ def _record_lorebay_tool_use(
         input_session_id = _nonempty_str(parsed_input.get("session_id"))
         if input_session_id and input_session_id != session_id:
             return
-        newest_id = _newest_arrival_id(result.get("items"))
-        if session_id and newest_id:
+        items = result.get("items")
+        newest_id = _newest_arrival_id(items)
+        resumed_refs = _resumed_task_refs_from_arrivals(items)
+        if session_id and (newest_id or resumed_refs[0] or resumed_refs[1]):
             _record_last_seen_arrival(
                 paths["sessions"],
                 session_id,
                 mcp_url,
                 newest_id,
                 expected_agent_id=_nonempty_str(parsed_input.get("agent_id")),
+                resumed_task_refs=resumed_refs,
             )
         return
     tool_input = parsed_input if parsed_input is not None else {}
@@ -1454,9 +1520,15 @@ def _record_lorebay_tool_use(
             updated["start_cwd"] = entry_start if isinstance(entry_start, str) and entry_start.strip() else save_cwd
             now = time.time()
             updated["updated_at"] = now
+            applied = False
             if lease_change is not None:
-                _apply_task_lease_change(updated, lease_change, tool_input, fields, now, result, bare_name=bare_name)
-                _remove_task_from_other_sessions(current, session_id, mcp_url, lease_change[1])
+                applied = _apply_task_lease_change(
+                    updated, lease_change, tool_input, fields, now, result, bare_name=bare_name
+                )
+                if applied:
+                    _remove_task_from_other_sessions(current, session_id, mcp_url, lease_change[1])
+            if fields is None and not applied:
+                return doc
             current[session_id] = updated
             return _sessions_doc(doc, current)
 
