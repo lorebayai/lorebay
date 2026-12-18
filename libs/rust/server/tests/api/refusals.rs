@@ -13,13 +13,13 @@ use lorebay_auth::{AuthState, NoAccounts};
 use lorebay_config::SectionsError;
 use lorebay_core::{
     HostRequestKind, KindDecision, KindDecisionAsk, Refusal, RequestForm, RouteAsk, Write,
-    moment_fact_purge_functions,
+    moment_fact_purge_functions, personal_context_purge_function,
 };
 use lorebay_jobs::{Job, ProcessRole};
 use lorebay_notifications::{NotifierAdapter, core_types};
 use lorebay_problem::ErrorCode;
 use lorebay_server::{HostRoute, Listener, Server, ServerCommand, ServerConfig, ServerError};
-use lorebay_storage::purge_functions;
+use lorebay_storage::{StorageError, purge_functions};
 use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -499,6 +499,22 @@ async fn duplicate_purge_function_fails_startup_with_its_scope_kind_and_cause() 
             assert!(error.to_string().contains(item));
         }
     }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn host_personal_context_purge_function_fails_startup() {
+    let fixture = Fixture::new().await;
+    let error = Server::builder(fixture.config.clone())
+        .purge_functions(vec![personal_context_purge_function()])
+        .build()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<StorageError>(),
+        Some(StorageError::InvalidScope(_))
+    ));
+    assert!(error.to_string().contains("core.personal_context"));
     fixture.close().await;
 }
 

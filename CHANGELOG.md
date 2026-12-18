@@ -8,6 +8,18 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (schema):** `space_person` adds `context_owner`, `member` adds
+  human-only `context_revision`, `idempotency_run` adds `erasure_entry_id`,
+  storage `erasure_tombstones` and `purge_rows` checks allow
+  `personal_context`, and `m20261201_06_create_knowledge` adds
+  `space_personal_context` and `space_personal_context_proposal`. Recreate
+  development databases.
+- **Breaking (Library):** `lorebay_storage::ScopeKind` adds `PersonalContext`,
+  `PurgeRequest` adds `part`, `ErasureRegistry::new` refuses
+  `PersonalContext`, `RecordedOutcome` adds `erasure_entry_id`, and
+  `FreshItem::record` refuses an erasure entry ID. Adds
+  `ErasureRegistry::with_personal_context`,
+  `lorebay_core::personal_context_purge_function`, and `PersonalContextScope`.
 - A space's Files page now shows its latest results, opens All files
   (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
   stored file pages, renders recorded link cards at `.../files/F-<n>`, and

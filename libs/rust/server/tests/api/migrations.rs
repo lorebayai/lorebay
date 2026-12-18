@@ -566,6 +566,12 @@ async fn oss_migrations_create_exactly_the_listed_tables() {
         expected,
         OSS_TABLES.iter().map(|table| (*table).to_owned()).collect()
     );
+    assert_person_omits_name_folded(&database).await;
+    database.close().await.unwrap();
+    fixture.close().await;
+}
+
+async fn assert_person_omits_name_folded(database: &DatabaseConnection) {
     let tenant_id = Uuid::now_v7();
     let now = Utc::now().fixed_offset();
     database
@@ -577,17 +583,26 @@ async fn oss_migrations_create_exactly_the_listed_tables() {
         )
         .await
         .unwrap();
+    let cols = [
+        "id",
+        "tenant_id",
+        "username",
+        "name",
+        "context_owner",
+        "created_at",
+    ];
     assert!(
         database
             .execute(
                 Query::insert()
                     .into_table(Alias::new("space_person"))
-                    .columns(["id", "tenant_id", "username", "name", "created_at"].map(Alias::new))
+                    .columns(cols.map(Alias::new))
                     .values_panic([
                         Uuid::now_v7().into(),
                         tenant_id.into(),
                         "alice".into(),
                         "Alice".into(),
+                        Uuid::now_v7().into(),
                         now.into(),
                     ]),
             )
@@ -595,8 +610,6 @@ async fn oss_migrations_create_exactly_the_listed_tables() {
             .is_ok(),
         "previous-release writers omit name_folded"
     );
-    database.close().await.unwrap();
-    fixture.close().await;
 }
 
 #[tokio::test]

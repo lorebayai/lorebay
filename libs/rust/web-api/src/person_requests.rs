@@ -1084,6 +1084,7 @@ pub(crate) async fn submit<S: WebApiState>(
             RecordedOutcome {
                 status: 201_u16,
                 result_ids: ids,
+                erasure_entry_id: None,
             },
         ))
     })
@@ -1175,6 +1176,7 @@ pub(crate) async fn revise<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 201_u16,
             result_ids: vec![Uuid::parse_str(&revised.proposal_id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((revised, outcome))
     })
@@ -1266,6 +1268,7 @@ pub(crate) async fn approve<S: WebApiState>(
                         Uuid::parse_str(&path.proposal)
                             .map_err(|_| ApproveExit::Problem(ApiProblem::not_found()))?,
                     ],
+                    erasure_entry_id: None,
                 },
             )),
             ApprovePersonRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
@@ -1418,14 +1421,13 @@ pub(crate) async fn decline<S: WebApiState>(
     let response = match write_once(state.library(), call, async |write| {
         let request =
             reject_person_request(write, &caller, &space, &path.proposal, rejection).await?;
+        let id = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
         Ok::<_, ApiProblem>((
             request,
-            RecordedOutcome {
-                status: 200_u16,
-                result_ids: vec![
-                    Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?,
-                ],
-            },
+            RecordedOutcome::builder()
+                .status(200_u16)
+                .result_ids(vec![id])
+                .build(),
         ))
     })
     .await?
@@ -1658,6 +1660,7 @@ async fn withdraw_in<S: WebApiState>(
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((request, outcome))
     })

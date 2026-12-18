@@ -83,6 +83,17 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
     })
 }
 
+const ORG_PERSON_COLS: [&str; 8] = [
+    "id",
+    "tenant_id",
+    "username",
+    "name",
+    "name_folded",
+    "created_at",
+    "left",
+    "context_owner",
+];
+
 // The daemon has no setup-link issuer; this fixture links hosted accounts into its org.
 pub async fn link_org(server: &Server, account: &str, username: &str, role: &str) -> Result<()> {
     let database = server.open_database().await;
@@ -101,19 +112,11 @@ pub async fn link_org(server: &Server, account: &str, username: &str, role: &str
         .expr(Expr::value(person_name_search_key(username)))
         .expr(Expr::value(Utc::now().fixed_offset()))
         .expr(Expr::value(false))
+        .expr(Expr::value(Uuid::now_v7()))
         .from(Alias::new("space_tenant"))
         .and_where(Expr::col(Alias::new("slug")).eq("team"))
         .to_owned();
-    let columns = [
-        "id",
-        "tenant_id",
-        "username",
-        "name",
-        "name_folded",
-        "created_at",
-        "left",
-    ]
-    .map(Alias::new);
+    let columns = ORG_PERSON_COLS.map(Alias::new);
     let role = if role == "owner" { "admin" } else { "member" };
     transaction
         .execute(

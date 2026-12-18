@@ -1,25 +1,38 @@
+use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
-    BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRegistry, KeyRange, PurgeClass,
-    PurgeFunction, PurgeJob, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, erase,
+    BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, KeyRange,
+    PurgeClass, PurgeFunction, PurgeJob, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
+    covering_tombstones, erase, journal_entry, reapply_journal,
 };
-use lorebay_testkit::object_store::object_store;
+use lorebay_testkit::object_store::{LockMode, object_store};
 use sea_orm::ConnectionTrait;
 use sea_orm::DatabaseTransaction;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{TIMEOUT, local_store, store};
+use crate::helpers::{TIMEOUT, journal_store, local_store, store};
 
 use super::provider_meter;
-use super::support::{Fixture, Gate, count, drain, pending, scope, until, write_tx};
+use super::support::{
+    Fixture, Gate, count, drain, lose_entry, pending, scope, set_mark, until, write_tx,
+};
 
 type Calls = Arc<Mutex<Vec<(&'static str, Uuid, Option<String>)>>>;
+type PartCalls = Arc<Mutex<Vec<(&'static str, Option<Value>)>>>;
+type ReplayCalls = Arc<Mutex<Vec<(&'static str, Value)>>>;
+
+#[derive(Clone, Default)]
+struct ScriptLog {
+    calls: Calls,
+    parts: PartCalls,
+    replays: ReplayCalls,
+}
 
 enum Behavior {
     Fail(Vec<Uuid>),
@@ -28,7 +41,11 @@ enum Behavior {
 }
 struct Script {
     name: &'static str,
+    kind: ScopeKind,
+    cause: ErasureCause,
     calls: Calls,
+    parts: Option<PartCalls>,
+    replays: Option<ReplayCalls>,
     behavior: Behavior,
     gate: Option<(Uuid, Arc<Gate>)>,
 }
@@ -132,7 +149,11 @@ async fn purge_round_continues_after_failing_and_stalled_rows() {
             ),
             Arc::new(Script {
                 name: "b",
+                kind: ScopeKind::Version,
+                cause: ErasureCause::Erasure,
                 calls: calls.clone(),
+                parts: None,
+                replays: None,
                 behavior: Behavior::Stall(stalled.id),
                 gate: Some((stalled.id, gate.clone())),
             }),
@@ -165,15 +186,174 @@ async fn purge_round_continues_after_failing_and_stalled_rows() {
     fixture.db.close().await;
 }
 
+#[tokio::test]
+async fn registry_reserves_personal_context_for_one_function() {
+    let log = ScriptLog::default();
+    let reserved = script_for(
+        "core.personal_context",
+        ScopeKind::PersonalContext,
+        ErasureCause::Erasure,
+        &log,
+    );
+    assert!(matches!(
+        ErasureRegistry::new(vec![reserved.clone()], vec![]),
+        Err(StorageError::InvalidScope(_))
+    ));
+    let space_fn = script_for("shared.name", ScopeKind::Space, ErasureCause::Erasure, &log);
+    let registry = ErasureRegistry::new(vec![space_fn.clone()], vec![])
+        .unwrap()
+        .with_personal_context(reserved)
+        .unwrap();
+    let second = script_for(
+        "core.other",
+        ScopeKind::PersonalContext,
+        ErasureCause::Erasure,
+        &log,
+    );
+    assert!(matches!(
+        registry.with_personal_context(second),
+        Err(StorageError::InvalidScope(_))
+    ));
+    let wrong_cause = script_for(
+        "core.deletion",
+        ScopeKind::PersonalContext,
+        ErasureCause::Deletion,
+        &log,
+    );
+    let collides = script_for(
+        "shared.name",
+        ScopeKind::PersonalContext,
+        ErasureCause::Erasure,
+        &log,
+    );
+    for invalid in [space_fn.clone(), wrong_cause, collides] {
+        let base = ErasureRegistry::new(vec![space_fn.clone()], vec![]).unwrap();
+        assert!(matches!(
+            base.with_personal_context(invalid),
+            Err(StorageError::InvalidScope(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn personal_context_purge_reaches_only_the_reserved_function() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let service = object_store().await.unwrap();
+    let log = ScriptLog::default();
+    let reserved = script_for(
+        "core.personal_context",
+        ScopeKind::PersonalContext,
+        ErasureCause::Erasure,
+        &log,
+    );
+    let other_space = script_for("other.space", ScopeKind::Space, ErasureCause::Erasure, &log);
+    let other_version = script_for(
+        "other.version",
+        ScopeKind::Version,
+        ErasureCause::Erasure,
+        &log,
+    );
+    let registry = ErasureRegistry::new(vec![other_space, other_version], vec![])
+        .unwrap()
+        .with_personal_context(reserved)
+        .unwrap();
+    let target = Scope {
+        kind: ScopeKind::PersonalContext,
+        id: Uuid::now_v7(),
+    };
+    let item = private_erasure(target, Uuid::now_v7(), Uuid::now_v7(), PurgeClass::Hour);
+    let tx = write_tx(&fixture.db.database).await;
+    assert!(matches!(
+        erase(&tx, &registry, from_ref(&item), &ErasureParts::new()).await,
+        Err(StorageError::InvalidScope(_))
+    ));
+    let expected = json!([{"tag": "proposal"}]);
+    let parts = ErasureParts::from([
+        ("core.personal_context".to_owned(), expected.clone()),
+        ("other.version".to_owned(), json!({"n": 2})),
+    ]);
+    erase(&tx, &registry, &[item], &parts).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        covering_tombstones(&fixture.db.database, &[target])
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let job = job(&fixture, registry, store(&service).await);
+    sleep(Duration::from_secs(3)).await;
+    drain(&job, &fixture.db.runtime, &fixture.db.database).await;
+    assert_eq!(pending(&fixture.db.database).await, 0);
+    assert_eq!(
+        log.parts.lock().unwrap().clone(),
+        vec![
+            ("core.personal_context", Some(expected.clone())),
+            ("core.personal_context", Some(expected))
+        ]
+    );
+    fixture.db.close().await;
+}
+
+#[tokio::test]
+async fn journal_replay_runs_core_part_first_and_alone() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let service = object_store().await.unwrap();
+    let bucket = service
+        .locked_bucket(LockMode::Compliance, 42)
+        .await
+        .unwrap();
+    let blobs = journal_store(&service, Some(&bucket), Some(service.bucket())).await;
+    let log = ScriptLog::default();
+    let private_fn = script_for(
+        "z.private",
+        ScopeKind::PersonalContext,
+        ErasureCause::Erasure,
+        &log,
+    );
+    let other_fn = script_for("a.other", ScopeKind::Space, ErasureCause::Erasure, &log);
+    let registry = ErasureRegistry::new(vec![other_fn], vec![])
+        .unwrap()
+        .with_personal_context(private_fn)
+        .unwrap();
+    let (private_part, other_part) = (json!([{"tag": "owner"}]), json!({"other": 1}));
+    let parts = ErasureParts::from([
+        ("a.other".to_owned(), other_part.clone()),
+        ("z.private".to_owned(), private_part.clone()),
+    ]);
+    let private_scope = erase_and_lose_entry_only(&fixture, &*blobs, &registry, &parts).await;
+    assert_eq!(
+        reapply_journal(&fixture.db.runtime, &*blobs, &registry)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        log.replays.lock().unwrap().clone(),
+        vec![("z.private", private_part), ("a.other", other_part)]
+    );
+    let tombstones = covering_tombstones(&fixture.db.database, &[private_scope])
+        .await
+        .unwrap();
+    assert_eq!(tombstones.len(), 1);
+    assert_eq!(
+        reapply_journal(&fixture.db.runtime, &*blobs, &registry)
+            .await
+            .unwrap(),
+        0
+    );
+    fixture.db.close().await;
+}
+
 impl PurgeFunction for Script {
     fn name(&self) -> &'static str {
         self.name
     }
     fn scope_kind(&self) -> ScopeKind {
-        ScopeKind::Version
+        self.kind
     }
     fn cause(&self) -> ErasureCause {
-        ErasureCause::Erasure
+        self.cause
     }
     fn split<'a>(
         &'a self,
@@ -207,6 +387,12 @@ impl PurgeFunction for Script {
                 request.scope.id,
                 request.from.map(str::to_owned),
             ));
+            if let Some(parts) = &self.parts {
+                parts
+                    .lock()
+                    .unwrap()
+                    .push((self.name, request.part.cloned()));
+            }
             if let Behavior::Fail(ids) = &self.behavior
                 && ids.contains(&request.scope.id)
             {
@@ -231,19 +417,94 @@ impl PurgeFunction for Script {
     fn replay<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
-        _part: &'a Value,
+        part: &'a Value,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
-        async { Ok(()) }.boxed()
+        async move {
+            if let Some(replays) = &self.replays {
+                replays.lock().unwrap().push((self.name, part.clone()));
+            }
+            Ok(())
+        }
+        .boxed()
     }
 }
 
 fn script(name: &'static str, calls: Calls, behavior: Behavior) -> Arc<dyn PurgeFunction> {
     Arc::new(Script {
         name,
+        kind: ScopeKind::Version,
+        cause: ErasureCause::Erasure,
         calls,
+        parts: None,
+        replays: None,
         behavior,
         gate: None,
     })
+}
+
+fn script_for(
+    name: &'static str,
+    kind: ScopeKind,
+    cause: ErasureCause,
+    log: &ScriptLog,
+) -> Arc<dyn PurgeFunction> {
+    Arc::new(Script {
+        name,
+        kind,
+        cause,
+        calls: log.calls.clone(),
+        parts: Some(log.parts.clone()),
+        replays: Some(log.replays.clone()),
+        behavior: Behavior::Run,
+        gate: None,
+    })
+}
+
+fn private_erasure(scope: Scope, tenant_id: Uuid, space_id: Uuid, class: PurgeClass) -> Erasure {
+    Erasure {
+        scope,
+        tenant_id: Some(tenant_id),
+        space_id: Some(space_id),
+        cause: ErasureCause::Erasure,
+        class,
+    }
+}
+
+async fn erase_and_lose_entry_only(
+    fixture: &Fixture,
+    blobs: &dyn BlobStore,
+    registry: &ErasureRegistry,
+    parts: &ErasureParts,
+) -> Scope {
+    let (tenant_id, space_id) = (Uuid::now_v7(), Uuid::now_v7());
+    let private_scope = Scope {
+        kind: ScopeKind::PersonalContext,
+        id: Uuid::now_v7(),
+    };
+    let erasures = [
+        private_erasure(private_scope, tenant_id, space_id, PurgeClass::Hour),
+        erasure(Scope {
+            kind: ScopeKind::Space,
+            id: space_id,
+        }),
+    ];
+    let tx = write_tx(&fixture.db.database).await;
+    let record = erase(&tx, registry, &erasures, parts).await.unwrap();
+    tx.commit().await.unwrap();
+    let entry_only = ErasureRecord {
+        entry_id: record.entry_id,
+        tombstone_ids: vec![],
+    };
+    journal_entry(&fixture.db.runtime, blobs, &entry_only)
+        .await
+        .unwrap();
+    lose_entry(&fixture.db.database, &record, &[]).await;
+    set_mark(
+        &fixture.db.database,
+        SystemTime::now() - Duration::from_secs(60),
+    )
+    .await;
+    private_scope
 }
 fn erasure(scope: Scope) -> Erasure {
     Erasure {

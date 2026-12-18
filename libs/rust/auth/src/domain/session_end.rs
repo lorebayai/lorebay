@@ -61,6 +61,7 @@ pub(crate) async fn end_sessions_keyed(
                 &RecordedOutcome {
                     status: 200,
                     result_ids: ids,
+                    erasure_entry_id: None,
                 },
             )
             .await?;
