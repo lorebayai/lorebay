@@ -59,6 +59,11 @@
   justify-content: end;
   padding: var(--space-xs) var(--space-md);
 }
+.pager > span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
 .pageFailed {
   justify-content: end;
   padding: 0 var(--space-md) var(--space-sm);
@@ -90,9 +95,21 @@
 .taskMark[data-tone="good"] {
   color: var(--color-primary);
 }
+.page[data-phone] .pager {
+  justify-content: space-between;
+}
+.page[data-phone] .pageFailed {
+  justify-content: start;
+}
+.page[data-phone] .pageFailed button {
+  --link-touch-hit-area: "";
+}
 @media (width < 640px) {
   .pager {
     justify-content: space-between;
+  }
+  .pageFailed {
+    justify-content: start;
   }
   .pager > button {
     min-block-size: var(--space-target-touch);

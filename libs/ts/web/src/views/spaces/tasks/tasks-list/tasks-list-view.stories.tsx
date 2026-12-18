@@ -1,4 +1,4 @@
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -482,4 +482,143 @@ export const SelectedTaskPromptCopyRefused: Story = {
       await page.findByLabelText("Selected task prompt to copy by hand"),
     ).toHaveTextContent(/Start a new task linked to/u);
   },
+};
+
+export const ToReviewAndReturned: Story = {
+  name: "To review and Returned",
+  args: { state: "reviews-returned" },
+  play: async ({ canvas, userEvent }) => {
+    await expect(await canvas.findByText(/oldest 5 days/u)).toBeVisible();
+    await expect(
+      await canvas.findByText("Link to the Crew plan sheet before sharing."),
+    ).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "+ 4 more" }),
+    );
+    await expect(
+      await canvas.findByRole("button", { name: "Show fewer" }),
+    ).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Show fewer" }),
+    );
+    await expect(
+      await canvas.findByRole("button", { name: "+ 4 more" }),
+    ).toBeVisible();
+  },
+};
+
+export const ToReviewAndReturnedPhone: Story = {
+  ...ToReviewAndReturned,
+  name: "To review and Returned on a phone",
+  args: { state: "reviews-returned", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ToReviewSingleQueue: Story = {
+  name: "To review, single queue",
+  args: { state: "reviews-single" },
+  play: async ({ canvas }) => {
+    await expect(
+      await canvas.findByRole("button", { name: "+ 4 more, oldest first" }),
+    ).toBeVisible();
+  },
+};
+
+export const ToReviewSingleQueuePhone: Story = {
+  ...ToReviewSingleQueue,
+  name: "To review, single queue on a phone",
+  args: { state: "reviews-single", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MoreThanTwentyReviews: Story = {
+  name: "More than twenty reviews",
+  args: { state: "reviews-41" },
+  play: async ({ canvas }) => {
+    await expect(
+      await canvas.findByText(/oldest 5 days or more/u),
+    ).toBeVisible();
+    await expect(await canvas.findByText("1–20 of 41")).toBeVisible();
+  },
+};
+
+export const MoreThanTwentyReviewsPhone: Story = {
+  ...MoreThanTwentyReviews,
+  name: "More than twenty reviews on a phone",
+  args: { state: "reviews-41", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MoreThanTwentyReviewsPaging: Story = {
+  name: "More than twenty reviews · paging",
+  args: { state: "reviews-41-paging" },
+  play: async ({ canvas, userEvent }) => {
+    await expect(
+      await canvas.findByText(/oldest 5 days or more/u),
+    ).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "+ 39 more" }),
+    );
+    await waitFor(async () => {
+      await expect(canvas.getByText("1–20 of 41")).toBeVisible();
+    });
+    await userEvent.click(await canvas.findByRole("button", { name: "Next" }));
+    await expect(
+      await canvas.findByText("Couldn’t load more tasks."),
+    ).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Try again" }),
+    );
+    await expect(await canvas.findByText("21–40 of 41")).toBeVisible();
+    await userEvent.click(await canvas.findByRole("button", { name: "Next" }));
+    await expect(await canvas.findByText("41–41 of 41")).toBeVisible();
+    await expect(await canvas.findByText(/oldest 9 days$/u)).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Previous" }),
+    );
+    await expect(await canvas.findByText("21–40 of 41")).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Show fewer" }),
+    );
+    await expect(
+      await canvas.findByRole("button", { name: "+ 39 more" }),
+    ).toBeVisible();
+  },
+};
+
+export const TwentyTwoReviewsPaging: Story = {
+  name: "Twenty-two reviews · paging",
+  args: { state: "reviews-22-paging" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "+ 20 more" }),
+    );
+    await waitFor(async () => {
+      await expect(canvas.getByText("1–20 of 22")).toBeVisible();
+    });
+    await userEvent.click(await canvas.findByRole("button", { name: "Next" }));
+    await expect(
+      await canvas.findByText("Couldn’t load more tasks."),
+    ).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Try again" }),
+    );
+    await expect(await canvas.findByText("21–22 of 22")).toBeVisible();
+    await expect(await canvas.findByText(/oldest 7 days$/u)).toBeVisible();
+  },
+};
+
+export const ToReviewGroup: Story = {
+  name: "To review group",
+  args: { state: "reviews-group" },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText("1–20 of 41")).toBeVisible();
+  },
+};
+
+export const ToReviewGroupPhone: Story = {
+  ...ToReviewGroup,
+  name: "To review group on a phone",
+  args: { state: "reviews-group", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

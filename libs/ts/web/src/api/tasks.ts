@@ -24,6 +24,13 @@ export const taskStates = [
   "canceled",
 ] as const;
 
+const taskReviewStates = [
+  "unreviewed",
+  "changes_requested",
+  "accepted",
+  "declined",
+] as const;
+
 const taskWaitingRequest = z.object({
   id: z.string(),
   key: z.string(),
@@ -37,6 +44,11 @@ const taskSummary = z.object({
   key: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
+  attempt: z.number().int().positive(),
+  review: z.enum(taskReviewStates).nullable(),
+  review_words: z.string().nullable(),
+  review_reason: z.string().nullable(),
+  review_revision: z.number().int().nonnegative().nullable(),
   state_reason: z.string().nullable(),
   state_changed_at: z.string(),
   group: z.enum(taskGroupNames).nullable(),
@@ -46,7 +58,7 @@ const taskSummary = z.object({
   planner: z.string().nullable(),
   planner_agent_name: z.string().nullable(),
   last_activity_at: z.string(),
-  review_request: taskWaitingRequest.nullable().optional(),
+  review_request: taskWaitingRequest.nullable(),
   waiting_request: taskWaitingRequest.nullish(),
   latest_checkpoint: z
     .object({ headline: z.string(), at: z.string() })

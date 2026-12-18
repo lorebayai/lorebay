@@ -686,6 +686,129 @@ const worstCaseTasks: Task[] = [
   },
 ];
 
+const reviewTopics = [
+  [
+    "Annual invoice table",
+    "Check annual license rates against the price list.",
+  ],
+  [
+    "Support escalation checklist",
+    "Verify response targets for enterprise accounts.",
+  ],
+  ["Onboarding email footer", "Confirm the help center link resolves cleanly."],
+  [
+    "Partner portal release notes",
+    "Review trial length wording for team leads.",
+  ],
+  ["Account export CSV headers", "Confirm column labels match support macros."],
+  [
+    "Team renewal invoice PDF",
+    "Check tax line alignment before customer send.",
+  ],
+  ["Plan comparison matrix", "Confirm member limits for Starter and Crew."],
+  ["Admin audit log guide", "Verify retention examples before publishing."],
+] as const;
+
+const reviewSubjects = [
+  ["Harbor", "Miles Carter"],
+  ["Quill", "Priya Nair"],
+  ["Lark", viewer],
+] as const;
+
+function reviewMinutesLabel(minutes: number) {
+  if (minutes >= 1440) return `${String(Math.floor(minutes / 1440))} d`;
+  if (minutes >= 60) return `${String(Math.floor(minutes / 60))} h`;
+  return `${String(minutes)} min`;
+}
+
+function scaledReviewTasks(
+  total: number,
+  mode: "mixed" | "single" | "non-reader",
+): Task[] {
+  return Array.from({ length: total }, (_, index): Task => {
+    const [agentName, sponsor] =
+      reviewSubjects[index % reviewSubjects.length] ?? reviewSubjects[0];
+    const [baseTitle, reason] =
+      reviewTopics[index % reviewTopics.length] ?? reviewTopics[0];
+    const suffix =
+      index >= reviewTopics.length ? ` · batch ${String(index + 1)}` : "";
+    let waiter = viewer;
+    let waiterId = "elena";
+    let minutes = Math.max(15, 7200 - index * 90);
+    if (mode === "non-reader") {
+      waiter = "Priya Nair";
+      waiterId = "priya";
+    } else if (mode === "mixed") {
+      const readerLimit =
+        total > 24
+          ? 25
+          : total === 22
+            ? 2
+            : total === 21
+              ? 10
+              : Math.ceil(total / 2);
+      if (index >= readerLimit) {
+        const alt = index % 2 === 0;
+        waiter = alt ? "Priya Nair" : "Miles Carter";
+        waiterId = alt ? "priya" : "miles";
+        if (total > 24 && index === readerLimit) minutes = 12960;
+        else if (total === 22 && index === total - 1) minutes = 10080;
+      }
+    }
+    const key = "T-" + String(800 + index);
+    return {
+      id: key,
+      spaceId: "crew",
+      key,
+      title: `${baseTitle}${suffix}`,
+      reason,
+      agent: agentName,
+      sponsor,
+      group: "review",
+      status: "to review",
+      goal: index % 2 === 0 ? "G-1" : "G-5",
+      waiter,
+      waiterId,
+      ask: reason,
+      age: reviewMinutesLabel(minutes),
+      minutes,
+    };
+  });
+}
+
+const extraSixReviews: Task[] = [
+  {
+    id: "T-69",
+    spaceId: "crew",
+    key: "T-69",
+    title: "Billing page plan comparison",
+    reason: "Confirm annual discount copy matches finance approval.",
+    agent: "Quill",
+    sponsor: "Miles Carter",
+    group: "review",
+    status: "to review",
+    goal: "G-1",
+    waiter: "Miles Carter",
+    age: "45 min",
+    minutes: 45,
+  },
+  {
+    id: "T-70",
+    spaceId: "crew",
+    key: "T-70",
+    title: "Partner FAQ redirect list",
+    reason: "Check help URLs before publishing the launch index.",
+    agent: "Lark",
+    sponsor: viewer,
+    group: "review",
+    status: "to review",
+    goal: "G-1",
+    waiter: viewer,
+    age: "12 min",
+    minutes: 12,
+  },
+];
+
 function initialTasks(worst: boolean, state: string): Task[] {
   if (state.startsWith("empty") && state !== "empty-column") return [];
   if (state === "ops-working") return [...otherSpaceTasks];
@@ -709,8 +832,48 @@ function initialTasks(worst: boolean, state: string): Task[] {
             waiter: undefined,
             ask: undefined,
           }
-        : addPaneDetails(task),
+        : state === "reviews-returned" && task.key === "T-66"
+          ? {
+              ...task,
+              reviewActor: undefined,
+              reviewReason: "Link to the Crew plan sheet before sharing.",
+              reason: "Link to the Crew plan sheet before sharing.",
+            }
+          : addPaneDetails(task),
     );
+  if (state === "reviews-returned") {
+    return [...records, ...extraSixReviews.map((task) => addPaneDetails(task))];
+  }
+  if (state === "reviews-single") {
+    return [
+      ...records,
+      ...extraSixReviews.map((task) => addPaneDetails(task)),
+    ].map((task) =>
+      task.group === "review" ? { ...task, waiter: viewer } : task,
+    );
+  }
+  const scaledCounts: Record<
+    string,
+    [number, "mixed" | "single" | "non-reader"]
+  > = {
+    "reviews-1": [1, "mixed"],
+    "reviews-2": [2, "mixed"],
+    "reviews-20": [20, "mixed"],
+    "reviews-21": [21, "mixed"],
+    "reviews-22-paging": [22, "mixed"],
+    "reviews-41": [41, "mixed"],
+    "reviews-41-paging": [41, "mixed"],
+    "reviews-group": [41, "mixed"],
+    "reviews-non-reader": [25, "non-reader"],
+  };
+  const scaled = scaledCounts[state];
+  if (scaled) {
+    const [count, mode] = scaled;
+    return [
+      ...records.filter((task) => task.group !== "review"),
+      ...scaledReviewTasks(count, mode),
+    ];
+  }
   if (state === "two-waiters") {
     const next: Ask = {
       taskId: "T-22",
