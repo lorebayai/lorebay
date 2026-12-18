@@ -23,8 +23,8 @@ use lorebay_core::{
     accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_outline, read_review_outcome, read_task, read_task_by_id,
-    read_task_history, read_task_verdict, read_verified_item, renew_task_claim,
-    return_task as core_return_task, review_task, validate_agent_session_key, verify_task,
+    read_task_history, read_task_verdict, read_verified_item, return_task as core_return_task,
+    review_task, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -42,10 +42,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::WebApiState;
-use crate::extract::{
-    ApiJson, ApiPath, ApiQuery, NamespaceCaller, NamespaceScopeCaller, OptionalApiJson,
-    check_departure_notice,
-};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::{api_items, api_page, page_options};
@@ -263,23 +260,6 @@ pub(crate) struct VerifyTaskPath {
     pub(crate) space: String,
     pub(crate) task: Secret<String>,
     pub(crate) item: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ClaimTaskRequest {
-    #[serde(default)]
-    #[builder(default = false)]
-    renew: bool,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[schema(nullable = false)]
-    #[builder(default = None)]
-    session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -2290,18 +2270,14 @@ pub(crate) async fn change<S: WebApiState>(
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
-    request_body = Option<ClaimTaskRequest>,
     responses(
         (status = 200, body = WriteResult<TaskResponse>),
-        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "task.held; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -2312,23 +2288,19 @@ pub(crate) async fn change<S: WebApiState>(
 )]
 pub(crate) async fn claim<S: WebApiState>(
     State(state): State<S>,
-    NamespaceScopeCaller(caller): NamespaceScopeCaller,
+    NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
-    OptionalApiJson(request): OptionalApiJson<ClaimTaskRequest>,
 ) -> Result<Json<WriteResult<TaskResponse>>, ApiProblem> {
-    let caller = prepare_claim_caller(&state, caller, &request).await?;
+    caller.agent()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim",
         ids,
     );
-    let digest = request.renew.then(|| ClaimRenewDigest {
-        renew: true,
-        session: caller.holding_session(),
-    });
-    let keyed = keyed_write(&caller, key, call, digest.as_ref())?;
+    let holding_session = caller.holding_session();
+    let keyed = keyed_write(&caller, key, call, Some(&holding_session))?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
@@ -2340,11 +2312,7 @@ pub(crate) async fn claim<S: WebApiState>(
         task_id: &task_id,
     };
     let written = write_once(state.library(), call, async |write| {
-        let task = if request.renew {
-            renew_task_claim(write, &caller, target).await?
-        } else {
-            claim_task(write, &caller, target).await?
-        };
+        let task = claim_task(write, &caller, target).await?;
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![
@@ -3622,34 +3590,4 @@ pub(crate) async fn resolve_task_write<S: WebApiState>(
         task_record(&task)?,
     ];
     Ok((read.space.id, task, ids))
-}
-
-#[derive(Clone, Debug, Serialize)]
-struct ClaimRenewDigest<'a> {
-    renew: bool,
-    session: Option<(Uuid, &'a str)>,
-}
-
-async fn prepare_claim_caller<S: WebApiState>(
-    state: &S,
-    mut caller: Caller,
-    request: &ClaimTaskRequest,
-) -> Result<Caller, ApiProblem> {
-    if !request.renew {
-        check_departure_notice(state, &caller).await?;
-    }
-    caller.agent()?;
-    if !request.renew && request.session_id.is_some() {
-        return Err(ApiProblem::invalid(
-            "session_id",
-            "invalid",
-            "Send session_id only with renew.",
-        ));
-    }
-    let Some(session_id) = request.session_id.as_deref() else {
-        return Ok(caller);
-    };
-    validate_agent_session_key(Some(session_id))?;
-    caller.agent_session_key = Some(session_id.to_owned());
-    Ok(caller)
 }

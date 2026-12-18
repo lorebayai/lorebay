@@ -268,8 +268,8 @@ fn add_checkpoint() -> (ToolName, Tool) {
 fn claim_task() -> (ToolName, Tool) {
     tool(
         ToolName::ClaimTask,
-        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Set renew to true for a tool-use renewal: it renews only a lease the calling session holds, moves no lease, records no task.claimed, returns no arrivals, and changes nothing for any other task. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. Returns state, holder, planner, attempt, and return_reason when returned.",
-        json!({"task_id":{"type":"string"}, "renew":{"type":"boolean", "default":false}}),
+        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. Returns state, holder, planner, attempt, and return_reason when returned.",
+        json!({"task_id":{"type":"string"}}),
         &["task_id"],
         false,
     )

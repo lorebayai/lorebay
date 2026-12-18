@@ -1244,13 +1244,13 @@ async fn upload_file_completion_by_another_session_returns_task_id() {
     .await;
     assert_eq!(file["task_id"], task["task_id"]);
     assert_eq!(file["task_title"], "Cross-session upload");
-    let renewed = call(
+    let read = call(
         &server,
         &agent,
-        "claim_task",
-        json!({"task_id": file["task_id"], "renew": true, "session_id": "session-b"}),
+        "get_task",
+        json!({"task_id": file["task_id"]}),
     )
     .await;
-    assert_eq!(renewed["state"], "working");
+    assert_eq!(read["state"], "working");
     server.stop().await;
 }

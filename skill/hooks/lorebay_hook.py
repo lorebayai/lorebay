@@ -6,6 +6,7 @@ if sys.version_info < (3, 11):
 
 from collections.abc import Callable
 from contextlib import contextmanager
+import base64
 import ctypes
 from datetime import datetime
 import fcntl
@@ -16,6 +17,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import ssl
 import subprocess
@@ -37,13 +39,30 @@ DISCOVERY_TTL_SECONDS = 3600.0
 RENEWAL_INTERVAL_SECONDS = 300.0
 # Exceeds REQUEST_DEADLINE_SECONDS so parallel tool calls deduplicate without locking out a crashed worker.
 RENEWAL_IN_FLIGHT_SECONDS = 10.0
+MINT_IN_FLIGHT_SECONDS = 10.0
 MAX_SESSIONS = 128
+MAX_REPO_AGENTS = 128
 GIT_TIMEOUT_SECONDS = 0.5
 STOP_REMINDER_COOLDOWN_SECONDS = 1800.0
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MCP_PROTOCOL_VERSION = "2026-07-28"
 LOREBAY_TOOL_RE = re.compile(r"^mcp__.*lorebay__.*$")
 STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s*$", re.IGNORECASE)
+CHOOSE_CMD_RE = re.compile(r"^\s*[/$]lorebay:choose(?:\s+(.*?))?\s*$", re.IGNORECASE)
+CLEAR_CHOICE_CMD_RE = re.compile(r"^\s*[/$]lorebay:clear-choice(?:\s+(.*?))?\s*$", re.IGNORECASE)
+CHOICE_FIELDS = (
+    "agent_id",
+    "agent_name",
+    "space_id",
+    "space_slug",
+    "tenant",
+    "namespace",
+    "server",
+    "confirmed",
+)
+CHOICE_SNAPSHOT_FIELDS = ("agent_id", "agent_name", "space_id", "space_slug", "server")
+USER_QUESTION_TOOLS = frozenset({"AskUserQuestion"})
+_UNSET = object()
 
 
 class _DeadlineExceeded(Exception):
@@ -85,6 +104,7 @@ SERVER_SCOPED_FIELDS = (
     "space_slug",
     "tenant",
     "namespace",
+    "confirmed",
     "tasks",
     "last_renewed_at",
     "renewal_in_flight_until",
@@ -261,15 +281,16 @@ def detect_harness() -> str | None:
 
 
 def state_paths(harness: str) -> dict[str, Path]:
+    names = ("choices", "sessions", "circuit", "discovery", "renewal")
     if harness == "claude":
         plugin_data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
         if plugin_data:
             base = Path(plugin_data)
-            return {name: base / f"{name}.json" for name in ("choices", "sessions", "circuit", "discovery")}
+            return {name: base / f"{name}.json" for name in names}
         base = claude_config_dir()
     else:
         base = codex_home()
-    return {name: base / f"lorebay-{name}.json" for name in ("choices", "sessions", "circuit", "discovery")}
+    return {name: base / f"lorebay-{name}.json" for name in names}
 
 
 def read_mcp_url(harness: str) -> str | None:
@@ -554,16 +575,23 @@ def git_locations(cwd: str, timeout: float = GIT_TIMEOUT_SECONDS) -> tuple[str, 
     return repo_root, worktree_root
 
 
+def _has_choice_fields(entry: dict[str, Any]) -> bool:
+    return any(_nonempty_str(entry.get(key)) is not None for key in CHOICE_SNAPSHOT_FIELDS)
+
+
 def longest_folder_match(
     folders: dict[str, Any],
     real_cwd: str,
     min_root: str | None = None,
+    require_choice: bool = False,
 ) -> tuple[str, dict[str, Any]] | None:
     target = Path(real_cwd)
     boundary = Path(min_root) if min_root else None
     best: tuple[int, str, dict[str, Any]] | None = None
     for raw_key, entry in folders.items():
         if not isinstance(raw_key, str) or not raw_key.strip() or not isinstance(entry, dict):
+            continue
+        if require_choice and not _has_choice_fields(entry):
             continue
         folder = Path(os.path.realpath(raw_key))
         if boundary is not None and folder != boundary and boundary not in folder.parents:
@@ -575,19 +603,27 @@ def longest_folder_match(
     return (best[1], best[2]) if best else None
 
 
-def _find_repo_entry(repos: dict[str, Any], repo_root: str) -> tuple[str, dict[str, Any]] | None:
-    direct = repos.get(repo_root)
+def _find_entry_by_realpath(entries: dict[str, Any], target_path: str) -> tuple[str, dict[str, Any]] | None:
+    direct = entries.get(target_path)
     if isinstance(direct, dict):
-        return repo_root, direct
-    for raw_key, candidate in repos.items():
+        return target_path, direct
+    for raw_key, candidate in entries.items():
         if (
             isinstance(raw_key, str)
             and raw_key.strip()
             and isinstance(candidate, dict)
-            and os.path.realpath(raw_key) == repo_root
+            and os.path.realpath(raw_key) == target_path
         ):
             return raw_key, candidate
     return None
+
+
+def _find_repo_entry(repos: dict[str, Any], repo_root: str) -> tuple[str, dict[str, Any]] | None:
+    return _find_entry_by_realpath(repos, repo_root)
+
+
+def _find_folder_entry(folders: dict[str, Any], real_cwd: str) -> tuple[str, dict[str, Any]] | None:
+    return _find_entry_by_realpath(folders, real_cwd)
 
 
 def _git_locations_for_cwd(real_cwd: str, deadline: float | None = None) -> tuple[str, str] | None:
@@ -599,30 +635,117 @@ def _git_locations_for_cwd(real_cwd: str, deadline: float | None = None) -> tupl
     return git_locations(real_cwd, timeout=min(GIT_TIMEOUT_SECONDS, remaining))
 
 
+def resolve_saved_choice_entry(
+    choices: dict[str, Any],
+    real_cwd: str,
+    mcp_url: str,
+    deadline: float | None = None,
+    git_loc: Any = _UNSET,
+) -> tuple[str, str, dict[str, Any]] | None:
+    if git_loc is _UNSET:
+        git_loc = _git_locations_for_cwd(real_cwd, deadline=deadline)
+    repo_root, worktree_root = git_loc if git_loc else (None, None)
+
+    folders = choices.get("folders")
+    if isinstance(folders, dict):
+        saved_folders = {
+            k: v
+            for k, v in folders.items()
+            if isinstance(v, dict) and _normalize_url(v.get("server")) and _has_choice_fields(v)
+        }
+        matched = longest_folder_match(saved_folders, real_cwd, min_root=worktree_root, require_choice=True)
+        if matched is not None:
+            key, entry = matched
+            return ("folders", key, entry) if _normalize_url(entry.get("server")) == mcp_url else None
+    repos = choices.get("repositories")
+    if repo_root and isinstance(repos, dict):
+        found = _find_repo_entry(repos, repo_root)
+        if (
+            found is not None
+            and _has_choice_fields(found[1])
+            and _normalize_url(found[1].get("server")) == mcp_url
+        ):
+            return ("repositories", found[0], found[1])
+    return None
+
+
 def resolve_saved_choice(
     choices: dict[str, Any],
     real_cwd: str,
     mcp_url: str,
     deadline: float | None = None,
 ) -> dict[str, Any] | None:
-    git_loc = _git_locations_for_cwd(real_cwd, deadline=deadline)
-    repo_root, worktree_root = git_loc if git_loc else (None, None)
+    found = resolve_saved_choice_entry(choices, real_cwd, mcp_url, deadline=deadline)
+    return found[2] if found is not None else None
 
-    folders = choices.get("folders")
-    if isinstance(folders, dict):
-        saved_folders = {
-            k: v for k, v in folders.items() if isinstance(v, dict) and _normalize_url(v.get("server"))
-        }
-        matched = longest_folder_match(saved_folders, real_cwd, min_root=worktree_root)
-        if matched is not None:
-            entry = matched[1]
-            return entry if _normalize_url(entry.get("server")) == mcp_url else None
-    repos = choices.get("repositories")
-    if repo_root and isinstance(repos, dict):
-        found = _find_repo_entry(repos, repo_root)
-        if found is not None and _normalize_url(found[1].get("server")) == mcp_url:
-            return found[1]
-    return None
+
+def _snapshot_of(entry: dict[str, Any]) -> dict[str, Any]:
+    snap: dict[str, Any] = {}
+    for field in CHOICE_SNAPSHOT_FIELDS:
+        val = _nonempty_str(entry.get(field))
+        if val is not None:
+            snap[field] = _normalize_url(val) if field == "server" else val
+    return snap
+
+
+def _set_choice_snapshot(doc: dict[str, Any], scope: str, raw_key: str, entry: dict[str, Any] | None) -> None:
+    raw_snaps = doc.get("snapshots")
+    snapshots = dict(raw_snaps) if isinstance(raw_snaps, dict) else {}
+    repos = doc.get("repositories") if isinstance(doc.get("repositories"), dict) else {}
+    folders = doc.get("folders") if isinstance(doc.get("folders"), dict) else {}
+    valid_keys = {f"repositories:{k}" for k in repos} | {f"folders:{k}" for k in folders}
+    snapshots = {k: v for k, v in snapshots.items() if k in valid_keys and isinstance(v, dict)}
+    scope_key = f"{scope}:{raw_key}"
+    if entry is None or not _has_choice_fields(entry):
+        snapshots.pop(scope_key, None)
+    else:
+        snapshots[scope_key] = _snapshot_of(entry)
+    if snapshots:
+        doc["snapshots"] = snapshots
+    else:
+        doc.pop("snapshots", None)
+
+
+def _detect_choice_edit(
+    scope_key: str,
+    entry: dict[str, Any],
+    snapshots: dict[str, Any],
+) -> tuple[bool, bool, str | None, bool, str | None, bool]:
+    snap = snapshots.get(scope_key)
+    cur = _snapshot_of(entry)
+    manually_edited = (isinstance(snap, dict) and cur != snap) or (snap is None)
+    is_confirmed = (entry.get("confirmed") is True) or manually_edited
+
+    agent_id = _nonempty_str(entry.get("agent_id"))
+    agent_name = _nonempty_str(entry.get("agent_name"))
+    if (
+        manually_edited
+        and isinstance(snap, dict)
+        and agent_name != _nonempty_str(snap.get("agent_name"))
+        and agent_id == _nonempty_str(snap.get("agent_id"))
+    ):
+        agent_spec = agent_name
+        agent_needs_resolve = bool(agent_spec)
+    elif agent_id:
+        agent_spec = agent_id
+        agent_needs_resolve = False
+    elif agent_name:
+        agent_spec = agent_name
+        agent_needs_resolve = True
+    else:
+        agent_spec = None
+        agent_needs_resolve = False
+
+    space_id = _nonempty_str(entry.get("space_id"))
+    space_slug = _nonempty_str(entry.get("space_slug"))
+    space_edited = bool(
+        manually_edited
+        and isinstance(snap, dict)
+        and space_slug != _nonempty_str(snap.get("space_slug"))
+        and space_id == _nonempty_str(snap.get("space_id"))
+    )
+    space_spec = space_slug if space_edited else (space_id or space_slug)
+    return is_confirmed, manually_edited, agent_spec, agent_needs_resolve, space_spec, space_edited
 
 
 def prune_sessions(sessions: dict[str, Any]) -> dict[str, Any]:
@@ -635,6 +758,47 @@ def prune_sessions(sessions: dict[str, Any]) -> dict[str, Any]:
 
 def _sessions_doc(doc: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     return {**doc, "version": 1, "sessions": prune_sessions(current)}
+
+
+def _prune_repo_agents(repo_agents: dict[str, Any]) -> dict[str, Any]:
+    items = [(k, v) for k, v in repo_agents.items() if isinstance(k, str) and isinstance(v, dict)]
+    if len(items) <= MAX_REPO_AGENTS:
+        return dict(items)
+    items.sort(key=lambda pair: float(pair[1].get("updated_at", 0)), reverse=True)
+    return dict(items[:MAX_REPO_AGENTS])
+
+
+def _record_repo_agent(
+    doc: dict[str, Any],
+    mcp_url: str,
+    repo_root: str | None,
+    agent_id: str | None,
+    now: float,
+) -> None:
+    if not repo_root or not agent_id:
+        return
+    raw = doc.get("repo_agents")
+    repo_agents = dict(raw) if isinstance(raw, dict) else {}
+    key = f"{mcp_url}|{repo_root}"
+    existing = repo_agents.get(key) if isinstance(repo_agents.get(key), dict) else {}
+    raw_list = existing.get("agents")
+    agents = [a for a in raw_list if isinstance(a, str) and a] if isinstance(raw_list, list) else []
+    if agent_id not in agents:
+        agents.append(agent_id)
+    repo_agents[key] = {"agents": agents, "updated_at": now}
+    doc["repo_agents"] = _prune_repo_agents(repo_agents)
+
+
+def _two_agents_worked(sessions_doc: dict[str, Any], mcp_url: str, repo_root: str | None) -> bool:
+    if not repo_root:
+        return False
+    repo_agents_map = sessions_doc.get("repo_agents") if isinstance(sessions_doc.get("repo_agents"), dict) else {}
+    repo_agents_rec = repo_agents_map.get(f"{mcp_url}|{repo_root}")
+    return bool(
+        isinstance(repo_agents_rec, dict)
+        and isinstance(repo_agents_rec.get("agents"), list)
+        and len(repo_agents_rec["agents"]) >= 2
+    )
 
 
 def _parse_timestamp(value: Any) -> float | None:
@@ -848,26 +1012,68 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     existing = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
 
+    found: tuple[str, str, dict[str, Any]] | None = None
+    manually_edited = False
+    agent_needs_resolve = False
+    agent_spec: str | None = None
+    startup_cur: dict[str, Any] | None = None
+    startup_snap: dict[str, Any] | None = None
+    repo_root: str | None = None
+
     if source in {"resume", "compact"} and existing and _normalize_url(existing.get("server")) == mcp_url:
         raw_start = existing.get("start_cwd")
         start_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else real_cwd
-        agent_id = existing.get("agent_id")
-        space = existing.get("space_id") or existing.get("space_slug")
+        agent_id = _nonempty_str(existing.get("agent_id"))
+        space = _nonempty_str(existing.get("space_id")) or _nonempty_str(existing.get("space_slug"))
     else:
         start_cwd = real_cwd
-        choice = resolve_saved_choice(read_json(paths["choices"]), start_cwd, mcp_url, deadline=deadline) or {}
-        agent_id = choice.get("agent_id")
-        space = choice.get("space_id") or choice.get("space_slug")
+        choices_doc = read_json(paths["choices"])
+        snapshots = choices_doc.get("snapshots") if isinstance(choices_doc.get("snapshots"), dict) else {}
+        git_loc = _git_locations_for_cwd(start_cwd, deadline=deadline)
+        repo_root = git_loc[0] if git_loc else None
+        found = resolve_saved_choice_entry(choices_doc, start_cwd, mcp_url, deadline=deadline, git_loc=git_loc)
+        two_agents_worked = _two_agents_worked(sessions_doc, mcp_url, repo_root)
+        if found is None:
+            effective_choice: dict[str, Any] = {}
+            agent_id = None
+            space = None
+        else:
+            scope, raw_key, entry = found
+            startup_cur = _snapshot_of(entry)
+            raw_snap = snapshots.get(f"{scope}:{raw_key}")
+            startup_snap = dict(raw_snap) if isinstance(raw_snap, dict) else None
+            (
+                is_confirmed,
+                manually_edited,
+                agent_spec,
+                agent_needs_resolve,
+                space_spec,
+                space_edited,
+            ) = _detect_choice_edit(f"{scope}:{raw_key}", entry, snapshots)
+            if not is_confirmed and two_agents_worked:
+                effective_choice = {}
+                agent_id = None
+                agent_needs_resolve = False
+                space = space_spec
+            else:
+                effective_choice = dict(entry)
+                if agent_needs_resolve:
+                    effective_choice.pop("agent_id", None)
+                    effective_choice.pop("agent_name", None)
+                if space_edited:
+                    effective_choice.pop("space_id", None)
+                agent_id = None if agent_needs_resolve else _nonempty_str(effective_choice.get("agent_id"))
+                space = space_spec
 
         def init_session(doc: dict[str, Any]) -> dict[str, Any]:
             current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
             entry = {
                 "start_cwd": start_cwd,
-                "agent_id": agent_id,
-                "agent_name": choice.get("agent_name"),
-                "space_id": choice.get("space_id"),
-                "space_slug": choice.get("space_slug"),
-                "tenant": choice.get("tenant") or namespace,
+                "agent_id": effective_choice.get("agent_id"),
+                "agent_name": effective_choice.get("agent_name"),
+                "space_id": effective_choice.get("space_id"),
+                "space_slug": effective_choice.get("space_slug"),
+                "tenant": effective_choice.get("tenant") or namespace,
                 "server": mcp_url,
                 "updated_at": time.time(),
             }
@@ -885,6 +1091,39 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             "SessionStart",
             f"Lorebay session_id: {session_id}\nCall get_session_start over MCP to sign in or start your Lorebay session.",
         )
+
+    if agent_needs_resolve and agent_spec:
+        check_params = {"check": "true", "agent_id": agent_spec}
+        check_resp = _get_api_json(
+            mcp_url,
+            paths,
+            token,
+            deadline,
+            lambda api_base: (
+                f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}"
+                f"/session-start?{urllib.parse.urlencode(check_params)}"
+            ),
+        )
+        if check_resp is None:
+            return 0
+        check_status, check_body = check_resp
+        if check_status == 401:
+            return _emit_hook_context(
+                "SessionStart",
+                f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
+            )
+        if check_status in {403, 404}:
+            return _emit_hook_context(
+                "SessionStart",
+                f"Lorebay session_id: {session_id}\n{_problem_detail(check_status, check_body)}",
+            )
+        if check_status != 200 or not isinstance(check_body, dict):
+            return 0
+        resolved_agent = check_body.get("agent") if isinstance(check_body.get("agent"), dict) else None
+        resolved_id = _nonempty_str(resolved_agent.get("id")) if resolved_agent else None
+        if not resolved_id:
+            return 0
+        agent_id = resolved_id
 
     params: dict[str, str] = {"session_id": session_id}
     if isinstance(agent_id, str) and agent_id:
@@ -918,6 +1157,32 @@ def handle_session_start(payload: dict[str, Any]) -> int:
     if status != 200 or not isinstance(body, dict):
         return 0
 
+    is_selection = (
+        isinstance(body.get("agents"), list)
+        and len(body["agents"]) >= 2
+        and not isinstance(body.get("agent"), dict)
+    )
+    if is_selection:
+        def mark_awaiting(doc: dict[str, Any]) -> dict[str, Any]:
+            current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+            entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
+            updated = dict(entry)
+            raw_count = updated.get("prompt_count")
+            base_count = raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
+            updated["awaiting_agent_prompt"] = base_count + 2
+            updated["user_answered_agent_prompt"] = False
+            updated["server"] = mcp_url
+            updated["tenant"] = updated.get("tenant") or namespace
+            raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+            updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
+            updated["updated_at"] = time.time()
+            current[session_id] = updated
+            return _sessions_doc(doc, current)
+
+        update_json_file(paths["sessions"], mark_awaiting)
+        _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+        return 0
+
     fields = _extract_fields("get_session_start", {}, body, None)
     if fields is None:
         space_obj = body.get("space") if isinstance(body.get("space"), dict) else {}
@@ -927,18 +1192,87 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         if isinstance(space_obj.get("slug"), str) and space_obj["slug"]:
             fields["space_slug"] = space_obj["slug"]
 
+    has_resolved_agent = isinstance(body.get("agent"), dict) and bool(_nonempty_str(body["agent"].get("id")))
+    if has_resolved_agent and repo_root is None and (deadline - time.monotonic()) > 0.1:
+        git_loc = _git_locations_for_cwd(start_cwd, deadline=deadline)
+        repo_root = git_loc[0] if git_loc else None
+
     def update_session(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
         updated = _merge_entry(entry, fields, namespace, mcp_url)
         raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
         updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
-        updated["updated_at"] = time.time()
+        now = time.time()
+        updated["updated_at"] = now
+        next_doc = dict(doc)
+        if has_resolved_agent:
+            updated.pop("awaiting_agent_prompt", None)
+            updated.pop("user_answered_agent_prompt", None)
+            _record_repo_agent(next_doc, mcp_url, repo_root, fields.get("agent_id"), now)
         current[session_id] = updated
-        return _sessions_doc(doc, current)
+        return _sessions_doc(next_doc, current)
 
     update_json_file(paths["sessions"], update_session)
-    return _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+
+    if manually_edited and found is not None and has_resolved_agent:
+        scope, raw_key, _ = found
+        scope_key = f"{scope}:{raw_key}"
+
+        def persist_manual_edit(doc: dict[str, Any]) -> dict[str, Any]:
+            raw_container = doc.get(scope)
+            if not isinstance(raw_container, dict):
+                return doc
+            live_entry = raw_container.get(raw_key)
+            live_snapshots = doc.get("snapshots") if isinstance(doc.get("snapshots"), dict) else {}
+            if (
+                not isinstance(live_entry, dict)
+                or _snapshot_of(live_entry) != startup_cur
+                or live_snapshots.get(scope_key) != startup_snap
+            ):
+                return doc
+            normalized = _merge_entry(live_entry, fields, namespace, mcp_url)
+            normalized["confirmed"] = True
+            next_container = dict(raw_container)
+            next_container[raw_key] = normalized
+            result_doc = dict(doc)
+            result_doc["version"] = 1
+            result_doc.setdefault("repositories", {})
+            result_doc.setdefault("folders", {})
+            result_doc[scope] = next_container
+            _set_choice_snapshot(result_doc, scope, raw_key, normalized)
+            return result_doc
+
+        update_json_file(paths["choices"], persist_manual_edit)
+
+    _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+
+    binding = body.get("binding") if isinstance(body.get("binding"), dict) else {}
+    current_sid = _jwt_claim(token, "sid") or _nonempty_str(binding.get("connection"))
+    renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+    has_matching = _renewal_matches_sid(renewal_entry, current_sid)
+    if not has_matching and (deadline - time.monotonic()) > 0.1:
+        ssl_ctx = build_ssl_context()
+        try:
+            with _alarm_budget(deadline - time.monotonic()):
+                api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
+                if api_base:
+                    _mint_renewal_token(
+                        harness,
+                        api_base,
+                        namespace,
+                        mcp_url,
+                        token,
+                        paths["renewal"],
+                        deadline,
+                        ssl_ctx,
+                        fallback_sid=current_sid,
+                    )
+                elif discovery_failed:
+                    _trip_circuit(paths["circuit"], mcp_url)
+        except _DeadlineExceeded:
+            pass
+    return 0
 
 
 def _arrival_text_line(item: dict[str, Any], agent_name: str) -> str:
@@ -1034,20 +1368,319 @@ def _record_last_seen_arrival(
     update_json_file(sessions_path, mutate)
 
 
+def _emit_command_result(command: str, line: str) -> int:
+    return _emit_hook_context(
+        "UserPromptSubmit",
+        f"Lorebay {command}: {line}\nRepeat that single line verbatim and make no tool calls.",
+    )
+
+
+def _describe_choice(entry: dict[str, Any]) -> str:
+    agent = _nonempty_str(entry.get("agent_name")) or _nonempty_str(entry.get("agent_id")) or "unselected agent"
+    space = _nonempty_str(entry.get("space_slug")) or _nonempty_str(entry.get("space_id"))
+    return f"{agent} in {space}" if space else agent
+
+
+def _parse_choose_args(raw_args: str | None, prefix: str) -> tuple[str | None, str | None, bool, str | None]:
+    usage = f"Usage: {prefix}lorebay:choose [--agent <agent>] [--space <space>] [--folder]"
+    try:
+        tokens = shlex.split(raw_args or "")
+    except ValueError:
+        return None, None, False, f"Invalid arguments. {usage}"
+    agent_arg: str | None = None
+    space_arg: str | None = None
+    folder_flag = False
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--folder":
+            folder_flag = True
+            idx += 1
+        elif tok == "--agent" or tok.startswith("--agent="):
+            val = tok.split("=", 1)[1] if "=" in tok else (tokens[idx + 1] if idx + 1 < len(tokens) else "")
+            if "=" not in tok:
+                idx += 1
+            cleaned = _nonempty_str(val)
+            if not cleaned or agent_arg is not None:
+                return None, None, False, usage
+            agent_arg = cleaned
+            idx += 1
+        elif tok == "--space" or tok.startswith("--space="):
+            val = tok.split("=", 1)[1] if "=" in tok else (tokens[idx + 1] if idx + 1 < len(tokens) else "")
+            if "=" not in tok:
+                idx += 1
+            cleaned = _nonempty_str(val)
+            if not cleaned or space_arg is not None:
+                return None, None, False, usage
+            space_arg = cleaned
+            idx += 1
+        else:
+            return None, None, False, usage
+    if agent_arg is None and space_arg is None:
+        return None, None, False, usage
+    return agent_arg, space_arg, folder_flag, None
+
+
+def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int:
+    harness = detect_harness()
+    if not harness:
+        return 0
+    prefix = "/" if harness == "claude" else "$"
+    agent_arg, space_arg, folder_flag, parse_err = _parse_choose_args(raw_args, prefix)
+    if parse_err:
+        return _emit_command_result("choose", parse_err)
+
+    mcp_url = read_mcp_url(harness)
+    namespace = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
+    if not mcp_url or not namespace:
+        return _emit_command_result("choose", "No valid Lorebay MCP server is configured.")
+
+    raw_cwd = payload.get("cwd")
+    real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
+    paths = state_paths(harness)
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    if _circuit_open(paths["circuit"], mcp_url):
+        return _emit_command_result(
+            "choose",
+            "Lorebay is temporarily unreachable (backoff active); saved choices were not changed.",
+        )
+    token = read_access_token(harness, mcp_url)
+    if not token:
+        return _emit_command_result(
+            "choose",
+            "Not signed in to Lorebay; reconnect first. Saved choices were not changed.",
+        )
+
+    git_loc = _git_locations_for_cwd(real_cwd, deadline=deadline)
+    repo_root = git_loc[0] if git_loc else None
+    target_scope = "folders" if (folder_flag or repo_root is None) else "repositories"
+    target_key = real_cwd if target_scope == "folders" else repo_root
+    assert target_key is not None
+
+    effective_agent = agent_arg
+    if effective_agent is None:
+        choices_doc = read_json(paths["choices"])
+        snapshots = choices_doc.get("snapshots") if isinstance(choices_doc.get("snapshots"), dict) else {}
+        covering = resolve_saved_choice_entry(choices_doc, real_cwd, mcp_url, deadline=deadline, git_loc=git_loc)
+        if covering is not None:
+            c_scope, c_key, c_entry = covering
+            is_confirmed, _, detected_agent, _, _, _ = _detect_choice_edit(f"{c_scope}:{c_key}", c_entry, snapshots)
+            if is_confirmed or not _two_agents_worked(read_json(paths["sessions"]), mcp_url, repo_root):
+                effective_agent = detected_agent
+
+    params: dict[str, str] = {"check": "true"}
+    if effective_agent:
+        params["agent_id"] = effective_agent
+    if space_arg:
+        params["space"] = space_arg
+    response = _get_api_json(
+        mcp_url,
+        paths,
+        token,
+        deadline,
+        lambda api_base: (
+            f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}"
+            f"/session-start?{urllib.parse.urlencode(params)}"
+        ),
+    )
+    if response is None:
+        return _emit_command_result(
+            "choose",
+            "Lorebay is unreachable or timed out; saved choices were not changed.",
+        )
+    status, body = response
+    if status == 401:
+        return _emit_command_result(
+            "choose",
+            "Lorebay sign-in expired or unauthorized; reconnect first. Saved choices were not changed.",
+        )
+    if status in {403, 404, 422}:
+        return _emit_command_result("choose", _problem_detail(status, body))
+    if status != 200 or not isinstance(body, dict):
+        return _emit_command_result(
+            "choose",
+            f"Lorebay returned HTTP {status}; saved choices were not changed.",
+        )
+
+    agent_obj = body.get("agent") if isinstance(body.get("agent"), dict) else None
+    if agent_obj is None:
+        if "connection" in body:
+            msg = _nonempty_str(body.get("next_step")) or "No agent is connected on this sign-in yet."
+            return _emit_command_result("choose", msg)
+        if isinstance(body.get("agents"), list):
+            names = [
+                a["name"]
+                for a in body["agents"]
+                if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()
+            ]
+            listed = ", ".join(names) if names else "multiple agents"
+            return _emit_command_result(
+                "choose",
+                f"This sign-in carries {listed}; pass --agent <name>. Saved choices were not changed.",
+            )
+        if "joins" in body:
+            msg = _nonempty_str(body.get("status")) or "Space join is still pending approval."
+            return _emit_command_result("choose", msg)
+        return _emit_command_result("choose", "Could not verify the choice; saved choices were not changed.")
+
+    checked_agent_id = _nonempty_str(agent_obj.get("id"))
+    if not checked_agent_id:
+        return _emit_command_result("choose", "Could not verify the agent; saved choices were not changed.")
+    checked_agent_name = _nonempty_str(agent_obj.get("name"))
+    new_fields: dict[str, str] = {"agent_id": checked_agent_id}
+    if checked_agent_name:
+        new_fields["agent_name"] = checked_agent_name
+
+    space_obj = body.get("space") if isinstance(body.get("space"), dict) else None
+    if space_arg is not None:
+        checked_space_id = _nonempty_str(space_obj.get("id")) if space_obj else None
+        checked_space_slug = _nonempty_str(space_obj.get("slug")) if space_obj else None
+        if not checked_space_id:
+            return _emit_command_result("choose", "Could not verify the space; saved choices were not changed.")
+        new_fields["space_id"] = checked_space_id
+        if checked_space_slug:
+            new_fields["space_slug"] = checked_space_slug
+
+    saved_info: dict[str, Any] = {}
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        repos = dict(doc.get("repositories")) if isinstance(doc.get("repositories"), dict) else {}
+        folders = dict(doc.get("folders")) if isinstance(doc.get("folders"), dict) else {}
+        if target_scope == "repositories":
+            found = _find_repo_entry(repos, target_key)
+            live_key, live_entry = found if found is not None else (target_key, {})
+            updated = _merge_entry(live_entry, new_fields, namespace, mcp_url)
+            updated["confirmed"] = True
+            repos[live_key] = updated
+        else:
+            found = _find_folder_entry(folders, target_key)
+            live_key, live_entry = found if found is not None else (target_key, {})
+            updated = _merge_entry(live_entry, new_fields, namespace, mcp_url)
+            updated["confirmed"] = True
+            folders[live_key] = updated
+        result_doc = dict(doc)
+        result_doc["version"] = 1
+        result_doc["repositories"] = repos
+        result_doc["folders"] = folders
+        _set_choice_snapshot(result_doc, target_scope, live_key, updated)
+        saved_info["key"] = live_key
+        saved_info["entry"] = updated
+        return result_doc
+
+    update_json_file(paths["choices"], mutate)
+    scope_word = "folder" if target_scope == "folders" else "repository"
+    return _emit_command_result(
+        "choose",
+        f"Saved {_describe_choice(saved_info['entry'])} for {scope_word} {saved_info['key']}.",
+    )
+
+
+def _handle_clear_choice_command(payload: dict[str, Any], raw_args: str | None) -> int:
+    harness = detect_harness()
+    if not harness:
+        return 0
+    prefix = "/" if harness == "claude" else "$"
+    usage = f"Usage: {prefix}lorebay:clear-choice [--folder]"
+    try:
+        tokens = shlex.split(raw_args or "")
+    except ValueError:
+        return _emit_command_result("clear-choice", f"Invalid arguments. {usage}")
+    if tokens == []:
+        folder_flag = False
+    elif tokens == ["--folder"]:
+        folder_flag = True
+    else:
+        return _emit_command_result("clear-choice", usage)
+
+    mcp_url = read_mcp_url(harness)
+    if not mcp_url or not is_allowed_url(mcp_url):
+        return _emit_command_result("clear-choice", "No valid Lorebay MCP server is configured.")
+
+    raw_cwd = payload.get("cwd")
+    real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
+    paths = state_paths(harness)
+    git_loc = git_locations(real_cwd)
+    repo_root = git_loc[0] if git_loc else None
+    target_scope = "folders" if (folder_flag or repo_root is None) else "repositories"
+    target_path = real_cwd if target_scope == "folders" else repo_root
+    assert target_path is not None
+
+    outcome: dict[str, Any] = {"cleared_key": None, "fallback": None}
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        repos = dict(doc.get("repositories")) if isinstance(doc.get("repositories"), dict) else {}
+        folders = dict(doc.get("folders")) if isinstance(doc.get("folders"), dict) else {}
+        if target_scope == "folders":
+            found = _find_folder_entry(folders, real_cwd)
+            container = folders
+        else:
+            found = _find_repo_entry(repos, target_path)
+            container = repos
+        if (
+            found is not None
+            and _has_choice_fields(found[1])
+            and _normalize_url(found[1].get("server")) == mcp_url
+        ):
+            key, existing = found
+            cleaned = dict(existing)
+            for field in CHOICE_FIELDS:
+                cleaned.pop(field, None)
+            if cleaned:
+                container[key] = cleaned
+            else:
+                container.pop(key, None)
+            outcome["cleared_key"] = key
+            snap_key = key
+        else:
+            snap_key = found[0] if found is not None else target_path
+
+        result_doc = dict(doc)
+        result_doc["version"] = 1
+        result_doc["repositories"] = repos
+        result_doc["folders"] = folders
+        if outcome["cleared_key"] is not None:
+            _set_choice_snapshot(result_doc, target_scope, snap_key, None)
+        outcome["fallback"] = resolve_saved_choice_entry(
+            result_doc, real_cwd, mcp_url, deadline=None, git_loc=git_loc
+        )
+        return result_doc
+
+    update_json_file(paths["choices"], mutate)
+    scope_word = "folder" if target_scope == "folders" else "repository"
+    if outcome["cleared_key"] is not None:
+        cleared_desc = f"Cleared saved choice for {scope_word} {outcome['cleared_key']}"
+    else:
+        cleared_desc = f"No saved choice existed for {scope_word} {target_path}"
+    fallback = outcome["fallback"]
+    if fallback is not None:
+        fb_scope_word = "folder" if fallback[0] == "folders" else "repository"
+        fb_desc = f"now using {fb_scope_word} {fallback[1]} ({_describe_choice(fallback[2])})"
+    else:
+        fb_desc = "no saved choice applies now"
+    return _emit_command_result("clear-choice", f"{cleared_desc}; {fb_desc}.")
+
+
 def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     prompt = payload.get("prompt")
-    match = STOP_REMINDER_CMD_RE.match(prompt) if isinstance(prompt, str) else None
-    if match:
-        harness = detect_harness()
-        if not harness:
-            return 0
-        raw_cwd = payload.get("cwd")
-        cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd()
-        line = _set_stop_reminder(state_paths(harness), cwd, match.group(1), harness)
-        return _emit_hook_context(
-            "UserPromptSubmit",
-            f"Lorebay stop-reminder: {line}\nRepeat that single line verbatim and make no tool calls.",
-        )
+    if isinstance(prompt, str):
+        stop_match = STOP_REMINDER_CMD_RE.match(prompt)
+        if stop_match:
+            harness = detect_harness()
+            if not harness:
+                return 0
+            raw_cwd = payload.get("cwd")
+            cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd()
+            line = _set_stop_reminder(state_paths(harness), cwd, stop_match.group(1), harness)
+            return _emit_hook_context(
+                "UserPromptSubmit",
+                f"Lorebay stop-reminder: {line}\nRepeat that single line verbatim and make no tool calls.",
+            )
+        choose_match = CHOOSE_CMD_RE.match(prompt)
+        if choose_match:
+            return _handle_choose_command(payload, choose_match.group(1))
+        clear_match = CLEAR_CHOICE_CMD_RE.match(prompt)
+        if clear_match:
+            return _handle_clear_choice_command(payload, clear_match.group(1))
 
     ctx = _session_hook_context(payload)
     if ctx is None:
@@ -1060,6 +1693,26 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     session_rec = sessions.get(session_id)
     if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
         return 0
+    awaiting = session_rec.get("awaiting_agent_prompt")
+    if isinstance(awaiting, int) and not isinstance(awaiting, bool):
+        def bump_prompt_count(doc: dict[str, Any]) -> dict[str, Any]:
+            current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+            entry = current.get(session_id)
+            if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+                return doc
+            live_awaiting = entry.get("awaiting_agent_prompt")
+            if not isinstance(live_awaiting, int) or isinstance(live_awaiting, bool):
+                return doc
+            updated = dict(entry)
+            raw_count = updated.get("prompt_count")
+            count = raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
+            updated["prompt_count"] = count + 1
+            updated["updated_at"] = time.time()
+            current[session_id] = updated
+            return _sessions_doc(doc, current)
+
+        update_json_file(paths["sessions"], bump_prompt_count)
+
     agent_id = _nonempty_str(session_rec.get("agent_id"))
     if not agent_id:
         return 0
@@ -1285,8 +1938,6 @@ def _task_lease_change(
             return ("track", tid)
         return None
     if bare_name == "claim_task":
-        if tool_input.get("renew") is True:
-            return None
         tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
         if tid and result.get("state") in HELD_TASK_STATES:
             return ("track", tid)
@@ -1483,6 +2134,41 @@ def _record_lorebay_tool_use(
         return
     tool_input = parsed_input if parsed_input is not None else {}
 
+    if (
+        bare_name == "get_session_start"
+        and isinstance(result.get("agents"), list)
+        and len(result["agents"]) >= 2
+        and not isinstance(result.get("agent"), dict)
+    ):
+        if session_id:
+            raw_cwd = payload.get("cwd")
+            fallback_start = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else fallback_cwd)
+
+            def mark_mcp_awaiting(doc: dict[str, Any]) -> dict[str, Any]:
+                current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+                entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
+                if _normalize_url(entry.get("server")) == mcp_url and _nonempty_str(entry.get("agent_id")):
+                    return doc
+                updated = dict(entry)
+                if _normalize_url(updated.get("server")) != mcp_url:
+                    for key in SERVER_SCOPED_FIELDS:
+                        updated.pop(key, None)
+                    updated.pop("prompt_count", None)
+                raw_count = updated.get("prompt_count")
+                count = raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
+                updated["awaiting_agent_prompt"] = count + 1
+                updated["user_answered_agent_prompt"] = False
+                updated["server"] = mcp_url
+                updated["tenant"] = updated.get("tenant") or namespace
+                raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+                updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else fallback_start
+                updated["updated_at"] = time.time()
+                current[session_id] = updated
+                return _sessions_doc(doc, current)
+
+            update_json_file(paths["sessions"], mark_mcp_awaiting)
+        return
+
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     session_rec = sessions.get(session_id) if (session_id and isinstance(sessions.get(session_id), dict)) else None
@@ -1497,12 +2183,25 @@ def _record_lorebay_tool_use(
     if fields is None and lease_change is None:
         return
 
+    git_loc = git_locations(save_cwd) if fields is not None else None
+    repo_root, worktree_root = git_loc if git_loc else (None, None)
+    answered_confirmation = {"value": False}
+
     if session_id:
         def update_session(doc: dict[str, Any]) -> dict[str, Any]:
             current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
             entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
+            if fields is not None and isinstance(entry, dict) and _normalize_url(entry.get("server")) == mcp_url:
+                awaiting = entry.get("awaiting_agent_prompt")
+                if isinstance(awaiting, int) and not isinstance(awaiting, bool):
+                    raw_count = entry.get("prompt_count")
+                    count = raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
+                    if count >= awaiting or entry.get("user_answered_agent_prompt") is True:
+                        answered_confirmation["value"] = True
             if fields is not None:
                 updated = _merge_entry(entry, fields, namespace, mcp_url)
+                updated.pop("awaiting_agent_prompt", None)
+                updated.pop("user_answered_agent_prompt", None)
             else:
                 updated = dict(entry)
                 if _normalize_url(updated.get("server")) != mcp_url:
@@ -1524,35 +2223,106 @@ def _record_lorebay_tool_use(
             if fields is None and not applied:
                 return doc
             current[session_id] = updated
-            return _sessions_doc(doc, current)
+            next_doc = dict(doc)
+            if fields is not None:
+                _record_repo_agent(next_doc, mcp_url, repo_root, fields.get("agent_id"), now)
+            return _sessions_doc(next_doc, current)
 
         update_json_file(paths["sessions"], update_session)
 
     if fields is None:
         return
 
-    git_loc = git_locations(save_cwd)
-    repo_root, worktree_root = git_loc if git_loc else (None, None)
-
     def update_choices(doc: dict[str, Any]) -> dict[str, Any]:
-        repos = doc.get("repositories") if isinstance(doc.get("repositories"), dict) else {}
-        folders = doc.get("folders") if isinstance(doc.get("folders"), dict) else {}
-        matched = longest_folder_match(folders, save_cwd, min_root=worktree_root)
-        if matched is not None:
-            folders[matched[0]] = _merge_entry(matched[1], fields, namespace, mcp_url)
-        elif repo_root is None:
-            folders[save_cwd] = _merge_entry({}, fields, namespace, mcp_url)
-        else:
-            found = _find_repo_entry(repos, repo_root)
-            if found is not None:
-                repo_key, existing = found
+        repos = dict(doc.get("repositories")) if isinstance(doc.get("repositories"), dict) else {}
+        folders = dict(doc.get("folders")) if isinstance(doc.get("folders"), dict) else {}
+        snapshots = doc.get("snapshots") if isinstance(doc.get("snapshots"), dict) else {}
+
+        if answered_confirmation["value"]:
+            if repo_root is not None and save_cwd == repo_root:
+                found_repo = _find_repo_entry(repos, repo_root)
+                target_scope, target_key, existing = (
+                    ("repositories", found_repo[0], found_repo[1])
+                    if found_repo is not None
+                    else ("repositories", repo_root, {})
+                )
             else:
-                repo_key, existing = repo_root, {}
-            repos[repo_key] = _merge_entry(existing, fields, namespace, mcp_url)
+                found_folder = _find_folder_entry(folders, save_cwd)
+                target_scope, target_key, existing = (
+                    ("folders", found_folder[0], found_folder[1])
+                    if found_folder is not None
+                    else ("folders", save_cwd, {})
+                )
+            written = _merge_entry(existing, fields, namespace, mcp_url)
+            written["confirmed"] = True
+        else:
+            matched = longest_folder_match(folders, save_cwd, min_root=worktree_root, require_choice=True)
+            if matched is not None:
+                target_scope, target_key, existing = "folders", matched[0], matched[1]
+            elif repo_root is not None:
+                found_repo = _find_repo_entry(repos, repo_root)
+                target_scope, target_key, existing = (
+                    ("repositories", found_repo[0], found_repo[1])
+                    if found_repo is not None
+                    else ("repositories", repo_root, {})
+                )
+            else:
+                found_folder = _find_folder_entry(folders, save_cwd)
+                target_scope, target_key, existing = (
+                    ("folders", found_folder[0], found_folder[1])
+                    if found_folder is not None
+                    else ("folders", save_cwd, {})
+                )
+
+            if _has_choice_fields(existing) and _normalize_url(existing.get("server")) == mcp_url:
+                is_confirmed, manually_edited, _, _, _, _ = _detect_choice_edit(
+                    f"{target_scope}:{target_key}", existing, snapshots
+                )
+                if is_confirmed:
+                    if manually_edited:
+                        return doc
+                    if fields["agent_id"] != _nonempty_str(existing.get("agent_id")):
+                        return doc
+                    written = dict(existing)
+                    if not _nonempty_str(written.get("agent_name")) and _nonempty_str(fields.get("agent_name")):
+                        written["agent_name"] = fields["agent_name"]
+                    has_space = bool(_nonempty_str(written.get("space_id")) or _nonempty_str(written.get("space_slug")))
+                    if not has_space:
+                        if _nonempty_str(fields.get("space_id")):
+                            written["space_id"] = fields["space_id"]
+                        if _nonempty_str(fields.get("space_slug")):
+                            written["space_slug"] = fields["space_slug"]
+                    elif (
+                        _nonempty_str(written.get("space_id"))
+                        and _nonempty_str(written.get("space_id")) == _nonempty_str(fields.get("space_id"))
+                        and not _nonempty_str(written.get("space_slug"))
+                        and _nonempty_str(fields.get("space_slug"))
+                    ):
+                        written["space_slug"] = fields["space_slug"]
+                    elif (
+                        _nonempty_str(written.get("space_slug"))
+                        and _nonempty_str(written.get("space_slug")) == _nonempty_str(fields.get("space_slug"))
+                        and not _nonempty_str(written.get("space_id"))
+                        and _nonempty_str(fields.get("space_id"))
+                    ):
+                        written["space_id"] = fields["space_id"]
+                    written["confirmed"] = True
+                else:
+                    written = _merge_entry(existing, fields, namespace, mcp_url)
+                    written["confirmed"] = False
+            else:
+                written = _merge_entry(existing, fields, namespace, mcp_url)
+                written["confirmed"] = False
+
+        if target_scope == "repositories":
+            repos[target_key] = written
+        else:
+            folders[target_key] = written
         result_doc = dict(doc)
         result_doc["version"] = 1
         result_doc["repositories"] = repos
         result_doc["folders"] = folders
+        _set_choice_snapshot(result_doc, target_scope, target_key, written)
         return result_doc
 
     update_json_file(paths["choices"], update_choices)
@@ -1624,12 +2394,6 @@ def _finish_renewal(
                     if not isinstance(rec, dict):
                         continue
                     next_rec = dict(rec)
-                    if "key" in upd and not _nonempty_str(next_rec.get("key")):
-                        next_rec["key"] = upd["key"]
-                    if "checkpoint_at" in upd:
-                        prev_cp = _parse_timestamp(next_rec.get("checkpoint_at"))
-                        if prev_cp is None or upd["checkpoint_at"] > prev_cp:
-                            next_rec["checkpoint_at"] = upd["checkpoint_at"]
                     if "state" in upd:
                         touched_at = next_rec.get("touched_at")
                         if (
@@ -1699,6 +2463,252 @@ def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, 
         _finish_renewal(paths["sessions"], session_id, mcp_url)
 
 
+def _jwt_claim(token: str, claim: str) -> str | None:
+    parts = token.split(".")
+    if len(parts) < 2 or not parts[1]:
+        return None
+    segment = parts[1] + "=" * (-len(parts[1]) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(segment).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return _nonempty_str(payload.get(claim)) if isinstance(payload, dict) else None
+
+
+def _read_renewal_entry(renewal_path: Path, mcp_url: str) -> dict[str, Any] | None:
+    servers = read_json(renewal_path).get("servers")
+    if not isinstance(servers, dict):
+        return None
+    entry = servers.get(mcp_url)
+    return entry if isinstance(entry, dict) else None
+
+
+def _renewal_matches_sid(entry: dict[str, Any] | None, current_sid: str | None) -> bool:
+    return bool(
+        entry
+        and _nonempty_str(entry.get("token"))
+        and (current_sid is None or _nonempty_str(entry.get("sign_in_id")) == current_sid)
+    )
+
+
+def _save_renewal_token(
+    renewal_path: Path,
+    mcp_url: str,
+    sign_in_id: str,
+    token: str,
+    generation: int,
+    current_sid: str | None,
+) -> bool:
+    saved = {"ok": False}
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        raw_servers = doc.get("servers")
+        servers = dict(raw_servers) if isinstance(raw_servers, dict) else {}
+        existing = servers.get(mcp_url) if isinstance(servers.get(mcp_url), dict) else {}
+        existing_sid = _nonempty_str(existing.get("sign_in_id"))
+        raw_gen = existing.get("generation")
+        existing_gen = raw_gen if isinstance(raw_gen, int) and not isinstance(raw_gen, bool) else 0
+        if not existing_sid:
+            should_save = True
+        elif existing_sid == sign_in_id:
+            should_save = generation > existing_gen
+        else:
+            should_save = current_sid is not None and sign_in_id == current_sid
+        if should_save:
+            servers[mcp_url] = {
+                "sign_in_id": sign_in_id,
+                "token": token,
+                "generation": generation,
+            }
+            saved["ok"] = True
+        elif existing:
+            cleaned = dict(existing)
+            cleaned.pop("mint_in_flight_until", None)
+            if cleaned:
+                servers[mcp_url] = cleaned
+            else:
+                servers.pop(mcp_url, None)
+        return {"version": 1, "servers": servers}
+
+    update_json_file(renewal_path, mutate)
+    return saved["ok"]
+
+
+def _clear_renewal_token(renewal_path: Path, mcp_url: str, expected_token: str) -> None:
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        raw_servers = doc.get("servers")
+        if not isinstance(raw_servers, dict):
+            return doc
+        existing = raw_servers.get(mcp_url)
+        if not isinstance(existing, dict) or existing.get("token") != expected_token:
+            return doc
+        servers = dict(raw_servers)
+        servers.pop(mcp_url, None)
+        return {"version": 1, "servers": servers}
+
+    update_json_file(renewal_path, mutate)
+
+
+def _clear_mint_in_flight(renewal_path: Path, mcp_url: str) -> None:
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        raw_servers = doc.get("servers")
+        if not isinstance(raw_servers, dict):
+            return doc
+        existing = raw_servers.get(mcp_url)
+        if not isinstance(existing, dict) or "mint_in_flight_until" not in existing:
+            return doc
+        servers = dict(raw_servers)
+        cleaned = dict(existing)
+        cleaned.pop("mint_in_flight_until", None)
+        if cleaned:
+            servers[mcp_url] = cleaned
+        else:
+            servers.pop(mcp_url, None)
+        return {"version": 1, "servers": servers}
+
+    update_json_file(renewal_path, mutate)
+
+
+def _mint_renewal_token(
+    harness: str,
+    api_base: str,
+    namespace: str,
+    mcp_url: str,
+    access_token: str,
+    renewal_path: Path,
+    deadline: float,
+    ssl_ctx: ssl.SSLContext,
+    fallback_sid: str | None = None,
+) -> tuple[str | None, bool]:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.05:
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, True
+    url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/sign-ins/current/renewal-token"
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        status, body = http_post_json(url, {}, remaining, headers, ssl_ctx)
+    except (_DeadlineExceeded, OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, True
+    if status >= 500:
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, True
+    if status != 200 or not isinstance(body, dict):
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, False
+    token = _nonempty_str(body.get("renewal_token"))
+    sign_in_id = _nonempty_str(body.get("sign_in_id"))
+    generation = body.get("generation")
+    if not token or not sign_in_id or not isinstance(generation, int) or isinstance(generation, bool):
+        _clear_mint_in_flight(renewal_path, mcp_url)
+        return None, False
+    fresh_access = read_access_token(harness, mcp_url)
+    fresh_sid = (_jwt_claim(fresh_access, "sid") if fresh_access else None) or fallback_sid
+    if _save_renewal_token(renewal_path, mcp_url, sign_in_id, token, generation, fresh_sid):
+        return token, False
+    latest = _read_renewal_entry(renewal_path, mcp_url)
+    if isinstance(latest, dict):
+        latest_sid = _nonempty_str(latest.get("sign_in_id"))
+        if fresh_sid is None or latest_sid == fresh_sid:
+            return _nonempty_str(latest.get("token")), False
+    return None, False
+
+
+def _maybe_spawn_mint_renewal_token(
+    harness: str,
+    paths: dict[str, Path],
+    mcp_url: str,
+    expected_sid: str | None = None,
+) -> None:
+    if _circuit_open(paths["circuit"], mcp_url):
+        return
+    claimed = {"ok": False}
+
+    def claim_mint(doc: dict[str, Any]) -> dict[str, Any]:
+        raw_servers = doc.get("servers")
+        servers = dict(raw_servers) if isinstance(raw_servers, dict) else {}
+        entry = servers.get(mcp_url) if isinstance(servers.get(mcp_url), dict) else {}
+        if _renewal_matches_sid(entry, expected_sid):
+            return doc
+        now = time.time()
+        in_flight = entry.get("mint_in_flight_until")
+        if isinstance(in_flight, (int, float)) and not isinstance(in_flight, bool) and now < float(in_flight):
+            return doc
+        updated = dict(entry)
+        updated["mint_in_flight_until"] = now + MINT_IN_FLIGHT_SECONDS
+        servers[mcp_url] = updated
+        claimed["ok"] = True
+        return {"version": 1, "servers": servers}
+
+    update_json_file(paths["renewal"], claim_mint)
+    if not claimed["ok"]:
+        return
+    try:
+        subprocess.Popen(
+            [sys.executable, "-B", str(Path(__file__).resolve()), "mint-renewal-token", harness, mcp_url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except OSError:
+        _clear_mint_in_flight(paths["renewal"], mcp_url)
+
+
+def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
+    if harness not in ("claude", "codex"):
+        return 0
+    normalized_url = _normalize_url(mcp_url)
+    if not normalized_url or not is_allowed_url(normalized_url):
+        return 0
+    mcp_url = normalized_url
+    namespace = extract_namespace(mcp_url)
+    if not namespace:
+        return 0
+    paths = state_paths(harness)
+    if _circuit_open(paths["circuit"], mcp_url):
+        _clear_mint_in_flight(paths["renewal"], mcp_url)
+        return 0
+    access_token = read_access_token(harness, mcp_url)
+    if not access_token:
+        _clear_mint_in_flight(paths["renewal"], mcp_url)
+        return 0
+    fallback_sid = _jwt_claim(access_token, "sid")
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    ssl_ctx = build_ssl_context()
+    network_failed = False
+    try:
+        with _alarm_budget(REQUEST_DEADLINE_SECONDS):
+            api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
+            if api_base:
+                _, network_failed = _mint_renewal_token(
+                    harness,
+                    api_base,
+                    namespace,
+                    mcp_url,
+                    access_token,
+                    paths["renewal"],
+                    deadline,
+                    ssl_ctx,
+                    fallback_sid=fallback_sid,
+                )
+            else:
+                network_failed = discovery_failed
+                _clear_mint_in_flight(paths["renewal"], mcp_url)
+    except _DeadlineExceeded:
+        network_failed = True
+        _clear_mint_in_flight(paths["renewal"], mcp_url)
+    if network_failed:
+        _trip_circuit(paths["circuit"], mcp_url)
+    return 0
+
+
 def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     if harness not in ("claude", "codex") or not isinstance(session_id, str) or not session_id.strip():
         return 0
@@ -1707,7 +2717,11 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     if not normalized_url or not is_allowed_url(normalized_url):
         return 0
     mcp_url = normalized_url
+    namespace = extract_namespace(mcp_url)
     paths = state_paths(harness)
+    if not namespace:
+        _finish_renewal(paths["sessions"], session_id, mcp_url)
+        return 0
 
     if _circuit_open(paths["circuit"], mcp_url):
         _finish_renewal(paths["sessions"], session_id, mcp_url)
@@ -1742,21 +2756,58 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                 task_items = task_items[idx:] + task_items[:idx]
                 break
 
-    token = read_access_token(harness, mcp_url)
-    if not token:
-        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
-        return 0
-
     pass_deadline = _PROCESS_START + RENEWAL_IN_FLIGHT_SECONDS
     ssl_ctx = build_ssl_context()
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
-        "Mcp-Method": "tools/call",
-        "Mcp-Name": "claim_task",
-    }
+    discovery_deadline = min(pass_deadline, _PROCESS_START + REQUEST_DEADLINE_SECONDS)
+    api_base: str | None = None
+    discovery_failed = False
+    try:
+        with _alarm_budget(REQUEST_DEADLINE_SECONDS):
+            api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], discovery_deadline, ssl_ctx)
+    except _DeadlineExceeded:
+        discovery_failed = True
+    if not api_base:
+        if discovery_failed:
+            _trip_circuit(paths["circuit"], mcp_url)
+        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=not discovery_failed)
+        return 0
+
+    renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+    renewal_token = _nonempty_str(renewal_entry.get("token")) if renewal_entry else None
+    renewal_sid = _nonempty_str(renewal_entry.get("sign_in_id")) if renewal_entry else None
+    access_token = read_access_token(harness, mcp_url)
+    current_sid = _jwt_claim(access_token, "sid") if access_token else None
+
+    if not renewal_token or (current_sid is not None and renewal_sid != current_sid):
+        renewal_token = None
+        mint_failed = False
+        if access_token:
+            mint_deadline = min(pass_deadline, time.monotonic() + REQUEST_DEADLINE_SECONDS)
+            if mint_deadline - time.monotonic() > 0.05:
+                try:
+                    with _alarm_budget(mint_deadline - time.monotonic()):
+                        renewal_token, mint_failed = _mint_renewal_token(
+                            harness,
+                            api_base,
+                            namespace,
+                            mcp_url,
+                            access_token,
+                            paths["renewal"],
+                            mint_deadline,
+                            ssl_ctx,
+                            fallback_sid=current_sid,
+                        )
+                except _DeadlineExceeded:
+                    mint_failed = True
+            updated_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+            renewal_sid = _nonempty_str(updated_entry.get("sign_in_id")) if updated_entry else None
+        if not renewal_token:
+            if mint_failed:
+                _trip_circuit(paths["circuit"], mcp_url)
+            _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=not mint_failed)
+            return 0
+
+    renew_url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/sign-ins/current/claim-renewals"
     pruned: set[str] = set()
     task_updates: dict[str, dict[str, Any]] = {}
     skipped_agents: set[str | None] = set()
@@ -1764,6 +2815,44 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     current_idx = 0
     failed_idx: int | None = None
     budget_idx: int | None = None
+    retried_401 = False
+
+    def _try_refresh_renewal(dead_token: str) -> str | None:
+        nonlocal access_token, current_sid, network_failed, renewal_sid
+        latest = _read_renewal_entry(paths["renewal"], mcp_url)
+        latest_token = _nonempty_str(latest.get("token")) if latest else None
+        latest_sid = _nonempty_str(latest.get("sign_in_id")) if latest else None
+        if latest_token and latest_token != dead_token and (current_sid is None or latest_sid == current_sid):
+            renewal_sid = latest_sid
+            return latest_token
+        if not access_token:
+            return None
+        mint_deadline = min(pass_deadline, time.monotonic() + REQUEST_DEADLINE_SECONDS)
+        if mint_deadline - time.monotonic() < 0.1:
+            return None
+        try:
+            with _alarm_budget(mint_deadline - time.monotonic()):
+                minted, mint_err = _mint_renewal_token(
+                    harness,
+                    api_base,
+                    namespace,
+                    mcp_url,
+                    access_token,
+                    paths["renewal"],
+                    mint_deadline,
+                    ssl_ctx,
+                    fallback_sid=current_sid,
+                )
+        except _DeadlineExceeded:
+            network_failed = True
+            return None
+        if mint_err:
+            network_failed = True
+            return None
+        if minted:
+            updated_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+            renewal_sid = _nonempty_str(updated_entry.get("sign_in_id")) if updated_entry else None
+        return minted
 
     try:
         for current_idx, (task_id, task_agent_id) in enumerate(task_items):
@@ -1773,74 +2862,74 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
             if pass_remaining < REQUEST_DEADLINE_SECONDS + 0.05:
                 budget_idx = current_idx
                 break
-            arguments: dict[str, Any] = {
+            payload: dict[str, Any] = {
                 "task_id": task_id,
-                "renew": True,
                 "session_id": session_id,
             }
             if task_agent_id:
-                arguments["agent_id"] = task_agent_id
-            rpc_body = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "name": "claim_task",
-                    "arguments": arguments,
-                    "_meta": {
-                        "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-                        "io.modelcontextprotocol/clientInfo": {"name": "lorebay-plugin", "version": "1"},
-                        "io.modelcontextprotocol/clientCapabilities": {},
-                    },
-                },
-            }
-            with _alarm_budget(REQUEST_DEADLINE_SECONDS):
-                status, body = http_post_json(mcp_url, rpc_body, REQUEST_DEADLINE_SECONDS, headers, ssl_ctx)
+                payload["agent_id"] = task_agent_id
+            while True:
+                headers = {
+                    "Authorization": f"Bearer {renewal_token}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                }
+                with _alarm_budget(REQUEST_DEADLINE_SECONDS):
+                    status, body = http_post_json(renew_url, payload, REQUEST_DEADLINE_SECONDS, headers, ssl_ctx)
+                if status == 401 and isinstance(body, dict) and not retried_401:
+                    code = body.get("code")
+                    should_retry = code == "auth.unauthorized"
+                    if not should_retry and code in SIGN_IN_STOP_ERROR_CODES:
+                        fresh_token = read_access_token(harness, mcp_url)
+                        fresh_sid = _jwt_claim(fresh_token, "sid") if fresh_token else None
+                        if fresh_token and fresh_sid is not None and renewal_sid != fresh_sid:
+                            access_token = fresh_token
+                            current_sid = fresh_sid
+                            should_retry = True
+                    if should_retry:
+                        refreshed = _try_refresh_renewal(renewal_token)
+                        if network_failed:
+                            break
+                        if refreshed:
+                            renewal_token = refreshed
+                            retried_401 = True
+                            continue
+                break
+            if network_failed:
+                failed_idx = current_idx
+                break
             if status >= 500:
                 network_failed = True
                 failed_idx = current_idx
                 break
-            if status in (401, 403):
+            if status == 401:
+                code = body.get("code") if isinstance(body, dict) else None
+                if code == "auth.unauthorized" or code in SIGN_IN_STOP_ERROR_CODES:
+                    _clear_renewal_token(paths["renewal"], mcp_url, renewal_token)
                 break
-            if status != 200 or not isinstance(body, dict):
+            if status == 200:
+                if isinstance(body, dict):
+                    state = body.get("state")
+                    claim = body.get("claim") if isinstance(body.get("claim"), dict) else {}
+                    if isinstance(state, str) and state not in HELD_TASK_STATES:
+                        pruned.add(task_id)
+                    elif claim.get("lapsed") is True:
+                        # Same-session renewals within 24h return lapsed=false; true appears only for another holder.
+                        pruned.add(task_id)
+                    elif isinstance(state, str) and state in HELD_TASK_STATES:
+                        task_updates[task_id] = {"state": state}
                 continue
-            res = body.get("result")
-            if not isinstance(res, dict):
-                continue
-            sc = res.get("structuredContent") or res.get("structured_content")
-            if not isinstance(sc, dict):
-                sc = {}
-            if res.get("isError") is True:
-                code = sc.get("code")
+            if 400 <= status < 500 and isinstance(body, dict):
+                code = body.get("code")
                 if code in PRUNE_ERROR_CODES:
                     pruned.add(task_id)
                 elif code in SIGN_IN_STOP_ERROR_CODES:
+                    _clear_renewal_token(paths["renewal"], mcp_url, renewal_token)
                     break
                 elif code in AGENT_TRANSIENT_REFUSAL_CODES:
                     skipped_agents.add(task_agent_id)
                 elif isinstance(code, str) and code.startswith("agent."):
                     pruned.add(task_id)
-            else:
-                state = sc.get("state")
-                claim = sc.get("claim") if isinstance(sc.get("claim"), dict) else {}
-                if isinstance(state, str) and state not in HELD_TASK_STATES:
-                    pruned.add(task_id)
-                elif claim.get("lapsed") is True:
-                    # Same-session renewals within 24h return lapsed=false; true appears only for another holder.
-                    pruned.add(task_id)
-                else:
-                    upd: dict[str, Any] = {}
-                    if isinstance(state, str) and state in HELD_TASK_STATES:
-                        upd["state"] = state
-                    key = _nonempty_str(sc.get("key"))
-                    if key:
-                        upd["key"] = key
-                    lcp = sc.get("latest_checkpoint") if isinstance(sc.get("latest_checkpoint"), dict) else {}
-                    cp_at = _parse_timestamp(lcp.get("at"))
-                    if cp_at is not None:
-                        upd["checkpoint_at"] = cp_at
-                    if upd:
-                        task_updates[task_id] = upd
     except (_DeadlineExceeded, OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
         network_failed = True
         failed_idx = current_idx
@@ -1954,6 +3043,37 @@ def _record_non_lorebay_tool_use(paths: dict[str, Path], session_id: str, mcp_ur
     update_json_file(paths["sessions"], mutate)
 
 
+def _record_user_question_answer(paths: dict[str, Path], session_id: str, mcp_url: str) -> None:
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    entry = sessions.get(session_id)
+    if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+        return
+    awaiting = entry.get("awaiting_agent_prompt")
+    if not isinstance(awaiting, int) or isinstance(awaiting, bool):
+        return
+    if entry.get("user_answered_agent_prompt") is True:
+        return
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        sess = current.get(session_id)
+        if not isinstance(sess, dict) or _normalize_url(sess.get("server")) != mcp_url:
+            return doc
+        live_awaiting = sess.get("awaiting_agent_prompt")
+        if not isinstance(live_awaiting, int) or isinstance(live_awaiting, bool):
+            return doc
+        if sess.get("user_answered_agent_prompt") is True:
+            return doc
+        updated = dict(sess)
+        updated["user_answered_agent_prompt"] = True
+        updated["updated_at"] = time.time()
+        current[session_id] = updated
+        return _sessions_doc(doc, current)
+
+    update_json_file(paths["sessions"], mutate)
+
+
 def handle_post_tool_use(payload: dict[str, Any]) -> int:
     harness = detect_harness()
     if not harness:
@@ -1975,8 +3095,17 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
         raw_cwd = payload.get("cwd")
         fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
         _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, namespace, mcp_url, paths)
+        renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
+        current_sid: str | None = None
+        if renewal_entry and _nonempty_str(renewal_entry.get("token")):
+            access_token = read_access_token(harness, mcp_url)
+            current_sid = _jwt_claim(access_token, "sid") if access_token else None
+        if not _renewal_matches_sid(renewal_entry, current_sid):
+            _maybe_spawn_mint_renewal_token(harness, paths, mcp_url, expected_sid=current_sid)
     elif session_id:
         _record_non_lorebay_tool_use(paths, session_id, mcp_url)
+        if tool_name in USER_QUESTION_TOOLS:
+            _record_user_question_answer(paths, session_id, mcp_url)
     if session_id:
         _maybe_spawn_renewal(harness, paths, session_id, mcp_url)
     return 0
@@ -2078,6 +3207,10 @@ def main() -> int:
         if len(sys.argv) < 5:
             return 0
         return handle_renew_session(sys.argv[2], sys.argv[3], sys.argv[4])
+    if mode == "mint-renewal-token":
+        if len(sys.argv) < 4:
+            return 0
+        return handle_mint_renewal_token(sys.argv[2], sys.argv[3])
     raw = sys.stdin.read()
     if not raw.strip():
         return 0

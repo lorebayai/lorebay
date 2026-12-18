@@ -735,6 +735,9 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
             .is_some_and(|step| {
                 step.contains("&& codex plugin add lorebay@lorebay && codex mcp add lorebay --url")
                     && step.contains("$lorebay:stop-reminder [on|off]")
+                    && step
+                        .contains("$lorebay:choose [--agent <agent>] [--space <space>] [--folder]")
+                    && step.contains("$lorebay:clear-choice [--folder]")
                     && step.contains("network_access = true")
                     && step.contains("default_tools_approval_mode = \"approve\"")
             })
@@ -754,6 +757,8 @@ async fn assert_join_connect_steps(server: &Server, space: &str, codex_prompt: &
         step.contains("claude plugin install lorebay --marketplace")
             && step.contains("--config mcp_url=")
             && step.contains("/lorebay:stop-reminder [on|off]")
+            && step.contains("/lorebay:choose [--agent <agent>] [--space <space>] [--folder]")
+            && step.contains("/lorebay:clear-choice [--folder]")
             && !step.contains("claude mcp add")
     }));
 }

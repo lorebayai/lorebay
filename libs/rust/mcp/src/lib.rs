@@ -129,11 +129,11 @@ impl ServerHandler for McpServer {
         let skip_arrivals = matches!(
             tool.definition.name.as_ref(),
             "join_space" | "get_session_start" | "list_arrivals"
-        ) || is_claim_renew(&request);
+        );
         let skip_part5 = matches!(
             tool.definition.name.as_ref(),
             "join_space" | "get_session_start" | "create_space"
-        ) || is_claim_renew(&request);
+        );
         let target = if skip_part5 {
             None
         } else {
@@ -399,9 +399,6 @@ impl McpServer {
         request: &CallToolRequestParams,
         origin: crate::ToolOrigin,
     ) -> Result<Option<String>, ToolError> {
-        if is_claim_renew(request) {
-            return Ok(None);
-        }
         let notice = lorebay_core::consume_departure_notice(&self.state, caller)
             .await
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
@@ -450,16 +447,6 @@ impl McpServer {
             }
         }
     }
-}
-
-fn is_claim_renew(request: &CallToolRequestParams) -> bool {
-    request.name.as_ref() == "claim_task"
-        && request
-            .arguments
-            .as_ref()
-            .and_then(|arguments| arguments.get("renew"))
-            .and_then(Value::as_bool)
-            == Some(true)
 }
 
 fn with_departure_notice(mut result: CallToolResult, notice: String) -> CallToolResult {
