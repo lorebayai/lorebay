@@ -5,7 +5,7 @@ use tokio::time::{Duration, Instant, sleep, timeout};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_success, assert_usage, body, create, create_entry,
-    create_task, list_items, next_command, promote_admin, run_list_hint,
+    create_task, list_items, next_command, run_list_hint,
 };
 
 const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_short_link,space_id,space_slug,space_name\r\n";
@@ -15,7 +15,6 @@ async fn audit_list_reads_filters_exports_and_refuses() {
     let server = Server::configured(json!({"audit": true})).await;
     server.login().await;
     server.login_as(SECOND_USERNAME).await;
-    promote_admin(&server, &server.username).await;
     seed_audit_world(&server).await;
     let deadline = Instant::now() + WAIT;
     let first = loop {

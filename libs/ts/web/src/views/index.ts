@@ -346,6 +346,7 @@ export {
   type SpaceOverviewViewProps,
 } from "./spaces/spaces/space-overview/space-overview-view";
 export {
+  SpaceSettingsLoading,
   SpaceSettingsView,
   type SpaceSettingsViewProps,
 } from "./spaces/spaces/space-settings/space-settings-view";
@@ -456,9 +457,15 @@ export {
 export type { PersonalContextProps } from "./spaces/knowledge/personal-context/personal-context-panel";
 export type {
   PersonalContextAccess,
+  PersonalContextAgent,
   PersonalContextDocument,
+  PersonalContextProposal,
   PersonalContextRemoval,
+  PersonalContextResult,
+  PersonalContextShare,
+  PersonalContextSharePreview,
   PersonalContextSource,
+  PersonalContextWriter,
 } from "./spaces/knowledge/personal-context/personal-context-model";
 export type {
   Entry as KnowledgeEntry,

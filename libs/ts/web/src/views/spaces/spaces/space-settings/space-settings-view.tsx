@@ -22,6 +22,7 @@ import {
   FieldLabel,
 } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
+import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import {
   Select,
@@ -35,6 +36,7 @@ import { SettingsHandoff, SettingsLayout } from "@lorebay/ui/settings-layout";
 import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Archive,
   Bot,
@@ -91,7 +93,7 @@ export type SpaceSetting = {
   action?: ReactNode;
   saved?: boolean;
   reset?: () => void;
-  /** Reset is dimmed while `value` is this same plain text. */
+  /** Reset is hidden while `value` is this same plain text. */
   defaultValue?: string;
   edit?: {
     label: string;
@@ -99,6 +101,7 @@ export type SpaceSetting = {
     onSave: (value: string) => string | undefined;
     verb?: string;
     error?: string;
+    pending?: boolean;
   };
 };
 type SpaceSettingsSection = {
@@ -115,7 +118,10 @@ export type SpaceSettingsConfirmation =
       description: ReactNode;
       children?: ReactNode;
       label: string;
+      cancelLabel?: string;
       onConfirm: () => void;
+      pending?: boolean;
+      error?: string;
     };
 export type SpaceSettingsViewProps = {
   navigation: RouteNavigation;
@@ -128,6 +134,7 @@ export type SpaceSettingsViewProps = {
   personal?: boolean;
   phone: boolean;
   state: "ready" | "loading" | "unknown" | "no-access";
+  pending?: boolean;
   general: readonly SpaceSetting[];
   access?: {
     visibility: "Open" | "Private";
@@ -147,6 +154,7 @@ export type SpaceSettingsViewProps = {
   notice?: SpaceNoticeData;
   archive?: { byline: ReactNode; detail?: ReactNode; restore?: () => void };
   receipt?: string;
+  refusal?: string;
   spaceBanner?: ReactNode;
   spaceAdvancedSettings?: ReactNode;
   visibilityConfirmNotice?: ReactNode;
@@ -160,13 +168,21 @@ type SettingDefault = {
 };
 type AdvancedChoice = SettingDefault & {
   onSave?: (value: string) => string | undefined;
+  error?: string;
+  pending?: boolean;
 };
 export type SpaceAdvancedSettings = {
   agentRole: AdvancedChoice & { value: "Contributor" | "Viewer" };
   agentApproval?: AdvancedChoice & {
     value: "Joins at once" | "Waits for a lead’s OK";
   };
-  joinCode: SettingDefault & { value: string; onReissue?: () => void };
+  joinCode: {
+    value: string;
+    defaultValue?: string;
+    saved?: boolean;
+    onReset?: () => void;
+    onReissue?: () => void;
+  };
   healthThresholds?: {
     rows: readonly (SpaceSetting & { defaultValue: string })[];
     onReset?: () => void;
@@ -233,6 +249,8 @@ function advancedChoice(
         choices: choices.map((value) => ({ value })),
       },
       onSave: setting.onSave,
+      error: setting.error,
+      pending: setting.pending,
     },
   };
 }
@@ -240,6 +258,7 @@ function advancedChoice(
 function advancedRows(
   settings: SpaceAdvancedSettings,
   personal?: boolean,
+  locked = false,
 ): SpaceSetting[] {
   const role = advancedChoice(
     "agent-role",
@@ -261,12 +280,16 @@ function advancedRows(
       id: "join-code",
       label: "Join code",
       value: settings.joinCode.value,
-      hint: `Default: ${settings.joinCode.defaultValue}`,
       saved: settings.joinCode.saved,
       reset: settings.joinCode.onReset,
       defaultValue: settings.joinCode.defaultValue,
       action: settings.joinCode.onReissue && (
-        <Button size="page-action" onClick={settings.joinCode.onReissue}>
+        <Button
+          variant="ghost"
+          size="page-action"
+          disabled={locked}
+          onClick={settings.joinCode.onReissue}
+        >
           Make a new join code
         </Button>
       ),
@@ -299,13 +322,14 @@ function healthSection({
 function advancedSections(
   settings?: SpaceAdvancedSettings,
   personal?: boolean,
+  locked = false,
 ): SpaceSettingsSection[] {
   if (!settings) return [];
   return [
     {
       title: "Agent rules",
       icon: SlidersHorizontal,
-      rows: advancedRows(settings, personal),
+      rows: advancedRows(settings, personal, locked),
     },
     ...(!personal && settings.healthThresholds
       ? [healthSection(settings.healthThresholds)]
@@ -366,24 +390,35 @@ function Editor({
   edit,
   cancel,
   confirmNotice,
+  locked = false,
 }: {
   edit: NonNullable<SpaceSetting["edit"]>;
   cancel: () => void;
   confirmNotice?: ReactNode;
+  locked?: boolean;
 }) {
-  const { field, onSave, verb = "Save" } = edit;
+  const { field, onSave, verb = "Save", pending = false } = edit;
+  const busy = pending || locked;
   const [value, setValue] = useState(field.initial);
   const [error, setError] = useState(edit.error);
+  const [prevEditError, setPrevEditError] = useState(edit.error);
+  if (edit.error !== prevEditError) {
+    setPrevEditError(edit.error);
+    setError(edit.error);
+  }
   const id = useId();
   let input: ReactNode;
   if (field.kind === "text") {
     input = (
       <Field invalid={!!error}>
-        <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+        <VisuallyHidden>
+          <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+        </VisuallyHidden>
         <Input
           id={id}
           value={value}
           maxLength={field.maxLength}
+          disabled={busy}
           onChange={(event) => {
             setValue(event.currentTarget.value);
             setError(undefined);
@@ -395,12 +430,16 @@ function Editor({
     );
   } else if (field.kind === "select") {
     input = (
-      <Field>
-        <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+      <Field invalid={!!error}>
+        <VisuallyHidden>
+          <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+        </VisuallyHidden>
         <Select
           value={value || null}
+          disabled={busy}
           onValueChange={(next) => {
             setValue(next ?? "");
+            setError(undefined);
           }}
         >
           <SelectTrigger id={id}>
@@ -417,6 +456,7 @@ function Editor({
           </SelectContent>
         </Select>
         {field.hint && <FieldDescription>{field.hint}</FieldDescription>}
+        {error && <FieldError>{error}</FieldError>}
       </Field>
     );
   } else {
@@ -428,6 +468,7 @@ function Editor({
           value={value}
           onValueChange={(next) => {
             setValue(String(next));
+            setError(undefined);
           }}
         >
           {field.choices.map(({ value, description, icon, disabled }) => (
@@ -437,7 +478,7 @@ function Editor({
               label={value}
               description={description}
               icon={icon}
-              disabled={disabled}
+              disabled={busy || disabled}
             />
           ))}
         </RadioGroup>
@@ -457,22 +498,34 @@ function Editor({
       aria-label={edit.label}
       onSubmit={(event) => {
         event.preventDefault();
-        if (canSave) setError(onSave(value.trim()));
+        if (busy || !canSave) return;
+        setError(onSave(value.trim()));
       }}
     >
       {input}
-      {error && field.kind !== "text" && <p role="alert">{error}</p>}
+      {error && field.kind !== "text" && field.kind !== "select" && (
+        <Notice tone="danger" role="alert">
+          {error}
+        </Notice>
+      )}
       {field.initial === "Open" && value === "Private" && confirmNotice}
       <div className={css.actions}>
         <Button
           variant="primary"
           size="page-action"
           type="submit"
-          disabled={!canSave}
+          disabled={busy || !canSave}
+          loading={pending}
+          loadingLabel={verb}
         >
           {verb}
         </Button>
-        <Button variant="ghost" size="page-action" onClick={cancel}>
+        <Button
+          variant="ghost"
+          size="page-action"
+          disabled={busy}
+          onClick={cancel}
+        >
           Cancel
         </Button>
       </div>
@@ -500,12 +553,14 @@ function Section({
   edit,
   onEdit,
   editable,
+  locked = false,
   visibilityConfirmNotice,
 }: {
   section: SpaceSettingsSection;
   edit?: string;
   onEdit: (id?: string) => void;
   editable: boolean;
+  locked?: boolean;
   visibilityConfirmNotice?: ReactNode;
 }) {
   return (
@@ -515,13 +570,11 @@ function Section({
         icon={section.icon}
         actions={
           editable &&
-          section.reset?.onReset && (
+          section.reset?.onReset &&
+          !section.rows.every(atDefault) && (
             <Reset
               {...section.reset}
-              disabled={
-                section.rows.every(atDefault) ||
-                section.rows.some(({ id }) => id === edit)
-              }
+              disabled={locked || section.rows.some(({ id }) => id === edit)}
             />
           )
         }
@@ -533,10 +586,13 @@ function Section({
               variant="profile"
               label={row.label}
               value={row.value}
-              hint={row.hint}
+              hint={
+                edit === row.id && row.edit?.field.hint ? undefined : row.hint
+              }
               saveState={row.saved ? "saved" : undefined}
               action={
-                editable && (row.action || row.edit || row.reset) ? (
+                editable &&
+                (row.action || row.edit || (row.reset && !atDefault(row))) ? (
                   <div className={css.rowActions}>
                     {row.action}
                     {!row.action && row.edit && edit !== row.id && (
@@ -544,18 +600,31 @@ function Section({
                         variant="ghost"
                         size="page-action"
                         aria-label={row.edit.label}
+                        disabled={locked}
                         onClick={() => {
-                          onEdit(row.id);
+                          if (!locked) onEdit(row.id);
                         }}
                       >
                         Edit
                       </Button>
                     )}
-                    <Reset
-                      onReset={row.reset}
-                      disabled={atDefault(row) || edit === row.id}
-                      label={typeof row.label === "string" ? row.label : row.id}
-                    />
+                    {!row.action &&
+                      row.edit &&
+                      edit === row.id &&
+                      (!row.reset || atDefault(row)) && (
+                        <span className={css.actionStrut} aria-hidden="true">
+                          {"\u00a0"}
+                        </span>
+                      )}
+                    {!atDefault(row) && (
+                      <Reset
+                        onReset={row.reset}
+                        disabled={locked || edit === row.id}
+                        label={
+                          typeof row.label === "string" ? row.label : row.id
+                        }
+                      />
+                    )}
                   </div>
                 ) : undefined
               }
@@ -567,6 +636,7 @@ function Section({
                 cancel={() => {
                   onEdit();
                 }}
+                locked={locked}
                 confirmNotice={
                   row.id === "visibility" ? visibilityConfirmNotice : undefined
                 }
@@ -576,6 +646,39 @@ function Section({
         ))}
       </Card>
     </Tray>
+  );
+}
+
+/** Skeleton placeholder inside `SettingsLayout` while space settings load. */
+export function SpaceSettingsLoading({ phone }: { phone: boolean }) {
+  return (
+    <SettingsLayout
+      composition="shell"
+      title="Space settings"
+      compact={phone}
+      className={css.page}
+    >
+      <div
+        className={css.placeholder}
+        aria-busy="true"
+        role="status"
+        aria-label="Loading space settings"
+      >
+        {[3, 2].map((rows, group) => (
+          <Tray key={group}>
+            <Skeleton className={css.placeholderTitle} />
+            <Card size="tight" className={css.rows}>
+              {Array.from({ length: rows }, (_, row) => (
+                <div className={css.placeholderRow} key={row}>
+                  <Skeleton className={css.placeholderLabel} />
+                  <Skeleton className={css.placeholderLine} />
+                </div>
+              ))}
+            </Card>
+          </Tray>
+        ))}
+      </div>
+    </SettingsLayout>
   );
 }
 
@@ -614,12 +717,13 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       />
     );
   }
-  const overviewHref = isReleased("overview", navigation.released)
-    ? allowedRouteHref(base, navigation, routePath("space", params), "space", {
-        spaceId,
-        params,
-      })
-    : undefined;
+  const overviewHref = allowedRouteHref(
+    base,
+    navigation,
+    routePath("space", params),
+    "space",
+    { spaceId, params },
+  );
   const editable =
     props.state === "ready" &&
     !props.notice &&
@@ -633,6 +737,36 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     mayChangeArchive && (editable || props.confirmation?.kind === "danger")
       ? props.confirmation
       : undefined;
+  const generalRows = props.general.filter(
+    ({ id }) =>
+      isReleased("space_looks", navigation.released) ||
+      (id !== "icon" && id !== "color"),
+  );
+  const accessList =
+    !props.personal && props.access
+      ? accessRows(props.organization, props.access, props.limitLineEnd)
+      : undefined;
+  const dangerRows = props.danger.map((row) =>
+    row.id === "delete" && !props.archive
+      ? { ...row, action: undefined, edit: undefined, reset: undefined }
+      : row,
+  );
+  const editPending = Boolean(
+    generalRows.some((row) => row.id === props.edit && row.edit?.pending) ||
+    accessList?.some((row) => row.id === props.edit && row.edit?.pending) ||
+    props.agents.some((row) => row.id === props.edit && row.edit?.pending) ||
+    dangerRows.some((row) => row.id === props.edit && row.edit?.pending) ||
+    (props.advanced &&
+      ((props.edit === "agent-role" && props.advanced.agentRole.pending) ||
+        (props.edit === "agent-approval" &&
+          props.advanced.agentApproval?.pending) ||
+        props.advanced.healthThresholds?.rows.some(
+          (row) => row.id === props.edit && row.edit?.pending,
+        ))),
+  );
+  const confirmationPending =
+    confirmation?.kind === "action" && Boolean(confirmation.pending);
+  const locked = Boolean(props.pending) || editPending || confirmationPending;
   const sections: readonly {
     section: SpaceSettingsSection;
     editable: boolean;
@@ -641,25 +775,17 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       section: {
         title: "General",
         icon: Settings2,
-        rows: props.general.filter(
-          ({ id }) =>
-            isReleased("space_looks", navigation.released) ||
-            (id !== "icon" && id !== "color"),
-        ),
+        rows: generalRows,
       },
       editable,
     },
-    ...(!props.personal && props.access
+    ...(accessList
       ? [
           {
             section: {
               title: "Access",
               icon: Shield,
-              rows: accessRows(
-                props.organization,
-                props.access,
-                props.limitLineEnd,
-              ),
+              rows: accessList,
             },
             editable,
           },
@@ -670,15 +796,14 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       section: {
         title: "Danger zone",
         icon: Archive,
-        rows: props.danger.map((row) =>
-          row.id === "delete" && !props.archive
-            ? { ...row, action: undefined, edit: undefined, reset: undefined }
-            : row,
-        ),
+        rows: dangerRows,
       },
       editable: mayChangeArchive,
     },
   ];
+  if (props.state === "loading") {
+    return <SpaceSettingsLoading phone={props.phone} />;
+  }
   return (
     <SettingsLayout
       key={viewStateKey(namespace, spaceId)}
@@ -687,162 +812,176 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       compact={props.phone}
       className={css.page}
     >
-      {props.state === "loading" ? (
-        <div
-          className={css.placeholder}
-          aria-busy="true"
-          role="status"
-          aria-label="Loading space settings"
-        >
-          {[1, 2].map((group) => (
-            <div className={css.placeholderGroup} key={group}>
-              <Skeleton className={css.placeholderTitle} />
-              {[1, 2, 3].map((row) => (
-                <div className={css.placeholderRow} key={row}>
-                  <Skeleton className={css.placeholderLine} />
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <>
-          {props.spaceBanner}
-          <SpaceNotice notice={props.notice} />
-          {props.archive && (
-            <Banner
-              tone="neutral"
-              title={props.archive.byline}
-              titleElement="span"
-              detail={props.archive.detail}
-              actions={
-                !props.phone &&
-                mayChangeArchive &&
-                props.archive.restore && (
-                  <Button
-                    variant="ghost"
-                    size="page-action"
-                    onClick={props.archive.restore}
-                  >
-                    Restore
-                  </Button>
-                )
-              }
-            />
-          )}
-          {props.phone ? (
-            overviewHref ? (
-              <SettingsHandoff
-                icon={Monitor}
-                message="Space settings are available on a computer."
-                backLabel="Back to Overview"
-                onBack={() => {
-                  if (navigation.onNavigate)
-                    navigation.onNavigate(overviewHref);
-                  else window.location.assign(overviewHref);
-                }}
+      <>
+        {props.spaceBanner}
+        <SpaceNotice notice={props.notice} />
+        {props.archive && (
+          <Banner
+            tone="neutral"
+            title={props.archive.byline}
+            titleElement="span"
+            detail={props.archive.detail}
+            actions={
+              !props.phone &&
+              mayChangeArchive &&
+              props.archive.restore && (
+                <Button
+                  variant="ghost"
+                  size="page-action"
+                  onClick={props.archive.restore}
+                >
+                  Restore
+                </Button>
+              )
+            }
+          />
+        )}
+        {props.phone ? (
+          <SettingsHandoff
+            icon={Monitor}
+            message="Space settings are available on a computer."
+            backLabel={overviewHref ? "Back to Overview" : undefined}
+            backHref={
+              overviewHref && !navigation.onNavigate ? overviewHref : undefined
+            }
+            onBack={
+              overviewHref
+                ? () => {
+                    if (navigation.onNavigate)
+                      navigation.onNavigate(overviewHref);
+                    else window.location.assign(overviewHref);
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            {props.receipt && (
+              <Banner
+                tone="success"
+                titleElement="span"
+                title={props.receipt}
+                role="status"
               />
-            ) : (
-              <p>Space settings are available on a computer.</p>
-            )
-          ) : (
-            <>
-              {props.receipt && (
-                <Banner
-                  tone="success"
-                  titleElement="span"
-                  title={props.receipt}
-                  role="status"
-                />
-              )}
-              {sections.map(({ section, editable }) => (
+            )}
+            {props.refusal && (
+              <Banner
+                tone="warning"
+                titleElement="span"
+                title={props.refusal}
+                role="alert"
+              />
+            )}
+            {sections
+              .filter(({ section }) => section.rows.length > 0)
+              .map(({ section, editable }) => (
                 <Section
                   key={section.title}
                   section={section}
                   edit={props.edit}
                   onEdit={props.onEdit}
                   editable={editable}
+                  locked={locked}
                   visibilityConfirmNotice={props.visibilityConfirmNotice}
                 />
               ))}
-              {(props.advanced || filled(props.spaceAdvancedSettings)) && (
-                <Disclosure
-                  open={props.advancedOpen}
-                  onOpenChange={props.onAdvanced}
-                >
-                  <DisclosureTrigger variant="row">Advanced</DisclosureTrigger>
-                  <DisclosurePanel>
-                    <div className={css.advanced}>
-                      {advancedSections(props.advanced, props.personal).map(
-                        (section) => (
-                          <Section
-                            key={section.title}
-                            section={section}
-                            edit={props.edit}
-                            onEdit={props.onEdit}
-                            editable={editable}
-                          />
-                        ),
-                      )}
-                      {props.spaceAdvancedSettings}
-                    </div>
-                  </DisclosurePanel>
-                </Disclosure>
-              )}
-              <ConfirmDialogPresence
-                selection={
-                  confirmation?.kind === "danger"
-                    ? confirmation.dialog
-                    : undefined
-                }
-                presentation={(dialog) => dialog.presentation}
+            {(props.advanced || filled(props.spaceAdvancedSettings)) && (
+              <Disclosure
+                open={props.advancedOpen}
+                onOpenChange={props.onAdvanced}
               >
-                {(dialog, presence) => (
-                  <ConfirmDialog
-                    {...dialog}
-                    {...presence}
-                    onOpenChange={(open) => {
-                      if (!open) props.onCloseConfirmation();
-                    }}
-                    onOpenChangeComplete={(open) => {
-                      dialog.onOpenChangeComplete?.(open);
-                      presence.onOpenChangeComplete(open);
-                    }}
-                  />
-                )}
-              </ConfirmDialogPresence>
-              {confirmation?.kind === "action" && (
-                <ActionDialog
-                  title={confirmation.title}
-                  backLabel="Back to space settings"
-                  description={confirmation.description}
-                  phone={false}
-                  onClose={props.onCloseConfirmation}
-                  actions={
-                    <>
-                      <Button
-                        size="page-action"
-                        onClick={props.onCloseConfirmation}
-                      >
-                        Keep it as it is
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="page-action"
-                        onClick={confirmation.onConfirm}
-                      >
-                        {confirmation.label}
-                      </Button>
-                    </>
-                  }
-                >
-                  {confirmation.children}
-                </ActionDialog>
+                <DisclosureTrigger variant="row">Advanced</DisclosureTrigger>
+                <DisclosurePanel>
+                  <div className={css.advanced}>
+                    {advancedSections(props.advanced, props.personal, locked)
+                      .filter((section) => section.rows.length > 0)
+                      .map((section) => (
+                        <Section
+                          key={section.title}
+                          section={section}
+                          edit={props.edit}
+                          onEdit={props.onEdit}
+                          editable={editable}
+                          locked={locked}
+                        />
+                      ))}
+                    {props.spaceAdvancedSettings}
+                  </div>
+                </DisclosurePanel>
+              </Disclosure>
+            )}
+            <ConfirmDialogPresence
+              selection={
+                confirmation?.kind === "danger"
+                  ? confirmation.dialog
+                  : undefined
+              }
+              presentation={(dialog) => dialog.presentation}
+            >
+              {(dialog, presence) => (
+                <ConfirmDialog
+                  {...dialog}
+                  {...presence}
+                  onOpenChange={(open) => {
+                    if (!open) props.onCloseConfirmation();
+                  }}
+                  onOpenChangeComplete={(open) => {
+                    dialog.onOpenChangeComplete?.(open);
+                    presence.onOpenChangeComplete(open);
+                  }}
+                />
               )}
-            </>
-          )}
-        </>
-      )}
+            </ConfirmDialogPresence>
+            {confirmation?.kind === "action" && (
+              <ActionDialog
+                title={confirmation.title}
+                backLabel="Back to space settings"
+                description={confirmation.description}
+                phone={false}
+                onClose={() => {
+                  if (!confirmation.pending) props.onCloseConfirmation();
+                }}
+                actions={
+                  <>
+                    <Button
+                      size="page-action"
+                      disabled={confirmation.pending}
+                      onClick={props.onCloseConfirmation}
+                    >
+                      {confirmation.cancelLabel ?? "Keep it as it is"}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="page-action"
+                      loading={confirmation.pending}
+                      loadingLabel={confirmation.label}
+                      onClick={() => {
+                        if (!confirmation.pending) confirmation.onConfirm();
+                      }}
+                    >
+                      {confirmation.label}
+                    </Button>
+                  </>
+                }
+              >
+                {(confirmation.error || confirmation.children) && (
+                  <div
+                    className={css.confirmationBody}
+                    data-follows={confirmation.description ? "" : undefined}
+                  >
+                    {confirmation.error && (
+                      <Notice tone="danger" role="alert">
+                        {confirmation.error}
+                      </Notice>
+                    )}
+                    {confirmation.children}
+                  </div>
+                )}
+              </ActionDialog>
+            )}
+          </>
+        )}
+      </>
     </SettingsLayout>
   );
 }

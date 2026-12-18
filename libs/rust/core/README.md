@@ -60,7 +60,7 @@ live agent counts through `CallerResolver` (null and zero by default).
 Hosts supply `Caller.tenant_kind`, its `org_role` (None for Personal), and
 `LibrarySettings.web_base`. `read_namespace` returns identity, canonical web
 address, org role and `CallerPolicy::permissions` in its read transaction.
-Hosts supply the target kind to `add_person`. `change_person_as` asks Entitlements with `WriteSubject::PersonChange`; a role delta records `before.role`/`after.role`.
+Hosts supply the target kind to `add_person`. `change_person_as` asks Entitlements with `WriteSubject::PersonChange`; a role delta records `before.role`/`after.role`. `change_person_with_role` records the same change as the server, with no caller.
 A personal namespace keeps one person ID, even after removal. Hosts take
 `lock_tenant_for_person_change` before selecting restoration candidates;
 person writers hold that same lock through commit. Tenant-scoped access requires

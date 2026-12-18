@@ -162,7 +162,7 @@ export function AddressStateView(props: AddressStateViewProps) {
           <h1>
             {props.state === "offline"
               ? "You’re offline"
-              : "Lorebay couldn't load this page"}
+              : "Lorebay couldn’t load this page"}
           </h1>
         }
         brand={<Logo size={decision ? "lg" : undefined} />}
@@ -183,7 +183,17 @@ export function AddressStateView(props: AddressStateViewProps) {
         variant={props.state}
         appearance="shell"
         size={props.phone ? "compact" : "full"}
-        detail={detail}
+        title={
+          props.state === "offline"
+            ? "You’re offline"
+            : "Lorebay couldn’t load this page"
+        }
+        detail={
+          detail ??
+          (props.state === "error"
+            ? "It’s on our side, and nothing you did is lost. Try again in a minute."
+            : undefined)
+        }
         action={retry("lg")}
       />
       <VisuallyHidden role="status">{props.status}</VisuallyHidden>

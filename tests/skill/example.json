@@ -5,7 +5,7 @@
   "cli": "/path/to/lorebay",
   "output": "/path/to/evidence",
   "timeout": 600,
-  "scenarios": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  "scenarios": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
   "harnesses": ["claude", "codex"],
   "people": {
     "owner": {

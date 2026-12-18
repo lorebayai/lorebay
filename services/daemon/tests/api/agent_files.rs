@@ -465,6 +465,7 @@ async fn round_trip(server: &Server, person: &Value, agent: &Value) {
         .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     let file = response.json::<Value>().await.unwrap();
+    assert_eq!(file["task_id"], task["task_id"]);
     let repeated = server
         .client
         .post(&report_path)
@@ -566,6 +567,7 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
             json!({"name":name,"size":bytes.len(),"description":"password=secret12","role":"supporting","text":text,"content":encoded,"encoding":encoding})).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let file = response.json::<Value>().await.unwrap();
+        assert_eq!(file["task_id"], task["task_id"]);
         let scanned = matches!(name, "report.txt" | "launch.env" | "data.tsv");
         assert_eq!(file["scanned"], scanned);
         assert_eq!(file["role"], "supporting");
@@ -588,18 +590,9 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
             ));
         }
         assert_eq!(file["removed"], json!(removed));
-        let response = request(
-            server,
-            agent,
-            Method::GET,
-            &format!(
-                "{}/files/{}/content",
-                namespace_space_path(SPACE),
-                file["id"].as_str().unwrap()
-            ),
-            Value::Null,
-        )
-        .await;
+        let id = file["id"].as_str().unwrap();
+        let path = format!("{}/files/{id}/content", namespace_space_path(SPACE));
+        let response = request(server, agent, Method::GET, &path, Value::Null).await;
         assert_eq!(response.bytes().await.unwrap(), bytes);
         files.push((file, scanned));
     }

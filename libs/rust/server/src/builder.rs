@@ -777,8 +777,18 @@ impl ServerBuilder {
             .users_file_accounts
             .clone()
             .context("users_file requires a host account map from users_file_accounts")?;
-        let accounts =
-            Arc::new(UsersFileAccounts::load(path, self.config.org.slug_or_default(), map).await?);
+        let mut accounts =
+            UsersFileAccounts::load(path, self.config.org.slug_or_default(), map).await?;
+        for admin in &self.config.server_admins {
+            anyhow::ensure!(
+                accounts.add_admin(&admin.username, &admin.name),
+                "Server admin {} ({}) is not in users_file {}",
+                admin.name,
+                admin.username,
+                path.display()
+            );
+        }
+        let accounts = Arc::new(accounts);
         let store: Arc<dyn AccountStore> = accounts.clone();
         self.parts.insert(store);
         self.parts.insert(accounts);

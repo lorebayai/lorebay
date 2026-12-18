@@ -1016,7 +1016,7 @@ async fn assert_namespace_list(server: &Server, alice: &Value, bob: &Value, coun
         &second_items[0],
         "team",
         "Team",
-        ("org", Some("member")),
+        ("org", Some("admin")),
         total,
     );
     let bob_page = list_page(server, bob, "/v1/namespaces", &[]).await;

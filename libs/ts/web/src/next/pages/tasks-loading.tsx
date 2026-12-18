@@ -1,26 +1,9 @@
 "use client";
 
 import { SpacePageLoading } from "@lorebay/ui/space-list";
-import { useSyncExternalStore } from "react";
 
-const phoneMedia = "(width <= 760px)";
-
-function subscribePhone(notify: () => void) {
-  const media = matchMedia(phoneMedia);
-  media.addEventListener("change", notify);
-  return () => {
-    media.removeEventListener("change", notify);
-  };
-}
-
-export function useTasksPhone() {
-  return useSyncExternalStore(
-    subscribePhone,
-    () => matchMedia(phoneMedia).matches,
-    () => false,
-  );
-}
+import { usePhone } from "./use-phone";
 
 export default function TasksLoading() {
-  return <SpacePageLoading page="tasks" release={0} phone={useTasksPhone()} />;
+  return <SpacePageLoading page="tasks" release={0} phone={usePhone()} />;
 }

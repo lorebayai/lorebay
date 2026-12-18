@@ -12,7 +12,12 @@ import type { ActionResult } from "../../shell/action-result";
 export async function answerAction<T>(
   run: () => Promise<T>,
   unavailable: string,
-): Promise<ActionResult<T> & { fieldErrors?: WebApiFieldError[] }> {
+): Promise<
+  ActionResult<T> & {
+    fieldErrors?: WebApiFieldError[];
+    suggestion?: string;
+  }
+> {
   try {
     return { ok: true, value: await run() };
   } catch (error) {
@@ -35,6 +40,7 @@ export async function answerAction<T>(
       code: error.code,
       detail: error.detail,
       fieldErrors: error.fieldErrors,
+      ...(error.suggestion !== undefined && { suggestion: error.suggestion }),
     };
   }
 }

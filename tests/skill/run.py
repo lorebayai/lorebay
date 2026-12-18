@@ -1,5 +1,7 @@
 import argparse
 from contextlib import contextmanager
+import fcntl
+import ipaddress
 import json
 import os
 import signal
@@ -173,6 +175,128 @@ def _blocked_targets(home, mcp_url):
     return targets
 
 
+def _backdate_renewal(home, session_id):
+    require(session_id, "Cannot backdate renewal before the session has started")
+    backdated_at = time.time() - 600.0
+    found = False
+    for sessions_path in _state_files(home, "sessions"):
+        lock_path = sessions_path.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            entries = doc.get("sessions")
+            if isinstance(entries, dict) and isinstance(entries.get(session_id), dict):
+                entries[session_id]["last_renewed_at"] = backdated_at
+                entries[session_id].pop("renewal_in_flight_until", None)
+                sessions_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+                found = True
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+    require(found, "Expected session entry in plugin sessions file before renewal_due")
+    return backdated_at
+
+
+def _wait_renewal_settle(home, session_id, backdated_at):
+    deadline = time.monotonic() + 3.5
+    while time.monotonic() < deadline:
+        for sessions_path in _state_files(home, "sessions"):
+            try:
+                doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            entry = (doc.get("sessions") or {}).get(session_id)
+            if isinstance(entry, dict) and float(entry.get("last_renewed_at", 0)) > backdated_at:
+                return
+        time.sleep(0.1)
+    raise RuntimeError("Detached renewal worker did not complete within 3.5s")
+
+
+def _clear_circuit_entry(home, target_url):
+    normalized = target_url.rstrip("/")
+    for circuit_path in _state_files(home, "circuit"):
+        lock_path = circuit_path.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            doc = json.loads(circuit_path.read_text(encoding="utf-8"))
+            servers = doc.get("servers")
+            if isinstance(servers, dict):
+                removed = servers.pop(normalized, None) is not None
+                removed = (servers.pop(target_url, None) is not None) or removed
+                if removed:
+                    circuit_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
+def _entry_updated_since(entry, since):
+    if not isinstance(entry, dict):
+        return False
+    updated_at = entry.get("updated_at")
+    return (
+        isinstance(updated_at, (int, float))
+        and not isinstance(updated_at, bool)
+        and float(updated_at) >= since
+    )
+
+
+def _session_updated_since(home, session_id, since):
+    for sessions_path in _state_files(home, "sessions"):
+        try:
+            doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        entry = (doc.get("sessions") or {}).get(session_id)
+        if _entry_updated_since(entry, since):
+            return True
+    return False
+
+
+def _wait_circuit_trip(home, target_url, turn_start, session_id=None, backdated_at=None):
+    deadline = time.monotonic() + 3.5
+    tripped = False
+    while time.monotonic() < deadline:
+        servers = {}
+        for circuit_path in _state_files(home, "circuit"):
+            try:
+                circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            servers.update(circuit.get("servers", {}))
+        if servers.get(target_url, {}).get("skip_until", 0) >= turn_start + 50:
+            tripped = True
+            if backdated_at is None or not session_id:
+                return
+            for sessions_path in _state_files(home, "sessions"):
+                try:
+                    doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                entry = (doc.get("sessions") or {}).get(session_id)
+                if (
+                    isinstance(entry, dict)
+                    and _entry_updated_since(entry, turn_start)
+                    and entry.get("last_renewed_at") == backdated_at
+                    and "renewal_in_flight_until" not in entry
+                ):
+                    return
+        time.sleep(0.1)
+    if tripped:
+        raise RuntimeError(
+            "Unreachable renewal did not record resumed turn, preserve last_renewed_at, and clear in-flight lock"
+        )
+    raise RuntimeError("Unreachable turn did not record 60s circuit skip window")
+
+
 def _relay_stream(src, dst):
     try:
         while True:
@@ -189,7 +313,67 @@ def _relay_stream(src, dst):
             pass
 
 
-def _connect_upstream(host, port, upstream_url):
+def _proxy_bypass(host, port, no_proxy):
+    if not no_proxy:
+        return False
+    host_norm = host.strip("[]").rstrip(".").lower()
+    host_ip = None
+    try:
+        host_ip = ipaddress.ip_address(host_norm)
+    except ValueError:
+        pass
+    for raw in no_proxy.split(","):
+        entry = raw.strip().lower()
+        if not entry:
+            continue
+        if entry == "*":
+            return True
+        if "/" in entry and host_ip is not None:
+            try:
+                if host_ip in ipaddress.ip_network(entry, strict=False):
+                    return True
+            except ValueError:
+                pass
+            continue
+        entry_host = entry
+        entry_port = None
+        if entry.startswith("["):
+            end = entry.find("]")
+            if end != -1:
+                entry_host = entry[1:end]
+                rest = entry[end + 1:]
+                if rest.startswith(":") and rest[1:].isdigit():
+                    entry_port = int(rest[1:])
+        elif entry.count(":") == 1:
+            candidate_host, candidate_port = entry.rsplit(":", 1)
+            if candidate_port.isdigit():
+                entry_host = candidate_host
+                entry_port = int(candidate_port)
+        if entry_port is not None and entry_port != port:
+            continue
+        entry_host = entry_host.lstrip(".").rstrip(".")
+        if not entry_host:
+            continue
+        if host_ip is not None:
+            try:
+                if host_ip == ipaddress.ip_address(entry_host):
+                    return True
+            except ValueError:
+                pass
+            continue
+        if host_norm == entry_host or host_norm.endswith("." + entry_host):
+            return True
+    return False
+
+
+def _effective_upstream(host, port, upstream_url, no_proxy=""):
+    if not upstream_url or _proxy_bypass(host, port, no_proxy):
+        return None
+    return upstream_url
+
+
+def _connect_upstream(host, port, upstream_url, no_proxy=""):
+    upstream_url = _effective_upstream(host, port, upstream_url, no_proxy)
     if not upstream_url:
         return socket.create_connection((host, port), timeout=10)
     up = urllib.parse.urlsplit(upstream_url)
@@ -210,7 +394,7 @@ def _connect_upstream(host, port, upstream_url):
 
 
 @contextmanager
-def _unreachable_home(home, default_mcp_url):
+def _unreachable_home(home, default_mcp_url, stall_when=None):
     mcp_url = _configured_mcp_url(home, default_mcp_url)
     require(mcp_url, "Could not determine configured Lorebay MCP URL")
     blocked = _blocked_targets(home, mcp_url)
@@ -231,6 +415,10 @@ def _unreachable_home(home, default_mcp_url):
         or os.environ.get("HTTPS_PROXY")
         or os.environ.get("https_proxy")
     )
+    if "NO_PROXY" in env or "no_proxy" in env:
+        no_proxy = env.get("NO_PROXY") or env.get("no_proxy") or ""
+    else:
+        no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
 
     def handle_client(conn):
         remote = None
@@ -251,12 +439,12 @@ def _unreachable_home(home, default_mcp_url):
             method, target, version = parts
             if method.upper() == "CONNECT":
                 dest = _parse_authority(target, 443)
-                if dest and dest in blocked:
+                if dest and dest in blocked and (stall_when is None or stall_when()):
                     stalled = True
                     return
                 if not dest:
                     return
-                remote = _connect_upstream(dest[0], dest[1], upstream_https)
+                remote = _connect_upstream(dest[0], dest[1], upstream_https, no_proxy)
                 open_sockets.append(remote)
                 conn.settimeout(None)
                 remote.settimeout(None)
@@ -270,22 +458,24 @@ def _unreachable_home(home, default_mcp_url):
                     host_hdr = next((ln.split(":", 1)[1].strip() for ln in lines[1:] if ln.lower().startswith("host:")),
                                     "")
                     dest = _parse_authority(host_hdr, 80)
-                if dest and dest in blocked:
+                if dest and dest in blocked and (stall_when is None or stall_when()):
                     stalled = True
                     return
                 if not dest:
                     return
-                remote = _connect_upstream(dest[0], dest[1], upstream_http if upstream_http else None)
+                http_proxy = _effective_upstream(dest[0], dest[1], upstream_http, no_proxy)
+                remote = _connect_upstream(dest[0], dest[1], http_proxy)
                 open_sockets.append(remote)
                 conn.settimeout(None)
                 remote.settimeout(None)
-                if upstream_http:
+                if http_proxy:
                     remote.sendall(buf)
                 else:
                     path = parsed.path or "/"
                     if parsed.query:
                         path = f"{path}?{parsed.query}"
-                    rewritten = "\r\n".join([f"{method} {path} {version}", *lines[1:]]).encode("latin-1")
+                    headers = [ln for ln in lines[1:] if not ln.lower().startswith("proxy-connection:")]
+                    rewritten = "\r\n".join([f"{method} {path} {version}", *headers]).encode("latin-1")
                     remote.sendall(rewritten + b"\r\n\r\n" + rest)
             t1 = threading.Thread(target=_relay_stream, args=(conn, remote), daemon=True)
             t2 = threading.Thread(target=_relay_stream, args=(remote, conn), daemon=True)
@@ -460,7 +650,17 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 home_name = selected if role == "primary" else (
                     ("codex" if selected == "claude" else "claude") if role == "same_person" else "other")
                 workdir = Path(expand(step["workdir"], variables)) if "workdir" in step else project
-                if role not in sessions or step.get("new_session"):
+                if "session" in step:
+                    key = f"{role}-{step['session']}"
+                    if key not in sessions:
+                        sessions[key] = Harness(
+                            config["homes"][home_name], workdir, config.get("timeout", 600), clean,
+                            callers.locks.get(config["homes"][home_name]["lock"]),
+                        )
+                        if step.get("unreachable"):
+                            skip_tools_sessions.add(key)
+                    sessions[role] = sessions[key]
+                elif role not in sessions or step.get("new_session"):
                     key = role + "-" + str(len(sessions))
                     sessions[key] = Harness(
                         config["homes"][home_name], workdir, config.get("timeout", 600), clean,
@@ -472,20 +672,33 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 if step.get("compact"):
                     sessions[role].compact()
                 if "turn" in step:
+                    backdated_at = None
+                    if step.get("renewal_due"):
+                        backdated_at = _backdate_renewal(config["homes"][home_name], sessions[role].session)
                     if step.get("unreachable"):
+                        home = config["homes"][home_name]
                         turn_start = time.time()
-                        with _unreachable_home(config["homes"][home_name], config["mcp"]) as target_url:
+                        stall_when = None
+                        if backdated_at is not None and sessions[role].session:
+                            _clear_circuit_entry(home, _configured_mcp_url(home, config["mcp"]))
+                            session_id = sessions[role].session
+
+                            def stall_when(h=home, sid=session_id, ts=turn_start):
+                                return _session_updated_since(h, sid, ts)
+
+                        with _unreachable_home(home, config["mcp"], stall_when=stall_when) as target_url:
                             sessions[role].turn(expand(step["turn"], variables))
-                        servers = {}
-                        for circuit_path in _state_files(config["homes"][home_name], "circuit"):
-                            circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
-                            servers.update(circuit.get("servers", {}))
-                        require(
-                            servers.get(target_url, {}).get("skip_until", 0) >= turn_start + 50,
-                            "Unreachable turn did not record 60s circuit skip window",
-                        )
+                            _wait_circuit_trip(
+                                home,
+                                target_url,
+                                turn_start,
+                                session_id=sessions[role].session,
+                                backdated_at=backdated_at,
+                            )
                     else:
                         sessions[role].turn(expand(step["turn"], variables))
+                        if backdated_at is not None:
+                            _wait_renewal_settle(config["homes"][home_name], sessions[role].session, backdated_at)
             for expectation in step.get("expect", []):
                 checks.check(expectation)
     except RunInterrupted:

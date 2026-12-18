@@ -4,10 +4,9 @@ import { host } from "@host";
 import type { HostPageRoute } from "../host";
 import { modeRedirect } from "../routes/page-navigation";
 import { cache } from "react";
-import type { z } from "zod";
 
 import { getAppearance, getProfile } from "../api/accounts";
-import { listSpaces } from "../api/spaces";
+import { listSpaces, type ListedSpace } from "../api/spaces";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
@@ -50,20 +49,20 @@ function initials(name: string, limit: number): string {
     .toUpperCase();
 }
 
-async function readAllSpaces(
-  namespace: string,
-): Promise<z.output<typeof listSpaces.answer>["items"]> {
-  const spaces: z.output<typeof listSpaces.answer>["items"] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await call(listSpaces, { namespace, limit: 100, cursor });
-    spaces.push(...page.items);
-    cursor = page.next_cursor ?? undefined;
-  } while (cursor !== undefined);
-  return spaces;
-}
+export const readAllSpaces = cache(
+  async (namespace: string): Promise<ListedSpace[]> => {
+    const spaces: ListedSpace[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await call(listSpaces, { namespace, limit: 100, cursor });
+      spaces.push(...page.items);
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor !== undefined);
+    return spaces;
+  },
+);
 
-const readProfile = cache(() => call(getProfile, {}));
+export const readProfile = cache(() => call(getProfile, {}));
 
 export async function readFrameTimeZone() {
   const released = await readReleasedSurfaces();

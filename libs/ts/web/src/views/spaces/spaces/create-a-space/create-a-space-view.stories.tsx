@@ -96,3 +96,25 @@ export const FirstSpacePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   play: createFirstSpace,
 };
+
+export const Creating: Story = {
+  name: "Creating",
+  args: { state: "creating" },
+};
+
+export const CreatingPhone: Story = {
+  name: "Creating on a phone",
+  args: { state: "creating", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AddressTakenElsewhere: Story = {
+  name: "Address taken by someone else",
+  args: { state: "address-taken-elsewhere" },
+};
+
+export const AddressTakenElsewherePhone: Story = {
+  name: "Address taken by someone else on a phone",
+  args: { state: "address-taken-elsewhere", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

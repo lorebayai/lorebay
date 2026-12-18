@@ -67,10 +67,15 @@ def smoke():
             users = temporary / "users.json"
             users.write_text(json.dumps([{"username": "smoke", "password_hash": hashed}]))
             users.chmod(0o444)
+            config_file = temporary / "lorebayd.json"
+            config = json.loads((ROOT / "deploy/docker/lorebayd.json").read_text())
+            config["server_admins"] = [{"name": "Smoke", "username": "smoke"}]
+            config_file.write_text(json.dumps(config))
+            config_file.chmod(0o444)
             run("docker", "run", "--detach", "--env", "LOREBAY__IDENTITY__HASH_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "--env", "LOREBAY__ORG__SLUG=smoke-org", "--env", "LOREBAY__ORG__NAME=Smoke", "--name", name, "--network", "none",
                 "--tmpfs", "/data:uid=65532,gid=65532,mode=0700",
                 "--mount", f"type=bind,source={users},target=/etc/lorebay/users.yaml,readonly",
-                "--mount", f"type=bind,source={ROOT}/deploy/docker/lorebayd.json,target=/etc/lorebay/lorebayd.json,readonly", image)
+                "--mount", f"type=bind,source={config_file},target=/etc/lorebay/lorebayd.json,readonly", image)
             for _ in range(60):
                 state = json.loads(run("docker", "inspect", name, capture_output=True).stdout)[0]["State"]
                 if state.get("Health", {}).get("Status") == "healthy":

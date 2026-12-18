@@ -100,7 +100,9 @@ function initialDialog(state: string): DirectoryDialogState | undefined {
       return { kind: "owner", id: "commercial-planning" };
     case "create-personal":
     case "create":
+    case "creating":
     case "address-taken":
+    case "address-taken-elsewhere":
       return { kind: "create" };
   }
 }
@@ -188,6 +190,11 @@ export function DirectoryStory({
     "owner-join-refused",
     "archive-detail",
   ].includes(state);
+  const served =
+    state === "served" ||
+    state === "creating" ||
+    state === "address-taken-elsewhere" ||
+    state === "loading";
   const ownSession = useMemberSession();
   const session = memberSession ?? ownSession;
   const joins = Object.fromEntries(
@@ -387,6 +394,15 @@ export function DirectoryStory({
           ? (routedFrame.spaces.find(({ id }) => id === space.id)?.changed ??
             false)
           : space.changed,
+        ...(served && {
+          icon: "layers",
+          tint: 1 as const,
+          visibility: "Open" as const,
+          goals: [],
+          goalCount: undefined,
+          faces: undefined,
+          changed: false,
+        }),
         href,
       };
     });
@@ -543,14 +559,30 @@ export function DirectoryStory({
   const createState = canCreate
     ? {
         personal,
+        showVisibility: !served,
+        pending: state === "creating",
+        refusal:
+          state === "address-taken-elsewhere"
+            ? {
+                draft: {
+                  name: "Field planning",
+                  slug: "field-planning",
+                  visibility: "Open" as const,
+                },
+                field: "slug" as const,
+                message: `field-planning is taken in ${emptyNamespace?.namespace.name ?? orgName}. Try field-planning-2.`,
+              }
+            : undefined,
         initialName:
           state === "address-taken"
             ? "Crew launch"
-            : state === "create"
-              ? "Partner rollout"
-              : state === "create-personal"
-                ? "Launch notes"
-                : undefined,
+            : state === "address-taken-elsewhere"
+              ? "Field planning"
+              : state === "create" || state === "creating"
+                ? "Partner rollout"
+                : state === "create-personal"
+                  ? "Launch notes"
+                  : undefined,
         initialAddress: state === "address-taken" ? "crew" : undefined,
         addressUnavailable,
       }
@@ -672,13 +704,14 @@ export function DirectoryStory({
           state={status}
           query={query}
           filter={filter}
+          showVisibility={!served}
           page={page}
           morePage={morePage}
           joins={joins}
           dialog={dialog}
-          canJoin={!held}
-          canJoinAsOwner={owner}
-          canRestore={owner && !held}
+          canJoin={served ? false : !held}
+          canJoinAsOwner={served ? false : owner}
+          canRestore={served ? false : owner && !held}
           create={createState}
           receipt={receipt}
           onQuery={setQuery}
@@ -686,7 +719,7 @@ export function DirectoryStory({
           onPage={setPage}
           onMorePage={setMorePage}
           onDialog={setDialog}
-          backHref={orgPath}
+          backHref={state === "loading" ? undefined : orgPath}
           onRetry={() => {
             if (incomingAccess?.availability === "offline") return;
             setStatus("ready");

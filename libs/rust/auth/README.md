@@ -44,7 +44,7 @@ Browser tokens are Internal-only.
 
 `UsersFileAccounts` implements `AccountStore` password checks; `apply` syncs
 users via `UsersFileAccountMap`, creating account, map row, Personal namespace,
-person and link in one write. First joins use the current profile as `member`;
+person and link in one write. First joins and rejoins take `admin` for an `add_admin` name, else `member`; each start promotes an active `add_admin` name through `change_person_with_role` and demotes no one;
 rejoins keep ID and name, reset added time, update username and restore no space
 roles; removal keeps account, namespace and link. Joins/rejoins take account
 `FOR SHARE`, removal `FOR KEY SHARE`, holding it and Core's tenant lock through

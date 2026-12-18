@@ -16,6 +16,7 @@ use lorebay_http::WriteOutcome;
 use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
+use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -86,6 +87,8 @@ pub(super) struct FileAnswer {
     scanned: bool,
     created_at: ApiTime,
     completed_at: ApiTime,
+    #[schema(value_type = String)]
+    task_id: Secret<String>,
     task_title: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
@@ -138,6 +141,7 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
             scanned: file.scanned.ok_or_else(missing)?,
             created_at: api_time(file.created_at)?,
             completed_at: api_time(file.completed_at)?,
+            task_id: completed.task_id,
             task_title: completed.task_title,
             removed: Vec::new(),
         })
