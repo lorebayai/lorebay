@@ -91,6 +91,8 @@ const shellHints: ReadonlySet<HintKind> = new Set([
 const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
   inbox: ["requests", "tasks", "goals", "knowledge", "files"],
   namespace: ["spaces", "knowledge", "requests", "members", "agents"],
+  members: ["members", "agents"],
+  member: ["members", "agents"],
   my_agents: ["tasks"],
   agent: ["tasks"],
   agent_registry: ["requests"],
@@ -174,6 +176,7 @@ export default function FrameRoute({
             }),
         ).href
       : undefined;
+  const openSpace = match?.params.space;
   const currentSpace = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
     : undefined;
@@ -218,6 +221,7 @@ export default function FrameRoute({
     useState(false);
   const postedNamespace = useRef<string | undefined>(undefined);
   const drawnNamespace = useRef<string | undefined>(undefined);
+  const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
   const pendingNavigation = useRef<() => void>(undefined);
   useLayoutEffect(() => {
@@ -234,6 +238,8 @@ export default function FrameRoute({
     (id: string) => {
       if (signingOut.current) return;
       drawnNamespace.current = id;
+      if (leavingNamespace.current && leavingNamespace.current !== id)
+        leavingNamespace.current = undefined;
       let active = true;
       if (id !== namespaceId) {
         void pendingPost.current.then(() => {
@@ -280,8 +286,15 @@ export default function FrameRoute({
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug);
+      // Next.js also intercepts a push from another space's page, and draws the task as missing.
+      const opensAlone =
+        destination?.id === "task" && destination.params.space !== openSpace;
       return pendingPost.current.then(() => {
         if (signingOut.current) return;
+        if (opensAlone) {
+          window.location.assign(target.href);
+          return;
+        }
         if (withinNamespace && target.pathname !== window.location.pathname) {
           return new Promise<void>((finish) => {
             pendingNavigation.current?.();
@@ -293,7 +306,7 @@ export default function FrameRoute({
         else window.location.assign(target.href);
       });
     },
-    [base, baseOrigin, basePath, namespace.slug, router, pages],
+    [base, baseOrigin, basePath, namespace.slug, openSpace, router, pages],
   );
 
   const countsScope = useRef<{ id: string; latest: number } | null>(null);
@@ -327,7 +340,8 @@ export default function FrameRoute({
         return (
           !signingOut.current &&
           (drawnNamespace.current === undefined ||
-            drawnNamespace.current === namespaceId)
+            (drawnNamespace.current === namespaceId &&
+              leavingNamespace.current !== drawnNamespace.current))
         );
       }
       if (!showingNamespace()) return;
@@ -526,6 +540,7 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
+    scrollPhoneWorkspace: true,
     onNavigate: navigate,
     onSignOut: () => {
       if (signingOut.current) return;
@@ -536,6 +551,13 @@ export default function FrameRoute({
       });
     },
   };
+  const leave = useCallback(() => {
+    const id = drawnNamespace.current;
+    leavingNamespace.current = id;
+    return () => {
+      if (leavingNamespace.current === id) leavingNamespace.current = undefined;
+    };
+  }, []);
   const scope = settingsRouteScope(entry);
   const content = (
     <>
@@ -557,6 +579,7 @@ export default function FrameRoute({
             scope,
             lastSpace,
             navigate: follow,
+            leave,
           }}
         >
           {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}

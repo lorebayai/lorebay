@@ -120,6 +120,12 @@
 }
 
 .sidebar[data-appearance="settings-index"] {
+  --nav-item-text-color: var(--color-on-surface);
+  --nav-item-current-background-color: var(
+    --list-row-selected-background-color
+  );
+  --nav-item-current-text-color: var(--list-row-selected-text-color);
+
   position: static;
   inline-size: 100%;
   block-size: auto;

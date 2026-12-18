@@ -251,6 +251,8 @@ export const SettingsIndexOnAPhone: StoryObj = {
           },
         }}
         summaries={{
+          agents: "Harbor and Tide · 2 waiting",
+          sessions: "3 active browsers",
           notifications:
             "Waiting on you · Weekly on Monday at 08:00 · Александра Вишневская-Ковальчик",
         }}

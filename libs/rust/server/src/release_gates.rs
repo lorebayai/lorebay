@@ -55,6 +55,7 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("notifications"), true),
     (Surface("unsubscribe"), true),
     (Surface("inbox"), false),
+    (Surface("me_tab"), true),
     (Surface("live"), true),
     (Surface("presence"), true),
     (Surface("focused_view"), true),

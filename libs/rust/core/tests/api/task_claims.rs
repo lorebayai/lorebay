@@ -115,12 +115,12 @@ async fn claim_while_task_changes(
 
 #[tokio::test]
 async fn claim_task_renews_holder_and_refuses_takeover() {
-    with_postgres(async |fixture| claim_records(fixture).await).await;
+    with_postgres(async |fixture| Box::pin(claim_records(fixture)).await).await;
 }
 
 #[tokio::test]
 async fn claim_task_renews_holder_and_refuses_takeover_sqlite() {
-    super::helpers::with_sqlite(async |fixture, _| claim_records(fixture).await).await;
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(claim_records(fixture)).await).await;
 }
 
 #[expect(

@@ -770,3 +770,38 @@ export function PanelExample({
     </main>
   );
 }
+
+export function PinnedExample() {
+  const [task, setTask] = useState(tasks[0]);
+  const [open, setOpen] = useState(true);
+  return (
+    <main className={styles.pinned}>
+      <SidePanel
+        pinned
+        open={open}
+        onOpenChange={setOpen}
+        contentKey={task.key}
+        label={`Task ${task.key}`}
+        onExpand={() => {
+          setOpen(false);
+        }}
+        list={
+          <>
+            <h1>Tasks</h1>
+            <TaskRows
+              items={tasks}
+              selected={open ? task : undefined}
+              parts={{}}
+              onSelect={(next) => {
+                setTask(next);
+                setOpen(true);
+              }}
+            />
+          </>
+        }
+      >
+        <Detail task={task} parts={{}} worst={false} copy={() => undefined} />
+      </SidePanel>
+    </main>
+  );
+}

@@ -182,6 +182,14 @@
 .row[data-selected] {
   background: var(--color-primary-subtle);
 }
+.row[data-kept] {
+  background: color-mix(
+    in oklab,
+    var(--color-primary-subtle) 55%,
+    var(--color-surface-raised)
+  );
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
 .rowButton {
   font: inherit;
   color: inherit;
@@ -224,16 +232,24 @@
 .row[data-no-leading] .chevron {
   grid-column: 4;
 }
-button.rowButton {
+.rowButton:is(a, button) {
   cursor: pointer;
+  text-decoration: none;
 }
-button.rowButton:hover {
+.rowButton:is(a, button):hover {
   background: var(--color-surface-hover);
 }
 .row[data-selected] .rowButton:hover {
   background: transparent;
 }
-button.rowButton:focus-visible {
+.row[data-kept] .rowButton:hover {
+  background: color-mix(
+    in oklab,
+    var(--color-primary-subtle) 70%,
+    var(--color-surface-raised)
+  );
+}
+.rowButton:is(a, button):focus-visible {
   outline-offset: -3px;
 }
 .row[data-selected] .face {
