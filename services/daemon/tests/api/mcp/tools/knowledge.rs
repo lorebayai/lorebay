@@ -201,7 +201,7 @@ async fn call_get_knowledge_returns_approved_content_to_another_agent() {
     let task = call(
         &server,
         &writer,
-        "create_task",
+        "start_task",
         json!({"space_id":server.space_id(), "title":"Share team convention"}),
     )
     .await;

@@ -180,7 +180,7 @@ macro_rules! isolation_sweep {
             CancelTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel"),
             ChangeLapsedClaims => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/task_claims.rs"),
             ChangeQuietFlags => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api/task_claims.rs"),
-            ChangeTask => $crate::IsolationWriteDriver::Tool("update_task"),
+            ChangeTask => $crate::IsolationWriteDriver::Tool("change_task"),
             ChangeTenant => $crate::IsolationWriteDriver::Http("POST", "/v1/me/username/accept"),
             ClaimTask => $crate::IsolationWriteDriver::Tool("claim_task"),
             CompleteAgentFile => $crate::IsolationWriteDriver::Case("complete_foreign_store"),

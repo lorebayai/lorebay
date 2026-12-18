@@ -21,9 +21,12 @@ pub(crate) enum ToolName {
     AddCheckpoint,
     AskApproval,
     AskQuestion,
+    CancelTask,
+    ChangeTask,
     ClaimTask,
     CreateTask,
     DeclineTask,
+    FinishTask,
     GetAgentFileUrl,
     GetFile,
     GetKnowledge,
@@ -44,7 +47,7 @@ pub(crate) enum ToolName {
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
-    UpdateTask,
+    StartTask,
     UploadAgentFile,
     VerifyTask,
     WithdrawRequest,
@@ -57,9 +60,12 @@ impl ToolName {
             Self::AddCheckpoint => "add_checkpoint",
             Self::AskApproval => "ask_approval",
             Self::AskQuestion => "ask_question",
+            Self::CancelTask => "cancel_task",
+            Self::ChangeTask => "change_task",
             Self::ClaimTask => "claim_task",
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
+            Self::FinishTask => "finish_task",
             Self::GetAgentFileUrl => "get_file_url",
             Self::GetFile => "get_file",
             Self::GetKnowledge => "get_knowledge",
@@ -80,7 +86,7 @@ impl ToolName {
             Self::ReturnTask => "return_task",
             Self::ReviewTask => "review_task",
             Self::RevisePersonRequest => "revise_request",
-            Self::UpdateTask => "update_task",
+            Self::StartTask => "start_task",
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
@@ -125,21 +131,24 @@ pub(crate) fn tool_target(
         | ToolName::ListKnowledge
         | ToolName::ListMembers
         | ToolName::ListPersonRequests
-        | ToolName::ListTasks => arg("space_id").map(OwnedCallTarget::Space),
+        | ToolName::ListTasks
+        | ToolName::StartTask => arg("space_id").map(OwnedCallTarget::Space),
         ToolName::GetKnowledge => arg("entry_id")
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
             .or_else(|| arg("space_id").map(OwnedCallTarget::Space)),
         ToolName::AcceptTask
         | ToolName::AddCheckpoint
+        | ToolName::CancelTask
+        | ToolName::ChangeTask
         | ToolName::ClaimTask
         | ToolName::DeclineTask
+        | ToolName::FinishTask
         | ToolName::GetTask
         | ToolName::GetTaskHistory
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
         | ToolName::ReturnTask
         | ToolName::ReviewTask
-        | ToolName::UpdateTask
         | ToolName::VerifyTask => {
             arg("task_id").map(|id| OwnedCallTarget::Object(TargetKind::Task, id))
         }
@@ -172,8 +181,11 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_people(),
         knowledge::ask_approval(),
         knowledge::ask_question(),
+        start_task(),
         create_task(),
-        update_task(),
+        change_task(),
+        finish_task(),
+        cancel_task(),
         list_tasks(),
         tool(
             ToolName::GetTask,
@@ -298,7 +310,10 @@ fn tool(
     let definition = Tool::new(name.as_str(), description, schema).with_annotations(
         ToolAnnotations::new()
             .read_only(read_only)
-            .destructive(name == ToolName::UpdateTask)
+            .destructive(matches!(
+                name,
+                ToolName::CancelTask | ToolName::ChangeTask | ToolName::FinishTask
+            ))
             .open_world(false),
     );
     (name, definition)
@@ -442,12 +457,34 @@ fn get_file() -> (ToolName, Tool) {
     )
 }
 
+fn task_title_schema() -> Value {
+    json!({"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS})
+}
+
+fn task_note_schema() -> Value {
+    json!({"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS})
+}
+
+fn start_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::StartTask,
+        "Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces and a nonempty title (1-200 chars); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
+        json!({"space_id": space_id(), "title": task_title_schema()}),
+        &["space_id", "title"],
+        false,
+    )
+}
+
 fn create_task() -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Create a working task and hold it, or pass parent as the ID of a working task you hold to plan a child for a later agent claim. Takes space_id from list_spaces and a nonempty title; the parent must be in that space. Save the returned task_id; every other task tool takes it. Returns the title and parent identity, or null for a root.",
-        json!({"space_id": space_id(), "title": {"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS}, "parent":{"type":"string"}}),
-        &["space_id", "title"],
+        "Plan a child task under parent, the ID of a Working task you hold in space_id. Takes space_id from list_spaces, a nonempty title (1-200 chars) and required parent; planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title.",
+        json!({
+            "space_id": space_id(),
+            "title": task_title_schema(),
+            "parent":{"type":"string", "description":"Task ID of a Working task you hold in this space."}
+        }),
+        &["space_id", "title", "parent"],
         false,
     )
 }
@@ -528,18 +565,48 @@ fn decline_task() -> (ToolName, Tool) {
     )
 }
 
-fn update_task() -> (ToolName, Tool) {
+fn change_task() -> (ToolName, Tool) {
     tool(
-        ToolName::UpdateTask,
-        "Change or end a task using task_id, not a task key. While working or waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Done, failed and canceled are final (create a new task instead): any title, result or different-state write on a finished task, or finishing a planned task, returns task.state_invalid. For draft changes (state omitted, planned or working), pass title and/or result ({headline?, decisions?, verified?, open?, next?, confidence?}); result replaces the whole result, {} is refused, each section other than headline is capped at 20,000 characters, and review and reviewer are refused. For done, pass title and/or result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no title, result or review ask is a no-op, and reason, tried, needs, next and side_effects are refused. For failed, pass a one-line string reason (1-2,000 chars) and optional title, result and notes tried, needs and next (1-20,000 chars); side_effects, review and reviewer are refused. For canceled, pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; one-line words 1-2,000 chars; of is another task_id in the same space, required only with duplicate) and optional side_effects (1-20,000 chars); title, result, tried, needs, next, review and reviewer are refused. Returns the updated task and its task_title.",
+        ToolName::ChangeTask,
+        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned, Done, Failed and Canceled tasks cannot be changed here (task.state_invalid); claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title.",
         json!({
             "task_id":{"type":"string"},
-            "title":{"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS},
-            "state":{"type":"string", "enum":["planned", "working", "done", "failed", "canceled"]},
+            "title": task_title_schema(),
+            "result": task_result_schema()
+        }),
+        &["task_id"],
+        false,
+    )
+}
+
+fn finish_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::FinishTask,
+        "End a held Working or Waiting task as done or failed using task_id (titles are changed through change_task; finished and Planned tasks return task.state_invalid). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title.",
+        json!({
+            "task_id":{"type":"string"},
+            "state":{"type":"string", "enum":["done", "failed"]},
+            "result": task_result_schema(),
+            "review":{"type":"boolean"},
+            "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer when state is done."},
+            "reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
+            "tried": task_note_schema(),
+            "needs": task_note_schema(),
+            "next": task_note_schema()
+        }),
+        &["task_id", "state"],
+        false,
+    )
+}
+
+fn cancel_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::CancelTask,
+        "Cancel a held Working or Waiting task using task_id, ending it as Canceled while preserving any partial result (finished and Planned tasks return task.state_invalid). Pass reason as {code, words, of?} (code in duplicate, not_needed, stopped, wont_do; nonblank one-line words 1-2,000 chars; of is another task_id in the same space, required only when code is duplicate) and optional side_effects (1-20,000 chars). Returns outcome done, the canceled task and task_title.",
+        json!({
+            "task_id":{"type":"string"},
             "reason":{
-                "type":["string","object"],
-                "minLength":1,
-                "maxLength":TASK_REASON_MAX_CHARACTERS,
+                "type":"object",
                 "properties":{
                     "code":{"type":"string", "enum":["duplicate", "not_needed", "stopped", "wont_do"]},
                     "words":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
@@ -548,20 +615,14 @@ fn update_task() -> (ToolName, Tool) {
                 "required":["code", "words"],
                 "additionalProperties":false
             },
-            "result": update_task_result_schema(),
-            "tried":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
-            "needs":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
-            "next":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
-            "side_effects":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},
-            "review":{"type":"boolean"},
-            "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer when state is done."}
+            "side_effects": task_note_schema()
         }),
-        &["task_id"],
+        &["task_id", "reason"],
         false,
     )
 }
 
-fn update_task_result_schema() -> Value {
+fn task_result_schema() -> Value {
     json!({
         "type":"object",
         "properties":{

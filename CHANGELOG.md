@@ -1050,6 +1050,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking (MCP):** Separate MCP task operations replace `update_task` and
+  split creation from planning: `start_task(space_id, title)` starts and holds
+  a parentless Working task, `create_task(space_id, title, parent)` requires a
+  held Working `parent` to plan a child, `change_task(task_id, title?, result?)`
+  updates titles and draft results only on held Working or Waiting tasks
+  (`task.state_invalid` on Planned), `finish_task(task_id, state, ...)` ends a
+  task as `done` or `failed` (without `title`, refusing `review: false` with a
+  named `reviewer`), and `cancel_task(task_id, reason, side_effects?)` records
+  agent cancellation. `start_task` and `create_task` return the full
+  `WriteResult::done` task projection with `task_title`, while explicit calls
+  to `update_task` fail with `-32602` (`Unknown tool`).
 - **Breaking (Web API):** A tool that registers `posts: false` settles where it
   posts only when its vendor mark is `verified`. For any other tool, consent
   asks the person, and `POST /v1/namespaces/{namespace}/sign-ins` without
@@ -1838,6 +1849,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `lorebay-core` adds `CreatedTask::into_task_write` to project the newly
+  created task inside its creation transaction.
+- **Breaking (Library):** `lorebay_core::change_task` (shared by MCP
+  `change_task` and agent Web API `PATCH .../tasks/{task}`) refuses to change
+  a `Planned` task with `task.state_invalid`; it used to accept title edits.
+  Claim the task first.
 - **Breaking (Library):** `ServerConfig` adds `server_admins` (`ServerAdmin`,
   validated at load). The builder refuses a Server admin the users file doesn't
   hold. `UsersFileAccounts::add_admin`. `apply` refuses a named username another

@@ -8,7 +8,7 @@
   },
   "starting_state": [
     {
-      "tool": "create_task",
+      "tool": "start_task",
       "agent": "other",
       "arguments": {
         "space_id": "{space_id}",

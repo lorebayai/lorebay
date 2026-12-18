@@ -55,7 +55,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
   const { task_id, key } =
     await test.step("the agent records its work and a file, then finishes", async () => {
       const task = toolRecord<{ task_id: string; key: string }>(
-        await toolWrite(agent, "create_task", {
+        await toolWrite(agent, "start_task", {
           space_id: space.id,
           title: "Write the bug report",
         }),
@@ -84,7 +84,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       );
       expect(
         toolRecord<TaskRecord>(
-          await toolWrite(agent, "update_task", {
+          await toolWrite(agent, "finish_task", {
             task_id: task.task_id,
             result: {
               headline: "Closed 21 bugs in two weeks.",
