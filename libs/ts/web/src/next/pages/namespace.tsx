@@ -1,0 +1,92 @@
+import { host } from "@host";
+import { Suspense } from "react";
+
+import { routePath } from "../../routes";
+import { requestAddress, webAddress } from "../../server/address";
+import { readAllSpaces, readFrameProjection } from "../../server/frame";
+import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
+import { viewStateKey } from "../../shell/route-navigation";
+import { DrawnNamespace } from "../layouts/current-namespace";
+import LinkNoticePage from "./link-notice";
+import { NamespaceClient, NamespaceLoading } from "./namespace-client";
+import { readNamespaceNavigation } from "./namespace-navigation";
+import {
+  directorySpace,
+  namespaceQuery,
+  type NamespaceQuery,
+} from "./namespace-projection";
+import type { Search } from "./query-values";
+import { guardedRead } from "./read-guard";
+import { SpacePageFailure } from "./space-page";
+
+async function Spaces({
+  slug,
+  address,
+  query,
+}: {
+  slug: string;
+  address: string;
+  query: NamespaceQuery;
+}) {
+  const result = await guardedRead(address, async () => {
+    const [listed, { frame }, { namespace, navigation }] = await Promise.all([
+      readAllSpaces(slug),
+      readFrameProjection(),
+      readNamespaceNavigation(),
+    ]);
+    return { listed, waiting: frame.counts.spaces, namespace, navigation };
+  });
+  if (result.kind === "failed")
+    return <SpacePageFailure address={address} detail={result.detail} />;
+  const { listed, waiting, namespace, navigation } = result.value;
+  const spaces = listed.map((space) =>
+    directorySpace(
+      space,
+      waiting[space.id] ?? 0,
+      webAddress(
+        host.bases,
+        routePath("space", { namespace: namespace.slug, space: space.slug }),
+      ).href,
+    ),
+  );
+  return (
+    <NamespaceClient
+      key={viewStateKey(namespace.id)}
+      organization={namespace.name}
+      namespace={namespace.slug}
+      navigation={navigation}
+      webBase={host.bases.web}
+      spaces={spaces}
+      query={query}
+    />
+  );
+}
+
+export default async function NamespacePage({
+  searchParams,
+}: {
+  searchParams: Promise<Search>;
+}) {
+  const address = await requestAddress();
+  const result = await guardedRead(address, async () => {
+    const access = await gate("namespace");
+    if (access.kind === "notice") return { kind: "notice" } as const;
+    const namespace = await pageNamespace();
+    if (namespace.kind === "personal") return { kind: "notice" } as const;
+    return { kind: "open", namespace } as const;
+  });
+  if (result.kind === "failed")
+    return <SpacePageFailure address={address} detail={result.detail} />;
+  if (result.value.kind === "notice") return <LinkNoticePage />;
+  const { namespace } = result.value;
+  const query = namespaceQuery(await searchParams);
+  return (
+    <>
+      <DrawnNamespace id={namespace.id} address={address} />
+      <Suspense fallback={<NamespaceLoading />}>
+        <Spaces slug={namespace.slug} address={address} query={query} />
+      </Suspense>
+    </>
+  );
+}

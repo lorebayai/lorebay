@@ -188,6 +188,7 @@ export function DirectoryStory({
     "owner-join-refused",
     "archive-detail",
   ].includes(state);
+  const served = state === "served";
   const ownSession = useMemberSession();
   const session = memberSession ?? ownSession;
   const joins = Object.fromEntries(
@@ -387,6 +388,15 @@ export function DirectoryStory({
           ? (routedFrame.spaces.find(({ id }) => id === space.id)?.changed ??
             false)
           : space.changed,
+        ...(served && {
+          icon: "layers",
+          tint: 1 as const,
+          visibility: "Open" as const,
+          goals: [],
+          goalCount: undefined,
+          faces: undefined,
+          changed: false,
+        }),
         href,
       };
     });
@@ -672,13 +682,14 @@ export function DirectoryStory({
           state={status}
           query={query}
           filter={filter}
+          showVisibility={!served}
           page={page}
           morePage={morePage}
           joins={joins}
           dialog={dialog}
-          canJoin={!held}
-          canJoinAsOwner={owner}
-          canRestore={owner && !held}
+          canJoin={served ? false : !held}
+          canJoinAsOwner={served ? false : owner}
+          canRestore={served ? false : owner && !held}
           create={createState}
           receipt={receipt}
           onQuery={setQuery}

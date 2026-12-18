@@ -94,6 +94,7 @@ export interface OrgSpacesViewProps {
   canJoin: boolean;
   canJoinAsOwner: boolean;
   canRestore: boolean;
+  showVisibility?: boolean;
   create?: Omit<
     CreateASpaceViewProps,
     | "phone"
@@ -196,6 +197,7 @@ export function OrgSpacesView({
   canJoin,
   canJoinAsOwner,
   canRestore,
+  showVisibility = true,
   create,
   receipt,
   onQuery,
@@ -631,34 +633,36 @@ export function OrgSpacesView({
           }}
           shortcutScope={directory}
         />
-        <Select
-          value={filter}
-          onValueChange={(value) => {
-            if (!isSpaceFilter(value)) return;
-            onFilter(value);
-            narrow();
-          }}
-          presentation={phone ? "sheet" : "popover"}
-        >
-          <SelectTrigger
-            className={css.filter}
-            aria-label={
-              filter === "all" ? filters.all : filters[filter] + " visibility"
-            }
+        {showVisibility && (
+          <Select
+            value={filter}
+            onValueChange={(value) => {
+              if (!isSpaceFilter(value)) return;
+              onFilter(value);
+              narrow();
+            }}
+            presentation={phone ? "sheet" : "popover"}
           >
-            <ListFilter size={16} aria-hidden="true" />
-            <SelectValue>{filters[filter]}</SelectValue>
-          </SelectTrigger>
-          <SelectContent aria-label="Space visibility">
-            <SelectList>
-              {Object.entries(filters).map(([key, label]) => (
-                <SelectItem key={key} value={key}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectList>
-          </SelectContent>
-        </Select>
+            <SelectTrigger
+              className={css.filter}
+              aria-label={
+                filter === "all" ? filters.all : filters[filter] + " visibility"
+              }
+            >
+              <ListFilter size={16} aria-hidden="true" />
+              <SelectValue>{filters[filter]}</SelectValue>
+            </SelectTrigger>
+            <SelectContent aria-label="Space visibility">
+              <SelectList>
+                {Object.entries(filters).map(([key, label]) => (
+                  <SelectItem key={key} value={key}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectList>
+            </SelectContent>
+          </Select>
+        )}
       </div>
       {yours.length === 0 && others.length === 0 && (
         <div className={css.noMatch}>
@@ -726,7 +730,7 @@ export function OrgSpacesView({
       ) : empty ? (
         <PageListState
           title="No spaces yet"
-          line={`Spaces that ${organization}’s owners and admins create will appear here.`}
+          line="Spaces you’re in will appear here."
           action={
             showCreate && !offline
               ? {
