@@ -1,9 +1,9 @@
 import "server-only";
 
-import { readReleasedSurfaces } from "../../server/discovery";
-import { readFrameProjection } from "../../server/frame";
-import { pageNamespace, type PageNamespace } from "../../server/namespace";
-import type { RouteNavigation } from "../../shell/route-navigation";
+import { readReleasedSurfaces } from "./discovery";
+import { readFrameProjection } from "./frame";
+import { pageNamespace, type PageNamespace } from "./namespace";
+import type { RouteNavigation } from "../shell/route-navigation";
 
 export async function readNamespaceNavigation(): Promise<{
   namespace: PageNamespace;

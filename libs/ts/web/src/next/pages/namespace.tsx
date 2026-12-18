@@ -10,7 +10,7 @@ import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
-import { readNamespaceNavigation } from "./namespace-navigation";
+import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import {
   directorySpace,
   namespaceQuery,
