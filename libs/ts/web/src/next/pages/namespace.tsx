@@ -1,16 +1,26 @@
 import { host } from "@host";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { getNamespacePersonRequest } from "../../api/requests";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
-import { readAllSpaces, readFrameProjection } from "../../server/frame";
+import { call, WebApiError } from "../../server/caller";
+import { readReleasedSurfaces } from "../../server/discovery";
+import {
+  readAllSpaces,
+  readFrameProjection,
+  readFrameTimeZone,
+} from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
+import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
-import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import {
   directorySpace,
   namespaceQuery,
@@ -18,16 +28,22 @@ import {
 } from "./namespace-projection";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
+import {
+  projectFocusedRequest,
+  type FocusedRequestModel,
+} from "./request-projection";
 import { SpacePageFailure } from "./space-page";
 
 async function Spaces({
   slug,
   address,
   query,
+  focusedRequest,
 }: {
   slug: string;
   address: string;
   query: NamespaceQuery;
+  focusedRequest?: FocusedRequestModel;
 }) {
   const result = await guardedRead(address, async () => {
     const [listed, { frame }, { namespace, navigation }] = await Promise.all([
@@ -67,8 +83,67 @@ async function Spaces({
       webBase={host.bases.web}
       spaces={spaces}
       query={query}
+      focusedRequest={focusedRequest}
     />
   );
+}
+
+async function readNamespacePage(requestQuery: string | undefined) {
+  const [access, released] = await Promise.all([
+    gate("namespace"),
+    readReleasedSurfaces(),
+  ]);
+  const requestRef =
+    requestQuery && isReleased("focused_view", released)
+      ? requestQuery
+      : undefined;
+  if (access.kind === "notice" && !requestRef)
+    return { kind: "notice" } as const;
+  const namespace = await pageNamespace();
+  if (namespace.kind === "personal" && !requestRef)
+    return { kind: "notice" } as const;
+  let focusedRequest: FocusedRequestModel | undefined;
+  if (requestRef) {
+    if (
+      !getNamespacePersonRequest.input.shape.request.safeParse(requestRef)
+        .success
+    ) {
+      notFound();
+    }
+    const [timeZone, focusedRaw] = await Promise.all([
+      readFrameTimeZone(),
+      call(getNamespacePersonRequest, {
+        namespace: namespace.slug,
+        request: requestRef,
+      }).catch((error: unknown) => {
+        if (
+          error instanceof WebApiError &&
+          error.kind === "problem" &&
+          (error.code === "not_found.generic" ||
+            error.status === 404 ||
+            error.status === 403)
+        ) {
+          return null;
+        }
+        throw error;
+      }),
+    ]);
+    if (!focusedRaw) notFound();
+    focusedRequest = projectFocusedRequest(focusedRaw, {
+      readerPersonId: namespace.person_id,
+      webBase: host.bases.web,
+      now: Date.now(),
+      timeZone,
+      namespace: namespace.slug,
+    });
+  }
+  return {
+    kind: "open",
+    namespace,
+    focusedRequest,
+    personalNotice: namespace.kind === "personal" || access.kind === "notice",
+    released,
+  } as const;
 }
 
 export default async function NamespacePage({
@@ -77,13 +152,10 @@ export default async function NamespacePage({
   searchParams: Promise<Search>;
 }) {
   const address = await requestAddress();
-  const result = await guardedRead(address, async () => {
-    const access = await gate("namespace");
-    if (access.kind === "notice") return { kind: "notice" } as const;
-    const namespace = await pageNamespace();
-    if (namespace.kind === "personal") return { kind: "notice" } as const;
-    return { kind: "open", namespace } as const;
-  });
+  const query = namespaceQuery(await searchParams);
+  const result = await guardedRead(address, () =>
+    readNamespacePage(query.request),
+  );
   if (result.kind === "failed")
     return (
       <SpacePageFailure
@@ -95,13 +167,34 @@ export default async function NamespacePage({
       />
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
-  const { namespace } = result.value;
-  const query = namespaceQuery(await searchParams);
+  const { namespace, focusedRequest, personalNotice, released } = result.value;
+  if (personalNotice) {
+    return (
+      <>
+        <DrawnNamespace id={namespace.id} address={address} />
+        <LinkNoticePage />
+        <FocusedRequestClient
+          variant="drawer"
+          model={focusedRequest}
+          navigation={{
+            released,
+            namespace: namespace.slug,
+            permissions: namespace.permissions,
+          }}
+        />
+      </>
+    );
+  }
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
       <Suspense fallback={<NamespaceLoading />}>
-        <Spaces slug={namespace.slug} address={address} query={query} />
+        <Spaces
+          slug={namespace.slug}
+          address={address}
+          query={query}
+          focusedRequest={focusedRequest}
+        />
       </Suspense>
     </>
   );

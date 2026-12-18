@@ -175,6 +175,9 @@ export interface Ask {
   name?: string;
   verb: string;
   age?: string;
+  /** Key (`R-n`) and `?request=R-n` link to the focused request view, when available. */
+  requestKey?: string;
+  requestHref?: string;
   /** Set when the ask comes from another task. */
   from?: { title: string; href: string };
   title: string;

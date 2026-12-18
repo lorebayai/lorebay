@@ -16,6 +16,7 @@ import {
 } from "../flows";
 import { newIdempotencyKey } from "../idempotency";
 import { expectLinkNotice } from "../pages/notices";
+import { FocusedRequestPage } from "../pages/request";
 import { TaskPage } from "../pages/tasks";
 
 test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
@@ -500,6 +501,100 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       await taskPage.approveWaitingRequest();
       await taskPage.expectState("Working");
       await expect(taskPage.waitingCard()).toHaveCount(0);
+
+      if (test.needs("surface.focused_view")) {
+        await test.step("the request address redirects to the task drawer and resolves multi-hold waits alongside task facts", async () => {
+          const web = org.web ?? discovery.bases.web;
+          const focused = new FocusedRequestPage(session.page, web);
+          const qFocused = toolRecord<{ key: string }>(
+            await toolWrite(agent, "ask_question", {
+              space_id: space.id,
+              task_id: waiting.task_id,
+              to: deciderId,
+              question: "Which fallback banner should appear during cutover?",
+              options: [
+                { label: "Read-only banner", recommended: true },
+                { label: "Maintenance notice" },
+              ],
+              wait: true,
+            }),
+          );
+          const aFocused = toolRecord<{ key: string }>(
+            await toolWrite(agent, "ask_approval", {
+              space_id: space.id,
+              task_id: waiting.task_id,
+              to: deciderId,
+              action: "Cut over external status page CNAME",
+              values: [{ name: "TTL", value: "60s" }],
+            }),
+          );
+
+          await taskPage.open(org.slug, newSlug, waiting.key);
+          const waitFactLink = session.page.getByRole("link", {
+            name: /^you\b/u,
+          });
+          await waitFactLink.click();
+          await focused.expectRedirectToTaskRequest(
+            org.slug,
+            newSlug,
+            waiting.key,
+            aFocused.key,
+          );
+          await expect(focused.drawer()).toContainText(
+            "Cut over external status page CNAME",
+          );
+          await focused.pressEscapeToCloseDrawer();
+          await expect(session.page).not.toHaveURL(/[?&]request=/u);
+
+          const viewerSession = await signIn(org, viewer);
+          const viewerFocused = new FocusedRequestPage(viewerSession.page, web);
+          await viewerFocused.openSpaceRequest(org.slug, newSlug, aFocused.key);
+          await viewerFocused.expectRedirectToTaskRequest(
+            org.slug,
+            newSlug,
+            waiting.key,
+            aFocused.key,
+          );
+          await viewerFocused.expectReadOnly(
+            "Cut over external status page CNAME",
+            true,
+          );
+          await viewerSession.page.close();
+
+          await focused.openSpaceRequest(org.slug, newSlug, qFocused.key);
+          await focused.expectRedirectToTaskRequest(
+            org.slug,
+            newSlug,
+            waiting.key,
+            qFocused.key,
+          );
+          await focused.holdQuestionOption("Read-only banner", true);
+          await session.page.reload();
+          await expect(focused.drawer()).toBeVisible();
+          await expect(
+            focused.drawer().getByRole("button", { name: "Undo", exact: true }),
+          ).toBeVisible();
+          await focused.undoHeldQuestion(true);
+          await focused.answerInOwnWords(
+            "Show a concise read-only status banner during cutover.",
+            true,
+          );
+          await focused.closeDrawer();
+          await taskPage.expectState("Waiting");
+
+          await focused.openSpaceRequest(org.slug, newSlug, aFocused.key);
+          await focused.expectRedirectToTaskRequest(
+            org.slug,
+            newSlug,
+            waiting.key,
+            aFocused.key,
+          );
+          await focused.approve(true);
+          await focused.closeDrawer();
+          await taskPage.expectState("Working");
+          await expect(taskPage.waitingCard()).toHaveCount(0);
+        });
+      }
     });
   });
 });

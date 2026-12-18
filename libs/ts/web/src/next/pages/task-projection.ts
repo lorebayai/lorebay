@@ -127,6 +127,7 @@ function waitFact(
   request: WaitingRequest,
   reader: string | undefined,
   clock: TaskClock,
+  href?: string,
 ): Fact {
   const hold = waitingLabel(request, reader, clock);
   return {
@@ -136,6 +137,7 @@ function waitFact(
     sub: [hold.key, hold.kind, `Asked ${hold.age} ago`].join(" · "),
     keepSub: true,
     who: hold.who,
+    ...(href ? { href } : {}),
   };
 }
 
@@ -161,6 +163,7 @@ function taskFacts(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
+  requestHref?: (key: string) => string | undefined,
 ): Fact[] {
   const agent = agentName(task);
   const extraWaits = extraWaitingRequests(task);
@@ -168,7 +171,9 @@ function taskFacts(
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent }]
       : []),
-    ...extraWaits.map((request) => waitFact(request, reader, clock)),
+    ...extraWaits.map((request) =>
+      waitFact(request, reader, clock, requestHref?.(request.key)),
+    ),
   ];
 }
 
@@ -512,6 +517,7 @@ function waitingAsk(
   reader: string | undefined,
   clock: TaskClock,
   request: TaskRequestDetail | undefined,
+  requestHref?: (key: string) => string | undefined,
 ): Ask | undefined {
   if (task.state !== "waiting" || !request || !request.words) return undefined;
   const waitingItem = task.waiting_requests.find(({ id }) => id === request.id);
@@ -521,6 +527,13 @@ function waitingAsk(
   const who = request.requester_agent_name ?? agentName(task) ?? task.person;
   const askedAge = age(waitingItem.asked_at, clock);
   const answerer = request.waits_on?.name ?? undefined;
+  const requestLink =
+    waitingItem.key && requestHref
+      ? {
+          requestKey: waitingItem.key,
+          requestHref: requestHref(waitingItem.key),
+        }
+      : undefined;
   if ("question" in words) {
     const version = isReader
       ? decisionVersion(request, ["answer_request"])
@@ -536,6 +549,7 @@ function waitingAsk(
       who,
       verb: "asked",
       age: askedAge,
+      ...requestLink,
       title: words.question,
       short: words.question,
       act: "Answer",
@@ -560,6 +574,7 @@ function waitingAsk(
       who,
       verb: "asked for approval",
       age: askedAge,
+      ...requestLink,
       title: words.action,
       short: words.action,
       act: "Approve",
@@ -657,6 +672,7 @@ export function projectTask(
     fileThumbnail,
     waitingRequest,
     taskHref,
+    requestHref,
     downloadUrl,
   }: {
     /** The reader's person ID, when the server gives it. */
@@ -676,6 +692,7 @@ export function projectTask(
     }) => string | undefined;
     waitingRequest?: TaskRequestDetail;
     taskHref?: string;
+    requestHref?: (key: string) => string | undefined;
     downloadUrl?: (fileId: string) => FileRecord["download"];
   },
 ) {
@@ -818,7 +835,7 @@ export function projectTask(
 
   const agent = agentName(task) ?? task.person;
   const ask =
-    waitingAsk(task, reader, clock, waitingRequest) ??
+    waitingAsk(task, reader, clock, waitingRequest, requestHref) ??
     failedRetryAsk(task, isSponsor, clock, taskHref);
   const scene: Scene = {
     id: task.task_id,
@@ -836,7 +853,7 @@ export function projectTask(
     agent,
     status: task.state,
     ...taskStatus(task, reader, clock),
-    facts: taskFacts(task, reader, clock),
+    facts: taskFacts(task, reader, clock, requestHref),
     headline: result?.headline ?? undefined,
     ask,
     comments: 0,

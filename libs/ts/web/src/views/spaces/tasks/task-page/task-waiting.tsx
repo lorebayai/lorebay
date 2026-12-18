@@ -21,6 +21,33 @@ import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
 import css from "./page.module.css";
 
+function RequestKeyLink({
+  ask,
+  view,
+}: {
+  ask: { requestKey?: string; requestHref?: string };
+  view: TaskView;
+}) {
+  if (!ask.requestKey || !ask.requestHref) return null;
+  const href = ask.requestHref;
+  return (
+    <>
+      <Link
+        href={href}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+            return;
+          event.preventDefault();
+          view.navigate(href);
+        }}
+      >
+        {ask.requestKey}
+      </Link>
+      {" · "}
+    </>
+  );
+}
+
 export function AskSponsor({
   view,
   topic,
@@ -200,8 +227,11 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
           <Name name={ask.who} label={ask.name} />
         )}{" "}
         {ask.verb}
-        {!unavailableReason && age && (
-          <small className={css.actionOrigin}>{age} ago</small>
+        {!unavailableReason && (ask.requestKey || age) && (
+          <small className={css.actionOrigin}>
+            <RequestKeyLink ask={ask} view={view} />
+            {age ? `${age} ago` : null}
+          </small>
         )}
       </>
     ),
@@ -296,6 +326,7 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
         )}{" "}
         {ask.verb}
         <small className={css.actionOrigin}>
+          <RequestKeyLink ask={ask} view={view} />
           {ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null}
           {ask.from && ask.age ? ", " : ""}
           {age && `${age} ago`}

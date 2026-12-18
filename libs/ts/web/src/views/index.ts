@@ -275,6 +275,10 @@ export type {
 } from "./spaces/requests/request";
 export { RequestDetail } from "./spaces/requests/waiting-on-you/request-detail";
 export {
+  FocusedRequestView,
+  type FocusedRequestViewProps,
+} from "./spaces/requests/focused-request/focused-request-view";
+export {
   RequestReview,
   type RequestReviewDecisions,
   type RequestReviewProps,

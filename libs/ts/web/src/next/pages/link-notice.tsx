@@ -119,8 +119,8 @@ async function requestNotice(
     ? noticeForRequest(request, link, undefined, readerPersonId)
     : noticeForRequest(
         request,
-        request.key,
-        `${namespace}/${request.space.slug}`,
+        request.key ?? request.id,
+        request.space ? `${namespace}/${request.space.slug}` : undefined,
         readerPersonId,
       );
 }
@@ -404,14 +404,18 @@ export default async function LinkNoticePage() {
     await requireViewer(address);
     const access = await gate(match.id);
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
+    const requestQuery =
+      match.id === "namespace" ? parsed.searchParams.get("request") : null;
     const notice =
-      namespace && (match.id === "namespace" || match.id === "home")
-        ? namespaceNotice(namespace)
-        : await resolveNotice(
-            match,
-            parsed.searchParams,
-            access.kind === "open" && audience === "space_lead",
-          );
+      namespace && requestQuery
+        ? await requestNotice(namespace.slug, undefined, requestQuery)
+        : namespace && (match.id === "namespace" || match.id === "home")
+          ? namespaceNotice(namespace)
+          : await resolveNotice(
+              match,
+              parsed.searchParams,
+              access.kind === "open" && audience === "space_lead",
+            );
     return { namespace, notice };
   });
   if (page.kind === "failed" && settingsRouteScope(entry))

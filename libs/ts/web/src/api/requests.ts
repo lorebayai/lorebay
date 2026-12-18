@@ -462,7 +462,12 @@ export const requestDetail = z.object({
   from_task_key: z.string().nullable(),
   decided_by: z.string().nullable(),
   decided_at: time.nullable(),
-  proposals: z.array(z.unknown()),
+  proposals: z.array(
+    z.looseObject({
+      action: z.string().optional(),
+      status: z.string().optional(),
+    }),
+  ),
   assignments: z.array(requestAssignment),
 });
 

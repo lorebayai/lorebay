@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import type { TaskDetail, TaskRequestDetail } from "../../api/tasks";
+import { isReleased } from "../../capabilities";
 import {
   basedRouteHref,
   sceneRouteHref,
@@ -16,6 +17,8 @@ import {
 } from "../../views/spaces/tasks/task-page/task-page-view";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import { isSameSpacePanelHref, spaceFileDownloadHref } from "./files-data";
+import { FocusedRequestClient } from "./focused-request-client";
+import type { FocusedRequestModel } from "./request-projection";
 import {
   canActInSpace,
   canCancelTask,
@@ -53,6 +56,7 @@ export function TaskClient({
   first,
   waitingRequest,
   waitingRequests,
+  focusedRequest,
   clock,
 }: {
   layout: "page" | "panel";
@@ -63,6 +67,7 @@ export function TaskClient({
   first: TaskDetail;
   waitingRequest?: TaskRequestDetail;
   waitingRequests?: Readonly<Record<string, TaskRequestDetail>>;
+  focusedRequest?: FocusedRequestModel;
   clock: TaskClock;
 }) {
   const router = useRouter();
@@ -192,6 +197,15 @@ export function TaskClient({
     });
     return { url: `${base}/web/file-content?${params.toString()}` };
   };
+  const requestHref =
+    isReleased("focused_view", navigation.released) && fullTaskHref
+      ? (requestKey: string) => {
+          const target = URL.parse(fullTaskHref, webBase);
+          if (!target) return undefined;
+          target.searchParams.set("request", requestKey);
+          return target.href;
+        }
+      : undefined;
   const projected = projectTask(task, {
     reader,
     clock,
@@ -201,6 +215,7 @@ export function TaskClient({
     historyRows,
     waitingRequest: activeWaitingRequest,
     taskHref: fullTaskHref,
+    requestHref,
     fileHref: (name) =>
       basedRouteHref(webBase, "file", {
         namespace: scene.namespace,
@@ -218,98 +233,106 @@ export function TaskClient({
     if (decisionOpen) setDecisionOpen(false);
   }
   return (
-    <TaskPageView
-      {...scene}
-      {...projected}
-      navigation={navigation}
-      webBase={webBase}
-      taskId={task.task_id}
-      taskKey={task.key}
-      taskHref={taskHref}
-      layout={layout}
-      device={phone ? "phone" : "desktop"}
-      availability="ready"
-      version={version}
-      latestVersion={task.result_version}
-      resultVersions={
-        task.state === "planned"
-          ? undefined
-          : Array.from(
-              { length: task.result_version },
-              (_, index) => task.result_version - index,
-            )
-      }
-      resultChoices={resultChoices}
-      selectedChoice={selectedChoice}
-      onSelectChoice={(choiceKey) => {
-        clearCheckRecovery();
-        onSelectChoice(choiceKey);
-      }}
-      versionPage={versionPage}
-      resultsPage={resultsPage}
-      onVersionChange={(nextVersion) => {
-        clearCheckRecovery();
-        onVersionChange(nextVersion);
-      }}
-      tab={tab}
-      onTabChange={setTab}
-      chapter={chapter}
-      onChapterChange={setChapter}
-      historyPage={historyPage}
-      canAct={canAct}
-      canCancelTask={canCancel || cancel.held}
-      canAccept={false}
-      canRequestReview={false}
-      canAnswer={canAct}
-      canDecideResult={false}
-      mode={cancel.open ? "cancel" : "ask"}
-      onModeChange={(mode) => {
-        cancel.setOpen(mode === "cancel");
-      }}
-      cancelPending={cancel.pending}
-      cancelPreview={cancel.preview}
-      cancelError={cancel.error}
-      cancelRefused={cancel.refused}
-      onCancel={cancel.onCancel}
-      navigate={(href) => {
-        if (
-          (layout === "panel" || panelOpen) &&
-          isSameSpacePanelHref(webBase, scene, href)
-        ) {
-          router.replace(href, { scroll: false });
-        } else {
-          router.push(href, { scroll: false });
+    <>
+      <TaskPageView
+        {...scene}
+        {...projected}
+        navigation={navigation}
+        webBase={webBase}
+        taskId={task.task_id}
+        taskKey={task.key}
+        taskHref={taskHref}
+        layout={layout}
+        device={phone ? "phone" : "desktop"}
+        availability="ready"
+        version={version}
+        latestVersion={task.result_version}
+        resultVersions={
+          task.state === "planned"
+            ? undefined
+            : Array.from(
+                { length: task.result_version },
+                (_, index) => task.result_version - index,
+              )
         }
-      }}
-      onRetry={() => {
-        router.refresh();
-      }}
-      stale={false}
-      reviewers={[]}
-      documents={[]}
-      planSheet=""
-      previewFile={previewFile}
-      onPreviewFileChange={setPreviewFile}
-      onResultFileChange={noop}
-      decisionOpen={decisionOpen}
-      onDecisionOpenChange={setDecisionOpen}
-      onDialogChange={noop}
-      onShowCommentsChange={noop}
-      onStepUpChange={noop}
-      onLatest={() => {
-        clearCheckRecovery();
-        selectLatest();
-        router.refresh();
-      }}
-      onVerdict={() => false}
-      answerRecord={decision.answerRecord}
-      requestPager={requestPager}
-      onAnswer={decision.onAnswer}
-      onApproval={decision.onApproval}
-      onUndoAnswer={decision.onUndoAnswer}
-      onReview={noop}
-      checkRecovery={checkRecovery}
-      onTest={allowCheck ? onTest : undefined}
-    />
+        resultChoices={resultChoices}
+        selectedChoice={selectedChoice}
+        onSelectChoice={(choiceKey) => {
+          clearCheckRecovery();
+          onSelectChoice(choiceKey);
+        }}
+        versionPage={versionPage}
+        resultsPage={resultsPage}
+        onVersionChange={(nextVersion) => {
+          clearCheckRecovery();
+          onVersionChange(nextVersion);
+        }}
+        tab={tab}
+        onTabChange={setTab}
+        chapter={chapter}
+        onChapterChange={setChapter}
+        historyPage={historyPage}
+        canAct={canAct}
+        canCancelTask={canCancel || cancel.held}
+        canAccept={false}
+        canRequestReview={false}
+        canAnswer={canAct}
+        canDecideResult={false}
+        mode={cancel.open ? "cancel" : "ask"}
+        onModeChange={(mode) => {
+          cancel.setOpen(mode === "cancel");
+        }}
+        cancelPending={cancel.pending}
+        cancelPreview={cancel.preview}
+        cancelError={cancel.error}
+        cancelRefused={cancel.refused}
+        onCancel={cancel.onCancel}
+        navigate={(href) => {
+          if (
+            (layout === "panel" || panelOpen) &&
+            isSameSpacePanelHref(webBase, scene, href)
+          ) {
+            router.replace(href, { scroll: false });
+          } else {
+            router.push(href, { scroll: false });
+          }
+        }}
+        onRetry={() => {
+          router.refresh();
+        }}
+        stale={false}
+        reviewers={[]}
+        documents={[]}
+        planSheet=""
+        previewFile={previewFile}
+        onPreviewFileChange={setPreviewFile}
+        onResultFileChange={noop}
+        decisionOpen={decisionOpen}
+        onDecisionOpenChange={setDecisionOpen}
+        onDialogChange={noop}
+        onShowCommentsChange={noop}
+        onStepUpChange={noop}
+        onLatest={() => {
+          clearCheckRecovery();
+          selectLatest();
+          router.refresh();
+        }}
+        onVerdict={() => false}
+        answerRecord={decision.answerRecord}
+        requestPager={requestPager}
+        onAnswer={decision.onAnswer}
+        onApproval={decision.onApproval}
+        onUndoAnswer={decision.onUndoAnswer}
+        onReview={noop}
+        checkRecovery={checkRecovery}
+        onTest={allowCheck ? onTest : undefined}
+      />
+      <FocusedRequestClient
+        variant="drawer"
+        model={focusedRequest}
+        navigation={navigation}
+        phone={phone}
+      />
+    </>
   );
 }

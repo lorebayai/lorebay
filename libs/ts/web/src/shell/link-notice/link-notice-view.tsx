@@ -35,14 +35,20 @@ const kinds = {
   suggestion: { label: "A suggestion", icon: Sparkles },
 };
 
-type NoticeObject = { key: string; space?: string } & (
+type NoticeObject = { space?: string } & (
   | {
       kind: Exclude<keyof typeof kinds, "request" | "suggestion">;
+      key: string;
       title: string;
     }
-  | { kind: "request"; title: string; waitsOn?: { name: string; you: boolean } }
-  | { kind: "suggestion"; title?: string }
-  | { kind: "namespace"; title: string; host: string }
+  | {
+      kind: "request";
+      key?: string;
+      title: string;
+      waitsOn?: { name: string; you: boolean };
+    }
+  | { kind: "suggestion"; key: string; title?: string }
+  | { kind: "namespace"; key: string; title: string; host: string }
 );
 
 export type NoticeChange = {

@@ -19,9 +19,17 @@ function isKnowledgeProposal(read: RequestRead): boolean {
 
 function requestTitle(read: RequestRead): string {
   if (read.kind === "agent_join")
-    return `${read.requester_agent_name ?? read.requested_by}'s request to work in ${read.space.name}`;
+    return read.space
+      ? `${read.requester_agent_name ?? read.requested_by}'s request to work in ${read.space.name}`
+      : `${read.requester_agent_name ?? read.requested_by}'s request to join`;
   if (isKnowledgeProposal(read)) return knowledgeProposalName(read);
-  return read.target?.title ?? read.key;
+  return (
+    read.target?.title ??
+    read.words?.question ??
+    read.words?.action ??
+    read.key ??
+    "Request"
+  );
 }
 
 /** A single Knowledge proposal offers its own decisions, a batch none, and every other request its own. */
@@ -46,9 +54,9 @@ export function requestNotice(
   return {
     object: {
       kind: "request",
-      key: read.key,
+      key: read.key ?? undefined,
       title: requestTitle(read),
-      space: read.space.name,
+      space: read.space?.name,
       waitsOn:
         read.status === "pending" && read.waits_on
           ? {
