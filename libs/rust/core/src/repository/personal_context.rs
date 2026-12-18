@@ -108,6 +108,30 @@ impl<C: ConnectionTrait> PersonalContextRepository<'_, C> {
         query.all(self.connection).await
     }
 
+    /// Lists pending proposals for one active membership `(context_owner, revision)` in creation order.
+    pub async fn proposals_for_revision(
+        &self,
+        (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
+        (context_owner, revision): (Uuid, Uuid),
+    ) -> Result<Vec<proposal::Model>, DbErr> {
+        proposal::Entity::find()
+            .filter(proposal::Column::TenantId.eq(tenant_id))
+            .filter(proposal::Column::SpaceId.eq(space_id))
+            .filter(proposal::Column::PersonId.eq(person_id))
+            .filter(proposal::Column::ContextOwner.eq(context_owner))
+            .filter(proposal::Column::Revision.eq(revision))
+            .order_by_asc(proposal::Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn insert_proposal(&self, model: proposal::ActiveModel) -> Result<(), DbErr> {
+        proposal::Entity::insert(model)
+            .exec_without_returning(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete_proposals_for_revision(
         &self,
         (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),

@@ -12,7 +12,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SpaceError;
-use super::personal_context_erasure::{PersonalContextScope, erase_personal_context};
+use super::personal_context_erasure::{
+    PersonalContextScope, delete_proposal_row, erase_personal_context,
+};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space_unlocked,
     refuse_membership,
@@ -28,6 +30,7 @@ use crate::operation::OperationAccess;
 use crate::repository::{
     MemberRepository, PersonRepository, PersonalContextRepository, SpaceRepository,
 };
+use crate::text_safety::normalize_line_endings;
 use crate::{
     CallTarget, Caller, IneligibleReason, LibraryState, OperationHandle, PersonalContextAccess,
     PersonalContextVendor, PersonalContextWriter, Refusal, RefusalKind, RemovedTextItem, Write,
@@ -170,6 +173,59 @@ pub struct DeletePersonalContextResult {
     pub revision: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProposePersonalContextInput {
+    #[builder(default = None)]
+    pub revision: Option<String>,
+    #[builder(default = Vec::new())]
+    pub selectors: Vec<String>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProposePersonalContextResult {
+    pub current_text: Option<String>,
+    pub disclosure: &'static str,
+    pub outcome: &'static str,
+    pub proposal: PersonalContextProposal,
+    pub removed: Vec<RemovedTextItem>,
+    pub revision: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DecidePersonalContextProposalInput {
+    pub proposal_id: String,
+    #[builder(default = None)]
+    pub revision: Option<String>,
+    #[builder(default = Vec::new())]
+    pub selectors: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ApprovePersonalContextProposalResult {
+    pub approved_by: PersonalContextApprover,
+    #[serde(skip_serializing)]
+    pub erasure_entry_id: Uuid,
+    pub outcome: &'static str,
+    pub revision: String,
+    pub text: String,
+    pub updated_at: ApiTime,
+    pub writer: PersonalContextWriter,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DeclinePersonalContextProposalResult {
+    #[serde(skip_serializing)]
+    pub erasure_entry_id: Uuid,
+    pub outcome: &'static str,
+    pub revision: String,
+}
+
 impl PersonalContextError {
     pub const fn code(&self) -> &'static str {
         match self {
@@ -306,23 +362,17 @@ pub async fn set_personal_context(
     space: &str,
     input: SetPersonalContextInput,
 ) -> Result<SetPersonalContextResult, PersonalContextError> {
-    validate_agent_session_key(caller.agent_session_key.as_deref())?;
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::SetPersonalContext,
-            CallTarget::Space(space),
-        )
-        .await??;
-    let authorized = check_personal_context_access(
-        write.state(),
-        OperationAccess::Write(write),
+    let authorized = begin_personal_context_mutation(
+        write,
         caller,
-        space,
-        PersonalContextAction::Set,
+        (
+            space,
+            WriteOperation::SetPersonalContext,
+            PersonalContextAction::Set,
+        ),
+        &input.selectors,
     )
     .await?;
-    validate_personal_context_selectors(input.selectors.iter().map(String::as_str))?;
     if !caller.is_agent() && input.proposal_id.is_some() {
         let person = active_person(write.transaction(), caller).await?;
         return Err(validation_error(
@@ -333,14 +383,8 @@ pub async fn set_personal_context(
     }
     let revision = require_revision(input.revision.as_deref())?;
     check_personal_context_space_state(&authorized.space, caller, PersonalContextAction::Set)?;
-    let sanitized = sanitize_personal_context(&input.text).map_err(|error| {
-        PersonalContextError::Validation {
-            code: error.field_code(),
-            detail: error.detail(),
-            field: "text",
-            removed: error.removed().to_vec(),
-        }
-    })?;
+    let raw_normalized = normalize_line_endings(&input.text);
+    let sanitized = parse_sanitized_text(&input.text)?;
     let locked = lock_personal_context_state(
         write,
         caller,
@@ -352,9 +396,94 @@ pub async fn set_personal_context(
         write,
         caller,
         locked,
-        (&revision, input.proposal_id, sanitized),
+        (&revision, input.proposal_id, raw_normalized, sanitized),
     )
     .await
+}
+
+/// Suggests a private Personal context update on behalf of the sponsoring person.
+pub async fn propose_personal_context(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: ProposePersonalContextInput,
+) -> Result<ProposePersonalContextResult, PersonalContextError> {
+    let (authorized, revision) = prepare_personal_context_write(
+        write,
+        caller,
+        (
+            space,
+            WriteOperation::ProposePersonalContext,
+            PersonalContextAction::Propose,
+        ),
+        (&input.selectors, input.revision.as_deref()),
+    )
+    .await?;
+    let sanitized = parse_sanitized_text(&input.text)?;
+    let locked = lock_personal_context_state(
+        write,
+        caller,
+        authorized.space.id,
+        PersonalContextAction::Propose,
+    )
+    .await?;
+    apply_propose_personal_context(write, caller, locked, (&revision, sanitized)).await
+}
+
+/// Approves a pending private proposal, replaces the saved document, and retires the prior revision.
+pub async fn approve_personal_context_proposal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: DecidePersonalContextProposalInput,
+) -> Result<ApprovePersonalContextProposalResult, PersonalContextError> {
+    let (authorized, revision) = prepare_personal_context_write(
+        write,
+        caller,
+        (
+            space,
+            WriteOperation::ApprovePersonalContextProposal,
+            PersonalContextAction::ApproveProposal,
+        ),
+        (&input.selectors, input.revision.as_deref()),
+    )
+    .await?;
+    let locked = lock_personal_context_state(
+        write,
+        caller,
+        authorized.space.id,
+        PersonalContextAction::ApproveProposal,
+    )
+    .await?;
+    apply_approve_personal_context_proposal(write, locked, (&revision, &input.proposal_id)).await
+}
+
+/// Declines a pending private proposal immediately and records its erasure tombstone.
+pub async fn decline_personal_context_proposal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: DecidePersonalContextProposalInput,
+) -> Result<DeclinePersonalContextProposalResult, PersonalContextError> {
+    let (authorized, revision) = prepare_personal_context_write(
+        write,
+        caller,
+        (
+            space,
+            WriteOperation::DeclinePersonalContextProposal,
+            PersonalContextAction::DeclineProposal,
+        ),
+        (&input.selectors, input.revision.as_deref()),
+    )
+    .await?;
+    let locked = lock_personal_context_state(
+        write,
+        caller,
+        authorized.space.id,
+        PersonalContextAction::DeclineProposal,
+    )
+    .await?;
+    apply_decline_personal_context_proposal(write, locked, (&revision, &input.proposal_id)).await
 }
 
 /// Deletes the caller's saved Personal context in a space and discards any pending proposal.
@@ -364,25 +493,17 @@ pub async fn delete_personal_context(
     space: &str,
     input: DeletePersonalContextInput,
 ) -> Result<DeletePersonalContextResult, PersonalContextError> {
-    validate_agent_session_key(caller.agent_session_key.as_deref())?;
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::DeletePersonalContext,
-            CallTarget::Space(space),
-        )
-        .await??;
-    let authorized = check_personal_context_access(
-        write.state(),
-        OperationAccess::Write(write),
+    let (authorized, revision) = prepare_personal_context_write(
+        write,
         caller,
-        space,
-        PersonalContextAction::Delete,
+        (
+            space,
+            WriteOperation::DeletePersonalContext,
+            PersonalContextAction::Delete,
+        ),
+        (&input.selectors, input.revision.as_deref()),
     )
     .await?;
-    validate_personal_context_selectors(input.selectors.iter().map(String::as_str))?;
-    let revision = require_revision(input.revision.as_deref())?;
-    check_personal_context_space_state(&authorized.space, caller, PersonalContextAction::Delete)?;
     let locked = lock_personal_context_state(
         write,
         caller,
@@ -391,6 +512,52 @@ pub async fn delete_personal_context(
     )
     .await?;
     apply_delete_personal_context(write, locked, &revision, input.confirm).await
+}
+
+async fn begin_personal_context_mutation(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, operation, action): (&str, WriteOperation, PersonalContextAction),
+    selectors: &[String],
+) -> Result<AuthorizedSpace, PersonalContextError> {
+    validate_agent_session_key(caller.agent_session_key.as_deref())?;
+    write
+        .begin_operation(caller, operation, CallTarget::Space(space))
+        .await??;
+    let authorized = check_personal_context_access(
+        write.state(),
+        OperationAccess::Write(write),
+        caller,
+        space,
+        action,
+    )
+    .await?;
+    validate_personal_context_selectors(selectors.iter().map(String::as_str))?;
+    Ok(authorized)
+}
+
+async fn prepare_personal_context_write(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: (&str, WriteOperation, PersonalContextAction),
+    (selectors, revision_input): (&[String], Option<&str>),
+) -> Result<(AuthorizedSpace, String), PersonalContextError> {
+    let action = target.2;
+    let authorized = begin_personal_context_mutation(write, caller, target, selectors).await?;
+    let revision = require_revision(revision_input)?;
+    check_personal_context_space_state(&authorized.space, caller, action)?;
+    Ok((authorized, revision))
+}
+
+fn parse_sanitized_text(
+    text: &str,
+) -> Result<crate::SanitizedPersonalContext, PersonalContextError> {
+    sanitize_personal_context(text).map_err(|error| PersonalContextError::Validation {
+        code: error.field_code(),
+        detail: error.detail(),
+        field: "text",
+        removed: error.removed().to_vec(),
+    })
 }
 
 const ROLE_NOT_ALLOWED_CODE: &str = "access.role_not_allowed";
@@ -489,16 +656,15 @@ async fn read_personal_context_in(
         ),
     )
     .await?;
-    let row = PersonalContextRepository::builder()
-        .connection(tx)
-        .build()
-        .doc_for_revision(
-            (tenant_id, authorized.space.id, person_id),
-            (person.context_owner, current_revision),
-        )
-        .await?;
-    // TODO(#986): Hydrate pending private proposals for human callers in the proposal workflow.
-    let proposals = (!caller.is_agent()).then(Vec::new);
+    let repo = PersonalContextRepository::builder().connection(tx).build();
+    let keys = (tenant_id, authorized.space.id, person_id);
+    let scope = (person.context_owner, current_revision);
+    let row = repo.doc_for_revision(keys, scope).await?;
+    let proposals = if caller.is_agent() {
+        None
+    } else {
+        Some(hydrate_human_proposals(state, tx, &repo, keys, scope).await?)
+    };
     let Some(row) = row else {
         return Ok(GetPersonalContextResult {
             approved_by: None,
@@ -523,13 +689,53 @@ async fn read_personal_context_in(
     })
 }
 
+async fn hydrate_human_proposals(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    repo: &PersonalContextRepository<'_, DatabaseTransaction>,
+    keys: (Uuid, Uuid, Uuid),
+    scope: (Uuid, Uuid),
+) -> Result<Vec<PersonalContextProposal>, PersonalContextError> {
+    let pending = repo.proposals_for_revision(keys, scope).await?;
+    let visible = exclude_tombstoned_proposals(tx, pending).await?;
+    let mut items = Vec::with_capacity(visible.len());
+    for proposal in visible {
+        items.push(build_proposal_dto(state, tx, proposal, None).await?);
+    }
+    Ok(items)
+}
+
+async fn build_proposal_dto(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    row: proposal::Model,
+    locked_member: Option<&member::Model>,
+) -> Result<PersonalContextProposal, PersonalContextError> {
+    let writer = resolve_agent_writer(
+        state,
+        tx,
+        (row.tenant_id, row.space_id, row.person_id),
+        row.writer_agent_id,
+        locked_member,
+    )
+    .await?;
+    Ok(PersonalContextProposal {
+        created_at: ApiTime(row.created_at.with_timezone(&Utc)),
+        id: row.id.to_string(),
+        revision: row.revision.to_string(),
+        text: row.text,
+        writer,
+    })
+}
+
 async fn apply_set_personal_context(
     write: &mut Write<'_>,
     caller: &Caller,
     locked: LockedPersonalContext,
-    (revision_input, proposal_id, sanitized): (
+    (revision_input, proposal_id, raw_normalized, sanitized): (
         &str,
         Option<String>,
+        String,
         crate::SanitizedPersonalContext,
     ),
 ) -> Result<SetPersonalContextResult, PersonalContextError> {
@@ -540,9 +746,15 @@ async fn apply_set_personal_context(
     if stored_id(revision_input) != Some(current_revision) {
         return Err(PersonalContextError::RevisionChanged);
     }
-    if caller.is_agent() && proposal_id.is_some() {
-        // TODO(#986): Match pending proposals for chat agreement in the proposal workflow; reject unmatched IDs safely.
-        return Err(PersonalContextError::ProposalNotFound);
+    if caller.is_agent()
+        && let Some(proposal_id_input) = proposal_id
+    {
+        verify_chat_agreement(
+            &locked,
+            caller,
+            current_revision,
+            (&proposal_id_input, &raw_normalized, &sanitized.text),
+        )?;
     }
     let active_doc = locked.doc.as_ref().filter(|row| {
         row.context_owner == locked.person.context_owner && row.revision == current_revision
@@ -699,10 +911,262 @@ async fn apply_delete_personal_context(
     })
 }
 
-fn has_active_doc(locked: &LockedPersonalContext, current_revision: Uuid) -> bool {
-    locked.doc.as_ref().is_some_and(|row| {
+fn verify_chat_agreement(
+    locked: &LockedPersonalContext,
+    caller: &Caller,
+    current_revision: Uuid,
+    (proposal_id_input, raw_normalized, sanitized_text): (&str, &str, &str),
+) -> Result<(), PersonalContextError> {
+    let agent_id = caller
+        .agent_id()
+        .ok_or(PersonalContextError::ProposalNotFound)?;
+    let parsed_id = stored_id(proposal_id_input).ok_or(PersonalContextError::ProposalNotFound)?;
+    let matched = locked
+        .proposals
+        .iter()
+        .find(|row| {
+            row.context_owner == locked.person.context_owner
+                && row.revision == current_revision
+                && row.id == parsed_id
+                && row.writer_agent_id == agent_id
+        })
+        .ok_or(PersonalContextError::ProposalNotFound)?;
+    if raw_normalized != matched.text || sanitized_text != matched.text {
+        return Err(validation_error(
+            "text",
+            "invalid",
+            format!(
+                "Save the exact suggestion you showed {}.",
+                locked.person.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+async fn apply_propose_personal_context(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    locked: LockedPersonalContext,
+    (revision_input, sanitized): (&str, crate::SanitizedPersonalContext),
+) -> Result<ProposePersonalContextResult, PersonalContextError> {
+    let current_revision = locked
+        .human_member
+        .context_revision
+        .ok_or(PersonalContextError::NotFound)?;
+    if stored_id(revision_input) != Some(current_revision) {
+        return Err(PersonalContextError::RevisionChanged);
+    }
+    if locked.proposals.iter().any(|row| {
+        row.context_owner == locked.person.context_owner && row.revision == current_revision
+    }) {
+        return Err(PersonalContextError::ProposalPending {
+            person: locked.person.name,
+            space: locked.space.name,
+        });
+    }
+    let current_text = active_doc_row(&locked, current_revision).map(|row| row.text.clone());
+    if current_text.as_deref() == Some(sanitized.text.as_str()) {
+        return Err(validation_error(
+            "text",
+            "invalid",
+            "This proposal would change nothing.".to_owned(),
+        ));
+    }
+    let proposal = insert_personal_context_proposal(
+        write,
+        caller,
+        &locked,
+        (current_revision, sanitized.text),
+    )
+    .await?;
+    write.finish_without_record();
+    Ok(ProposePersonalContextResult {
+        current_text,
+        disclosure: PERSONAL_CONTEXT_DISCLOSURE,
+        outcome: "done",
+        proposal,
+        removed: sanitized.removed,
+        revision: current_revision.to_string(),
+    })
+}
+
+async fn insert_personal_context_proposal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    locked: &LockedPersonalContext,
+    (current_revision, text): (Uuid, String),
+) -> Result<PersonalContextProposal, PersonalContextError> {
+    let writer_agent_id = caller.agent_id().ok_or(PersonalContextError::NotFound)?;
+    let now = stored_time(write.state().now_millis()?)?;
+    let model = proposal::Model {
+        id: Uuid::now_v7(),
+        tenant_id: locked.space.tenant_id,
+        space_id: locked.space.id,
+        person_id: locked.person.id,
+        context_owner: locked.person.context_owner,
+        revision: current_revision,
+        text,
+        writer_agent_id,
+        created_at: now,
+    };
+    PersonalContextRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_proposal(proposal::ActiveModel {
+            id: Set(model.id),
+            tenant_id: Set(model.tenant_id),
+            space_id: Set(model.space_id),
+            person_id: Set(model.person_id),
+            context_owner: Set(model.context_owner),
+            revision: Set(model.revision),
+            text: Set(model.text.clone()),
+            writer_agent_id: Set(model.writer_agent_id),
+            created_at: Set(model.created_at),
+        })
+        .await?;
+    build_proposal_dto(
+        write.state(),
+        write.transaction(),
+        model,
+        locked.agent_member.as_ref(),
+    )
+    .await
+}
+
+async fn apply_approve_personal_context_proposal(
+    write: &mut Write<'_>,
+    locked: LockedPersonalContext,
+    (revision_input, proposal_id_input): (&str, &str),
+) -> Result<ApprovePersonalContextProposalResult, PersonalContextError> {
+    let (current_revision, proposal, registry) =
+        prepare_proposal_decision(write, &locked, (revision_input, proposal_id_input))?;
+    let now = stored_time(write.state().now_millis()?)?;
+    let new_revision = Uuid::now_v7();
+    let keys = (locked.space.tenant_id, locked.space.id, locked.person.id);
+    let repo = PersonalContextRepository::builder()
+        .connection(write.transaction())
+        .build();
+    repo.upsert_doc(doc::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        tenant_id: Set(keys.0),
+        space_id: Set(keys.1),
+        person_id: Set(keys.2),
+        context_owner: Set(locked.person.context_owner),
+        revision: Set(new_revision),
+        text: Set(proposal.text.clone()),
+        writer_agent_id: Set(Some(proposal.writer_agent_id)),
+        approved_by_person_id: Set(Some(locked.person.id)),
+        created_at: Set(now),
+        updated_at: Set(now),
+    })
+    .await?;
+    repo.delete_proposals_for_revision(keys, (locked.person.context_owner, current_revision))
+        .await?;
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .rotate_context_revision(keys.0, locked.human_member.id, new_revision)
+        .await?;
+    let erasure_entry_id = retire_revision(write, &registry, keys, current_revision).await?;
+    let writer = resolve_agent_writer(
+        write.state(),
+        write.transaction(),
+        keys,
+        proposal.writer_agent_id,
+        None,
+    )
+    .await?;
+    write.finish_without_record();
+    Ok(ApprovePersonalContextProposalResult {
+        approved_by: PersonalContextApprover {
+            id: locked.person.id.to_string(),
+            name: locked.person.name,
+        },
+        erasure_entry_id,
+        outcome: "done",
+        revision: new_revision.to_string(),
+        text: proposal.text,
+        updated_at: ApiTime(now.with_timezone(&Utc)),
+        writer,
+    })
+}
+
+async fn apply_decline_personal_context_proposal(
+    write: &mut Write<'_>,
+    locked: LockedPersonalContext,
+    (revision_input, proposal_id_input): (&str, &str),
+) -> Result<DeclinePersonalContextProposalResult, PersonalContextError> {
+    let (current_revision, proposal, registry) =
+        prepare_proposal_decision(write, &locked, (revision_input, proposal_id_input))?;
+    delete_proposal_row(write.transaction(), locked.space.tenant_id, proposal.id).await?;
+    let record = erase_personal_context(
+        write.transaction(),
+        &registry,
+        &[PersonalContextScope::Proposal {
+            id: proposal.id,
+            tenant_id: locked.space.tenant_id,
+            space_id: locked.space.id,
+        }],
+        PurgeClass::Hour,
+    )
+    .await?;
+    let erasure_entry_id = record.entry_id;
+    write.record_erasure(record);
+    write.finish_without_record();
+    Ok(DeclinePersonalContextProposalResult {
+        erasure_entry_id,
+        outcome: "done",
+        revision: current_revision.to_string(),
+    })
+}
+
+fn prepare_proposal_decision(
+    write: &Write<'_>,
+    locked: &LockedPersonalContext,
+    (revision_input, proposal_id_input): (&str, &str),
+) -> Result<(Uuid, proposal::Model, ErasureRegistry), PersonalContextError> {
+    let current_revision = locked
+        .human_member
+        .context_revision
+        .ok_or(PersonalContextError::NotFound)?;
+    if stored_id(revision_input) != Some(current_revision) {
+        return Err(PersonalContextError::RevisionChanged);
+    }
+    let proposal = take_active_proposal(
+        &locked.proposals,
+        (locked.person.context_owner, current_revision),
+        proposal_id_input,
+    )?;
+    let registry = write.personal_context_erasure()?.registry().clone();
+    Ok((current_revision, proposal, registry))
+}
+
+fn take_active_proposal(
+    proposals: &[proposal::Model],
+    (context_owner, current_revision): (Uuid, Uuid),
+    proposal_id_input: &str,
+) -> Result<proposal::Model, PersonalContextError> {
+    let parsed_id = stored_id(proposal_id_input).ok_or(PersonalContextError::ProposalNotFound)?;
+    proposals
+        .iter()
+        .find(|row| {
+            row.context_owner == context_owner
+                && row.revision == current_revision
+                && row.id == parsed_id
+        })
+        .cloned()
+        .ok_or(PersonalContextError::ProposalNotFound)
+}
+
+fn active_doc_row(locked: &LockedPersonalContext, current_revision: Uuid) -> Option<&doc::Model> {
+    locked.doc.as_ref().filter(|row| {
         row.context_owner == locked.person.context_owner && row.revision == current_revision
     })
+}
+
+fn has_active_doc(locked: &LockedPersonalContext, current_revision: Uuid) -> bool {
+    active_doc_row(locked, current_revision).is_some()
 }
 
 async fn retire_revision(

@@ -476,15 +476,20 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         if ids.is_empty() {
             return Ok(());
         }
-        Entity::update_many()
-            .col_expr(Column::State, Expr::value("active"))
-            .col_expr(Column::Role, Expr::value("owner"))
-            .col_expr(Column::CreatedAt, Expr::value(stored_time(now)?))
-            .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
-            .col_expr(Column::RemovedAt, Expr::value(None::<DateTimeWithTimeZone>))
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .exec(self.connection)
-            .await?;
+        let time = stored_time(now)?;
+        // Each reactivated owner row receives its own distinct revision to isolate retired history.
+        for &id in ids {
+            Entity::update_many()
+                .col_expr(Column::State, Expr::value("active"))
+                .col_expr(Column::Role, Expr::value("owner"))
+                .col_expr(Column::CreatedAt, Expr::value(time))
+                .col_expr(Column::UpdatedAt, Expr::value(time))
+                .col_expr(Column::RemovedAt, Expr::value(None::<DateTimeWithTimeZone>))
+                .col_expr(Column::ContextRevision, Expr::value(Uuid::now_v7()))
+                .filter(Column::Id.eq(id))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 

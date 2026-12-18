@@ -1,38 +1,46 @@
+mod backup_restore;
+
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
 
 use lorebay_core::{
-    AGENT_WRITE_LIMIT, CallTarget, Caller, DeletePersonalContextInput,
-    FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, IneligibleReason, LibraryState,
-    PERSONAL_CONTEXT_DISCLOSURE, PERSONAL_CONTEXT_MAX_CHARACTERS, PersonDetails,
-    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextError,
-    PersonalContextTextError, PersonalContextVendor, PersonalContextWriter, Position,
-    RemovedTextItem, RemovedTextKind, SetPersonalContextInput, SpaceRole, WriteOperation,
-    add_person, add_space_member, authorize_repeat, delete_personal_context, get_personal_context,
-    get_personal_context_with_selectors, read_events, set_personal_context,
+    AGENT_WRITE_LIMIT, AgentDepartureInput, AgentMembershipEffect, CallTarget, Caller,
+    DeletePersonalContextInput, FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, IneligibleReason,
+    KnowledgeFilters, LibraryState, NewTenant, PERSONAL_CONTEXT_DISCLOSURE,
+    PERSONAL_CONTEXT_MAX_CHARACTERS, PersonDetails, PersonalContextAccess,
+    PersonalContextAgentWriter, PersonalContextError, PersonalContextTextError,
+    PersonalContextVendor, PersonalContextWriter, Position, RemovalConfirmation, RemovedTextItem,
+    RemovedTextKind, SetPersonalContextInput, SpaceMemberError, SpaceRole, TenantDetails,
+    TenantKind, WriteOperation, add_person, add_space_member, authorize_repeat, create_tenant,
+    delete_personal_context, delete_personal_namespace, get_personal_context,
+    get_personal_context_with_selectors, list_knowledge, list_spaces, preview_agent_departure,
+    read_events, read_space_knowledge_part5, remove_agent, set_personal_context,
     validate_personal_context_selectors,
 };
 use lorebay_http::DatabaseRateLimitStore;
 use lorebay_types::SystemClock;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, to_value};
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Records, SPACE, TestCallerResolver, admit_agent, with_postgres, with_sqlite,
+    Fixture, Gates, Pc, Records, SPACE, TestCallerResolver, admit, admit_agent, mk_space,
+    org_member, page, pc_err, rm_person, uid, with_postgres, with_sqlite,
 };
 
-struct Harness {
-    agent: Caller,
+pub(super) struct Harness {
+    pub(super) agent: Caller,
     agent_id: Uuid,
-    person: Caller,
+    pub(super) person: Caller,
     records: Records,
-    resolver: Arc<TestCallerResolver>,
-    state: LibraryState,
+    pub(super) resolver: Arc<TestCallerResolver>,
+    pub(super) state: LibraryState,
 }
 
 impl Harness {
-    fn from(fixture: &Fixture, use_db_limits: bool) -> Self {
+    pub(super) fn from(fixture: &Fixture, use_db_limits: bool) -> Self {
         let resolver = Arc::new(TestCallerResolver::default());
         resolver.set_access("person-sign-in", PersonalContextAccess::Person);
         resolver.set_access("tool-sign-in", PersonalContextAccess::PersonalTool);
@@ -882,6 +890,12 @@ async fn setup_viewer_and_tool(fixture: &Fixture, h: &Harness) -> (Caller, Calle
 async fn assert_viewer_read_only(h: &Harness, viewer: &Caller, viewer_tool: &Caller, rev: &str) {
     assert!(h.read(viewer).await.is_ok());
     assert!(h.read(viewer_tool).await.is_ok());
+    let pc = Pc(&h.state, SPACE);
+    let fid = &Uuid::now_v7().to_string();
+    let f = pc.prop(viewer_tool, rev, "Blocked");
+    pc_err(f, "access.role_not_allowed").await;
+    pc_err(pc.ok(viewer, rev, fid), "access.role_not_allowed").await;
+    pc_err(pc.no(viewer, rev, fid), "access.role_not_allowed").await;
     for caller in [viewer, viewer_tool] {
         let err = h
             .save(
@@ -960,4 +974,209 @@ async fn assert_repeat_authorization_matrix(h: &Harness, pat: &Caller, shared: &
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn personal_context_proposals_privacy_and_departures() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("postgres") {
+        with_sqlite(async |f, _| proposals_privacy_and_departures(f).await).await;
+    }
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
+        with_postgres(proposals_privacy_and_departures).await;
+    }
+}
+
+async fn admit_bot(fix: &Fixture, h: &Harness, sp: &Caller, name: &str) -> Caller {
+    let mut bot = fix.agent_named(sp, name).await;
+    bot.agent_sign_in_id = Some("tool-sign-in".into());
+    admit(&h.state, &bot, SPACE).await;
+    bot
+}
+
+async fn proposals_privacy_and_departures(fix: &Fixture) {
+    let h = Harness::from(fix, false);
+    fix.space().await;
+    admit(&h.state, &h.agent, SPACE).await;
+    assert_proposal_workflow_and_chat_agreement(fix, &h).await;
+    assert_decline_and_approve_edges(fix, &h).await;
+    assert_viewer_agent_and_privacy(fix, &h).await;
+    assert_space_and_org_departure_erasures(fix, &h).await;
+    assert_personal_namespace_erasure(fix, &h).await;
+}
+
+async fn assert_proposal_workflow_and_chat_agreement(fix: &Fixture, h: &Harness) {
+    let (pc, p, a) = (Pc(&h.state, SPACE), &h.person, &h.agent);
+    let body = "Prefer concise bullets";
+    let rev = &pc.get(p).await.revision;
+    let p_in = "Prefer concise bullets<!-- strip -->";
+    let p1 = pc.prop(a, rev, p_in).await.unwrap();
+    assert!(p1.current_text.is_none() && p1.revision == *rev);
+    assert_eq!(p1.proposal.text, body);
+    assert_eq!(p1.removed.len(), 1);
+    assert_eq!(pc.get(p).await.proposals.unwrap().len(), 1);
+    let ap = to_value(pc.get(a).await).unwrap();
+    assert!(ap.get("proposals").is_none());
+
+    let o = &admit_bot(fix, h, p, "other").await;
+    pc_err(pc.prop(o, rev, "X"), "knowledge.context_proposal_pending").await;
+    let pid = &p1.proposal.id;
+    let bad_rev = &Uuid::now_v7().to_string();
+    pc_err(pc.agree(a, bad_rev, pid, body), "knowledge.context_changed").await;
+    pc_err(pc.agree(o, rev, pid, body), "not_found.generic").await;
+    for bad in ["Changed text", "Prefer concise bullets<!-- x -->"] {
+        let err = pc.agree(a, rev, pid, bad).await.unwrap_err();
+        assert_eq!(err.code(), "validation.failed");
+        let msg = err.to_string();
+        assert!(msg.starts_with("Save the exact suggestion you showed "));
+    }
+    let agreed = pc.agree(a, rev, pid, body).await.unwrap();
+    assert!(agreed.changed && agreed.approved_by.is_none() && agreed.revision != *rev);
+    assert_eq!(pc.get(p).await.proposals, Some(vec![]));
+}
+
+async fn assert_decline_and_approve_edges(fix: &Fixture, h: &Harness) {
+    let (pc, p, a) = (Pc(&h.state, SPACE), &h.person, &h.agent);
+    let read = pc.get(p).await;
+    let r = &read.revision;
+    let cur = read.text.as_deref().unwrap();
+    pc_err(pc.prop(a, r, cur), "validation.failed").await;
+    pc_err(pc.prop(p, r, "Note"), "knowledge.agent_only").await;
+
+    let id2 = &pc.prop(a, r, "Draft v2").await.unwrap().proposal.id;
+    pc_err(pc.ok(a, r, id2), "caller.person_only").await;
+    pc_err(pc.no(a, r, id2), "caller.person_only").await;
+
+    let g = Gates {
+        caller: Some(h.resolver.clone()),
+        ..Gates::default()
+    };
+    let nj = fix.state_with(g);
+    assert!(Pc(&nj, SPACE).no(p, r, id2).await.is_err());
+    assert!(Pc(&nj, SPACE).ok(p, r, id2).await.is_err());
+
+    let dec = pc.no(p, r, id2).await.unwrap();
+    assert_eq!(&dec.revision, r);
+    assert_eq!(pc.get(p).await.proposals, Some(vec![]));
+
+    let p3 = pc.prop(a, r, "Approved v3").await.unwrap();
+    let ok = pc.ok(p, r, &p3.proposal.id).await.unwrap();
+    assert_eq!(ok.text, "Approved v3");
+    assert_eq!(ok.approved_by.id, p.person_id);
+    assert_ne!(ok.revision, *r);
+    let after = pc.get(p).await;
+    assert_eq!(after.text.as_deref(), Some("Approved v3"));
+    assert_eq!(after.proposals, Some(vec![]));
+}
+
+async fn assert_viewer_agent_and_privacy(fix: &Fixture, h: &Harness) {
+    let (s, p, pc) = (&h.state, &h.person, Pc(&h.state, SPACE));
+    let rev = &pc.get(p).await.revision;
+    let keep_txt = "Survives agent removal";
+    let keep = pc.prop(&h.agent, rev, keep_txt).await.unwrap();
+    let aid = h.agent_id.to_string();
+    remove_agent(s, p, SPACE, &aid, true).await.unwrap();
+    assert_eq!(pc.get(p).await.proposals.unwrap().len(), 1);
+    let ok = pc.ok(p, rev, &keep.proposal.id).await.unwrap();
+    assert!(
+        matches!(ok.writer, PersonalContextWriter::Agent { ref name, .. } if name == "research")
+    );
+
+    let pc_rec = |r: &lorebay_core::OperationWriteRecord| {
+        format!("{:?}", r.operation).contains("PersonalContext")
+    };
+    let has_pc_rec = h.records.lock().unwrap().iter().flatten().any(pc_rec);
+    assert!(!has_pc_rec);
+    let evs_f = read_events(&fix.database, Position::START, 1_000);
+    let evs = evs_f.await.unwrap();
+    assert!(!evs.iter().any(|e| e.operation.contains("PersonalContext")));
+    let sp = list_spaces(s, p, page(), None).await.unwrap();
+    let f = KnowledgeFilters::new(None, None).unwrap();
+    assert_eq!(sp.items[0].counts.knowledge, 0);
+    let kn = list_knowledge(s, p, SPACE, page(), f).await.unwrap();
+    assert!(kn.items.is_empty());
+    let p5 = read_space_knowledge_part5(s, p, SPACE).await.unwrap();
+    let j5 = to_value(&p5).unwrap().to_string();
+    assert!(!j5.contains(keep_txt));
+
+    let bot = admit_bot(fix, h, p, "preview-bot").await;
+    let tx = fix.database.begin().await.unwrap();
+    let bid = bot.agent.unwrap().id;
+    let b = AgentDepartureInput::builder().agent_id(bid).space_id(None);
+    let b = b.cause("agent_removed").reason("check").actor_id(None);
+    let inp = b.now(0).membership(AgentMembershipEffect::Remove).build();
+    let prev_f = preview_agent_departure(&tx, &p.tenant_id, &inp);
+    let prev = prev_f.await.unwrap();
+    tx.commit().await.unwrap();
+    let jp = to_value(&prev).unwrap().to_string();
+    assert!(!jp.contains(keep_txt));
+
+    org_member(s, &h.resolver, p, "prev-u", &[SPACE]).await;
+    let cf = RemovalConfirmation::Preview;
+    let rm_r = pc.rm(p, ("prev-u", None), cf).await;
+    assert!(matches!(rm_r, Err(SpaceMemberError::ConfirmPreview(_))));
+}
+
+async fn assert_space_and_org_departure_erasures(fix: &Fixture, h: &Harness) {
+    let (s, p, pc) = (&h.state, &h.person, Pc(&h.state, SPACE));
+    let keep = mk_space(s, p, "keep-space").await;
+    let (ben, ben_id) = org_member(s, &h.resolver, p, "ben", &[SPACE, &keep]).await;
+    let r1 = pc.get(&ben).await.revision;
+    let s1 = pc.set(&ben, &r1, "Ben space 1").await.unwrap();
+    let pc_k = Pc(s, &keep);
+    let r2 = pc_k.get(&ben).await.revision;
+    pc_k.set(&ben, &r2, "Ben space 2").await.unwrap();
+
+    let nj = fix.state_with(Gates::default());
+    let cf = RemovalConfirmation::Confirmed;
+    assert!(Pc(&nj, SPACE).rm(p, ("ben", None), cf).await.is_err());
+    let before = fix.personal_context_erasure.entries().len();
+    pc.rm(p, ("ben", None), cf).await.unwrap();
+    assert_eq!(fix.personal_context_erasure.entries().len(), before + 1);
+    let add1 = add_space_member(s, p, SPACE, "ben", SpaceRole::Contributor);
+    add1.await.unwrap();
+    let rejoined = pc.get(&ben).await;
+    assert!(rejoined.text.is_none() && rejoined.revision != s1.revision);
+    assert_eq!(pc_k.get(&ben).await.text.as_deref(), Some("Ben space 2"));
+
+    assert!(rm_person(&nj, &p.tenant_id, &ben_id).await.is_err());
+    rm_person(s, &p.tenant_id, &ben_id).await.unwrap();
+    assert_eq!(fix.personal_context_erasure.entries().len(), before + 2);
+    let d = PersonDetails::new("ben".into(), "ben".into()).unwrap();
+    let tid = &p.tenant_id;
+    let ap = s.run_write(async |w| add_person(w, tid, TenantKind::Org, &ben_id, d).await);
+    ap.await.unwrap();
+    let add2 = add_space_member(s, p, &keep, "ben", SpaceRole::Contributor);
+    add2.await.unwrap();
+    assert_eq!(pc_k.get(&ben).await.text, None);
+}
+
+async fn assert_personal_namespace_erasure(fix: &Fixture, h: &Harness) {
+    let pt = Uuid::now_v7().to_string();
+    let pp = Uuid::now_v7().to_string();
+    let (s, mut pc) = (&h.state, h.person.clone());
+    (pc.tenant_id, pc.tenant_kind, pc.person_id) = (pt.clone(), TenantKind::Personal, pp.clone());
+    pc.person_sign_in_id = Some("person-sign-in".into());
+    let slug = "personal-ns".to_owned().try_into().unwrap();
+    let td = TenantDetails::new("Personal".to_owned(), slug).unwrap();
+    let b = NewTenant::builder()
+        .kind(TenantKind::Personal)
+        .creator_account_id(None);
+    let nt = b.id(pt.clone()).creator_person_id(None).details(td).build();
+    let ct = s.run_write(async |w| create_tenant(w, None, nt).await);
+    ct.await.unwrap();
+    let solo = PersonDetails::new("solo".to_owned(), "Solo".to_owned()).unwrap();
+    let ap = s.run_write(async |w| add_person(w, &pt, TenantKind::Personal, &pp, solo).await);
+    ap.await.unwrap();
+    let sp = mk_space(s, &pc, "personal-space").await;
+    let rev = Pc(s, &sp).get(&pc).await.revision;
+    Pc(s, &sp).set(&pc, &rev, "Personal secret").await.unwrap();
+    let dn = s.run_write(async |w| delete_personal_namespace(w, &pt, &fix.registry).await);
+    dn.await.unwrap();
+    let tbl = Alias::new("space_personal_context");
+    let mut q = Query::select()
+        .column(Alias::new("id"))
+        .from(tbl)
+        .to_owned();
+    q.and_where(Expr::col(Alias::new("tenant_id")).eq(uid(&pt)));
+    assert!(fix.database.query_one(&q).await.unwrap().is_none());
 }

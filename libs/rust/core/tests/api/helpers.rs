@@ -1,31 +1,45 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
+use std::future::Future;
 use std::mem::take;
+use std::ops::{Bound, Range};
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AllowAll,
-    Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy, CallerResolver,
-    CheckpointAdded, CreatedTask, DatabaseTransactions, Entitlements, FileAt, FileStreams,
-    LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore,
-    NewCheckpoint, NewSpace, NewTenant, OperationWriteRecord, PageOptions, PersonDetails,
-    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextJournal, Refusal,
-    RefusalKind, Space, SpaceError, SpaceReference, StorePart, StoreReport, TaskFilters,
-    TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind,
-    Write, WriteRecord, WriteScope, add_checkpoint, add_person, create_space, create_task,
-    create_tenant, delete_agent_file, personal_context_purge_function, put_agent_file_part,
-    read_task, report_agent_file, space_of_target, start_agent_file_store,
+    Allowance, ApprovePersonalContextProposalResult, CallContext, CallOperation, Caller,
+    CallerError, CallerPolicy, CallerResolver, CheckpointAdded, CreatedTask, DatabaseTransactions,
+    DecidePersonalContextProposalInput, DeclinePersonalContextProposalResult,
+    DeletePersonalContextInput, DeletePersonalContextResult, Entitlements, FileAt, FileStreams,
+    GetPersonalContextResult, LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile,
+    NewAgentFileStore, NewCheckpoint, NewSpace, NewTenant, OperationWriteRecord, PageOptions,
+    PersonDetails, PersonError, PersonalContextAccess, PersonalContextAgentWriter,
+    PersonalContextError, PersonalContextJournal, ProposePersonalContextInput,
+    ProposePersonalContextResult, Refusal, RefusalKind, RemovalConfirmation,
+    SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError, SpaceMemberError,
+    SpaceReference, SpaceRole, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead,
+    TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteRecord,
+    WriteScope, add_checkpoint, add_person, add_space_member, approve_personal_context_proposal,
+    create_space, create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
+    delete_personal_context, get_personal_context, personal_context_purge_function,
+    propose_personal_context, put_agent_file_part, read_task, remove_person,
+    remove_space_member_in, report_agent_file, set_personal_context, space_of_target,
+    start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
-use lorebay_storage::{ErasureRecord, ErasureRegistry, purge_functions};
+use lorebay_storage::{
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, ErasureRecord, ErasureRegistry,
+    JournalEntry, JournalPage, Part, StorageError, Upload, journal_entry, purge_functions,
+};
 use lorebay_testkit::database::{postgres, sqlite};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
@@ -36,6 +50,7 @@ use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 use super::agent_file_stores::support::{StoreFixture, blob_streams};
 
@@ -622,6 +637,7 @@ impl CallerResolver for NoIdentity {
 pub struct PersonalContextErasure {
     entries: Mutex<Vec<ErasureRecord>>,
     registry: ErasureRegistry,
+    sink: Mutex<Option<(RuntimeDatabase, Arc<dyn BlobStore>)>>,
 }
 
 impl PersonalContextErasure {
@@ -629,7 +645,12 @@ impl PersonalContextErasure {
         Self {
             entries: Mutex::new(Vec::new()),
             registry,
+            sink: Mutex::new(None),
         }
+    }
+
+    pub fn attach_journal(&self, database: RuntimeDatabase, blobs: Arc<dyn BlobStore>) {
+        *self.sink.lock().unwrap() = Some((database, blobs));
     }
 
     pub fn entries(&self) -> Vec<ErasureRecord> {
@@ -644,8 +665,170 @@ impl PersonalContextJournal for PersonalContextErasure {
 
     fn journal<'a>(&'a self, record: &'a ErasureRecord) -> BoxFuture<'a, Result<()>> {
         self.entries.lock().unwrap().push(record.clone());
+        let sink = self.sink.lock().unwrap().clone();
+        async move {
+            if let Some((database, blobs)) = sink {
+                journal_entry(&database, blobs.as_ref(), record).await?;
+            }
+            Ok(())
+        }
+        .boxed()
+    }
+}
+
+#[derive(Default)]
+pub struct JournalingBlobStore {
+    entries: Mutex<BTreeMap<String, Bytes>>,
+}
+
+type BlobFut<'a, T> = BoxFuture<'a, Result<T, StorageError>>;
+type OptStr<'a> = Option<&'a str>;
+type OptRange = Option<Range<u64>>;
+
+macro_rules! blob_err {
+    ($($fn:ident($($arg:tt)*) -> $ret:ty;)*) => {
+        $(fn $fn<'a>(&'a self, $($arg)*) -> BlobFut<'a, $ret> {
+            Box::pin(async { Err(StorageError::Unsupported("object operations")) })
+        })*
+    };
+}
+
+impl BlobStore for JournalingBlobStore {
+    fn capabilities(&self) -> BlobStoreCapabilities {
+        BlobStoreCapabilities {
+            conditional_writes: false,
+            erasure_journal: true,
+        }
+    }
+    fn append_journal<'a>(&'a self, name: &'a str, entry: Bytes) -> BlobFut<'a, ()> {
+        self.entries
+            .lock()
+            .unwrap()
+            .entry(name.to_owned())
+            .or_insert(entry);
         Box::pin(async { Ok(()) })
     }
+    fn list_journal<'a>(&'a self, after: &'a str, cur: OptStr<'a>) -> BlobFut<'a, JournalPage> {
+        let map = self.entries.lock().unwrap();
+        let range = (Bound::Excluded(cur.unwrap_or(after)), Bound::Unbounded);
+        let to_e = |(n, b): (&String, &Bytes)| JournalEntry {
+            name: n.clone(),
+            bytes: b.clone(),
+        };
+        let entries: Vec<_> = map.range::<str, _>(range).take(50).map(to_e).collect();
+        let cursor = (entries.len() == 50).then(|| entries.last().unwrap().name.clone());
+        Box::pin(async move { Ok(JournalPage { entries, cursor }) })
+    }
+    blob_err! {
+        abort(_: &'a Upload) -> ();
+        complete(_: &'a Upload, _: Vec<Part>) -> ();
+        create(_: &'a str, _: Bytes) -> ();
+        create_multipart(_: &'a str) -> Upload;
+        delete(_: &'a str) -> ();
+        list(_: &'a str, _: OptStr<'a>) -> BlobPage;
+        put_part(_: &'a Upload, _: u32, _: Bytes) -> Part;
+        read(_: &'a str, _: OptRange, _: u64) -> ByteStream<'static>;
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Pc<'a>(pub &'a LibraryState, pub &'a str);
+
+type PcR<T> = Result<T, PersonalContextError>;
+type SetR = SetPersonalContextResult;
+type PropR = ProposePersonalContextResult;
+type OkR = ApprovePersonalContextProposalResult;
+type NoR = DeclinePersonalContextProposalResult;
+type DelR = DeletePersonalContextResult;
+type SmR = Result<(), SpaceMemberError>;
+
+fn dec(r: &str, id: &str) -> DecidePersonalContextProposalInput {
+    let b = DecidePersonalContextProposalInput::builder();
+    b.proposal_id(id.to_owned()).revision(r.to_owned()).build()
+}
+
+macro_rules! pc_rw {
+    ($s:expr, $f:expr) => {
+        $s.run_write(async |w| $f(w).await).await
+    };
+}
+
+impl<'a> Pc<'a> {
+    pub async fn get(&self, c: &Caller) -> GetPersonalContextResult {
+        get_personal_context(self.0, c, self.1).await.unwrap()
+    }
+    pub async fn set(&self, c: &Caller, r: &str, t: &str) -> PcR<SetR> {
+        let b = SetPersonalContextInput::builder();
+        let i = b.revision(r.to_owned()).text(t).build();
+        pc_rw!(self.0, |w| set_personal_context(w, c, self.1, i))
+    }
+    pub async fn agree(&self, c: &Caller, r: &str, id: &str, t: &str) -> PcR<SetR> {
+        let b = SetPersonalContextInput::builder().revision(r.to_owned());
+        let i = b.proposal_id(id.to_owned()).text(t).build();
+        pc_rw!(self.0, |w| set_personal_context(w, c, self.1, i))
+    }
+    pub async fn prop(&self, c: &Caller, r: &str, t: &str) -> PcR<PropR> {
+        let b = ProposePersonalContextInput::builder();
+        let i = b.revision(r.to_owned()).text(t).build();
+        pc_rw!(self.0, |w| propose_personal_context(w, c, self.1, i))
+    }
+    pub async fn ok(&self, c: &Caller, r: &str, id: &str) -> PcR<OkR> {
+        let (s, sp, i) = (self.0, self.1, dec(r, id));
+        pc_rw!(s, |w| approve_personal_context_proposal(w, c, sp, i))
+    }
+    pub async fn no(&self, c: &Caller, r: &str, id: &str) -> PcR<NoR> {
+        let (s, sp, i) = (self.0, self.1, dec(r, id));
+        pc_rw!(s, |w| decline_personal_context_proposal(w, c, sp, i))
+    }
+    pub async fn del(&self, c: &Caller, r: &str) -> PcR<DelR> {
+        let b = DeletePersonalContextInput::builder();
+        let i = b.confirm(true).revision(r.to_owned()).build();
+        pc_rw!(self.0, |w| delete_personal_context(w, c, self.1, i))
+    }
+    pub async fn rm(&self, by: &Caller, who: (&str, Option<Uuid>), c: RemovalConfirmation) -> SmR {
+        let (s, sp) = (self.0, self.1);
+        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, c)).map(|_| ())
+    }
+}
+
+pub fn uid(s: &str) -> Uuid {
+    Uuid::parse_str(s).unwrap()
+}
+
+pub async fn pc_err<T>(f: impl Future<Output = PcR<T>>, code: &str) {
+    assert_eq!(f.await.err().unwrap().code(), code);
+}
+
+pub async fn admit(s: &LibraryState, a: &Caller, sp: &str) {
+    pc_rw!(s, |w| admit_agent(w, a, sp)).unwrap();
+}
+
+pub async fn mk_space(s: &LibraryState, by: &Caller, name: &str) -> String {
+    pc_rw!(s, |w| new_space(w, by, name)).unwrap().0.slug
+}
+
+pub async fn rm_person(s: &LibraryState, tenant: &str, id: &str) -> Result<(), PersonError> {
+    pc_rw!(s, |w| remove_person(w, tenant, id)).map(|_| ())
+}
+
+pub async fn org_member(
+    s: &LibraryState,
+    res: &TestCallerResolver,
+    by: &Caller,
+    slug: &str,
+    spaces: &[&str],
+) -> (Caller, String) {
+    let (id, sign) = (Uuid::now_v7().to_string(), format!("{slug}-sign"));
+    res.set_access(&sign, PersonalContextAccess::Person);
+    let d = PersonDetails::new(slug.to_owned(), slug.to_owned()).unwrap();
+    pc_rw!(s, |w| add_person(w, &by.tenant_id, TenantKind::Org, &id, d)).unwrap();
+    for &sp in spaces {
+        let r = add_space_member(s, by, sp, slug, SpaceRole::Contributor);
+        r.await.unwrap();
+    }
+    let mut c = by.clone();
+    (c.person_id, c.person_sign_in_id) = (id.clone(), Some(sign));
+    (c, id)
 }
 
 #[derive(Default)]
@@ -1142,7 +1325,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
     }
 }
 
-fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
+pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
     let settings = test_settings(&mut gates);
     LibraryState::new(settings, test_interfaces(database, gates)).unwrap()
 }

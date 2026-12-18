@@ -27,6 +27,16 @@ that depends on a crate under `libs/rust/` can observe.
   zero events); `lorebay_core::WriteOutcome` adds `erasure_records:
   Vec<ErasureRecord>`; and `lorebay_core::LibraryInterfaces` adds
   `personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>`.
+- Core Personal context private proposal workflow, chat-agreement `proposal_id`
+  matching, departure erasure, and backup-restore re-isolation
+  (`lorebay_core::{propose_personal_context, approve_personal_context_proposal,
+  decline_personal_context_proposal, ProposePersonalContextInput,
+  ProposePersonalContextResult, DecidePersonalContextProposalInput,
+  ApprovePersonalContextProposalResult, DeclinePersonalContextProposalResult}`),
+  pending-proposal hydration on human `get_personal_context` reads, O(1) owner
+  and single-space revision erasures with `context_owner`/`context_revision`
+  rotation on member removal, person departure, and restoration, and
+  commit-before-progress organization deletion journaling in `lorebay_auth`.
 - Stored files opened from a space's Files page, All files, or a task's Files
   tab, and recorded links opened from All files or sibling stepping, open in
   the space side panel at their file address (with Expand to the full page and

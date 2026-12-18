@@ -247,7 +247,7 @@ fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
     base
 }
 
-fn normalize_line_endings(text: &str) -> String {
+pub(crate) fn normalize_line_endings(text: &str) -> String {
     if !text.contains('\r') {
         return text.to_owned();
     }

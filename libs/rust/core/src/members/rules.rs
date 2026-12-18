@@ -1,3 +1,4 @@
+use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
@@ -7,14 +8,16 @@ use uuid::Uuid;
 
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_routing::{pass_ineligible_requests, preview_passing_requests};
-use crate::domain::role_in_space;
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::domain::tenant_space;
+use crate::domain::{
+    PersonalContextScope, delete_revision_private_rows, erase_personal_context,
+    has_revision_private_rows, role_in_space, tenant_space,
+};
 use crate::entity::{member, space_person};
 use crate::operation::object_refs;
 use crate::repository::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRepository,
-    PersonRepository, SpaceRepository,
+    PersonRepository, PersonalContextRepository, SpaceRepository,
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, PageOptions, PageSizeError, SpaceAccessError,
@@ -454,11 +457,7 @@ async fn apply_member_removal(
     let affected_space = target.space_id;
     let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
-    MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .remove_person(target.id, now_millis().map_err(anyhow::Error::from)?)
-        .await?;
+    retire_removed_member(write, &target).await?;
     let effects = end_sponsored_agent_work(
         write,
         &caller.tenant_id,
@@ -496,6 +495,47 @@ async fn apply_member_removal(
     Ok(())
 }
 
+async fn retire_removed_member(
+    write: &mut Write<'_>,
+    target: &member::Model,
+) -> Result<(), SpaceMemberError> {
+    let keys = (target.tenant_id, target.space_id, target.account_id);
+    let retired_revision = target.context_revision;
+    let registry = match retired_revision {
+        Some(rev) if has_revision_private_rows(write.transaction(), keys, rev).await? => {
+            Some((rev, write.personal_context_erasure()?.registry().clone()))
+        }
+        _ => None,
+    };
+    let member_repo = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    member_repo
+        .remove_person(target.id, now_millis().map_err(anyhow::Error::from)?)
+        .await?;
+    member_repo
+        .rotate_context_revision(keys.0, target.id, Uuid::now_v7())
+        .await?;
+    if let Some((rev, registry)) = registry {
+        delete_revision_private_rows(write.transaction(), keys, rev).await?;
+        let record = erase_personal_context(
+            write.transaction(),
+            &registry,
+            &[PersonalContextScope::Revision {
+                id: rev,
+                tenant_id: keys.0,
+                space_id: keys.1,
+                person_id: keys.2,
+            }],
+            PurgeClass::Hour,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        write.record_erasure(record);
+    }
+    Ok(())
+}
+
 const READ_ROLES: &[SpaceRole] = &[
     SpaceRole::Owner,
     SpaceRole::Admin,
@@ -519,6 +559,7 @@ async fn save_person_member(
         model.created_at = Set(now);
         model.updated_at = Set(now);
         model.removed_at = Set(None);
+        model.context_revision = Set(Some(Uuid::now_v7()));
         repository.update(model).await?;
     } else {
         repository
@@ -745,6 +786,12 @@ async fn mutation_target(
         .await
         .map_err(SpaceAccessError::from)?;
     let target_person = lock_member_person(transaction, caller, person).await?;
+    if role.is_none()
+        && let Some(account) = &target_person
+        && let Ok((space, _)) = tenant_space(transaction, caller, slug).await
+    {
+        lock_departing_personal_context(transaction, space.tenant_id, space.id, account.id).await?;
+    }
     let (authorized, space_name) = check_locked_space(transaction, caller, slug).await?;
     let account = target_person.ok_or(SpaceMemberError::NotFound)?;
     let target = MemberRepository::builder()
@@ -773,6 +820,35 @@ async fn mutation_target(
         }
     }
     Ok((target, account, space_name))
+}
+
+async fn lock_departing_personal_context(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    space_id: Uuid,
+    person_id: Uuid,
+) -> Result<(), DbErr> {
+    // Match Personal context lock order (`tenant -> person -> member -> doc -> proposal -> space`) before locking other space members.
+    MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_personal_context_members(tenant_id, space_id, person_id, None)
+        .await?;
+    let context_repo = PersonalContextRepository::builder()
+        .connection(transaction)
+        .build();
+    context_repo
+        .lock_doc_by_person(tenant_id, space_id, person_id)
+        .await?;
+    context_repo
+        .lock_proposals_for_person(tenant_id, space_id, person_id)
+        .await?;
+    SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .share_by_id(tenant_id, space_id)
+        .await?;
+    Ok(())
 }
 
 struct AuthorizedSpace {

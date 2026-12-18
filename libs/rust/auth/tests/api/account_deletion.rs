@@ -20,9 +20,11 @@ use lorebay_auth::{
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
     EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, NewSpace, OperationWriteRecord,
-    PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange, SpaceRole, StoreAsk,
-    TenantError, TenantSlug, WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member,
-    create_space_as_owner, list_space_members, person_by_id, resolve_tenant_slug, tenants_by_id,
+    PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
+    SetPersonalContextInput, SpaceRole, StoreAsk, TenantError, TenantSlug, WriteAsk,
+    WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
+    get_personal_context, list_space_members, person_by_id, resolve_tenant_slug,
+    set_personal_context, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_problem::ExitCodes;
@@ -2434,4 +2436,68 @@ async fn assert_removal_channel(
     );
 
     Ok(())
+}
+
+#[tokio::test]
+async fn delete_account_journals_org_personal_context_before_saving_progress() -> Result<()> {
+    with_database(async |db| {
+        let h = AuthHarness::new(db).await?;
+        let (sa, ca, ga) = seed_org_ctx(&h, past_org_id(1), "org-a").await?;
+        let (sb, cb, gb) = seed_org_ctx(&h, past_org_id(2), "org-b").await?;
+        let ap = h.personal_tenant("alice").await?;
+        let alice = h.account_id_from_records(&ap.id)?;
+        delete_account(&h.state, alice).await?;
+        h.take_records();
+
+        h.blobs.set_fail_journal(true);
+        let r = h.start_job(db).await?;
+        let w1 = || async { Ok((h.snapshot_records().len() == 1).then_some(())) };
+        until(LONG_WAIT, w1).await?;
+        r.stop().await;
+        assert!(h.blobs.journal_entries().is_empty());
+        let c = db.database.connection();
+        let col = Alias::new("finished_tenant_id");
+        let tbl = Alias::new("account_change");
+        let mut fin = Query::select().column(col).from(tbl).to_owned();
+        fin.and_where(Expr::col(Alias::new("account_id")).eq(alice));
+        let row = c.query_one(&fin).await?.context("row")?;
+        assert_eq!(row.try_get_by_index::<Option<Uuid>>(0)?, None);
+
+        h.blobs.set_fail_journal(false);
+        let r = h.start_job(db).await?;
+        let w2 = || async {
+            let done = deleting_accounts_in(c, &[alice]).await?.is_empty();
+            Ok((h.blobs.journal_entries().len() == 3 && done).then_some(()))
+        };
+        until(WAKE_WAIT, w2).await?;
+        r.stop().await;
+        let org_e: Value = serde_json::from_slice(&h.blobs.journal_entries()[0].bytes)?;
+        assert!(org_e["parts"]["core.personal_context"].is_array());
+        assert!(get_personal_context(&sa.library, &ca, &ga).await.is_err());
+        assert!(get_personal_context(&sb.library, &cb, &gb).await.is_err());
+        Ok(())
+    })
+    .await
+}
+
+type OrgCtx = (AuthState, Caller, String);
+
+async fn seed_org_ctx(h: &AuthHarness, id: Uuid, slug: &str) -> Result<OrgCtx> {
+    h.create_org(id, slug).await?;
+    let (s, _) = h.apply_org(id, slug, &["alice"]).await?;
+    let sess = create_browser_session(&s, "alice").await?;
+    let tok = token(&sess)?;
+    let c = org_person_caller(&s, tok, slug).await?;
+    let sp = create_space_as_owner(&s.library, &c, NewSpace::new("OrgSpace".into(), None)?).await?;
+    let rev = get_personal_context(&s.library, &c, &sp.slug)
+        .await?
+        .revision;
+    let i = SetPersonalContextInput::builder()
+        .revision(rev)
+        .text("Alice org private")
+        .build();
+    s.library
+        .run_write(async |w| set_personal_context(w, &c, &sp.slug, i).await)
+        .await?;
+    Ok((s, c, sp.slug))
 }

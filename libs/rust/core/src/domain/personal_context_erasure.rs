@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::request_decide::database_now;
 use crate::entity::{
     member, space_person, space_personal_context as doc, space_personal_context_proposal as prop,
 };
@@ -46,7 +45,7 @@ pub fn personal_context_purge_function() -> Arc<dyn PurgeFunction> {
     Arc::new(PersonalContextPurge)
 }
 
-pub(super) async fn erase_personal_context(
+pub(crate) async fn erase_personal_context(
     tx: &DatabaseTransaction,
     registry: &ErasureRegistry,
     scopes: &[PersonalContextScope],
@@ -420,14 +419,12 @@ async fn replay_revisions(
     if locked.is_empty() {
         return Ok(());
     }
-    let now = database_now(tx).await.map_err(database_error)?;
-    // Each retired membership revision rotates independently to its own fresh UUIDv7.
+    // Each retired membership revision rotates independently to its own fresh UUIDv7 without touching shared member timestamps.
     for (member_id, tenant_id) in locked {
         member::Entity::update_many()
             .filter(member::Column::TenantId.eq(tenant_id))
             .filter(member::Column::Id.eq(member_id))
             .col_expr(member::Column::ContextRevision, Expr::val(Uuid::now_v7()))
-            .col_expr(member::Column::UpdatedAt, Expr::val(now.fixed_offset()))
             .exec(tx)
             .await
             .map_err(database_error)?;
@@ -457,6 +454,116 @@ async fn replay_proposals(
         .await
         .map_err(database_error)?;
     Ok(())
+}
+
+async fn exists_in<E: EntityTrait>(
+    tx: &DatabaseTransaction,
+    id_col: E::Column,
+    filter: Condition,
+) -> Result<bool, DbErr>
+where
+    E::Column: ColumnTrait,
+{
+    Ok(E::find()
+        .select_only()
+        .column(id_col)
+        .filter(filter)
+        .limit(1)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?
+        .is_some())
+}
+
+/// Checks in O(1) via `(tenant_id, context_owner, id)` whether an owner still has private rows.
+pub(crate) async fn has_owner_private_rows(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    context_owner: Uuid,
+) -> Result<bool, DbErr> {
+    let doc_filter = Condition::all()
+        .add(doc::Column::TenantId.eq(tenant_id))
+        .add(doc::Column::ContextOwner.eq(context_owner));
+    if exists_in::<doc::Entity>(tx, doc::Column::Id, doc_filter).await? {
+        return Ok(true);
+    }
+    let prop_filter = Condition::all()
+        .add(prop::Column::TenantId.eq(tenant_id))
+        .add(prop::Column::ContextOwner.eq(context_owner));
+    exists_in::<prop::Entity>(tx, prop::Column::Id, prop_filter).await
+}
+
+/// Checks whether the departing membership revision has any personal context document or proposals.
+pub(crate) async fn has_revision_private_rows(
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
+    revision: Uuid,
+) -> Result<bool, DbErr> {
+    let doc_filter = revision_doc_filter((tenant_id, space_id, person_id), revision);
+    if exists_in::<doc::Entity>(tx, doc::Column::Id, doc_filter).await? {
+        return Ok(true);
+    }
+    let prop_filter = revision_prop_filter((tenant_id, space_id, person_id), revision);
+    exists_in::<prop::Entity>(tx, prop::Column::Id, prop_filter).await
+}
+
+/// Deletes the single-space document and proposals belonging to `revision`, returning removed row count.
+pub(crate) async fn delete_revision_private_rows(
+    tx: &DatabaseTransaction,
+    (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
+    revision: Uuid,
+) -> Result<u64, DbErr> {
+    let docs = doc::Entity::delete_many()
+        .filter(revision_doc_filter(
+            (tenant_id, space_id, person_id),
+            revision,
+        ))
+        .exec(tx)
+        .await?;
+    let props = prop::Entity::delete_many()
+        .filter(revision_prop_filter(
+            (tenant_id, space_id, person_id),
+            revision,
+        ))
+        .exec(tx)
+        .await?;
+    Ok(docs.rows_affected + props.rows_affected)
+}
+
+/// Deletes one declined or approved private proposal row by `(tenant_id, id)`.
+pub(crate) async fn delete_proposal_row(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> Result<u64, DbErr> {
+    let result = prop::Entity::delete_many()
+        .filter(prop::Column::TenantId.eq(tenant_id))
+        .filter(prop::Column::Id.eq(id))
+        .exec(tx)
+        .await?;
+    Ok(result.rows_affected)
+}
+
+fn revision_doc_filter(
+    (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
+    revision: Uuid,
+) -> Condition {
+    Condition::all()
+        .add(doc::Column::TenantId.eq(tenant_id))
+        .add(doc::Column::SpaceId.eq(space_id))
+        .add(doc::Column::PersonId.eq(person_id))
+        .add(doc::Column::Revision.eq(revision))
+}
+
+fn revision_prop_filter(
+    (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
+    revision: Uuid,
+) -> Condition {
+    Condition::all()
+        .add(prop::Column::TenantId.eq(tenant_id))
+        .add(prop::Column::SpaceId.eq(space_id))
+        .add(prop::Column::PersonId.eq(person_id))
+        .add(prop::Column::Revision.eq(revision))
 }
 
 fn database_error(error: DbErr) -> StorageError {

@@ -21,7 +21,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, FixedOffset};
-use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AgentSignInTimers, AuthState, Config,
     FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep,
@@ -34,9 +34,9 @@ use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
     DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason, LibraryInterfaces,
     LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, Person, PersonalContextAccess,
-    RecordRef, Refs, RequestKinds, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
-    WriteRecord, WriteScope, create_tenant, delete_tenant, people_in_tenant, resolve_tenant_slug,
-    tenants_by_id,
+    PersonalContextJournal, RecordRef, Refs, RequestKinds, Tenant, TenantDetails, TenantKind,
+    TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
+    people_in_tenant, personal_context_purge_function, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -48,9 +48,9 @@ use lorebay_jobs::{
 };
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
-    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig,
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
     ErasureRegistry, JournalEntry, JournalPage, KeyProvider, LocalKeyFile, Part, StorageError,
-    Upload, default_blob_store, purge_functions,
+    Upload, default_blob_store, journal_entry, purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::{Bases, Clock, HashKey, Parts, Secret};
@@ -541,6 +541,9 @@ impl AuthHarness {
         if overrides.caller.is_none() {
             overrides.caller = Some(caller_resolver(&self.parts, WEB_API_SURFACE)?);
         }
+        if overrides.personal_context_erasure.is_none() {
+            overrides.personal_context_erasure = Some(auth_personal_context_erasure(&self.parts)?);
+        }
         let mut updated = state.clone();
         updated.library = build_library_state_with(
             state.database.clone(),
@@ -570,6 +573,7 @@ impl AuthHarness {
                 entitlements: Some(entitlements),
                 clock: Some(state.clock.clone()),
                 hash_key: Some(state.identity.hash_key()),
+                personal_context_erasure: Some(auth_personal_context_erasure(&self.parts)?),
                 ..Default::default()
             },
         )?;
@@ -1994,6 +1998,7 @@ struct LibraryOverrides {
     policy: Option<Arc<dyn CallerPolicy>>,
     caller: Option<Arc<dyn CallerResolver>>,
     request_kinds: Option<RequestKinds>,
+    personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>,
 }
 
 impl Debug for LibraryOverrides {
@@ -2032,6 +2037,7 @@ fn build_library_state_with_consumers(
                     .context("missing Identity")?
                     .hash_key(),
             ),
+            personal_context_erasure: Some(auth_personal_context_erasure(parts)?),
             ..Default::default()
         },
     )
@@ -2051,6 +2057,7 @@ fn build_library_state_with(
         caller,
         read_queries,
         request_kinds,
+        personal_context_erasure,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2070,6 +2077,7 @@ fn build_library_state_with(
     }
     interfaces.rate_limits = rate_limits;
     interfaces.hash_key = hash_key;
+    interfaces.personal_context_erasure = personal_context_erasure;
     if let Some(entitlements) = entitlements {
         interfaces.entitlements = entitlements;
     }
@@ -2090,11 +2098,44 @@ fn build_library_state_with(
     )
 }
 
+struct AuthPersonalContextJournal {
+    blobs: Arc<dyn BlobStore>,
+    database: Database,
+    registry: ErasureRegistry,
+}
+
+impl PersonalContextJournal for AuthPersonalContextJournal {
+    fn registry(&self) -> &ErasureRegistry {
+        &self.registry
+    }
+
+    fn journal<'a>(&'a self, record: &'a ErasureRecord) -> BoxFuture<'a, Result<()>> {
+        async move {
+            journal_entry(&self.database, self.blobs.as_ref(), record).await?;
+            Ok(())
+        }
+        .boxed()
+    }
+}
+
+fn auth_personal_context_erasure(parts: &Parts) -> Result<Arc<dyn PersonalContextJournal>> {
+    Ok(Arc::new(AuthPersonalContextJournal {
+        blobs: parts
+            .get::<Arc<dyn BlobStore>>()
+            .context("missing BlobStore")?,
+        database: parts.get::<Database>().context("missing Database")?,
+        registry: parts
+            .get::<ErasureRegistry>()
+            .context("missing ErasureRegistry")?,
+    }))
+}
+
 fn account_erasure_registry() -> Result<ErasureRegistry> {
     Ok(ErasureRegistry::new(
         [purge_functions(), lorebay_auth::account_purge_functions()].concat(),
         Vec::new(),
-    )?)
+    )?
+    .with_personal_context(personal_context_purge_function())?)
 }
 
 fn test_password_hash() -> Result<&'static Secret<String>> {
