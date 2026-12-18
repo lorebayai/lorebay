@@ -134,7 +134,6 @@ impl From<WriteError<Self>> for SwitchError {
     }
 }
 
-// TODO(#597): build the server's notification consumers from these instances.
 /// Lists the active instance, then the building one if any.
 /// Each process runs one consumer per instance; a retired one is not listed.
 pub async fn notification_instances<C: ConnectionTrait>(db: &C) -> Result<Vec<Instance>, DbErr> {

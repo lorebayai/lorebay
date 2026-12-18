@@ -58,7 +58,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
   const { task_id, key } =
     await test.step("an agent records its work", async () => {
       const task = toolRecord<{ task_id: string; key: string }>(
-        await toolWrite(laptop, "create_task", {
+        await toolWrite(laptop, "start_task", {
           space_id: space.id,
           title: "Migrate the docs",
         }),
@@ -158,7 +158,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       );
     }
     toolRecord(
-      await toolWrite(laptop, "update_task", {
+      await toolWrite(laptop, "finish_task", {
         task_id,
         result: { headline: "Docs moved." },
         state: "done",

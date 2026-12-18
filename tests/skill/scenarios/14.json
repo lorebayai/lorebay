@@ -36,7 +36,7 @@
     },
     {
       "action": {
-        "tool": "create_task",
+        "tool": "start_task",
         "agent": "owner",
         "arguments": {
           "space_id": "{space_id}",

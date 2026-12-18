@@ -2,7 +2,8 @@
 
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
-import { useRef, useState, type ReactNode } from "react";
+import { Lock } from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { peopleText } from "../members/model";
 import type { AuditFilters } from "./model";
 import styles from "./audit-log-view.module.css";
@@ -20,11 +21,13 @@ export function AuditLogExport({
   initialOutcome,
 }: AuditLogExportProps): ReactNode {
   const button = useRef<HTMLButtonElement>(null);
+  const outcomeId = useId();
   const [outcome, setOutcome] = useState(initialOutcome);
   const pending = outcome?.kind === "pending";
+  const refused = outcome?.kind === "refused";
 
   async function run() {
-    if (pending) return;
+    if (pending || refused) return;
     setOutcome({ kind: "pending" });
     try {
       const result = await onExport(filters);
@@ -42,6 +45,7 @@ export function AuditLogExport({
   return (
     <div className={styles.export}>
       <OutcomeLine
+        id={outcomeId}
         className={styles.exportOutcome}
         outcome={pending ? undefined : outcome}
         onRetry={() => {
@@ -54,6 +58,10 @@ export function AuditLogExport({
         type="button"
         variant="secondary"
         loading={pending}
+        disabled={refused}
+        focusableWhenDisabled
+        aria-describedby={refused ? outcomeId : undefined}
+        leadingIcon={refused ? Lock : undefined}
         onClick={run}
       >
         Export CSV

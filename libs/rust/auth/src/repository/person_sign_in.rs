@@ -324,6 +324,19 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         }
         Ok(deleted)
     }
+
+    pub async fn device_names_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::DeviceName])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
 }
 
 pub(crate) fn decode_end_reason(value: &str) -> Option<CliSignInEndReason> {

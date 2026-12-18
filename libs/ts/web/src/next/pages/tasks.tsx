@@ -74,6 +74,7 @@ export default async function TasksPage({
           navigation,
         }}
         reader={space.caller_person}
+        readerId={namespace.person_id}
         query={query}
         first={answer}
         readAt={readAt}

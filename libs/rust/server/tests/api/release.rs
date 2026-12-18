@@ -327,7 +327,7 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
-    account_deletion profile appearance single_key_shortcuts notifications unsubscribe inbox
+    account_deletion profile appearance single_key_shortcuts notifications unsubscribe inbox me_tab
     live presence focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "account_deletion appearance
@@ -338,7 +338,7 @@ const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quic
     knowledge_view library_view web_uploads trim figures
     home feed activity overview live_view goal_page goals_timeline goal_check_forms
     copy_done_condition achievement_requests template_suggestions short_links step_up
-    mutes me_tab space_order admin_links search_by_key search_by_name tokens server_settings
+    mutes space_order admin_links search_by_key search_by_name tokens server_settings
     suggestions comments pins board goal_map returned_failed target_readings opened_signal";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {

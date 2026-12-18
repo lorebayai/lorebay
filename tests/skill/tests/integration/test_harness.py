@@ -723,7 +723,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                 def __init__(self, home, *_args):
                     self.home, self.skill, self.digest = home, home["skill"], "sha"
                     self.session = f"s-{len(created)}"
-                    self.tools = {"create_task"} if not created else set()
+                    self.tools = {"start_task"} if not created else set()
                     self.loaded = reachable_loaded if not created else False
                     created.append(self)
 
@@ -747,7 +747,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                 ev = Path(tmp) / "ev"
                 ev.mkdir()
                 with mock.patch.multiple(
-                    _run, Harness=_Harness, admit_agents=lambda *_a: None, server_tools=lambda _a: {"create_task"},
+                    _run, Harness=_Harness, admit_agents=lambda *_a: None, server_tools=lambda _a: {"start_task"},
                     _unreachable_home=mock.MagicMock(), _wait_circuit_trip=lambda *_a, **_k: None,
                 ):
                     buf = io.StringIO()

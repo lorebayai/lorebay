@@ -58,10 +58,8 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 ### Other shared routes
 
-A host serves every other route in `src/routes/index.ts` that has no page
-export with `link-notice`. Signed in, it names the address's object and how
-to read it through an agent or the Lorebay CLI, or shows the generic page
-when the reader can't open it. Signed out, it opens sign-in.
+Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and
+re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`).
 
 ## Configuration
 

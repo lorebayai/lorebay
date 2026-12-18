@@ -13,11 +13,11 @@ use lorebay_core::{
     HistoryPageInput, MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OpenNoteInput, OpenNoteKind, OrgRole,
     PageArgument, PageOptions, PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput,
     ReviewTaskInput, ReviewerRef, SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters,
-    TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskIncludeRequest,
-    TaskKeyword, TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState,
-    TaskStateError, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
-    WriteOperation,
+    TaskCancelReason, TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
+    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
+    VerifiedItemInput, VerifyTaskInput, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -35,13 +35,6 @@ const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
 const NESTED_FIELDS: &[&str] = &["reason", "result"];
 const PAGING_FIELDS: &[&str] = &["limit", "cursor"];
 const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
-
-#[derive(Debug)]
-pub(crate) enum TaskUpdate {
-    Cancel(CancelTaskInput),
-    Change(TaskChanges),
-    Finish(TaskFinishInput),
-}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -205,55 +198,54 @@ impl Arguments {
         })
     }
 
-    pub fn task_update(&self) -> Result<TaskUpdate, ToolError> {
-        let state = self.state().map_err(|error| {
-            ToolError::validation_field(
+    pub fn change_task(&self) -> Result<TaskChanges, ToolError> {
+        let title = self.optional_task_title()?;
+        let result = self.optional_task_result()?;
+        if title.is_none() && result.is_none() {
+            return Err(ToolError::validation_field(
+                TaskChangeError::FIELD,
+                TaskChangeError::FIELD_CODE,
+                "Provide a title or result.",
+            ));
+        }
+        Ok(TaskChanges::builder()
+            .title(title)
+            .state(None::<TaskState>)
+            .result(result)
+            .build())
+    }
+
+    pub fn finish_task(&self) -> Result<TaskFinishInput, ToolError> {
+        match self
+            .values
+            .get(TaskStateError::FIELD)
+            .and_then(Value::as_str)
+        {
+            Some("done") => self.finish_done(),
+            Some("failed") => self.finish_failed(),
+            _ => Err(ToolError::validation_field(
                 TaskStateError::FIELD,
                 TaskStateError::FIELD_CODE,
-                &error.to_string(),
-            )
-        })?;
-        match state {
-            Some(TaskState::Canceled) => self.cancel_update().map(TaskUpdate::Cancel),
-            Some(TaskState::Done) => self.done_update().map(TaskUpdate::Finish),
-            Some(TaskState::Failed) => self.failed_update().map(TaskUpdate::Finish),
-            None | Some(TaskState::Planned | TaskState::Working) => {
-                self.draft_update(state).map(TaskUpdate::Change)
-            }
-            Some(TaskState::Waiting) => Err(ToolError::validation_field(
-                TaskStateError::FIELD,
-                TaskStateError::FIELD_CODE,
-                &TaskStateError.to_string(),
+                "Send `done` or `failed`.",
             )),
         }
     }
 
-    fn draft_update(&self, state: Option<TaskState>) -> Result<TaskChanges, ToolError> {
-        self.refuse_fields(&[
-            "reason",
-            "tried",
-            "needs",
-            "next",
-            "side_effects",
-            "review",
-            "reviewer",
-        ])?;
-        let changes = TaskChanges::builder()
-            .title(self.optional_task_title()?)
-            .state(state)
-            .result(self.optional_task_result()?)
-            .build();
-        changes.validate()?;
-        Ok(changes)
-    }
-
-    fn done_update(&self) -> Result<TaskFinishInput, ToolError> {
-        self.refuse_fields(&["reason", "tried", "needs", "next", "side_effects"])?;
+    fn finish_done(&self) -> Result<TaskFinishInput, ToolError> {
+        self.refuse_fields(&["reason", "tried", "needs", "next"])?;
+        let review = self.optional_bool("review")?;
+        let reviewer = self.optional_string("reviewer").map(ReviewerRef::Id);
+        if review == Some(false) && reviewer.is_some() {
+            return Err(ToolError::validation_field(
+                "review",
+                "invalid",
+                "Do not set review to false when naming a reviewer.",
+            ));
+        }
         Ok(TaskFinishInput::builder()
-            .title(self.optional_task_title()?)
             .result(self.optional_task_result()?)
-            .review(self.optional_bool("review")?)
-            .reviewer(self.optional_string("reviewer").map(ReviewerRef::Id))
+            .review(review)
+            .reviewer(reviewer)
             .ending(TaskEnding::Done)
             .build())
     }
@@ -370,8 +362,8 @@ impl Arguments {
         ))
     }
 
-    fn failed_update(&self) -> Result<TaskFinishInput, ToolError> {
-        self.refuse_fields(&["side_effects", "review", "reviewer"])?;
+    fn finish_failed(&self) -> Result<TaskFinishInput, ToolError> {
+        self.refuse_fields(&["review", "reviewer"])?;
         let reason = match self.values.get("reason") {
             None => {
                 return Err(ToolError::validation_field(
@@ -397,16 +389,12 @@ impl Arguments {
             .next(self.optional_task_note("next")?)
             .build();
         Ok(TaskFinishInput::builder()
-            .title(self.optional_task_title()?)
             .result(self.optional_task_result()?)
             .ending(TaskEnding::Failed(failure))
             .build())
     }
 
-    fn cancel_update(&self) -> Result<CancelTaskInput, ToolError> {
-        self.refuse_fields(&[
-            "title", "result", "tried", "needs", "next", "review", "reviewer",
-        ])?;
+    pub fn cancel_task(&self) -> Result<CancelTaskInput, ToolError> {
         let reason = match self.values.get("reason") {
             None => {
                 return Err(ToolError::validation_field(

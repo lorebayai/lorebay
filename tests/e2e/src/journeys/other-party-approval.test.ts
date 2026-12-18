@@ -71,7 +71,7 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
       const scheduler = await connect(org, contributor, "Scheduler");
       await joinSpace(contributors, scheduler, space, "Scheduler");
       const { task_id } = toolRecord<{ task_id: string }>(
-        await toolWrite(scheduler, "create_task", {
+        await toolWrite(scheduler, "start_task", {
           space_id: space.id,
           title: "Plan the rota",
         }),

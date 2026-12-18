@@ -5,10 +5,11 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use sea_orm::{DeriveActiveEnum, EnumIter};
+use tracing::error;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::NotifierConfig;
+use crate::{MailgunNotifier, NotifierAdapter, NotifierConfig};
 
 /// Sends rendered email through the server's one configured notifier.
 pub trait Notifier: Send + Sync {
@@ -119,7 +120,16 @@ impl Notifier for NoNotifier {
     }
 }
 
-// TODO(#597): build the notifier from the notifier section.
-pub fn default_notifier(_config: &NotifierConfig) -> Arc<dyn Notifier> {
-    Arc::new(NoNotifier)
+/// Builds the configured email notifier, falling back to `NoNotifier` on client build errors.
+pub fn default_notifier(config: &NotifierConfig) -> Arc<dyn Notifier> {
+    match config.adapter {
+        NotifierAdapter::None => Arc::new(NoNotifier),
+        NotifierAdapter::Mailgun => match MailgunNotifier::new(config) {
+            Ok(notifier) => Arc::new(notifier),
+            Err(error) => {
+                error!(%error, "could not build Mailgun notifier; email delivery is disabled");
+                Arc::new(NoNotifier)
+            }
+        },
+    }
 }

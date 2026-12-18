@@ -21,14 +21,14 @@ head, a rebuild at the oldest retained event. Account events target their
 account. The directory resolves recipients, Personal namespaces and kept facts.
 Released Inbox types with fields write updates and account hints together.
 
-`default_notifier` returns `NoNotifier`, and the default `consumers()` and
-`jobs()` helpers return empty lists. For the `mailgun` adapter, build
-`MailgunNotifier` from `NotifierConfig`. Share its capabilities with
-`PipelineSettings`, `DigestJob` and `RelayCopyJob`. Build `DeliveryWorker`
-with the registry and `DeliverySettings`, supplying the notifier, directory,
-digest sections, release predicate, web base, `UnsubscribeKeys::from_config` keys
-and clock. Use the same clock and digest timer in the pipeline and digest job.
-Pass the three delivery jobs explicitly to `JobRunner::start`.
+`default_notifier` builds `MailgunNotifier` when `notifier.adapter` is
+`"mailgun"` (falling back to `NoNotifier` if its HTTP client fails to build) and
+`NoNotifier` for `"none"`. `consumers(registry, settings, instances)` builds one
+`NotificationConsumer` per active or building generation instance, and
+`jobs(registry, settings, bus, digest_timer)` registers `DeliveryWorker`,
+`RelayCopyJob`, `DigestJob` and `NotificationRetentionJob`, sharing
+`Notifier::capabilities()`, `RecipientDirectory`, `UnsubscribeKeys::from_config`,
+the clock and release gates.
 The digest skips accounts undergoing deletion and covers one namespace.
 Held-only relay copies are due at the end of the decision's local day.
 Each copy has 24 hours to send from its original slot.

@@ -574,7 +574,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-dual",
                         "cwd": str(repo),
-                        "tool_name": "mcp__lorebay__create_task",
+                        "tool_name": "mcp__lorebay__start_task",
                         "tool_input": {"space_id": "space-codex", "agent_id": "agent-codex", "title": "Dual check"},
                         "tool_response": {
                             "structuredContent": {
@@ -700,7 +700,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": "s1",
                             "cwd": str(repo),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                            "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
                             "tool_input": {"space_id": "space-bad", "title": "Fail"},
                             "tool_response": bad_response,
                         },
@@ -942,7 +942,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def test_create_task_explicit_agent_updates_choice_without_stale_name(self):
+    def test_start_task_explicit_agent_updates_choice_without_stale_name(self):
         def responder(query, _auth, _count):
             if query.get("agent_id") == ["agent-b"]:
                 return 200, {
@@ -994,7 +994,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-1",
                         "cwd": str(repo),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                        "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
                         "tool_input": {"agent_id": "agent-b", "space_id": "space-b", "title": "Task B"},
                         "tool_response": {"structuredContent": {"task": {"id": "task-1"}}},
                     },
@@ -1039,7 +1039,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-1",
                         "cwd": str(repo),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                        "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
                         "tool_input": {"space_id": "space-b", "title": "Task B2"},
                         "tool_response": {"structuredContent": {"task": {"id": "task-2"}}},
                     },
@@ -1056,7 +1056,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     {
                         "session_id": "sess-1",
                         "cwd": str(repo),
-                        "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                        "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
                         "tool_input": {"agent_id": "agent-c", "title": "Task C"},
                         "tool_response": {"structuredContent": {"task": {"id": "task-3"}}},
                     },
@@ -1193,7 +1193,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "session_id": "sess-1",
                             "cwd": str(repo),
-                            "tool_name": "mcp__plugin_lorebay_lorebay__create_task",
+                            "tool_name": "mcp__plugin_lorebay_lorebay__start_task",
                             "tool_input": {"space_id": "space-b2", "title": "Switch space"},
                             "tool_response": {"structuredContent": {"task": {"id": "task-b2"}}},
                         },
@@ -1577,7 +1577,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "sess-1",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_name": "mcp__lorebay__start_task",
                                 "tool_input": {"space_id": "s1", "title": "Main task", "agent_id": "agent-1"},
                                 "tool_response": {"structuredContent": {"task_id": "t-1", "state": "working"}},
                             },
@@ -1706,7 +1706,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             )
                         )
 
-                        # (f) Ended tasks, draft planned updates, and stale/held/planned tasks are handled cleanly; parent-planned child tracks parent.
+                        # (f) Ended tasks, ended replays, change_task, and stale/held/planned tasks are handled cleanly; parent-planned child tracks parent.
                         _run_hook(
                             "post-tool-use",
                             {
@@ -1718,24 +1718,49 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             },
                             env,
                         )
-                        _run_hook(
-                            "post-tool-use",
-                            {
-                                "session_id": "sess-1",
-                                "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__update_task",
-                                "tool_input": {"task_id": "t-draft", "title": "Draft"},
-                                "tool_response": {"structuredContent": {"task_id": "t-draft", "state": "planned"}},
-                            },
-                            env,
-                        )
-                        for tid in ("t-done", "t-invalid", "t-held", "t-planned"):
+                        # change_task enrolls an untracked working task and ignores a planned one.
+                        for tid, state in (("t-invalid", "working"), ("t-change-planned", "planned")):
                             _run_hook(
                                 "post-tool-use",
                                 {
                                     "session_id": "sess-1",
                                     "cwd": str(workdir),
-                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_name": "mcp__lorebay__change_task",
+                                    "tool_input": {"task_id": tid, "title": "Draft"},
+                                    "tool_response": {"structuredContent": {"task_id": tid, "state": state}},
+                                },
+                                env,
+                            )
+                        # Replay of an already-ended task must not re-enroll it.
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__start_task",
+                                "tool_input": {"space_id": "s1", "title": "Ended replay"},
+                                "tool_response": {"structuredContent": {"task_id": "t-replay-done", "state": "done"}},
+                            },
+                            env,
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__change_task",
+                                "tool_input": {"task_id": "t-replay-change", "title": "Draft"},
+                                "tool_response": {"structuredContent": {"task_id": "t-replay-change", "state": "canceled"}},
+                            },
+                            env,
+                        )
+                        for tid in ("t-done", "t-canceled", "t-held", "t-planned"):
+                            _run_hook(
+                                "post-tool-use",
+                                {
+                                    "session_id": "sess-1",
+                                    "cwd": str(workdir),
+                                    "tool_name": "mcp__lorebay__start_task",
                                     "tool_input": {"space_id": "s1", "title": tid},
                                     "tool_response": {"structuredContent": {"task_id": tid, "state": "working"}},
                                 },
@@ -1746,9 +1771,23 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "sess-1",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_name": "mcp__lorebay__finish_task",
                                 "tool_input": {"task_id": "t-done", "state": "done"},
                                 "tool_response": {"structuredContent": {"task_id": "t-done", "state": "done"}},
+                            },
+                            env,
+                        )
+                        _run_hook(
+                            "post-tool-use",
+                            {
+                                "session_id": "sess-1",
+                                "cwd": str(workdir),
+                                "tool_name": "mcp__lorebay__cancel_task",
+                                "tool_input": {
+                                    "task_id": "t-canceled",
+                                    "reason": {"code": "not_needed", "words": "Superseded"},
+                                },
+                                "tool_response": {"structuredContent": {"task_id": "t-canceled", "state": "canceled"}},
                             },
                             env,
                         )
@@ -1798,7 +1837,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "sess-1",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_name": "mcp__lorebay__finish_task",
                                 "tool_input": {"task_id": "t-parent", "state": "done"},
                                 "tool_response": {"structuredContent": {"task_id": "t-parent", "state": "done"}},
                             },
@@ -1884,7 +1923,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "sess-1",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__update_task",
+                                "tool_name": "mcp__lorebay__finish_task",
                                 "tool_input": {"task_id": "t-1", "state": "done"},
                                 "tool_response": {"structuredContent": {"task_id": "t-1", "state": "done"}},
                             },
@@ -1911,7 +1950,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "sess-notok",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_name": "mcp__lorebay__start_task",
                                 "tool_input": {"space_id": "s1", "title": "Tokenless", "agent_id": "agent-1"},
                                 "tool_response": {"structuredContent": {"task_id": "t-notok", "state": "working"}},
                             },
@@ -1981,7 +2020,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "sess-a",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_name": "mcp__lorebay__start_task",
                                 "tool_input": {"space_id": "s1", "title": "Task 1", "agent_id": "agent-1"},
                                 "tool_response": {"structuredContent": {"task_id": "t-1"}},
                             },
@@ -1992,7 +2031,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "sess-b",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_name": "mcp__lorebay__start_task",
                                 "tool_input": {"space_id": "s2", "title": "Task 2", "agent_id": "agent-1"},
                                 "tool_response": {"structuredContent": {"task_id": "t-2"}},
                             },
@@ -2071,7 +2110,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "sess-a",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_name": "mcp__lorebay__start_task",
                                 "tool_input": {"space_id": "s1", "title": "Task 3", "agent_id": "agent-2"},
                                 "tool_response": {"structuredContent": {"task_id": "t-3"}},
                             },
@@ -2312,7 +2351,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "s-stall",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_name": "mcp__lorebay__start_task",
                                 "tool_input": {"space_id": "s1", "title": "Stall task", "agent_id": "a1"},
                                 "tool_response": {"structuredContent": {"task_id": "t-stall"}},
                             },
@@ -2381,7 +2420,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             {
                                 "session_id": "s-live",
                                 "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__create_task",
+                                "tool_name": "mcp__lorebay__start_task",
                                 "tool_input": {"space_id": "s1", "title": "Live task", "agent_id": "a1"},
                                 "tool_response": {"structuredContent": {"task_id": "t-live"}},
                             },
@@ -2415,7 +2454,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 {
                                     "session_id": "s-progress",
                                     "cwd": str(workdir),
-                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_name": "mcp__lorebay__start_task",
                                     "tool_input": {"space_id": "s1", "title": tid, "agent_id": "a1"},
                                     "tool_response": {"structuredContent": {"task_id": tid, "state": "working"}},
                                 },
@@ -2467,7 +2506,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 {
                                     "session_id": "s-progress",
                                     "cwd": str(workdir),
-                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_name": "mcp__lorebay__start_task",
                                     "tool_input": {"space_id": "s1", "title": tid, "agent_id": "a1"},
                                     "tool_response": {"structuredContent": {"task_id": tid, "state": "working"}},
                                 },
@@ -2588,7 +2627,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         "pre-tool-use",
                         {
                             "session_id": "sess-live",
-                            "tool_name": "mcp__lorebay__create_task",
+                            "tool_name": "mcp__lorebay__start_task",
                             "tool_input": {"space_id": "s1", "title": "Probe"},
                         },
                         env,
@@ -2637,7 +2676,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         "pre-tool-use",
                         {
                             "session_id": "sess-live",
-                            "tool_name": "mcp__lorebay__create_task",
+                            "tool_name": "mcp__lorebay__start_task",
                             "tool_input": {"space_id": "s1", "title": "Ok", "session_id": "sess-live", "agent_id": "a"},
                         },
                         env,
@@ -2666,7 +2705,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 "pre-tool-use",
                                 {
                                     "session_id": session_id_val,
-                                    "tool_name": "mcp__lorebay__create_task",
+                                    "tool_name": "mcp__lorebay__start_task",
                                     "tool_input": {"space_id": "s1", "title": "Edge"},
                                 },
                                 env,
@@ -2899,7 +2938,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             other_sessions = _seed_session("claude", data_other, "sess-1", mcp_url, agent_id="agent-2", last_seen_arrival_id="arr-b1")
             res_srv = _run_hook(
                 "post-tool-use",
-                {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__create_task", "tool_input": {}, "tool_response": {"task_id": "t-9"}},
+                {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__start_task", "tool_input": {}, "tool_response": {"task_id": "t-9"}},
                 env_other,
             )
             self.assertEqual(res_srv.returncode, 0)

@@ -11,7 +11,8 @@ use super::spaces::space_identity;
 use super::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use super::task_review::{TaskReviewContext, apply_task_review};
 use super::tasks::{
-    LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for, parents_for,
+    LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for,
+    parents_for, waiting_holding_for, waiting_request_record,
 };
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::{
@@ -155,12 +156,14 @@ pub(super) async fn summaries(
     let parents = parents_for(handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
         summary_review_context(handle, &records).await?;
+    let mut waiting_holding = waiting_holding_for(handle, &records, now).await?;
     let names = names_for(
         &caller.tenant_id,
         handle,
         &records,
         open_results
             .values()
+            .chain(waiting_holding.values())
             .filter_map(|row| row.waits_on.map(|id| id.to_string())),
     )
     .await?;
@@ -170,6 +173,9 @@ pub(super) async fn summaries(
         .map(|record| {
             let id = record.id;
             let mut task = named_task(record, &names, now, true, &parents)?;
+            if let Some(request) = waiting_holding.remove(&id) {
+                task.waiting_request = Some(waiting_request_record(request, &names)?);
+            }
             let result_row = latest_results.get(&id);
             let latest_verdict = result_row.and_then(|row| latest_verdicts.get(&row.id));
             apply_task_review(
