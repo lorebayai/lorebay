@@ -311,10 +311,15 @@ button.agentRow {
 }
 
 .agentRow[data-phone][data-history] .historyAction {
-  grid-column: 2;
+  grid-column: 1 / -1;
   grid-row: 3;
-  justify-self: start;
+  display: grid;
+  justify-self: stretch;
   margin-block-start: var(--space-xs);
+}
+
+.agentRow[data-phone][data-history] .historyAction > * {
+  min-block-size: var(--space-target-touch);
 }
 
 .agentRow[data-phone][data-history][data-meta] .historyAction {
@@ -491,7 +496,9 @@ button.agentRow {
       :has(.rosterChevron),
       [data-split]
     ) {
-    grid-template-columns: var(--space-control-lg) minmax(0, 1fr) 7.75rem;
+    grid-template-columns:
+      var(--space-control-lg) minmax(0, 1fr)
+      calc(7.75rem + var(--space-target-touch) - 10px);
   }
 
   .agentRow[data-phone][data-figure]:not(
@@ -502,7 +509,10 @@ button.agentRow {
     ) {
     grid-template-columns:
       var(--space-control-lg) minmax(0, 1fr)
-      calc(7.75rem - var(--agent-row-figure) - var(--space-xs))
+      calc(
+        7.75rem + var(--space-target-touch) - 10px - var(--agent-row-figure) -
+          var(--space-xs)
+      )
       var(--agent-row-figure);
   }
 

@@ -8,6 +8,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Serves `/agents/<name>` both directly as a full page and in an overlay side
+  panel from in-app agent links, showing waiting entries, connected and
+  private spaces, live and disconnected sign-ins (with unverified mark and
+  shared-tool details), on-demand copy prompts (`stop`, `follow_up`, `retry`,
+  and `rename`), and single or shared sign-in disconnection.
 - Serves `/agents` ("My agents") from the merged web host, listing the signed-in
   person's sponsored agents with server-backed status, space, tool, connection,
   search, and sort controls, cursor paging, multi-namespace agent counts, and

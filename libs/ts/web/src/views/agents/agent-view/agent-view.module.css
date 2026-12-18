@@ -16,7 +16,15 @@
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
+  justify-items: start;
   grid-area: usage;
+}
+
+.usageStack {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  justify-items: start;
 }
 
 .page,
@@ -37,13 +45,32 @@
 .columns {
   display: grid;
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   grid-template-areas: "work about" "usage about";
   gap: var(--space-md);
   align-items: start;
 }
 
-.page:not([data-phone]) {
+.page:not([data-phone]):not([data-panel]) {
   padding-block-start: var(--space-lg);
+}
+
+.panelMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.panelMetaText {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.note {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .pageHeader.pageHeader {
@@ -112,6 +139,7 @@
 .page[data-phone] .columns,
 .columns[data-in-pane] {
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
   grid-template-areas: "work" "about" "usage";
 }
 
@@ -126,6 +154,10 @@
   min-inline-size: 0;
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
   gap: var(--space-lg);
+}
+
+.loadingGroups[data-in-pane] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .loadingSection {
@@ -153,6 +185,15 @@
   --skeleton-height: 1rem;
 
   inline-size: min(68%, 32rem);
+}
+
+@media (width <= 640px) {
+  :global(body:has(nav[aria-label="Phone navigation"])) .toastRegion {
+    --toast-bottom-offset: calc(
+      var(--space-target-touch) + var(--space-sm) +
+        max(var(--space-xs), env(safe-area-inset-bottom))
+    );
+  }
 }
 
 @media (width < 640px),

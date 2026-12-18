@@ -1,0 +1,159 @@
+import { host } from "@host";
+import { notFound } from "next/navigation";
+
+import { getAgent } from "../../api/agents";
+import { readFrameTimeZone } from "../../server/frame";
+import { basedRouteHref } from "../../shell/route-navigation";
+import { requestAddress } from "../../server/address";
+import { call } from "../../server/caller";
+import { readDiscovery } from "../../server/discovery";
+import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
+import { requireViewer } from "../../server/session";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { DrawnNamespace } from "../layouts/current-namespace";
+import AgentClient from "./agent-client";
+import { AgentPanelFailure } from "./agent-panel-error";
+import { type AgentsSearch } from "./agents-data";
+import { readAgentPageFacts } from "./agents-enrichment";
+import LinkNoticePage from "./link-notice";
+import { guardedRead } from "./read-guard";
+
+export type AgentParams = { name: string };
+export type AgentLayout = "page" | "panel";
+
+async function readAgentPage(
+  address: string,
+  params: Promise<AgentParams>,
+  searchParams?: Promise<AgentsSearch>,
+) {
+  const access = await gate("agent");
+  if (access.kind === "notice") return { kind: "notice" } as const;
+  const viewer = access.viewer ?? (await requireViewer(address));
+
+  const [{ name }, search, discovery, namespace, timeZone] = await Promise.all([
+    params,
+    searchParams ?? Promise.resolve<AgentsSearch>({}),
+    readDiscovery(),
+    pageNamespace(),
+    readFrameTimeZone(),
+  ]);
+
+  if (Array.isArray(search.namespace)) {
+    notFound();
+  }
+  const preservedNamespace =
+    typeof search.namespace === "string" && search.namespace.trim()
+      ? search.namespace.trim()
+      : undefined;
+
+  let agentRef: string;
+  try {
+    agentRef = decodeURIComponent(name);
+  } catch {
+    notFound();
+  }
+
+  const detail = await call(getAgent, {
+    namespace: namespace.slug,
+    agent: agentRef,
+  });
+  const viewerId = namespace.person_id ?? viewer.userId;
+  const facts = await readAgentPageFacts(namespace.slug, [detail], viewerId);
+
+  return {
+    kind: "ready" as const,
+    discovery,
+    namespace,
+    viewerId,
+    preservedNamespace,
+    detail,
+    facts,
+    timeZone,
+    nowMs: Date.now(),
+  };
+}
+
+/** Shared server loader for `/agents/[name]` as a full page or `@panel` overlay. */
+export async function AgentRoute({
+  params,
+  searchParams,
+  layout = "page",
+}: {
+  params: Promise<AgentParams>;
+  searchParams?: Promise<AgentsSearch>;
+  layout?: AgentLayout;
+}) {
+  const address = await requestAddress();
+  const result = await guardedRead(address, () =>
+    readAgentPage(address, params, searchParams),
+  );
+
+  if (result.kind === "failed") {
+    if (layout === "panel") {
+      return <AgentPanelFailure detail={result.detail} />;
+    }
+    const base = new URL(host.bases.web);
+    const { pathname, search } = new URL(address, base);
+    const retryHref = new URL(pathname + search, base.origin).href;
+    return (
+      <AddressStateView
+        state="error"
+        detail={result.detail ?? "This agent couldn’t load."}
+        retryHref={retryHref}
+      />
+    );
+  }
+
+  if (result.value.kind === "notice") {
+    if (layout === "panel") notFound();
+    return <LinkNoticePage />;
+  }
+
+  const {
+    namespace,
+    viewerId,
+    preservedNamespace,
+    detail,
+    facts,
+    timeZone,
+    nowMs,
+  } = result.value;
+
+  return (
+    <>
+      {layout === "page" && (
+        <DrawnNamespace id={namespace.id} address={address} />
+      )}
+      <AgentClient
+        layout={layout}
+        namespace={{
+          id: namespace.id,
+          slug: namespace.slug,
+          name: namespace.name,
+        }}
+        permissions={[...namespace.permissions]}
+        viewerId={viewerId}
+        preservedNamespace={preservedNamespace}
+        detail={detail}
+        facts={facts}
+        nowMs={nowMs}
+        timeZone={timeZone}
+        backHref={basedRouteHref(host.bases.web, "my_agents")}
+      />
+    </>
+  );
+}
+
+/** Standalone page for `/agents/[name]`. */
+export default function AgentPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<AgentParams>;
+  searchParams?: Promise<AgentsSearch>;
+}) {
+  return (
+    <AgentRoute params={params} searchParams={searchParams} layout="page" />
+  );
+}

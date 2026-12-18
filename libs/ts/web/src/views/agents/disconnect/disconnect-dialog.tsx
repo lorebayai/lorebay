@@ -74,9 +74,13 @@ function targetKey(subject: DisconnectSubject) {
 
 function workSummary(work?: Work): ConfirmDialogSection[] {
   const future = (count: number, labels: readonly string[]) => {
-    if (!labels.length || labels.length > 4) return String(count);
+    if (!labels.length || labels.length > 4) {
+      return <p className={styles.stopValue}>{String(count)}</p>;
+    }
     const hidden = count - labels.length;
-    if (labels.length === 1 && hidden <= 0) return labels[0];
+    if (labels.length === 1 && hidden <= 0) {
+      return <p className={styles.stopValue}>{labels[0]}</p>;
+    }
     return (
       <ul className={styles.taskList}>
         {labels.map((label) => (
@@ -96,42 +100,58 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
   const plannedCount = work?.plannedCount ?? planned.length;
   const goals = work?.goals ?? [];
   const requests = work?.requests ?? 0;
-  const effects = [
+  const groups = [
     ...(workingCount
       ? [
-          [
-            workingCount === 1
-              ? "Working task canceled"
-              : "Working tasks canceled",
-            future(workingCount, tasks),
-          ] as const,
+          {
+            key: "working",
+            label:
+              workingCount === 1
+                ? "Working task canceled"
+                : "Working tasks canceled",
+            detail: future(workingCount, tasks),
+          },
         ]
       : []),
     ...(plannedCount
       ? [
-          [
-            plannedCount === 1
-              ? "Planned task returned for another agent"
-              : "Planned tasks returned for other agents",
-            future(plannedCount, planned),
-          ] as const,
+          {
+            key: "planned",
+            label:
+              plannedCount === 1
+                ? "Planned task returned for another agent"
+                : "Planned tasks returned for other agents",
+            detail: future(plannedCount, planned),
+          },
         ]
       : []),
     ...(requests
       ? [
-          [
-            requests === 1 ? "Request withdrawn" : "Requests withdrawn",
-            String(requests),
-          ] as const,
+          {
+            key: "requests",
+            label: requests === 1 ? "Request withdrawn" : "Requests withdrawn",
+            detail: <p className={styles.stopValue}>{String(requests)}</p>,
+          },
         ]
       : []),
   ];
-  if (!goals.length && !effects.length) return [];
+  if (!goals.length && !groups.length) return [];
   return [
     {
       heading: "What stops",
-      content: goals.map((goal) => <p key={goal}>{goal} loses its agent.</p>),
-      rows: effects,
+      content: (
+        <>
+          {goals.map((goal) => (
+            <p key={goal}>{goal} loses its agent.</p>
+          ))}
+          {groups.map((group) => (
+            <div key={group.key} className={styles.stopGroup}>
+              <p className={styles.stopLabel}>{group.label}</p>
+              {group.detail}
+            </div>
+          ))}
+        </>
+      ),
     },
   ];
 }

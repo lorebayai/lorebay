@@ -78,3 +78,32 @@
 .trackRecord h3 {
   font: var(--type-title-md);
 }
+
+.note {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.waitingList {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.waitingItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.signInTag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

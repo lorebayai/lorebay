@@ -23,11 +23,19 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { SearchField } from "@lorebay/ui/search-field";
 import { Separator } from "@lorebay/ui/separator";
 import { TrackRecord } from "@lorebay/ui/track-record";
-import { SidePanel } from "@lorebay/ui/side-panel";
+import { SidePanel, SidePanelActions } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
+import {
+  createToaster,
+  Toast,
+  ToastClose,
+  ToastProgress,
+  ToastRegion,
+  ToastTitle,
+} from "@lorebay/ui/toast";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, ChevronDown, Ellipsis } from "lucide-react";
-import { useContext, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   DisconnectDialog,
@@ -45,6 +53,7 @@ import css from "./agent-view.module.css";
 export type { AgentViewRecord } from "../my-agents/agent-detail";
 export type AgentViewProps = {
   phone: boolean;
+  layout?: "page" | "panel";
   released: ReadonlySet<string>;
   state: "ready" | "loading" | "unknown" | "no-access";
   record?: AgentViewRecord;
@@ -114,6 +123,7 @@ function MenuButton({
 
 export function AgentView({
   phone,
+  layout = "page",
   released,
   record,
   roster,
@@ -128,7 +138,16 @@ export function AgentView({
   phoneFooter,
   agentViewLines,
 }: AgentViewProps) {
+  const panel = layout === "panel";
   const webBase = useContext(FrameWebBase);
+  const [toaster] = useState(() => createToaster({ duration: 5000 }));
+  useEffect(() => {
+    if (!receipt) return;
+    const id = toaster(receipt);
+    return () => {
+      toaster.dismiss(id);
+    };
+  }, [receipt, toaster]);
   const navigation = { ...navigationInput, released };
   const { namespace, onNavigate } = navigation;
   const backHref = namespace
@@ -144,6 +163,7 @@ export function AgentView({
     return (
       <AddressStateView
         state={state}
+        headingLevel={panel ? 2 : undefined}
         backLabel="Back to My agents"
         backHref={backHref}
         onNavigate={onNavigate}
@@ -154,12 +174,13 @@ export function AgentView({
     return (
       <div
         className={css.loading}
+        data-panel={panel || undefined}
         role="status"
         aria-label="Loading the agent view"
       >
-        <VisuallyHidden render={<h1 />}>Agent</VisuallyHidden>
-        <Skeleton className={css.loadingTitle} />
-        <div className={css.loadingGroups}>
+        {!panel && <VisuallyHidden render={<h1 />}>Agent</VisuallyHidden>}
+        {!panel && <Skeleton className={css.loadingTitle} />}
+        <div className={css.loadingGroups} data-in-pane={panel || undefined}>
           {[1, 2].map((group) => (
             <div key={group} className={css.loadingGroup}>
               <Skeleton className={css.loadingSection} />
@@ -253,12 +274,12 @@ export function AgentView({
     <AgentRecordContent
       record={record}
       phone={phone}
-      inPane={!!roster}
+      inPane={Boolean(roster) || panel}
       navigation={navigation}
       agentViewLines={agentViewLines}
     />
   );
-  const dock = phone && action && (
+  const dock = !panel && phone && action && (
     <Dock variant="workspace" label="Agent actions">
       {action}
     </Dock>
@@ -324,8 +345,27 @@ export function AgentView({
       </>
     ),
   };
+  const panelOther =
+    panel && (record?.onDisconnect || optionButton) ? (
+      <>
+        {record?.onDisconnect && (
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "page-action"}
+            onClick={record.onDisconnect}
+          >
+            Disconnect {identity?.name}…
+          </Button>
+        )}
+        {!record?.onDisconnect && optionButton}
+      </>
+    ) : undefined;
   return (
-    <div className={css.page} data-phone={phone || undefined}>
+    <div
+      className={css.page}
+      data-phone={phone || undefined}
+      data-panel={panel || undefined}
+    >
       {roster && phone ? (
         <>
           {rosterContent}
@@ -349,6 +389,37 @@ export function AgentView({
         >
           {cards}
         </SidePanel>
+      ) : panel ? (
+        <>
+          {record && (identity || record.disconnectedNote) && (
+            <div className={css.panelMeta}>
+              {identity && <AgentFace agent={identity} size="roster" />}
+              <div className={css.panelMetaText}>
+                {trackRecord && (
+                  <TrackRecord variant="line" current={trackRecord.current} />
+                )}
+                {record.disconnectedNote && (
+                  <p className={css.note}>{record.disconnectedNote}</p>
+                )}
+              </div>
+              {record.onDisconnect && optionButton}
+            </div>
+          )}
+          {offline && (
+            <OfflineNotice onRetry={offline}>
+              You’re offline. This is the last saved copy.
+            </OfflineNotice>
+          )}
+          {readOnlyNote && (
+            <p className={css.note} role="status">
+              {readOnlyNote}
+            </p>
+          )}
+          {cards}
+          {(action || panelOther) && (
+            <SidePanelActions main={action} other={panelOther} />
+          )}
+        </>
       ) : (
         <>
           {phone && back && <div className={css.back}>{back}</div>}
@@ -371,8 +442,11 @@ export function AgentView({
               You’re offline. This is the last saved copy.
             </OfflineNotice>
           )}
-          {readOnlyNote && <p role="status">{readOnlyNote}</p>}
-          {receipt && <p role="status">{receipt}</p>}
+          {readOnlyNote && (
+            <p className={css.note} role="status">
+              {readOnlyNote}
+            </p>
+          )}
           {cards}
           {dock && (phoneFooter ? createPortal(dock, phoneFooter) : dock)}
         </>
@@ -416,6 +490,20 @@ export function AgentView({
           />
         </ActionDialog>
       )}
+      <ToastRegion
+        toaster={toaster}
+        variant={phone ? "phone" : undefined}
+        className={css.toastRegion}
+        aria-label="Agent updates"
+      >
+        {() => (
+          <Toast>
+            <ToastTitle />
+            <ToastClose aria-label="Dismiss" />
+            <ToastProgress />
+          </Toast>
+        )}
+      </ToastRegion>
     </div>
   );
 }
