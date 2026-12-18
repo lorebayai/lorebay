@@ -258,7 +258,11 @@ function taskStatus(
   }
 }
 
-function taskFile(file: TaskFile, task: TaskDetail): FileRecord {
+function taskFile(
+  file: TaskFile,
+  task: TaskDetail,
+  downloadUrl?: (fileId: string) => FileRecord["download"],
+): FileRecord {
   const record = {
     id: file.id,
     spaceId: task.space.id,
@@ -285,6 +289,7 @@ function taskFile(file: TaskFile, task: TaskDetail): FileRecord {
     size: file.size,
     summary: file.summary,
     extracted: file.scanned,
+    download: downloadUrl?.(file.id),
   };
 }
 
@@ -445,6 +450,7 @@ export function projectTask(
     clock,
     checkpoints,
     result,
+    downloadUrl,
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
@@ -452,6 +458,7 @@ export function projectTask(
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;
+    downloadUrl?: (fileId: string) => FileRecord["download"];
   },
 ) {
   const agent = agentName(task) ?? task.person;
@@ -503,8 +510,8 @@ export function projectTask(
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: doneResult
-      ? deliverableFiles(doneResult.deliverables, task.files, task)
-      : task.files.map((file) => taskFile(file, task)),
+      ? deliverableFiles(doneResult.deliverables, task.files, task, downloadUrl)
+      : task.files.map((file) => taskFile(file, task, downloadUrl)),
     tested: doneResult ? projectTested(doneResult.verified, agent, clock) : [],
     confidence: doneResult?.confidence
       ? {
@@ -589,24 +596,32 @@ function deliverableFiles(
   deliverables: TaskResult["deliverables"],
   taskFiles: readonly TaskFile[],
   task: TaskDetail,
+  downloadUrl?: (fileId: string) => FileRecord["download"],
 ): FileRecord[] {
   const byId = new Map(taskFiles.map((file) => [file.id, file]));
   return deliverables.map((item) => {
     if ("tombstone" in item) {
+      const link = item.role === "link";
       return {
         id: item.key,
         spaceId: task.space.id,
         taskId: task.task_id,
-        title: item.key,
-        kind: "document",
-        group: "support",
+        title: link ? item.name.replace(/^https?:[/\\]*/iu, "") : item.name,
+        filename: link ? undefined : item.name,
+        kind: link ? "link" : fileNameKind(item.name),
+        group:
+          item.role === "requested"
+            ? "review"
+            : item.role === "link"
+              ? "links"
+              : "support",
         summary: item.tombstone,
         preview: "none",
         tombstone: item.tombstone,
       };
     }
     const existing = byId.get(item.id);
-    if (existing) return taskFile(existing, task);
+    if (existing) return taskFile(existing, task, downloadUrl);
     if ("link" in item && item.link) {
       const { address, title } = item.link;
       return {
@@ -632,6 +647,7 @@ function deliverableFiles(
       size: item.size ?? undefined,
       summary: item.summary ?? "",
       extracted: item.scanned,
+      download: downloadUrl?.(item.id),
     };
   });
 }

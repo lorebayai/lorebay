@@ -83,10 +83,25 @@ export function TaskClient({
           permissions: new Set([...(permissions ?? []), "write_content"]),
         }
       : scene.navigation;
+  const downloadUrl = (fileId: string) => {
+    const base = webBase.replace(/\/+$/u, "");
+    const params = new URLSearchParams({
+      namespace: scene.namespace,
+      space: scene.spaceSlug,
+      file: fileId,
+    });
+    return { url: `${base}/web/file-content?${params.toString()}` };
+  };
   return (
     <TaskPageView
       {...scene}
-      {...projectTask(task, { reader, clock, checkpoints, result })}
+      {...projectTask(task, {
+        reader,
+        clock,
+        checkpoints,
+        result,
+        downloadUrl,
+      })}
       navigation={navigation}
       webBase={webBase}
       taskId={task.task_id}

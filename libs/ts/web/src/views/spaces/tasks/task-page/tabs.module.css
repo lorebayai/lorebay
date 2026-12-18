@@ -237,6 +237,18 @@
   color: var(--color-on-surface-muted);
 }
 
+.evidenceLink {
+  display: inline-flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  justify-self: start;
+  min-block-size: var(--space-target-touch);
+  margin-block: calc(-1 * var(--space-xs));
+  font: var(--type-label-md);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
 .testedSummary {
   display: flex;
   flex-wrap: wrap;
@@ -276,10 +288,4 @@
 
 .check[data-phone] {
   inline-size: 100%;
-}
-
-.empty {
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
 }

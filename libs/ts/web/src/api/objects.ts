@@ -210,3 +210,13 @@ export const getFile = {
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** Streams the completed file bytes by key or ID. */
+export const readFileContent = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
+  input: scope.extend({ file: z.string().min(1) }),
+  answer: z.unknown(),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

@@ -11,7 +11,13 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { revealItem, showScrollEdges } from "@lorebay/ui/scroll-edges";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft, ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Ellipsis,
+} from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Mark, Name, StepsLine, useTaskActor } from "../frame";
 import { blockChanged, Paper } from "@lorebay/ui/result-reader";
@@ -486,7 +492,7 @@ export function History({
         <span className={css.count}>
           {total} {total === 1 ? "checkpoint" : "checkpoints"}
         </span>
-        <Icon icon={ChevronRight} />
+        <Icon icon={ChevronDown} />
       </button>
     );
 

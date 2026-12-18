@@ -17,12 +17,13 @@ use lorebay_core::{
     TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
     TaskNote, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
     TaskResultVersion, TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError,
-    TaskTitle, TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput,
-    VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, add_checkpoint,
-    cancel_task, change_task, claim_task, create_task, decode_task_id, encode_task_id, finish_task,
-    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_outline,
-    read_review_outcome, read_task, read_task_by_id, read_task_history, read_verified_item,
-    renew_task_claim, review_task, validate_agent_session_key, verify_task,
+    TaskTitle, TaskWrite, TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome,
+    VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput,
+    VerifyTaskResult, add_checkpoint, cancel_task, change_task, claim_task, create_task,
+    decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    read_checkpoint, read_outline, read_review_outcome, read_task, read_task_by_id,
+    read_task_history, read_verified_item, renew_task_claim, review_task,
+    validate_agent_session_key, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -464,10 +465,20 @@ pub(crate) enum ApiTaskState {
     Working,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiTombstoneDeliverableRole {
+    Link,
+    Requested,
+    Supporting,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeliverableTombstoneResponse {
     key: String,
+    name: String,
+    role: ApiTombstoneDeliverableRole,
     tombstone: String,
 }
 
@@ -1212,11 +1223,23 @@ impl From<ResultConfidence> for ResultConfidenceResponse {
     }
 }
 
+impl From<TombstoneDeliverableRole> for ApiTombstoneDeliverableRole {
+    fn from(role: TombstoneDeliverableRole) -> Self {
+        match role {
+            TombstoneDeliverableRole::Link => Self::Link,
+            TombstoneDeliverableRole::Requested => Self::Requested,
+            TombstoneDeliverableRole::Supporting => Self::Supporting,
+        }
+    }
+}
+
 impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
     fn from(tombstone: ResultDeliverableTombstone) -> Self {
         Self::builder()
             .key(tombstone.key)
             .tombstone(tombstone.tombstone)
+            .name(tombstone.name)
+            .role(tombstone.role)
             .build()
     }
 }

@@ -5,17 +5,18 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::TryStreamExt;
 use lorebay_core::{
-    AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AgentFileText,
+    AgentFileError, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary, AgentFileText,
     AgentFileTextError, ByteRange, CallTarget, Caller, CreatedTask, FILE_LINKED, FileAt,
-    FileStreams, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFileLink,
-    NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, ResultDeliverable, STORE_SIZE_LIMIT,
-    Space, SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TenantDetails, TenantKind, WriteOperation,
-    authorize_repeat, change_tenant, create_space, create_space_as_owner, create_task,
-    delete_agent_file, delete_task, delete_tenant, finish_task, link_agent_file, list_space_files,
-    list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
-    read_agent_file_content, read_linked_agent_file, read_space_file, read_started_agent_file,
-    read_task, report_agent_file, tenants_by_id,
+    FileStreams, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFile,
+    NewAgentFileLink, NewAgentFileStore, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions,
+    ResultDeliverable, STORE_SIZE_LIMIT, Space, SpaceFileFilters, StartedAgentFile, StorePart,
+    StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
+    TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation, authorize_repeat,
+    change_tenant, create_space, create_space_as_owner, create_task, delete_agent_file,
+    delete_task, delete_tenant, finish_task, link_agent_file, list_space_files, list_task_files,
+    parse_link_status_at, put_agent_file_part, read_agent_file, read_agent_file_content,
+    read_linked_agent_file, read_space_file, read_started_agent_file, read_task, report_agent_file,
+    start_agent_file_store, tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -1179,7 +1180,10 @@ async fn delete_file_and_task_purge_bytes_by_row() {
         assert!(matches!(
             &deliverables[0],
             ResultDeliverable::Tombstone(tombstone)
-                if tombstone.key == a.key && tombstone.tombstone.starts_with("deleted by ")
+                if tombstone.key == a.key
+                    && tombstone.name == "a.txt"
+                    && tombstone.role == TombstoneDeliverableRole::Requested
+                    && tombstone.tombstone.starts_with("deleted by ")
         ));
         state
             .run_write(async |write| delete_task(write, &fixture.person, target(&second)).await)
@@ -1933,4 +1937,160 @@ async fn assert_link_deletes_and_purge(
         .await
         .unwrap();
     purge_prefix_and_wait(store, &format!("lorebay/tenants/{TENANT_ID}/")).await;
+}
+
+async fn store_supporting_file(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    name: &str,
+    summary: &str,
+    contents: &[u8],
+) -> String {
+    let file = NewAgentFile::builder()
+        .file_name(AgentFileName::try_from(name.to_owned()).unwrap())
+        .summary(AgentFileSummary::try_from(summary.to_owned()).unwrap())
+        .role(AgentFileRole::Supporting)
+        .build();
+    let started = fixture
+        .state
+        .run_write(async |write| {
+            start_agent_file_store(
+                write,
+                &fixture.streams,
+                &fixture.agent,
+                target(task),
+                NewAgentFileStore {
+                    file,
+                    size: contents.len() as u64,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    put_agent_file_part(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        StorePart {
+            at: FileAt {
+                space: SPACE,
+                file: &started.id,
+            },
+            store: &started.id,
+            offset: 0,
+        },
+        body(contents.to_vec()),
+    )
+    .await
+    .unwrap();
+    report_agent_file(
+        &fixture.state,
+        &fixture.streams,
+        &fixture.agent,
+        StoreReport {
+            at: Some(FileAt {
+                space: SPACE,
+                file: &started.id,
+            }),
+            store: &started.id,
+            sent: contents.len() as u64,
+        },
+    )
+    .await
+    .unwrap();
+    started.key
+}
+
+async fn finish_and_delete_keys(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    keys: &[&str],
+) -> Vec<ResultDeliverable> {
+    let finish = TaskFinishInput::builder()
+        .result(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Done with supporting sheet and link".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
+        )
+        .ending(TaskEnding::Done)
+        .build();
+    fixture
+        .state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), finish).await)
+        .await
+        .unwrap();
+    for key in keys {
+        fixture
+            .state
+            .run_write(async |write| {
+                delete_agent_file(write, &fixture.person, target(task), key).await
+            })
+            .await
+            .unwrap();
+    }
+    read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap()
+        .task
+        .result
+        .unwrap()
+        .deliverables
+}
+
+#[tokio::test]
+async fn deleted_deliverable_tombstones_preserve_name_and_role() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Supporting and link tombstones").await;
+        let supporting_key = store_supporting_file(
+            fixture,
+            &task,
+            "partner-rollout-matrix.csv",
+            "Partner rollout matrix",
+            b"region,status\nnorth,ready\n",
+        )
+        .await;
+        let linked = fixture
+            .state
+            .run_write(async |write| {
+                link_agent_file(
+                    write,
+                    &fixture.agent,
+                    target(&task),
+                    NewAgentFileLink::builder()
+                        .address(
+                            LinkAddress::try_from("https://example.com/spec".to_owned()).unwrap(),
+                        )
+                        .title(Some(LinkText::try_from("Rollout spec".to_owned()).unwrap()))
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let deliverables =
+            finish_and_delete_keys(fixture, &task, &[&supporting_key, &linked.file.key]).await;
+        assert_eq!(deliverables.len(), 2);
+        assert!(matches!(
+            &deliverables[0],
+            ResultDeliverable::Tombstone(tombstone)
+                if tombstone.key == supporting_key
+                    && tombstone.name == "partner-rollout-matrix.csv"
+                    && tombstone.role == TombstoneDeliverableRole::Supporting
+                    && tombstone.tombstone.starts_with("deleted by ")
+        ));
+        assert!(matches!(
+            &deliverables[1],
+            ResultDeliverable::Tombstone(tombstone)
+                if tombstone.key == linked.file.key
+                    && tombstone.name == "Rollout spec"
+                    && tombstone.role == TombstoneDeliverableRole::Link
+                    && tombstone.tombstone.starts_with("deleted by ")
+        ));
+    })
+    .await;
 }
