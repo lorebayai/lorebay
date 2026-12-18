@@ -28,7 +28,7 @@ Stories in Storybook
 Selecting a review or a goal proposal shows everything it asks the reader to
 accept, above its actions.
 
-- A result gives its headline, then Deliverables, Decisions, Tested, Open
+- A result gives its headline, then Deliverables, Decisions, Tested, Reviewer
   notes, Next step, Confidence and Related tasks. Each list is a row that says
   how much it holds, and Tested also says how many checks failed. On a computer
   Tested starts open and the other lists start closed; on a phone they all

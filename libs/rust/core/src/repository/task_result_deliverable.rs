@@ -35,6 +35,8 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         &self,
         file_ids: &[Uuid],
         tombstone_line: &str,
+        deleted_name: &str,
+        deleted_role: &str,
     ) -> Result<(), DbErr> {
         for chunk in file_ids.chunks(RESULT_BATCH) {
             Entity::update_many()
@@ -42,6 +44,14 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
                 .col_expr(
                     Column::TombstoneLine,
                     Expr::value(Some(tombstone_line.to_owned())),
+                )
+                .col_expr(
+                    Column::DeletedName,
+                    Expr::value(Some(deleted_name.to_owned())),
+                )
+                .col_expr(
+                    Column::DeletedRole,
+                    Expr::value(Some(deleted_role.to_owned())),
                 )
                 .filter(Column::FileId.is_in(chunk.iter().copied()))
                 .exec(self.connection)

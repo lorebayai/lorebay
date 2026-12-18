@@ -1029,14 +1029,14 @@ function baseTaskSample(
             title: 1,
             a4: 2,
             a9: 2,
-            "V-1": firstVersion ? 1 : 2,
+            "V-1": firstVersion ? 1 : 3,
             "V-2": firstVersion ? 1 : 2,
-            "V-3": firstVersion ? 1 : 2,
+            "V-3": 1,
             "decision-0": 2,
             "decision-1": 2,
-            "decision-2": 2,
+            "decision-2": 3,
             verdict: 1,
-            question: 2,
+            question: 3,
           }
         : undefined,
     acceptanceAuthority: "An owner or admin of Crew launch may accept it.",
@@ -1223,12 +1223,17 @@ function baseTaskSample(
       ? {
           next: "Pick the send date for the Starter email.",
           decisions: [],
-          deadEnd: "",
-          note: "The prices and limits still disagree.",
+          deadEnds: [],
+          notes: ["The prices and limits still disagree."],
         }
       : empty || fileState === "none"
-        ? { next: "", decisions: [], deadEnd: "", note: "" }
-        : { next: nextStep, decisions, deadEnd, note: otherNote },
+        ? { next: "", decisions: [], deadEnds: [], notes: [] }
+        : {
+            next: nextStep,
+            decisions,
+            deadEnds: [deadEnd],
+            notes: [otherNote],
+          },
     content: fileState === "none" ? {} : content,
   } satisfies Partial<TaskPageViewProps> & {
     earlierTested: TaskPageViewProps["tested"];
