@@ -7,7 +7,7 @@ use futures_util::stream::{self, StreamExt};
 use lorebay_core::{
     PersonDetails, Tenant, TenantError, change_person, lock_tenant_for_person_change,
     lock_tenant_for_rename, person_by_id, release_tenant_slug_reservations, remove_person,
-    tenants_by_id,
+    tenants_by_id, unjournaled_person_personal_context_erasures,
 };
 use lorebay_jobs::JobContext;
 use lorebay_types::now_millis;
@@ -144,15 +144,20 @@ where
         links.retain(|link| link.tenant_id > finished);
     }
     links.sort_by_key(|link| link.tenant_id);
+    let kind = AccountChangeKind::try_from_value(&change.kind)?;
     for link in links {
-        if candidate_active(connection, &link).await? {
+        if candidate_pending(connection, &link, kind).await? {
             return Ok(Some(link));
         }
     }
     Ok(None)
 }
 
-async fn candidate_active<'a, C>(connection: &'a C, link: &account_person::Model) -> Result<bool>
+async fn candidate_pending<'a, C>(
+    connection: &'a C,
+    link: &account_person::Model,
+    kind: AccountChangeKind,
+) -> Result<bool>
 where
     C: ConnectionTrait,
     &'a C: Into<DatabaseExecutor<'a>>,
@@ -161,8 +166,17 @@ where
     let person_id = link.person_id.to_string();
     // Each tenant checks its own live-tenant gate; no bulk read spans tenants.
     match person_by_id(connection, &tenant_id, &person_id).await {
-        Ok(Some(person)) => Ok(person.removed_at.is_none()),
-        Ok(None) | Err(TenantError::NotFound) => Ok(false),
+        Ok(Some(person)) if person.removed_at.is_none() => Ok(true),
+        Ok(Some(_)) if kind == AccountChangeKind::Deletion => {
+            Ok(!unjournaled_person_personal_context_erasures(
+                connection,
+                link.tenant_id,
+                link.person_id,
+            )
+            .await?
+            .is_empty())
+        }
+        Ok(Some(_) | None) | Err(TenantError::NotFound) => Ok(false),
         Err(error) => Err(error.into()),
     }
 }
@@ -228,7 +242,14 @@ pub(super) async fn write_tenant(
 ) -> Result<()> {
     let transaction = state.database.begin_write().await?;
     let result = apply_tenant_change(state, &transaction, change, link, kind).await;
-    finish_optional_write(&state.library, transaction, result, "account change tenant").await?;
+    let Some(needs_progress) =
+        finish_optional_write(&state.library, transaction, result, "account change tenant").await?
+    else {
+        return Ok(());
+    };
+    if needs_progress {
+        save_deletion_progress(state, change.id, change.revision, link.tenant_id).await?;
+    }
     Ok(())
 }
 
@@ -238,7 +259,39 @@ async fn apply_tenant_change(
     change: &account_change::Model,
     link: &account_person::Model,
     kind: AccountChangeKind,
-) -> Result<Option<PreparedWrite<()>>> {
+) -> Result<Option<PreparedWrite<bool>>> {
+    let Some((account, tenant, locked_link)) =
+        lock_tenant_change_targets(transaction, change, link, kind).await?
+    else {
+        return Ok(None);
+    };
+    let tenant_id = link.tenant_id.to_string();
+    let outcome = run_tenant_write(
+        state,
+        transaction,
+        (&account, tenant),
+        (&tenant_id, locked_link.person_id),
+        kind,
+    )
+    .await?;
+    if kind == AccountChangeKind::Deletion && !outcome.erasure_records.is_empty() {
+        return Ok(Some(outcome.with_value(true)));
+    }
+    let now = stored_time(now_millis()?)?;
+    AccountChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .save_progress(change.id, change.revision, link.tenant_id, now)
+        .await?;
+    Ok(Some(outcome.with_value(false)))
+}
+
+async fn lock_tenant_change_targets(
+    transaction: &DatabaseTransaction,
+    change: &account_change::Model,
+    link: &account_person::Model,
+    kind: AccountChangeKind,
+) -> Result<Option<(account::Model, Tenant, account_person::Model)>> {
     let Some(account) = AccountRepository::builder()
         .connection(transaction)
         .build()
@@ -281,21 +334,41 @@ async fn apply_tenant_change(
     {
         return Ok(None);
     }
-    let outcome = run_tenant_write(
-        state,
+    Ok(Some((account, tenant, locked_link)))
+}
+
+async fn save_deletion_progress(
+    state: &AuthState,
+    change_id: Uuid,
+    revision: i64,
+    tenant_id: Uuid,
+) -> Result<()> {
+    let transaction = state.database.begin_write().await?;
+    let result = async {
+        let changes = AccountChangeRepository::builder()
+            .connection(&transaction)
+            .build();
+        let Some(locked) = changes.lock_for_update(change_id).await? else {
+            return Ok::<_, anyhow::Error>(None);
+        };
+        if locked.revision != revision || locked.kind != AccountChangeKind::Deletion.to_value() {
+            return Ok(None);
+        }
+        let now = stored_time(now_millis()?)?;
+        let updated = changes
+            .save_progress(change_id, revision, tenant_id, now)
+            .await?;
+        Ok((updated > 0).then(|| PreparedWrite::empty(())))
+    }
+    .await;
+    finish_optional_write(
+        &state.library,
         transaction,
-        (&account, tenant),
-        (&tenant_id, locked_link.person_id),
-        kind,
+        result,
+        "account deletion tenant progress",
     )
     .await?;
-    let now = stored_time(now_millis()?)?;
-    AccountChangeRepository::builder()
-        .connection(transaction)
-        .build()
-        .save_progress(change.id, change.revision, link.tenant_id, now)
-        .await?;
-    Ok(Some(outcome))
+    Ok(())
 }
 
 async fn run_tenant_write(

@@ -409,6 +409,7 @@ export function projectCompletedReview(
         short: askText,
         act: "Review",
         answerer: waiter?.name,
+        forReader: waitsOnYou,
       },
       status: {
         kind: "delivered",

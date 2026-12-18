@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use lorebay_database::begin_read;
+use lorebay_storage::{ErasureRegistry, PurgeClass};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{
@@ -22,6 +23,10 @@ use crate::{
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
+use super::personal_context_erasure::{
+    PersonalContextScope, erase_personal_context, has_owner_private_rows,
+    unjournaled_person_personal_context_erasures,
+};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
@@ -863,6 +868,7 @@ async fn restore_person<C: ConnectionTrait>(
     model.left = Set(false);
     model.takes_ownerless = Set(None);
     model.username = Set(username);
+    model.context_owner = Set(Uuid::now_v7());
     repository.update(model).await.map_err(person_update_error)
 }
 
@@ -935,18 +941,32 @@ async fn remove_person_in_tenant(
         .lock_by_id(tenant, id)
         .await?
         .ok_or(PersonError::NotFound)?;
+    let tenant_id = require_stored_id(tenant)?;
     if person.removed_at.is_some() {
+        let pending_erasures =
+            unjournaled_person_personal_context_erasures(write.transaction(), tenant_id, person.id)
+                .await
+                .map_err(anyhow::Error::from)?;
+        for record in pending_erasures {
+            write.record_erasure(record);
+        }
         write.finish_without_record();
         return Ok(person.into());
     }
+    let retired_owner = person.context_owner;
+    let registry = prepare_owner_erasure(write, tenant_id, retired_owner).await?;
     let before_grants = person.takes_ownerless.clone();
     let mut model = person.into_active_model();
     model.takes_ownerless = Set(None);
     model.removed_at = Set(Some(stored_time(now_millis()?)?));
     model.left = Set(matches!(departure, Departure::Left));
+    model.context_owner = Set(Uuid::now_v7());
     let model = repository.update(model).await?;
     if before_grants.is_some() {
         super::person_grants::record_grants(write, &model, before_grants, None);
+    }
+    if let Some(registry) = registry {
+        record_owner_erasure(write, &registry, (tenant_id, model.id, retired_owner)).await?;
     }
     let effects = depart_memberships(
         write,
@@ -967,6 +987,38 @@ async fn remove_person_in_tenant(
     );
     write.record_departure(&effects)?;
     Ok(model.into())
+}
+
+async fn prepare_owner_erasure(
+    write: &Write<'_>,
+    tenant_id: Uuid,
+    retired_owner: Uuid,
+) -> Result<Option<ErasureRegistry>, PersonError> {
+    if !has_owner_private_rows(write.transaction(), tenant_id, retired_owner).await? {
+        return Ok(None);
+    }
+    Ok(Some(write.personal_context_erasure()?.registry().clone()))
+}
+
+async fn record_owner_erasure(
+    write: &mut Write<'_>,
+    registry: &ErasureRegistry,
+    (tenant_id, person_id, retired_owner): (Uuid, Uuid, Uuid),
+) -> Result<(), PersonError> {
+    let record = erase_personal_context(
+        write.transaction(),
+        registry,
+        &[PersonalContextScope::Owner {
+            id: retired_owner,
+            tenant_id,
+            person_id,
+        }],
+        PurgeClass::Hour,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    write.record_erasure(record);
+    Ok(())
 }
 
 fn record_person_change(write: &mut Write<'_>, model: &space_person::Model, role: RoleChange) {

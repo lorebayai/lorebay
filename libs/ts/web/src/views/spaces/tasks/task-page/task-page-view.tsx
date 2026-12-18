@@ -59,6 +59,7 @@ import { projectTaskFile, taskSourceHref } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
 import { Header } from "./task-header";
+import { TaskRequestPager } from "./task-request-controls";
 import {
   AcceptanceAuthorityNotice,
   AskSponsor,
@@ -385,6 +386,19 @@ function TaskPage({
     return <MissingTask view={view} />;
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
   const action = currentAction(view);
+  const receipt = view.historyRequest ? undefined : decisionReceipt(view);
+  const readOnlyWaiting = !receipt ? readOnlyRequest(view) : undefined;
+  const readOnlyPanelWaiting =
+    !view.decisionAsk &&
+    !receipt &&
+    (view.scene.ask?.kind === "answer" || view.scene.ask?.kind === "approval")
+      ? readOnlyWaiting
+      : undefined;
+  const waiting = action ?? readOnlyWaiting;
+  const pager =
+    waiting && view.requestPager ? (
+      <TaskRequestPager {...view.requestPager} phone={phone} />
+    ) : undefined;
   const retry = scene.kind === "failed" &&
     view.content.failed &&
     view.canAct &&
@@ -398,7 +412,6 @@ function TaskPage({
         label={`Ask ${scene.sponsor.split(" ")[0] ?? scene.sponsor} to retry`}
       />
     );
-  const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
   const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
@@ -543,6 +556,7 @@ function TaskPage({
           )}
         <WaitingCard
           action={waiting}
+          pager={pager}
           receipt={
             returned
               ? undefined
@@ -663,7 +677,11 @@ function TaskPage({
   }
   if (panel) {
     const pinnedActions =
-      !view.historyRequest && (view.decisionAsk || receipt) ? (
+      !view.historyRequest &&
+      (view.decisionAsk ||
+        receipt ||
+        view.taskConflictNotice ||
+        Boolean(readOnlyPanelWaiting)) ? (
         <Foot view={view} />
       ) : (
         retry
@@ -734,17 +752,33 @@ function TaskPage({
       {phone ? (
         !phoneFactsFirst && !view.historyRequest && phoneFacts
       ) : (
-        <Side view={view} action={action} receipt={receipt} retry={retry} />
+        <Side
+          view={view}
+          action={waiting}
+          receipt={receipt}
+          pager={pager}
+          retry={retry}
+        />
       )}
     </>
   );
   const dock = phone && !view.historyRequest && (
     <Dock
       className={css.phoneDock}
-      action={action}
+      action={waiting}
+      pager={pager}
+      count={
+        action && view.requestPager && view.requestPager.total > 1
+          ? String(view.requestPager.total)
+          : undefined
+      }
       receipt={receipt}
       animate={view.animateVerdict}
-      focusSheetTitle={view.decisionAsk?.kind === "answer"}
+      focusSheetTitle={Boolean(
+        view.decisionAsk &&
+        (view.decisionAsk.kind === "answer" ||
+          view.decisionAsk.kind === "approval"),
+      )}
       open={view.showDecision}
       onOpenChange={view.openDecision}
     />
@@ -752,16 +786,28 @@ function TaskPage({
   const additionalActions = (
     <>
       {phone && retry}
-      {view.onCloseFocus && (action || receipt) && (
+      {phone && view.taskConflictNotice && (
+        <OutcomeLine
+          outcome={{
+            kind: view.requestOutcomeKind ?? "refused",
+            message: view.taskConflictNotice,
+          }}
+        />
+      )}
+      {view.onCloseFocus && (waiting || receipt) && (
         <div className={css.decisionFooter}>
-          <WaitingCard action={action} receipt={receipt} />
+          <WaitingCard action={waiting} receipt={receipt} pager={pager} />
         </div>
       )}
-      {view.tight && (action || receipt) && (
-        <div ref={foot} className={css.footBar} data-task-foot="">
-          <Foot view={view} />
-        </div>
-      )}
+      {view.tight &&
+        (action ||
+          receipt ||
+          view.taskConflictNotice ||
+          Boolean(readOnlyPanelWaiting)) && (
+          <div ref={foot} className={css.footBar} data-task-foot="">
+            <Foot view={view} />
+          </div>
+        )}
     </>
   );
   return (

@@ -100,7 +100,7 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
     viewer,
     agent: request.asker,
     sponsor: scenes.waiting.sponsor,
-    why: `Waiting on ${viewer} for approval`,
+    why: "Waiting on you for approval",
     facts: [
       {
         id: "goal",
@@ -128,14 +128,8 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
         amount,
         payee,
         period: approvalPeriod,
-        goal,
-        goalHref:
-          target.href ??
-          routePath("goal", {
-            namespace: world.org.slug,
-            space: target.spaceId,
-            key: goal,
-          }),
+        goal: "",
+        goalHref: "",
         gate,
         effect: `${request.asker} can send the ${gated ? "October print order" : "November handout order"}.`,
         decisions: [
@@ -416,7 +410,7 @@ Object.assign(variants, {
     word: "Working",
     why: "Send date confirmed",
     ask: undefined,
-    answerAlready: "Already answered by Elena in chat at 10:24",
+    answerAlready: "Already answered by you in chat at 10:24",
   },
   "retry-started": retriedTask,
   "follow-up-started": followedUpTask,

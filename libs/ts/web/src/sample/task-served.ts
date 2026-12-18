@@ -172,6 +172,13 @@ const compareV2Scene: Scene = {
   facts: [
     agentFact("Harbor"),
     {
+      id: "version",
+      label: "Version",
+      value: "2",
+      sub: "1 returned",
+      figure: "versions",
+    },
+    {
       id: "wait",
       label: "Waiting on",
       value: "you",
@@ -180,10 +187,26 @@ const compareV2Scene: Scene = {
       who: "Elena Ortiz",
     },
   ],
+  ask: {
+    id: "ask-compare-v2",
+    taskId: "T-73",
+    spaceId: "crew",
+    kind: "verdict",
+    who: "Harbor",
+    verb: "asks",
+    age: "1 h",
+    title: "Accept the updated onboarding links and portal redirect?",
+    short: "Review v2",
+    act: "Review",
+    forReader: true,
+    answerer: "Elena Ortiz",
+    version: 2,
+  },
 };
 
 const compareV1Scene: Scene = {
   ...compareV2Scene,
+  ask: undefined,
   status: "returned",
   word: "Returned",
   tone: "risk",
@@ -509,6 +532,21 @@ Support can answer every launch question from these notes.
 - Refund requests: reply with the 14-day window and the portal link
 - Plan questions: point to the table in the FAQ
 - Phone support: Fleet only, 24 hours a day`;
+
+const accessibilityCheckV1Markdown = `## Onboarding sidebar checks
+
+First pass on sidebar links and keyboard navigation.
+
+- Contrast: raised link text against the tinted sidebar surface
+- Focus order: moving tab stop order from header into space links`;
+
+const accessibilityCheckV2Markdown = `## Onboarding sidebar accessibility check
+
+Updated contrast ratios and focus order for the onboarding sidebar.
+
+- Contrast: all sidebar items and status badges now clear 4.5:1
+- Focus order: tab order follows landmark hierarchy from switcher to tasks
+- Visible focus: keyboard rings stay clear on links, controls, and menus`;
 
 const reviewGuideMarkdown = `## Onboarding notes
 
@@ -967,7 +1005,9 @@ export const servedContent: Partial<
   "served-check-error": { delivered: { markdown: reviewGuideMarkdown } },
   "served-decline-duplicate": { delivered: { markdown: reviewGuideMarkdown } },
   "served-already-decided": { delivered: { markdown: reviewGuideMarkdown } },
-  "served-version-changed": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-version-changed": {
+    delivered: { markdown: accessibilityCheckV1Markdown },
+  },
   "served-own-party-contributor": {
     delivered: { markdown: reviewGuideMarkdown },
   },
@@ -1265,7 +1305,7 @@ export function servedChoiceSnapshot(
       },
       taskRecord: { attempt: 2, started: "Nov 25", ended: "Nov 25" },
       earlierVerdicts: [],
-      content: { delivered: { markdown: reviewGuideMarkdown } },
+      content: { delivered: { markdown: accessibilityCheckV2Markdown } },
     };
   }
   return undefined;
@@ -1314,6 +1354,7 @@ export function servedSample<T extends object>(
   const isPanel =
     state === "served-viewer-panel" || state === "served-panel-no-reviewer";
   const isVerdictStory =
+    state === "served-compare" ||
     state === "served-decline-duplicate" ||
     state === "served-already-decided" ||
     state === "served-version-changed" ||

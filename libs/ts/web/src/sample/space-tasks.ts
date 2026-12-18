@@ -67,6 +67,7 @@ export const crewRuleSupportTask: Task = {
       title: ruleQuestion.question,
       short: ruleQuestion.question,
       act: "Answer",
+      version: 1,
       answerer: viewer,
       age: ruleQuestion.age,
       options: ruleQuestion.options,
@@ -378,6 +379,7 @@ const otherSpaceTasks = [
         title: refundQuestion.q,
         short: refundQuestion.q,
         act: "Answer",
+        version: 1,
         age: refundQuestion.age,
         answerer: viewer,
         options: refundQuestion.options

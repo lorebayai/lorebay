@@ -9,7 +9,7 @@ use lorebay_jobs::JobContext;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, OnConflict, Query};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, Order, QueryFilter, QueryOrder,
     QueryResult, QuerySelect, Set, TryInsertResult,
 };
 use serde::{Deserialize, Serialize};
@@ -112,6 +112,61 @@ pub async fn journal_entry(
         .write(async |tx| set_journaled(tx, &ids).await)
         .await
         .map_err(StorageError::from)
+}
+
+/// Returns unjournaled erasure entries (oldest first) for `tenant_id` and `scope_kind` with their `ErasureParts`.
+pub async fn unjournaled_entries_for_tenant<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    scope_kind: ScopeKind,
+) -> Result<Vec<(ErasureRecord, ErasureParts)>, StorageError> {
+    use entries::{Column as E, Entity as Entries};
+    use tombstones::{Column as T, Entity as Tombstones};
+    let query = Query::select()
+        .column((Entries, E::Id))
+        .column((Entries, E::Parts))
+        .column((Tombstones, T::Id))
+        .from(Entries)
+        .join(
+            JoinType::InnerJoin,
+            Tombstones,
+            Expr::col((Tombstones, T::EntryId)).eq(Expr::col((Entries, E::Id))),
+        )
+        .and_where(Expr::col((Entries, E::JournaledAt)).is_null())
+        .and_where(Expr::col((Tombstones, T::TenantId)).eq(tenant_id))
+        .and_where(Expr::col((Tombstones, T::ScopeKind)).eq(scope_kind.as_str()))
+        .order_by((Entries, E::CreatedAt), Order::Asc)
+        .order_by((Entries, E::Id), Order::Asc)
+        .order_by((Tombstones, T::Id), Order::Asc)
+        .to_owned();
+    let rows = db.query_all(&query).await.map_err(database_error)?;
+    let mut grouped: Vec<(Uuid, Value, Vec<Uuid>)> = Vec::new();
+    for row in rows {
+        let entry_id: Uuid = row.try_get_by_index(0).map_err(database_error)?;
+        let tombstone_id: Uuid = row.try_get_by_index(2).map_err(database_error)?;
+        if let Some((last_id, _, ids)) = grouped.last_mut()
+            && *last_id == entry_id
+        {
+            ids.push(tombstone_id);
+        } else {
+            let parts: Value = row.try_get_by_index(1).map_err(database_error)?;
+            grouped.push((entry_id, parts, vec![tombstone_id]));
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|(entry_id, parts, tombstone_ids)| {
+            let parsed: ErasureParts =
+                serde_json::from_value(parts).map_err(anyhow::Error::from)?;
+            Ok((
+                ErasureRecord {
+                    entry_id,
+                    tombstone_ids,
+                },
+                parsed,
+            ))
+        })
+        .collect()
 }
 
 /// Re-applies missing entries in bounded writes, then moves the mark; returns the applied count.

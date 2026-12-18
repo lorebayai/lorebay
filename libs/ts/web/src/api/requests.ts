@@ -394,3 +394,98 @@ export const getInboxNamespaceRequest = {
 export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
 
 export type InboxRequest = InboxRequestDetail;
+
+const personRef = z.object({ id: z.string(), name: z.string() });
+const requestTarget = z.object({
+  kind: z.string(),
+  id: z.string(),
+  key: z.string().nullable(),
+  path: z.string().default(""),
+  title: z.string(),
+  version: positive.nullable(),
+});
+const requestAssignment = z.object({
+  from: personRef.nullable(),
+  to: personRef.nullable(),
+  cause: z.string(),
+  at: time,
+});
+const requestDetailResolution = z.object({
+  by: personRef.nullable(),
+  resolved_at: time,
+  channel: z.string(),
+  decision: z.string(),
+  outcome: z.string(),
+  version: positive,
+  bound: z.record(z.string(), z.unknown()),
+  relay: z.unknown().nullable(),
+  not_me: z.unknown().nullable(),
+});
+
+export const requestDetail = z.object({
+  id: z.string(),
+  key: z.string().nullable(),
+  status: z.enum([
+    "approved",
+    "pending",
+    "rejected",
+    "resolved",
+    "stale",
+    "withdrawn",
+  ]),
+  kind: z.string().min(1),
+  verb: z.string(),
+  blocking: z.boolean(),
+  requested_by: z.string(),
+  requester_agent_id: z.string().nullable(),
+  requester_agent_name: z.string().nullable(),
+  waits_on: personRef.nullable(),
+  created_at: time,
+  target: requestTarget.nullable(),
+  words: requestWords.nullable(),
+  hold: requestHold.nullable(),
+  receipts: z
+    .object({
+      picked_up_at: time.nullable(),
+      addressed: z.unknown().nullable(),
+    })
+    .nullable(),
+  resolution: requestDetailResolution.nullable(),
+  decisions: z.array(requestDecision),
+  space: z
+    .object({ id: z.string(), slug: z.string().min(1), name: z.string() })
+    .nullable(),
+  task: z.object({ task_id: z.string(), key: z.string() }).nullable(),
+  cause: z.string().nullable(),
+  reason: z.string().nullable(),
+  agent_open_count: count.nullable(),
+  from_task_key: z.string().nullable(),
+  decided_by: z.string().nullable(),
+  decided_at: time.nullable(),
+  proposals: z.array(z.unknown()),
+  assignments: z.array(requestAssignment),
+});
+
+export type PersonRequestDetail = z.output<typeof requestDetail>;
+
+const requestRef = z.union([id, z.string().regex(/^R-[1-9][0-9]*$/u)]);
+const requestReadInput = z.object({
+  namespace: z.string().min(1),
+  space: z.string().min(1),
+  request: requestRef,
+});
+
+export const getPersonRequest = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
+  input: requestReadInput,
+  answer: requestDetail,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getNamespacePersonRequest = {
+  ...getPersonRequest,
+  path: "/v1/namespaces/{namespace}/requests/{request}",
+  input: requestReadInput.omit({ space: true }),
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

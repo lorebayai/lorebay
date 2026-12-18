@@ -35,6 +35,7 @@ import {
   cancelTaskAction,
   decideTaskApprovalAction,
 } from "../actions/task";
+import type { InitialHold } from "./task-projection";
 import { networkResult } from "./network-result";
 
 /** The task whose record the browser reads and changes. */
@@ -789,89 +790,197 @@ const requestUnavailable =
 type HoldDeadline = {
   key: string;
   due: number;
-  delayMs?: number;
 };
 
-type DecisionState = {
+type DecisionEntry = {
   answer: AnswerRecord | null;
-  syncedKey: string | undefined;
+  syncedKey?: string;
+  local?: boolean;
   hold?: HoldDeadline;
 };
 
-function answerSyncKey(answer: AnswerRecord | null) {
-  return answer
-    ? `${answer.id}:${String(answer.requestVersion ?? "")}:${answer.optionId ?? ""}`
-    : undefined;
+function formatClockTime(iso: string, timeZone: string): string | undefined {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone,
+  }).format(date);
 }
 
-function holdDeadline(
-  answer: AnswerRecord | null,
-  referenceNow?: number,
-): HoldDeadline | undefined {
-  if (!answer || answer.due === undefined) return undefined;
-  return {
-    key: `${answerSyncKey(answer) ?? ""}:${String(answer.due)}`,
-    due: answer.due,
-    delayMs:
-      referenceNow !== undefined
-        ? Math.max(0, answer.due - referenceNow)
-        : undefined,
-  };
+function formatBeatenBy(
+  beatenBy: {
+    by: { id?: string; name: string };
+    channel: string;
+    at: string;
+  },
+  timeZone: string,
+  reader?: string,
+) {
+  const at = formatClockTime(beatenBy.at, timeZone);
+  const rawChannel = beatenBy.channel.trim();
+  const channel =
+    rawChannel.toLowerCase() === "on the web" ? "on the web" : rawChannel;
+  const who =
+    reader && beatenBy.by.id && beatenBy.by.id === reader
+      ? "you"
+      : beatenBy.by.name;
+  return `${[`Already answered by ${who}`, channel, at ? `at ${at}` : ""]
+    .filter(Boolean)
+    .join(" ")}.`;
 }
 
-function initialDecisionState(
-  initialAnswer: AnswerRecord | null,
-  serverNow?: number,
-): DecisionState {
-  return {
-    answer: initialAnswer,
-    syncedKey: answerSyncKey(initialAnswer),
-    hold: holdDeadline(initialAnswer, serverNow),
-  };
+function entriesFromInitialHolds(
+  initialHolds: readonly InitialHold[],
+  now: number,
+): Record<string, DecisionEntry> {
+  const entries: Record<string, DecisionEntry> = {};
+  for (const { answer, holdKey, remainingMs } of initialHolds) {
+    const due = now + remainingMs;
+    entries[answer.id] = {
+      answer: { ...answer, due },
+      syncedKey: holdKey,
+      hold: { key: `${holdKey}:${String(due)}`, due },
+    };
+  }
+  return entries;
 }
 
 export function useTaskDecision(
   source: Pick<TaskSource, "namespace" | "space">,
   allowed: boolean,
-  initialAnswer: AnswerRecord | null,
+  activeRequestId: string | undefined,
+  initialHolds: readonly InitialHold[],
   onDone: () => void,
-  serverNow?: number,
+  timeZone = "UTC",
+  reader?: string,
 ) {
-  const [state, setState] = useState<DecisionState>(() =>
-    initialDecisionState(initialAnswer, serverNow),
+  const [entries, setEntries] = useState<Record<string, DecisionEntry>>(() =>
+    entriesFromInitialHolds(initialHolds, Date.now()),
   );
   const pending = useRef(false);
-
-  const nextSyncedKey = answerSyncKey(initialAnswer);
-  if (nextSyncedKey !== state.syncedKey) {
-    setState(initialDecisionState(initialAnswer, serverNow));
-  }
+  const undoneKeys = useRef(new Set<string>());
 
   const refreshAtDeadline = useEffectEvent(() => {
     onDone();
   });
-  const activeHold = state.hold;
+
+  const syncServerHolds = useEffectEvent(() => {
+    const now = Date.now();
+    const serverById = new Map(
+      initialHolds.map((item) => [item.answer.id, item]),
+    );
+    setEntries((current) => {
+      let changed = false;
+      const next: Record<string, DecisionEntry> = {};
+
+      for (const [id, entry] of Object.entries(current)) {
+        const server = serverById.get(id);
+        if (server && !undoneKeys.current.has(server.holdKey)) {
+          if (
+            entry.syncedKey === server.holdKey ||
+            (entry.local &&
+              entry.hold &&
+              entry.answer?.optionId === server.answer.optionId)
+          ) {
+            // Preserve the browser-anchored deadline across refreshes and pager hops.
+            next[id] =
+              entry.syncedKey === server.holdKey
+                ? entry
+                : { ...entry, syncedKey: server.holdKey, local: false };
+            if (next[id] !== entry) changed = true;
+          } else {
+            const due = now + server.remainingMs;
+            next[id] = {
+              answer: { ...server.answer, due },
+              syncedKey: server.holdKey,
+              hold: { key: `${server.holdKey}:${String(due)}`, due },
+            };
+            changed = true;
+          }
+        } else if (entry.local) {
+          next[id] = entry;
+        } else {
+          changed = true;
+        }
+      }
+
+      for (const server of initialHolds) {
+        if (
+          !(server.answer.id in next) &&
+          !undoneKeys.current.has(server.holdKey)
+        ) {
+          const due = now + server.remainingMs;
+          next[server.answer.id] = {
+            answer: { ...server.answer, due },
+            syncedKey: server.holdKey,
+            hold: { key: `${server.holdKey}:${String(due)}`, due },
+          };
+          changed = true;
+        }
+      }
+
+      return changed ? next : current;
+    });
+  });
+
+  const initialHoldsKey = initialHolds
+    .map(({ holdKey }) => holdKey)
+    .join("\u0000");
 
   useEffect(() => {
-    if (!activeHold) return;
-    const delay =
-      activeHold.delayMs ?? Math.max(0, activeHold.due - Date.now());
-    const timer = setTimeout(() => {
-      setState((current) =>
-        current.hold?.key === activeHold.key && current.answer
-          ? {
-              ...current,
-              answer: { ...current.answer, due: undefined },
-              hold: undefined,
-            }
-          : current,
-      );
-      refreshAtDeadline();
-    }, delay);
+    syncServerHolds();
+  }, [initialHoldsKey]);
+
+  useEffect(() => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const now = Date.now();
+    const serverById = new Map(
+      initialHolds.map((item) => [item.answer.id, item]),
+    );
+    for (const [id, entry] of Object.entries(entries)) {
+      if (entry.hold) {
+        const { key, due } = entry.hold;
+        timers.push(
+          setTimeout(
+            () => {
+              setEntries((current) => {
+                const latest = current[id];
+                if (!latest || latest.hold?.key !== key || !latest.answer)
+                  return current;
+                return {
+                  ...current,
+                  [id]: {
+                    ...latest,
+                    answer: { ...latest.answer, due: undefined },
+                    hold: undefined,
+                  },
+                };
+              });
+              refreshAtDeadline();
+            },
+            Math.max(0, due - now),
+          ),
+        );
+      } else if (entry.syncedKey && entry.answer && !entry.answer.due) {
+        const server = serverById.get(id);
+        if (server && server.holdKey === entry.syncedKey) {
+          timers.push(
+            setTimeout(
+              () => {
+                refreshAtDeadline();
+              },
+              Math.max(100, server.remainingMs + 100),
+            ),
+          );
+        }
+      }
+    }
     return () => {
-      clearTimeout(timer);
+      for (const timer of timers) clearTimeout(timer);
     };
-  }, [activeHold]);
+  }, [entries, initialHolds]);
 
   async function answer(
     ask: Ask,
@@ -907,14 +1016,46 @@ export function useTaskDecision(
         requestUnavailable,
       );
       if (!result.ok) {
-        onDone();
+        if (result.code !== "unavailable") onDone();
         return {
           ok: false,
+          code: result.code,
           error:
             result.detail ?? "Lorebay couldn’t save this answer. Try again.",
         };
       }
       const hold = result.value.hold;
+      if (hold && hold.kind === "pick" && hold.state === "beaten") {
+        onDone();
+        return {
+          ok: false,
+          code: "request.already_decided",
+          error: formatBeatenBy(hold.beaten_by, timeZone, reader),
+        };
+      }
+      const isHeld = Boolean(
+        hold && hold.kind === "pick" && hold.state === "held",
+      );
+      if (!isHeld && result.value.outcome !== "done") {
+        setEntries((current) =>
+          ask.id in current
+            ? Object.fromEntries(
+                Object.entries(current).filter(([key]) => key !== ask.id),
+              )
+            : current,
+        );
+        onDone();
+        return {
+          ok: false,
+          code: `request.${result.value.outcome}`,
+          outcomeKind: "pending",
+          error:
+            result.value.detail ??
+            (result.value.outcome === "partly_done"
+              ? "Partly recorded; this request is still waiting."
+              : "Recorded; this request is still waiting."),
+        };
+      }
       const remaining =
         hold && hold.kind === "pick" && hold.state === "held"
           ? Math.max(
@@ -935,10 +1076,19 @@ export function useTaskDecision(
         due,
         channel,
       };
-      setState((current) => ({
+      setEntries((current) => ({
         ...current,
-        answer: nextAnswer,
-        hold: holdDeadline(nextAnswer, now),
+        [ask.id]: {
+          answer: nextAnswer,
+          local: true,
+          hold:
+            due !== undefined
+              ? {
+                  key: `${ask.id}:${String(version)}:${optionId ?? ""}:${String(due)}`,
+                  due,
+                }
+              : undefined,
+        },
       }));
       onDone();
       return { ok: true };
@@ -971,15 +1121,43 @@ export function useTaskDecision(
         requestUnavailable,
       );
       if (!result.ok) {
-        onDone();
+        if (result.code !== "unavailable") onDone();
         return {
           ok: false,
+          code: result.code,
           error:
             result.detail ?? "Lorebay couldn’t undo this answer. Try again.",
         };
       }
-      setState((current) => ({ ...current, answer: null, hold: undefined }));
+      const hold = result.value.hold;
+      if (hold && hold.kind === "pick" && hold.state === "beaten") {
+        onDone();
+        return {
+          ok: false,
+          code: "request.already_decided",
+          error: formatBeatenBy(hold.beaten_by, timeZone, reader),
+        };
+      }
+      const clearedKey = entries[ask.id]?.syncedKey;
+      if (clearedKey) undoneKeys.current.add(clearedKey);
+      setEntries((current) =>
+        ask.id in current
+          ? Object.fromEntries(
+              Object.entries(current).filter(([key]) => key !== ask.id),
+            )
+          : current,
+      );
       onDone();
+      if (result.value.outcome === "partly_done") {
+        return {
+          ok: false,
+          code: "request.partly_done",
+          outcomeKind: "pending",
+          error:
+            result.value.detail ??
+            "Your pick was undone, though the request is still partly decided.",
+        };
+      }
       return { ok: true };
     } catch {
       return { ok: false, error: requestUnavailable };
@@ -1010,11 +1188,25 @@ export function useTaskDecision(
         requestUnavailable,
       );
       if (!result.ok) {
+        if (result.code !== "unavailable") onDone();
+        return {
+          ok: false,
+          code: result.code,
+          error:
+            result.detail ?? "Lorebay couldn’t save this decision. Try again.",
+        };
+      }
+      if (result.value.outcome !== "done") {
         onDone();
         return {
           ok: false,
+          code: `request.${result.value.outcome}`,
+          outcomeKind: "pending",
           error:
-            result.detail ?? "Lorebay couldn’t save this decision. Try again.",
+            result.value.detail ??
+            (result.value.outcome === "partly_done"
+              ? "Recorded; more approvals are still needed."
+              : "Recorded; this task is still waiting."),
         };
       }
       const nextAnswer: AnswerRecord = {
@@ -1024,13 +1216,19 @@ export function useTaskDecision(
         requestVersion: decision.version,
         words:
           decision.operation === "approve_request" ? "Approved" : "Declined",
+        reason:
+          decision.operation === "decline_request"
+            ? decision.reason?.trim() || undefined
+            : undefined,
         date: "just now",
         channel: "on the web",
       };
-      setState((current) => ({
+      setEntries((current) => ({
         ...current,
-        answer: nextAnswer,
-        hold: undefined,
+        [ask.id]: {
+          answer: nextAnswer,
+          local: true,
+        },
       }));
       onDone();
       return { ok: true };
@@ -1041,8 +1239,12 @@ export function useTaskDecision(
     }
   }
 
+  const answerRecord = activeRequestId
+    ? (entries[activeRequestId]?.answer ?? null)
+    : null;
+
   return {
-    answerRecord: state.answer,
+    answerRecord,
     onAnswer: (ask: Ask, input: TaskAnswer, channel: string) =>
       answer(ask, input, channel),
     onUndoAnswer: (ask: Ask, record: AnswerRecord) => undo(ask, record),

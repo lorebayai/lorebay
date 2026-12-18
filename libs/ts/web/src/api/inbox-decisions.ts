@@ -4,6 +4,7 @@ import type { Endpoint } from "./endpoint";
 import { requestHold } from "./requests";
 
 const id = z.uuidv7();
+const requestRef = z.union([id, z.string().regex(/^R-[1-9][0-9]*$/u)]);
 const text = z.string().trim().min(1);
 const time = z.iso.datetime({ precision: 3 });
 const version = z.int().positive();
@@ -13,11 +14,16 @@ const task = space.extend({ task: id, version });
 const proposal = space.extend({ proposal: id, hash: z.string() });
 const goal = space.extend({ goal: id, request: id });
 const reason = z.string().optional();
-const result = z.looseObject({
+
+export const requestWriteResult = z.looseObject({
   outcome: z.enum(["done", "waiting", "partly_done"]),
-  hold: requestHold.optional(),
+  hold: requestHold.nullish(),
   detail: z.string().optional(),
+  say: z.string().optional(),
+  removed: z.array(z.string()).optional(),
 });
+export type RequestWriteResult = z.output<typeof requestWriteResult>;
+const result = requestWriteResult;
 
 function write<Input extends z.ZodType>(path: string, input: Input) {
   return {
@@ -36,7 +42,7 @@ const taskPath = spacePath + "/tasks/{task}";
 const proposalPath = spacePath + "/knowledge/proposals/{proposal}";
 const goalPath = spacePath + "/goals/{goal}";
 const request = namespace.extend({
-  request: id,
+  request: requestRef,
   space: space.shape.space.optional(),
 });
 const requestVersion = request.extend({ version });
