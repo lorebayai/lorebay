@@ -834,7 +834,6 @@ function SpaceSettingsScenario({
         },
     joinCode: {
       value: code,
-      defaultValue: "Issued when the space is created",
       onReissue: writable
         ? () => {
             setConfirmation("code");

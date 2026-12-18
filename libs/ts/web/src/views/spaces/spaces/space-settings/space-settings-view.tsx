@@ -36,6 +36,7 @@ import { SettingsHandoff, SettingsLayout } from "@lorebay/ui/settings-layout";
 import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Archive,
   Bot,
@@ -92,7 +93,7 @@ export type SpaceSetting = {
   action?: ReactNode;
   saved?: boolean;
   reset?: () => void;
-  /** Reset is dimmed while `value` is this same plain text. */
+  /** Reset is hidden while `value` is this same plain text. */
   defaultValue?: string;
   edit?: {
     label: string;
@@ -175,7 +176,13 @@ export type SpaceAdvancedSettings = {
   agentApproval?: AdvancedChoice & {
     value: "Joins at once" | "Waits for a lead’s OK";
   };
-  joinCode: SettingDefault & { value: string; onReissue?: () => void };
+  joinCode: {
+    value: string;
+    defaultValue?: string;
+    saved?: boolean;
+    onReset?: () => void;
+    onReissue?: () => void;
+  };
   healthThresholds?: {
     rows: readonly (SpaceSetting & { defaultValue: string })[];
     onReset?: () => void;
@@ -273,7 +280,6 @@ function advancedRows(
       id: "join-code",
       label: "Join code",
       value: settings.joinCode.value,
-      hint: `Default: ${settings.joinCode.defaultValue}`,
       saved: settings.joinCode.saved,
       reset: settings.joinCode.onReset,
       defaultValue: settings.joinCode.defaultValue,
@@ -405,7 +411,9 @@ function Editor({
   if (field.kind === "text") {
     input = (
       <Field invalid={!!error}>
-        <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+        <VisuallyHidden>
+          <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+        </VisuallyHidden>
         <Input
           id={id}
           value={value}
@@ -423,7 +431,9 @@ function Editor({
   } else if (field.kind === "select") {
     input = (
       <Field invalid={!!error}>
-        <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+        <VisuallyHidden>
+          <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+        </VisuallyHidden>
         <Select
           value={value || null}
           disabled={busy}
@@ -560,14 +570,11 @@ function Section({
         icon={section.icon}
         actions={
           editable &&
-          section.reset?.onReset && (
+          section.reset?.onReset &&
+          !section.rows.every(atDefault) && (
             <Reset
               {...section.reset}
-              disabled={
-                locked ||
-                section.rows.every(atDefault) ||
-                section.rows.some(({ id }) => id === edit)
-              }
+              disabled={locked || section.rows.some(({ id }) => id === edit)}
             />
           )
         }
@@ -584,7 +591,8 @@ function Section({
               }
               saveState={row.saved ? "saved" : undefined}
               action={
-                editable && (row.action || row.edit || row.reset) ? (
+                editable &&
+                (row.action || row.edit || (row.reset && !atDefault(row))) ? (
                   <div className={css.rowActions}>
                     {row.action}
                     {!row.action && row.edit && edit !== row.id && (
@@ -600,11 +608,23 @@ function Section({
                         Edit
                       </Button>
                     )}
-                    <Reset
-                      onReset={row.reset}
-                      disabled={locked || atDefault(row) || edit === row.id}
-                      label={typeof row.label === "string" ? row.label : row.id}
-                    />
+                    {!row.action &&
+                      row.edit &&
+                      edit === row.id &&
+                      (!row.reset || atDefault(row)) && (
+                        <span className={css.actionStrut} aria-hidden="true">
+                          {"\u00a0"}
+                        </span>
+                      )}
+                    {!atDefault(row) && (
+                      <Reset
+                        onReset={row.reset}
+                        disabled={locked || edit === row.id}
+                        label={
+                          typeof row.label === "string" ? row.label : row.id
+                        }
+                      />
+                    )}
                   </div>
                 ) : undefined
               }

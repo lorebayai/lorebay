@@ -53,6 +53,28 @@
   justify-content: end;
 }
 
+.rowActions [data-copy-state] [data-label] {
+  justify-self: end;
+}
+
+.actionStrut {
+  display: inline-grid;
+  align-items: center;
+  min-block-size: var(--space-control-lg);
+  padding-block: var(--space-2xs);
+  font: var(--full-page-action-typography, var(--type-label-button));
+  inline-size: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@media (width <= 640px), (pointer: coarse) {
+  .actionStrut {
+    min-block-size: var(--space-2xl);
+  }
+}
+
 .page
   :where(
     [data-variant="ghost"][data-disabled]:not([data-loading], [data-pending])

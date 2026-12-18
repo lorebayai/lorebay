@@ -693,7 +693,7 @@ export function SpaceSettingsClient({
     {
       id: "about",
       label: "About",
-      value: space.about ?? "Add a line…",
+      value: space.about ?? (edit === "about" ? "" : "Add a line…"),
       saved: saved === "about",
       edit: {
         label: "Edit About",
@@ -740,7 +740,7 @@ export function SpaceSettingsClient({
           size="page-action"
           hideIcon
           text={currentPrompt}
-          failedLabel="Couldn’t copy"
+          failedLabel="Copy"
           onResult={(result) => {
             if (currentPrompt !== latestPromptRef.current) return;
             if (result === "copied") {
@@ -827,7 +827,6 @@ export function SpaceSettingsClient({
         }),
     joinCode: {
       value: joinPrompt.join_code,
-      defaultValue: "Issued when the space is created",
       onReissue: () => {
         if (!inFlightRef.current) {
           setManualCopy(undefined);
