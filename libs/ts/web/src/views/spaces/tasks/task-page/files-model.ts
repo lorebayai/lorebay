@@ -1,6 +1,7 @@
 import type { FileKind } from "@lorebay/ui/file-thumbnail";
 import type { Doc } from "@lorebay/ui/result-reader";
 import {
+  allowedDownloadHref,
   allowedFileContentHref,
   allowedRouteHref,
   allowedSourceHref,
@@ -16,6 +17,7 @@ export type FileRecord = {
   taskId: string;
   title: string;
   filename?: string;
+  href?: string;
   kind: FileKind;
   group: FileGroup;
   /** Bytes. */
@@ -36,6 +38,7 @@ export type FileRecord = {
   draft?: boolean;
   document?: Doc;
   asset?: { url: string; thumbnail?: string; alt?: string };
+  thumbnail?: string;
   download?: { url: string } | { text: string; type?: string };
   extracted?: boolean;
   tombstone?: string;
@@ -85,6 +88,9 @@ export function projectTaskFile(
       : undefined;
   return {
     ...file,
+    href: allowedRouteHref(webBase, navigation, file.href, fileRoutes, {
+      spaceId,
+    }),
     url: source(file.url),
     newerCopy:
       newer && file.newerCopy ? { ...file.newerCopy, href: newer } : undefined,
@@ -96,6 +102,13 @@ export function projectTaskFile(
             thumbnail: source(file.asset.thumbnail),
           }
         : undefined,
+    thumbnail:
+      allowedDownloadHref(webBase, file.thumbnail) ??
+      (file.thumbnail?.startsWith("/") &&
+      !file.thumbnail.startsWith("//") &&
+      !file.thumbnail.includes("\\")
+        ? file.thumbnail
+        : source(file.thumbnail)),
     download:
       file.download && "text" in file.download
         ? file.download

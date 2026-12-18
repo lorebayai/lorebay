@@ -7,6 +7,7 @@ import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { personInitials } from "../../shared/person-initials";
 import css from "./space-list.module.css";
 
 export type Tone = "attention" | "risk" | "off" | "good" | "quiet";
@@ -64,16 +65,6 @@ export function Dot({
   );
 }
 
-function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0] ?? "")
-    .join("")
-    .toUpperCase();
-}
-
 export function Face({
   name,
   size = "md",
@@ -91,7 +82,7 @@ export function Face({
       aria-label={name}
       title={name}
     >
-      <AvatarFallback>{initial ?? initials(name)}</AvatarFallback>
+      <AvatarFallback>{initial ?? personInitials(name)}</AvatarFallback>
     </Avatar>
   );
 }

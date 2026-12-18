@@ -575,7 +575,7 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
   white-space: normal;
 }
 @container rows (width < 560px) {
@@ -611,8 +611,6 @@
   }
   .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .reason {
     grid-area: 2 / 2;
-    display: block;
-    white-space: nowrap;
   }
   .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .leading,
   .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .rowFigure,

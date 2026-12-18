@@ -1,10 +1,15 @@
-/** A person's mark: the first letters of their first two names, such as CB for Claire Bennett. */
-export function personInitials(name: string) {
-  return name
-    .trim()
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0] ?? "")
-    .join("")
-    .toLocaleUpperCase();
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function firstGrapheme(value: string): string {
+  for (const { segment } of graphemes.segment(value)) {
+    return segment;
+  }
+  return "";
+}
+
+/** Derives uppercase initials from the leading words of a person's name. */
+export function personInitials(name: string, limit = 2): string {
+  const words = name.trim().split(/\s+/u).filter(Boolean);
+  if (!words.length) return "";
+  return words.slice(0, limit).map(firstGrapheme).join("").toLocaleUpperCase();
 }

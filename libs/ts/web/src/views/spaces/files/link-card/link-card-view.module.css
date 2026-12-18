@@ -3,8 +3,13 @@
   overflow-wrap: anywhere;
 }
 .link {
-  inline-size: min(100%, 720px);
+  inline-size: min(100%, 53rem);
   container: file-link / inline-size;
+}
+.panelMeta {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 .linkSource {
   display: flex;
@@ -120,7 +125,19 @@
 }
 
 .root[data-phone] {
+  display: flex;
+  flex-direction: column;
   min-block-size: 100%;
+  padding-block-end: var(--space-sm);
+}
+.root[data-phone]:has(> header) {
+  padding-block-start: var(--space-sm);
+}
+.phoneDock {
+  display: grid;
+  grid-auto-rows: minmax(var(--space-target-touch), auto);
+  margin-block-start: auto;
+  padding: var(--space-md) 0 var(--space-xs);
 }
 
 .root:not([data-phone]) {

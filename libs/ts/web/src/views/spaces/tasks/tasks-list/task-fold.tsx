@@ -73,10 +73,14 @@ function displayedOpacity(rows: Iterable<Element>) {
 export function ReviewTaskFold({
   defaultOpen,
   more,
+  oldestFirst,
+  onOpenChange,
   children,
 }: {
   defaultOpen?: boolean;
   more: number;
+  oldestFirst?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
   const id = useId();
@@ -213,8 +217,17 @@ export function ReviewTaskFold({
     [],
   );
 
+  function handleOpenChange(next: boolean) {
+    setOpen(next);
+    onOpenChange?.(next);
+  }
+
   return (
-    <Disclosure className={css.fold} open={open} onOpenChange={setOpen}>
+    <Disclosure
+      className={css.fold}
+      open={open}
+      onOpenChange={handleOpenChange}
+    >
       <div
         className={css.reviewClip}
         data-collapsed={!expanded || undefined}
@@ -243,7 +256,11 @@ export function ReviewTaskFold({
             };
           }}
         >
-          {open ? "Show fewer" : `+${String(more)} more`}
+          {open
+            ? "Show fewer"
+            : oldestFirst
+              ? `+ ${String(more)} more, oldest first`
+              : `+ ${String(more)} more`}
         </DisclosureTrigger>
       )}
     </Disclosure>
