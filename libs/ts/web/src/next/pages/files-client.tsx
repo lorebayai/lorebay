@@ -39,6 +39,7 @@ import {
   calendarDayInZone,
   countFileItems,
   countFilesSummary,
+  deliveryTimeMs,
   duplicateStoredFileNames,
   fileBasename,
   filesSearchParams,
@@ -179,6 +180,7 @@ export function FilesClient({
   space,
   query,
   first,
+  extraGroups = [],
   deliveries = {},
   readAt,
   timeZone,
@@ -194,6 +196,7 @@ export function FilesClient({
   space: { name: string; role: TaskSpaceAccess["role"] };
   query: FilesQuery;
   first: FilesAnswer;
+  extraGroups?: readonly FileGroup[];
   deliveries?: Readonly<Record<string, TaskDelivery>>;
   readAt: number;
   timeZone: string;
@@ -287,16 +290,24 @@ export function FilesClient({
     }
   }
 
-  const latestCards: LatestResult[] = first.items
+  const seenLatestTasks = new Set<string>();
+  const latestSource = [...first.items, ...extraGroups].filter((group) => {
+    if (seenLatestTasks.has(group.task.task_id)) return false;
+    seenLatestTasks.add(group.task.task_id);
+    return true;
+  });
+
+  const latestCards: LatestResult[] = latestSource
     .flatMap((group) => {
       const delivery = deliveries[group.task.task_id];
       if (!delivery) return [];
       const target = selectLatestFileTarget(webBase, scene, group);
       if (!target) return [];
       const { file: chosen, href } = target;
+      const deliveredMs = deliveryTimeMs(delivery);
       const minutes = Math.max(
         0,
-        Math.floor((current.now - Date.parse(delivery.deliveredAt)) / 60_000),
+        Math.floor((current.now - deliveredMs) / 60_000),
       );
       const actor = spaceActor(chosen.agent_name);
       const kindLabel = spaceFileKindLabel(chosen.kind);
@@ -305,42 +316,49 @@ export function FilesClient({
         chosen.kind === "image" || fileNameKind(chosen.title) === "image";
       return [
         {
-          id: chosen.id,
-          taskKey: group.task.key,
-          title: group.task.title,
-          href,
-          space: { id: scene.spaceId, name: space.name },
-          goal: "",
-          agent: {
-            name: actor.name,
-            letter: actor.letter,
-            tone: actor.tone,
+          deliveredMs,
+          card: {
+            id: chosen.id,
+            taskKey: group.task.key,
+            title: group.task.title,
+            href,
+            space: { id: scene.spaceId, name: space.name },
+            goal: "",
+            agent: {
+              name: actor.name,
+              letter: actor.letter,
+              tone: actor.tone,
+            },
+            file: {
+              name: chosen.title,
+              kind: kindLabel,
+              facts,
+              preview: isImage
+                ? {
+                    kind: "image" as const,
+                    src: spaceFileDownloadHref(webBase, scene, chosen.id),
+                  }
+                : {
+                    kind: "kind" as const,
+                    icon: fileKindIcon(chosen.kind),
+                    extension: kindLabel,
+                    size: facts,
+                  },
+            },
+            review: delivery.review,
+            waitsOnId: delivery.waitsOnId,
+            age: ageText(minutes),
+            ageMinutes: minutes,
+            deliveredOn: calendarDayInZone(delivery.deliveredAt, timeZone),
           },
-          file: {
-            name: chosen.title,
-            kind: kindLabel,
-            facts,
-            preview: isImage
-              ? {
-                  kind: "image" as const,
-                  src: spaceFileDownloadHref(webBase, scene, chosen.id),
-                }
-              : {
-                  kind: "kind" as const,
-                  icon: fileKindIcon(chosen.kind),
-                  extension: kindLabel,
-                  size: facts,
-                },
-          },
-          review: delivery.review,
-          waitsOnId: delivery.waitsOnId,
-          age: ageText(minutes),
-          ageMinutes: minutes,
-          deliveredOn: calendarDayInZone(delivery.deliveredAt, timeZone),
         },
       ];
     })
-    .sort((a, b) => a.ageMinutes - b.ageMinutes);
+    .sort(
+      (a, b) =>
+        a.card.ageMinutes - b.card.ageMinutes || b.deliveredMs - a.deliveredMs,
+    )
+    .map(({ card }) => card);
 
   const emptySpace = first.items.length === 0 && !query.task && !query.name;
   const prompt =

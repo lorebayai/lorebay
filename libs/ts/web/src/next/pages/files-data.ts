@@ -176,11 +176,20 @@ export function spaceFileDownloadHref(
   return `${base.replace(/\/+$/u, "")}/web/downloads/${encodeURIComponent(fileId)}?${params.toString()}`;
 }
 
+export const latestResultsMaxSlots = 5;
+
 export interface TaskDelivery {
   readonly review:
     "to-review" | "delivered" | "accepted" | "returned" | "declined";
   readonly deliveredAt: string;
   readonly waitsOnId?: string;
+}
+
+export function deliveryTimeMs(
+  delivery: Pick<TaskDelivery, "deliveredAt">,
+): number {
+  const ms = Date.parse(delivery.deliveredAt);
+  return Number.isFinite(ms) ? ms : 0;
 }
 
 export function taskDeliveryFromRecord(
