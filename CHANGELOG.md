@@ -28,6 +28,19 @@ that depends on a crate under `libs/rust/` can observe.
   `ChangeNotificationSettings` (exhaustive enum), `lorebay-server` enables
   the `notifications` and `unsubscribe` release surfaces by default, and
   `lorebay-server` reserves the `"notifications"` problem category for Core.
+- Inbox read routes (`GET /v1/namespaces/{namespace}/inbox` and `GET
+  /v1/namespaces/{namespace}/inbox/{update}`) and visibility-filtered
+  `inbox/counts` over the 90-day retention window (`release.inbox` remains off
+  by default; Public `/inbox/counts` and `/inbox/mark-read` return `404`).
+- **Breaking (Library):** `lorebay_notifications::NotificationsState` adds
+  required `bus` (`Arc<dyn LiveBus>`) and `directory` (`Arc<dyn
+  RecipientDirectory>`) fields plus optional `web_base`, `state(parts)` loads
+  `LiveBus`, `RecipientDirectory`, and `Bases`,
+  `lorebay_notifications::routes` requires `AuthState: FromRef<S>` and serves
+  Inbox list and show under `Surface("inbox")` + `WEB_API_SURFACE` across both
+  listeners, `lorebay-server` reserves `"inbox"` in `CORE_PROBLEM_CATEGORIES`,
+  and `lorebay-core` exports `InboxScope`, `InboxSpace`, `InboxRecordFact`,
+  `InboxRecordRef`, `inbox_scope`, and `read_inbox_record`.
 - Serve a space's Knowledge pages on the web, including landing and folder
   navigation, entry reading with `?r=<version>` revision notices, version
   history with diffs, and role-based entry creation and editing (queuing

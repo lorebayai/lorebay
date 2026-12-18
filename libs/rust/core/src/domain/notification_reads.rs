@@ -10,7 +10,8 @@ use lorebay_storage::{
     covering_tombstones,
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter,
+    QuerySelect, RelationTrait,
 };
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -18,11 +19,75 @@ use uuid::Uuid;
 
 use self::NotificationObjectKind::RelayDecision;
 use self::NotificationReadDecision::{Denied, Ready};
+use super::id::encode_task_id;
+use super::key::{KeyKind, format_key};
+use super::knowledge::display_name_or_derived;
+use super::space_access::{SpaceAccessError, check_caller_namespace};
+use super::stored::require_stored_id;
 use crate::entity::{
     event, member, space as sp, space_agent_file as saf, space_knowledge as sk,
-    space_person as sperson, space_person_request as spr, space_task as stask, space_tenant as st,
-    space_tenant_slug as sts,
+    space_person as sperson, space_person_request as spr, space_slug as spslug,
+    space_task as stask, space_tenant as st, space_tenant_slug as sts,
 };
+use crate::{CallTarget, Caller, LibraryState, TenantError};
+
+/// Current display fact for one record referenced by an Inbox update.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct InboxRecordFact {
+    pub id: Option<String>,
+    pub key: String,
+    pub kind: Option<String>,
+    pub state: Option<String>,
+    pub title: Option<String>,
+}
+
+/// Identifies a candidate object reference for [`read_inbox_record`].
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct InboxRecordRef {
+    pub id: Uuid,
+    #[builder(default = None)]
+    pub key: Option<String>,
+    pub kind: String,
+}
+
+/// Verified namespace identity, caller person ID, and openable spaces from one read snapshot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InboxScope {
+    pub person_id: Uuid,
+    pub spaces: HashMap<Uuid, InboxSpace>,
+    pub tenant_id: Uuid,
+    pub tenant_name: String,
+    pub tenant_slug: String,
+}
+
+/// One space openable by the reader in the Inbox's namespace.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InboxSpace {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+}
+
+impl InboxScope {
+    /// Matches a space reference by ID or current slug inside the reader's openable spaces.
+    pub fn resolve_space(&self, reference: &str) -> Option<Uuid> {
+        if let Ok(id) = Uuid::parse_str(reference)
+            && self.spaces.contains_key(&id)
+        {
+            return Some(id);
+        }
+        self.spaces
+            .values()
+            .find(|space| space.slug == reference)
+            .map(|space| space.id)
+    }
+
+    /// Returns the IDs of every space openable by the reader in this namespace.
+    pub fn visible_space_ids(&self) -> HashSet<Uuid> {
+        self.spaces.keys().copied().collect()
+    }
+}
 
 /// Which read rules apply to a candidate notification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,6 +142,213 @@ macro_rules! fetch {
         }
         out
     }};
+}
+
+/// Asks the caller policy with `operation`, then answers the person's tenant, person ID and
+/// Verifies namespace access once and returns the caller's person ID, namespace info, and
+/// readable spaces from one snapshot. A foreign namespace answers `TenantError::NotFound`.
+pub async fn inbox_scope(
+    state: &LibraryState,
+    caller: &Caller,
+    namespace: &str,
+    operation: &'static str,
+) -> Result<InboxScope, SpaceAccessError> {
+    caller.person()?;
+    state
+        .run_read(caller, operation, CallTarget::None, async |handle| {
+            let tx = handle.transaction();
+            let tenant = check_caller_namespace(tx, caller, namespace).await?;
+            let (tenant_id, person_id) = (
+                require_stored_id(&tenant.id)?,
+                require_stored_id(caller.person_id())?,
+            );
+            let person_ok = sperson::Entity::find_by_id(person_id)
+                .filter(sperson::Column::TenantId.eq(tenant_id))
+                .filter(sperson::Column::RemovedAt.is_null())
+                .filter(sperson::Column::Left.eq(false))
+                .one(tx)
+                .await?
+                .is_some();
+            if !person_ok || is_tombstoned(tx, Tenant, tenant_id).await? {
+                return Err(TenantError::NotFound.into());
+            }
+            Ok(InboxScope {
+                person_id,
+                spaces: readable_inbox_spaces(tx, tenant_id, person_id).await?,
+                tenant_id,
+                tenant_name: tenant.name,
+                tenant_slug: tenant.slug,
+            })
+        })
+        .await
+}
+
+/// Reads current record facts for Inbox detail, distinguishing removed records from lost access.
+pub async fn read_inbox_record(
+    connection: &impl ConnectionTrait,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    match target.kind.as_str() {
+        "knowledge" => read_inbox_knowledge(connection, scope, target).await,
+        "task" => read_inbox_task(connection, scope, target).await,
+        _ => Ok(target.key.clone().map(|key| InboxRecordFact {
+            key,
+            ..InboxRecordFact::default()
+        })),
+    }
+}
+
+async fn readable_inbox_spaces(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+) -> Result<HashMap<Uuid, InboxSpace>, DbErr> {
+    let rows: Vec<(Uuid, String, String)> = member::Entity::find()
+        .select_only()
+        .columns([sp::Column::Id, sp::Column::Name])
+        .column(spslug::Column::Slug)
+        .join(JoinType::InnerJoin, member::Relation::Space.def())
+        .join(JoinType::InnerJoin, sp::Relation::SpaceSlug.def())
+        .filter(sp::Column::TenantId.eq(tenant_id))
+        .filter(member::Column::AccountId.eq(person_id))
+        .filter(member::Column::AgentId.is_null())
+        .filter(member::Column::State.eq(MEMBER_ACTIVE_STATE))
+        .filter(member::Column::RemovedAt.is_null())
+        .filter(spslug::Column::RetainedAt.is_null())
+        .into_tuple()
+        .all(c)
+        .await?;
+    let scopes: Vec<_> = rows
+        .iter()
+        .map(|(id, _, _)| Scope::builder().kind(Space).id(*id).build())
+        .collect();
+    let mut hidden = HashSet::new();
+    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
+        let erased = covering_tombstones(c, chunk)
+            .await
+            .map_err(|e| DbErr::Custom(e.to_string()))?;
+        hidden.extend(erased.into_iter().map(|t| t.scope.id));
+    }
+    Ok(rows
+        .into_iter()
+        .filter(|(id, _, _)| !hidden.contains(id))
+        .map(|(id, name, slug)| (id, InboxSpace { id, name, slug }))
+        .collect())
+}
+
+async fn read_inbox_task(
+    c: &impl ConnectionTrait,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    let row: Option<(Uuid, Uuid, Uuid, String, i64, String)> = stask::Entity::find_by_id(target.id)
+        .select_only()
+        .columns([
+            stask::Column::TenantId,
+            stask::Column::SpaceId,
+            stask::Column::RandomId,
+            stask::Column::Title,
+            stask::Column::Number,
+            stask::Column::State,
+        ])
+        .into_tuple()
+        .one(c)
+        .await?;
+    let Some((tenant_id, space_id, random_id, title, number, state)) = row else {
+        return Ok(target.key.clone().map(|k| removed_fact("task", k)));
+    };
+    if tenant_id != scope.tenant_id || !scope.spaces.contains_key(&space_id) {
+        return Ok(target.key.clone().map(|key| InboxRecordFact {
+            key,
+            ..InboxRecordFact::default()
+        }));
+    }
+    let key = format_key(KeyKind::Task, number);
+    if is_tombstoned(c, Record, target.id).await? {
+        return Ok(Some(removed_fact("task", key)));
+    }
+    Ok(Some(InboxRecordFact {
+        id: Some(encode_task_id(random_id)),
+        key,
+        kind: Some("task".into()),
+        state: Some(state),
+        title: Some(title),
+    }))
+}
+
+async fn read_inbox_knowledge(
+    c: &impl ConnectionTrait,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    type Row = (
+        Uuid,
+        Uuid,
+        i64,
+        String,
+        Option<String>,
+        Option<DateTime<FixedOffset>>,
+        Option<i64>,
+    );
+    let row: Option<Row> = sk::Entity::find_by_id(target.id)
+        .select_only()
+        .columns([
+            sk::Column::TenantId,
+            sk::Column::SpaceId,
+            sk::Column::Number,
+            sk::Column::Path,
+            sk::Column::DisplayName,
+            sk::Column::DeletedAt,
+            sk::Column::LatestVersion,
+        ])
+        .into_tuple()
+        .one(c)
+        .await?;
+    let Some((tenant_id, space_id, number, path, display_name, deleted_at, latest)) = row else {
+        return Ok(target.key.clone().map(|k| removed_fact("knowledge", k)));
+    };
+    if tenant_id != scope.tenant_id || !scope.spaces.contains_key(&space_id) {
+        return Ok(target.key.clone().map(|key| InboxRecordFact {
+            key,
+            ..InboxRecordFact::default()
+        }));
+    }
+    let key = format_key(KeyKind::Knowledge, number);
+    if deleted_at.is_some() || is_tombstoned(c, Record, target.id).await? {
+        return Ok(Some(removed_fact("knowledge", key)));
+    }
+    Ok(Some(InboxRecordFact {
+        id: Some(target.id.to_string()),
+        key,
+        kind: Some("knowledge".into()),
+        state: Some(
+            if latest.is_some() {
+                "in_force"
+            } else {
+                "proposed"
+            }
+            .into(),
+        ),
+        title: Some(display_name_or_derived(&path, display_name.as_deref())),
+    }))
+}
+
+async fn is_tombstoned(c: &impl ConnectionTrait, kind: ScopeKind, id: Uuid) -> Result<bool, DbErr> {
+    let scope = [Scope::builder().kind(kind).id(id).build()];
+    let rows = covering_tombstones(c, &scope)
+        .await
+        .map_err(|e| DbErr::Custom(e.to_string()))?;
+    Ok(!rows.is_empty())
+}
+
+fn removed_fact(kind: &str, key: String) -> InboxRecordFact {
+    InboxRecordFact {
+        key,
+        kind: Some(kind.into()),
+        state: Some("removed".into()),
+        ..InboxRecordFact::default()
+    }
 }
 
 /// Retains only `(tenant_id, person_id)` pairs whose tenant is not deleted and whose person is active in it.

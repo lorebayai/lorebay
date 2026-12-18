@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs;
 use std::mem::take;
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use axum::body::{Body, to_bytes};
 use axum::extract::FromRef;
 use axum::http::{Extensions, HeaderMap, Request, StatusCode};
@@ -18,24 +18,30 @@ use jiff::tz::TimeZone;
 use lorebay_auth::{
     AccountStore, AuthState, Config as AuthConfig, Identity, OrgTenant, SignUpMode, TokenVerifier,
     TokenVerifierCapabilities, UsersFileAccountMap, UsersFileAccounts, Verified,
-    default_account_store, default_sign_up_policy, hash_password,
+    account_time_zones_in, agent_names_in, default_account_store, default_sign_up_policy,
+    hash_password, notification_tenant_links_in, sign_in_names_in,
 };
 use lorebay_core::{
     AllowAll, Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog,
-    EventWake, FactName, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage,
-    NewSpace, NewTenant, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteOperation,
+    EventWake, FactName, FactsReader, Hint, LibraryInterfaces, LibrarySettings, LibraryState,
+    LiveBus, LiveMessage, NewSpace, NewTenant, NotificationObjectKind, NotificationReadCandidate,
+    NotificationReadDecision, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteOperation,
     WriteRecord, WriteScope, add_person, create_space, create_tenant, keep_moment_facts,
-    people_in_tenant, register_positions, tenants_by_id,
+    moment_facts, namespace_slugs_in, notification_names_in, people_in_tenant,
+    read_notifications_in, register_positions, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
+use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Channel, Delivery, DeliverySettings, DeliveryWorker, EmailClass, NoDigestSections, NoNotifier,
+    AccountEmailRead, AccountEmailState, Channel, CurrentNotification, Delivery, DeliverySettings,
+    DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier, NotificationCandidate,
+    NotificationFacts, NotificationReadKind, NotificationReader, NotificationSource,
     NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory, RenderContext,
-    RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes,
+    RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes, routes,
     settings_routes,
 };
 use lorebay_storage::{
@@ -340,13 +346,22 @@ impl InboxHarness {
     }
 
     pub async fn get(&self, namespace: &str, bearer: &str) -> Result<(StatusCode, Value)> {
+        self.get_uri(&format!("/namespaces/{namespace}/inbox/counts"), bearer)
+            .await
+    }
+
+    pub async fn get_uri(&self, uri: &str, bearer: &str) -> Result<(StatusCode, Value)> {
         let request = Request::builder()
-            .uri(format!("/namespaces/{namespace}/inbox/counts"))
+            .uri(uri)
             .extension(ListenerKind::Internal)
             .header("authorization", format!("Bearer {bearer}"))
             .body(Body::empty())?;
         let app = self.app(Arc::new(NoNotifier))?;
-        let response = inbox_routes().with_state(app).oneshot(request).await?;
+        let response = routes()
+            .merge(inbox_routes())
+            .with_state(app)
+            .oneshot(request)
+            .await?;
         let status = response.status();
         let body = to_bytes(response.into_body(), 64 * 1024).await?;
         let body = if body.is_empty() {
@@ -381,15 +396,21 @@ impl InboxHarness {
     }
 
     fn app(&self, notifier: Arc<dyn Notifier>) -> Result<InboxApp> {
+        let directory: Arc<dyn RecipientDirectory> = Arc::new(TestNotificationDirectory {
+            database: self.auth.database.clone(),
+        });
         Ok(InboxApp {
             auth: self.auth.clone(),
             notifications: NotificationsState::builder()
+                .bus(Arc::new(InProcessLiveBus::default()) as Arc<dyn LiveBus>)
                 .clock(self.auth.clock.clone())
                 .database(self.auth.database.clone())
+                .directory(directory)
                 .library(self.auth.library.clone())
                 .notifier(notifier)
                 .registry(Arc::new(TypeRegistry::new(core_types())?))
                 .released(Released::builder().surfaces(HashSet::new()).build())
+                .web_base(Some(WEB_BASE.parse::<Url>()?))
                 .build(),
         })
     }
@@ -1026,6 +1047,169 @@ impl DatabaseTransactions for InboxHost {
 }
 
 struct UnusedInboxPort;
+
+struct TestNotificationDirectory {
+    database: Database,
+}
+
+fn core_read_candidate(c: &NotificationCandidate) -> NotificationReadCandidate {
+    let event_id = match c.source {
+        NotificationSource::Event { id, .. } => Some(id),
+        NotificationSource::Slot { .. } => None,
+    };
+    let kind = match c.kind {
+        NotificationReadKind::DigestUpdate => NotificationObjectKind::DigestUpdate,
+        _ => NotificationObjectKind::Notice,
+    };
+    let refs: Vec<_> = c
+        .refs
+        .record
+        .iter()
+        .chain(&c.refs.outermost)
+        .map(|r| (r.kind.clone(), r.id))
+        .collect();
+    NotificationReadCandidate::builder()
+        .agent_id(c.agent_id)
+        .event_id(event_id)
+        .id(c.id)
+        .kind(kind)
+        .refs(refs)
+        .space_id(c.space_id)
+        .type_key(c.type_key.clone())
+        .build()
+}
+
+fn map_dir_decisions(
+    decisions: HashMap<Uuid, NotificationReadDecision>,
+    extra: &BTreeMap<Uuid, String>,
+) -> HashMap<Uuid, CurrentNotification> {
+    decisions
+        .into_iter()
+        .map(|(id, decision)| match decision {
+            NotificationReadDecision::Denied => (id, CurrentNotification::Denied),
+            NotificationReadDecision::Ready {
+                mut names,
+                unresolved_ids,
+                ..
+            } => {
+                for uid in unresolved_ids {
+                    if let Some(name) = extra.get(&uid) {
+                        names.insert(uid, name.clone());
+                    }
+                }
+                (
+                    id,
+                    CurrentNotification::Ready(NotificationFacts::builder().names(names).build()),
+                )
+            }
+        })
+        .collect()
+}
+
+impl RecipientDirectory for TestNotificationDirectory {
+    fn accounts<'a>(
+        &'a self,
+        _: Uuid,
+        _: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, Uuid>>> {
+        Box::pin(ready(Ok(HashMap::new())))
+    }
+    fn deleting<'a>(&'a self, _: &'a [Uuid]) -> BoxFuture<'a, Result<HashSet<Uuid>>> {
+        Box::pin(ready(Ok(HashSet::new())))
+    }
+    fn time_zones<'a>(&'a self, a: &'a [Uuid]) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
+        Box::pin(async move { Ok(account_time_zones_in(self.database.connection(), a).await?) })
+    }
+    fn email_accounts<'a>(
+        &'a self,
+        _: &'a [AccountEmailRead],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountEmailState>>> {
+        Box::pin(ready(Ok(HashMap::new())))
+    }
+    fn read_notifications<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        candidates: &'a [NotificationCandidate],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
+        Box::pin(async move {
+            let conn = self.database.connection();
+            let core: Vec<_> = candidates.iter().map(core_read_candidate).collect();
+            let decisions =
+                read_notifications_in(conn, reader.tenant_id, reader.person_id, &core).await?;
+            let missing: Vec<_> = decisions
+                .values()
+                .flat_map(|d| match d {
+                    NotificationReadDecision::Ready { unresolved_ids, .. } => {
+                        unresolved_ids.iter().copied().collect::<Vec<_>>()
+                    }
+                    NotificationReadDecision::Denied => Vec::new(),
+                })
+                .collect();
+            let mut extra = agent_names_in(conn, &missing).await?;
+            let rest: Vec<_> = missing
+                .into_iter()
+                .filter(|id| !extra.contains_key(id))
+                .collect();
+            if !rest.is_empty() {
+                extra.extend(sign_in_names_in(conn, &rest).await?);
+            }
+            Ok(map_dir_decisions(decisions, &extra))
+        })
+    }
+    fn previous_address(&self, _: Uuid) -> BoxFuture<'_, Result<Option<String>>> {
+        Box::pin(ready(Ok(None)))
+    }
+    fn personal_namespaces<'a>(
+        &'a self,
+        _: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, (Uuid, Uuid)>>> {
+        Box::pin(ready(Ok(HashMap::new())))
+    }
+    fn tenants<'a>(
+        &'a self,
+        _: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, Vec<(Uuid, Uuid)>>>> {
+        Box::pin(ready(Ok(HashMap::new())))
+    }
+    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
+        Box::pin(async move { Ok(notification_names_in(self.database.connection(), ids).await?) })
+    }
+    fn namespace_slugs<'a>(
+        &'a self,
+        tids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
+        Box::pin(async move { Ok(namespace_slugs_in(self.database.connection(), tids).await?) })
+    }
+    fn identical_questions<'a>(
+        &'a self,
+        _: &'a [IdenticalAsk],
+    ) -> BoxFuture<'a, Result<HashSet<(Uuid, Uuid)>>> {
+        Box::pin(async { bail!("unused in Inbox harness") })
+    }
+    fn moment_facts<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+        Box::pin(async move {
+            let conn = self.database.connection();
+            let links = notification_tenant_links_in(conn, &[reader.account_id]).await?;
+            let mut pids = BTreeSet::from_iter(reader.person_id);
+            pids.extend(
+                links
+                    .get(&reader.account_id)
+                    .into_iter()
+                    .flatten()
+                    .map(|&(_, p)| p),
+            );
+            let facts_reader = FactsReader::Recipient {
+                account_id: reader.account_id,
+                person_ids: Vec::from_iter(pids),
+            };
+            Ok(moment_facts(conn, &facts_reader, event_ids).await?)
+        })
+    }
+}
 
 impl CallerResolver for UnusedInboxPort {
     fn resolve<'a>(

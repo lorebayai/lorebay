@@ -15,6 +15,18 @@ use crate::repository::notification_read::NotificationReadRows;
 use crate::types::SPACES_REMOVED;
 use crate::{Fields, INBOX_KIND};
 
+pub(crate) use read::{
+    InboxListOptions, InboxOrder, InboxReadError, inbox_unread_for_scope, list_inbox_page,
+    show_inbox_update,
+};
+pub(crate) use render::{
+    InboxActionResponse, InboxListItemResponse, InboxNamedResponse, InboxPageResponse,
+    InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
+};
+
+mod read;
+mod render;
+
 /// Selects stored Inbox candidates for the account in one namespace.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -157,7 +169,7 @@ pub async fn unread_count(
     visible: &HashSet<Uuid>,
 ) -> Result<u64, DbErr> {
     NotificationRows::new(connection)
-        .unread_count(account_id, tenant_id)
+        .unread_count(account_id, tenant_id, None)
         .await?
         .into_iter()
         .filter(|(space, key, _)| {

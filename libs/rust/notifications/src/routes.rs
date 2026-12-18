@@ -1,34 +1,36 @@
-use std::collections::HashSet;
-
 use axum::body::Body;
-use axum::extract::rejection::PathRejection;
-use axum::extract::{FromRef, FromRequestParts, OriginalUri, Path, Request, State};
+use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::{FromRef, FromRequestParts, OriginalUri, Path, Query, Request, State};
 use axum::http::Method;
 use axum::http::header::AUTHORIZATION;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, patch};
 use axum::{Json, Router};
 use lorebay_auth::{AuthProblem, AuthState, PersonAccount, VerifiedCaller, no_store_headers};
-use lorebay_core::{
-    MAX_PAGE_SIZE, PageOptions, SpaceError, TenantError, list_spaces, read_namespace,
-};
+use lorebay_core::{SpaceAccessError, TenantError, inbox_scope};
 use lorebay_http::{
-    IdempotencyKey, ProblemResponse, WriteResult, idempotency_layer, method_not_allowed,
+    DEFAULT_PAGE_LIMIT, IdempotencyKey, MAX_PAGE_LIMIT, NOT_FOUND_GENERIC, PageQuery,
+    ProblemResponse, WriteResult, idempotency_layer, malformed, method_not_allowed,
+    validation_failed,
 };
-use lorebay_problem::ProblemDocument;
+use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use serde::Serialize;
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::inbox::{
+    InboxListOptions, InboxOrder, InboxPageResponse, InboxReadError, InboxUpdateResponse,
+    inbox_unread_for_scope, list_inbox_page, show_inbox_update,
+};
 use crate::settings::{
     ChangeNotificationSettingsRequest, NotificationSettingsResponse, UnsubscribeResponse,
     UnsubscribeTokenRequest, change_settings_keyed, internal, parse_signed_change,
     parse_unsubscribe_body, read_json_map, read_settings, require_email_support, settings_problem,
     unsubscribe_with_token,
 };
-use crate::{NotificationsState, unread_count};
+use crate::{KindGroup, NotificationsState};
 
 pub fn inbox_routes<S>() -> Router<S>
 where
@@ -52,10 +54,12 @@ where
 pub fn routes<S>() -> Router<S>
 where
     NotificationsState: FromRef<S>,
+    AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    // TODO(#597): serve the Inbox routes.
     Router::new()
+        .route("/namespaces/{namespace}/inbox", get(list))
+        .route("/namespaces/{namespace}/inbox/{update}", get(show))
 }
 
 #[derive(ToSchema)]
@@ -173,6 +177,129 @@ pub(crate) async fn change_notification_settings(
         .into_response())
 }
 
+#[derive(Clone, Debug, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[expect(
+    dead_code,
+    reason = "Used by utoipa::IntoParams to document Inbox list query parameters"
+)]
+pub(crate) struct InboxListQueryParams {
+    /// Start strictly after this item position or update code (`up_...`).
+    after: Option<String>,
+    /// Filter to updates about one agent UUID.
+    agent: Option<String>,
+    /// Filter to one Inbox group: `requests`, `results_and_tasks`, `goals`, `people_and_spaces`, or `security`.
+    kind: Option<String>,
+    /// Sort order (`newest` or `oldest`).
+    order: Option<String>,
+    /// Filter to one space by ID or current slug.
+    space: Option<String>,
+    /// Filter to unread updates (`true` or `false`). Browser session only.
+    unread: Option<bool>,
+}
+
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox", operation_id = "list_inbox",
+    params(("namespace" = String, Path), PageQuery, InboxListQueryParams),
+    responses(
+        (status = 200, description = "Inbox updates visible to the caller", body = InboxPageResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json")
+    )
+)]
+pub(crate) async fn list(
+    State(state): State<NotificationsState>,
+    State(auth): State<AuthState>,
+    caller: VerifiedCaller,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
+) -> Result<Response, AuthProblem> {
+    let Query(pairs) = query.map_err(|_| malformed())?;
+    caller.person()?;
+    if pairs.iter().any(|(name, _)| name == "unread") {
+        caller.web_session(&auth.bases.web)?;
+    }
+    let Path(namespace) = path.map_err(|_| AuthProblem::from(TenantError::NotFound))?;
+    let library_caller = caller.library_caller();
+    let scope = inbox_scope(&auth.library, &library_caller, &namespace, "list_inbox")
+        .await
+        .map_err(scope_problem)?;
+    let parsed = parse_list_query(pairs)?;
+    let space = parsed
+        .space
+        .as_deref()
+        .map(|raw| {
+            scope
+                .resolve_space(raw)
+                .ok_or_else(|| AuthProblem::from(TenantError::NotFound))
+        })
+        .transpose()?;
+    let account_id = Uuid::parse_str(caller.account_id())
+        .map_err(|error| internal(&error, "read account ID"))?;
+    let include_read = caller.web_session(&auth.bases.web).is_ok();
+    let options = InboxListOptions {
+        account_id,
+        after: parsed.after,
+        agent: parsed.agent,
+        cursor: parsed.cursor,
+        include_read,
+        kind: parsed.kind,
+        limit: parsed.limit,
+        order: parsed.order,
+        space,
+        unread: parsed.unread,
+    };
+    let page = list_inbox_page(&state, &scope, &options)
+        .await
+        .map_err(|error| inbox_problem(error, "list Inbox updates"))?;
+    Ok((no_store_headers(), Json(page)).into_response())
+}
+
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox/{update}", operation_id = "get_inbox_update",
+    params(("namespace" = String, Path), ("update" = String, Path)),
+    responses(
+        (status = 200, description = "One Inbox update with current record facts", body = InboxUpdateResponse),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json")
+    )
+)]
+pub(crate) async fn show(
+    State(state): State<NotificationsState>,
+    State(auth): State<AuthState>,
+    caller: VerifiedCaller,
+    path: Result<Path<(String, String)>, PathRejection>,
+) -> Result<Response, AuthProblem> {
+    caller.person()?;
+    let Path((namespace, update)) = path.map_err(|_| AuthProblem::from(TenantError::NotFound))?;
+    let library_caller = caller.library_caller();
+    let scope = inbox_scope(
+        &auth.library,
+        &library_caller,
+        &namespace,
+        "get_inbox_update",
+    )
+    .await
+    .map_err(scope_problem)?;
+    let account_id = Uuid::parse_str(caller.account_id())
+        .map_err(|error| internal(&error, "read account ID"))?;
+    let detail = show_inbox_update(&state, &scope, account_id, &update)
+        .await
+        .map_err(|error| inbox_problem(error, "read Inbox update"))?;
+    Ok((no_store_headers(), Json(detail)).into_response())
+}
+
 #[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox/counts", operation_id = "get_inbox_counts",
     params(("namespace" = String, Path)),
     extensions(("x-internal" = json!(true))),
@@ -188,6 +315,7 @@ pub(crate) async fn change_notification_settings(
     )
 )]
 pub(crate) async fn counts(
+    State(state): State<NotificationsState>,
     State(auth): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
@@ -196,43 +324,214 @@ pub(crate) async fn counts(
     caller.web_session(&auth.bases.web)?;
     let Path(namespace) = path.map_err(|_| AuthProblem::from(TenantError::NotFound))?;
     let library_caller = caller.library_caller();
-    let namespace = read_namespace(&auth.library, &library_caller, &namespace).await?;
-    let mut visible = HashSet::new();
-    let mut cursor = None;
-    loop {
-        let page = list_spaces(
-            &auth.library,
-            &library_caller,
-            PageOptions::builder()
-                .page_size(MAX_PAGE_SIZE)
-                .cursor(cursor)
-                .build(),
-            None,
-        )
-        .await
-        .map_err(|error| match error {
-            SpaceError::Tenant(error) => AuthProblem::from(error),
-            SpaceError::Caller(error) => AuthProblem::from(error),
-            error => internal(&error, "list Inbox spaces"),
-        })?;
-        for space in page.items {
-            visible.insert(
-                Uuid::parse_str(&space.id).map_err(|error| internal(&error, "read space ID"))?,
-            );
-        }
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
+    let scope = inbox_scope(
+        &auth.library,
+        &library_caller,
+        &namespace,
+        "get_inbox_counts",
+    )
+    .await
+    .map_err(scope_problem)?;
     let account = Uuid::parse_str(caller.account_id())
         .map_err(|error| internal(&error, "read account ID"))?;
-    let tenant =
-        Uuid::parse_str(&namespace.id).map_err(|error| internal(&error, "read namespace ID"))?;
-    let unread = unread_count(auth.database.connection(), account, tenant, &visible)
+    let unread = inbox_unread_for_scope(&state, &scope, account)
         .await
-        .map_err(|error| internal(&error, "count unread updates"))?;
+        .map_err(|error| inbox_problem(error, "count unread updates"))?;
     Ok(Json(CountsResponse { unread }))
+}
+
+struct ParsedListQuery {
+    after: Option<String>,
+    agent: Option<Uuid>,
+    cursor: Option<String>,
+    kind: Option<KindGroup>,
+    limit: u8,
+    order: InboxOrder,
+    space: Option<String>,
+    unread: Option<bool>,
+}
+
+#[derive(Default)]
+struct RawListQuery {
+    after: Option<String>,
+    agent: Option<Uuid>,
+    cursor: Option<String>,
+    kind: Option<KindGroup>,
+    limit: Option<u8>,
+    order: Option<InboxOrder>,
+    space: Option<String>,
+    unread: Option<bool>,
+}
+
+fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ParsedListQuery, AuthProblem> {
+    let mut raw = RawListQuery::default();
+    let mut errors = Vec::new();
+    for (name, value) in pairs {
+        apply_query_pair(&mut raw, &mut errors, &name, value);
+    }
+    if raw.cursor.is_some() && raw.after.is_some() {
+        errors.push(invalid_field(
+            "after",
+            "invalid",
+            "Send either cursor or after, not both.",
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(validation_failed(errors).into());
+    }
+    Ok(ParsedListQuery {
+        after: raw.after,
+        agent: raw.agent,
+        cursor: raw.cursor,
+        kind: raw.kind,
+        limit: raw.limit.unwrap_or(DEFAULT_PAGE_LIMIT),
+        order: raw.order.unwrap_or_default(),
+        space: raw.space,
+        unread: raw.unread,
+    })
+}
+
+fn apply_query_pair(
+    raw: &mut RawListQuery,
+    errors: &mut Vec<InvalidField>,
+    name: &str,
+    value: String,
+) {
+    match name {
+        "after" => set_once(&mut raw.after, "after", Ok(value), errors),
+        "agent" => set_once(
+            &mut raw.agent,
+            "agent",
+            value
+                .parse::<Uuid>()
+                .map_err(|_| ("invalid", "Send an agent ID.")),
+            errors,
+        ),
+        "cursor" => set_once(&mut raw.cursor, "cursor", Ok(value), errors),
+        "kind" => set_once(&mut raw.kind, "kind", parse_kind(&value), errors),
+        "limit" => set_once(
+            &mut raw.limit,
+            "limit",
+            value
+                .parse::<u8>()
+                .ok()
+                .filter(|l| (1..=MAX_PAGE_LIMIT).contains(l))
+                .ok_or(("out_of_range", "Send a limit from 1 to 100.")),
+            errors,
+        ),
+        "order" => set_once(
+            &mut raw.order,
+            "order",
+            InboxOrder::parse(&value).ok_or(("invalid", "Pick newest or oldest.")),
+            errors,
+        ),
+        "space" => set_once(&mut raw.space, "space", Ok(value), errors),
+        "unread" => set_once(
+            &mut raw.unread,
+            "unread",
+            match value.as_str() {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => Err(("invalid", "Send true or false.")),
+            },
+            errors,
+        ),
+        _ => {}
+    }
+}
+
+fn set_once<T>(
+    slot: &mut Option<T>,
+    field: &'static str,
+    parsed: Result<T, (&'static str, &'static str)>,
+    errors: &mut Vec<InvalidField>,
+) {
+    if slot.is_some() {
+        errors.push(invalid_field(
+            field,
+            "duplicate",
+            format!("Send {field} at most once."),
+        ));
+        return;
+    }
+    match parsed {
+        Ok(value) => *slot = Some(value),
+        Err((code, detail)) => errors.push(invalid_field(field, code, detail)),
+    }
+}
+
+fn parse_kind(value: &str) -> Result<KindGroup, (&'static str, &'static str)> {
+    match value {
+        "requests" => Ok(KindGroup::Requests),
+        "results_and_tasks" => Ok(KindGroup::ResultsAndTasks),
+        "goals" => Ok(KindGroup::Goals),
+        "people_and_spaces" => Ok(KindGroup::PeopleAndSpaces),
+        "security" => Ok(KindGroup::Security),
+        _ => Err((
+            "invalid",
+            "Pick requests, results_and_tasks, goals, people_and_spaces or security.",
+        )),
+    }
+}
+
+fn invalid_field(
+    field: &'static str,
+    code: &'static str,
+    detail: impl Into<String>,
+) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code(code)
+        .detail(detail)
+        .build()
+}
+
+fn scope_problem(error: SpaceAccessError) -> AuthProblem {
+    match error {
+        SpaceAccessError::Caller(error) => error.into(),
+        SpaceAccessError::Database(error) => internal(&error, "read Inbox scope"),
+        SpaceAccessError::Internal(error) => internal(error.as_ref(), "read Inbox scope"),
+        SpaceAccessError::NotFound | SpaceAccessError::Tenant(TenantError::NotFound) => {
+            Problem::builder()
+                .code(NOT_FOUND_GENERIC)
+                .detail("It doesn't exist or you don't have access.")
+                .build()
+                .into()
+        }
+        SpaceAccessError::Tenant(error) => error.into(),
+        other => internal(&other, "read Inbox scope"),
+    }
+}
+
+fn inbox_problem(error: InboxReadError, operation: &'static str) -> AuthProblem {
+    match error {
+        InboxReadError::InvalidAfter => validation_failed(vec![invalid_field(
+            "after",
+            "invalid",
+            "That isn't an update ID, such as up_7kd2.",
+        )])
+        .into(),
+        InboxReadError::InvalidCode => validation_failed(vec![invalid_field(
+            "update",
+            "invalid",
+            "That isn't an update ID, such as up_7kd2.",
+        )])
+        .into(),
+        InboxReadError::InvalidCursor => validation_failed(vec![invalid_field(
+            "cursor",
+            "invalid",
+            "Send a cursor this list returned.",
+        )])
+        .into(),
+        InboxReadError::NotFound(id) => Problem::builder()
+            .code(NOT_FOUND_GENERIC)
+            .detail(format!(
+                "Update {id} doesn't exist or you don't have access."
+            ))
+            .build()
+            .into(),
+        InboxReadError::Unavailable(error) => internal(error.as_ref(), operation),
+    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

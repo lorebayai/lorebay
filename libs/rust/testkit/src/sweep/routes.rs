@@ -249,7 +249,9 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
     ),
+    ("GET", "/v1/namespaces/{namespace}/inbox"),
     ("GET", "/v1/namespaces/{namespace}/inbox/counts"),
+    ("GET", "/v1/namespaces/{namespace}/inbox/{update}"),
 ];
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -284,7 +286,8 @@ impl Target {
             .replace("{member}", &self.owner.username)
             .replace("{person}", &self.person_id)
             .replace("{agent}", &self.agent_id)
-            .replace("{sign_in}", &self.sign_in_id))
+            .replace("{sign_in}", &self.sign_in_id)
+            .replace("{update}", "up_7k2m"))
     }
 
     pub async fn snapshot(&self, server: &RunningServer) -> Result<Vec<Value>> {
@@ -374,6 +377,9 @@ pub async fn namespace_routes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     let before = target.snapshot(server).await?;
+    let inbox_released = discovery(server).await?["surfaces"]
+        .as_array()
+        .is_some_and(|surfaces| surfaces.iter().any(|surface| surface == "inbox"));
     for (method, template) in NAMESPACE_ROUTES {
         let path = target.path(template)?;
         let method = Method::from_bytes(method.as_bytes())?;
@@ -413,7 +419,7 @@ pub async fn namespace_routes(
                 target,
                 (&method, template, base == &server.public_api),
                 outsider.kind,
-                server.host.setup_links(),
+                (server.host.setup_links(), inbox_released),
             )
             .await
             .with_context(|| format!("{} {path} on {base}", method))?;
@@ -639,7 +645,7 @@ async fn namespace_response(
     target: &Target,
     (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    setup_links: SetupLinks,
+    (setup_links, inbox_released): (SetupLinks, bool),
 ) -> Result<()> {
     if template.ends_with("/changes") || template.ends_with("/viewers") {
         let (status, code) =
@@ -659,7 +665,15 @@ async fn namespace_response(
         .await?;
         return Ok(());
     }
-    if template.ends_with("/inbox/counts") && !public {
+    if public && (template.ends_with("/inbox/counts") || template.ends_with("/inbox/mark-read")) {
+        problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+        return Ok(());
+    }
+    if public && kind == AuthKind::BrowserSession {
+        problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
+        return Ok(());
+    }
+    if !inbox_released && template.starts_with("/v1/namespaces/{namespace}/inbox") {
         problem(
             response,
             StatusCode::NOT_IMPLEMENTED,
@@ -668,12 +682,8 @@ async fn namespace_response(
         .await?;
         return Ok(());
     }
-    if public && kind == AuthKind::BrowserSession {
-        if template.ends_with("/inbox/counts") {
-            problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
-        } else {
-            problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
-        }
+    if template.ends_with("/inbox/counts") && kind == AuthKind::CliDevice {
+        problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
         return Ok(());
     }
     if *method == Method::POST && template.ends_with("/people") && kind == AuthKind::BrowserSession

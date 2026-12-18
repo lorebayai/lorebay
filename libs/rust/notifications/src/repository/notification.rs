@@ -10,11 +10,11 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::InboxQuery;
 use crate::entity::notification::{ActiveModel, Column, Entity, Model};
 use crate::entity::notification_code::{Column as CodeColumn, Entity as CodeEntity};
 use crate::entity::notification_read::{Column as ReadColumn, Entity as ReadEntity};
 use crate::repository::notification_generation::active_generation;
+use crate::{InboxQuery, SPACES_REMOVED};
 
 pub(crate) type UpdateCandidate = (Uuid, i32, Uuid);
 
@@ -258,12 +258,53 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         }
         Ok(accounts.into_iter().collect())
     }
+    pub(crate) async fn inbox_batch(
+        &self,
+        q: &InboxBatchQuery<'_>,
+    ) -> Result<Vec<StoredUpdate>, DbErr> {
+        if q.type_keys.is_some_and(<[String]>::is_empty) {
+            return Ok(Vec::new());
+        }
+        let mut s = with_read_state(q.account_id)
+            .filter(namespace(q.tenant_id))
+            .filter(Column::OccurredAt.gte(q.since));
+        if let Some(space) = q.space_id {
+            s = s.filter(Column::SpaceId.eq(space));
+        } else if let Some(vis) = q.visible_spaces {
+            let cond = Condition::any()
+                .add(Column::SpaceId.is_null())
+                .add(Column::TypeKey.eq(SPACES_REMOVED));
+            s = s.filter(if vis.is_empty() {
+                cond
+            } else {
+                cond.add(Column::SpaceId.is_in(vis.iter().copied()))
+            });
+        }
+        if let Some(keys) = q.type_keys {
+            s = s.filter(Column::TypeKey.is_in(keys.iter().cloned()));
+        }
+        if let Some(agent) = q.agent_id {
+            s = s.filter(Column::AgentId.eq(agent));
+        }
+        if q.unread_only {
+            s = s.filter(ReadColumn::NotificationId.is_null());
+        }
+        s = match (q.newest_first, q.after) {
+            (true, Some(after)) => s.filter(Column::Id.lt(after)).order_by_desc(Column::Id),
+            (true, None) => s.order_by_desc(Column::Id),
+            (false, Some(after)) => s.filter(Column::Id.gt(after)).order_by_asc(Column::Id),
+            (false, None) => s.order_by_asc(Column::Id),
+        };
+        s.limit(q.limit).into_model().all(self.connection).await
+    }
+
     pub(crate) async fn unread_count(
         &self,
         account_id: Uuid,
         tenant_id: Uuid,
+        since: Option<DateTimeWithTimeZone>,
     ) -> Result<Vec<(Option<Uuid>, String, i64)>, DbErr> {
-        with_read_state(account_id)
+        let mut select = with_read_state(account_id)
             .select_only()
             .columns([Column::SpaceId, Column::TypeKey])
             .column_as(
@@ -271,13 +312,31 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
                 "unread",
             )
             .filter(namespace(tenant_id))
-            .filter(ReadColumn::NotificationId.is_null())
+            .filter(ReadColumn::NotificationId.is_null());
+        if let Some(cutoff) = since {
+            select = select.filter(Column::OccurredAt.gte(cutoff));
+        }
+        select
             .group_by(Column::SpaceId)
             .group_by(Column::TypeKey)
             .into_tuple::<(Option<Uuid>, String, i64)>()
             .all(self.connection)
             .await
     }
+}
+
+pub(crate) struct InboxBatchQuery<'a> {
+    pub(crate) account_id: Uuid,
+    pub(crate) after: Option<Uuid>,
+    pub(crate) agent_id: Option<Uuid>,
+    pub(crate) limit: u64,
+    pub(crate) newest_first: bool,
+    pub(crate) since: DateTimeWithTimeZone,
+    pub(crate) space_id: Option<Uuid>,
+    pub(crate) tenant_id: Uuid,
+    pub(crate) type_keys: Option<&'a [String]>,
+    pub(crate) unread_only: bool,
+    pub(crate) visible_spaces: Option<&'a [Uuid]>,
 }
 
 pub(crate) struct DigestPage {
