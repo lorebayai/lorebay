@@ -693,8 +693,10 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
     def test_saved_choice_shares_worktrees_prefers_specific_folder_and_isolates_non_repo(self):
         def responder(query, _auth, _count):
+            if "agent_id" not in query:
+                return 200, {"connection": "c1", "next_step": "join"}
             return 200, {
-                "agent": {"id": query.get("agent_id", "agent-default"), "name": "Harbor"},
+                "agent": {"id": query["agent_id"], "name": "Harbor"},
                 "text": "ok",
             }
 
@@ -885,7 +887,9 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
     def test_changing_server_clears_server_scoped_fields(self):
         def responder(query, _auth, _count):
-            return 200, {"agent": {"id": query.get("agent_id", "agent-new"), "name": "Harbor"}, "text": "ok"}
+            if "agent_id" not in query:
+                return 200, {"connection": "c1", "next_step": "join"}
+            return 200, {"agent": {"id": query["agent_id"], "name": "Harbor"}, "text": "ok"}
 
         server = _start_fake_server(responder)
         try:
@@ -915,6 +919,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 "namespace": "old-tenant",
                                 "server": "https://old.lorebay.example.com/mcp/old-tenant",
                                 "confirmed": True,
+                                "stop_reminder": False,
                             }
                         },
                         "folders": {
@@ -927,6 +932,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 "namespace": "old-tenant",
                                 "server": "https://old.lorebay.example.com/mcp/old-tenant",
                                 "confirmed": True,
+                                "stop_reminder": False,
                             },
                             str(outside.resolve()): {
                                 "agent_id": "old-folder-agent",
@@ -937,6 +943,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                                 "namespace": "old-tenant",
                                 "server": "https://old.lorebay.example.com/mcp/old-tenant",
                                 "confirmed": True,
+                                "stop_reminder": False,
                             },
                         },
                     }),
@@ -969,7 +976,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertEqual(entry["server"], mcp_url)
                     self.assertEqual(entry["tenant"], "acme")
                     self.assertEqual(entry["agent_id"], f"new-{label}-agent")
-                    self.assertTrue(entry["confirmed"])
+                    self.assertFalse(entry["confirmed"])
+                    self.assertFalse(entry["stop_reminder"])
                     for stale_key in ("agent_name", "space_id", "space_slug", "namespace"):
                         self.assertNotIn(stale_key, entry)
 
@@ -1018,7 +1026,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 self.assertEqual(sub_entry["agent_name"], "NewSubAgent")
                 self.assertEqual(sub_entry["space_id"], "new-sub-space-id")
                 self.assertEqual(sub_entry["space_slug"], "new-sub-slug")
-                self.assertTrue(sub_entry["confirmed"])
+                self.assertFalse(sub_entry["confirmed"])
+                self.assertFalse(sub_entry["stop_reminder"])
                 self.assertNotIn("namespace", sub_entry)
 
                 repo_after_sub = saved_after_sub["repositories"][str(repo.resolve())]
@@ -1031,7 +1040,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env,
                 )
                 next_sub_query = server.state["requests"][-1]["query"]
-                self.assertEqual(next_sub_query.get("agent_id"), "new-sub-agent")
+                self.assertNotIn("agent_id", next_sub_query)
                 self.assertEqual(next_sub_query.get("space"), "new-sub-space-id")
         finally:
             server.shutdown()
@@ -1101,6 +1110,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 repo_choice = choices["repositories"][str(repo.resolve())]
                 self.assertEqual(repo_choice["agent_id"], "agent-b")
                 self.assertEqual(repo_choice["space_id"], "space-b")
+                self.assertFalse(repo_choice["confirmed"])
                 self.assertNotIn("agent_name", repo_choice)
                 self.assertNotIn("space_slug", repo_choice)
 
@@ -1125,7 +1135,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env,
                 )
                 self.assertEqual(next_start.returncode, 0, next_start.stderr)
-                self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-b")
+                self.assertNotIn("agent_id", server.state["requests"][-1]["query"])
                 self.assertEqual(server.state["requests"][-1]["query"].get("space"), "space-b")
 
                 # Omitting agent_id on a subsequent work tool falls back to the session's current agent and name.
@@ -1217,7 +1227,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     0,
                 )
                 choices_doc = json.loads(choices_path.read_text(encoding="utf-8"))
-                choices_doc["repositories"][str(repo.resolve())]["confirmed"] = True
+                choices_doc["repositories"][str(repo.resolve())]["stop_reminder"] = False
                 choices_path.write_text(json.dumps(choices_doc), encoding="utf-8")
 
                 # Switch from agent-a to agent-b via get_session_start with no space returned.
@@ -1242,7 +1252,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 repo_choice = choices_after["repositories"][str(repo.resolve())]
                 self.assertEqual(repo_choice["agent_id"], "agent-b")
                 self.assertEqual(repo_choice["agent_name"], "Tern")
-                self.assertTrue(repo_choice["confirmed"])
+                self.assertFalse(repo_choice["confirmed"])
+                self.assertFalse(repo_choice["stop_reminder"])
                 self.assertNotIn("space_id", repo_choice)
                 self.assertNotIn("space_slug", repo_choice)
 
@@ -1372,10 +1383,10 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 self.assertEqual(server.state["requests"][-1]["query"].get("session_id"), "sess-a")
                 self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-1")
 
-                # New Session C starts with the updated repo choice agent-2.
+                # New Session C omits agent_id once two agents (agent-1, agent-2) worked unconfirmed in the repo.
                 _run_hook("session-start", {"session_id": "sess-c", "cwd": str(repo), "source": "startup"}, env)
                 self.assertEqual(server.state["requests"][-1]["query"].get("session_id"), "sess-c")
-                self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-2")
+                self.assertNotIn("agent_id", server.state["requests"][-1]["query"])
         finally:
             server.shutdown()
             server.server_close()
@@ -3580,6 +3591,303 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         for harness_name, setup_fn, local_tool in (("claude", _setup_claude_env, "Read"), ("codex", _setup_codex_env, "shell_command")):
             with self.subTest(harness=harness_name):
                 self._run_reauth_replacement_case(harness_name, setup_fn, local_tool)
+
+    def _run_t1_choose_case(self, harness: str, setup_fn, prefix: str):
+        def responder(query, _auth, _count):
+            if query.get("check") == ["true"]:
+                aid = query.get("agent_id", [""])[0]
+                agent = {"id": "agent-tern", "name": "Tern"} if aid in {"Tern", "agent-tern"} else {"id": "agent-harbor", "name": "Harbor"}
+                payload = {"agent": agent, "sponsor": {"id": "p1", "name": "Sam"}, "binding": {"connection": "c1", "session": "c1", "agent": agent["id"]}, "spaces": []}
+                if "space" in query:
+                    payload["space"] = {"id": "space-ops", "slug": "ops", "name": "Ops"}
+                return 200, payload
+            return 200, {"agent": {"id": "agent-harbor", "name": "Harbor"}, "space": {"id": "space-alpha", "slug": "alpha", "name": "Alpha"}, "text": "ok"}
+
+        with _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            repo = _init_git_repo(Path(tmp) / "repo")
+            sub = repo / "client"
+            sub.mkdir()
+            env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+            choices_path = _state_file(harness, state_dir, "choices")
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:stop-reminder off"}, env)
+            res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:choose --agent Tern --space ops"}, env)
+            self.assertEqual(server.state["requests"][-1]["query"], {"check": "true", "agent_id": "Tern", "space": "ops"})
+            self.assertIn("Tern in ops", json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"])
+            saved = json.loads(choices_path.read_text(encoding="utf-8"))
+            repo_entry = saved["repositories"][str(repo)]
+            self.assertEqual((repo_entry["agent_id"], repo_entry["space_slug"], repo_entry["confirmed"], repo_entry["stop_reminder"]), ("agent-tern", "ops", True, False))
+            pre = json.loads(_run_hook("pre-tool-use", {"session_id": "s1", "cwd": str(repo), "tool_name": "mcp__lorebay__claim_task", "tool_input": {"task_id": "t1"}}, env).stdout)
+            self.assertEqual(pre["hookSpecificOutput"]["updatedInput"]["agent_id"], "agent-harbor")
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "compact"}, env)
+            self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-harbor")
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(sub), "prompt": f"{prefix}lorebay:choose --agent Harbor --folder"}, env)
+            after_sub = json.loads(choices_path.read_text(encoding="utf-8"))
+            self.assertEqual(after_sub["folders"][str(sub)]["agent_id"], "agent-harbor")
+            self.assertTrue(after_sub["folders"][str(sub)]["confirmed"])
+            self.assertEqual(after_sub["repositories"][str(repo)]["agent_id"], "agent-tern")
+
+    def test_choose_command_sets_repo_and_folder_choice_and_keeps_live_session(self):
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            with self.subTest(harness=harness):
+                self._run_t1_choose_case(harness, setup_fn, prefix)
+
+    def _run_t2_clear_case(self, harness: str, setup_fn, prefix: str):
+        with _fake_server_ctx(lambda q, _a, _c: (200, {"agent": {"id": q.get("agent_id", "none")}, "text": "ok"})) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            repo = _init_git_repo(Path(tmp) / "repo")
+            client = repo / "client"
+            tests_dir = client / "tests"
+            tests_dir.mkdir(parents=True)
+            env, state_dir = setup_fn(Path(tmp) / "home", mcp_url, token=None)
+            _write_circuit(harness, state_dir, mcp_url, time.time() + 60.0)
+            choices_path = _state_file(harness, state_dir, "choices")
+            choices_path.write_text(json.dumps({
+                "version": 1,
+                "repositories": {str(repo): {"agent_id": "agent-harbor", "agent_name": "Harbor", "server": mcp_url, "confirmed": True, "stop_reminder": False}},
+                "folders": {
+                    str(client): {"agent_id": "agent-tern", "agent_name": "Tern", "server": mcp_url, "confirmed": True},
+                    str(tests_dir): {"agent_id": "agent-harbor", "agent_name": "Harbor", "server": mcp_url, "confirmed": True},
+                },
+            }), encoding="utf-8")
+            _seed_session(harness, state_dir, "s1", mcp_url, start_cwd=str(repo), agent_id="agent-harbor")
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(tests_dir), "prompt": f"{prefix}lorebay:clear-choice --folder"}, env)
+            self.assertNotIn(str(tests_dir), json.loads(choices_path.read_text(encoding="utf-8"))["folders"])
+            _write_circuit(harness, state_dir, mcp_url, time.time() - 1.0)
+            setup_fn(Path(tmp) / "home", mcp_url, token="tok-ok")
+            _run_hook("session-start", {"session_id": "s2", "cwd": str(tests_dir), "source": "startup"}, env)
+            self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-tern")
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(client), "prompt": f"{prefix}lorebay:clear-choice --folder"}, env)
+            _run_hook("session-start", {"session_id": "s3", "cwd": str(client), "source": "startup"}, env)
+            self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-harbor")
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(client), "prompt": f"{prefix}lorebay:clear-choice"}, env)
+            after_repo_clear = json.loads(choices_path.read_text(encoding="utf-8"))
+            self.assertEqual(after_repo_clear["repositories"][str(repo)], {"stop_reminder": False})
+            _run_hook("session-start", {"session_id": "s4", "cwd": str(client), "source": "startup"}, env)
+            self.assertNotIn("agent_id", server.state["requests"][-1]["query"])
+            pre = json.loads(_run_hook("pre-tool-use", {"session_id": "s1", "cwd": str(repo), "tool_name": "mcp__lorebay__claim_task", "tool_input": {"task_id": "t1"}}, env).stdout)
+            self.assertEqual(pre["hookSpecificOutput"]["updatedInput"]["agent_id"], "agent-harbor")
+
+    def test_clear_choice_mirrors_scope_falls_back_and_leaves_unselected(self):
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            with self.subTest(harness=harness):
+                self._run_t2_clear_case(harness, setup_fn, prefix)
+
+    def test_choose_refusal_leaves_choices_byte_for_byte_unchanged(self):
+        responder = lambda _q, _a, _c: (404, {"code": "not_found.generic", "detail": "It doesn't exist or you don't have access."})
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                repo = _init_git_repo(Path(tmp) / "repo")
+                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+                choices_path = _state_file(harness, state_dir, "choices")
+                choices_path.write_text(json.dumps({"version": 1, "repositories": {str(repo): {"agent_id": "a1", "server": mcp_url, "confirmed": False}}, "folders": {}}), encoding="utf-8")
+                before = choices_path.read_bytes()
+                res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:choose --agent Ghost --space nope"}, env)
+                self.assertIn("It doesn't exist or you don't have access.", json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"])
+                self.assertEqual(choices_path.read_bytes(), before)
+
+    def _run_t4_manual_edit_case(self, harness: str, setup_fn):
+        def responder(query, _auth, _count):
+            if query.get("check") == ["true"]:
+                return 200, {"agent": {"id": "agent-tern", "name": "Tern"}, "sponsor": {"id": "p1", "name": "Sam"}, "binding": {"connection": "c1", "session": "c1", "agent": "agent-tern"}, "spaces": []}
+            return 200, {"agent": {"id": "agent-tern", "name": "Tern"}, "space": {"id": "space-ops", "slug": "ops", "name": "Ops"}, "text": "ok"}
+
+        with _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            repo = _init_git_repo(Path(tmp) / "repo")
+            env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+            choices_path = _state_file(harness, state_dir, "choices")
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)
+            _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__get_session_start", {}, {"agent": {"id": "agent-harbor", "name": "Harbor"}, "space": {"id": "space-alpha", "slug": "alpha"}}), env)
+            self.assertEqual(len(json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["repo_agents"][f"{mcp_url}|{repo}"]["agents"]), 2)
+            doc = json.loads(choices_path.read_text(encoding="utf-8"))
+            doc["repositories"][str(repo)]["agent_name"] = "Tern"
+            doc["repositories"][str(repo)]["space_slug"] = "ops"
+            choices_path.write_text(json.dumps(doc), encoding="utf-8")
+            _run_hook("session-start", {"session_id": "s2", "cwd": str(repo), "source": "startup"}, env)
+            self.assertEqual(server.state["requests"][-2]["query"], {"check": "true", "agent_id": "Tern"})
+            self.assertEqual(server.state["requests"][-1]["query"], {"session_id": "s2", "agent_id": "agent-tern", "space": "ops"})
+            saved = json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo)]
+            self.assertEqual((saved["agent_id"], saved["space_id"], saved["confirmed"]), ("agent-tern", "space-ops", True))
+            _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__claim_task", {"agent_id": "agent-harbor", "space_id": "space-alpha"}, {"task_id": "t1", "key": "T-1", "state": "working"}), env)
+            self.assertEqual(json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo)]["agent_id"], "agent-tern")
+
+            # Order (b): live session join_space must not erase an un-normalized manual agent_name edit.
+            repo_b = _init_git_repo(Path(tmp) / "repo-b")
+            _run_hook("session-start", {"session_id": "sb1", "cwd": str(repo_b), "source": "startup"}, env)
+            _run_hook("post-tool-use", _post_tool("sb1", repo_b, "mcp__lorebay__get_session_start", {}, {"agent": {"id": "agent-harbor", "name": "Harbor"}}), env)
+            doc_b = json.loads(choices_path.read_text(encoding="utf-8"))
+            doc_b["repositories"][str(repo_b)]["agent_name"] = "Tern"
+            choices_path.write_text(json.dumps(doc_b), encoding="utf-8")
+            _run_hook("post-tool-use", _post_tool("sb1", repo_b, "mcp__lorebay__join_space", {"code": "c"}, {"join": "joined", "agent": {"id": "agent-harbor", "name": "Harbor"}, "admission": {"space_id": "space-alpha"}}), env)
+            _run_hook("session-start", {"session_id": "sb2", "cwd": str(repo_b), "source": "startup"}, env)
+            self.assertEqual(server.state["requests"][-2]["query"], {"check": "true", "agent_id": "Tern"})
+            self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-tern")
+
+            # Order (c): copied entry with confirmed=false and no snapshot counts as manually edited & confirmed.
+            repo_c = _init_git_repo(Path(tmp) / "repo-c")
+            doc_c = json.loads(choices_path.read_text(encoding="utf-8"))
+            doc_c["repositories"][str(repo_c)] = {"agent_id": "agent-tern", "server": mcp_url, "confirmed": False}
+            choices_path.write_text(json.dumps(doc_c), encoding="utf-8")
+            _run_hook("session-start", {"session_id": "sc1", "cwd": str(repo_c), "source": "startup"}, env)
+            self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-tern")
+            self.assertTrue(json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo_c)]["confirmed"])
+
+    def test_manual_edit_of_choices_file_applies_and_stays_confirmed(self):
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness):
+                self._run_t4_manual_edit_case(harness, setup_fn)
+
+    def _run_t5a_case(self, harness: str, setup_fn):
+        def responder(query, _auth, _count):
+            if query.get("agent_id") == ["agent-tern"]:
+                return 200, {"agent": {"id": "agent-tern", "name": "Tern"}, "space": {"id": "space-beta", "slug": "beta", "name": "Beta"}, "text": "ok"}
+            if query.get("agent_id"):
+                return 200, {"agent": {"id": query["agent_id"][0], "name": "Harbor"}, "space": {"id": "space-alpha", "slug": "alpha", "name": "Alpha"}, "text": "ok"}
+            return 200, {"instruction": "Call get_session_start with agent_id to select an agent for this session.", "agents": [{"id": "agent-harbor", "name": "Harbor"}, {"id": "agent-tern", "name": "Tern"}]}
+
+        with _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            repo = _init_git_repo(Path(tmp) / "repo")
+            wt_a = Path(tmp) / "wt-a"
+            wt_b = Path(tmp) / "wt-b"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", str(wt_a), "-b", "wta"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", str(wt_b), "-b", "wtb"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            wt_a, wt_b = Path(os.path.realpath(wt_a)), Path(os.path.realpath(wt_b))
+            env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)
+            _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__get_session_start", {}, {"agent": {"id": "agent-harbor", "name": "Harbor"}, "space": {"id": "space-alpha", "slug": "alpha"}}), env)
+            _run_hook("session-start", {"session_id": "s2", "cwd": str(wt_a), "source": "startup"}, env)
+            _run_hook("post-tool-use", _post_tool("s2", wt_a, "mcp__lorebay__join_space", {"code": "c"}, {"join": "joined", "agent": {"id": "agent-tern", "name": "Tern"}, "admission": {"space_id": "space-beta"}}), env)
+            start_b = _run_hook("session-start", {"session_id": "s-wtb", "cwd": str(wt_b), "source": "startup"}, env)
+            self.assertNotIn("agent_id", server.state["requests"][-1]["query"])
+            self.assertEqual(server.state["requests"][-1]["query"].get("space"), "space-beta")
+            self.assertIn("select an agent", json.loads(start_b.stdout)["hookSpecificOutput"]["additionalContext"])
+            sess_b = json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["sessions"]["s-wtb"]
+            for field in ("agent_id", "agent_name", "space_id", "space_slug"):
+                self.assertNotIn(field, sess_b)
+            pre = json.loads(_run_hook("pre-tool-use", {"session_id": "s-wtb", "cwd": str(wt_b), "tool_name": "mcp__lorebay__get_session_start", "tool_input": {}}, env).stdout)
+            self.assertNotIn("agent_id", pre["hookSpecificOutput"]["updatedInput"])
+            _run_hook("user-prompt-submit", {"session_id": "s-wtb", "cwd": str(wt_b), "prompt": "hi"}, env)
+            _run_hook("user-prompt-submit", {"session_id": "s-wtb", "cwd": str(wt_b), "prompt": "Tern"}, env)
+            _run_hook("post-tool-use", _post_tool("s-wtb", wt_b, "mcp__lorebay__get_session_start", {"agent_id": "agent-tern", "space": "beta"}, {"agent": {"id": "agent-tern", "name": "Tern"}, "space": {"id": "space-beta", "slug": "beta"}}), env)
+            folder_entry = json.loads(_state_file(harness, state_dir, "choices").read_text(encoding="utf-8"))["folders"][str(wt_b)]
+            self.assertEqual((folder_entry["agent_id"], folder_entry["space_slug"], folder_entry["confirmed"]), ("agent-tern", "beta", True))
+            _run_hook("session-start", {"session_id": "s-wtb-2", "cwd": str(wt_b), "source": "startup"}, env)
+            self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "agent-tern")
+            _run_hook("session-start", {"session_id": "s-root", "cwd": str(repo), "source": "startup"}, env)
+            self.assertNotIn("agent_id", server.state["requests"][-1]["query"])
+
+    def test_two_agents_in_repo_asks_and_confirms_folder(self):
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness):
+                self._run_t5a_case(harness, setup_fn)
+
+    def test_confirmed_repo_choice_survives_other_agent_work(self):
+        responder = lambda q, _a, _c: (200, {"instruction": "select", "agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}) if "agent_id" not in q else (200, {"agent": {"id": q["agent_id"][0], "name": "Harbor"}, "text": "ok"})
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                repo = _init_git_repo(Path(tmp) / "repo")
+                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+                _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__get_session_start", {}, {"agent": {"id": "a1", "name": "Harbor"}}), env)
+                _run_hook("post-tool-use", _post_tool("s2", repo, "mcp__lorebay__claim_task", {"agent_id": "a2"}, {"task_id": "t1", "key": "T-1", "state": "working"}), env)
+                _run_hook("session-start", {"session_id": "s3", "cwd": str(repo), "source": "startup"}, env)
+                _run_hook("user-prompt-submit", {"session_id": "s3", "cwd": str(repo), "prompt": "hi"}, env)
+                _run_hook("user-prompt-submit", {"session_id": "s3", "cwd": str(repo), "prompt": "Harbor"}, env)
+                _run_hook("post-tool-use", _post_tool("s3", repo, "mcp__lorebay__get_session_start", {"agent_id": "a1"}, {"agent": {"id": "a1", "name": "Harbor"}}), env)
+                choices_path = _state_file(harness, state_dir, "choices")
+                repo_choice = json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo)]
+                self.assertEqual((repo_choice["agent_id"], repo_choice["confirmed"]), ("a1", True))
+                _run_hook("session-start", {"session_id": "s4", "cwd": str(repo), "source": "startup"}, env)
+                self.assertEqual(server.state["requests"][-1]["query"].get("agent_id"), "a1")
+                _run_hook("post-tool-use", _post_tool("s5", repo, "mcp__lorebay__claim_task", {"agent_id": "a2"}, {"task_id": "t2", "key": "T-2", "state": "working"}), env)
+                _run_hook("post-tool-use", _post_tool("s5", repo, "mcp__lorebay__join_space", {"code": "c"}, {"join": "joined", "agent": {"id": "a2", "name": "Tern"}, "admission": {"space_id": "s2"}}), env)
+                self.assertEqual(json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo)]["agent_id"], "a1")
+
+    def test_unasked_agent_naming_never_confirms_choice(self):
+        sel_resp = lambda q, _a, _c: (200, {"instruction": "select", "agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}) if "agent_id" not in q else (200, {"agent": {"id": q["agent_id"][0]}, "text": "ok"})
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness), _fake_server_ctx(sel_resp) as server, tempfile.TemporaryDirectory() as tmp:
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                repo = _init_git_repo(Path(tmp) / "repo")
+                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+                choices_path = _state_file(harness, state_dir, "choices")
+                _run_hook("post-tool-use", _post_tool("s0", repo, "mcp__lorebay__claim_task", {"agent_id": "a1"}, {"task_id": "t0", "key": "T-0", "state": "working"}), env)
+                _run_hook("post-tool-use", _post_tool("su", repo, "mcp__lorebay__get_session_start", {"agent_id": "a2"}, {"agent": {"id": "a2", "name": "Tern"}}), env)
+                _run_hook("post-tool-use", _post_tool("su", repo, "mcp__lorebay__claim_task", {"agent_id": "a2"}, {"task_id": "t1", "key": "T-1", "state": "working"}), env)
+                self.assertFalse(json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo)]["confirmed"])
+                _run_hook("session-start", {"session_id": "sa", "cwd": str(repo), "source": "startup"}, env)
+                _run_hook("user-prompt-submit", {"session_id": "sa", "cwd": str(repo), "prompt": "hi"}, env)
+                _run_hook("post-tool-use", _post_tool("sa", repo, "mcp__lorebay__get_session_start", {"agent_id": "a2"}, {"agent": {"id": "a2", "name": "Tern"}}), env)
+                self.assertFalse(json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo)]["confirmed"])
+                _run_hook("session-start", {"session_id": "sb", "cwd": str(repo), "source": "startup"}, env)
+                _run_hook("user-prompt-submit", {"session_id": "sb", "cwd": str(repo), "prompt": "hi"}, env)
+                if harness == "claude":
+                    _run_hook("post-tool-use", _post_tool("sb", repo, "AskUserQuestion", {}, {"answer": "Tern"}), env)
+                else:
+                    _run_hook("user-prompt-submit", {"session_id": "sb", "cwd": str(repo), "prompt": "Tern"}, env)
+                _run_hook("post-tool-use", _post_tool("sb", repo, "mcp__lorebay__get_session_start", {"agent_id": "a2"}, {"agent": {"id": "a2", "name": "Tern"}}), env)
+                self.assertTrue(json.loads(choices_path.read_text(encoding="utf-8"))["repositories"][str(repo)]["confirmed"])
+
+    def test_concurrent_clear_choice_wins_over_in_flight_manual_edit_save(self):
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            entered, release = threading.Event(), threading.Event()
+
+            def responder(query, _auth, _count):
+                if query.get("check") != ["true"]:
+                    entered.set()
+                    release.wait(timeout=2.0)
+                return 200, {"agent": {"id": "agent-tern", "name": "Tern"}, "text": "Welcome Tern"}
+
+            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                repo = _init_git_repo(Path(tmp) / "repo")
+                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+                choices_path = _state_file(harness, state_dir, "choices")
+                choices_path.write_text(json.dumps({"version": 1, "repositories": {str(repo): {"agent_id": "agent-tern", "server": mcp_url}}, "folders": {}}), encoding="utf-8")
+                results = []
+                thread = threading.Thread(target=lambda: results.append(_run_hook("session-start", {"session_id": "s1", "cwd": str(repo), "source": "startup"}, env)))
+                thread.start()
+                self.assertTrue(entered.wait(timeout=2.0))
+                clear_res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:clear-choice"}, env)
+                self.assertEqual(clear_res.returncode, 0)
+                release.set()
+                thread.join(timeout=3.0)
+                self.assertIn("Welcome Tern", results[0].stdout)
+                self.assertEqual(json.loads(choices_path.read_text(encoding="utf-8"))["repositories"], {})
+
+    def test_choose_space_only_after_two_agents_refuses_without_agent(self):
+        responder = (
+            lambda q, _a, _c: (200, {"agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]})
+            if "agent_id" not in q
+            else (200, {"agent": {"id": q["agent_id"][0], "name": "Tern"}, "space": {"id": "s-ops", "slug": "ops"}})
+        )
+        for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+            with self.subTest(harness=harness), _fake_server_ctx(responder) as server, tempfile.TemporaryDirectory() as tmp:
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+                repo = _init_git_repo(Path(tmp) / "repo")
+                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url)
+                _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__claim_task", {"agent_id": "a1"}, {"task_id": "t1", "key": "T-1", "state": "working"}), env)
+                _run_hook("post-tool-use", _post_tool("s2", repo, "mcp__lorebay__claim_task", {"agent_id": "a2"}, {"task_id": "t2", "key": "T-2", "state": "working"}), env)
+                choices_path = _state_file(harness, state_dir, "choices")
+                before = choices_path.read_bytes()
+                res = _run_hook("user-prompt-submit", {"session_id": "s2", "cwd": str(repo), "prompt": f"{prefix}lorebay:choose --space ops"}, env)
+                self.assertIn("pass --agent <name>", json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"])
+                self.assertEqual(choices_path.read_bytes(), before)
+
+    def test_mark_mcp_awaiting_replaces_old_server_start_cwd(self):
+        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness), tempfile.TemporaryDirectory() as tmp:
+                mcp_url = "https://lorebay.example.com/mcp/acme"
+                new_repo = _init_git_repo(Path(tmp) / "new-repo")
+                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url, token=None)
+                _write_circuit(harness, state_dir, mcp_url, time.time() + 60.0)
+                sessions_path = _seed_session(harness, state_dir, "s1", "https://old.lorebay.example.com/mcp/acme", start_cwd="/old/repo")
+                _run_hook("post-tool-use", _post_tool("s1", new_repo, "mcp__lorebay__get_session_start", {}, {"agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}), env)
+                self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["start_cwd"], str(new_repo))
 
 
 if __name__ == "__main__":

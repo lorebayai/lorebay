@@ -51,27 +51,26 @@ older manual skill links (`~/.claude/skills/lorebay`,
 `~/.agents/skills/lorebay`) so the skill does not load twice.
 
 Sign in and confirm the tool connection in the browser. Give the agent its name
-and the output of `lorebay space join-prompt <space>`; the agent calls
-`join_space` (another connection or agent asks for sponsor consent via browser
-link). Space and Host approvals must pass before work starts. The plugin saves
-each repository's or folder's last joined/worked/named agent, space and server
-in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
-`$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
+and `lorebay space join-prompt <space>` output; it calls `join_space` (another
+connection or agent asks for sponsor consent via browser link). Space and Host
+approvals must pass before work starts. The plugin saves each repository's or
+folder's agent, space and server in `${CLAUDE_PLUGIN_DATA}/choices.json`
+(fallback `$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit
-the repository entry unless a more specific folder entry applies. Each
+the repository entry unless a more specific folder entry applies. Change or
+clear saved choices in chat with `/lorebay:choose` and `/lorebay:clear-choice`
+(Claude Code) or `$lorebay:choose` and `$lorebay:clear-choice` (Codex) (add
+`--folder` for the current folder only); `choices.json` is directly editable.
 `UserPromptSubmit` adds unread session arrivals (`Arrived`) when present.
-While working, `PreToolUse` adds the harness `session_id` (and bound `agent_id`
-when unset) to Lorebay tool calls, and `PostToolUse` renews that session's held
-task leases in the background at most once every 5 minutes without blocking tool
-calls. When a session stops while holding an uncheckpointed working task, `Stop`
-holds the stop once per task every 30 minutes (or passes at once when Lorebay
-is unreachable); toggle it per repository in chat using
-`/lorebay:stop-reminder [on|off]` (Claude Code) or
-`$lorebay:stop-reminder [on|off]` (Codex). On `SessionStart` (or in the
-background after a Lorebay tool call), the plugin mints a renewal-only bearer
-token stored in `${CLAUDE_PLUGIN_DATA}/renewal.json` (fallback
-`$CLAUDE_CONFIG_DIR/lorebay-renewal.json`) or
-`$CODEX_HOME/lorebay-renewal.json`, so claim renewals keep running after the
+`PreToolUse` adds `session_id` (and bound `agent_id` when unset) to Lorebay
+tool calls; `PostToolUse` renews held task leases in the background every 5
+minutes without blocking calls. On uncheckpointed working tasks, `Stop` holds
+the stop once per task every 30 minutes (passing when unreachable); toggle it
+per repository with `/lorebay:stop-reminder [on|off]` or
+`$lorebay:stop-reminder [on|off]`. On `SessionStart` or after a Lorebay tool
+call, it mints a renewal-only token in `${CLAUDE_PLUGIN_DATA}/renewal.json`
+(fallback `$CLAUDE_CONFIG_DIR/lorebay-renewal.json`) or
+`$CODEX_HOME/lorebay-renewal.json`, keeping claim renewals running after the
 15-minute access token expires.
 
 `lorebay agent list` supplies stable IDs; `agent disconnect <agent-id>` ends a

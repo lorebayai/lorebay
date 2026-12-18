@@ -2096,7 +2096,7 @@ async fn prepare_hand_off(
     Ok((agent_caller, input))
 }
 
-async fn disconnected_refusal(
+pub(super) async fn disconnected_refusal(
     transaction: &DatabaseTransaction,
     tenant: Uuid,
     connection: Uuid,
@@ -2311,7 +2311,7 @@ async fn locked_graph_with_context(
     Err(NamedAgentError::NotFound)
 }
 
-fn identity(agent: &agent::Model) -> AgentIdentity {
+pub(super) fn identity(agent: &agent::Model) -> AgentIdentity {
     AgentIdentity {
         id: agent.id.to_string(),
         name: agent.name.clone(),

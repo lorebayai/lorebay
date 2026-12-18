@@ -8962,3 +8962,148 @@ async fn add_task_checkpoint(
         .await?;
     Ok(())
 }
+
+async fn setup_check_sign_in(
+    db: &super::helpers::TestDatabase,
+) -> Result<(
+    lorebay_auth::AuthState,
+    Value,
+    SpaceJoinPrompt,
+    SpaceJoinPrompt,
+    Value,
+    Value,
+)> {
+    let harness = AuthHarness::new(db).await?;
+    let org = past_org_id(42);
+    harness.create_org(org, "org-a").await?;
+    let (auth, _parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let person = cli_sign_in(&auth, "alice").await?;
+    let browser = create_browser_session(&auth, "alice").await?;
+    let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Other Space".into(), None)?,
+    )
+    .await?;
+    let team = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    let other = get_space_join_prompt(&auth.library, &owner, "other-space").await?;
+    let conn = connection(&auth, token(&person)?, "Workbench").await?;
+    join(
+        &auth,
+        token(&conn)?,
+        (&team.space.id, &team.join_code),
+        "Harbor",
+        StatusCode::OK,
+    )
+    .await?;
+    Ok((auth, person, team, other, conn, browser))
+}
+
+#[tokio::test]
+async fn check_session_start_resolves_agent_and_space_without_side_effects() -> Result<()> {
+    with_database(async |db| {
+        let (auth, _person, team, _other, conn, browser) = setup_check_sign_in(db).await?;
+        let sole = response_json(
+            auth_request(
+                &auth,
+                Method::GET,
+                "/namespaces/org-a/session-start?check=true",
+                Value::Null,
+                Some(token(&conn)?),
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(sole["agent"]["name"], "Harbor");
+
+        let waiting = join_new_agent(
+            &auth,
+            token(&conn)?,
+            (&team.space.id, &team.join_code),
+            "Tern",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let confirmed = confirm(&auth, token(&browser)?, &waiting, "connect").await?;
+        let tern_id = confirmed["join"]["agent"]["id"]
+            .as_str()
+            .context("tern ID")?;
+        for agent_query in [tern_id, "Tern"] {
+            let checked = response_json(
+                auth_request(
+                    &auth,
+                    Method::GET,
+                    &format!(
+                        "/namespaces/org-a/session-start?check=true&agent_id={agent_query}&space=team"
+                    ),
+                    Value::Null,
+                    Some(token(&conn)?),
+                )
+                .await?,
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(checked["agent"]["id"], tern_id);
+            assert_eq!(checked["agent"]["name"], "Tern");
+            assert_eq!(checked["space"]["id"], team.space.id);
+            assert_eq!(checked["space"]["slug"], "team");
+        }
+
+        let plain = start(&auth, token(&conn)?, "").await?;
+        assert_eq!(plain["agents"].as_array().context("selection")?.len(), 2);
+        assert!(plain.get("agent").is_none());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn check_session_start_refuses_unknown_agent_or_non_member_space() -> Result<()> {
+    with_database(async |db| {
+        let (auth, person, _team, other, conn, browser) = setup_check_sign_in(db).await?;
+        let waiting = join_new_agent(
+            &auth,
+            token(&conn)?,
+            (&other.space.id, &other.join_code),
+            "Tern",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let confirmed = confirm(&auth, token(&browser)?, &waiting, "connect").await?;
+        let tern_id = confirmed["join"]["agent"]["id"]
+            .as_str()
+            .context("tern ID")?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        lorebay_core::remove_agent(&auth.library, &owner, &other.space.id, tern_id, true).await?;
+
+        for query in [
+            "check=true&agent_id=Ghost",
+            "check=true&agent_id=tern",
+            "check=true&agent_id=Tern&space=team",
+            &format!("check=true&agent_id={tern_id}&space=other-space"),
+        ] {
+            let err = response_json(
+                auth_request(
+                    &auth,
+                    Method::GET,
+                    &format!("/namespaces/org-a/session-start?{query}"),
+                    Value::Null,
+                    Some(token(&conn)?),
+                )
+                .await?,
+                StatusCode::NOT_FOUND,
+            )
+            .await?;
+            assert_eq!(err["code"], "not_found.generic");
+        }
+
+        let real = start(&auth, token(&conn)?, &format!("/agents/{tern_id}")).await?;
+        assert_eq!(real["agent"]["id"], tern_id);
+        assert!(real["notice"].as_str().is_some_and(|n| !n.is_empty()));
+        Ok(())
+    })
+    .await
+}

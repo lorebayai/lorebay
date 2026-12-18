@@ -1113,6 +1113,7 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionQuery {
     agent_id: Option<String>,
+    check: Option<bool>,
     session_id: Option<String>,
     space: Option<String>,
 }
@@ -1124,6 +1125,7 @@ pub(crate) struct SessionQuery {
     params(
         ("namespace"=String,Path),
         ("agent_id"=Option<String>,Query),
+        ("check"=Option<bool>,Query),
         ("session_id"=Option<String>,Query),
         ("space"=Option<String>,Query)
     ),
@@ -1141,7 +1143,15 @@ pub(crate) async fn session_start(
     Query(query): Query<SessionQuery>,
 ) -> Result<Json<SessionStartResponse>, AuthProblem> {
     read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
-    Ok(Json(
+    let value = if query.check.unwrap_or(false) {
+        crate::check_session_start(
+            &state,
+            &caller.library_caller(),
+            query.agent_id.as_deref(),
+            query.space.as_deref(),
+        )
+        .await
+    } else {
         crate::get_session_start(
             &state,
             &caller.library_caller(),
@@ -1150,8 +1160,9 @@ pub(crate) async fn session_start(
             query.space.as_deref(),
         )
         .await
-        .map_err(named_problem)
-        .and_then(session_response)?,
+    };
+    Ok(Json(
+        value.map_err(named_problem).and_then(session_response)?,
     ))
 }
 
