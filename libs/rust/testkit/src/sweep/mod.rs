@@ -126,6 +126,7 @@ pub async fn foreign_calls_from(
     namespace_routes(server, target, &outsider.owner.browser, ledger).await?;
     namespace_routes(server, target, &cli, ledger).await?;
     namespace_routes(server, target, agent, ledger).await?;
+    foreign_renewal_calls(server, target, outsider, &agent.bearer).await?;
     mcp::tools(
         server,
         target,
@@ -145,6 +146,45 @@ pub async fn foreign_calls_from(
         .await?;
     routes::problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
     record(ledger, Method::POST.as_str(), "/mcp/{namespace}");
+    Ok(())
+}
+
+async fn foreign_renewal_calls(
+    server: &RunningServer,
+    target: &Target,
+    outsider: &Target,
+    agent_bearer: &str,
+) -> Result<()> {
+    let renewal_mint: Value = server
+        .client
+        .post(format!(
+            "{}/v1/namespaces/{}/sign-ins/current/renewal-token",
+            server.public_api, outsider.namespace.slug
+        ))
+        .bearer_auth(agent_bearer)
+        .json(&serde_json::json!({}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let outsider_renewal = text(&renewal_mint, "renewal_token")?;
+    for base in [&server.internal, &server.public_api] {
+        let foreign_renewal = server
+            .client
+            .post(format!(
+                "{base}/v1/namespaces/{}/sign-ins/current/claim-renewals",
+                target.namespace.slug
+            ))
+            .bearer_auth(outsider_renewal)
+            .json(&serde_json::json!({
+                "task_id": target.task["task_id"],
+                "session_id": "sweep-foreign-session",
+            }))
+            .send()
+            .await?;
+        routes::problem(foreign_renewal, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    }
     Ok(())
 }
 

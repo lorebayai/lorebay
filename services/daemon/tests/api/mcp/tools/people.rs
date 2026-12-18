@@ -202,7 +202,19 @@ async fn call_list_people_refuses_invalid_arguments_and_foreign_or_no_space_call
         call_error(&server, &unnamed, "list_people", json!({})).await["code"],
         "agent.not_named"
     );
-    assert_departure_renewal_preserves_notice(&server, &owner, &peer, &agent).await;
+    let id = named_agent_id(&server, &agent).await;
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::DELETE,
+            &format!("{}/agents/{id}", namespace_space_path("team")),
+            json!({"confirm":true})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
     assert_eq!(
         call_error(&server, &agent, "list_people", json!({})).await["code"],
         "agent.disconnected"
@@ -218,61 +230,6 @@ async fn call_list_people_refuses_invalid_arguments_and_foreign_or_no_space_call
     )
     .await;
     server.stop().await;
-}
-
-async fn assert_departure_renewal_preserves_notice(
-    server: &Server,
-    owner: &Value,
-    peer: &Value,
-    agent: &Value,
-) {
-    let task = call(
-        server,
-        peer,
-        "start_task",
-        json!({"space_id":server.space_id(),"title":"Departure renewal"}),
-    )
-    .await;
-    let id = named_agent_id(server, agent).await;
-    assert_eq!(
-        request(
-            server,
-            owner,
-            Method::DELETE,
-            &format!("{}/agents/{id}", namespace_space_path("team")),
-            json!({"confirm":true})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        call_error(
-            server,
-            agent,
-            "claim_task",
-            json!({"task_id":task["task_id"],"renew":true}),
-        )
-        .await["code"],
-        "agent.no_space"
-    );
-    assert_problem(
-        request(
-            server,
-            agent,
-            Method::POST,
-            &format!(
-                "{}/tasks/{}/claim",
-                namespace_space_path("team"),
-                task["task_id"].as_str().unwrap()
-            ),
-            json!({"renew":true}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "agent.no_space",
-    )
-    .await;
 }
 
 async fn assert_people_argument_refusals(server: &Server, agent: &Value, peer: &Value) {

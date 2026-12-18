@@ -1163,14 +1163,20 @@ fn assert_write_outcome_openapi(document: &Value) {
             if !["post", "patch", "put", "delete"].contains(&method.as_str()) {
                 continue;
             }
+            let expects_outcome = !matches!(
+                path.as_str(),
+                "/v1/namespaces/{namespace}/sign-ins/current/renewal-token"
+                    | "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals"
+            );
             for (status, response) in operation["responses"].as_object().unwrap() {
                 if !status.starts_with('2') {
                     continue;
                 }
                 assert_ne!(status, "204", "{method} {path}");
                 let schema = &response["content"]["application/json"]["schema"];
-                assert!(
+                assert_eq!(
                     schema_requires(document, schema, "outcome"),
+                    expects_outcome,
                     "{method} {path} {status}: {schema}"
                 );
             }

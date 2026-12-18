@@ -122,6 +122,26 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
+    pub async fn read_by_renewal_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::RenewalTokenHash.eq(hash))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn set_renewal_token(&self, row: &Model, hash: String) -> Result<i64, DbErr> {
+        use sea_orm::{IntoActiveModel, Set};
+        let generation = row
+            .renewal_token_generation
+            .checked_add(1)
+            .ok_or_else(|| DbErr::Type("renewal_token_generation overflow".into()))?;
+        let mut model = row.clone().into_active_model();
+        model.renewal_token_hash = Set(Some(hash));
+        model.renewal_token_generation = Set(generation);
+        model.update(self.connection).await?;
+        Ok(generation)
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }

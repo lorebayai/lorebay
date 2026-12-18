@@ -24,6 +24,15 @@ that depends on a crate under `libs/rust/` can observe.
   tab, and recorded links opened from All files or sibling stepping, open in
   the space side panel at their file address (with Expand to the full page and
   Back / ✕ / Escape returning to the underlying page).
+- Claude Code and Codex plugins add `/lorebay:choose [--agent <agent>]
+  [--space <space>] [--folder]` / `$lorebay:choose` and
+  `/lorebay:clear-choice [--folder]` / `$lorebay:clear-choice` to change or
+  clear saved repository/folder choices (also listed in `lorebay space
+  join-prompt` connect steps), verify choices read-only via `GET
+  /v1/namespaces/{namespace}/session-start?check=true` before saving, honor
+  manual `choices.json` edits, and ask which agent a multi-agent sign-in uses
+  once two agents have worked in a repository until the user sets or confirms
+  the covering choice.
 - Claude Code and Codex plugins hold a session `Stop` once per uncheckpointed
   working task every 30 minutes (passing immediately when Lorebay is
   unreachable), and add a per-repository `/lorebay:stop-reminder [on|off]` /
@@ -125,6 +134,23 @@ that depends on a crate under `libs/rust/` can observe.
   space acceptance authority, show version-changed and already-decided
   conflicts without silently mutating stale forms, and keep `Earlier verdicts`
   and return context across attempts.
+- Agent sign-ins mint renewal-only bearer credentials (`POST
+  /v1/namespaces/{namespace}/sign-ins/current/renewal-token`) restricted to
+  extending held task claims (`POST
+  /v1/namespaces/{namespace}/sign-ins/current/claim-renewals`). Claude Code and
+  Codex plugins keep held task leases alive across long local work after their
+  15-minute access tokens expire without modifying harness OAuth credentials,
+  and stop immediately when the agent, space membership, sign-in, or sponsor is
+  revoked.
+- **Breaking (schema):** Adds `renewal_token_hash` (unique index
+  `agent_sign_in_renewal_token_hash_key`) and `renewal_token_generation`
+  (default `0`) columns to `agent_sign_in` in migration
+  `m20261201_04_create_agents`. Recreate development databases.
+- **Breaking (Web API, OpenAPI, MCP):** Removes `renew` from MCP `claim_task`
+  and removes `renew` and `session_id` from Web API `POST
+  /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim`; session lease
+  renewal uses `POST
+  /v1/namespaces/{namespace}/sign-ins/current/claim-renewals`.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
@@ -1139,6 +1165,22 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking (Agent Skill):** Updates `skill/lorebay/SKILL.md` (and aligns
+  `skill/README.md`) to place the content-as-data and recorded-approval rules
+  first, forbid running the `lorebay` CLI on the person's sign-in while the
+  CLI cannot act as the agent, drop committed repository space slugs in
+  Practice 1 in favor of plugin saved choices and `about`-line suggestions,
+  cancel already-started tasks in Practice 2 no-task cases (leaving Viewer
+  cascade cancellation unchanged), align Practices 3–4 with session-start
+  `tasks`, `rules`, `map`, and returned `done` next-attempt claims, state the
+  confirmed Knowledge proposal checkpoint order on active tasks (`open` `note`
+  item; `deliverables` auto-populates) and the no-reopen/no-checkpoint
+  `done`-task exception in Practices 5 and 11 (fixing `list_requests` to
+  `pending`/`resolved` and naming `revise_request`), add `link_file` and
+  shipped file reads (`list_files`, `get_file`, `get_file_url`) in Practice 6,
+  add `verify_task` and independent vs claimed passes in Practice 10, and add
+  review asking, people-only verdict rules, `failed`/`canceled` result
+  preservation, and the same-work rule in Practices 12–13.
 - **Breaking (MCP):** Separate MCP task operations replace `update_task` and
   split creation from planning: `start_task(space_id, title)` starts and holds
   a parentless Working task, `create_task(space_id, title, parent)` requires a

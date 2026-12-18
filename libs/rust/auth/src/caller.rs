@@ -165,6 +165,7 @@ async fn agent_namespace_boundary(
     .await?;
     if path.ends_with("/session-start")
         || path.ends_with("/join")
+        || path.ends_with("/sign-ins/current/renewal-token")
         || route.as_str().ends_with("/agents/{agent}/arrivals")
         || route.as_str().ends_with("/inbox/mark-read")
     {

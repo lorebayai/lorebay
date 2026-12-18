@@ -30,6 +30,8 @@ pub(super) enum AgentSignIn {
     PostsSource,
     RefreshExpiresAt,
     RefreshTokenHash,
+    RenewalTokenGeneration,
+    RenewalTokenHash,
     SoftwareVersion,
     SponsorPersonId,
     Table,

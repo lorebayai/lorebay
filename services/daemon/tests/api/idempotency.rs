@@ -589,3 +589,54 @@ async fn assert_account_replay_row(server: &Server, (tokens, method, path, body)
         .await;
     }
 }
+
+#[tokio::test]
+async fn web_api_claim_task_rejects_reused_key_after_reconnect() {
+    let server = api_helpers::two_people().await;
+    let person = server.tokens().await;
+    api_helpers::create_space(&server, &person, "Team").await;
+    let agent = server.authorize_agent("Harbor").await;
+    let parent = task_helpers::create(&server, &agent.tokens, "team", "Parent").await;
+    let planned = task_helpers::plan(&server, &agent.tokens, &parent, "Claimable").await;
+    let url = format!(
+        "{}/v1/namespaces/team/spaces/team/tasks/{}/claim",
+        server.api_base(),
+        planned["task_id"].as_str().unwrap()
+    );
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let resp = server
+            .client
+            .post(&url)
+            .bearer_auth(agent.tokens["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", &key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+    let reconnected = api_helpers::exchange_client_with(
+        &server,
+        &agent.client_id,
+        &person,
+        api_helpers::REDIRECT_URI,
+        Some(false),
+    )
+    .await;
+    api_helpers::join_agent_in_space(&server, &person, &reconnected, "team", "Harbor").await;
+    let reused = server
+        .client
+        .post(&url)
+        .bearer_auth(reconnected["access_token"].as_str().unwrap())
+        .header("Idempotency-Key", &key)
+        .send()
+        .await
+        .unwrap();
+    assert_problem(
+        reused,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await;
+    server.stop().await;
+}

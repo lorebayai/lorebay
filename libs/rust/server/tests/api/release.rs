@@ -1632,6 +1632,8 @@ post /v1/namespaces/{namespace}/requests/{request}/withdraw web_api public
 get /v1/namespaces/{namespace}/session-start web_api public
 get /v1/namespaces/{namespace}/sign-ins web_api public
 post /v1/namespaces/{namespace}/sign-ins oauth internal
+post /v1/namespaces/{namespace}/sign-ins/current/claim-renewals web_api public
+post /v1/namespaces/{namespace}/sign-ins/current/renewal-token web_api public
 get /v1/namespaces/{namespace}/sign-ins/{sign_in} web_api public
 post /v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect web_api public
 get /v1/namespaces/{namespace}/spaces web_api public
