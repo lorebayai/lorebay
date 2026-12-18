@@ -125,7 +125,7 @@ function EventTarget({
   );
 }
 
-function EventsLoading() {
+export function EventsLoading() {
   return (
     <div role="status">
       <Delayed className={styles.events}>

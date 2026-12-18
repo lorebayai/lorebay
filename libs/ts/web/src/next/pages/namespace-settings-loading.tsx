@@ -7,6 +7,7 @@ import { matchRoute, pageRoute, routes } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
+import { EventsLoading } from "../../views/people/audit-log/audit-log-view";
 import { RosterLoading } from "../../views/people/members/members-view";
 
 export default function NamespaceSettingsLoading() {
@@ -17,12 +18,17 @@ export default function NamespaceSettingsLoading() {
   const route = match ? pageRoute(match.id, pages) : undefined;
 
   const members = match?.id === "members" || match?.id === "member";
+  const auditLog = match?.id === "audit_log";
 
   return (
     <SettingsSection
       title={members ? "Members" : (route?.searchName ?? "Settings")}
     >
-      {members ? <RosterLoading phone={phone} /> : null}
+      {members ? (
+        <RosterLoading phone={phone} />
+      ) : auditLog && !phone ? (
+        <EventsLoading />
+      ) : null}
     </SettingsSection>
   );
 }

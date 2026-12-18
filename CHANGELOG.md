@@ -966,6 +966,8 @@ that depends on a crate under `libs/rust/` can observe.
   agents and Knowledge counts, search, and Create a space.
 - The web app serves an org's settings from the namespace menu, and Members
   with each person's record, where an admin changes a role or removes a person.
+- The web app serves an org's audit log to its admins, with filters kept in
+  the address and a CSV export through `GET /web/audit-events`.
 
 ### Changed
 
