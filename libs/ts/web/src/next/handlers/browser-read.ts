@@ -6,7 +6,7 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
-/** Answers a signed-in browser's read of a space's pages, refusing a repeated or invalid parameter. */
+/** Answers a signed-in browser's read of a surfaced space route, refusing a repeated or invalid parameter. */
 export async function browserRead<Schema extends z.ZodObject>(
   request: Request,
   schema: Schema,

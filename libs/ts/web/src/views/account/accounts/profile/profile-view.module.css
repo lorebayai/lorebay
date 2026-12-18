@@ -24,16 +24,24 @@
   overflow-wrap: anywhere;
 }
 
+.identity:not(:has(.photoAction)) h3 {
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
 .identityActions {
   display: contents;
 }
 
 :is(.photoAction, .editName, .rowAction) {
-  display: inline-flex;
-  align-items: center;
   min-block-size: var(--space-target-touch);
   max-inline-size: 100%;
   overflow-wrap: anywhere;
+}
+
+.profile:not([data-compact]) :is(.photoAction, .editName, .rowAction) {
+  display: inline-flex;
+  align-items: center;
 }
 
 .photoAction {
@@ -49,7 +57,7 @@
   justify-self: end;
 }
 
-.rowAction {
+.profile:not([data-compact]) .rowAction {
   justify-content: end;
   text-align: end;
 }
@@ -137,17 +145,28 @@
   padding-block-start: var(--space-sm);
 }
 
+.profile[data-compact] .identity:not(:has(.photoAction)) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--space-sm);
+  padding-block: var(--space-sm);
+}
+
 .profile[data-compact] .photoAction {
   min-block-size: var(--space-target-touch);
 }
 
-.profile[data-compact] .identityActions {
+.profile[data-compact] .identity:has(.photoAction) .identityActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   column-gap: var(--space-md);
   grid-column: 2;
   grid-row: 2;
+}
+
+.profile[data-compact] .record [data-slot="settings-row-content"] {
+  row-gap: var(--space-2xs);
+  padding-block: var(--space-xs);
 }
 
 .profile[data-compact] .identity + .editor {

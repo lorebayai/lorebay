@@ -1,0 +1,214 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useMemo, useRef, useState } from "react";
+
+import type {
+  ProfileAccount,
+  ProfileField,
+  ProfilePanel,
+  ProfileSave,
+} from "../../views/account/accounts/profile/model";
+import { ProfileView } from "../../views/account/accounts/profile/profile-view";
+import { newIdempotencyKey } from "../../shell/action-result";
+import { updateProfileAction } from "../actions/personal-settings";
+import { networkResult } from "./network-result";
+import { PersonalSection } from "./personal-section";
+
+function supportedTimeZones(current: string): readonly string[] {
+  const zones = [current, "UTC"];
+  try {
+    for (const zone of Intl.supportedValuesOf("timeZone")) {
+      zones.push(zone);
+    }
+  } catch {
+    // Hosts without full ICU still keep the current zone and UTC.
+  }
+  return [...new Set(zones)];
+}
+
+function savedMessage(field: ProfileField): string {
+  switch (field) {
+    case "name":
+      return "Name saved.";
+    case "username":
+      return "Username saved.";
+    case "zone":
+      return "Time zone saved.";
+    case "email":
+      return "Saved.";
+  }
+}
+
+export function SettingsProfileClient({
+  viewerId,
+  returnPath,
+  initialAccount,
+  usernameChange,
+  exportHref,
+}: {
+  viewerId: string;
+  returnPath: "/settings" | "/settings/profile";
+  initialAccount: ProfileAccount;
+  usernameChange: boolean;
+  exportHref?: string;
+}) {
+  const router = useRouter();
+  const [account, setAccount] = useState(initialAccount);
+  const [prevInitial, setPrevInitial] = useState(initialAccount);
+  if (prevInitial !== initialAccount) {
+    setPrevInitial(initialAccount);
+    setAccount(initialAccount);
+  }
+  const [panel, setPanel] = useState<ProfilePanel | null>(null);
+  const [save, setSave] = useState<ProfileSave>();
+  const pendingRetry = useRef<{ signature: string; key: string } | null>(null);
+  const submittingRef = useRef(false);
+
+  const editableFields = useMemo<readonly ProfileField[]>(
+    () => (usernameChange ? ["name", "username", "zone"] : ["name", "zone"]),
+    [usernameChange],
+  );
+  const timeZones = useMemo(
+    () => supportedTimeZones(account.zone),
+    [account.zone],
+  );
+
+  return (
+    <PersonalSection title="Profile">
+      {({ compact, offline, frame, guardChange, webBase }) => {
+        const handlePanelChange = (next: ProfilePanel | null) => {
+          if (offline && next !== null) {
+            guardChange(() => {})();
+            return;
+          }
+          if (next !== panel) pendingRetry.current = null;
+          setPanel(next);
+          if (save?.state === "error" && next !== save.field) {
+            setSave(undefined);
+          } else if (next !== null && save?.state === "saved") {
+            setSave(undefined);
+          }
+        };
+
+        const handleSaveField = guardChange(
+          (field: ProfileField, value: string) => {
+            if (submittingRef.current) return;
+            if (!editableFields.includes(field)) return;
+            if (value === account[field]) {
+              pendingRetry.current = null;
+              setPanel(null);
+              setSave(undefined);
+              return;
+            }
+            const previousUsername = account.username;
+            const patch =
+              field === "name"
+                ? { name: value }
+                : field === "username"
+                  ? { username: value }
+                  : { time_zone: value };
+            const signature = JSON.stringify(patch);
+            const idempotencyKey =
+              pendingRetry.current?.signature === signature
+                ? pendingRetry.current.key
+                : newIdempotencyKey();
+
+            submittingRef.current = true;
+            setSave({ field, state: "saving" });
+            void networkResult(
+              () =>
+                updateProfileAction({
+                  viewerId,
+                  idempotencyKey,
+                  returnPath,
+                  ...patch,
+                }),
+              "We couldn’t save your profile. Try again.",
+            )
+              .then((result) => {
+                if (result.ok) {
+                  pendingRetry.current = null;
+                  setAccount({
+                    id: result.value.id,
+                    name: result.value.name,
+                    username: result.value.username,
+                    email: result.value.email ?? "",
+                    zone: result.value.time_zone,
+                    photo: undefined,
+                  });
+                  setPanel(null);
+                  setSave({
+                    field,
+                    state: "saved",
+                    message: savedMessage(field),
+                  });
+                  const currentUrl = new URL(window.location.href);
+                  if (
+                    result.value.username !== previousUsername &&
+                    currentUrl.searchParams.get("namespace") ===
+                      previousUsername
+                  ) {
+                    currentUrl.searchParams.set(
+                      "namespace",
+                      result.value.username,
+                    );
+                    router.replace(currentUrl.href);
+                  } else {
+                    router.refresh();
+                  }
+                  return;
+                }
+                if (result.code === "unavailable") {
+                  pendingRetry.current = { signature, key: idempotencyKey };
+                } else {
+                  pendingRetry.current = null;
+                }
+                setSave({
+                  field,
+                  state: "error",
+                  message:
+                    result.detail ??
+                    "We couldn’t save your profile. Try again.",
+                  suggestion:
+                    "suggestion" in result ? result.suggestion : undefined,
+                });
+              })
+              .catch(() => {
+                pendingRetry.current = { signature, key: idempotencyKey };
+                setSave({
+                  field,
+                  state: "error",
+                  message: "We couldn’t save your profile. Try again.",
+                });
+              })
+              .finally(() => {
+                submittingRef.current = false;
+              });
+          },
+        );
+
+        return (
+          <ProfileView
+            frame={frame}
+            webBase={webBase}
+            compact={compact}
+            state={offline ? "offline-cached" : "ready"}
+            account={account}
+            editableFields={editableFields}
+            save={save}
+            panel={panel}
+            onPanelChange={handlePanelChange}
+            timeZones={timeZones}
+            onDismissZoneOffer={() => {}}
+            onSaveField={handleSaveField}
+            exportHref={exportHref}
+            onRetry={() => {
+              router.refresh();
+            }}
+          />
+        );
+      }}
+    </PersonalSection>
+  );
+}

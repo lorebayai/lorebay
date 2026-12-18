@@ -56,3 +56,14 @@
   width: min(100%, 338px);
   margin-inline: auto;
 }
+
+.plainSample {
+  max-inline-size: var(--side-panel-width);
+  padding: var(--space-sm);
+  background: var(--color-surface-sunken);
+}
+
+.plainParagraph {
+  margin: 0;
+  font: var(--type-body-md);
+}

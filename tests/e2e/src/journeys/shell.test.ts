@@ -41,14 +41,19 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await expect(menu).toBeHidden();
   });
 
-  await test.step("Settings addresses keep one shell and their existing notice or refusal", async () => {
+  await test.step("Settings addresses keep one shell and their served view, notice or refusal", async () => {
     let permissions: ReadonlySet<string> | undefined;
     let checkedPermissionNeeds = false;
     let canReadPermissions = false;
     const rows = [
-      ["/settings", "profile"],
-      ["/settings/profile", "profile"],
-      ["/settings/security", "sign_in_security"],
+      ["/settings", "profile", undefined, "Profile"],
+      ["/settings/profile", "profile", undefined, "Profile"],
+      [
+        "/settings/security",
+        "sign_in_security",
+        undefined,
+        "Sign-in & security",
+      ],
       ["/settings/notifications", "notifications"],
       ["/settings/appearance", "appearance"],
       ["/settings/tokens", "tokens"],
@@ -64,7 +69,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       [`/${org.slug}/settings/audit-log`, "audit_log", "read_audit_log"],
       [`/${org.slug}/settings/agents`, "agent_registry", "manage_agents"],
     ] as const;
-    for (const [path, surface, permission] of rows) {
+    for (const [path, surface, permission, servedHeading] of rows) {
       if (permission && discovery.surfaces.includes(surface)) {
         if (!checkedPermissionNeeds) {
           canReadPermissions = await needsWithRefusals(
@@ -92,6 +97,14 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         !permissions?.has(permission)
       )
         await expectGenericPage(signedIn);
+      else if (servedHeading && discovery.surfaces.includes(surface))
+        await expect(
+          signedIn.getByRole("heading", {
+            name: servedHeading,
+            exact: true,
+            level: 1,
+          }),
+        ).toBeVisible();
       else await expectLinkNotice(signedIn);
     }
     await openInbox(signedIn, web, org.slug, org.name);

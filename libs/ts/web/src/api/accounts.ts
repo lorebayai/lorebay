@@ -73,6 +73,19 @@ export const getProfile = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const changeProfile = {
+  method: "PATCH",
+  path: "/v1/me/profile",
+  input: z.object({
+    name: z.string().optional(),
+    username: z.string().optional(),
+    time_zone: z.string().optional(),
+  }),
+  answer: profile.extend({ outcome: done }),
+  surface: "profile",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const getAppearance = {
   method: "GET",
   path: "/v1/me/appearance",
@@ -121,6 +134,31 @@ export const createSession = {
     expires_at: timestamp.optional(),
   }),
   surface: "sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const sessionDevice = z.object({
+  browser: z.string().nullable(),
+  system: z.string().nullable(),
+  last_signed_in_at: z.string(),
+  current: z.boolean(),
+  session: z.string().nullable(),
+});
+
+export type SessionDevice = z.infer<typeof sessionDevice>;
+
+export const listSessions = {
+  method: "GET",
+  path: "/v1/me/sessions",
+  input: z.object({
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(sessionDevice),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "sign_in_security",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
