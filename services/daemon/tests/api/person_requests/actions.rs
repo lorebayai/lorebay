@@ -693,7 +693,7 @@ async fn task_result_changes_stale_requests_through_http_reads() {
     call(
         &server,
         &agent,
-        "update_task",
+        "change_task",
         json!({"task_id":task["task_id"],"result":{"headline":"First result"}}),
     )
     .await;
@@ -705,7 +705,7 @@ async fn task_result_changes_stale_requests_through_http_reads() {
     call(
         &server,
         &agent,
-        "update_task",
+        "change_task",
         json!({"task_id":task["task_id"],"result":{"headline":"Newer result"}}),
     )
     .await;

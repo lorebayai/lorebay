@@ -392,7 +392,7 @@ const sharedRoutes = {
     audience: { permission: "read_audit_log" },
     frame: "shell",
     nav: "namespace_settings",
-    hints: ["audit", "agents", "members", "spaces"],
+    hints: ["audit", "agents", "members", "spaces", "tenant"],
     searchName: "Audit log",
   },
   agent_registry: {

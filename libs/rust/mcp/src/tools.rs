@@ -1,8 +1,8 @@
 use lorebay_core::{
-    AcceptTaskInput, CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, DeclineTaskInput,
-    FileStreams, LibraryState, ListedDirectoryPerson, Page, ReturnTaskInput, TaskError, TaskGroups,
-    TaskRead, TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation,
-    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    AcceptTaskInput, CallTarget, Caller, DEFAULT_PAGE_SIZE, DeclineTaskInput, FileStreams,
+    LibraryState, ListedDirectoryPerson, Page, ReturnTaskInput, TaskError, TaskGroups, TaskRead,
+    TaskTarget, TaskTitle, TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task,
+    add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_arrivals,
     list_directory_people, list_space_members, list_spaces, list_task_groups, plan_task,
     read_checkpoint, read_review_outcome, read_space, read_task_by_id, read_task_history,
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::arguments::{Arguments, TaskUpdate};
+use super::arguments::Arguments;
 use super::catalog::ToolName;
 use super::error::ToolError;
 use super::idempotency::{Written, first_id, record_id, recorded, recorded_ids, write_once};
@@ -38,30 +38,19 @@ pub(super) async fn call(
         ToolName::AskApproval | ToolName::AskQuestion => {
             return knowledge::ask(state, caller, name, &arguments).await;
         }
+        ToolName::StartTask => start(state, caller, &arguments).await,
         ToolName::CreateTask => create(state, caller, &arguments).await,
+        ToolName::ChangeTask => change(state, caller, &arguments).await,
+        ToolName::FinishTask => finish(state, caller, &arguments).await,
+        ToolName::CancelTask => cancel(state, caller, &arguments).await,
         ToolName::ClaimTask => hold(state, caller, &arguments).await,
         ToolName::ReviewTask => review(state, caller, &arguments).await,
-        ToolName::AcceptTask => verdict(state, caller, &arguments, name).await,
-        ToolName::ReturnTask => verdict(state, caller, &arguments, name).await,
-        ToolName::DeclineTask => verdict(state, caller, &arguments, name).await,
-        ToolName::VerifyTask => verify(state, caller, &arguments).await,
-        ToolName::UpdateTask => update(state, caller, &arguments).await,
-        ToolName::ListTasks => {
-            let query = arguments.tasks()?;
-            let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
-            groups_response(
-                list_task_groups(state, caller, &arguments.id("space_id")?, options, query).await?,
-            )
+        ToolName::AcceptTask | ToolName::ReturnTask | ToolName::DeclineTask => {
+            verdict(state, caller, &arguments, name).await
         }
-        ToolName::GetTask => task_response(
-            read_task_by_id(
-                state,
-                caller,
-                &arguments.string("task_id")?,
-                arguments.include(caller)?,
-            )
-            .await?,
-        ),
+        ToolName::VerifyTask => verify(state, caller, &arguments).await,
+        ToolName::ListTasks => tasks(state, caller, &arguments).await,
+        ToolName::GetTask => task(state, caller, &arguments).await,
         ToolName::GetTaskHistory => history(state, caller, &arguments).await,
         ToolName::AddCheckpoint => append(state, caller, &arguments).await,
         ToolName::UploadAgentFile => files::upload(state, streams, caller, &arguments).await,
@@ -191,15 +180,32 @@ async fn space(
     Ok(result)
 }
 
+async fn start(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    start_or_plan(state, caller, arguments, None).await
+}
+
 async fn create(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
+    let parent = arguments.string("parent")?;
+    start_or_plan(state, caller, arguments, Some(parent)).await
+}
+
+async fn start_or_plan(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+    parent: Option<String>,
+) -> Result<Value, ToolError> {
     let title = TaskTitle::try_from(arguments.string("title")?)
         .map_err(|error| ToolError::task_text("title", error))?;
     let space = arguments.id("space_id")?;
-    let parent = arguments.optional_string("parent");
     let operation = if parent.is_some() {
         WriteOperation::CreateTask
     } else {
@@ -207,12 +213,13 @@ async fn create(
     };
     let call = arguments.write_call(caller, operation, CallTarget::Space(&space));
     let written = write_once(state, call, async |write| {
-        let task = if let Some(parent) = parent.as_deref() {
+        let created = if let Some(parent) = parent.as_deref() {
             plan_task(write, caller, &space, parent, title).await?
         } else {
             create_task(write, caller, &space, title).await?
         };
-        let id = task_record(task.task_id.expose())?;
+        let id = task_record(created.task_id.expose())?;
+        let task = created.into_task_write(write, caller).await?;
         Ok::<_, ToolError>((task, recorded(id)))
     })
     .await?;
@@ -220,43 +227,102 @@ async fn create(
         Written::First(task) => task,
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
-            let read = read_task_by_id(state, caller, &encode_task_id(id), None).await?;
-            CreatedTask {
-                claim: read.task.claim,
+            TaskWrite {
+                read: read_task_by_id(state, caller, &encode_task_id(id), None).await?,
                 removed: Vec::new(),
-                parent: read.task.parent,
-                task_title: read.task.title,
-                key: read.task.key,
-                task_id: read.task.task_id,
+                say: None,
             }
         }
     };
-    value(task)
+    task_write_response(task)
 }
 
-async fn update(
+async fn change(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let update = arguments.task_update()?;
-    let operation = match &update {
-        TaskUpdate::Cancel(_) => WriteOperation::CancelTask,
-        TaskUpdate::Change(_) => WriteOperation::ChangeTask,
-        TaskUpdate::Finish(_) => WriteOperation::FinishTask,
-    };
+    let changes = arguments.change_task()?;
     let read = write_task(
         state,
         caller,
         arguments,
-        operation,
-        async |write: &mut Write<'_>, target: TaskTarget<'_>| match update {
-            TaskUpdate::Cancel(input) => cancel_task(write, caller, target, input).await,
-            TaskUpdate::Change(changes) => change_task(write, caller, target, changes).await,
-            TaskUpdate::Finish(input) => finish_task(write, caller, target, input).await,
+        WriteOperation::ChangeTask,
+        async |write: &mut Write<'_>, target: TaskTarget<'_>| {
+            change_task(write, caller, target, changes).await
         },
     )
     .await?;
+    task_write_response(read)
+}
+
+async fn finish(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = arguments.finish_task()?;
+    let read = write_task(
+        state,
+        caller,
+        arguments,
+        WriteOperation::FinishTask,
+        async |write: &mut Write<'_>, target: TaskTarget<'_>| {
+            finish_task(write, caller, target, input).await
+        },
+    )
+    .await?;
+    task_write_response(read)
+}
+
+async fn cancel(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = arguments.cancel_task()?;
+    let read = write_task(
+        state,
+        caller,
+        arguments,
+        WriteOperation::CancelTask,
+        async |write: &mut Write<'_>, target: TaskTarget<'_>| {
+            cancel_task(write, caller, target, input).await
+        },
+    )
+    .await?;
+    task_write_response(read)
+}
+
+async fn tasks(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let query = arguments.tasks()?;
+    let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
+    groups_response(
+        list_task_groups(state, caller, &arguments.id("space_id")?, options, query).await?,
+    )
+}
+
+async fn task(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    task_response(
+        read_task_by_id(
+            state,
+            caller,
+            &arguments.string("task_id")?,
+            arguments.include(caller)?,
+        )
+        .await?,
+    )
+}
+
+fn task_write_response(read: TaskWrite) -> Result<Value, ToolError> {
     let TaskWrite { read, removed, say } = read;
     let task_title = read.task.title.clone();
     let mut response = task_response(read)?;

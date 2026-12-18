@@ -93,6 +93,7 @@ const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
   namespace: ["spaces", "knowledge", "requests", "members", "agents"],
   members: ["members", "agents"],
   member: ["members", "agents"],
+  audit_log: ["spaces", "members", "agents"],
   my_agents: ["tasks"],
   agent: ["tasks"],
   agent_registry: ["requests"],

@@ -100,7 +100,7 @@ async fn wait_for_review(server: &Server, peer: &Value, task: &Value) -> Value {
     let repeated = call(
         server,
         peer,
-        "update_task",
+        "change_task",
         json!({"task_id":task["task_id"],"title":"Continued research"}),
     )
     .await;

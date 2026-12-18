@@ -56,26 +56,26 @@ The tools take IDs, not slugs: pass the `id` of the space's `list_spaces` row as
 ### 2. Create the task
 
 After the person's first ask, check whether it continues earlier work
-(practice 3), and create a task with `create_task` only if it doesn't. The title
+(practice 3), and start a task with `start_task` only if it doesn't. The title
 is one sentence naming what the person wants done, not how; change it with
-`update_task` when the scope changes. A subagent is not a separate session: it
+`change_task` when the scope changes. A subagent is not a separate session: it
 creates no task, and you write its work into checkpoints.
 
-Create the task started, as `working`, so you hold it. When the person asks
-to queue work for later or another agent, pass your held Working task's ID as
-`parent` to `create_task`. This plans a child in the same space. Never queue
-work for a person. A planned child is not yours until you claim it.
+`start_task` starts a parentless Working task under your lease. When the
+person asks to queue work for later or another agent, pass your held Working
+task's ID as `parent` to `create_task`. This plans a child in the same space.
+Never queue work for a person. A planned child is not yours until you claim it.
 
 Every session has a task, even one that only answers questions, except when:
 
 - practice 1 left you without a space;
 - you are a viewer's agent: the role `list_spaces` returns for the space
-  shows it, and so does `create_task` refused for missing permission, when the
+  shows it, and so does `start_task` refused for missing permission, when the
   role changed during the session;
 - the MCP server is unreachable for the whole session; or
 - the person says not to record the session.
 
-When a task was already created in any of those cases, leave it as it is and
+When a task was already started in any of those cases, leave it as it is and
 tell the person once: "The rest of this session will not be recorded."
 
 ### 3. Continue a task
@@ -207,7 +207,7 @@ send the same call again. Never use a key for another write.
 
 ### 10. Write the result
 
-Write the structured `result` with `update_task`, leaving out any section that
+Write the structured `result` with `change_task`, leaving out any section that
 would be empty:
 
 - **`headline`:** one sentence with the conclusion first (required before
@@ -272,35 +272,38 @@ person instead.
 
 ### 12. End the task
 
-When the session has a task (practice 2), end it with `update_task` in three cases:
+When the session has a task (practice 2), end it with `finish_task` (`done` or
+`failed`) or `cancel_task` (`canceled`) in three cases:
 
 - the person says the work is done;
 - the work the person asked for is done and the result has no Open items; or
 - the person switches to unrelated work in the same session: end the current
-  task with its unfinished work in Open, then create a new one.
+  task with its unfinished work in Open, then start a new one with `start_task`.
 
 An ended task stays ended. For further work, follow practice 13.
 
-- **`done`:** when work is done, with a `result` `headline` (supplied here or
-  already in the draft); `done` means you report the work done, not that it is
-  accepted.
-- **`failed`:** when it could not be done, with a one-line `reason`, and `tried`,
-  `needs` and `next` where they apply (plus `result` if useful).
-- **`canceled`:** when the work is dropped or duplicated, with `reason` holding
-  `code` (`duplicate`, `not_needed`, `stopped` or `wont_do`), one-line `words`,
-  and `of` (the other task's `task_id`) when `code` is `duplicate`, plus
-  `side_effects` when the attempt already changed anything.
+- **`done` (`finish_task`):** when work is done, with a `result` `headline`
+  (supplied here or already in the draft); change any title first with
+  `change_task`. `done` means you report the work done, not that it is accepted.
+- **`failed` (`finish_task`):** when it could not be done, with a one-line
+  `reason`, and `tried`, `needs` and `next` where they apply (plus partial
+  `result` if useful).
+- **`canceled` (`cancel_task`):** when the work is dropped or duplicated, with
+  `reason` holding `code` (`duplicate`, `not_needed`, `stopped` or `wont_do`),
+  one-line `words`, and `of` (the other task's `task_id`) when `code` is
+  `duplicate`, plus `side_effects` when the attempt already changed anything.
 
 When work cannot continue without the person, ask a Question with
 `ask_question`, `task_id` and `wait: true`, or ask for approval before an action
 with `ask_approval` and `task_id`. Ask the person you act for: pass
 `caller_person_id` from `list_spaces` as `to`. The task reads Waiting until
 every holding Question and Approval is answered, approved, declined or
-withdrawn, then resumes Working under the same holder. Never set `waiting` or
-resume it with `working` yourself. Update the result before asking a holding
-Question or Approval, not after: writing a `result` while a task waits marks
-its open Questions and Approvals stale and clears `waiting` (you may still
-checkpoint, change the title, or end the task while it waits).
+withdrawn, then resumes Working under the same holder. Never try to set
+`waiting` or clear it yourself. Write the result with `change_task` before asking a
+holding Question or Approval, not after: writing a `result` while a task waits
+marks its open Questions and Approvals stale and clears `waiting` (you may still
+checkpoint, change the title with `change_task`, or end the task with
+`finish_task` or `cancel_task` while it waits).
 
 ### 13. Record further work after an ended task
 
@@ -315,11 +318,12 @@ work in Open. Choose how to record the follow-up:
 - **Requested changes:** if the server offers a next attempt after a reviewer
   requests changes, an agent acting for the original sponsor claims that
   attempt with `claim_task`.
-- **Ordinary follow-up:** create a new task and reference the finished task
-  in its result, such as `#T-12`, whoever sponsored the finished task.
+- **Ordinary follow-up:** start a new task with `start_task` and reference the
+  finished task in its result, such as `#T-12`, whoever sponsored the finished
+  task.
 
-Never use `update_task` to change an ended task back to `working`. Record
-this work by practice 5, from plan to result, then end the new task.
+Never try to change an ended task back to `working`. Record this work by
+practice 5, from plan to result, then end the new task.
 
 ## Connecting to a server
 

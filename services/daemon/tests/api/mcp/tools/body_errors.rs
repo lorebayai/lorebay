@@ -13,9 +13,13 @@ const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malf
 const FAILED: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario covers every invalid task creation body"
+)]
 async fn create_task_names_invalid_body_fields() {
     let (server, person, agent) = setup().await;
-    let target = ("create_task", Method::POST, tasks_path());
+    let target = ("start_task", Method::POST, tasks_path());
     let body = json!({"space_id":server.space_id()});
     assert_nul_task_body(&server, &agent, target, body, "title").await;
     for (body, field, code, message) in [
@@ -25,12 +29,6 @@ async fn create_task_names_invalid_body_fields() {
             "title",
             "invalid",
             "`title` must be a string.",
-        ),
-        (
-            json!({"title":"Valid", "parent":false}),
-            "parent",
-            "invalid",
-            "`parent` must be a string.",
         ),
         (
             json!({"title":"Valid", "unknown":"private-sentinel"}),
@@ -47,7 +45,7 @@ async fn create_task_names_invalid_body_fields() {
     ] {
         let mut arguments = body.clone();
         arguments["space_id"] = json!(server.space_id());
-        let error = call_error(&server, &agent, "create_task", arguments).await;
+        let error = call_error(&server, &agent, "start_task", arguments).await;
         assert_error(&error, field, code, message);
         let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
         assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
@@ -56,6 +54,14 @@ async fn create_task_names_invalid_body_fields() {
         &server,
         &agent,
         "create_task",
+        json!({"space_id":server.space_id(), "title":"Valid", "parent":false}),
+    )
+    .await;
+    assert_error(&error, "parent", "invalid", "`parent` must be a string.");
+    let error = call_error(
+        &server,
+        &agent,
+        "start_task",
         json!({"planned":1, "unknown":true}),
     )
     .await;
@@ -181,13 +187,13 @@ async fn propose_knowledge_names_wrongly_typed_body_fields() {
 }
 
 #[tokio::test]
-async fn update_task_names_invalid_body_fields() {
+async fn change_task_names_invalid_body_fields() {
     let (server, person, agent) = setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
     let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
     let body = json!({"task_id":task["task_id"]});
-    let update = ("update_task", Method::PATCH, path.clone());
+    let update = ("change_task", Method::PATCH, path.clone());
     assert_nul_task_body(&server, &agent, update, body.clone(), "result.next").await;
     let checkpoint = (
         "add_checkpoint",
@@ -217,7 +223,7 @@ async fn update_task_names_invalid_body_fields() {
     ] {
         let mut arguments = changes.clone();
         arguments["task_id"] = task["task_id"].clone();
-        let error = call_error(&server, &agent, "update_task", arguments).await;
+        let error = call_error(&server, &agent, "change_task", arguments).await;
         assert_error(&error, field, code, detail);
         let response = request(&server, &agent, Method::PATCH, &path, changes).await;
         let problem = assert_problem(response, http_status, http_code).await;
@@ -228,7 +234,7 @@ async fn update_task_names_invalid_body_fields() {
     let error = call_error(
         &server,
         &agent,
-        "update_task",
+        "change_task",
         json!({"title":"Must not apply"}),
     )
     .await;
@@ -238,10 +244,10 @@ async fn update_task_names_invalid_body_fields() {
 }
 
 #[tokio::test]
-async fn create_task_reports_body_when_json_is_not_object() {
+async fn start_task_reports_body_when_json_is_not_object() {
     let (server, person, agent) = setup().await;
     let mut body = request_body("tools/call", NEWEST_VERSION);
-    body["params"]["name"] = json!("create_task");
+    body["params"]["name"] = json!("start_task");
     let missing = server
         .client
         .post(format!("http://{}{}", server.address, mcp_path()))
@@ -249,7 +255,7 @@ async fn create_task_reports_body_when_json_is_not_object() {
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, NEWEST_VERSION)
         .header("mcp-method", "tools/call")
-        .header("mcp-name", "create_task")
+        .header("mcp-name", "start_task")
         .json(&body)
         .send()
         .await
@@ -264,7 +270,7 @@ async fn create_task_reports_body_when_json_is_not_object() {
             {"field":"title", "code":"required", "detail":"`title` is required."}
         ])
     );
-    let error = call_error(&server, &agent, "create_task", Value::Null).await;
+    let error = call_error(&server, &agent, "start_task", Value::Null).await;
     assert_eq!(
         error["errors"],
         missing["result"]["structuredContent"]["errors"]
@@ -274,7 +280,7 @@ async fn create_task_reports_body_when_json_is_not_object() {
         let problem =
             assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
         assert!(!problem.to_string().contains("private-sentinel"));
-        let result = invoke(&server, &agent, "create_task", body, NEWEST_VERSION).await;
+        let result = invoke(&server, &agent, "start_task", body, NEWEST_VERSION).await;
         assert_eq!(result["isError"], true);
         assert_error(
             &result["structuredContent"],
