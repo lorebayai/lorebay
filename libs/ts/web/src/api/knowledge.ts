@@ -271,15 +271,22 @@ const spaceRequest = z.object({
   key: nullableStr,
   kind: z.string(),
   status: requestStatus,
+  cause: nullableStr.optional(),
+  reason: nullableStr.optional(),
   requested_by: z.string(),
   requester_agent_name: nullableStr,
   waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
   target: requestRef.nullable(),
+  task: z
+    .object({ task_id: z.string(), key: z.string() })
+    .nullable()
+    .optional(),
   proposals: z.array(knowledgeProposal),
   decisions: opList,
   created_at: time,
 });
 const spaceRequestDetail = spaceRequest.extend({
+  from_task_key: nullableStr.optional(),
   decided_by: nullableStr,
   decided_at: time.nullable(),
 });

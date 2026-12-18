@@ -61,6 +61,7 @@ import {
   type FormDraft,
   type FormMode,
 } from "./review-change-actions";
+import { WithdrawnMeta, WithdrawnOutcome } from "./review-withdrawn";
 import {
   ChangeEvidence,
   ResultPreview,
@@ -303,9 +304,14 @@ export function FocusedReview({
   const viewer = proposal.condition === "viewer";
   const pending = decidedElsewhere
     ? []
-    : changes.filter(({ id, stale }) => !stale && !decisions[id]);
+    : changes.filter(
+        ({ id, stale, withdrawn }) => !stale && !withdrawn && !decisions[id],
+      );
   const stale = changes.filter((change) => change.stale);
-  const reviewable = changes.filter((change) => !change.stale);
+  const withdrawnChanges = changes.filter((change) => change.withdrawn);
+  const reviewable = changes.filter(
+    (change) => !change.stale && !change.withdrawn,
+  );
   const declined = changes.filter(
     ({ id }) => decisions[id]?.kind === "declined",
   ).length;
@@ -361,6 +367,9 @@ export function FocusedReview({
   const receipt = [
     approved ? `${String(approved)} approved` : "",
     declined ? `${String(declined)} declined` : "",
+    withdrawnChanges.length
+      ? `${String(withdrawnChanges.length)} withdrawn`
+      : "",
     stale.length ? `${String(stale.length)} needs redoing` : "",
   ]
     .filter(Boolean)
@@ -894,7 +903,10 @@ export function FocusedReview({
     </CapabilityLine>
   );
   function changeFoot(change: Change) {
-    return viewer && !decisions[change.id] && !change.stale ? (
+    return viewer &&
+      !decisions[change.id] &&
+      !change.stale &&
+      !change.withdrawn ? (
       viewerFoot
     ) : (
       <ReviewChangeActions change={change} {...actions} />
@@ -1168,6 +1180,7 @@ export function FocusedReview({
 
   if (decidedElsewhere) {
     const settlement = proposal.settlement;
+    const withdrawal = proposal.withdrawal;
     const outcome = settlement ? (
       <>
         <Avatar size="sm" aria-hidden="true">
@@ -1185,27 +1198,48 @@ export function FocusedReview({
           {reference}
           {byline}
           <Heading {...headingProps} className={css.decisionTitle}>
-            {phone && single ? "Review complete" : outcome}
+            {withdrawal
+              ? "Withdrawn"
+              : phone && single
+                ? "Review complete"
+                : outcome}
           </Heading>
-          {phone && single && <p className={css.decisionTitle}>{outcome}</p>}
-          {settlement && (
-            <time className={css.meta} dateTime={settlement.isoDate}>
-              {settlement.date}
-            </time>
+          {!withdrawal && phone && single && (
+            <p className={css.decisionTitle}>{outcome}</p>
+          )}
+          {withdrawal && (
+            <p className={css.outcome} role="status">
+              <WithdrawnOutcome withdrawal={withdrawal} />
+            </p>
+          )}
+          {withdrawal ? (
+            <WithdrawnMeta withdrawal={withdrawal} className={css.meta} />
+          ) : (
+            settlement && (
+              <time className={css.meta} dateTime={settlement.isoDate}>
+                {settlement.date}
+              </time>
+            )
           )}
           {commentsLauncher}
         </header>
         {commentsPanel || (
           <>
-            {changes.map((change) => (
-              <MarkdownView
-                key={change.id}
-                markdown={change.after}
-                entries={links}
-                variant="compact"
-                headingLevel={3}
-              />
-            ))}
+            {changes.map((change) =>
+              change.after ? (
+                <MarkdownView
+                  key={change.id}
+                  markdown={change.after}
+                  entries={links}
+                  variant="compact"
+                  headingLevel={3}
+                />
+              ) : change.kind === "remove" ? (
+                <p key={change.id} className={css.meta}>
+                  Proposed removal of {change.title}.
+                </p>
+              ) : null,
+            )}
             {rationale}
           </>
         )}
@@ -1235,6 +1269,7 @@ export function FocusedReview({
                 decisions[change.id],
                 ownParty ? undefined : isViewed(change.id),
                 change.stale,
+                Boolean(change.withdrawn),
               );
               return (
                 <li key={change.id}>
@@ -1280,6 +1315,7 @@ export function FocusedReview({
       decisions[phoneChange.id],
       ownParty ? undefined : isViewed(phoneChange.id),
       phoneChange.stale,
+      Boolean(phoneChange.withdrawn),
     );
     const kind = changeKinds[phoneChange.kind];
     const followingChange = changes[phoneIndex + 1];
@@ -1439,6 +1475,7 @@ export function FocusedReview({
                       decisions[change.id],
                       ownParty ? undefined : isViewed(change.id),
                       change.stale,
+                      Boolean(change.withdrawn),
                     )}
                   />
                 </AccordionTrigger>

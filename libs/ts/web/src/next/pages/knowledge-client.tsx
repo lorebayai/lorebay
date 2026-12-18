@@ -1162,6 +1162,8 @@ function KnowledgeWorkspace({
       if (!outcome.ok) {
         if (outcome.code === "knowledge.proposal_changed") {
           setRevisedProposals((previous) => new Set(previous).add(proposal.id));
+        } else if (outcome.code === "request.already_withdrawn") {
+          router.refresh();
         }
         return finishWriteFailure(
           outcome,

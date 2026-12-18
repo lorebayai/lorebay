@@ -239,7 +239,8 @@ function KnowledgeReview({
       return {
         proposal,
         count: proposal.changes.filter(
-          (change) => !change.stale && !standing[change.id],
+          (change) =>
+            !change.stale && !change.withdrawn && !standing[change.id],
         ).length,
       };
     })

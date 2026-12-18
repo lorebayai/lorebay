@@ -8,6 +8,24 @@ export type ReviewEntryIntent = {
   changeId: string;
 };
 
+/** Who withdrew a proposal or request, why, when, and who was notified. */
+export interface ProposalWithdrawal {
+  /** Product or system cause sentence when the product withdrew it. */
+  cause?: string;
+  /** Asking agent notified of a product withdrawal (renders `"<agent> was told."`). */
+  told?: string;
+  /** Actor named in withdrawal provenance or `"<actor> withdrew ..."` when known. */
+  by?: string;
+  /** Request key shown in the outcome sentence when withdrawn manually (e.g. `"R-12"`). */
+  requestKey?: string;
+  /** Formatted 24-hour clock time in the reader's zone (e.g. `"11:02"`). */
+  clock?: string;
+  /** Formatted calendar date outside today in the reader's zone (e.g. `"Nov 25"`). */
+  date?: string;
+  /** ISO timestamp for semantic `<time dateTime>`. */
+  isoDate?: string;
+}
+
 export interface ReviewChange {
   id: string;
   title: string;
@@ -30,6 +48,8 @@ export interface ReviewChange {
   body?: string;
   /** The folder the entry sits in once approved. */
   folderPath?: readonly string[];
+  /** Populated when an individual change inside an active batch was withdrawn. */
+  withdrawn?: ProposalWithdrawal;
   revision?: string;
   stepUp?: { href?: string };
 }
@@ -61,6 +81,8 @@ export interface ReviewProposal {
     date: string;
     isoDate: string;
   };
+  /** Withdrawal details when the request or every proposal in it was withdrawn. */
+  withdrawal?: ProposalWithdrawal;
 }
 
 export function reversalApplies(
@@ -237,11 +259,13 @@ export function proposalRevision(proposal: ReviewProposal) {
     proposal.id,
     proposal.condition ?? "",
     proposal.erasure ? "erased" : "",
+    proposal.withdrawal ? "withdrawn" : "",
     ...proposal.changes.flatMap((change) => [
       change.id,
       change.kind,
       change.stale ? "stale" : "",
       ...(change.staleReason ? [change.staleReason] : []),
+      change.withdrawn ? "withdrawn" : "",
       changeRevision(change),
       change.before,
       change.after,
@@ -256,8 +280,10 @@ export function changeStatus(
   decision: Decision | undefined,
   viewed: boolean | undefined,
   stale?: boolean,
+  withdrawn?: boolean,
 ) {
   if (stale) return "Needs redoing";
+  if (withdrawn) return "Withdrawn";
   if (decision?.kind === "declined") return "Declined";
   if (
     decision?.after !== undefined ||

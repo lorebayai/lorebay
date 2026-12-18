@@ -21,6 +21,7 @@ import {
 import type {
   Decision,
   Decisions,
+  ProposalWithdrawal,
   ReviewChange,
   ReviewProposal,
 } from "../views/spaces/knowledge/review/review-model";
@@ -169,6 +170,68 @@ function mapDecision(
           },
         }
       : {}),
+  };
+}
+
+function sameDayInZone(iso: string, timeZone: string, nowMs: number): boolean {
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone });
+  return format.format(new Date(iso)) === format.format(new Date(nowMs));
+}
+
+function withdrawalClock(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(new Date(iso));
+}
+
+function sentenceCase(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  const capped = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return /[.!?]$/.test(capped) ? capped : `${capped}.`;
+}
+
+function withdrawalCause(req: SpaceRequestDetail): string | undefined {
+  const reason = req.reason?.trim();
+  if (reason) return sentenceCase(reason);
+  if (!req.cause) return undefined;
+  if (req.cause === "task_ended") {
+    const taskKey = req.task?.key ?? req.from_task_key;
+    return sentenceCase(taskKey ? `${taskKey} ended` : "Task ended");
+  }
+  return sentenceCase(req.cause.replaceAll("_", " "));
+}
+
+function mapWithdrawal(
+  req: SpaceRequestDetail,
+  timeZone: string,
+  nowMs: number,
+  item?: KnowledgeProposalItem,
+): ProposalWithdrawal {
+  const cause = withdrawalCause(req);
+  const agent =
+    item?.requester_agent_name ?? req.requester_agent_name ?? undefined;
+  const requester = item?.requested_by ?? req.requested_by;
+  const rawActor = item?.decided_by ?? req.decided_by ?? undefined;
+  const at = item?.decided_at ?? req.decided_at ?? undefined;
+  // Manual withdrawals store the sponsor's person_id in decided_by even when the agent called withdraw_request; match Core's actor naming.
+  const by = cause ? (rawActor ?? "Lorebay") : (agent ?? rawActor ?? requester);
+  const clock = at ? withdrawalClock(at, timeZone) : undefined;
+  const date =
+    at && !sameDayInZone(at, timeZone, nowMs)
+      ? noticeDate(at, timeZone, nowMs)
+      : undefined;
+  const wholeRequest = !item || req.proposals.length <= 1;
+  return {
+    ...(cause ? { cause, ...(agent ? { told: agent } : {}) } : {}),
+    ...(by ? { by } : {}),
+    ...(wholeRequest && req.key ? { requestKey: req.key } : {}),
+    ...(clock ? { clock } : {}),
+    ...(date ? { date } : {}),
+    ...(at ? { isoDate: at } : {}),
   };
 }
 
@@ -349,8 +412,12 @@ export async function readKnowledgeReviewData({
       (p) => p.status !== "pending" && p.status !== "stale",
     );
     const withdrawn =
-      req.proposals.length > 0 &&
-      req.proposals.every((p) => p.status === "withdrawn");
+      req.status === "withdrawn" ||
+      (req.proposals.length > 0 &&
+        req.proposals.every((p) => p.status === "withdrawn"));
+    const withdrawal = withdrawn
+      ? mapWithdrawal(req, timeZone, nowMs)
+      : undefined;
     const condition: ReviewProposal["condition"] = withdrawn
       ? "decided"
       : !allDecided && !canApprove
@@ -433,6 +500,9 @@ export async function readKnowledgeReviewData({
                   : {}),
               }
             : {}),
+        ...(!withdrawn && item.status === "withdrawn"
+          ? { withdrawn: mapWithdrawal(req, timeZone, nowMs, item) }
+          : {}),
         revision: String(item.revision),
       };
     });
@@ -462,6 +532,7 @@ export async function readKnowledgeReviewData({
             : "agents",
       changes,
       ...(condition ? { condition } : {}),
+      ...(withdrawal ? { withdrawal } : {}),
     };
   });
 

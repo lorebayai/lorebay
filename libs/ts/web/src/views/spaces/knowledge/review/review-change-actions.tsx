@@ -21,6 +21,7 @@ import {
   type ReviewEdits,
 } from "./review-model";
 import css from "./focused-review.module.css";
+import { WithdrawnOutcome } from "./review-withdrawn";
 
 export type FormMode = "edit" | "decline";
 
@@ -82,9 +83,20 @@ export function ReviewChangeActions({
   onMarkViewed: (id: string) => void;
   editOnApprove?: boolean;
 }) {
-  const { id, kind, stale, staleRevision } = change;
+  const { id, kind, stale, staleRevision, withdrawn } = change;
   const decision = decisions[id];
   if (decidedElsewhere) return null;
+  if (withdrawn) {
+    return (
+      <p className={css.outcome} role="status">
+        <WithdrawnOutcome
+          withdrawal={withdrawn}
+          fallbackSubject="this change"
+          prefix="Withdrawn · "
+        />
+      </p>
+    );
+  }
   if (stale) {
     if (change.staleReason === "removed")
       return <p className={css.outcome}>Entry was removed</p>;
