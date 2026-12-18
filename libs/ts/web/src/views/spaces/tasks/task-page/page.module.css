@@ -424,34 +424,17 @@
   padding-block-end: env(safe-area-inset-bottom);
 }
 
-.split {
-  min-block-size: 30rem;
-  block-size: max(30rem, calc(100dvh - 7rem));
-  margin-inline: calc(-1 * var(--shell-inset-left, 0px))
-    calc(-1 * var(--shell-inset-right, 0px));
-  overflow: clip;
-}
-
-/* The side panel is as tall as the screen here, so a shorter frame would cut off its actions. */
-@media (width < 640px) {
-  .split {
-    block-size: auto;
-  }
-}
-
-.panelLayout {
-  --side-panel-width: 33.75rem;
-}
-
 .panelBody {
+  --fact-list-padding-inline: 0px;
+  --fact-list-row-padding-inline: 0px;
+
   container: page / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-sm);
 }
 
-.page[data-phone],
-.split[data-phone] {
+.page[data-phone] {
   --button-touch-height: var(--space-2xl);
   --answer-options-active-height: var(--space-2xl);
 }

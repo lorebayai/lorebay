@@ -77,8 +77,21 @@ export const stylesFor: Record<
   },
 };
 
-export function statusWord(task: Task, currentReader?: string) {
-  const reader = !!currentReader && task.waiter === currentReader;
+export function isWaitingOnReader(
+  task: Pick<Task, "waiter" | "waiterId">,
+  currentReader?: string,
+  readerId?: string,
+) {
+  if (task.waiterId && readerId) return task.waiterId === readerId;
+  return !!currentReader && task.waiter === currentReader;
+}
+
+export function statusWord(
+  task: Task,
+  currentReader?: string,
+  readerId?: string,
+) {
+  const reader = isWaitingOnReader(task, currentReader, readerId);
   const recipient = task.waiter?.split(" ")[0];
   if (task.status === "waiting")
     return "Waiting on " + (reader ? "you" : (recipient ?? "someone"));

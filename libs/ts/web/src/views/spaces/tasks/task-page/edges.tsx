@@ -25,12 +25,14 @@ export function LoadingTask({
   phone,
   tight = false,
   decision = true,
+  headingLevel = 1,
   pageRef,
 }: {
   phone: boolean;
   tight?: boolean;
   /** Reserves room for a decision card. */
   decision?: boolean;
+  headingLevel?: 1 | 2;
   pageRef?: RefObject<HTMLElement | null>;
 }) {
   const serverMarkup = useServerMarkup();
@@ -48,7 +50,9 @@ export function LoadingTask({
       data-tight={tight || undefined}
       data-decision={decision || undefined}
     >
-      <VisuallyHidden render={<h1 />}>Loading the task…</VisuallyHidden>
+      <VisuallyHidden render={headingLevel === 1 ? <h1 /> : <h2 />}>
+        Loading the task…
+      </VisuallyHidden>
       <div className={pageCss.header} aria-hidden="true">
         <div className={css.loadingHeading}>
           <Skeleton className={css.loadingTitle} />

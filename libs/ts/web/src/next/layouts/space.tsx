@@ -6,6 +6,7 @@ import { gate } from "../../server/gate";
 import { readSpace } from "../../server/space";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { guardedRead } from "../pages/read-guard";
+import { SpacePanel } from "./space-panel";
 
 export default async function SpaceLayout({
   children,
@@ -35,10 +36,5 @@ export default async function SpaceLayout({
       />
     );
   }
-  return (
-    <>
-      {children}
-      {panel}
-    </>
-  );
+  return <SpacePanel panel={panel}>{children}</SpacePanel>;
 }
