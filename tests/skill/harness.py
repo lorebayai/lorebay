@@ -130,6 +130,8 @@ class Harness:
         self.digest = None
         self.lock_fd = lock_fd
         self.hook_sessions = []
+        self.turn_count = 0
+        self.prompt_hooks = []
         self._seen_codex_hook_items = set()
 
     def environment(self):
@@ -182,6 +184,7 @@ class Harness:
                     stream.close()
 
     def turn(self, text):
+        self.turn_count += 1
         self.events.append({"person": self.clean(text)})
         installed = Path(self.skill).read_bytes()
         self.digest = hashlib.sha256(installed).hexdigest()
@@ -189,7 +192,10 @@ class Harness:
                 "Installed skill differs from this checkout")
         command = list(self.home["command"])
         if self.home["harness"] == "claude":
-            command += ["--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "auto"]
+            command += [
+                "--print", "--verbose", "--output-format", "stream-json",
+                "--include-hook-events", "--permission-mode", "auto",
+            ]
             if self.session:
                 command += ["--resume", self.session]
         else:
@@ -265,7 +271,7 @@ class Harness:
         if self.home["harness"] == "claude":
             command = list(self.home["command"]) + [
                 "--print", "--verbose", "--output-format", "stream-json",
-                "--permission-mode", "auto", "--resume", self.session,
+                "--include-hook-events", "--permission-mode", "auto", "--resume", self.session,
             ]
             events = self._run_claude_stream(command, "/compact")
             compacted = any(
@@ -298,8 +304,16 @@ class Harness:
             self.session = event["thread_id"]
         if event.get("type") == "system" and event.get("subtype") == "hook_response":
             sid = event.get("session_id")
-            if sid:
+            hook_event = event.get("hook_event")
+            if sid and hook_event == "SessionStart":
                 self.hook_sessions.append(sid)
+            if hook_event == "UserPromptSubmit":
+                self.prompt_hooks.append({
+                    "turn": self.turn_count,
+                    "session_id": sid,
+                    "stdout": scrub(event.get("stdout", ""), self.clean),
+                    "exit_code": event.get("exit_code"),
+                })
         if event.get("type") == "system" and event.get("subtype") == "init":
             for prefix in ("mcp__plugin_lorebay_lorebay__", "mcp__lorebay__"):
                 self.tools.update(
@@ -336,7 +350,8 @@ class Harness:
         return {
             "session": self.session, "harness": self.home["harness"], "skill": self.skill,
             "sha256": self.digest, "loaded": self.loaded, "tools": sorted(self.tools),
-            "hook_sessions": self.hook_sessions, "events": self.events,
+            "hook_sessions": self.hook_sessions, "prompt_hooks": self.prompt_hooks,
+            "events": self.events,
         }
 
 

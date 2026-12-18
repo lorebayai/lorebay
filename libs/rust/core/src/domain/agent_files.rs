@@ -307,10 +307,17 @@ pub async fn delete_agent_file(
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let tombstone = deleted_deliverable_tombstone(write, caller).await?;
+    let deleted_name = file_display_name(&existing);
+    let deleted_role = deleted_deliverable_role(&existing)?;
     crate::repository::TaskResultDeliverableRepository::builder()
         .connection(write.transaction())
         .build()
-        .tombstone_for_files(from_ref(&existing.id), &tombstone)
+        .tombstone_for_files(
+            from_ref(&existing.id),
+            &tombstone,
+            &deleted_name,
+            deleted_role,
+        )
         .await?;
     let file = file_repo
         .delete_completed(&task.id.to_string(), item)
@@ -351,6 +358,20 @@ async fn deleted_deliverable_tombstone(
     let at = chrono::DateTime::from_timestamp_millis(write.now_millis()?)
         .ok_or_else(|| anyhow::anyhow!("Invalid timestamp"))?;
     Ok(format!("deleted by {person} · {}", at.format("%b %-d, %Y")))
+}
+
+fn deleted_deliverable_role(model: &agent_file::Model) -> Result<&'static str, AgentFileError> {
+    if model.link_address.is_some() {
+        return Ok("link");
+    }
+    match model.role.as_deref() {
+        Some("requested") => Ok("requested"),
+        Some("supporting") => Ok("supporting"),
+        other => Err(AgentFileError::Internal(anyhow::anyhow!(
+            "Unexpected deliverable role on deleted file {}: {other:?}",
+            model.id,
+        ))),
+    }
 }
 
 pub(super) async fn record_file_work(

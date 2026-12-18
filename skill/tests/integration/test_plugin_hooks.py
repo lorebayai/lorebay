@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -29,14 +30,33 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
         if parsed.path == "/v1/discovery":
             self._send_json(200, {"bases": {"api": state["api_base"]}})
             return
-        if parsed.path.endswith("/session-start"):
-            state["requests"].append({
+        if parsed.path.endswith("/arrivals"):
+            record = {
                 "path": parsed.path,
                 "query": {k: v[0] for k, v in query.items()},
                 "auth": auth,
-            })
+            }
+            with state["lock"]:
+                state["requests"].append(record)
+                state["arrivals_requests"].append(record)
+                count = len(state["arrivals_requests"])
+            arrivals_responder = state.get("arrivals_responder")
+            if arrivals_responder is not None:
+                status, payload = arrivals_responder(parsed.path, query, auth, count)
+            else:
+                status, payload = state["responder"](query, auth, count)
+            self._send_json(status, payload)
+            return
+        if parsed.path.endswith("/session-start"):
+            with state["lock"]:
+                state["requests"].append({
+                    "path": parsed.path,
+                    "query": {k: v[0] for k, v in query.items()},
+                    "auth": auth,
+                })
+                count = len(state["requests"])
             responder = state["responder"]
-            status, payload = responder(query, auth, len(state["requests"]))
+            status, payload = responder(query, auth, count)
             self._send_json(status, payload)
             return
         self._send_json(404, {"detail": "Unknown route."})
@@ -93,14 +113,16 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
         return
 
 
-def _start_fake_server(responder, mcp_responder=None):
+def _start_fake_server(responder, mcp_responder=None, arrivals_responder=None):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeLorebayHandler)
     port = server.server_address[1]
     server.state = {
         "api_base": f"http://127.0.0.1:{port}/api",
         "requests": [],
+        "arrivals_requests": [],
         "mcp_requests": [],
         "responder": responder,
+        "arrivals_responder": arrivals_responder,
         "mcp_responder": mcp_responder,
         "lock": threading.Lock(),
     }
@@ -209,10 +231,149 @@ def _setup_codex_env(root: Path, mcp_url: str, token: str | None = "tok-codex-se
     return env, codex_dir
 
 
+def _seed_session(harness: str, state_dir: Path, session_id: str, mcp_url: str, **fields) -> Path:
+    sessions_path = _state_file(harness, state_dir, "sessions")
+    doc = (
+        json.loads(sessions_path.read_text(encoding="utf-8"))
+        if sessions_path.is_file()
+        else {"version": 1, "sessions": {}}
+    )
+    doc.setdefault("sessions", {})[session_id] = {"server": mcp_url, "updated_at": time.time(), **fields}
+    sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+    return sessions_path
+
+
+def _write_circuit(harness: str, state_dir: Path, mcp_url: str, skip_until: float) -> Path:
+    circuit_path = _state_file(harness, state_dir, "circuit")
+    circuit_path.write_text(
+        json.dumps({"version": 1, "servers": {mcp_url: {"skip_until": skip_until}}}),
+        encoding="utf-8",
+    )
+    return circuit_path
+
+
+@contextmanager
+def _fake_server_ctx(responder, mcp_responder=None, arrivals_responder=None):
+    server = _start_fake_server(responder, mcp_responder=mcp_responder, arrivals_responder=arrivals_responder)
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@contextmanager
+def _stall_socket():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(5)
+    accepted = []
+    stop_flag = threading.Event()
+
+    def accept_loop():
+        sock.settimeout(0.1)
+        while not stop_flag.is_set():
+            try:
+                conn, _ = sock.accept()
+                accepted.append(conn)
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+
+    thread = threading.Thread(target=accept_loop, daemon=True)
+    thread.start()
+    try:
+        yield sock.getsockname()[1], accepted
+    finally:
+        stop_flag.set()
+        for conn in accepted:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        sock.close()
+        thread.join(timeout=2)
+
+
+@contextmanager
+def _http_handler_ctx(handler_cls):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    server.hits = 0
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _discovery_or_respond(handler, body_fn):
+    parsed = urllib.parse.urlsplit(handler.path)
+    if parsed.path.startswith("/.well-known/oauth-protected-resource"):
+        raw = json.dumps({"authorization_servers": [f"http://127.0.0.1:{handler.server.server_port}/api"]}).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.end_headers()
+        handler.wfile.write(raw)
+        return
+    handler.server.hits += 1
+    body_fn(handler)
+
+
+class _StallArrivalsHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        _discovery_or_respond(self, lambda _h: time.sleep(5.0))
+
+    def log_message(self, format, *args):
+        return
+
+
+class _SlowTrickleHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        def trickle(h):
+            try:
+                time.sleep(1.1)
+                h.send_response(200)
+                h.send_header("Content-Type", "application/json")
+                h.send_header("Content-Length", "32")
+                h.end_headers()
+                for chunk in (b'{"text":', b'"slow",', b'"agent":', b'{"id":"a"}}'):
+                    h.wfile.write(chunk)
+                    h.wfile.flush()
+                    time.sleep(1.1)
+            except OSError:
+                return
+
+        _discovery_or_respond(self, trickle)
+
+    def log_message(self, format, *args):
+        return
+
+
 class PluginHooksIntegrationTest(unittest.TestCase):
     def test_plugin_check_accepts_hooks_and_rejects_embedded_address(self):
         proc = subprocess.run(["bash", str(CHECK_SCRIPT)], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        hooks_doc = json.loads((REPO_ROOT / "skill" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        prompt_hooks = hooks_doc.get("hooks", {}).get("UserPromptSubmit")
+        self.assertEqual(
+            prompt_hooks,
+            [
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": '"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" user-prompt-submit',
+                            "timeout": 3,
+                        }
+                    ]
+                }
+            ],
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
@@ -1124,164 +1285,260 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_user_prompt_submit_isolates_live_sessions_without_choices_fallback(self):
+        arr_calls = []
+
+        def arrivals_responder(path, query, _auth, _count):
+            arr_calls.append((path, query.get("session_id", [None])[0], query.get("seen", [None])[0]))
+            sid = query.get("session_id", [""])[0]
+            if sid == "sess-a" and not query.get("seen"):
+                return 200, {"items": [{"id": "arr-a1", "kind": "answer", "words": "Answer A1", "at": "2026-12-18T10:00:00Z"}]}
+            if sid == "sess-b" and not query.get("seen"):
+                return 200, {"items": [{"id": "arr-b1", "kind": "answer", "words": "Answer B1", "at": "2026-12-18T10:01:00Z"}]}
+            return 200, {"items": []}
+
+        with _fake_server_ctx(lambda _q, _a, _n: (200, {}), arrivals_responder=arrivals_responder) as server, tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, state_dir = _setup_codex_env(Path(tmp) / "home", mcp_url)
+            _state_file("codex", state_dir, "choices").write_text(
+                json.dumps({"version": 1, "repositories": {}, "folders": {str(repo.resolve()): {"server": mcp_url, "agent_id": "agent-9"}}}),
+                encoding="utf-8",
+            )
+            sessions_path = _seed_session("codex", state_dir, "sess-a", mcp_url, agent_id="agent-1", agent_name="Harbor")
+            _seed_session("codex", state_dir, "sess-b", mcp_url, agent_id="agent-2", agent_name="Tern")
+
+            res_a1 = _run_hook("user-prompt-submit", {"session_id": "sess-a", "cwd": str(repo), "prompt": "hi"}, env)
+            self.assertEqual(res_a1.returncode, 0)
+            self.assertIn("Answer A1", json.loads(res_a1.stdout)["hookSpecificOutput"]["additionalContext"])
+
+            res_b1 = _run_hook("user-prompt-submit", {"session_id": "sess-b", "cwd": str(repo), "prompt": "hi"}, env)
+            self.assertEqual(res_b1.returncode, 0)
+            self.assertIn("Answer B1", json.loads(res_b1.stdout)["hookSpecificOutput"]["additionalContext"])
+
+            res_a2 = _run_hook("user-prompt-submit", {"session_id": "sess-a", "cwd": str(repo), "prompt": "next"}, env)
+            self.assertEqual((res_a2.returncode, res_a2.stdout), (0, ""))
+
+            res_unbound = _run_hook("user-prompt-submit", {"session_id": "sess-unbound", "cwd": str(repo), "prompt": "u"}, env)
+            self.assertEqual((res_unbound.returncode, res_unbound.stdout), (0, ""))
+            self.assertEqual(
+                arr_calls,
+                [
+                    ("/api/v1/namespaces/acme/agents/agent-1/arrivals", "sess-a", None),
+                    ("/api/v1/namespaces/acme/agents/agent-2/arrivals", "sess-b", None),
+                    ("/api/v1/namespaces/acme/agents/agent-1/arrivals", "sess-a", "arr-a1"),
+                ],
+            )
+            sessions = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]
+            self.assertEqual(sessions["sess-a"]["last_seen_arrival_id"], "arr-a1")
+            self.assertEqual(sessions["sess-b"]["last_seen_arrival_id"], "arr-b1")
+
     def test_unreachable_server_returns_within_3s_and_skips_for_60s(self):
-        # Stalling TCP socket that accepts connections without sending bytes.
-        stall_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        stall_sock.bind(("127.0.0.1", 0))
-        stall_sock.listen(5)
-        stall_port = stall_sock.getsockname()[1]
-        accepted = []
-        stop_flag = threading.Event()
+        live_responder = lambda _q, _a, _n: (200, {"agent": {"id": "a1", "name": "Harbor"}, "text": "Live again"})
+        with _stall_socket() as (stall_port, accepted), _fake_server_ctx(live_responder) as live_server, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workdir = root / "w"
+            workdir.mkdir()
+            stall_url = f"http://127.0.0.1:{stall_port}/mcp/acme"
+            env, data_dir = _setup_claude_env(root / "home", stall_url)
 
-        def accept_loop():
-            stall_sock.settimeout(0.1)
-            while not stop_flag.is_set():
-                try:
-                    conn, _ = stall_sock.accept()
-                    accepted.append(conn)
-                except TimeoutError:
-                    continue
-                except OSError:
-                    break
+            start = time.monotonic()
+            res1 = _run_hook("session-start", {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"}, env)
+            self.assertEqual((res1.returncode, res1.stdout), (0, ""))
+            self.assertLess(time.monotonic() - start, 3.0)
+            circuit = json.loads((data_dir / "circuit.json").read_text(encoding="utf-8"))
+            self.assertGreater(circuit["servers"][stall_url]["skip_until"], time.time() + 40)
 
-        accept_thread = threading.Thread(target=accept_loop, daemon=True)
-        accept_thread.start()
+            count_before = len(accepted)
+            start2 = time.monotonic()
+            res2 = _run_hook("session-start", {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"}, env)
+            self.assertEqual((res2.returncode, res2.stdout), (0, ""))
+            self.assertLess(time.monotonic() - start2, 0.5)
+            self.assertEqual(len(accepted), count_before)
 
-        live_mode = {"status": 200, "body": {"agent": {"id": "a1", "name": "Harbor"}, "text": "Live again"}}
-        live_server = _start_fake_server(lambda _q, _a, _n: (live_mode["status"], live_mode["body"]))
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                workdir = root / "w"
-                workdir.mkdir()
-                stall_url = f"http://127.0.0.1:{stall_port}/mcp/acme"
-                env, data_dir = _setup_claude_env(root / "home", stall_url)
+            live_url = f"http://127.0.0.1:{live_server.server_address[1]}/mcp/acme"
+            env_live, data_live = _setup_claude_env(root / "home-live", live_url)
+            _write_circuit("claude", data_live, live_url, time.time() - 1)
+            res3 = _run_hook("session-start", {"session_id": "s-live", "cwd": str(workdir), "source": "startup"}, env_live)
+            self.assertEqual(res3.returncode, 0)
+            self.assertIn("Live again", json.loads(res3.stdout)["hookSpecificOutput"]["additionalContext"])
 
-                start = time.monotonic()
-                res1 = _run_hook("session-start", {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"}, env)
-                elapsed1 = time.monotonic() - start
-                self.assertEqual(res1.returncode, 0)
-                self.assertEqual(res1.stdout, "")
-                self.assertLess(elapsed1, 3.0)
+    def test_session_start_401_403_404_and_slow_trickle(self):
+        live_mode = {"status": 401, "body": {"detail": "Unauthorized"}}
+        with (
+            _fake_server_ctx(lambda _q, _a, _n: (live_mode["status"], live_mode["body"])) as live_server,
+            _http_handler_ctx(_SlowTrickleHandler) as trickle_server,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            root = Path(tmp)
+            workdir = root / "w"
+            workdir.mkdir()
+            live_url = f"http://127.0.0.1:{live_server.server_address[1]}/mcp/acme"
+            env_live, _ = _setup_claude_env(root / "home-live", live_url)
 
-                circuit_path = data_dir / "circuit.json"
-                circuit = json.loads(circuit_path.read_text(encoding="utf-8"))
-                self.assertGreater(circuit["servers"][stall_url]["skip_until"], time.time() + 40)
+            res401 = _run_hook("session-start", {"session_id": "s-401", "cwd": str(workdir), "source": "startup"}, env_live)
+            self.assertEqual(res401.returncode, 0)
+            ctx401 = json.loads(res401.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("get_session_start", ctx401)
+            self.assertIn("MCP", ctx401)
 
-                # Second call skips network I/O completely (< 0.5s, no new accepted socket).
-                count_before = len(accepted)
-                start2 = time.monotonic()
-                res2 = _run_hook("session-start", {"session_id": "s-stall", "cwd": str(workdir), "source": "startup"}, env)
-                elapsed2 = time.monotonic() - start2
-                self.assertEqual(res2.returncode, 0)
-                self.assertEqual(res2.stdout, "")
-                self.assertLess(elapsed2, 0.5)
-                self.assertEqual(len(accepted), count_before)
+            for status, detail in (
+                (403, "This agent connection was disconnected by your sponsor."),
+                (404, "Namespace or agent was not found."),
+            ):
+                req_before = len(live_server.state["requests"])
+                live_mode["status"], live_mode["body"] = status, {"detail": detail}
+                res_err = _run_hook("session-start", {"session_id": f"s-{status}", "cwd": str(workdir), "source": "startup"}, env_live)
+                self.assertEqual(res_err.returncode, 0)
+                self.assertEqual(len(live_server.state["requests"]), req_before + 1)
+                self.assertIn(detail, json.loads(res_err.stdout)["hookSpecificOutput"]["additionalContext"])
 
-                # Expire circuit window and point to live server (permitted expired-state setup per testing.md).
-                live_port = live_server.server_address[1]
-                live_url = f"http://127.0.0.1:{live_port}/mcp/acme"
-                env_live, data_live = _setup_claude_env(root / "home-live", live_url)
-                (data_live / "circuit.json").write_text(
-                    json.dumps({"version": 1, "servers": {live_url: {"skip_until": time.time() - 1}}}),
-                    encoding="utf-8",
-                )
-                res3 = _run_hook("session-start", {"session_id": "s-live", "cwd": str(workdir), "source": "startup"}, env_live)
-                self.assertEqual(res3.returncode, 0)
-                ctx3 = json.loads(res3.stdout)["hookSpecificOutput"]["additionalContext"]
-                self.assertIn("Live again", ctx3)
+            trickle_repo = root / "trickle-repo"
+            trickle_repo.mkdir()
+            subprocess.run(["git", "init"], cwd=trickle_repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            trickle_url = f"http://127.0.0.1:{trickle_server.server_address[1]}/mcp/acme"
+            env_trickle, data_trickle = _setup_claude_env(root / "home-trickle", trickle_url)
+            start_trickle = time.monotonic()
+            res_trickle = _run_hook("session-start", {"session_id": "s-trickle", "cwd": str(trickle_repo), "source": "startup"}, env_trickle, timeout=6.0)
+            self.assertEqual((res_trickle.returncode, res_trickle.stdout), (0, ""))
+            self.assertLess(time.monotonic() - start_trickle, 3.0)
+            trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
+            self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
 
-                # 401 tells agent to call get_session_start over MCP (no token refresh).
-                live_mode["status"] = 401
-                live_mode["body"] = {"detail": "Unauthorized"}
-                res401 = _run_hook("session-start", {"session_id": "s-401", "cwd": str(workdir), "source": "startup"}, env_live)
-                self.assertEqual(res401.returncode, 0)
-                ctx401 = json.loads(res401.stdout)["hookSpecificOutput"]["additionalContext"]
-                self.assertIn("get_session_start", ctx401)
-                self.assertIn("MCP", ctx401)
+    def test_user_prompt_submit_timeout_60s_circuit_and_recovery(self):
+        live_body = {"items": [{"id": "arr-live-1", "kind": "answer", "words": "Back online", "at": "2026-12-18T10:00:00Z"}]}
+        with (
+            _http_handler_ctx(_StallArrivalsHandler) as stall_arr_server,
+            _fake_server_ctx(lambda _q, _a, _n: (200, live_body)) as live_server,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            root = Path(tmp)
+            workdir = root / "w"
+            workdir.mkdir()
+            arr_stall_url = f"http://127.0.0.1:{stall_arr_server.server_address[1]}/mcp/acme"
+            live_url = f"http://127.0.0.1:{live_server.server_address[1]}/mcp/acme"
+            for harness_name, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                with self.subTest(harness=harness_name):
+                    env_ups, dir_ups = setup_fn(root / f"ups-stall-{harness_name}", arr_stall_url)
+                    _seed_session(harness_name, dir_ups, "s-arr-stall", arr_stall_url, agent_id="a1", agent_name="Harbor")
+                    hits_before = stall_arr_server.hits
+                    t0 = time.monotonic()
+                    res1 = _run_hook("user-prompt-submit", {"session_id": "s-arr-stall", "cwd": str(workdir), "prompt": "hi"}, env_ups)
+                    self.assertEqual((res1.returncode, res1.stdout), (0, ""))
+                    self.assertLess(time.monotonic() - t0, 3.0)
+                    self.assertEqual(stall_arr_server.hits, hits_before + 1)
+                    ups_circuit = json.loads(_state_file(harness_name, dir_ups, "circuit").read_text(encoding="utf-8"))
+                    self.assertGreaterEqual(ups_circuit["servers"][arr_stall_url]["skip_until"], time.time() + 50)
 
-                # 403 and 404 deliver server detail verbatim with zero retry.
-                for status, detail in (
-                    (403, "This agent connection was disconnected by your sponsor."),
-                    (404, "Namespace or agent was not found."),
-                ):
-                    req_before = len(live_server.state["requests"])
-                    live_mode["status"] = status
-                    live_mode["body"] = {"detail": detail}
-                    res_err = _run_hook(
-                        "session-start",
-                        {"session_id": f"s-{status}", "cwd": str(workdir), "source": "startup"},
-                        env_live,
-                    )
-                    self.assertEqual(res_err.returncode, 0)
-                    self.assertEqual(len(live_server.state["requests"]), req_before + 1)
-                    ctx_err = json.loads(res_err.stdout)["hookSpecificOutput"]["additionalContext"]
-                    self.assertIn(detail, ctx_err)
+                    t1 = time.monotonic()
+                    res2 = _run_hook("user-prompt-submit", {"session_id": "s-arr-stall", "cwd": str(workdir), "prompt": "still"}, env_ups)
+                    self.assertEqual((res2.returncode, res2.stdout), (0, ""))
+                    self.assertLess(time.monotonic() - t1, 0.5)
+                    self.assertEqual(stall_arr_server.hits, hits_before + 1)
 
-                # Slow-trickling HTTP server (headers + slow body chunks) still finishes < 3s and writes circuit.json.
-                class _SlowTrickleHandler(BaseHTTPRequestHandler):
-                    def do_GET(self):
-                        parsed = urllib.parse.urlsplit(self.path)
-                        if parsed.path.startswith("/.well-known/oauth-protected-resource"):
-                            raw = json.dumps({"authorization_servers": [f"http://127.0.0.1:{self.server.server_port}/api"]}).encode()
-                            self.send_response(200)
-                            self.send_header("Content-Type", "application/json")
-                            self.send_header("Content-Length", str(len(raw)))
-                            self.end_headers()
-                            self.wfile.write(raw)
-                            return
-                        try:
-                            time.sleep(1.1)
-                            self.send_response(200)
-                            self.send_header("Content-Type", "application/json")
-                            self.send_header("Content-Length", "32")
-                            self.end_headers()
-                            for chunk in (b'{"text":', b'"slow",', b'"agent":', b'{"id":"a"}}'):
-                                self.wfile.write(chunk)
-                                self.wfile.flush()
-                                time.sleep(1.1)
-                        except OSError:
-                            return
+                    env_ok, dir_ok = setup_fn(root / f"ups-live-{harness_name}", live_url)
+                    _seed_session(harness_name, dir_ok, "s-ups-live", live_url, agent_id="a1", agent_name="Harbor")
+                    _write_circuit(harness_name, dir_ok, live_url, time.time() - 1)
+                    arr_before = len(live_server.state["arrivals_requests"])
+                    res_rec = _run_hook("user-prompt-submit", {"session_id": "s-ups-live", "cwd": str(workdir), "prompt": "back"}, env_ok)
+                    self.assertEqual(res_rec.returncode, 0)
+                    self.assertEqual(len(live_server.state["arrivals_requests"]), arr_before + 1)
+                    self.assertIn("Back online", json.loads(res_rec.stdout)["hookSpecificOutput"]["additionalContext"])
 
-                    def log_message(self, format, *args):
-                        return
+    def test_session_start_timeout_shares_60s_circuit_with_user_prompt_submit(self):
+        with _stall_socket() as (stall_port, accepted), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workdir = root / "w"
+            workdir.mkdir()
+            stall_url = f"http://127.0.0.1:{stall_port}/mcp/acme"
+            env, data_dir = _setup_claude_env(root / "home", stall_url)
+            (data_dir / "choices.json").write_text(
+                json.dumps({"version": 1, "repositories": {}, "folders": {str(workdir.resolve()): {"server": stall_url, "agent_id": "a1"}}}),
+                encoding="utf-8",
+            )
+            res_ss = _run_hook("session-start", {"session_id": "s-shared-c", "cwd": str(workdir), "source": "startup"}, env)
+            self.assertEqual(res_ss.returncode, 0)
+            accepted_before = len(accepted)
+            res_ups = _run_hook("user-prompt-submit", {"session_id": "s-shared-c", "cwd": str(workdir), "prompt": "after ss"}, env)
+            self.assertEqual((res_ups.returncode, res_ups.stdout), (0, ""))
+            self.assertEqual(len(accepted), accepted_before)
 
-                trickle_server = ThreadingHTTPServer(("127.0.0.1", 0), _SlowTrickleHandler)
-                trickle_thread = threading.Thread(target=trickle_server.serve_forever, daemon=True)
-                trickle_thread.start()
-                try:
-                    trickle_repo = root / "trickle-repo"
-                    trickle_repo.mkdir()
-                    subprocess.run(["git", "init"], cwd=trickle_repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    trickle_url = f"http://127.0.0.1:{trickle_server.server_address[1]}/mcp/acme"
-                    env_trickle, data_trickle = _setup_claude_env(root / "home-trickle", trickle_url)
-                    start_trickle = time.monotonic()
-                    res_trickle = _run_hook(
-                        "session-start",
-                        {"session_id": "s-trickle", "cwd": str(trickle_repo), "source": "startup"},
-                        env_trickle,
-                        timeout=6.0,
-                    )
-                    elapsed_trickle = time.monotonic() - start_trickle
-                    self.assertEqual(res_trickle.returncode, 0)
-                    self.assertEqual(res_trickle.stdout, "")
-                    self.assertLess(elapsed_trickle, 3.0)
-                    trickle_circuit = json.loads((data_trickle / "circuit.json").read_text(encoding="utf-8"))
-                    self.assertGreater(trickle_circuit["servers"][trickle_url]["skip_until"], time.time() + 40)
-                finally:
-                    trickle_server.shutdown()
-                    trickle_server.server_close()
-        finally:
-            stop_flag.set()
-            for conn in accepted:
-                try:
-                    conn.close()
-                except OSError:
-                    pass
-            stall_sock.close()
-            accept_thread.join(timeout=2)
-            live_server.shutdown()
-            live_server.server_close()
+    def test_user_prompt_submit_401_403_404_and_missing_token(self):
+        mode = {"status": 401, "body": {"detail": "Unauthorized"}}
+        with _fake_server_ctx(lambda _q, _a, _n: (mode["status"], mode["body"])) as server, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workdir = root / "w"
+            workdir.mkdir()
+            live_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env_ok, dir_ok = _setup_claude_env(root / "ok", live_url)
+            _seed_session("claude", dir_ok, "s-ups-live", live_url, agent_id="a1")
+            _write_circuit("claude", dir_ok, live_url, time.time() - 1)
+
+            res401 = _run_hook("user-prompt-submit", {"session_id": "s-ups-live", "cwd": str(workdir), "prompt": "401"}, env_ok)
+            self.assertEqual(res401.returncode, 0)
+            ctx401 = json.loads(res401.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("list_arrivals", ctx401)
+            self.assertIn("MCP", ctx401)
+
+            env_notok, dir_notok = _setup_claude_env(root / "notok", live_url, token=None)
+            _seed_session("claude", dir_notok, "s-notok", live_url, agent_id="a1")
+            arr_before = len(server.state["arrivals_requests"])
+            res_notok = _run_hook("user-prompt-submit", {"session_id": "s-notok", "cwd": str(workdir), "prompt": "no tok"}, env_notok)
+            self.assertEqual((res_notok.returncode, res_notok.stdout), (0, ""))
+            self.assertEqual(len(server.state["arrivals_requests"]), arr_before)
+
+            for status, detail in (
+                (403, "This agent connection was disconnected by your sponsor."),
+                (404, "Namespace or agent was not found."),
+            ):
+                arr_before_err = len(server.state["arrivals_requests"])
+                mode["status"], mode["body"] = status, {"detail": detail}
+                res_err = _run_hook("user-prompt-submit", {"session_id": "s-ups-live", "cwd": str(workdir), "prompt": "err"}, env_ok)
+                self.assertEqual(res_err.returncode, 0)
+                self.assertEqual(len(server.state["arrivals_requests"]), arr_before_err + 1)
+                self.assertEqual(json.loads(res_err.stdout)["hookSpecificOutput"]["additionalContext"], detail)
+            circuit_after = json.loads((dir_ok / "circuit.json").read_text(encoding="utf-8"))
+            self.assertLess(circuit_after["servers"][live_url]["skip_until"], time.time())
+
+    def test_post_tool_use_list_arrivals_syncs_watermark_and_ignores_other_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workdir = root / "w"
+            workdir.mkdir()
+            mcp_url = "http://127.0.0.1:1/mcp/acme"
+            env, state_dir = _setup_claude_env(root / "home", mcp_url)
+            sessions_path = _seed_session("claude", state_dir, "s-ups-live", mcp_url, agent_id="a1")
+            choices_path = state_dir / "choices.json"
+
+            res_ok = _run_hook(
+                "post-tool-use",
+                {
+                    "session_id": "s-ups-live",
+                    "cwd": str(workdir),
+                    "tool_name": "mcp__lorebay__list_arrivals",
+                    "tool_input": {"agent_id": "a1", "session_id": "s-ups-live"},
+                    "tool_response": {"structuredContent": {"items": [{"id": "arr-mcp-2", "kind": "answer"}]}},
+                },
+                env,
+            )
+            self.assertEqual(res_ok.returncode, 0)
+            self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s-ups-live"]["last_seen_arrival_id"], "arr-mcp-2")
+            self.assertFalse(choices_path.exists())
+
+            res_other = _run_hook(
+                "post-tool-use",
+                {
+                    "session_id": "s-ups-live",
+                    "cwd": str(workdir),
+                    "tool_name": "mcp__other__list_arrivals",
+                    "tool_input": {},
+                    "tool_response": {"structuredContent": {"items": [{"id": "arr-foreign"}]}},
+                },
+                env,
+            )
+            self.assertEqual(res_other.returncode, 0)
+            self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s-ups-live"]["last_seen_arrival_id"], "arr-mcp-2")
 
     def test_post_tool_use_renews_session_tasks_nonblocking_and_throttles_5m(self):
         for harness_name, setup_fn, local_tool in (
@@ -2559,6 +2816,142 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_user_prompt_submit_delivers_arrivals_advances_seen_and_emits_nothing_when_empty(self):
+        arr_mode = {"items": []}
+        ss_responder = lambda _q, _a, _c: (200, {"agent": {"id": "agent-1", "name": "Harbor"}, "text": "Briefing"})
+        arr_responder = lambda _p, _q, _a, _c: (200, {"items": list(arr_mode["items"])})
+        with _fake_server_ctx(ss_responder, arrivals_responder=arr_responder) as server, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workdir = root / "proj"
+            workdir.mkdir()
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            for harness_name, setup_fn, token in (("claude", _setup_claude_env, "tok-claude-arr"), ("codex", _setup_codex_env, "tok-codex-arr")):
+                with self.subTest(harness=harness_name):
+                    env, state_dir = setup_fn(root / harness_name, mcp_url, token)
+                    sid = f"sess-{harness_name}"
+                    self.assertEqual(_run_hook("session-start", {"session_id": sid, "cwd": str(workdir), "source": "startup"}, env).returncode, 0)
+                    sessions_path = _seed_session(
+                        harness_name, state_dir, sid, mcp_url, agent_id="agent-1", agent_name="Harbor",
+                        tasks={"t-1": {"touched_at": 100.0, "agent_id": "agent-1"}}, last_renewed_at=100.0, renewal_cursor="t-1",
+                    )
+
+                    arr_mode["items"] = []
+                    res_p1 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p1"}, env)
+                    self.assertEqual((res_p1.returncode, res_p1.stdout), (0, ""))
+                    req1 = server.state["arrivals_requests"][-1]
+                    self.assertEqual((req1["path"], req1["query"], req1["auth"]), ("/api/v1/namespaces/acme/agents/agent-1/arrivals", {"session_id": sid}, f"Bearer {token}"))
+
+                    arr_mode["items"] = [
+                        {"id": "arr-1", "kind": "answer", "request_id": "req-1", "task_id": "t-1", "key": "R-1", "words": "R-1 answered by Alex: Ship Thursday at 14:00 UTC", "at": "2026-12-18T10:00:00Z"},
+                        {"id": "arr-2", "kind": "request", "count": 2, "at": "2026-12-18T10:01:00Z"},
+                    ]
+                    res_p2 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p2"}, env)
+                    self.assertEqual(res_p2.returncode, 0)
+                    self.assertNotIn(token, res_p2.stdout)
+                    out_p2 = json.loads(res_p2.stdout)["hookSpecificOutput"]
+                    ctx_p2 = out_p2["additionalContext"]
+                    self.assertEqual(out_p2["hookEventName"], "UserPromptSubmit")
+                    self.assertTrue(ctx_p2.startswith("Arrived\n"))
+                    self.assertIn("R-1 answered by Alex: Ship Thursday at 14:00 UTC", ctx_p2)
+                    self.assertIn("2 requests wait on you in spaces Harbor hasn't joined.", ctx_p2)
+                    self.assertIn('"id":"arr-2"', ctx_p2)
+                    saved = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]
+                    self.assertEqual((saved["last_seen_arrival_id"], saved["tasks"], saved["last_renewed_at"], saved["renewal_cursor"]), ("arr-2", {"t-1": {"touched_at": 100.0, "agent_id": "agent-1"}}, 100.0, "t-1"))
+                    self.assertFalse(_state_file(harness_name, state_dir, "choices").exists())
+
+                    arr_mode["items"] = []
+                    res_p3 = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p3"}, env)
+                    self.assertEqual((res_p3.returncode, res_p3.stdout), (0, ""))
+                    self.assertEqual(server.state["arrivals_requests"][-1]["query"], {"session_id": sid, "seen": "arr-2"})
+
+    def test_user_prompt_submit_replays_after_failure_and_formats_unnamed_agent(self):
+        arr_mode = {"items": [], "fail": True}
+        arr_responder = lambda _p, _q, _a, _c: (500, {"detail": "Down"}) if arr_mode["fail"] else (200, {"items": list(arr_mode["items"])})
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), arrivals_responder=arr_responder) as server, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workdir = root / "proj"
+            workdir.mkdir()
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            for harness_name, setup_fn, token in (("claude", _setup_claude_env, "tok-claude-rep"), ("codex", _setup_codex_env, "tok-codex-rep")):
+                with self.subTest(harness=harness_name):
+                    env, state_dir = setup_fn(root / harness_name, mcp_url, token)
+                    sid = f"sess-{harness_name}"
+                    sessions_path = _seed_session(harness_name, state_dir, sid, mcp_url, agent_id="agent-1", agent_name="Harbor", last_seen_arrival_id="arr-2")
+
+                    arr_mode["fail"] = True
+                    arr_mode["items"] = [{"id": "arr-3", "kind": "acceptance", "words": "T-1 accepted", "at": "2026-12-18T10:02:00Z"}]
+                    res_fail = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p4"}, env)
+                    self.assertEqual((res_fail.returncode, res_fail.stdout), (0, ""))
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]["last_seen_arrival_id"], "arr-2")
+
+                    _write_circuit(harness_name, state_dir, mcp_url, time.time() - 1)
+                    arr_mode["fail"] = False
+                    res_ok = _run_hook("user-prompt-submit", {"session_id": sid, "cwd": str(workdir), "prompt": "p5"}, env)
+                    self.assertEqual(res_ok.returncode, 0)
+                    self.assertEqual(server.state["arrivals_requests"][-1]["query"], {"session_id": sid, "seen": "arr-2"})
+                    self.assertIn("T-1 accepted", json.loads(res_ok.stdout)["hookSpecificOutput"]["additionalContext"])
+                    self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"][sid]["last_seen_arrival_id"], "arr-3")
+
+                    _seed_session(harness_name, state_dir, f"{sid}-anon", mcp_url, agent_id="agent-1")
+                    arr_mode["items"] = [{"id": "arr-4", "kind": "request", "count": 1, "at": "2026-12-18T10:03:00Z"}]
+                    res_anon = _run_hook("user-prompt-submit", {"session_id": f"{sid}-anon", "cwd": str(workdir), "prompt": "anon"}, env)
+                    self.assertEqual(res_anon.returncode, 0)
+                    self.assertIn("1 request waits on you in a space this agent hasn't joined.", json.loads(res_anon.stdout)["hookSpecificOutput"]["additionalContext"])
+
+    def test_list_arrivals_other_agent_and_agent_switch_do_not_leak_watermark(self):
+        arr_responder = lambda _p, _q, _a, _c: (200, {"items": [{"id": "arr-b1", "kind": "answer", "words": "For agent-2", "at": "2026-12-18T10:05:00Z"}]})
+        with _fake_server_ctx(lambda _q, _a, _c: (200, {}), arrivals_responder=arr_responder) as server, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workdir = root / "w"
+            workdir.mkdir()
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
+            env, state_dir = _setup_claude_env(root / "home", mcp_url)
+            sessions_path = _seed_session("claude", state_dir, "sess-1", mcp_url, agent_id="agent-1", agent_name="Harbor", last_seen_arrival_id="arr-a1")
+
+            res_other_agent = _run_hook(
+                "post-tool-use",
+                {
+                    "session_id": "sess-1",
+                    "cwd": str(workdir),
+                    "tool_name": "mcp__lorebay__list_arrivals",
+                    "tool_input": {"agent_id": "agent-2", "session_id": "sess-1"},
+                    "tool_response": {"structuredContent": {"items": [{"id": "arr-p12", "kind": "request"}]}},
+                },
+                env,
+            )
+            self.assertEqual(res_other_agent.returncode, 0)
+            self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]["last_seen_arrival_id"], "arr-a1")
+
+            res_switch = _run_hook(
+                "post-tool-use",
+                {
+                    "session_id": "sess-1",
+                    "cwd": str(workdir),
+                    "tool_name": "mcp__lorebay__get_session_start",
+                    "tool_input": {"agent_id": "agent-2"},
+                    "tool_response": {"agent": {"id": "agent-2", "name": "Tern"}},
+                },
+                env,
+            )
+            self.assertEqual(res_switch.returncode, 0)
+            self.assertNotIn("last_seen_arrival_id", json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"])
+
+            res_ups = _run_hook("user-prompt-submit", {"session_id": "sess-1", "cwd": str(workdir), "prompt": "hi"}, env)
+            self.assertEqual(res_ups.returncode, 0)
+            req = server.state["arrivals_requests"][-1]
+            self.assertEqual((req["path"], req["query"]), ("/api/v1/namespaces/acme/agents/agent-2/arrivals", {"session_id": "sess-1"}))
+            self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]["last_seen_arrival_id"], "arr-b1")
+
+            env_other, data_other = _setup_claude_env(root / "home-other", "http://127.0.0.1:2/mcp/other")
+            other_sessions = _seed_session("claude", data_other, "sess-1", mcp_url, agent_id="agent-2", last_seen_arrival_id="arr-b1")
+            res_srv = _run_hook(
+                "post-tool-use",
+                {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__create_task", "tool_input": {}, "tool_response": {"task_id": "t-9"}},
+                env_other,
+            )
+            self.assertEqual(res_srv.returncode, 0)
+            self.assertNotIn("last_seen_arrival_id", json.loads(other_sessions.read_text(encoding="utf-8"))["sessions"]["sess-1"])
 
 
 if __name__ == "__main__":

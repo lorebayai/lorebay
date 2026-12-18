@@ -13,13 +13,14 @@ use lorebay_core::{
     TASK_REVIEW_ASKED, TaskChanges, TaskDeclineReason, TaskEnding, TaskError, TaskFilterError,
     TaskFinishInput, TaskGroup, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskReason,
     TaskResultDraft, TaskResultInput, TaskReturnTag, TaskReviewState, TaskState, TaskTarget,
-    TaskTextError, TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput,
-    VerifiedItemState, VerifyTaskInput, WriteOperation, accept_task, add_checkpoint, add_person,
-    add_space_member, cancel_task, change_space, change_task, create_space, create_space_for_agent,
-    create_task, decline_task, delete_task, finish_task, list_namespace_tasks, list_task_groups,
-    plan_task, read_agent_file_content, read_agent_session_start_tasks, read_space,
-    read_space_knowledge_part5, read_task, read_task_by_id, read_task_results, remove_person,
-    resolve_space, return_task, review_task, start_agent_file_store, verify_task,
+    TaskTextError, TaskTitle, TenantKind, TombstoneDeliverableRole, VerifiedAgentOutcome,
+    VerifiedItemInput, VerifiedItemState, VerifyTaskInput, WriteOperation, accept_task,
+    add_checkpoint, add_person, add_space_member, cancel_task, change_space, change_task,
+    create_space, create_space_for_agent, create_task, decline_task, delete_task, finish_task,
+    list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
+    read_agent_session_start_tasks, read_space, read_space_knowledge_part5, read_task,
+    read_task_by_id, read_task_results, remove_person, resolve_space, return_task, review_task,
+    start_agent_file_store, verify_task,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
@@ -1074,7 +1075,10 @@ async fn assert_file_deletion_waits_for_concurrent_finish(fixture: &helpers::Fix
     assert_eq!(deliverables.len(), 1);
     assert!(matches!(
         deliverables[0],
-        ResultDeliverable::Tombstone(ref tombstone) if tombstone.key == item.key
+        ResultDeliverable::Tombstone(ref tombstone)
+            if tombstone.key == item.key
+                && tombstone.name == "report.bin"
+                && tombstone.role == TombstoneDeliverableRole::Requested
     ));
 }
 

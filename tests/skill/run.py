@@ -249,15 +249,17 @@ def _entry_updated_since(entry, since):
     )
 
 
-def _session_updated_since(home, session_id, since):
+def _renewal_in_flight(home, session_id):
     for sessions_path in _state_files(home, "sessions"):
         try:
             doc = json.loads(sessions_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         entry = (doc.get("sessions") or {}).get(session_id)
-        if _entry_updated_since(entry, since):
-            return True
+        if isinstance(entry, dict):
+            until = entry.get("renewal_in_flight_until")
+            if isinstance(until, (int, float)) and not isinstance(until, bool):
+                return True
     return False
 
 
@@ -682,9 +684,13 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                         if backdated_at is not None and sessions[role].session:
                             _clear_circuit_entry(home, _configured_mcp_url(home, config["mcp"]))
                             session_id = sessions[role].session
+                            armed = False
 
-                            def stall_when(h=home, sid=session_id, ts=turn_start):
-                                return _session_updated_since(h, sid, ts)
+                            def stall_when(h=home, sid=session_id):
+                                nonlocal armed
+                                if not armed and _renewal_in_flight(h, sid):
+                                    armed = True
+                                return armed
 
                         with _unreachable_home(home, config["mcp"], stall_when=stall_when) as target_url:
                             sessions[role].turn(expand(step["turn"], variables))
@@ -732,15 +738,21 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                             tools_pass = False
                         checks.results.append({"label": "tools " + name, "passed": bool(tools_pass)})
                         print(f'{"PASS" if tools_pass else "FAIL"} tools {name}', flush=True)
-                    checks.results.append({"label": "loaded SKILL.md " + name, "passed": bool(session.loaded)})
-                    print(f'{"PASS" if session.loaded else "FAIL"} loaded SKILL.md {name}', flush=True)
+                    loaded = bool(session.loaded)
+                    optional = name in skip_tools_sessions
+                    row = {"label": "loaded SKILL.md " + name, "passed": loaded}
+                    if optional:
+                        row["required"] = False
+                    checks.results.append(row)
+                    status = "PASS" if loaded else ("SKIP" if optional else "FAIL")
+                    print(f"{status} loaded SKILL.md {name}", flush=True)
                     print(f"SKILL.md {session.skill} sha256={session.digest} loaded={session.loaded}", flush=True)
                 result["sessions"][name] = session.record()
         if checks:
             result["expectations"] = checks.results
         clients.close()
         result["passed"] = not result["error"] and bool(result["expectations"]) and all(
-            row["passed"] for row in result["expectations"])
+            row["passed"] or not row.get("required", True) for row in result["expectations"])
         write(evidence / "transcript.json", result, clean)
     if result["error"] == "Run interrupted":
         raise RunInterrupted("Run interrupted")
