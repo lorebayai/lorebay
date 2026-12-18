@@ -1,0 +1,451 @@
+"use client";
+
+import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
+import type { LatestResult } from "@lorebay/ui/latest-results";
+import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
+
+import {
+  listSpaceFiles,
+  type FileGroup,
+  type SpaceFileSummary,
+} from "../../api/files";
+import {
+  sceneRouteHref,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
+import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
+import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
+import { ageText } from "../../views/spaces/requests/request";
+import {
+  fileNameKind,
+  sizeText,
+} from "../../views/spaces/tasks/task-page/files-model";
+import { widgets } from "../../widgets";
+import {
+  calendarDayInZone,
+  countFilesSummary,
+  filesSearchParams,
+  spaceActor,
+  spaceFileHref,
+  spaceFilesHref,
+  spaceFileKindLabel,
+  type FilesAnswer,
+  type FilesQuery,
+} from "./files-data";
+import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
+import { useTasksPhone } from "./tasks-loading";
+
+const noop = () => {};
+const allPresets = [["all", "All"]] as const;
+const allOrders = [{ value: "newest", label: "Newest" }] as const;
+const layout: SpaceLayout = {
+  items: [{ id: "latest", kind: "latest", size: "L" }],
+};
+
+interface FilesWindow {
+  readonly source: FilesAnswer;
+  readonly groups: readonly FileGroup[];
+  readonly nextCursor: string | null;
+  readonly now: number;
+  readonly paging?: "loading" | "failed" | "offline";
+}
+
+function initialWindow(answer: FilesAnswer, readAt: number): FilesWindow {
+  return {
+    source: answer,
+    groups: answer.items,
+    nextCursor: answer.next_cursor,
+    now: readAt,
+  };
+}
+
+function mergeGroups(
+  existing: readonly FileGroup[],
+  incoming: readonly FileGroup[],
+): FileGroup[] {
+  const byTaskId = new Map<
+    string,
+    { task: FileGroup["task"]; files: SpaceFileSummary[]; ids: Set<string> }
+  >();
+  const ordered: {
+    task: FileGroup["task"];
+    files: SpaceFileSummary[];
+    ids: Set<string>;
+  }[] = [];
+  const ingest = (group: FileGroup) => {
+    let entry = byTaskId.get(group.task.task_id);
+    if (!entry) {
+      entry = { task: group.task, files: [], ids: new Set() };
+      byTaskId.set(group.task.task_id, entry);
+      ordered.push(entry);
+    }
+    for (const file of group.files) {
+      if (entry.ids.has(file.id)) continue;
+      entry.ids.add(file.id);
+      entry.files.push(file);
+    }
+  };
+  for (const group of existing) ingest(group);
+  for (const group of incoming) ingest(group);
+  return ordered.map(({ task, files }) => ({ task, files }));
+}
+
+function taskSummaryText(files: readonly SpaceFileSummary[]): string {
+  const total = files.length;
+  const supporting = files.filter(({ role }) => role === "supporting").length;
+  const base = `${String(total)} ${total === 1 ? "file" : "files"}`;
+  return supporting > 0 ? `${base} · +${String(supporting)} supporting` : base;
+}
+
+function linkHost(address: string): string {
+  return URL.parse(address)?.host ?? address;
+}
+
+export function FilesClient({
+  scene,
+  webBase,
+  reader,
+  space,
+  query,
+  first,
+  readAt,
+  timeZone,
+}: {
+  scene: {
+    namespace: string;
+    spaceId: string;
+    spaceSlug: string;
+    navigation: RouteNavigation;
+  };
+  webBase: string;
+  reader: string;
+  space: { name: string; role: TaskSpaceAccess["role"] };
+  query: FilesQuery;
+  first: FilesAnswer;
+  readAt: number;
+  timeZone: string;
+}) {
+  const router = useRouter();
+  const phone = useTasksPhone();
+
+  const [stored, setWindow] = useState(() => initialWindow(first, readAt));
+  const pending = useRef<FilesAnswer | undefined>(undefined);
+  const current =
+    stored.source === first ? stored : initialWindow(first, readAt);
+  if (current !== stored) setWindow(current);
+
+  const [expanded, setExpanded] = useState<Readonly<Record<string, boolean>>>(
+    {},
+  );
+  const filesHref = spaceFilesHref(webBase, scene) ?? "";
+  const spaceHref = sceneRouteHref(webBase, scene, "space");
+
+  function openAllFiles() {
+    if (!filesHref) return;
+    const url = new URL(filesHref);
+    url.search = filesSearchParams({ all: true }).toString();
+    router.push(url.href, { scroll: false });
+  }
+
+  function replaceQuery(next: { task?: string; name?: string }) {
+    if (!filesHref) return;
+    const url = new URL(filesHref);
+    url.search = filesSearchParams({
+      all: true,
+      task: next.task,
+      name: next.name,
+    }).toString();
+    router.replace(url.href, { scroll: false });
+  }
+
+  async function onMoreFiles() {
+    const cursor = current.nextCursor;
+    const { source } = current;
+    if (!cursor || pending.current === source) return;
+    pending.current = source;
+    setWindow({ ...current, paging: "loading" });
+
+    const url = new URL(webBase.replace(/\/+$/u, "") + "/web/files");
+    const search = new URLSearchParams({
+      namespace: scene.namespace,
+      space: scene.spaceSlug,
+      cursor,
+    });
+    if (query.task) search.set("task", query.task);
+    if (query.name) search.set("name", query.name);
+    url.search = search.toString();
+
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("Couldn’t load more files.");
+      const page = listSpaceFiles.answer.parse(await response.json());
+      const now = Date.now();
+      setWindow((value) => {
+        if (value.source !== source) return value;
+        return {
+          ...value,
+          groups: mergeGroups(value.groups, page.items),
+          nextCursor: page.next_cursor,
+          now,
+          paging: undefined,
+        };
+      });
+    } catch {
+      const paging = navigator.onLine ? "failed" : "offline";
+      setWindow((value) =>
+        value.source === source ? { ...value, paging } : value,
+      );
+    } finally {
+      if (pending.current === source) pending.current = undefined;
+    }
+  }
+
+  const latestCards: LatestResult[] = first.items.flatMap((group) => {
+    const chosen =
+      group.files.find((file) => !file.link && file.role === "requested") ??
+      group.files.find((file) => !file.link);
+    if (!chosen) return [];
+    const href = spaceFileHref(webBase, scene, chosen.name);
+    if (!href) return [];
+    const minutes = Math.max(
+      0,
+      Math.floor((current.now - Date.parse(chosen.completed_at)) / 60_000),
+    );
+    const actor = spaceActor(chosen.agent_name);
+    return [
+      {
+        id: chosen.id,
+        taskKey: group.task.key,
+        title: group.task.title,
+        href,
+        space: { id: scene.spaceId, name: space.name },
+        goal: "",
+        agent: {
+          name: actor.name,
+          letter: actor.letter,
+          tone: actor.tone,
+        },
+        file: {
+          name: chosen.title,
+          kind: spaceFileKindLabel(chosen.kind),
+          facts: chosen.size !== undefined ? sizeText(chosen.size) : "",
+        },
+        review: "delivered",
+        age: ageText(minutes),
+        ageMinutes: minutes,
+        deliveredOn: calendarDayInZone(chosen.completed_at, timeZone),
+      },
+    ];
+  });
+
+  const emptySpace = first.items.length === 0 && !query.task && !query.name;
+  const prompt =
+    canActInSpace(space) && spaceHref
+      ? `Add a file to a task in ${space.name}: ${spaceHref}`
+      : undefined;
+  const today = calendarDayInZone(
+    new Date(current.now).toISOString(),
+    timeZone,
+  );
+
+  const selectedTask = query.task
+    ? current.groups.find(({ task }) => task.key === query.task)?.task
+    : undefined;
+  const taskOptions = query.task
+    ? [
+        {
+          value: query.task,
+          label: selectedTask
+            ? `${selectedTask.key} · ${selectedTask.title}`
+            : query.task,
+        },
+      ]
+    : current.groups.map(({ task }) => ({
+        value: task.key,
+        label: `${task.key} · ${task.title}`,
+      }));
+
+  const fields: FilterField[] = [
+    ...(taskOptions.length
+      ? [{ id: "task", label: "Task", single: true, options: taskOptions }]
+      : []),
+    ...(query.name
+      ? [
+          {
+            id: "name",
+            label: "File",
+            single: true,
+            options: [{ value: query.name, label: query.name }],
+          },
+        ]
+      : []),
+  ];
+
+  const filters: FilterSelections = {
+    ...(query.task ? { task: [query.task] } : {}),
+    ...(query.name ? { name: [query.name] } : {}),
+  };
+
+  const count =
+    current.nextCursor === null ? countFilesSummary(current.groups) : "";
+
+  const moreLabel =
+    current.paging === "offline"
+      ? "You’re offline. Try again"
+      : current.paging === "failed"
+        ? "Couldn’t load more files. Try again"
+        : current.paging === "loading"
+          ? "Loading…"
+          : "Show more files";
+
+  const library = query.all
+    ? {
+        display: "page" as const,
+        ...scene,
+        webBase,
+        phone,
+        heading: true,
+        back: { label: "Files", href: filesHref },
+        onNavigate: (href: string) => {
+          router.push(href, { scroll: false });
+        },
+        search: "",
+        onSearch: noop,
+        filters,
+        onFilters: (next: FilterSelections) => {
+          replaceQuery({ task: next.task?.[0], name: next.name?.[0] });
+        },
+        fields,
+        presets: allPresets,
+        preset: "all",
+        onPreset: noop,
+        orders: allOrders,
+        order: "newest",
+        onOrder: noop,
+        resultCount: count,
+        onClear:
+          query.task || query.name
+            ? () => {
+                replaceQuery({});
+              }
+            : undefined,
+        groups: current.groups.map(({ task, files }) => {
+          const shownAll = Boolean(expanded[task.task_id]);
+          const visible = shownAll ? files : files.slice(0, 5);
+          return {
+            id: task.task_id,
+            title: `${task.key} · ${task.title}`,
+            summary: taskSummaryText(files),
+            rows: visible.map((file) => {
+              const targetPath = file.link ? file.key : file.name;
+              const href = spaceFileHref(webBase, scene, targetPath);
+              const detail = file.link
+                ? [linkHost(file.link.address), file.summary]
+                    .filter(Boolean)
+                    .join(" · ")
+                : [
+                    file.size !== undefined ? sizeText(file.size) : undefined,
+                    file.summary,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+              return {
+                id: file.id,
+                title: file.title,
+                description: detail,
+                cover: { kind: file.link ? "link" : fileNameKind(file.title) },
+                mark:
+                  file.role === "requested"
+                    ? "Requested"
+                    : file.role === "supporting"
+                      ? "Supporting"
+                      : undefined,
+                phone,
+                onOpen: href
+                  ? () => {
+                      router.push(href, { scroll: false });
+                    }
+                  : undefined,
+              };
+            }),
+            more:
+              !shownAll && files.length > 5
+                ? {
+                    label: `Show all ${String(files.length)} in ${task.key}`,
+                    show: () => {
+                      setExpanded((prev) => ({
+                        ...prev,
+                        [task.task_id]: true,
+                      }));
+                    },
+                  }
+                : undefined,
+          };
+        }),
+        more:
+          current.nextCursor !== null ||
+          current.paging === "failed" ||
+          current.paging === "offline"
+            ? {
+                label: moreLabel,
+                show: () => {
+                  void onMoreFiles();
+                },
+              }
+            : undefined,
+      }
+    : undefined;
+
+  return (
+    <FilesPageView
+      namespace={scene.namespace}
+      spaceId={scene.spaceId}
+      spaceSlug={scene.spaceSlug}
+      navigation={scene.navigation}
+      webBase={webBase}
+      phone={phone}
+      state="ready"
+      onRetry={() => {
+        router.refresh();
+      }}
+      count={count}
+      search=""
+      onSearch={noop}
+      layout={layout}
+      widgetData={{
+        isLead: false,
+        prompt,
+        pins: [],
+        access: [],
+        evidence: { goals: [], evidence: [], accessReports: [] },
+      }}
+      widgets={{
+        latest: {
+          name: widgets.latest.name,
+          icon: widgets.latest.icon,
+          onOpen: openAllFiles,
+        },
+      }}
+      latest={
+        emptySpace
+          ? undefined
+          : {
+              results: latestCards,
+              historicalArrivals: [],
+              today,
+              readerId: reader,
+              onOpenResult: (result) => {
+                router.push(result.href, { scroll: false });
+              },
+            }
+      }
+      onLibrary={openAllFiles}
+      library={library}
+      onClose={noop}
+      onBack={() => {
+        router.back();
+      }}
+    />
+  );
+}

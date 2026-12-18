@@ -4,6 +4,7 @@ import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  followRouteLink,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -23,7 +24,7 @@ import {
 } from "@lorebay/ui/filter-bar";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
-import { Link as LinkIcon } from "lucide-react";
+import { ArrowLeft, Link as LinkIcon } from "lucide-react";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SortControl } from "@lorebay/ui/sort-control";
@@ -46,17 +47,21 @@ export type AllFilesViewProps = SceneNavigation & {
   filters: FilterSelections;
   onFilters: (filters: FilterSelections) => void;
   fields: readonly FilterField[];
-  filterCount: (filters: FilterSelections) => number;
+  filterCount?: (filters: FilterSelections) => number;
   phoneFiltersOpen?: boolean;
+  presets?: readonly (readonly [value: string, label: string])[];
   preset: string;
   onPreset: (preset: string) => void;
+  orders?: readonly { value: string; label: string }[];
   order: string;
   onOrder: (order: string) => void;
   resultCount: string;
   groups: readonly Group[];
   matches?: readonly { id: string; title: string; count: string }[];
-  onClear: () => void;
+  onClear?: () => void;
   heading?: boolean;
+  back?: { label: string; href: string };
+  onNavigate?: (href: string) => void;
   spaceBanner?: ReactNode;
   searchInPage?: boolean;
   onCopy?: () => void;
@@ -85,6 +90,7 @@ export function AllFilesView(props: AllFilesViewProps) {
   const frameBase = useContext(FrameWebBase);
   const webBase = props.webBase ?? frameBase;
   const searchable = isReleased("file_search", props.navigation.released);
+  const onNavigate = props.navigation.onNavigate ?? props.onNavigate;
   const id = useId();
   const {
     list: orderList,
@@ -93,6 +99,16 @@ export function AllFilesView(props: AllFilesViewProps) {
   } = useNamedOrderMotion(props.order);
   if (!filesAddress({ ...props, webBase }, "files"))
     return <AddressStateView state="unknown" phone={props.phone} />;
+  const backHref = props.back
+    ? allowedRouteHref(webBase, props.navigation, props.back.href, "files", {
+        spaceId: props.spaceId,
+      })
+    : undefined;
+  const visiblePresets = props.presets ?? presets;
+  const allOrders = props.orders ?? orders;
+  const visibleOrders = searchable
+    ? allOrders
+    : allOrders.filter(({ value }) => value !== "match");
   function admittedFile(file: FileListRowProps) {
     const link = file.secondaryLink;
     const href = allowedRouteHref(
@@ -115,7 +131,31 @@ export function AllFilesView(props: AllFilesViewProps) {
     />
   );
   const library = (
-    <div ref={orderList} className={css.library}>
+    <div
+      ref={orderList}
+      className={css.library}
+      data-phone={props.phone || undefined}
+    >
+      {backHref && props.back && (
+        <div className={css.toolbar}>
+          <Button
+            className={css.back}
+            size={props.phone ? "touch" : "lg"}
+            variant="ghost"
+            leadingIcon={ArrowLeft}
+            render={
+              <a
+                href={backHref}
+                onClick={(event) => {
+                  followRouteLink(event, backHref, onNavigate);
+                }}
+              />
+            }
+          >
+            {props.back.label}
+          </Button>
+        </div>
+      )}
       {props.heading && (
         <PageHeader
           title="All files"
@@ -160,36 +200,38 @@ export function AllFilesView(props: AllFilesViewProps) {
         )}
       </div>
       {!props.phone && fields}
-      <Tabs
-        value={props.preset}
-        onValueChange={(next) => {
-          if (next != null) props.onPreset(next);
-        }}
-      >
-        <TabsList aria-label="File views">
-          {presets.map(([value, label]) => (
-            <TabsTab key={value} value={value}>
-              {label}
-            </TabsTab>
-          ))}
-        </TabsList>
-      </Tabs>
-      <div className={css.status}>
-        <span role="status">{props.resultCount}</span>
-        <SortControl
-          label="Order files"
-          options={
-            searchable
-              ? orders
-              : orders.filter(({ value }) => value !== "match")
-          }
-          value={props.order}
-          onValueChange={(order) => {
-            selectOrder(order);
-            props.onOrder(order);
+      {visiblePresets.length > 1 && (
+        <Tabs
+          value={props.preset}
+          onValueChange={(next) => {
+            if (next != null) props.onPreset(next);
           }}
-        />
-      </div>
+        >
+          <TabsList aria-label="File views">
+            {visiblePresets.map(([value, label]) => (
+              <TabsTab key={value} value={value}>
+                {label}
+              </TabsTab>
+            ))}
+          </TabsList>
+        </Tabs>
+      )}
+      {(props.resultCount || visibleOrders.length > 1) && (
+        <div className={css.status}>
+          <span role="status">{props.resultCount}</span>
+          {visibleOrders.length > 1 && (
+            <SortControl
+              label="Order files"
+              options={visibleOrders}
+              value={props.order}
+              onValueChange={(order) => {
+                selectOrder(order);
+                props.onOrder(order);
+              }}
+            />
+          )}
+        </div>
+      )}
       {searchable && props.matches?.length ? (
         <section aria-label="Tasks with matches">
           <CardTitle>Tasks with matches</CardTitle>
@@ -206,7 +248,17 @@ export function AllFilesView(props: AllFilesViewProps) {
         </section>
       ) : null}
       {props.groups.length === 0 && (
-        <NoListMatches message="No match" onClear={props.onClear} />
+        <NoListMatches
+          message={
+            props.search ||
+            props.onClear ||
+            props.preset !== "all" ||
+            Object.values(props.filters).some((values) => values.length > 0)
+              ? "No match"
+              : "No files yet"
+          }
+          onClear={props.onClear}
+        />
       )}
       {props.groups.length > 0 && (
         <ul className={css.rows} role="list">

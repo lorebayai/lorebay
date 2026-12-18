@@ -492,7 +492,7 @@ function LinkCard({
                 <dd>{asLink(taskHref, record.task.title)}</dd>
               </div>
             )}
-            {fileContext && (
+            {fileContext && fileContext.versions.length > 0 && (
               <div>
                 <dt>Versions</dt>
                 <dd>

@@ -5,6 +5,19 @@
   min-inline-size: 0;
 }
 
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.library[data-phone] .back {
+  min-inline-size: 0;
+  padding-inline: var(--space-xs);
+  overflow-wrap: normal;
+}
+
 .groupHeading {
   margin-block-end: var(--space-sm);
 }

@@ -1,0 +1,173 @@
+import { notFound } from "next/navigation";
+import type { z } from "zod";
+
+import type { FileGroup, LinkAudience, listSpaceFiles } from "../../api/files";
+import type { FileActor } from "../../views/spaces/files/file-view/file-record";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  type SceneNavigation,
+} from "../../shell/route-navigation";
+
+const actorTones = ["tint-1", "tint-2", "tint-3"] as const;
+
+export type FilesSearch = Record<string, string | string[] | undefined>;
+export type FilesAnswer = z.output<typeof listSpaceFiles.answer>;
+
+export interface FilesQuery {
+  readonly all: boolean;
+  readonly task?: string;
+  readonly name?: string;
+}
+
+function singleSearchParam(
+  value: string | string[] | undefined,
+): string | undefined {
+  if (Array.isArray(value)) notFound();
+  return value;
+}
+
+export function parseFilesQuery(search: FilesSearch): FilesQuery {
+  const view = singleSearchParam(search.view);
+  const rawTask = singleSearchParam(search.task);
+  const rawName = singleSearchParam(search.name);
+  if (view !== undefined && view !== "all") notFound();
+  const task = rawTask ? rawTask : undefined;
+  const name = rawName ? rawName : undefined;
+  return {
+    all: view === "all" || task !== undefined || name !== undefined,
+    task,
+    name,
+  };
+}
+
+export function filesSearchParams(query: {
+  all?: boolean;
+  task?: string;
+  name?: string;
+}): URLSearchParams {
+  const params = new URLSearchParams();
+  if (query.all) params.set("view", "all");
+  if (query.task) params.set("task", query.task);
+  if (query.name) params.set("name", query.name);
+  return params;
+}
+
+const fileKindLabels: Readonly<Record<string, string>> = {
+  image: "Image",
+  svg: "SVG",
+  pdf: "PDF",
+  markdown: "Markdown",
+  plain_text: "Plain text",
+  csv: "CSV",
+  json: "JSON",
+  document: "Document",
+  slides: "Slides",
+  spreadsheet: "Spreadsheet",
+  video: "Video",
+  audio: "Audio",
+  page: "Page",
+  archive: "Archive",
+  code: "Code",
+  other: "Other",
+  link: "Link",
+};
+
+export function spaceFileKindLabel(kind: string): string {
+  return fileKindLabels[kind] ?? "Document";
+}
+
+export function spaceActor(name: string): FileActor & {
+  letter: string;
+  tone: "tint-1" | "tint-2" | "tint-3";
+} {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) | 0;
+  const zeroBased = Math.abs(hash) % 3;
+  const tint = (zeroBased + 1) as 1 | 2 | 3;
+  return {
+    name,
+    letter: Array.from(name)[0] ?? "",
+    tint,
+    tone: actorTones[zeroBased] ?? "tint-1",
+  };
+}
+
+export function spaceFilesHref(
+  base: string,
+  scene: Pick<
+    SceneNavigation,
+    "namespace" | "spaceId" | "spaceSlug" | "navigation"
+  >,
+): string | undefined {
+  return allowedRouteHref(
+    base,
+    scene.navigation,
+    basedRouteHref(base, "files", {
+      namespace: scene.namespace,
+      space: scene.spaceSlug,
+    }),
+    "files",
+    { spaceId: scene.spaceId },
+  );
+}
+
+export function spaceFileHref(
+  base: string,
+  scene: Pick<
+    SceneNavigation,
+    "namespace" | "spaceId" | "spaceSlug" | "navigation"
+  >,
+  path: string,
+): string | undefined {
+  return allowedRouteHref(
+    base,
+    scene.navigation,
+    basedRouteHref(base, "file", {
+      namespace: scene.namespace,
+      space: scene.spaceSlug,
+      path,
+    }),
+    "file",
+    { spaceId: scene.spaceId },
+  );
+}
+
+export function calendarDayInZone(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone,
+  }).format(new Date(iso));
+}
+
+export function linkAudienceText(audience: LinkAudience | undefined): string {
+  if (!audience) return "";
+  switch (audience.kind) {
+    case "space":
+      return "Space members";
+    case "org":
+      return "Anyone in the organization";
+    case "restricted":
+      return "Restricted";
+    case "unknown":
+      return "Access unknown";
+    case "people":
+      return audience.people.join(", ");
+  }
+}
+
+export function countFilesSummary(groups: readonly FileGroup[]): string {
+  let files = 0;
+  let links = 0;
+  for (const group of groups) {
+    for (const file of group.files) {
+      if (file.link) links += 1;
+      else files += 1;
+    }
+  }
+  const filePart = `${String(files)} ${files === 1 ? "file" : "files"}`;
+  if (links === 0) return filePart;
+  return `${filePart} · ${String(links)} ${links === 1 ? "link" : "links"}`;
+}

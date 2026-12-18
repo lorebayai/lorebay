@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { at } from "../address";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -18,6 +19,7 @@ import {
   type TaskRecord,
 } from "../flows";
 import { McpAuthenticationChallenge } from "../mcp";
+import { expectLinkNotice } from "../pages/notices";
 
 interface Shown extends TaskRecord {
   readonly files: readonly {
@@ -147,6 +149,88 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
     expect(await readFile(join(folder, "bugs.txt"))).toEqual(
       Buffer.from(report),
     );
+
+    const web = org.web ?? discovery.bases.web;
+    const filesAddress = at(
+      web,
+      `${encodeURIComponent(org.slug)}/${encodeURIComponent(space.slug)}/files`,
+    );
+    const fileAddress = at(
+      web,
+      `${encodeURIComponent(org.slug)}/${encodeURIComponent(space.slug)}/files/${encodeURIComponent(key)}/bugs.txt`,
+    );
+    const filesReleased = test.needs("surface.files_page");
+    const spacePagesReleased = test.needs("surface.space_pages");
+
+    if (!filesReleased) {
+      await session.page.goto(filesAddress.href);
+      await expectLinkNotice(session.page);
+    } else {
+      await session.page.goto(filesAddress.href);
+      await expect(
+        session.page.getByRole("heading", {
+          level: 1,
+          name: "Files",
+          exact: true,
+        }),
+      ).toBeVisible();
+      if (spacePagesReleased) {
+        const card = session.page
+          .locator(`a[href$="/${encodeURIComponent(key)}/bugs.txt"]`)
+          .first();
+        await expect(card).toBeVisible();
+        await expect(
+          session.page.getByText("Write the bug report", { exact: true }),
+        ).toBeVisible();
+        await session.page
+          .getByRole("button", { name: "All files", exact: true })
+          .click();
+        await expect(
+          session.page.getByRole("heading", {
+            level: 1,
+            name: "All files",
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(
+          session.page.getByText(`${key} · Write the bug report`),
+        ).toBeVisible();
+        await expect(
+          session.page.getByText("bugs.txt", { exact: true }),
+        ).toBeVisible();
+      }
+    }
+
+    if (!spacePagesReleased) {
+      await session.page.goto(fileAddress.href);
+      await expectLinkNotice(session.page);
+    } else {
+      if (filesReleased) {
+        await session.page
+          .getByRole("button", { name: /^bugs\.txt\b/ })
+          .click();
+      } else {
+        await session.page.goto(fileAddress.href);
+      }
+      await expect(
+        session.page.getByRole("heading", {
+          level: 1,
+          name: "bugs.txt",
+          exact: true,
+        }),
+      ).toBeVisible();
+      const [download] = await Promise.all([
+        session.page.waitForEvent("download"),
+        session.page
+          .getByRole("button", { name: "Download", exact: true })
+          .first()
+          .click(),
+      ]);
+      expect(download.suggestedFilename()).toBe("bugs.txt");
+      const downloadPath = await download.path();
+      if (!downloadPath) throw new Error("Download produced no local file");
+      expect(await readFile(downloadPath)).toEqual(Buffer.from(report));
+    }
   });
 
   await test.step("the person revokes the agent", async () => {

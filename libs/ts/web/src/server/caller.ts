@@ -30,6 +30,7 @@ export class WebApiError extends Error {
   readonly suggestion?: string;
   readonly preview?: unknown[];
   readonly fieldErrors?: WebApiFieldError[];
+  readonly retryAfter?: string;
 
   constructor(
     status: number,
@@ -39,6 +40,7 @@ export class WebApiError extends Error {
     suggestion?: string,
     preview?: unknown[],
     fieldErrors?: WebApiFieldError[],
+    retryAfter?: string,
   ) {
     super("Web API request failed");
     this.name = "WebApiError";
@@ -49,6 +51,7 @@ export class WebApiError extends Error {
     this.suggestion = suggestion;
     this.preview = preview;
     this.fieldErrors = fieldErrors;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -233,6 +236,7 @@ async function send(
         problem.data.suggestion,
         problem.data.preview,
         problem.data.errors,
+        response.headers.get("retry-after") ?? undefined,
       );
     }
     throw new WebApiError(

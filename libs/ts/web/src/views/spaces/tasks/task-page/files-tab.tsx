@@ -187,6 +187,7 @@ export interface FilesTabProps {
   onOpenFile: (id: string) => void;
   onOpenResult: (file: FileRecord) => void;
   onCloseFile: () => void;
+  onNavigate?: (href: string) => void;
   phone: boolean;
   version?: number;
   sceneWord: string;
@@ -200,6 +201,7 @@ export function FilesTab({
   onOpenFile,
   onOpenResult,
   onCloseFile,
+  onNavigate,
   phone,
   version,
   sceneWord,
@@ -226,7 +228,7 @@ export function FilesTab({
     return candidate.group === "review" && hasResultDocument(candidate.id);
   }
 
-  function openable(candidate: FileRecord) {
+  function inlineOpenable(candidate: FileRecord) {
     return Boolean(
       candidate.document ||
       candidate.asset ||
@@ -237,13 +239,18 @@ export function FilesTab({
     );
   }
 
+  function openable(candidate: FileRecord) {
+    return inlineOpenable(candidate) || Boolean(candidate.href);
+  }
+
   function open(next: FileRecord) {
     if (inReader(next)) onOpenResult(next);
-    else onOpenFile(next.id);
+    else if (inlineOpenable(next)) onOpenFile(next.id);
+    else if (next.href) onNavigate?.(next.href);
   }
 
   function shift(offset: number) {
-    const openableFiles = files.filter(openable);
+    const openableFiles = files.filter(inlineOpenable);
     const current = openableFiles.findIndex(({ id }) => id === openFileId);
     const next = current >= 0 ? openableFiles[current + offset] : undefined;
     if (next) open(next);

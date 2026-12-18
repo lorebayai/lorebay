@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- A space's Files page now shows its latest results, opens All files
+  (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
+  stored file pages, renders recorded link cards at `.../files/F-<n>`, and
+  serves signed-in file downloads through `/web/downloads/<id>`.
 - Task result verdicts (`accept`, `return`, and `decline`) across the Web API,
   MCP (`accept_task`, `return_task`, and `decline_task` refusing agents on
   reachable spaces with `caller.person_only`), and CLI

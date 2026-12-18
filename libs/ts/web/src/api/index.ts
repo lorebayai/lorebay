@@ -1,4 +1,5 @@
 export * from "./accounts";
+export * from "./files";
 export * from "./catch-up";
 export * from "./discovery";
 export * from "./endpoint";

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import type { TaskDetail } from "../../api/tasks";
 import {
+  basedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
@@ -86,7 +87,18 @@ export function TaskClient({
   return (
     <TaskPageView
       {...scene}
-      {...projectTask(task, { reader, clock, checkpoints, result })}
+      {...projectTask(task, {
+        reader,
+        clock,
+        checkpoints,
+        result,
+        fileHref: (name) =>
+          basedRouteHref(webBase, "file", {
+            namespace: scene.namespace,
+            space: scene.spaceSlug,
+            path: name,
+          }),
+      })}
       navigation={navigation}
       webBase={webBase}
       taskId={task.task_id}

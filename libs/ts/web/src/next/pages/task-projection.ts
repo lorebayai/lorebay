@@ -258,7 +258,11 @@ function taskStatus(
   }
 }
 
-function taskFile(file: TaskFile, task: TaskDetail): FileRecord {
+function taskFile(
+  file: TaskFile,
+  task: TaskDetail,
+  fileHref?: (name: string) => string | undefined,
+): FileRecord {
   const record = {
     id: file.id,
     spaceId: task.space.id,
@@ -280,6 +284,7 @@ function taskFile(file: TaskFile, task: TaskDetail): FileRecord {
     ...record,
     title: file.file_name,
     filename: file.file_name,
+    href: fileHref?.(`${task.key}/${file.file_name}`),
     kind: fileNameKind(file.file_name),
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
@@ -445,6 +450,7 @@ export function projectTask(
     clock,
     checkpoints,
     result,
+    fileHref,
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
@@ -452,6 +458,7 @@ export function projectTask(
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;
+    fileHref?: (name: string) => string | undefined;
   },
 ) {
   const agent = agentName(task) ?? task.person;
@@ -489,7 +496,7 @@ export function projectTask(
       ...taskContent(task, checkpoints, resultText(result)),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
-    files: task.files.map((file) => taskFile(file, task)),
+    files: task.files.map((file) => taskFile(file, task, fileHref)),
     taskRecord: {
       created: day(task.created_at, clock),
       started: task.started_at ? day(task.started_at, clock) : undefined,

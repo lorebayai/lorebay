@@ -17,6 +17,7 @@ export function TaskFilesTab({
       onOpenFile={view.openFilePreview}
       onOpenResult={view.openResultFile}
       onCloseFile={view.closeFilePreview}
+      onNavigate={view.navigate}
       phone={view.phone}
       version={
         view.files.some(({ version }) => version !== undefined)

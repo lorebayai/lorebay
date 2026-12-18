@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import type { Surface } from "../../api/discovery";
 import { isReleased } from "../../capabilities";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
@@ -10,6 +11,7 @@ export async function browserRead<Schema extends z.ZodObject>(
   request: Request,
   schema: Schema,
   read: (query: z.output<Schema>) => Promise<unknown>,
+  surface: Surface = "space_pages",
 ): Promise<Response> {
   try {
     if (!(await getViewer())) return emptyResponse(401);
@@ -20,7 +22,7 @@ export async function browserRead<Schema extends z.ZodObject>(
       return emptyResponse(400);
     const query = schema.safeParse(Object.fromEntries(search));
     if (!query.success) return emptyResponse(400);
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
+    if (!isReleased(surface, await readReleasedSurfaces()))
       return emptyResponse(404);
     return Response.json(await read(query.data), { headers: privateHeaders });
   } catch (error) {
