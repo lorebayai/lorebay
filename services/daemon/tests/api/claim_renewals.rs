@@ -12,6 +12,7 @@ use crate::helpers::{
     exchange_client_with, list_page, login, mcp_call, namespace_path, namespace_space_path,
     request, two_people,
 };
+use crate::tasks::helpers::expire_claim;
 
 async fn mint_renewal(server: &Server, namespace: &str, bearer: &str) -> Response {
     server
@@ -675,6 +676,48 @@ async fn renewal_token_refused_on_space_removal_and_sponsor_departure() {
         post_renewal(&server, "team", &r_bob, b_body).await,
         StatusCode::UNAUTHORIZED,
         "agent_sign_in.ended",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn renewal_token_refuses_overdue_planned_claim_with_claim_lapsed() {
+    let server = Server::start().await;
+    let (person, space, agent) = setup_pair(&server).await;
+    let space_id = space["id"].as_str().unwrap();
+    let parent = create_held(
+        (&server, &person, &agent.tokens),
+        space_id,
+        "Parent",
+        "sess-parent",
+    )
+    .await;
+    let planned = call(
+        &server,
+        &agent.tokens,
+        "create_task",
+        json!({"space_id": space_id, "title": "Planned child", "parent": parent["task_id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent.tokens,
+        "claim_task",
+        json!({"task_id": planned["task_id"], "session_id": "sess-1"}),
+    )
+    .await;
+    let renewal =
+        mint_ok(&server, agent.tokens["access_token"].as_str().unwrap()).await["renewal_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    expire_claim(&server, &planned, Duration::from_secs(86_460)).await;
+    let body = json!({"task_id": planned["task_id"], "session_id": "sess-1"});
+    assert_problem(
+        post_renewal(&server, "team", &renewal, body).await,
+        StatusCode::CONFLICT,
+        "task.claim_lapsed",
     )
     .await;
     server.stop().await;

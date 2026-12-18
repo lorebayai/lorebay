@@ -638,10 +638,22 @@ pub(crate) const SPACE_SLUG_TAKEN: ErrorCode = ErrorCode {
     title: "Slug taken",
     exit_code: 1,
 };
+pub(crate) const TASK_CLAIM_LAPSED: ErrorCode = ErrorCode {
+    code: "task.claim_lapsed",
+    status: 409,
+    title: "Claim lapsed",
+    exit_code: 1,
+};
 pub(crate) const TASK_HELD: ErrorCode = ErrorCode {
     code: "task.held",
     status: 409,
     title: "Task held",
+    exit_code: 1,
+};
+pub(crate) const TASK_NOT_HOLDER: ErrorCode = ErrorCode {
+    code: "task.not_holder",
+    status: 409,
+    title: "Not the holder",
     exit_code: 1,
 };
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
