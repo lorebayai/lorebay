@@ -82,8 +82,9 @@ SERVER_SCOPED_FIELDS = (
     "last_renewed_at",
     "renewal_in_flight_until",
     "renewal_cursor",
+    "last_seen_arrival_id",
 )
-AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug")
+AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug", "last_seen_arrival_id")
 
 
 class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -1068,8 +1069,10 @@ def _merge_entry(entry: dict[str, Any], fields: dict[str, str], namespace: str, 
         if old_agent_id and new_agent_id != old_agent_id:
             for key in AGENT_SCOPED_FIELDS:
                 merged.pop(key, None)
-        elif not old_agent_id and "agent_name" not in fields:
-            merged.pop("agent_name", None)
+        elif not old_agent_id:
+            if "agent_name" not in fields:
+                merged.pop("agent_name", None)
+            merged.pop("last_seen_arrival_id", None)
         merged["agent_id"] = new_agent_id
     if "agent_name" in fields:
         merged["agent_name"] = fields["agent_name"]
@@ -1182,12 +1185,23 @@ def _record_lorebay_tool_use(
     if result is None:
         return
     bare_name = tool_name.rsplit("__", 1)[-1]
+    parsed_input = _parse_tool_input(payload.get("tool_input"))
     if bare_name == "list_arrivals":
+        if parsed_input is None:
+            return
+        input_session_id = _nonempty_str(parsed_input.get("session_id"))
+        if input_session_id and input_session_id != session_id:
+            return
         newest_id = _newest_arrival_id(result.get("items"))
         if session_id and newest_id:
-            _record_last_seen_arrival(paths["sessions"], session_id, mcp_url, newest_id)
+            _record_last_seen_arrival(
+                paths["sessions"],
+                session_id,
+                mcp_url,
+                newest_id,
+                expected_agent_id=_nonempty_str(parsed_input.get("agent_id")),
+            )
         return
-    parsed_input = _parse_tool_input(payload.get("tool_input"))
     tool_input = parsed_input if parsed_input is not None else {}
 
     sessions_doc = read_json(paths["sessions"])
