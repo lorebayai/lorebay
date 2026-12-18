@@ -307,8 +307,7 @@ pub async fn change_person(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
-    write.begin_server_operation()?;
-    change_person_in_tenant(
+    change_person_with_role(
         write,
         tenant,
         id,
@@ -318,6 +317,20 @@ pub async fn change_person(
         },
     )
     .await
+}
+
+/// Changes the person and their org role as the server, with no caller; a role delta records `before.role`/`after.role`.
+pub async fn change_person_with_role(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+    mut change: PersonChange,
+) -> Result<Person, PersonError> {
+    if let RoleChange::Changed { before, after } = change.role {
+        change.role = RoleChange::between(before, Some(after));
+    }
+    write.begin_server_operation()?;
+    change_person_in_tenant(write, tenant, id, change).await
 }
 
 /// Authorizes the caller and changes the person in the caller's tenant.

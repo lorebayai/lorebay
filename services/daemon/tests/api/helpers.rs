@@ -24,6 +24,16 @@ pub const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 pub const TEST_USERNAME: &str = "alice";
 pub const TEST_PASSWORD: &str = "correct horse battery staple";
+pub const ADMIN_PERMISSIONS: &[&str] = &[
+    "read_tenant",
+    "manage_tenant",
+    "manage_members",
+    "manage_agents",
+    "read_audit_log",
+    "export_org",
+    "read_content",
+    "write_content",
+];
 
 pub async fn assert_invalid_cursor_times(
     server: &Server,

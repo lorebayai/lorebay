@@ -50,6 +50,7 @@ pub trait UsersFileAccountMap: Send + Sync {
 #[derive(Clone)]
 pub struct UsersFileAccounts {
     pub(super) hashes: BTreeMap<String, Secret<String>>,
+    pub(super) admins: BTreeMap<String, String>,
     dummy_hash: Secret<String>,
     pub(super) map: Arc<dyn UsersFileAccountMap>,
     pub(super) account_ids: Arc<OnceLock<BTreeMap<String, Uuid>>>,
@@ -215,10 +216,20 @@ impl UsersFileAccounts {
         };
         Ok(Self {
             hashes,
+            admins: BTreeMap::new(),
             dummy_hash,
             map,
             account_ids: Arc::new(OnceLock::new()),
         })
+    }
+
+    /// Joins or promotes username as an org admin at each apply; false when the file doesn't hold it.
+    pub fn add_admin(&mut self, username: &str, name: &str) -> bool {
+        if !self.hashes.contains_key(username) {
+            return false;
+        }
+        self.admins.insert(username.to_owned(), name.to_owned());
+        true
     }
 }
 
