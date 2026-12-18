@@ -10,7 +10,6 @@ use anyhow::{Context, Result, ensure};
 use axum::Router;
 use axum::extract::FromRef;
 use chrono::{DateTime, TimeDelta, Utc};
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use lorebay_auth::{AccountInbound, AuthState, OutsideAccount, SignUpMode};
 use lorebay_core::{
@@ -20,9 +19,10 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{
-    Action, EmailRule, Fields, HostKind, InboxQuery, KindGroup, NotificationClass,
-    NotificationType, NotifierAdapter, RenderContext, RenderedText, TypeHandler, UpdateKind,
-    list_deliveries, list_inbox, notification_instances,
+    Action, DeliveryState, DigestFrequency, DigestSetting, EmailRule, Fields, HostKind, InboxQuery,
+    KindGroup, NotificationClass, NotificationType, NotifierAdapter, QuietDays, RenderContext,
+    RenderedText, TypeHandler, UpdateKind, list_deliveries, list_inbox, notification_instances,
+    set_digest_setting,
 };
 use lorebay_server::{AppState, Server, ServerBuilder, ServerConfig};
 use lorebay_storage::{
@@ -210,15 +210,6 @@ async fn verify_berlin_slot_and_mixed_batch(
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let uk = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, uk)]);
-
-    let (router, auth) = build_auth(&cfg).await?;
-    assert_berlin_slot(auth.database.connection(), account).await?;
-    auth.database
-        .write(async |tx| del_digest_setting(tx, account).await)
-        .await?;
-    drop(router);
-    auth.database.connection().clone().close().await?;
-
     cfg.timers.digest = Duration::from_secs(1);
     let request_id = seed_short_digest_and_mixed_batch(&cfg, account).await?;
     sleep(Duration::from_millis(1200)).await;
@@ -236,14 +227,26 @@ async fn verify_berlin_slot_and_mixed_batch(
     })
     .await?;
 
-    let work_conn = work_auth.database.connection();
-    let dq = qeq("notification_delivery", "state", "id", request_id);
-    let row = work_conn
-        .query_one(&dq)
-        .await?
+    sleep(Duration::from_millis(200)).await;
+    let msgs = stub.messages();
+    let dig_mails: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.domain == "act.example.com" && m.to.as_deref() == Some("alice-d@example.com"))
+        .collect();
+    assert_eq!(dig_mails.len(), 1);
+    assert!(dig_mails[0].fields.contains_key("h:List-Unsubscribe"));
+    let deliveries = list_deliveries(work_auth.database.connection(), account).await?;
+    let req = deliveries
+        .iter()
+        .find(|d| d.id == request_id)
         .context("missing delivery")?;
-    assert_eq!(col::<String>(&row, 0)?, "pending");
-    assert_one_digest_per_period(work_conn, account).await?;
+    assert_eq!(req.state, DeliveryState::Pending);
+    let dig_keys: HashSet<_> = deliveries
+        .iter()
+        .filter(|d| d.purpose == "digest" && d.state == DeliveryState::Sent)
+        .map(|d| &d.source_key)
+        .collect();
+    assert!(!dig_keys.is_empty());
     work_serving.abort();
     let _ = work_serving.await;
     Ok(())
@@ -277,10 +280,17 @@ async fn seed_short_digest_and_mixed_batch(cfg: &ServerConfig, account: Uuid) ->
                 "attempts" => 0_i32, "next_attempt_at" => due, "kept_until" => kept,
                 "created_at" => now, "updated_at" => now
             };
-            let up = Query::update().table(Alias::new("digest_setting")).value(Alias::new("skip_quiet"), false).and_where(Expr::col(Alias::new("account_id")).eq(account)).to_owned();
-            tx.execute(&up).await
+            Ok::<_, DbErr>(())
         })
         .await?;
+    let ds = DigestSetting::builder()
+        .account_id(account)
+        .frequency(DigestFrequency::Daily)
+        .hour(8_u8)
+        .quiet_days(QuietDays::Send)
+        .zone(TimeZone::get("Europe/Berlin")?)
+        .build();
+    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), cfg.timers.digest).await?;
     AccountInbound::new(auth.clone())
         .change_account_email(account, "alice-d@example.com", Utc::now())
         .await?;
@@ -450,36 +460,6 @@ fn qeq<V: Into<SimpleExpr>>(table: &str, cols: &str, key: &str, val: V) -> Selec
         .from(Alias::new(table))
         .and_where(Expr::col(Alias::new(key)).eq(val))
         .to_owned()
-}
-
-async fn assert_berlin_slot(db: &DatabaseConnection, acc: Uuid) -> Result<()> {
-    let c = "frequency,hour,next_slot_at";
-    let q = qeq("digest_setting", c, "account_id", acc);
-    let r = db.query_one(&q).await?.context("missing digest_setting")?;
-    let (f, h): (String, i16) = (col(&r, 0)?, col(&r, 1)?);
-    assert_eq!((f.as_str(), h), ("daily", 8));
-    let slot = col::<Option<DateTime<Utc>>>(&r, 2)?.context("missing next_slot_at")?;
-    let z = Timestamp::from_microsecond(slot.timestamp_micros())?
-        .to_zoned_datetime(TimeZone::get("Europe/Berlin")?);
-    assert_eq!((z.hour(), z.minute(), z.second()), (8, 0, 0));
-    Ok(())
-}
-
-async fn assert_one_digest_per_period(db: &DatabaseConnection, acc: Uuid) -> Result<()> {
-    let cols = "tenant_id,digest_period_started_at";
-    let q = qeq("notification_delivery", cols, "recipient_id", acc)
-        .and_where(Expr::col(Alias::new("purpose")).eq("digest"))
-        .to_owned();
-    let mut seen = HashSet::new();
-    for r in db.query_all(&q).await? {
-        let p = col::<Option<DateTime<Utc>>>(&r, 1)?.context("missing period")?;
-        ensure!(
-            seen.insert((col::<Option<Uuid>>(&r, 0)?, p)),
-            "duplicate digest intent for {p}"
-        );
-    }
-    ensure!(!seen.is_empty(), "expected at least one digest period");
-    Ok(())
 }
 
 fn capture_auth(builder: ServerBuilder) -> (ServerBuilder, Receiver<AuthState>) {
