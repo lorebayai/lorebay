@@ -18,6 +18,7 @@ import {
 import { Badge } from "../../../primitives/badge";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { personInitials } from "../../shared/person-initials";
 import { Link } from "../../../primitives/link";
 import { Tag } from "../../../primitives/tag";
 import { Tile, type TileProps } from "../../../primitives/tile";
@@ -139,7 +140,7 @@ function SpacePeople({
             {access.faces?.map((person) => (
               <Avatar key={person.id} size="xs">
                 {person.src && <AvatarImage src={person.src} alt="" />}
-                <AvatarFallback>{Array.from(person.name)[0]}</AvatarFallback>
+                <AvatarFallback>{personInitials(person.name)}</AvatarFallback>
               </Avatar>
             ))}
           </span>

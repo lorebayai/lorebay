@@ -63,15 +63,22 @@ export function NoListMatches({
   onClear,
   message = "No matches",
 }: {
-  onClear: () => void;
+  onClear?: () => void;
   message?: string;
 }) {
   return (
     <div className={css.noMatches}>
       <span role="status">{message}</span>
-      <Button variant="ghost" size="sm" className={css.clear} onClick={onClear}>
-        Clear
-      </Button>
+      {onClear && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className={css.clear}
+          onClick={onClear}
+        >
+          Clear
+        </Button>
+      )}
     </div>
   );
 }

@@ -110,6 +110,7 @@ export function AddPeople({
   candidates,
   initialName,
   initialId,
+  searchLabel,
   availableRoles,
   space,
   spaceId,
@@ -123,6 +124,7 @@ export function AddPeople({
   candidates: readonly AddPersonCandidate[];
   initialName?: string;
   initialId?: string;
+  searchLabel?: string;
   availableRoles: readonly SpaceRole[];
   space: string;
   spaceId: string;
@@ -203,7 +205,7 @@ export function AddPeople({
               setName(event.target.value);
               setId("");
             }}
-            placeholder="Name or email address"
+            placeholder={searchLabel ?? "Name or email address"}
           />
         </Field>
         {matched.length > 1 && (

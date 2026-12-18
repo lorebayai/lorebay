@@ -50,45 +50,106 @@ export function viewGroup(group: ApiGroup | null): TaskGroup {
   return group ?? "done";
 }
 
-export function taskRow(
+function ageAt(at: string | undefined, now: number) {
+  if (!at) return { minutes: undefined, age: undefined };
+  const parsed = Date.parse(at);
+  if (!Number.isFinite(parsed)) return { minutes: undefined, age: undefined };
+  const minutes = Math.max(0, Math.floor((now - parsed) / 60_000));
+  return { minutes, age: ageText(minutes) };
+}
+
+function reviewRowFields(
   summary: TaskSummary,
-  spaceId: string,
+  group: TaskGroup,
   now: number,
-): Task {
-  const minutesSince = (at: string) =>
-    Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
-  const minutes = minutesSince(summary.state_changed_at);
-  const age = ageText(minutes);
-  const latest = summary.latest_checkpoint;
-  const updatedMinutes = latest ? minutesSince(latest.at) : 0;
+): Pick<
+  Task,
+  | "status"
+  | "waiter"
+  | "waiterId"
+  | "reason"
+  | "reviewReason"
+  | "minutes"
+  | "age"
+> {
+  if (group === "review") {
+    const request = summary.review_request;
+    const timing = ageAt(request?.asked_at, now);
+    return {
+      status: "to review",
+      waiter: request?.waits_on?.name ?? undefined,
+      waiterId: request?.waits_on?.id ?? undefined,
+      reason: summary.review_words ?? summary.state_reason ?? "",
+      ...timing,
+    };
+  }
+  if (group === "returned") {
+    return {
+      status: "returned",
+      reviewReason: summary.review_reason ?? undefined,
+      reason: summary.review_reason ?? summary.state_reason ?? "",
+    };
+  }
+  const timing = ageAt(summary.state_changed_at, now);
+  if (group === "done") {
+    const status =
+      summary.review === "accepted"
+        ? "accepted"
+        : summary.review === "declined"
+          ? "declined"
+          : summary.state;
+    return {
+      status,
+      reason:
+        summary.state_reason ??
+        (summary.review === "declined" ? summary.review_reason : undefined) ??
+        "",
+      ...timing,
+    };
+  }
   const waiter =
     summary.state === "waiting"
       ? summary.waiting_request?.waits_on
       : summary.review_request?.waits_on;
+  const latest = summary.latest_checkpoint;
   return {
-    id: summary.task_id,
-    key: summary.key,
-    title: summary.title,
-    spaceId,
-    group: viewGroup(summary.group),
     status: summary.state,
-    agent: summary.agent_name ?? summary.planner_agent_name ?? summary.person,
-    sponsor: summary.person,
     waiter: waiter?.name ?? undefined,
     waiterId: waiter?.id ?? undefined,
     reason:
       summary.state_reason ??
       (summary.state === "working" ? latest?.headline : undefined) ??
       "",
+    ...timing,
+  };
+}
+
+export function taskRow(
+  summary: TaskSummary,
+  spaceId: string,
+  now: number,
+): Task {
+  const group = viewGroup(summary.group);
+  const latest = summary.latest_checkpoint;
+  const updated = ageAt(latest?.at, now);
+  const fields = reviewRowFields(summary, group, now);
+  return {
+    id: summary.task_id,
+    key: summary.key,
+    title: summary.title,
+    spaceId,
+    group,
+    agent: summary.agent_name ?? summary.planner_agent_name ?? summary.person,
+    sponsor: summary.person,
+    version: summary.attempt,
+    ...fields,
     checkpoint: latest
       ? {
           headline: latest.headline,
-          updatedMinutes,
-          updatedAge: ageText(updatedMinutes),
-          elapsed: age,
+          updatedMinutes: updated.minutes ?? 0,
+          updatedAge: updated.age ?? "",
+          elapsed: fields.age ?? "",
         }
       : undefined,
-    minutes,
-    age,
   };
 }

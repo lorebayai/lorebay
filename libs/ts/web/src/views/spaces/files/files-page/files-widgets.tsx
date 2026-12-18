@@ -1,7 +1,7 @@
 import { Icon } from "@lorebay/ui/icon";
 import type { EvidenceForChecksProps } from "@lorebay/ui/evidence-for-checks";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
-import { LatestResultsSample } from "@lorebay/ui/latest-results";
+import { SampleRows } from "@lorebay/ui/sample-rows";
 import {
   HomeStorage,
   shownStorage,
@@ -45,8 +45,10 @@ export function FileWidgetBody({
     case "latest":
       return (
         <>
-          <LatestResultsSample />
-          <p>Your agents’ results show here.</p>
+          <SampleRows
+            variant="files"
+            labels={{ filesNote: "Your agents’ results show here." }}
+          />
           {content.prompt && (
             <PromptCopyAction
               text={content.prompt}

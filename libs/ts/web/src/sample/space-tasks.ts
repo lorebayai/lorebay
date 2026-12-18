@@ -1,4 +1,5 @@
 import type { DecisionDetails } from "../views/spaces/requests/request";
+import { ageText } from "../views/spaces/requests/request";
 import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import { agent, world } from "@lorebay/ui/story-data";
@@ -686,6 +687,102 @@ const worstCaseTasks: Task[] = [
   },
 ];
 
+const reviewTopics = [
+  [
+    "Annual invoice table",
+    "Check annual license rates against the price list.",
+  ],
+  [
+    "Support escalation checklist",
+    "Verify response targets for enterprise accounts.",
+  ],
+  ["Onboarding email footer", "Confirm the help center link resolves cleanly."],
+  [
+    "Partner portal release notes",
+    "Review trial length wording for team leads.",
+  ],
+  ["Account export CSV headers", "Confirm column labels match support macros."],
+  [
+    "Team renewal invoice PDF",
+    "Check tax line alignment before customer send.",
+  ],
+  ["Plan comparison matrix", "Confirm member limits for Starter and Crew."],
+  ["Admin audit log guide", "Verify retention examples before publishing."],
+] as const;
+
+const longReturnedReason =
+  "Link to the Crew plan sheet from answer 9, verify the Starter and Fleet phone-support wording matches Support’s macro, and check every help center redirect before sharing.";
+
+function scaledReviewTasks(): Task[] {
+  const subjects = sponsors.slice(0, 3);
+  return Array.from({ length: 41 }, (_, index): Task => {
+    const [agentName, sponsor] =
+      subjects[index % subjects.length] ?? sponsors[0];
+    const [baseTitle, reason] =
+      reviewTopics[index % reviewTopics.length] ?? reviewTopics[0];
+    const suffix =
+      index >= reviewTopics.length ? ` · batch ${String(index + 1)}` : "";
+    const readerQueue = index < 20;
+    const alt = index % 2 === 0;
+    const waiter = readerQueue ? viewer : alt ? "Priya Nair" : "Miles Carter";
+    const waiterId = readerQueue ? "elena" : alt ? "priya" : "miles";
+    const minutes = readerQueue
+      ? 7200 - index * 90
+      : 12960 - (index - 20) * 480;
+    const key = "T-" + String(800 + index);
+    return {
+      id: key,
+      spaceId: "crew",
+      key,
+      title: `${baseTitle}${suffix}`,
+      reason,
+      agent: agentName,
+      sponsor,
+      group: "review",
+      status: "to review",
+      goal: index % 2 === 0 ? "G-1" : "G-5",
+      waiter,
+      waiterId,
+      ask: reason,
+      age: ageText(minutes),
+      minutes,
+    };
+  });
+}
+
+const extraSixReviews: Task[] = [
+  {
+    id: "T-69",
+    spaceId: "crew",
+    key: "T-69",
+    title: "Landing page headline comparison",
+    reason: "Confirm annual discount copy matches finance approval.",
+    agent: "Quill",
+    sponsor: "Miles Carter",
+    group: "review",
+    status: "to review",
+    goal: "G-1",
+    waiter: "Miles Carter",
+    age: "45 min",
+    minutes: 45,
+  },
+  {
+    id: "T-70",
+    spaceId: "crew",
+    key: "T-70",
+    title: "Partner FAQ redirect list",
+    reason: "Check help URLs before publishing the launch index.",
+    agent: "Lark",
+    sponsor: viewer,
+    group: "review",
+    status: "to review",
+    goal: "G-1",
+    waiter: viewer,
+    age: "12 min",
+    minutes: 12,
+  },
+];
+
 function initialTasks(worst: boolean, state: string): Task[] {
   if (state.startsWith("empty") && state !== "empty-column") return [];
   if (state === "ops-working") return [...otherSpaceTasks];
@@ -709,8 +806,40 @@ function initialTasks(worst: boolean, state: string): Task[] {
             waiter: undefined,
             ask: undefined,
           }
-        : addPaneDetails(task),
+        : state.startsWith("reviews-") && task.key === "T-66"
+          ? {
+              ...addPaneDetails(task),
+              reviewActor: undefined,
+              age: undefined,
+              minutes: undefined,
+              reviewReason:
+                state === "reviews-long-reason"
+                  ? longReturnedReason
+                  : task.reviewReason,
+              reason:
+                state === "reviews-long-reason"
+                  ? longReturnedReason
+                  : (task.reviewReason ?? task.reason),
+            }
+          : addPaneDetails(task),
     );
+  if (state === "reviews-returned" || state === "reviews-single") {
+    return [
+      ...records,
+      ...extraSixReviews.map((task) => addPaneDetails(task)),
+    ].map((task) =>
+      state === "reviews-single" && task.group === "review"
+        ? { ...task, waiter: viewer }
+        : task,
+    );
+  }
+  if (state === "reviews-long-reason") return records;
+  if (state === "reviews-41") {
+    return [
+      ...records.filter((task) => task.group !== "review"),
+      ...scaledReviewTasks(),
+    ];
+  }
   if (state === "two-waiters") {
     const next: Ask = {
       taskId: "T-22",

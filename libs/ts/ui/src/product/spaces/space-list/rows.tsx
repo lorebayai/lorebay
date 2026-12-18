@@ -7,6 +7,7 @@ import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { personInitials } from "../../shared/person-initials";
 import css from "./space-list.module.css";
 
 export type Tone = "attention" | "risk" | "off" | "good" | "quiet";
@@ -81,9 +82,7 @@ export function Face({
       aria-label={name}
       title={name}
     >
-      <AvatarFallback>
-        {initial ?? Array.from(name)[0]?.toLocaleUpperCase()}
-      </AvatarFallback>
+      <AvatarFallback>{initial ?? personInitials(name)}</AvatarFallback>
     </Avatar>
   );
 }
@@ -198,6 +197,11 @@ function RowRecord({
   attachment,
 }: RowProps & { attachment?: boolean }) {
   const marker = status && <Dot word={status} tone={tone} age={age} />;
+  const hasReason =
+    reason !== undefined &&
+    reason !== null &&
+    reason !== false &&
+    reason !== "";
   const content = (
     <>
       {leading != null && (
@@ -207,7 +211,7 @@ function RowRecord({
       )}
       <span className={css.rowText}>
         <span className={css.rowTitle}>{title}</span>
-        <span className={css.reason}>{reason}</span>
+        {hasReason && <span className={css.reason}>{reason}</span>}
       </span>
       {!role && marker}
       {figure && <span className={css.rowFigure}>{figure}</span>}

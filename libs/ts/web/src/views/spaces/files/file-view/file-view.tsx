@@ -130,6 +130,7 @@ export interface FileViewProps extends SceneNavigation {
   permissions: FilePermissions;
   link?: LinkCardRecord;
   mayReportLink?: boolean;
+  showVersions?: boolean;
   viewer: string;
   namespaceId?: string;
   allFilesHref?: string;
@@ -651,6 +652,7 @@ function FileRecordView({
   permissions,
   link: requestedLink,
   mayReportLink,
+  showVersions = true,
   viewer,
   namespaceId,
   allFilesHref,
@@ -759,6 +761,7 @@ function FileRecordView({
   const canDelete =
     opening && !offline && canWrite && canLead && permissions.delete;
   const newest = versions[0];
+  const libraryHref = routeHref(allFilesHref, "files");
   const liveHref = liveView
     ? routeHref(file?.live?.href, ["goal_live", "task_live"])
     : undefined;
@@ -874,24 +877,27 @@ function FileRecordView({
           copy && {
             metadata: [
               file.filename,
-              `File v${String(copy.number)}`,
+              showVersions ? `File v${String(copy.number)}` : undefined,
               copy.verdict,
             ]
               .filter(Boolean)
               .join(" · "),
+            backLabel: origin?.label ?? (libraryHref ? "All files" : undefined),
             preview: previews ? copy.preview : undefined,
             onBack: origin?.onBack ?? onBack,
             role: file.role,
             goal: file.goal,
-            versions: file.versions.map((version) => ({
-              number: version.number,
-              label: version.deleted
-                ? tombstoneWords(version.deleted)
-                : `File v${String(version.number)} · ${version.date}`,
-              onOpen: () => {
-                change({ record: file.id, version: version.number });
-              },
-            })),
+            versions: showVersions
+              ? file.versions.map((version) => ({
+                  number: version.number,
+                  label: version.deleted
+                    ? tombstoneWords(version.deleted)
+                    : `File v${String(version.number)} · ${version.date}`,
+                  onOpen: () => {
+                    change({ record: file.id, version: version.number });
+                  },
+                }))
+              : [],
           }
         }
         viewer={viewer}
@@ -1038,11 +1044,15 @@ function FileRecordView({
       value: file.kind,
       detail: file.detail && keepTogether(file.detail),
     },
-    {
-      label: "Size",
-      value: keepTogether(copy.size),
-      detail: copy.size === "Stored" ? undefined : "Stored",
-    },
+    ...(copy.size
+      ? [
+          {
+            label: "Size",
+            value: keepTogether(copy.size),
+            detail: copy.size === "Stored" ? undefined : "Stored",
+          },
+        ]
+      : []),
     ...(file.role ? [{ label: "Role", value: file.role }] : []),
     {
       label: file.attached ? "Attached by" : "Made by",
@@ -1134,124 +1144,130 @@ function FileRecordView({
           ),
         }))}
       />
-      <section className={css.versions} aria-label="Versions">
-        <div className={css.sectionHead}>
-          <h2>
-            Versions <span>{file.versions.length}</span>
-          </h2>
-          {previews && !comparing && versions.length >= 2 && (
-            <Button
-              size={size}
-              variant="ghost"
-              leadingIcon={GitCompareArrows}
-              onClick={openCompare}
-            >
-              {phone
-                ? "Compare"
-                : `Compare v${String(versions[1]?.number)} and v${String(versions[0]?.number)}`}
-            </Button>
+      {showVersions && (
+        <section className={css.versions} aria-label="Versions">
+          <div className={css.sectionHead}>
+            <h2>
+              Versions <span>{file.versions.length}</span>
+            </h2>
+            {previews && !comparing && versions.length >= 2 && (
+              <Button
+                size={size}
+                variant="ghost"
+                leadingIcon={GitCompareArrows}
+                onClick={openCompare}
+              >
+                {phone
+                  ? "Compare"
+                  : `Compare v${String(versions[1]?.number)} and v${String(versions[0]?.number)}`}
+              </Button>
+            )}
+          </div>
+          <RowGroup>
+            {file.versions.map((version) => (
+              <Row
+                key={version.number}
+                leading={null}
+                title={
+                  version.deleted
+                    ? `File v${String(version.number)} deleted`
+                    : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : ""}`
+                }
+                reason={
+                  <span className={css.versionFacts}>
+                    {version.deleted ? (
+                      <span>{tombstoneWords(version.deleted)}</span>
+                    ) : (
+                      <>
+                        <Author actor={version.author} />
+                        <span>{keepTogether(version.date)}</span>
+                        <span>{keepTogether(version.size)}</span>
+                        {version.restoredFrom && (
+                          <span>Restored from v{version.restoredFrom}</span>
+                        )}
+                      </>
+                    )}
+                  </span>
+                }
+                selected={!comparing && address.version === version.number}
+                onOpen={() => {
+                  change({ record: file.id, version: version.number });
+                }}
+              />
+            ))}
+          </RowGroup>
+          {file.correctedDescription && originalDescription && (
+            <FoldRow label="Original description" variant="inline">
+              <p>
+                <strong>Description by {original.name}</strong> ·{" "}
+                {originalDescription}
+              </p>
+            </FoldRow>
           )}
-        </div>
-        <RowGroup>
-          {file.versions.map((version) => (
-            <Row
-              key={version.number}
-              leading={null}
-              title={
-                version.deleted
-                  ? `File v${String(version.number)} deleted`
-                  : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : ""}`
-              }
-              reason={
-                <span className={css.versionFacts}>
-                  {version.deleted ? (
-                    <span>{tombstoneWords(version.deleted)}</span>
-                  ) : (
-                    <>
-                      <Author actor={version.author} />
-                      <span>{keepTogether(version.date)}</span>
-                      <span>{keepTogether(version.size)}</span>
-                      {version.restoredFrom && (
-                        <span>Restored from v{version.restoredFrom}</span>
-                      )}
-                    </>
-                  )}
-                </span>
-              }
-              selected={!comparing && address.version === version.number}
-              onOpen={() => {
-                change({ record: file.id, version: version.number });
-              }}
-            />
-          ))}
-        </RowGroup>
-        {file.correctedDescription && originalDescription && (
-          <FoldRow label="Original description" variant="inline">
-            <p>
-              <strong>Description by {original.name}</strong> ·{" "}
-              {originalDescription}
-            </p>
-          </FoldRow>
-        )}
-      </section>
+        </section>
+      )}
       {pinned && (
         <p className={css.note} data-in-header={!phone && pin ? "" : undefined}>
           Pinned to {pinned.place} by {pinned.by} · File v{copy.number}
         </p>
       )}
-      <section className={css.evidence} aria-label="What it backs">
-        <div className={css.sectionHead}>
-          <h2>What it backs</h2>
-        </div>
-        {checks?.length ? (
-          <Evidence
-            checks={checks}
-            title={goal?.title ?? "Goal checks"}
-            fileFinding
-            phone={phone}
-            proofHref={(check) =>
-              check.proof?.href
-                ? allowedSourceHref(
-                    webBase,
-                    navigation,
-                    check.proof.href,
-                    ["goal", "goal_link", ...fileRoutes],
-                    { spaceId },
-                  )
-                : goalHref
-            }
-          />
-        ) : (
-          <p>No checks link to this file.</p>
-        )}
-        {opening &&
-          verifiedChecks.length > 0 &&
-          !copy.restoredFrom &&
-          copy.basis > 1 && (
-            <FoldRow
-              label={`Verified items (${String(verifiedChecks.filter(({ state }) => state === "passed").length)} of ${String(verifiedChecks.length)} checked)`}
-              variant="inline"
-            >
-              <Evidence
-                checks={verifiedChecks}
-                title={task?.title ?? "Verified items"}
-                phone={phone}
-                proofHref={(check) => check.proof?.href}
-              />
-            </FoldRow>
+      {(showVersions ||
+        Boolean(checks?.length) ||
+        Boolean(liveHref && file.live)) && (
+        <section className={css.evidence} aria-label="What it backs">
+          <div className={css.sectionHead}>
+            <h2>What it backs</h2>
+          </div>
+          {checks?.length ? (
+            <Evidence
+              checks={checks}
+              title={goal?.title ?? "Goal checks"}
+              fileFinding
+              phone={phone}
+              proofHref={(check) =>
+                check.proof?.href
+                  ? allowedSourceHref(
+                      webBase,
+                      navigation,
+                      check.proof.href,
+                      ["goal", "goal_link", ...fileRoutes],
+                      { spaceId },
+                    )
+                  : goalHref
+              }
+            />
+          ) : (
+            <p>No checks link to this file.</p>
           )}
-        {liveHref && file.live && (
-          <Link
-            className={css.factLink}
-            render={<button type="button" />}
-            onClick={() => {
-              offer({ kind: "chapter" });
-            }}
-          >
-            Live view chapter
-          </Link>
-        )}
-      </section>
+          {opening &&
+            verifiedChecks.length > 0 &&
+            !copy.restoredFrom &&
+            copy.basis > 1 && (
+              <FoldRow
+                label={`Verified items (${String(verifiedChecks.filter(({ state }) => state === "passed").length)} of ${String(verifiedChecks.length)} checked)`}
+                variant="inline"
+              >
+                <Evidence
+                  checks={verifiedChecks}
+                  title={task?.title ?? "Verified items"}
+                  phone={phone}
+                  proofHref={(check) => check.proof?.href}
+                />
+              </FoldRow>
+            )}
+          {liveHref && file.live && (
+            <Link
+              className={css.factLink}
+              render={<button type="button" />}
+              onClick={() => {
+                offer({ kind: "chapter" });
+              }}
+            >
+              Live view chapter
+            </Link>
+          )}
+        </section>
+      )}
     </>
   );
 
@@ -1304,6 +1320,12 @@ function FileRecordView({
     return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
   }
 
+  const textPreview = (text: string) => (
+    <div className={css.sourceText}>
+      <pre>{text}</pre>
+    </div>
+  );
+
   if (!opening) {
     preview = previewMoment(
       file.removed
@@ -1314,17 +1336,20 @@ function FileRecordView({
         : "The check and its history are still available.",
     );
   } else if (!previews) {
-    preview = (
-      <div
-        className={[css.previewMoment, css.previewUnsupported]
-          .filter(Boolean)
-          .join(" ")}
-      >
-        <CapabilityLine cause="unsupported">
-          This Lorebay server doesn't support file previews.
-        </CapabilityLine>
-      </div>
-    );
+    preview =
+      file.text !== undefined ? (
+        textPreview(file.text)
+      ) : (
+        <div
+          className={[css.previewMoment, css.previewUnsupported]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          <CapabilityLine cause="unsupported">
+            This Lorebay server doesn't support file previews.
+          </CapabilityLine>
+        </div>
+      );
   } else if (file.preview === "preparing") {
     preview = previewMoment(
       "Preparing preview",
@@ -1440,8 +1465,8 @@ function FileRecordView({
         }
       />
     );
+  else if (file.text !== undefined) preview = textPreview(file.text);
 
-  const libraryHref = routeHref(allFilesHref, "files");
   const taskBackHref = routeHref(tasksHref, "tasks") ?? taskHref;
   const backHref =
     !comparing && !origin ? (libraryHref ?? taskBackHref) : undefined;
@@ -1638,11 +1663,13 @@ function FileRecordView({
           detail={
             <span className={css.fileDetails}>
               <span className={css.filename}>{file.filename}</span>
-              <span className={css.version}>
-                {comparing
-                  ? `Compare v${String(first.number)} and v${String(last.number)}`
-                  : `File v${String(copy.number)}`}
-              </span>
+              {(comparing || showVersions) && (
+                <span className={css.version}>
+                  {comparing
+                    ? `Compare v${String(first.number)} and v${String(last.number)}`
+                    : `File v${String(copy.number)}`}
+                </span>
+              )}
               {!comparing && opening && copy.verdict && (
                 <Dot
                   word={verdictWords[copy.verdict]}

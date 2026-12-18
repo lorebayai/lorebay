@@ -26,3 +26,9 @@
 .reviewClip[data-collapsed]:not([data-moving]) > div > :nth-child(n + 3) {
   visibility: hidden;
 }
+
+.reviewClip:not([data-collapsed], :last-child)
+  > div
+  > :global([data-space-list-row]):last-child {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
