@@ -5,6 +5,7 @@ import {
   startTransition,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -99,6 +100,10 @@ export function MyAgentsClient({
     setShownQuery(initialQuery);
   }
   const [receipt, setReceipt] = useState<string>();
+  const pendingQuery = useRef(shownQuery);
+  useLayoutEffect(() => {
+    pendingQuery.current = shownQuery;
+  }, [shownQuery]);
   const searchTimer = useRef<number | undefined>(undefined);
   useEffect(
     () => () => {
@@ -110,6 +115,7 @@ export function MyAgentsClient({
   );
 
   const navigateQuery = (next: AgentsQuery, immediate = true) => {
+    pendingQuery.current = next;
     setShownQuery(next);
     const apply = () => {
       const search = toSearch(next, preservedNamespace).toString();
@@ -143,10 +149,14 @@ export function MyAgentsClient({
   });
 
   const reloadAll = async () => {
-    await roster.reloadFirstPage();
-    startTransition(() => {
-      router.refresh();
-    });
+    try {
+      await roster.reloadFirstPage();
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch {
+      // Keep any offline or failure notice intact if retry fails.
+    }
   };
 
   const disconnect = useAgentDisconnect({
@@ -159,12 +169,12 @@ export function MyAgentsClient({
     onReceipt: setReceipt,
   });
 
-  const openAgentPage = (name: string, rowNamespace?: string) => {
+  const openAgentPage = (name: string) => {
     const href = basedRouteHref(webBase, "agent", { name });
     if (!href) return;
     const url = new URL(href, window.location.origin);
-    if (rowNamespace && rowNamespace !== namespace.slug) {
-      url.searchParams.set("namespace", rowNamespace);
+    if (preservedNamespace) {
+      url.searchParams.set("namespace", namespace.slug);
     }
     frameContext.frame.onNavigate(url.href);
   };
@@ -199,7 +209,7 @@ export function MyAgentsClient({
         ...(canBringBack
           ? {
               bringBack: () => {
-                openAgentPage(mapped.record.name, mapped.record.namespace);
+                openAgentPage(mapped.record.name);
               },
             }
           : {}),
@@ -241,11 +251,11 @@ export function MyAgentsClient({
     const found =
       liveRecords.find(({ id }) => id === selection.id) ??
       historyRecords.find(({ id }) => id === selection.id);
-    if (found) openAgentPage(found.name, found.namespace);
+    if (found) openAgentPage(found.name);
   };
 
   const onOpenHistory = (record: AgentRecord) => {
-    openAgentPage(record.name, record.namespace);
+    openAgentPage(record.name);
   };
 
   const liveById = new Set(liveRecords.map(({ id }) => id));
@@ -315,17 +325,19 @@ export function MyAgentsClient({
       }
       filters={uiFilters(shownQuery)}
       onFilters={(next) => {
+        const latest = pendingQuery.current;
         navigateQuery(
-          queryFromUiFilters(next, shownQuery.sort, shownQuery.q, memberSpaces),
+          queryFromUiFilters(next, latest.sort, latest.q, memberSpaces),
         );
       }}
       search={shownQuery.q}
       onSearch={(q) => {
-        navigateQuery(agentsQuery({ ...shownQuery, q }, memberSpaces), false);
+        const latest = pendingQuery.current;
+        navigateQuery(agentsQuery({ ...latest, q }, memberSpaces), false);
       }}
       order={shownQuery.sort}
       onOrder={(sort: AgentOrder) => {
-        navigateQuery({ ...shownQuery, sort });
+        navigateQuery({ ...pendingQuery.current, sort });
       }}
       receipt={receipt}
       onBack={() => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 
 import {
@@ -25,6 +25,7 @@ const agentsPageResponse = z.object({
 });
 
 type RosterState = {
+  generation: object;
   source: string;
   seed: AgentListPage;
   items: readonly ListedAgent[];
@@ -43,6 +44,7 @@ function makeState(
   facts: AgentPageFacts = emptyAgentPageFacts(),
 ): RosterState {
   return {
+    generation: {},
     source,
     seed: page,
     items: page.items,
@@ -96,28 +98,28 @@ export function useAgentRoster({
     setState(makeState(source, initialPage, initialNowMs, seedFacts));
   }
 
-  const activeSource = useRef(source);
-  useEffect(() => {
-    activeSource.current = source;
-  }, [source]);
-  const inFlight = useRef<{ source: string; cursor: string } | undefined>(
+  const activeGeneration = useRef(state.generation);
+  useLayoutEffect(() => {
+    activeGeneration.current = state.generation;
+  }, [state.generation]);
+  const inFlight = useRef<{ generation: object; cursor: string } | undefined>(
     undefined,
   );
 
   const loadMore = useCallback(async () => {
     const cursor = state.nextCursor;
-    const requestSource = state.source;
+    const requestGeneration = state.generation;
     if (
       !cursor ||
-      (inFlight.current?.source === requestSource &&
+      (inFlight.current?.generation === requestGeneration &&
         inFlight.current.cursor === cursor)
     ) {
       return;
     }
-    const token = { source: requestSource, cursor };
+    const token = { generation: requestGeneration, cursor };
     inFlight.current = token;
     setState((current) =>
-      current.source === requestSource
+      current.generation === requestGeneration
         ? { ...current, phase: "loading" }
         : current,
     );
@@ -127,9 +129,9 @@ export function useAgentRoster({
       );
       if (!response.ok) throw new Error("Couldn’t load more agents.");
       const payload = agentsPageResponse.parse(await response.json());
-      if (activeSource.current !== requestSource) return;
+      if (activeGeneration.current !== requestGeneration) return;
       setState((current) => {
-        if (current.source !== requestSource) return current;
+        if (current.generation !== requestGeneration) return current;
         const seen = new Set(current.items.map(({ id }) => id));
         return {
           ...current,
@@ -147,29 +149,40 @@ export function useAgentRoster({
         };
       });
     } catch {
-      if (activeSource.current !== requestSource) return;
+      if (activeGeneration.current !== requestGeneration) return;
       const phase = navigator.onLine ? "failed" : "offline";
       setState((current) =>
-        current.source === requestSource ? { ...current, phase } : current,
+        current.generation === requestGeneration
+          ? { ...current, phase }
+          : current,
       );
     } finally {
       if (inFlight.current === token) inFlight.current = undefined;
     }
-  }, [namespace, query, state.nextCursor, state.source, webBase]);
+  }, [namespace, query, state.generation, state.nextCursor, webBase]);
 
   const reloadFirstPage = useCallback(async () => {
-    const requestSource = activeSource.current;
+    const requestGeneration = activeGeneration.current;
     const response = await fetch(webAgentsUrl(webBase, namespace, query));
     if (!response.ok) throw new Error("Couldn’t refresh agents.");
     const payload = agentsPageResponse.parse(await response.json());
-    if (activeSource.current !== requestSource) return;
-    setState(
-      makeState(
-        requestSource,
-        payload.page,
-        payload.nowMs,
-        payload.facts ?? emptyAgentPageFacts(),
-      ),
+    if (activeGeneration.current !== requestGeneration) return;
+    const nextGeneration = {};
+    activeGeneration.current = nextGeneration;
+    setState((current) =>
+      current.generation === requestGeneration
+        ? {
+            ...current,
+            generation: nextGeneration,
+            items: payload.page.items,
+            facts: payload.facts ?? emptyAgentPageFacts(),
+            counts: payload.page.counts,
+            total: payload.page.total,
+            nextCursor: payload.page.next_cursor,
+            nowMs: payload.nowMs,
+            phase: "ready",
+          }
+        : current,
     );
   }, [namespace, query, webBase]);
 

@@ -124,20 +124,25 @@ export async function disconnectAgentAction(
       const address = await requestAddress();
       await requireViewer(address);
       try {
-        const [discovery, record] = await Promise.all([
-          readDiscovery(),
-          call(getNamespace, { namespace: payload.namespace }),
-        ]);
+        const discovery = await readDiscovery();
         const released = new Set(discovery.surfaces);
+        if (!isReleased("my_agents", released)) {
+          throw new WebApiError(
+            403,
+            "access.denied",
+            "problem",
+            "Agents are unavailable here.",
+          );
+        }
+        const record = await call(getNamespace, {
+          namespace: payload.namespace,
+        });
         const mode = personalFrameMode(discovery, {
           ...record,
           permissions: new Set(record.permissions),
         });
         const visible = visibleModeEntries(mode);
-        if (
-          !isReleased("my_agents", released) ||
-          (visible && !visible.includes("my_agents"))
-        ) {
+        if (visible && !visible.includes("my_agents")) {
           throw new WebApiError(
             403,
             "access.denied",

@@ -194,6 +194,7 @@ function rowMeta(record: AgentRecord): string | undefined {
 function RosterRow({
   record,
   phone,
+  directReadOnlyLine = false,
   selected,
   expandedRequest,
   requestOpen,
@@ -203,6 +204,7 @@ function RosterRow({
 }: {
   record: AgentRecord;
   phone: boolean;
+  directReadOnlyLine?: boolean;
   selected?: boolean;
   expandedRequest?: boolean;
   requestOpen?: boolean;
@@ -211,13 +213,14 @@ function RosterRow({
   onDetails?: (trigger: HTMLElement) => void;
 }) {
   const readOnly = record.connection === "read-only";
-  const line = readOnly
-    ? record.line
-      ? `Last read\u00a0· ${record.line}`
-      : "Nothing read yet"
-    : expandedRequest
-      ? (record.task?.title ?? record.line)
-      : record.line;
+  const line =
+    readOnly && !directReadOnlyLine
+      ? record.line
+        ? `Last read\u00a0· ${record.line}`
+        : "Nothing read yet"
+      : expandedRequest
+        ? (record.task?.title ?? record.line)
+        : record.line;
   return (
     <AgentRow
       variant="roster"
@@ -705,7 +708,9 @@ export function MyAgentsView({
   const rosterOrder = showRosterControls ? order : "name";
   const showSearch = searchOpen || search.trim() !== "";
   const visible = page
-    ? records
+    ? showRosterControls
+      ? records
+      : sortAgents(records, "name")
     : sortAgents(
         showGroups ? matchingAgents(records, filters, search) : records,
         rosterOrder,
@@ -868,6 +873,7 @@ export function MyAgentsView({
         <RosterRow
           record={record}
           phone={phone}
+          directReadOnlyLine={Boolean(page)}
           expandedRequest={!phone && (current || Boolean(undo))}
           selected={current || shown?.id === record.id}
           requestOpen={opensRequest ? current : undefined}
@@ -890,7 +896,7 @@ export function MyAgentsView({
           {disconnectAction ? (
             <div className={styles.rowShell}>
               {row}
-              <Menu>
+              <Menu presentation={phone ? "sheet" : "popover"}>
                 <MenuTrigger
                   render={
                     <IconButton
@@ -1403,9 +1409,7 @@ export function MyAgentsView({
                       variant="roster"
                       agent={record}
                       line={record.historyLine}
-                      meta={
-                        page && record.bringBack ? undefined : rowMeta(record)
-                      }
+                      meta={page ? undefined : rowMeta(record)}
                       phone={phone}
                       onOpen={
                         !record.bringBack && canOpenAgent && onOpenHistory

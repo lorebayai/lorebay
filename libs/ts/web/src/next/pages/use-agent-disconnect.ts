@@ -10,6 +10,7 @@ import {
   type DisconnectTaskDetail,
 } from "../actions/agents";
 import { taskTitleKey } from "./agents-data";
+import { networkResult } from "./network-result";
 
 type TaskRef = { spaceId: string; key: string };
 
@@ -135,7 +136,6 @@ export function useAgentDisconnect({
   onReceipt: (message: string) => void;
 }) {
   const [selection, setSelection] = useState<DisconnectSelection>();
-  const [preparing, setPreparing] = useState(false);
   const busy = useRef(false);
   const remainingAll = useRef<readonly AgentTarget[]>([]);
 
@@ -147,17 +147,23 @@ export function useAgentDisconnect({
     async (target: { id: string; name: string }) => {
       if (busy.current) return;
       busy.current = true;
-      setPreparing(true);
       try {
-        const preview = await disconnectAgentAction({
-          namespace: namespaceSlug,
-          agent: target.id,
-          confirm: false,
-          idempotencyKey: newIdempotencyKey(),
-        });
-        if (!preview.ok) {
+        const preview = await networkResult(
+          () =>
+            disconnectAgentAction({
+              namespace: namespaceSlug,
+              agent: target.id,
+              confirm: false,
+              idempotencyKey: newIdempotencyKey(),
+            }),
+          `Couldn’t preview disconnect for ${target.name}.`,
+        );
+        if (!preview.ok || preview.value.outcome !== "preview") {
           onReceipt(
-            preview.detail ?? `Couldn’t preview disconnect for ${target.name}.`,
+            preview.ok
+              ? `Couldn’t preview disconnect for ${target.name}.`
+              : (preview.detail ??
+                  `Couldn’t preview disconnect for ${target.name}.`),
           );
           return;
         }
@@ -173,7 +179,7 @@ export function useAgentDisconnect({
         const stopPrompt = firstWorking
           ? `Finish “${firstWorking.title}” in ${firstWorking.spaceName}, then stop.`
           : `Finish the work you are on in ${namespaceName}, then stop.`;
-        const confirmKey = newIdempotencyKey();
+        let confirmKey = newIdempotencyKey();
         setSelection({
           subject: {
             kind: "agent",
@@ -186,15 +192,24 @@ export function useAgentDisconnect({
           },
           onClose: close,
           onConfirm: async () => {
-            const confirmed = await disconnectAgentAction({
-              namespace: namespaceSlug,
-              agent: target.id,
-              confirm: true,
-              idempotencyKey: confirmKey,
-            });
-            if (!confirmed.ok) {
+            const confirmed = await networkResult(
+              () =>
+                disconnectAgentAction({
+                  namespace: namespaceSlug,
+                  agent: target.id,
+                  confirm: true,
+                  idempotencyKey: confirmKey,
+                }),
+              "Couldn’t disconnect. Try again.",
+            );
+            if (!confirmed.ok || confirmed.value.outcome !== "done") {
+              if (confirmed.ok || confirmed.code !== "unavailable") {
+                confirmKey = newIdempotencyKey();
+              }
               throw new Error(
-                confirmed.detail ?? "Couldn’t disconnect. Try again.",
+                confirmed.ok
+                  ? "Couldn’t disconnect. Try again."
+                  : (confirmed.detail ?? "Couldn’t disconnect. Try again."),
               );
             }
             await reloadRoster().catch(() => undefined);
@@ -205,7 +220,6 @@ export function useAgentDisconnect({
         onReceipt(`Couldn’t preview disconnect for ${target.name}.`);
       } finally {
         busy.current = false;
-        setPreparing(false);
       }
     },
     [close, namespaceId, namespaceName, namespaceSlug, onReceipt, reloadRoster],
@@ -214,7 +228,6 @@ export function useAgentDisconnect({
   const openAll = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
-    setPreparing(true);
     try {
       let allItems: ListedAgent[];
       try {
@@ -233,24 +246,17 @@ export function useAgentDisconnect({
       }
 
       const previews = await runPool(liveTargets, 5, async (target) => {
-        try {
-          const result = await disconnectAgentAction({
-            namespace: namespaceSlug,
-            agent: target.id,
-            confirm: false,
-            idempotencyKey: newIdempotencyKey(),
-          });
-          return { target, result };
-        } catch {
-          return {
-            target,
-            result: {
-              ok: false as const,
-              code: "unavailable" as const,
-              detail: `Couldn’t prepare ${target.name} for disconnect.`,
-            },
-          };
-        }
+        const result = await networkResult(
+          () =>
+            disconnectAgentAction({
+              namespace: namespaceSlug,
+              agent: target.id,
+              confirm: false,
+              idempotencyKey: newIdempotencyKey(),
+            }),
+          `Couldn’t prepare ${target.name} for disconnect.`,
+        );
+        return { target, result };
       });
 
       const activeTargets: AgentTarget[] = [];
@@ -261,9 +267,14 @@ export function useAgentDisconnect({
 
       for (const { target, result } of previews) {
         if (!result.ok) {
-          if (result.code === "not_found") continue;
+          if (result.code === "not_found.generic") continue;
           previewError ??=
             result.detail ?? `Couldn’t prepare ${target.name} for disconnect.`;
+          activeTargets.push(target);
+          continue;
+        }
+        if (result.value.outcome !== "preview") {
+          previewError ??= `Couldn’t prepare ${target.name} for disconnect.`;
           activeTargets.push(target);
           continue;
         }
@@ -310,35 +321,33 @@ export function useAgentDisconnect({
           for (let offset = 0; offset < pending.length; offset += 100) {
             const batch = pending.slice(offset, offset + 100);
             const outcomes = await runPool(batch, 4, async (target) => {
-              try {
-                const confirmed = await disconnectAgentAction({
-                  namespace: namespaceSlug,
-                  agent: target.id,
-                  confirm: true,
-                  idempotencyKey: target.confirmKey,
-                });
-                return { target, confirmed };
-              } catch (error) {
-                return {
-                  target,
-                  confirmed: {
-                    ok: false as const,
-                    code: "unavailable" as const,
-                    detail:
-                      error instanceof Error && error.message.trim()
-                        ? error.message.trim()
-                        : "Couldn’t disconnect. Try again.",
-                  },
-                };
-              }
+              const confirmed = await networkResult(
+                () =>
+                  disconnectAgentAction({
+                    namespace: namespaceSlug,
+                    agent: target.id,
+                    confirm: true,
+                    idempotencyKey: target.confirmKey,
+                  }),
+                "Couldn’t disconnect. Try again.",
+              );
+              return { target, confirmed };
             });
             for (const { target, confirmed } of outcomes) {
-              if (confirmed.ok || confirmed.code === "not_found") {
+              if (
+                (confirmed.ok && confirmed.value.outcome === "done") ||
+                (!confirmed.ok && confirmed.code === "not_found.generic")
+              ) {
                 succeededIds.add(target.id);
               } else {
+                if (confirmed.ok || confirmed.code !== "unavailable") {
+                  target.confirmKey = newIdempotencyKey();
+                }
                 refused.push({
                   target,
-                  detail: confirmed.detail ?? "Couldn’t disconnect. Try again.",
+                  detail: confirmed.ok
+                    ? "Couldn’t disconnect. Try again."
+                    : (confirmed.detail ?? "Couldn’t disconnect. Try again."),
                 });
               }
             }
@@ -379,7 +388,6 @@ export function useAgentDisconnect({
       });
     } finally {
       busy.current = false;
-      setPreparing(false);
     }
   }, [
     close,
@@ -392,5 +400,5 @@ export function useAgentDisconnect({
     viewerId,
   ]);
 
-  return { selection, preparing, openOne, openAll };
+  return { selection, openOne, openAll };
 }

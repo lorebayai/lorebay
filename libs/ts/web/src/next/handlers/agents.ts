@@ -36,15 +36,14 @@ export async function GET(request: Request): Promise<Response> {
     const viewer = await getViewer();
     if (!viewer) return emptyResponse(401);
     const params = new URL(request.url).searchParams;
+    if (params.getAll("namespace").length > 1) return emptyResponse(400);
     const namespace = liveSlug.safeParse(params.get("namespace"));
     if (!namespace.success) return emptyResponse(400);
 
-    const [discovery, record] = await Promise.all([
-      readDiscovery(),
-      call(getNamespace, { namespace: namespace.data }),
-    ]);
+    const discovery = await readDiscovery();
     if (!isReleased("my_agents", new Set(discovery.surfaces)))
       return emptyResponse(404);
+    const record = await call(getNamespace, { namespace: namespace.data });
     const mode = personalFrameMode(discovery, {
       ...record,
       permissions: new Set(record.permissions),

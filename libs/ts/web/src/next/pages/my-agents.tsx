@@ -8,7 +8,7 @@ import { readDiscovery } from "../../server/discovery";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace, readNamespaces } from "../../server/namespace";
-import { requireViewer } from "../../server/session";
+import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -86,11 +86,11 @@ async function readMyAgents(
             count: liveTotalFromPage(page),
           };
         } catch (error) {
+          endSessionOnRefusal(error, address);
           if (
             error instanceof WebApiError &&
             error.kind === "problem" &&
-            error.status >= 400 &&
-            error.status < 500
+            (error.status === 403 || error.status === 404)
           ) {
             return {
               slug: entry.slug,

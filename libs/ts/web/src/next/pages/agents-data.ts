@@ -52,12 +52,10 @@ export const agentPageFactsSchema = z.object({
 
 export type AgentPageFacts = z.output<typeof agentPageFactsSchema>;
 
-/** Builds the lookup key for a task title inside {@link AgentPageFacts.taskTitles}. */
 export function taskTitleKey(spaceId: string, key: string): string {
   return `${spaceId}:${key}`;
 }
 
-/** Creates an empty {@link AgentPageFacts} bundle. */
 export function emptyAgentPageFacts(): AgentPageFacts {
   return {
     taskTitles: {},
@@ -66,7 +64,6 @@ export function emptyAgentPageFacts(): AgentPageFacts {
   };
 }
 
-/** Merges newly loaded page facts into previously loaded facts. */
 export function mergeAgentPageFacts(
   current: AgentPageFacts,
   next: AgentPageFacts,
@@ -180,11 +177,10 @@ function statusDisplay(
   }
 }
 
-function connectionDisplay(
-  item: ListedAgent,
-  nowMs: number,
-  timeZone: string,
-): { connection: AgentRecord["connection"]; connectionLabel: string } {
+function connectionDisplay(item: ListedAgent): {
+  connection: AgentRecord["connection"];
+  connectionLabel?: string;
+} {
   switch (item.connection) {
     case "needs_sign_in":
       return { connection: "expired", connectionLabel: "Needs sign-in" };
@@ -195,16 +191,9 @@ function connectionDisplay(
     case "waiting_for_ok":
       return { connection: "live", connectionLabel: "Waiting for OK" };
     case "disconnected":
-      return { connection: "live", connectionLabel: "Disconnected" };
-    case "connected": {
-      const age = item.last_used_at
-        ? shortAge(item.last_used_at, nowMs, timeZone)
-        : "";
-      return {
-        connection: "live",
-        connectionLabel: age ? `Connected\u00a0· ${age}` : "Connected",
-      };
-    }
+      return { connection: "live" };
+    case "connected":
+      return { connection: "live", connectionLabel: "Connected" };
   }
 }
 
@@ -242,14 +231,32 @@ function lineDisplay(
     const ago = sentenceAge(item.last_task_at, nowMs, timeZone);
     return ago ? `Last task ${ago}` : "Idle";
   }
-  if (item.last_used_at) {
-    const ago = sentenceAge(item.last_used_at, nowMs, timeZone);
-    return ago ? `Last seen ${ago}` : "No tasks yet";
-  }
   return "No tasks yet";
 }
 
-/** Whitelists `/agents` URL parameters against server enums and caller member spaces. */
+function disconnectSummary(
+  ending: NonNullable<ListedAgent["disconnected"]>,
+  viewerId: string | undefined,
+  facts: AgentPageFacts | undefined,
+): string {
+  const actorName = ending.actor ? facts?.actorNames[ending.actor] : undefined;
+  switch (ending.reason) {
+    case "removed":
+      return "sponsor removed";
+    case "left":
+      return "sponsor left";
+    case "account_deleted":
+      return "sponsor account deleted";
+    case "disconnected":
+      if (viewerId && ending.actor === viewerId) return "by you";
+      if (actorName) return `by ${actorName}`;
+      return ending.actor ? "by an admin" : "by Lorebay";
+    default:
+      return actorName ? `by ${actorName}` : "disconnected";
+  }
+}
+
+// Invalid parameters are dropped so list_agents never answers validation.failed.
 export function agentsQuery(
   search: AgentsSearch,
   memberSpaces: readonly Pick<AgentMemberSpace, "id" | "slug">[],
@@ -292,12 +299,11 @@ export function agentsQuery(
     connection,
     vendor,
     space,
-    q: typeof qRaw === "string" ? qRaw : "",
+    q: typeof qRaw === "string" ? qRaw.replaceAll("\0", "") : "",
     sort: sortParsed.success ? sortParsed.data : "attention",
   };
 }
 
-/** Serializes `/agents` address parameters, keeping `namespace` when specified. */
 export function toSearch(
   query: AgentsQuery,
   preservedNamespace?: string,
@@ -314,7 +320,6 @@ export function toSearch(
   return params;
 }
 
-/** Builds the `listAgents` API request object from sanitized URL state. */
 export function apiInput(
   namespace: string,
   query: AgentsQuery,
@@ -335,7 +340,6 @@ export function apiInput(
   } satisfies z.input<typeof listAgents.input>;
 }
 
-/** Converts a server `ListedAgent` into the UI `AgentRecord` shape and optional history line. */
 export function agentRow(
   item: ListedAgent,
   options: {
@@ -349,11 +353,7 @@ export function agentRow(
 ): { record: AgentRecord; historyLine?: string } {
   const { nowMs, timeZone, viewerId, namespaceSlug, webBase, facts } = options;
   const { status, statusLabel } = statusDisplay(item, nowMs, timeZone);
-  const { connection, connectionLabel } = connectionDisplay(
-    item,
-    nowMs,
-    timeZone,
-  );
+  const { connection, connectionLabel } = connectionDisplay(item);
   const spaces: AgentSpace[] = item.spaces.map((space) => ({
     id: space.id,
     name: space.name,
@@ -402,15 +402,7 @@ export function agentRow(
 
   if (!item.disconnected) return { record };
 
-  const actorName = item.disconnected.actor
-    ? facts?.actorNames[item.disconnected.actor]
-    : undefined;
-  const who =
-    viewerId && item.disconnected.actor === viewerId
-      ? "by you"
-      : actorName
-        ? `by ${actorName}`
-        : item.disconnected.reason;
+  const who = disconnectSummary(item.disconnected, viewerId, facts);
   const when = sentenceAge(item.disconnected.at, nowMs, timeZone);
   return {
     record,
@@ -418,7 +410,6 @@ export function agentRow(
   };
 }
 
-/** Converts URL parameters into UI `FilterSelections`. */
 export function uiFilters(query: AgentsQuery): FilterSelections {
   return {
     ...(query.status.length ? { status: [...query.status] } : {}),
@@ -428,7 +419,6 @@ export function uiFilters(query: AgentsQuery): FilterSelections {
   };
 }
 
-/** Maps UI filter selections back onto server-accepted `AgentsQuery` filter arrays. */
 export function queryFromUiFilters(
   next: FilterSelections,
   sort: AgentOrder,
@@ -448,7 +438,6 @@ export function queryFromUiFilters(
   );
 }
 
-/** Builds server-backed `FilterBar` fields from first-page live counts and caller spaces. */
 export function agentFilters(
   counts: AgentCounts | undefined,
   spaces: readonly AgentMemberSpace[],
