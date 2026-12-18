@@ -143,7 +143,7 @@ pub async fn mark_read(
     account_id: Uuid,
     ids: &[Uuid],
 ) -> Result<(), MarkError> {
-    mark(database, bus, account_id, ids, ReadState::Read).await
+    mark(database, bus, account_id, ids, ReadState::Read(Utc::now())).await
 }
 
 /// Marks the account's active updates unread and queues an Inbox hint when state changes.
@@ -185,8 +185,9 @@ mod render;
 // Leave room for ownership, generation and timestamp parameters under SQLite's bind limit.
 const MARK_BATCH: usize = 500;
 
+#[derive(Clone, Copy)]
 pub(crate) enum ReadState {
-    Read,
+    Read(DateTime<Utc>),
     Unread,
 }
 
@@ -249,11 +250,10 @@ pub(crate) async fn mark_in(
         return Ok(Vec::new());
     }
     let rows = NotificationReadRows::new(tx);
-    let now = Utc::now().fixed_offset();
     let mut changed = Vec::new();
     for batch in ids.chunks(MARK_BATCH) {
         let updated = match state {
-            ReadState::Read => rows.insert(account_id, batch, now).await?,
+            ReadState::Read(now) => rows.insert(account_id, batch, now.fixed_offset()).await?,
             ReadState::Unread => rows.delete(account_id, batch).await?,
         };
         changed.extend(updated);

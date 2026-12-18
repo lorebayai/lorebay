@@ -166,6 +166,7 @@ async fn agent_namespace_boundary(
     if path.ends_with("/session-start")
         || path.ends_with("/join")
         || route.as_str().ends_with("/agents/{agent}/arrivals")
+        || route.as_str().ends_with("/inbox/mark-read")
     {
         return Ok(VerifiedCaller::Agent(connection));
     }

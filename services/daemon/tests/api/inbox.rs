@@ -502,24 +502,19 @@ async fn assert_inbox_caller_boundaries(server: &Server, access: &str, bob: &str
         .await
         .unwrap();
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
-    let response = post_mark_read(
-        server,
-        bob,
-        TEST_USERNAME,
-        None,
-        &json!({"update":"up_7k2m","read":true}),
-    )
-    .await;
-    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    for body in [json!({"update":"up_7k2m","read":true}), json!({})] {
+        let response = post_mark_read(server, bob, TEST_USERNAME, None, &body).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
     assert_inbox_nonbrowser_callers(server).await;
 }
 
 async fn assert_inbox_nonbrowser_callers(server: &Server) {
     let cli = server.tokens().await;
     let agent = server.authorize_agent("counts-agent").await;
-    for (tokens, code) in [
-        (cli, "caller.browser_only"),
-        (agent.tokens, "caller.person_only"),
+    for (tokens, counts_code, mark_code) in [
+        (cli, "caller.browser_only", "caller.browser_only"),
+        (agent.tokens, "caller.person_only", "caller.browser_only"),
     ] {
         let access = tokens["access_token"].as_str().unwrap();
         let response = server
@@ -528,8 +523,8 @@ async fn assert_inbox_nonbrowser_callers(server: &Server) {
             .send()
             .await
             .unwrap();
-        let problem = assert_problem(response, StatusCode::FORBIDDEN, code).await;
-        if code == "caller.browser_only" {
+        let problem = assert_problem(response, StatusCode::FORBIDDEN, counts_code).await;
+        if counts_code == "caller.browser_only" {
             assert_eq!(
                 problem["detail"],
                 format!(
@@ -555,7 +550,7 @@ async fn assert_inbox_nonbrowser_callers(server: &Server) {
             &json!({"update":"up_7k2m","read":true}),
         )
         .await;
-        assert_problem(response, StatusCode::FORBIDDEN, code).await;
+        assert_problem(response, StatusCode::FORBIDDEN, mark_code).await;
         let response = server
             .json(
                 Method::POST,
@@ -685,7 +680,7 @@ async fn assert_inbox_mark_read(
         access,
         &account_id,
         &shared_code,
-        (rev0 + 1, personal_before),
+        (&key, rev0 + 1, personal_before),
     )
     .await?;
     let (newest, middle, oldest) = seed_three_task_updates(server, alice, access, second).await?;
@@ -840,6 +835,14 @@ async fn assert_mark_read_replay_and_noop(
         )
         .await;
     }
+    for body in [json!({"update": shared_code, "read": true}), json!({})] {
+        assert_problem(
+            post_mark_read(server, access, "bob", Some(key), &body).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
     assert_eq!(
         mark_read_ok(
             server,
@@ -863,7 +866,7 @@ async fn assert_mark_read_unread_restore(
     access: &str,
     account_id: &str,
     shared_code: &str,
-    (rev_before, personal_before): (i64, u64),
+    (key, rev_before, personal_before): (&str, i64, u64),
 ) -> Result<()> {
     assert_eq!(
         mark_read_ok(
@@ -884,6 +887,22 @@ async fn assert_mark_read_unread_restore(
         unread_count(server, access, TEST_USERNAME).await?,
         personal_before
     );
+    assert_eq!(
+        mark_read_ok(
+            server,
+            access,
+            "team",
+            Some(key),
+            &json!({"update": shared_code, "read": true}),
+        )
+        .await?,
+        1
+    );
+    assert_eq!(
+        account_display_revision(server, account_id).await?,
+        rev_before + 1
+    );
+    assert!(!inbox_item_read(server, access, "team", shared_code).await?);
     Ok(())
 }
 

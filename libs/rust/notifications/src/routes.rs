@@ -7,7 +7,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, patch, post};
 use axum::{Json, Router};
 use lorebay_auth::{AuthProblem, AuthState, PersonAccount, VerifiedCaller, no_store_headers};
-use lorebay_core::{SpaceAccessError, SpaceError, TenantError, inbox_scope};
+use lorebay_core::{
+    SpaceAccessError, SpaceError, TenantError, inbox_scope, resolve_caller_namespace,
+};
 use lorebay_http::{
     DEFAULT_PAGE_LIMIT, IdempotencyCaller, IdempotencyKey, KeyedWrite, MAX_PAGE_LIMIT,
     NOT_FOUND_GENERIC, PageQuery, ProblemResponse, RequestDigest, RouteCall, WriteResult,
@@ -112,7 +114,7 @@ pub(crate) enum MarkInboxReadRequest {
     Through(MarkInboxThroughRequest),
 }
 
-#[derive(ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[expect(dead_code, reason = "OpenAPI request body schema")]
 pub(crate) struct MarkInboxUpdateRequest {
@@ -120,7 +122,7 @@ pub(crate) struct MarkInboxUpdateRequest {
     update: String,
 }
 
-#[derive(ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[expect(dead_code, reason = "OpenAPI request body schema")]
 pub(crate) struct MarkInboxThroughRequest {
@@ -248,7 +250,7 @@ pub(crate) struct InboxListQueryParams {
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -350,7 +352,7 @@ pub(crate) async fn show(
         (status = 200, description = "Unread updates visible to the caller", body = CountsResponse),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -395,7 +397,7 @@ pub(crate) async fn counts(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A caller policy limit refuses the write", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
@@ -412,18 +414,18 @@ pub(crate) async fn mark_inbox_read(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
-    caller.person()?;
     caller.web_session(&auth.bases.web)?;
     let Path(namespace) = path.map_err(|_| AuthProblem::from(TenantError::NotFound))?;
+    let library_caller = caller.library_caller();
+    let resolved = resolve_caller_namespace(&auth.library, &library_caller, &namespace).await?;
     let key = request.extensions().get::<IdempotencyKey>().copied();
     let body = read_json_map(request).await?;
     let target = parse_mark_read_body(&body)?;
     let account_id = Uuid::parse_str(caller.account_id())
         .map_err(|error| internal(&error, "read account ID"))?;
-    let library_caller = caller.library_caller();
-    let tenant_id = Uuid::parse_str(&library_caller.tenant_id)
-        .map_err(|error| internal(&error, "read tenant ID"))?;
-    let keyed = mark_keyed_write(&state, key, (account_id, tenant_id), &namespace, &target)
+    let tenant_id =
+        Uuid::parse_str(&resolved.id).map_err(|error| internal(&error, "read tenant ID"))?;
+    let keyed = mark_keyed_write(&state, key, (account_id, tenant_id), &target)
         .map_err(|error| internal(error.as_ref(), "prepare Inbox mark-read key"))?;
     let marked = mark_inbox_updates(
         &state,
@@ -443,13 +445,6 @@ pub(crate) async fn mark_inbox_read(
         Json(WriteResult::done(MarkInboxReadResponse { marked })),
     )
         .into_response())
-}
-
-#[derive(Serialize)]
-struct CanonicalMarkDigest<'a> {
-    namespace: &'a str,
-    #[serde(flatten)]
-    target: CanonicalMarkTarget<'a>,
 }
 
 #[derive(Serialize)]
@@ -532,7 +527,6 @@ fn mark_keyed_write(
     state: &NotificationsState,
     key: Option<IdempotencyKey>,
     (account_id, tenant_id): (Uuid, Uuid),
-    namespace: &str,
     target: &InboxMarkTarget,
 ) -> anyhow::Result<Option<KeyedWrite>> {
     let Some(key) = key else {
@@ -552,13 +546,7 @@ fn mark_keyed_write(
             through: code.as_str(),
         },
     };
-    let digest = RequestDigest::of(
-        &call,
-        &CanonicalMarkDigest {
-            namespace,
-            target: canonical,
-        },
-    )?;
+    let digest = RequestDigest::of(&call, &canonical)?;
     Ok(Some(
         KeyedWrite::builder()
             .caller(IdempotencyCaller::Account(account_id))

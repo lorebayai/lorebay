@@ -314,19 +314,20 @@ async fn mark_inbox_in_tx(
     let scope = inbox_scope_in(tx, call.caller, call.namespace).await?;
     let reader = InboxReader::in_tx(tx, state, &scope, call.account_id)?;
     let base = render_context_in(tx, state, &scope, call.account_id).await?;
+    let now = DateTime::<Utc>::from(state.clock.now());
     let (canonical, raw, read_state, through) = match call.target {
         InboxMarkTarget::Single { code, raw, read } => (
             code.as_str(),
             raw.as_str(),
             if *read {
-                ReadState::Read
+                ReadState::Read(now)
             } else {
                 ReadState::Unread
             },
             false,
         ),
         InboxMarkTarget::Through { code, raw } => {
-            (code.as_str(), raw.as_str(), ReadState::Read, true)
+            (code.as_str(), raw.as_str(), ReadState::Read(now), true)
         }
     };
     let anchor = reader
