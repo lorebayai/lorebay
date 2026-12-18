@@ -20,6 +20,8 @@ pub mod space_knowledge_proposal;
 pub mod space_knowledge_version;
 pub mod space_person;
 pub mod space_person_request;
+pub mod space_personal_context;
+pub mod space_personal_context_proposal;
 pub mod space_request_assignment;
 pub mod space_request_hold;
 pub mod space_request_rotation;

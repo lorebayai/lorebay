@@ -16,6 +16,7 @@ use sea_orm::{
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -25,8 +26,8 @@ use super::{BYTES, database_error, database_time, scope_kind};
 use crate::entity::purge_rows::{Column as P, Entity as Rows, Model};
 use crate::entity::{erasure_entries, erasure_tombstones};
 use crate::{
-    BlobStore, ErasureCause, ErasureRegistry, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
-    Scope, StorageError,
+    BlobStore, ErasureCause, ErasureParts, ErasureRegistry, KeyRange, PurgeClass, PurgeFunction,
+    PurgeRequest, Scope, StorageError,
 };
 
 const PURGE_INTERVAL: Duration = Duration::from_secs(1);
@@ -371,6 +372,7 @@ impl PurgeJob {
             .ok_or_else(|| {
                 anyhow::anyhow!("no purge function for {} {}", row.scope_kind, row.cause)
             })?;
+        let parts = entry_parts(tx, row).await?;
         let mut states = states(row)?;
         let names: Vec<_> = if let Some(name) = &row.function {
             vec![name.as_str()]
@@ -382,14 +384,14 @@ impl PurgeJob {
                 continue;
             }
             let function = functions.get(*name).ok_or(StorageError::Corrupt)?;
-            let outcome = Self::advance_function(
-                tx,
-                row,
-                &scope,
-                function.as_ref(),
-                states.remove(*name).unwrap_or_default(),
-            )
-            .await?;
+            let target = PurgeTarget {
+                scope: &scope,
+                function: function.as_ref(),
+                part: parts.as_ref().and_then(|map| map.get(*name)),
+            };
+            let outcome =
+                Self::advance_function(tx, row, target, states.remove(*name).unwrap_or_default())
+                    .await?;
             states.insert(
                 (*name).to_owned(),
                 if outcome.done {
@@ -417,20 +419,17 @@ impl PurgeJob {
     async fn advance_function(
         tx: &DatabaseTransaction,
         row: &Model,
-        scope: &Scope,
-        function: &dyn PurgeFunction,
+        target: PurgeTarget<'_>,
         progress: Progress,
     ) -> Result<FunctionOutcome, StorageError> {
         match progress {
-            Progress::Initial => plan(tx, row, scope, function, None).await,
-            Progress::Planning { after } => plan(tx, row, scope, function, Some(&after)).await,
-            Progress::Purging { last_key } => {
-                purge(tx, row, scope, function, last_key.as_deref()).await
-            }
+            Progress::Initial => plan(tx, row, target, None).await,
+            Progress::Planning { after } => plan(tx, row, target, Some(&after)).await,
+            Progress::Purging { last_key } => purge(tx, row, target, last_key.as_deref()).await,
             Progress::Waiting => {
                 let pending = Rows::find()
                     .filter(P::ParentId.eq(row.id))
-                    .filter(P::Function.eq(function.name()))
+                    .filter(P::Function.eq(target.function.name()))
                     .filter(P::DoneAt.is_null())
                     .one(tx)
                     .await
@@ -583,16 +582,65 @@ fn timestamp(time: SystemTime) -> DateTimeWithTimeZone {
     DateTimeUtc::from(time).into()
 }
 
+#[derive(Clone, Copy)]
+struct PurgeTarget<'a> {
+    scope: &'a Scope,
+    function: &'a dyn PurgeFunction,
+    part: Option<&'a Value>,
+}
+
+async fn entry_parts(
+    tx: &DatabaseTransaction,
+    row: &Model,
+) -> Result<Option<ErasureParts>, StorageError> {
+    let tombstone_id = match (row.tombstone_id, row.parent_id) {
+        (Some(id), _) => id,
+        (None, Some(parent_id)) => Rows::find_by_id(parent_id)
+            .select_only()
+            .column(P::TombstoneId)
+            .into_tuple::<Option<Uuid>>()
+            .one(tx)
+            .await
+            .map_err(database_error)?
+            .flatten()
+            .ok_or(StorageError::Corrupt)?,
+        (None, None) => return Ok(None),
+    };
+    let query = Query::select()
+        .column((erasure_entries::Entity, erasure_entries::Column::Parts))
+        .from(erasure_tombstones::Entity)
+        .inner_join(
+            erasure_entries::Entity,
+            Expr::col((erasure_entries::Entity, erasure_entries::Column::Id)).eq(Expr::col((
+                erasure_tombstones::Entity,
+                erasure_tombstones::Column::EntryId,
+            ))),
+        )
+        .and_where(
+            Expr::col((erasure_tombstones::Entity, erasure_tombstones::Column::Id))
+                .eq(tombstone_id),
+        )
+        .to_owned();
+    let Some(found) = tx.query_one(&query).await.map_err(database_error)? else {
+        return Err(StorageError::Corrupt);
+    };
+    let raw: Value = found.try_get("", "parts").map_err(database_error)?;
+    let parts: ErasureParts = serde_json::from_value(raw).map_err(|_| StorageError::Corrupt)?;
+    Ok(Some(parts))
+}
+
 async fn plan(
     tx: &DatabaseTransaction,
     row: &Model,
-    scope: &Scope,
-    function: &dyn PurgeFunction,
+    target: PurgeTarget<'_>,
     after: Option<&str>,
 ) -> Result<FunctionOutcome, StorageError> {
-    let ranges = function.split(tx, scope, after, SPLIT_ROWS).await?;
+    let ranges = target
+        .function
+        .split(tx, target.scope, after, SPLIT_ROWS)
+        .await?;
     if !ranges.is_empty() {
-        let progress = insert_children(tx, row, function.name(), ranges, after).await?;
+        let progress = insert_children(tx, row, target.function.name(), ranges, after).await?;
         return Ok(FunctionOutcome {
             progress,
             done: false,
@@ -606,23 +654,23 @@ async fn plan(
             blocked: false,
         });
     }
-    purge(tx, row, scope, function, None).await
+    purge(tx, row, target, None).await
 }
 
 async fn purge(
     tx: &DatabaseTransaction,
     row: &Model,
-    scope: &Scope,
-    function: &dyn PurgeFunction,
+    target: PurgeTarget<'_>,
     last_key: Option<&str>,
 ) -> Result<FunctionOutcome, StorageError> {
     let request = PurgeRequest {
-        scope,
+        scope: target.scope,
         from: last_key.or(row.key_from.as_deref()),
         to: row.key_to.as_deref(),
         class: PurgeClass::parse(&row.class)?,
+        part: target.part,
     };
-    let step = function.purge(tx, &request).await?;
+    let step = target.function.purge(tx, &request).await?;
     let blocked = !step.done
         && step
             .last_key

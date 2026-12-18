@@ -329,11 +329,11 @@ async fn delete_tenant_with_target(
         DeletionTarget::Guarded(_) => PurgeClass::Day,
         DeletionTarget::PersonalNamespace => PurgeClass::Hour,
     };
-    delete_tenant_agent_state(write, tenant.id).await?;
+    delete_tenant_retained_state(write, tenant.id).await?;
     erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
 }
 
-async fn delete_tenant_agent_state(
+async fn delete_tenant_retained_state(
     write: &mut Write<'_>,
     tenant_id: Uuid,
 ) -> Result<(), TenantError> {
@@ -348,7 +348,10 @@ async fn delete_tenant_agent_state(
         .delete_for_tenant(tenant_id)
         .await?;
     write.clear_pending_arrivals_for_tenant(tenant_id);
-    delete_agent_activity(write, tenant_id).await
+    delete_agent_activity(write, tenant_id).await?;
+    super::personal_context_erasure::delete_tenant_personal_context(write.transaction(), tenant_id)
+        .await?;
+    Ok(())
 }
 
 async fn erase_deleted_tenant(

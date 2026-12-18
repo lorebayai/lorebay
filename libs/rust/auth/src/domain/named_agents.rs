@@ -810,6 +810,7 @@ async fn try_create_space_for_agent(
                     &RecordedOutcome {
                         status: 200,
                         result_ids: vec![require_stored_id(&space.space.id)?],
+                        erasure_entry_id: None,
                     },
                 )
                 .await?;
@@ -1238,6 +1239,7 @@ async fn execute_hand_off(
             &RecordedOutcome {
                 status: 200,
                 result_ids,
+                erasure_entry_id: None,
             },
         )
         .await
@@ -1799,8 +1801,15 @@ async fn record_join(
             }
         }
     };
-    run.record(transaction, &RecordedOutcome { status, result_ids })
-        .await?;
+    run.record(
+        transaction,
+        &RecordedOutcome {
+            status,
+            result_ids,
+            erasure_entry_id: None,
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -3019,6 +3028,7 @@ async fn record_control_outcome(
         &RecordedOutcome {
             status: 200,
             result_ids,
+            erasure_entry_id: None,
         },
     )
     .await?;

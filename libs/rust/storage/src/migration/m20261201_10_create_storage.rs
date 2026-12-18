@@ -56,9 +56,24 @@ impl MigrationTrait for Migration {
 const SCOPE_KINDS: [&str; 7] = [
     "account", "export", "file", "record", "space", "tenant", "version",
 ];
-const TOMBSTONE_KINDS: [&str; 6] = ["account", "file", "record", "space", "tenant", "version"];
-const PURGE_KINDS: [&str; 7] = [
-    "account", "file", "location", "record", "space", "tenant", "version",
+const TOMBSTONE_KINDS: [&str; 7] = [
+    "account",
+    "file",
+    "personal_context",
+    "record",
+    "space",
+    "tenant",
+    "version",
+];
+const PURGE_KINDS: [&str; 8] = [
+    "account",
+    "file",
+    "location",
+    "personal_context",
+    "record",
+    "space",
+    "tenant",
+    "version",
 ];
 const CAUSES: [&str; 3] = ["deletion", "erasure", "removal"];
 

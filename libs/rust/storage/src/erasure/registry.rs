@@ -26,6 +26,9 @@ pub struct PurgeRequest<'a> {
     pub to: Option<&'a str>,
     /// Freed locations get bytes rows due immediately in this class.
     pub class: PurgeClass,
+    /// This function's own entry in `erasure_entries.parts`, if present.
+    #[builder(default = None)]
+    pub part: Option<&'a Value>,
 }
 
 /// A step that isn't done returns a `last_key` past `from`; otherwise the row waits for the next round.
@@ -85,10 +88,11 @@ pub struct ErasureRegistry {
         HashMap<(ScopeKind, ErasureCause), BTreeMap<String, Arc<dyn PurgeFunction>>>,
     pub(super) owners: Vec<Arc<dyn LocationOwner>>,
     replays: BTreeMap<String, Arc<dyn PurgeFunction>>,
+    personal_context: Option<&'static str>,
 }
 
 impl ErasureRegistry {
-    /// Refuses a duplicate name within one scope-kind/cause pair.
+    /// Refuses a duplicate name within one scope-kind/cause pair and reserves `personal_context`.
     pub fn new(
         functions: Vec<Arc<dyn PurgeFunction>>,
         owners: Vec<Arc<dyn LocationOwner>>,
@@ -98,6 +102,11 @@ impl ErasureRegistry {
         for function in functions {
             let key = (function.scope_kind(), function.cause());
             let name = function.name().to_owned();
+            if key.0 == ScopeKind::PersonalContext {
+                return Err(StorageError::InvalidScope(format!(
+                    "personal_context is reserved for Core: {name}"
+                )));
+            }
             replays
                 .entry(name.clone())
                 .or_insert_with(|| function.clone());
@@ -118,7 +127,41 @@ impl ErasureRegistry {
             functions: registered,
             owners,
             replays,
+            personal_context: None,
         })
+    }
+
+    /// Registers Core's reserved `personal_context` purge function once.
+    pub fn with_personal_context(
+        mut self,
+        function: Arc<dyn PurgeFunction>,
+    ) -> Result<Self, StorageError> {
+        if self.personal_context.is_some() {
+            return Err(StorageError::InvalidScope(
+                "personal_context already has a registered function".to_owned(),
+            ));
+        }
+        let static_name = function.name();
+        if function.scope_kind() != ScopeKind::PersonalContext
+            || function.cause() != ErasureCause::Erasure
+        {
+            return Err(StorageError::InvalidScope(format!(
+                "personal_context requires PersonalContext/Erasure: {static_name}"
+            )));
+        }
+        if self.replays.contains_key(static_name) {
+            return Err(StorageError::InvalidScope(format!(
+                "personal_context name collides with an existing registration: {static_name}"
+            )));
+        }
+        let name = static_name.to_owned();
+        self.replays.insert(name.clone(), function.clone());
+        self.functions
+            .entry((ScopeKind::PersonalContext, ErasureCause::Erasure))
+            .or_default()
+            .insert(name, function);
+        self.personal_context = Some(static_name);
+        Ok(self)
     }
 
     pub(super) fn functions(
@@ -127,6 +170,10 @@ impl ErasureRegistry {
         cause: ErasureCause,
     ) -> Option<&BTreeMap<String, Arc<dyn PurgeFunction>>> {
         self.functions.get(&(scope.kind, cause))
+    }
+
+    pub(super) fn personal_context_name(&self) -> Option<&'static str> {
+        self.personal_context
     }
 
     pub(super) fn replay(&self, name: &str) -> Option<&Arc<dyn PurgeFunction>> {

@@ -368,17 +368,7 @@ pub(crate) async fn add<S: WebApiState>(
         let status: u16 = if addition.added { 201 } else { 200 };
         Ok::<_, ApiProblem>((
             addition,
-            RecordedOutcome {
-                status,
-                result_ids: if key.is_some() {
-                    vec![
-                        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
-                        person_id,
-                    ]
-                } else {
-                    Vec::new()
-                },
-            },
+            add_member_outcome(key, status, &space, person_id)?,
         ))
     })
     .await?;
@@ -462,6 +452,7 @@ pub(crate) async fn change<S: WebApiState>(
                 } else {
                     Vec::new()
                 },
+                erasure_entry_id: None,
             },
         ))
     })
@@ -557,6 +548,7 @@ pub(crate) async fn remove<S: WebApiState>(
             RecordedOutcome {
                 status: 200_u16,
                 result_ids: vec![],
+                erasure_entry_id: None,
             },
         ))
     })
@@ -629,4 +621,21 @@ async fn repeat_member(
         StatusCode::from_u16(outcome.status).map_err(anyhow::Error::from)?,
         member,
     ))
+}
+
+fn add_member_outcome(
+    key: Option<IdempotencyKey>,
+    status: u16,
+    space: &str,
+    person_id: Uuid,
+) -> anyhow::Result<RecordedOutcome> {
+    let result_ids = if key.is_some() {
+        vec![Uuid::parse_str(space)?, person_id]
+    } else {
+        Vec::new()
+    };
+    Ok(RecordedOutcome::builder()
+        .status(status)
+        .result_ids(result_ids)
+        .build())
 }

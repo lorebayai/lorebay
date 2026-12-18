@@ -305,6 +305,7 @@ pub(super) async fn link<S: WebApiState>(
         let recorded = RecordedOutcome {
             status,
             result_ids: vec![Uuid::parse_str(&out.file.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
         };
         Ok::<_, ApiProblem>((out, recorded))
     })

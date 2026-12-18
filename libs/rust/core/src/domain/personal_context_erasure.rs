@@ -1,0 +1,423 @@
+use std::sync::Arc;
+
+use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_storage::{
+    ErasureCause, KeyRange, PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
+};
+use sea_orm::sea_query::{Expr, LockType};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::request_decide::database_now;
+use crate::entity::{
+    member, space_person, space_personal_context as doc, space_personal_context_proposal as prop,
+};
+
+/// One private-context scope retired or declined by a personal-context erasure entry.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "tag", rename_all = "snake_case")]
+pub enum PersonalContextScope {
+    Owner {
+        id: Uuid,
+        tenant_id: Uuid,
+        person_id: Uuid,
+    },
+    Proposal {
+        id: Uuid,
+        tenant_id: Uuid,
+        space_id: Uuid,
+    },
+    Revision {
+        id: Uuid,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        person_id: Uuid,
+    },
+}
+
+/// Core's reserved purge and replay function for `personal_context` tombstones.
+pub fn personal_context_purge_function() -> Arc<dyn PurgeFunction> {
+    Arc::new(PersonalContextPurge)
+}
+
+const DELETE_CHUNK: usize = 1_000;
+const DOC_PREFIX: &str = "d/";
+const MAX_STEP_ROWS: u64 = 1_000;
+const PERSONAL_CONTEXT_FUNCTION: &str = "core.personal_context";
+const PROPOSAL_PREFIX: &str = "p/";
+
+struct PersonalContextPurge;
+
+enum PurgeFrom {
+    Documents(Option<Uuid>),
+    Proposals(Option<Uuid>),
+}
+
+impl PersonalContextScope {
+    fn id(self) -> Uuid {
+        match self {
+            Self::Owner { id, .. } | Self::Proposal { id, .. } | Self::Revision { id, .. } => id,
+        }
+    }
+}
+
+impl PurgeFunction for PersonalContextPurge {
+    fn name(&self) -> &'static str {
+        PERSONAL_CONTEXT_FUNCTION
+    }
+
+    fn scope_kind(&self) -> ScopeKind {
+        ScopeKind::PersonalContext
+    }
+
+    fn cause(&self) -> ErasureCause {
+        ErasureCause::Erasure
+    }
+
+    fn split<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _scope: &'a Scope,
+        _after: Option<&'a str>,
+        _limit: u64,
+    ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>> {
+        async { Ok(Vec::new()) }.boxed()
+    }
+
+    fn purge<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        request: &'a PurgeRequest<'a>,
+    ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
+        run_purge(tx, request).boxed()
+    }
+
+    fn replay<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        part: &'a Value,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        run_replay(tx, part).boxed()
+    }
+}
+
+pub(super) async fn delete_tenant_personal_context(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+) -> Result<(), DbErr> {
+    select_lock_delete::<doc::Entity>(
+        tx,
+        doc::Column::Id,
+        Condition::all().add(doc::Column::TenantId.eq(tenant_id)),
+        None,
+        None,
+    )
+    .await?;
+    select_lock_delete::<prop::Entity>(
+        tx,
+        prop::Column::Id,
+        Condition::all().add(prop::Column::TenantId.eq(tenant_id)),
+        None,
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn run_purge(
+    tx: &DatabaseTransaction,
+    request: &PurgeRequest<'_>,
+) -> Result<PurgeStep, StorageError> {
+    let part = request.part.ok_or(StorageError::Corrupt)?;
+    let scopes: Vec<PersonalContextScope> =
+        serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
+    let target = scopes
+        .into_iter()
+        .find(|scope| scope.id() == request.scope.id)
+        .ok_or(StorageError::Corrupt)?;
+    match target {
+        PersonalContextScope::Proposal { id, tenant_id, .. } => {
+            prop::Entity::delete_many()
+                .filter(prop::Column::TenantId.eq(tenant_id))
+                .filter(prop::Column::Id.eq(id))
+                .exec(tx)
+                .await
+                .map_err(database_error)?;
+            Ok(PurgeStep {
+                done: true,
+                last_key: None,
+            })
+        }
+        PersonalContextScope::Owner {
+            id,
+            tenant_id,
+            person_id,
+        } => {
+            let doc_filter = Condition::all()
+                .add(doc::Column::TenantId.eq(tenant_id))
+                .add(doc::Column::PersonId.eq(person_id))
+                .add(doc::Column::ContextOwner.eq(id));
+            let prop_filter = Condition::all()
+                .add(prop::Column::TenantId.eq(tenant_id))
+                .add(prop::Column::PersonId.eq(person_id))
+                .add(prop::Column::ContextOwner.eq(id));
+            purge_scoped_rows(tx, request.from, doc_filter, prop_filter).await
+        }
+        PersonalContextScope::Revision {
+            id,
+            tenant_id,
+            space_id,
+            person_id,
+        } => {
+            let doc_filter = Condition::all()
+                .add(doc::Column::TenantId.eq(tenant_id))
+                .add(doc::Column::SpaceId.eq(space_id))
+                .add(doc::Column::PersonId.eq(person_id))
+                .add(doc::Column::Revision.eq(id));
+            let prop_filter = Condition::all()
+                .add(prop::Column::TenantId.eq(tenant_id))
+                .add(prop::Column::SpaceId.eq(space_id))
+                .add(prop::Column::PersonId.eq(person_id))
+                .add(prop::Column::Revision.eq(id));
+            purge_scoped_rows(tx, request.from, doc_filter, prop_filter).await
+        }
+    }
+}
+
+async fn purge_scoped_rows(
+    tx: &DatabaseTransaction,
+    from: Option<&str>,
+    doc_filter: Condition,
+    prop_filter: Condition,
+) -> Result<PurgeStep, StorageError> {
+    let (proposal_after, budget) = match parse_from(from)? {
+        PurgeFrom::Documents(after) => {
+            let (deleted, last) = select_lock_delete::<doc::Entity>(
+                tx,
+                doc::Column::Id,
+                doc_filter,
+                after,
+                Some(MAX_STEP_ROWS),
+            )
+            .await
+            .map_err(database_error)?;
+            if deleted == MAX_STEP_ROWS {
+                return Ok(PurgeStep {
+                    done: false,
+                    last_key: last.map(|id| format!("{DOC_PREFIX}{id}")),
+                });
+            }
+            (None, MAX_STEP_ROWS - deleted)
+        }
+        PurgeFrom::Proposals(after) => (after, MAX_STEP_ROWS),
+    };
+    let (deleted, last) = select_lock_delete::<prop::Entity>(
+        tx,
+        prop::Column::Id,
+        prop_filter,
+        proposal_after,
+        Some(budget),
+    )
+    .await
+    .map_err(database_error)?;
+    if deleted == budget {
+        return Ok(PurgeStep {
+            done: false,
+            last_key: last.map(|id| format!("{PROPOSAL_PREFIX}{id}")),
+        });
+    }
+    Ok(PurgeStep {
+        done: true,
+        last_key: None,
+    })
+}
+
+fn parse_from(from: Option<&str>) -> Result<PurgeFrom, StorageError> {
+    let Some(from) = from else {
+        return Ok(PurgeFrom::Documents(None));
+    };
+    if let Some(id) = from.strip_prefix(DOC_PREFIX) {
+        let parsed = Uuid::parse_str(id).map_err(|_| StorageError::Corrupt)?;
+        return Ok(PurgeFrom::Documents(Some(parsed)));
+    }
+    if let Some(id) = from.strip_prefix(PROPOSAL_PREFIX) {
+        let parsed = Uuid::parse_str(id).map_err(|_| StorageError::Corrupt)?;
+        return Ok(PurgeFrom::Proposals(Some(parsed)));
+    }
+    Err(StorageError::Corrupt)
+}
+
+async fn select_lock_delete<E>(
+    tx: &DatabaseTransaction,
+    id_col: E::Column,
+    filter: Condition,
+    after: Option<Uuid>,
+    limit: Option<u64>,
+) -> Result<(u64, Option<Uuid>), DbErr>
+where
+    E: EntityTrait,
+    E::Column: ColumnTrait + Copy,
+{
+    let mut query = E::find()
+        .select_only()
+        .column(id_col)
+        .filter(filter.clone())
+        .order_by_asc(id_col);
+    if let Some(after) = after {
+        query = query.filter(id_col.gt(after));
+    }
+    if let Some(limit) = limit {
+        query = query.limit(limit);
+    }
+    if tx.get_database_backend() == DbBackend::Postgres {
+        query = query.lock_exclusive();
+    }
+    let ids: Vec<Uuid> = query.into_tuple().all(tx).await?;
+    let Some(last) = ids.last().copied() else {
+        return Ok((0, None));
+    };
+    let mut deleted = 0_u64;
+    for chunk in ids.chunks(DELETE_CHUNK) {
+        let result = E::delete_many()
+            .filter(filter.clone())
+            .filter(id_col.is_in(chunk.iter().copied()))
+            .exec(tx)
+            .await?;
+        deleted += result.rows_affected;
+    }
+    Ok((deleted, Some(last)))
+}
+
+async fn run_replay(tx: &DatabaseTransaction, part: &Value) -> Result<(), StorageError> {
+    let scopes: Vec<PersonalContextScope> =
+        serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
+    let mut owners = Vec::new();
+    let mut revisions = Vec::new();
+    let mut proposals = Vec::new();
+    for scope in scopes {
+        match scope {
+            PersonalContextScope::Owner {
+                id,
+                tenant_id,
+                person_id,
+            } => owners.push((person_id, tenant_id, id)),
+            PersonalContextScope::Revision {
+                id,
+                tenant_id,
+                space_id,
+                person_id,
+            } => revisions.push((tenant_id, space_id, person_id, id)),
+            PersonalContextScope::Proposal { id, tenant_id, .. } => {
+                proposals.push((tenant_id, id));
+            }
+        }
+    }
+    replay_owners(tx, owners).await?;
+    replay_revisions(tx, revisions).await?;
+    replay_proposals(tx, proposals).await
+}
+
+async fn replay_owners(
+    tx: &DatabaseTransaction,
+    mut owners: Vec<(Uuid, Uuid, Uuid)>,
+) -> Result<(), StorageError> {
+    owners.sort_unstable();
+    owners.dedup();
+    // Each retired owner row rotates independently to its own fresh UUIDv7.
+    for (person_id, tenant_id, owner) in owners {
+        space_person::Entity::update_many()
+            .filter(space_person::Column::TenantId.eq(tenant_id))
+            .filter(space_person::Column::Id.eq(person_id))
+            .filter(space_person::Column::ContextOwner.eq(owner))
+            .col_expr(
+                space_person::Column::ContextOwner,
+                Expr::val(Uuid::now_v7()),
+            )
+            .exec(tx)
+            .await
+            .map_err(database_error)?;
+    }
+    Ok(())
+}
+
+async fn replay_revisions(
+    tx: &DatabaseTransaction,
+    mut revisions: Vec<(Uuid, Uuid, Uuid, Uuid)>,
+) -> Result<(), StorageError> {
+    if revisions.is_empty() {
+        return Ok(());
+    }
+    revisions.sort_unstable();
+    revisions.dedup();
+    let branches = revisions.into_iter().fold(
+        Condition::any(),
+        |any, (tenant_id, space_id, person_id, revision)| {
+            any.add(
+                Condition::all()
+                    .add(member::Column::TenantId.eq(tenant_id))
+                    .add(member::Column::SpaceId.eq(space_id))
+                    .add(member::Column::AccountId.eq(person_id))
+                    .add(member::Column::ContextRevision.eq(revision)),
+            )
+        },
+    );
+    let mut query = member::Entity::find()
+        .select_only()
+        .columns([member::Column::Id, member::Column::TenantId])
+        .filter(member::Column::AgentId.is_null())
+        .filter(branches)
+        .order_by_asc(member::Column::Id);
+    if tx.get_database_backend() == DbBackend::Postgres {
+        query = query.lock(LockType::NoKeyUpdate);
+    }
+    let locked: Vec<(Uuid, Uuid)> = query.into_tuple().all(tx).await.map_err(database_error)?;
+    if locked.is_empty() {
+        return Ok(());
+    }
+    let now = database_now(tx).await.map_err(database_error)?;
+    // Each retired membership revision rotates independently to its own fresh UUIDv7.
+    for (member_id, tenant_id) in locked {
+        member::Entity::update_many()
+            .filter(member::Column::TenantId.eq(tenant_id))
+            .filter(member::Column::Id.eq(member_id))
+            .col_expr(member::Column::ContextRevision, Expr::val(Uuid::now_v7()))
+            .col_expr(member::Column::UpdatedAt, Expr::val(now.fixed_offset()))
+            .exec(tx)
+            .await
+            .map_err(database_error)?;
+    }
+    Ok(())
+}
+
+async fn replay_proposals(
+    tx: &DatabaseTransaction,
+    mut proposals: Vec<(Uuid, Uuid)>,
+) -> Result<(), StorageError> {
+    if proposals.is_empty() {
+        return Ok(());
+    }
+    proposals.sort_unstable();
+    proposals.dedup();
+    let filter = proposals
+        .into_iter()
+        .fold(Condition::any(), |any, (tenant_id, id)| {
+            any.add(
+                Condition::all()
+                    .add(prop::Column::TenantId.eq(tenant_id))
+                    .add(prop::Column::Id.eq(id)),
+            )
+        });
+    select_lock_delete::<prop::Entity>(tx, prop::Column::Id, filter, None, None)
+        .await
+        .map_err(database_error)?;
+    Ok(())
+}
+
+fn database_error(error: DbErr) -> StorageError {
+    StorageError::Other(error.into())
+}
