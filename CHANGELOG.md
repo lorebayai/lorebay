@@ -8,6 +8,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Claude Code and Codex plugins hold a session `Stop` once per uncheckpointed
+  working task every 30 minutes (passing immediately when Lorebay is
+  unreachable), and add a per-repository `/lorebay:stop-reminder [on|off]` /
+  `$lorebay:stop-reminder [on|off]` command (also listed in `lorebay space
+  join-prompt` connect steps).
 - Serves `/[namespace]/settings/agents` for administrators (`manage_agents`),
   showing organization agents, live status and connection filters, disconnection
   reviews (naming sponsors and keeping the runtime line without a stop prompt

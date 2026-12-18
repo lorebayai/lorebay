@@ -16,8 +16,11 @@ Follow these playbook fragments:
   `../.claude-plugin/marketplace.json` for Claude Code and
   `../.agents/plugins/marketplace.json` for Codex each list only it, that its
   manifests `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` share
-  the same metadata and point `skills` at `./lorebay` and `hooks` at
-  `./hooks/hooks.json` with executable scripts, that neither manifest carries a
+  the same metadata and point `skills` at `["./lorebay", "./stop-reminder"]`
+  (with `./lorebay` remaining the agent practices skill, `./stop-reminder` the
+  explicit-only user command skill with `agents/openai.yaml`, and all `SKILL.md`
+  files staying harness-neutral) and `hooks` at `./hooks/hooks.json` with
+  executable scripts, that neither manifest carries a
   `version`, that Codex declares no `mcpServers` and Claude's `mcpServers` uses
   only `${user_config.<key>}` placeholders declared in `userConfig`, and that
   no file under `skill/`, `.claude-plugin/` or `.agents/` (outside

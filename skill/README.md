@@ -3,8 +3,8 @@
 Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record
 work in a Lorebay space. It targets Claude Code 2.1.347 or Codex 0.177.4 (or
 newer), with Python 3.11+ on `PATH` for the plugin's `SessionStart`,
-`UserPromptSubmit` arrival, `PreToolUse` session-binding and `PostToolUse`
-lease-renewal and saved-choice hooks.
+`UserPromptSubmit` arrival/command, `PreToolUse` session-binding, `PostToolUse`
+lease-renewal/saved-choice and `Stop` checkpoint-reminder hooks.
 
 ## Usage
 
@@ -63,7 +63,11 @@ the repository entry unless a more specific folder entry applies. Each
 While working, `PreToolUse` adds the harness `session_id` (and bound `agent_id`
 when unset) to Lorebay tool calls, and `PostToolUse` renews that session's held
 task leases in the background at most once every 5 minutes without blocking tool
-calls.
+calls. When a session stops while holding an uncheckpointed working task, `Stop`
+holds the stop once per task every 30 minutes (or passes at once when Lorebay
+is unreachable); toggle it per repository in chat using
+`/lorebay:stop-reminder [on|off]` (Claude Code) or
+`$lorebay:stop-reminder [on|off]` (Codex).
 
 `lorebay agent list` supplies stable IDs; `agent disconnect <agent-id>` ends a
 named agent and `agent disconnect-sign-in <sign-in-id>` ends a connection. When
