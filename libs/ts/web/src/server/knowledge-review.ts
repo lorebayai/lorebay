@@ -451,6 +451,11 @@ export async function readKnowledgeReviewData({
       const baseLeaf = leafOf(basePath);
       const newLeaf = leafOf(proposedPath);
       const leafChanged = newLeaf !== baseLeaf;
+      const moves =
+        kind === "move" ||
+        (kind === "rule" &&
+          Boolean(item.new_path) &&
+          item.new_path !== basePath);
       const fromSegments = parentSegments(basePath);
       const targetSegments = parentSegments(proposedPath);
       const placementFolder = folderPathLabel(nextRoot, targetSegments);
@@ -505,12 +510,11 @@ export async function readKnowledgeReviewData({
           ? { body: item.new_content }
           : {}),
         folderPath: targetSegments,
-        placement:
-          kind === "move"
-            ? `Moves to ${placementFolder}${leafChanged ? ` / ${newLeaf}` : ""}.`
-            : placementFolder,
+        placement: moves
+          ? `Moves to ${placementFolder}${leafChanged ? ` / ${newLeaf}` : ""}.`
+          : placementFolder,
         effects: [],
-        ...(kind === "move"
+        ...(moves
           ? {
               destinationPath: targetSegments,
               destinationFolder: placementFolder,

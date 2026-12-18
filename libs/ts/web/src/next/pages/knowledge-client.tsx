@@ -366,6 +366,9 @@ function KnowledgeWorkspace({
     () => new Set(),
   );
   const decidingRef = useRef(new Set<string>());
+  const [settledBodies, setSettledBodies] = useState<
+    ReadonlyMap<string, string>
+  >(() => new Map());
   const [copiedMessage, setCopiedMessage] = useState<string | undefined>(
     undefined,
   );
@@ -1124,7 +1127,7 @@ function KnowledgeWorkspace({
       folders: knowledgeFolderOptions(resolved.root),
       entryHref: (id) => entryUrlById.get(id),
       preview: (changing, decisions) =>
-        previewLibrary(resolved.root, changing, decisions),
+        previewLibrary(resolved.root, changing, decisions, settledBodies),
       ...(review?.ruleLimit ? { ruleLimit: review.ruleLimit } : {}),
     };
   }
@@ -1174,6 +1177,8 @@ function KnowledgeWorkspace({
         router.refresh();
         return { kind: "pending", message: outcome.value.detail };
       }
+      // The refreshed list carries no bodies; keep the ones loaded before the decision so the settled preview still shows them.
+      setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
       setSettledProposals((prev) => ({ ...prev, [proposal.id]: proposal }));
       setLocalDecisions((previous) => ({
         ...previous,
@@ -1451,4 +1456,12 @@ function KnowledgeWorkspace({
       </ConfirmDialogPresence>
     </>
   );
+}
+
+function rememberBodies(folder: Folder, bodies: Map<string, string>) {
+  for (const entry of folder.entries) {
+    if (entry.body) bodies.set(entry.id, entry.body);
+  }
+  for (const child of folder.folders) rememberBodies(child, bodies);
+  return bodies;
 }

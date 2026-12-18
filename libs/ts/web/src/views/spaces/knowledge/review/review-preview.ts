@@ -15,13 +15,21 @@ import {
 
 type Approved = { change: ReviewChange; decision: Decision };
 
-function applyApproved(entry: Entry, { change, decision }: Approved): Entry {
+const movesEntry = (change: ReviewChange) =>
+  change.kind === "move" || change.destinationPath !== undefined;
+
+function applyApproved(
+  entry: Entry,
+  { change, decision }: Approved,
+  loadedBodies: ReadonlyMap<string, string>,
+): Entry {
   const body =
-    change.body === undefined ? entry.body : (decision.after ?? change.body);
-  const destination =
-    change.kind === "move"
-      ? (decision.destinationPath ?? change.destinationPath)
-      : undefined;
+    change.body === undefined
+      ? entry.body || (loadedBodies.get(entry.id) ?? "")
+      : (decision.after ?? change.body);
+  const destination = movesEntry(change)
+    ? (decision.destinationPath ?? change.destinationPath)
+    : undefined;
   // Approving a change with content to a removed entry restores it.
   const restores = change.kind !== "remove" && change.body !== undefined;
   const restored: Entry = { ...entry };
@@ -38,7 +46,7 @@ function applyApproved(entry: Entry, { change, decision }: Approved): Entry {
         : {}),
     ...(change.kind === "new" ? { proposed: false } : {}),
     ...(destination ? { canonicalPath: destination } : {}),
-    ...(change.kind === "move" && change.destinationSlug
+    ...(movesEntry(change) && change.destinationSlug
       ? { slug: change.destinationSlug }
       : {}),
   };
@@ -94,6 +102,7 @@ export function previewLibrary(
   root: Folder,
   proposal: ReviewProposal,
   decisions: Decisions,
+  loadedBodies: ReadonlyMap<string, string> = new Map(),
 ): Folder {
   const approved = proposal.changes.flatMap((change): Approved[] => {
     const decision = decisionFor(change, decisions);
@@ -109,7 +118,7 @@ export function previewLibrary(
     const target =
       change.kind === "new"
         ? (change.folderPath ?? [])
-        : change.kind === "move"
+        : movesEntry(change)
           ? (decision.destinationPath ?? change.destinationPath)
           : undefined;
     if (!target) continue;
@@ -131,10 +140,13 @@ export function previewLibrary(
         nextEntries.push(entry);
         continue;
       }
-      let updated = matching.reduce(applyApproved, entry);
+      let updated = matching.reduce(
+        (current, item) => applyApproved(current, item, loadedBodies),
+        entry,
+      );
       let movePath: string[] | undefined;
       for (const { change } of matching) {
-        if (change.kind === "move") {
+        if (movesEntry(change)) {
           movePath = destinationPaths.get(change.id);
         }
       }
@@ -178,6 +190,7 @@ export function previewLibrary(
           dailyReads: [],
         },
         { change: { ...change, kind: "new" }, decision },
+        loadedBodies,
       );
       return withEntry(current, path, entry);
     }, library);
