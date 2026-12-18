@@ -18,12 +18,16 @@ use super::space_access::{SpaceAccessError, tenant_space};
 use super::spaces::space_identity;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
+use super::task_verdicts::already_decided_error;
 use super::tasks::{Task, TaskError, TaskTarget, readable_task};
-use crate::entity::{member, space, space_person_request, space_task};
+use crate::entity::{
+    member, space, space_person_request, space_task, space_task_result, space_task_verdict,
+};
 use crate::events::REQUEST_CREATED;
 use crate::operation::object_refs;
 use crate::repository::{
     MemberRepository, PersonRequestRepository, SpaceRepository, TaskResultRepository,
+    TaskVerdictRepository,
 };
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, RequestWordClass, TargetKind, Write,
@@ -40,7 +44,44 @@ const INVALID_REVIEWER_DETAIL: &str = "Name an active Owner, Admin, or Contribut
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskReviewState {
+    Accepted,
+    ChangesRequested,
+    Declined,
     Unreviewed,
+}
+
+impl TaskReviewState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::ChangesRequested => "changes_requested",
+            Self::Declined => "declined",
+            Self::Unreviewed => "unreviewed",
+        }
+    }
+
+    pub const fn group_words(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::ChangesRequested => "returned",
+            Self::Declined => "declined",
+            Self::Unreviewed => "to review",
+        }
+    }
+}
+
+impl TryFrom<&str> for TaskReviewState {
+    type Error = DbErr;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "accepted" => Ok(Self::Accepted),
+            "changes_requested" => Ok(Self::ChangesRequested),
+            "declined" => Ok(Self::Declined),
+            "unreviewed" => Ok(Self::Unreviewed),
+            _ => Err(DbErr::Type("Invalid task review state".into())),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -114,6 +155,7 @@ pub async fn review_task(
     prelock_review_space(write, caller, target).await?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Review)).await?;
     ensure_no_open_result(write.transaction(), caller, &task).await?;
+    ensure_result_unreviewed(write.transaction(), &caller.tenant_id, &task).await?;
     let now = write.now_millis()?;
     let outcome = ask_task_review(
         write,
@@ -158,13 +200,14 @@ pub async fn read_review_outcome(
                     )
                     .await
                     .map_err(anyhow::Error::from)?;
+                    let review_words = open_review_words(handle.transaction(), &task).await?;
                     return Ok(ReviewTaskResult::builder()
                         .task_id(Secret::from(encode_task_id(task.random_id)))
                         .key(format_key(KeyKind::Task, task.number))
                         .title(task.title)
                         .version(task.result_version)
                         .review(TaskReviewState::Unreviewed)
-                        .review_words("to review")
+                        .review_words(review_words)
                         .review_reason(None)
                         .request(Some(request))
                         .task_random_id(task.random_id)
@@ -281,25 +324,93 @@ pub(super) async fn ask_task_review(
     })
 }
 
+pub(super) struct TaskReviewContext<'a> {
+    pub result_row: Option<&'a space_task_result::Model>,
+    pub open_result: Option<space_person_request::Model>,
+    pub latest_verdict: Option<&'a space_task_verdict::Model>,
+    pub last_accepted_version: Option<i64>,
+    pub space_name: Option<&'a str>,
+}
+
+pub(super) fn unreviewed_to_review_words(version: i64, last_accepted: Option<i64>) -> String {
+    if version <= 1 {
+        "to review".to_owned()
+    } else if let Some(accepted) = last_accepted.filter(|accepted| *accepted < version) {
+        format!("accepted v{accepted} · v{version} to review")
+    } else {
+        format!("v{version} to review")
+    }
+}
+
 pub(super) fn apply_task_review(
     task: &mut Task,
-    (open_result, no_reviewer_yet, space_name): (
-        Option<space_person_request::Model>,
-        bool,
-        Option<&str>,
-    ),
+    context: TaskReviewContext<'_>,
     names: &HashMap<String, String>,
     grouped: bool,
 ) -> Result<(), DbErr> {
     if task.state != super::TaskState::Done {
         return Ok(());
     }
-    task.review = Some(TaskReviewState::Unreviewed);
+    let state = context
+        .result_row
+        .map(|row| TaskReviewState::try_from(row.review_state.as_str()))
+        .transpose()?
+        .unwrap_or(TaskReviewState::Unreviewed);
+    task.review = Some(state);
+    task.review_revision = Some(context.latest_verdict.map_or(0, |verdict| verdict.sequence));
+    match state {
+        TaskReviewState::Accepted | TaskReviewState::Declined => {
+            task.review_words = Some(state.group_words().to_owned());
+            task.review_reason = None;
+            task.review_request = None;
+        }
+        TaskReviewState::ChangesRequested => {
+            if grouped {
+                task.group = Some(super::TaskGroup::Returned);
+            }
+            task.review_words = Some(state.group_words().to_owned());
+            task.review_reason = context
+                .latest_verdict
+                .and_then(|verdict| verdict.reason.clone());
+            task.review_request = None;
+        }
+        TaskReviewState::Unreviewed => {
+            let no_reviewer_yet = context.result_row.is_some_and(|row| row.no_reviewer_yet);
+            apply_unreviewed_review(
+                task,
+                (
+                    context.open_result,
+                    no_reviewer_yet,
+                    context.last_accepted_version,
+                    context.space_name,
+                ),
+                names,
+                grouped,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_unreviewed_review(
+    task: &mut Task,
+    (open_result, no_reviewer_yet, last_accepted, space_name): (
+        Option<space_person_request::Model>,
+        bool,
+        Option<i64>,
+        Option<&str>,
+    ),
+    names: &HashMap<String, String>,
+    grouped: bool,
+) -> Result<(), DbErr> {
     if let Some(request) = open_result {
         if grouped {
             task.group = Some(super::TaskGroup::ToReview);
         }
-        task.review_words = Some("to review".to_owned());
+        task.review_words = Some(unreviewed_to_review_words(
+            task.result_version,
+            last_accepted,
+        ));
         task.review_reason = None;
         task.review_request = Some(super::tasks::waiting_request_record(request, names)?);
     } else if no_reviewer_yet {
@@ -360,6 +471,34 @@ async fn ensure_no_open_result(
     Err(TaskError::ReviewOpen(format!(
         "{task_key}'s result already waits on {reviewer} ({request_key})."
     )))
+}
+
+async fn ensure_result_unreviewed(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    task: &space_task::Model,
+) -> Result<(), TaskError> {
+    let result_row = TaskResultRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_task_version(task.id, task.result_version)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Done task missing latest result"))?;
+    if result_row.review_state == "unreviewed" {
+        return Ok(());
+    }
+    let latest_verdict = TaskVerdictRepository::builder()
+        .connection(transaction)
+        .build()
+        .latest_for_result(result_row.id)
+        .await?;
+    Err(already_decided_error(
+        transaction,
+        tenant,
+        (task, &result_row),
+        (None, latest_verdict.as_ref()),
+    )
+    .await?)
 }
 
 async fn resolve_review_target(
@@ -530,13 +669,14 @@ async fn build_review_result(
             )
             .await
             .map_err(anyhow::Error::from)?;
+            let review_words = open_review_words(write.transaction(), task).await?;
             Ok(ReviewTaskResult::builder()
                 .task_id(Secret::from(encode_task_id(task.random_id)))
                 .key(key)
                 .title(task.title.clone())
                 .version(task.result_version)
                 .review(TaskReviewState::Unreviewed)
-                .review_words("to review")
+                .review_words(review_words)
                 .review_reason(None)
                 .request(Some(projected))
                 .say(say)
@@ -581,6 +721,26 @@ async fn review_reason_context(
         .ok_or_else(|| anyhow::anyhow!("Missing task person name"))?;
     let space = space_identity(transaction, &space_id.to_string()).await?;
     Ok((person, space.name))
+}
+
+async fn open_review_words(
+    transaction: &DatabaseTransaction,
+    task: &space_task::Model,
+) -> Result<String, TaskError> {
+    let last_accepted = if task.result_version > 1 {
+        TaskResultRepository::builder()
+            .connection(transaction)
+            .build()
+            .last_accepted_versions(&[task.id])
+            .await?
+            .remove(&task.id)
+    } else {
+        None
+    };
+    Ok(unreviewed_to_review_words(
+        task.result_version,
+        last_accepted,
+    ))
 }
 
 fn no_reviewer_yet_reason(person: &str, space: &str) -> String {

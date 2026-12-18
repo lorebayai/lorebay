@@ -28,6 +28,9 @@ pub struct Model {
     pub person_id: Uuid,
     pub agent_id: Uuid,
     pub no_reviewer_yet: bool,
+    #[sea_orm(column_type = "Text")]
+    pub review_state: String,
+    pub review_changed_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }
@@ -56,6 +59,8 @@ pub enum Relation {
     SpaceTaskResultDeliverable,
     #[sea_orm(has_many = "super::space_task_result_open_note::Entity")]
     SpaceTaskResultOpenNote,
+    #[sea_orm(has_many = "super::space_task_verdict::Entity")]
+    SpaceTaskVerdict,
     #[sea_orm(has_many = "super::space_task_verified_item::Entity")]
     SpaceTaskVerifiedItem,
 }
@@ -87,6 +92,12 @@ impl Related<super::space_task_result_deliverable::Entity> for Entity {
 impl Related<super::space_task_result_open_note::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTaskResultOpenNote.def()
+    }
+}
+
+impl Related<super::space_task_verdict::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskVerdict.def()
     }
 }
 

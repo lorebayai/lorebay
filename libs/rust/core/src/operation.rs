@@ -1628,6 +1628,7 @@ impl Write<'_> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteOperation {
+    AcceptTask,
     AddCheckpoint,
     AddMember,
     AddPerson,
@@ -1662,6 +1663,7 @@ pub enum WriteOperation {
     CreateTenant,
     DeclineAgent,
     DeclineRequest,
+    DeclineTask,
     DeleteAccount,
     DeleteAgentFile,
     DeleteExpiredAuthorizationCodes,
@@ -1690,6 +1692,7 @@ pub enum WriteOperation {
     RemoveAgent,
     RemoveMember,
     RemovePerson,
+    ReturnTask,
     ReviewTask,
     RevisePersonRequest,
     RollBackKnowledgeEntry,
