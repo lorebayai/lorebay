@@ -321,7 +321,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `dot-warning` | The dot of an at-risk state chip. |
 | `dot-danger` | The dot of an off or failed state chip. |
 | `agent-tint-1`, `agent-tint-2`, `agent-tint-3` | The fills of agent tiles, one tint per agent. |
-| `danger-fill` | Error meter fills. |
+| `danger-fill` | Destructive buttons and error meter fills. |
 | `on-danger-fill` | Text and icons on danger-fill. |
 | `inverse-surface` | Tooltips and toasts. |
 | `inverse-on-surface` | Primary text on inverse-surface. |
@@ -355,9 +355,8 @@ colors come from Google's spec and appear only on sign-in buttons.
 - Status colors are green `success`, ochre `warning` and crimson `danger`,
   each shown with an icon and a word. `danger` sits apart from `accent` in
   hue, so an error never reads as brand. The strong color is for icons and
-  text; its `-subtle` fill goes behind them. Destructive buttons use `danger`
-  with `surface-raised` text. Error meters use `danger-fill` with
-  `on-danger-fill` text and icons.
+  text; its `-subtle` fill goes behind them. Destructive buttons and error
+  meters use `danger-fill` with `on-danger-fill` text and icons.
 - In the dark theme, surfaces get lighter as they rise: `surface-tray`,
   `surface-sunken`, `surface`, `surface-raised`, `surface-overlay`. Text on `primary` turns
   dark. Tooltips and toasts use the dark teal `inverse-surface` with light
@@ -2804,7 +2803,7 @@ components:
   button-secondary-hover: {backgroundColor: "{colors.button-hover}"}
   button-ghost: {backgroundColor: transparent, textColor: "{colors.on-surface-muted}"}
   button-ghost-hover: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface}"}
-  button-danger: {backgroundColor: "{colors.danger}", textColor: "{colors.surface-raised}"}
+  button-danger: {backgroundColor: "{colors.danger-fill}", textColor: "{colors.on-danger-fill}"}
   button-disabled: {backgroundColor: "{colors.surface-hover}", textColor: "{colors.on-surface-muted}"}
   icon-button: {size: "{spacing.control-md}", rounded: "{rounded.md}", textColor: "{colors.on-surface-muted}"}
   icon-button-hover: {backgroundColor: "{colors.button-hover}", textColor: "{colors.on-surface}"}
