@@ -5,8 +5,7 @@ use std::time::SystemTime;
 use futures_util::future::join_all;
 use lorebay_core::{
     AcceptTaskInput, Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask,
-    DecisionInput, DeclineTaskInput, FileContentRead, LatestCheckpoint, LibraryState,
-    NewAgentFileStore, NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind, PageOptions,
+    DecisionInput, DeclineTaskInput, FileContentRead, LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind, PageOptions,
     PersonDetails, REQUEST_CREATED, REQUEST_RESOLVED, ResultConfidence, ResultDeliverable,
     ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewerRef, Space, SpaceChanges,
     SpaceIdentity, SpaceRole, States, TASK_ACCEPTED, TASK_DECLINED, TASK_FINISHED,

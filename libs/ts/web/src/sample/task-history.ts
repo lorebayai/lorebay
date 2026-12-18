@@ -4,6 +4,24 @@ import { decisions, firstReturn, review, tested } from "./task-rows";
 
 type RecordedChapter = HistoryChapter &
   Required<Pick<HistoryChapter, "path" | "records">>;
+type RecordedItem = RecordedChapter["records"][number];
+
+const testedRecord = (id: string): readonly RecordedItem[] =>
+  tested
+    .filter((item) => item.id === id)
+    .map((item) => ({
+      id: item.id,
+      title: item.title,
+      words: item.words ?? item.title,
+      author: item.who ?? "Harbor",
+    }));
+
+const decisionRecord = (words: string, index: number): RecordedItem => ({
+  id: `decision-${String(index)}`,
+  title: "Decision",
+  words,
+  author: "Harbor",
+});
 
 export const resultHistory: readonly RecordedChapter[] = [
   {
@@ -35,14 +53,15 @@ export const resultHistory: readonly RecordedChapter[] = [
         author: firstReturn.who,
         after: "Nov 20, 13:02",
       },
+      ...testedRecord("V-3"),
     ],
   },
   {
     number: 2,
     version: 2,
-    headline: "Revised the FAQ and asked Elena to review",
-    when: "Nov 24, 10:12",
-    dateTime: "2026-11-24T10:12:00+01:00",
+    headline: "Updated limits and checked every link",
+    when: "Nov 24, 09:42",
+    dateTime: "2026-11-24T09:42:00+01:00",
     author: "Harbor",
     path:
       routePath("task_live", {
@@ -59,6 +78,24 @@ export const resultHistory: readonly RecordedChapter[] = [
           "Answer 4 says 25 users. Answer 9 says phone support comes with Fleet.",
         author: "Harbor",
       },
+      ...testedRecord("V-2"),
+      ...decisions.slice(0, 2).map(decisionRecord),
+    ],
+  },
+  {
+    number: 3,
+    version: 2,
+    headline: "Confirmed plan limits and asked Elena to review",
+    when: "Nov 24, 10:41",
+    dateTime: "2026-11-24T10:41:00+01:00",
+    author: "Harbor",
+    path:
+      routePath("task_live", {
+        namespace: "rowanfield",
+        space: "crew",
+        key: "T-19",
+      }) + "?at=3",
+    records: [
       {
         id: "question",
         blockIds: ["a9"],
@@ -66,18 +103,10 @@ export const resultHistory: readonly RecordedChapter[] = [
         words: review.title,
         author: "Harbor",
       },
-      ...tested.map((item) => ({
-        id: item.id,
-        title: item.title,
-        words: item.title,
-        author: "Harbor",
-      })),
-      ...decisions.map((words, index) => ({
-        id: `decision-${String(index)}`,
-        title: "Decision",
-        words,
-        author: "Harbor",
-      })),
+      ...testedRecord("V-1"),
+      ...decisions
+        .slice(2)
+        .map((words, offset) => decisionRecord(words, offset + 2)),
     ],
   },
 ];

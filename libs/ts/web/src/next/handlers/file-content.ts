@@ -36,7 +36,10 @@ export async function GET(request: Request): Promise<Response> {
     if (!query.success) return emptyResponse(400);
     if (!isReleased("space_pages", await readReleasedSurfaces()))
       return emptyResponse(404);
-    const upstream = await stream(readFileContent, query.data, request);
+    const range = request.headers.get("range")?.trim() || undefined;
+    const upstream = await stream(readFileContent, query.data, request, {
+      range,
+    });
     if (!upstream.body) return emptyResponse(502);
     const headers = new Headers({
       ...privateHeaders,

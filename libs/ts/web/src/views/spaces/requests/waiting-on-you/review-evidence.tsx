@@ -368,7 +368,7 @@ export function ResultReview({
         </EvidenceSection>
         <EvidenceSection
           {...section}
-          label="Open notes"
+          label="Reviewer notes"
           holds={count(result.open)}
         >
           {!!result.open.length && (
