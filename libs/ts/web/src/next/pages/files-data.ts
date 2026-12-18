@@ -94,6 +94,7 @@ export function spaceActor(name: string): FileActor & {
   const tint = (zeroBased + 1) as 1 | 2 | 3;
   return {
     name,
+    agent: true,
     letter: Array.from(name)[0] ?? "",
     tint,
     tone: actorTones[zeroBased] ?? "tint-1",
@@ -326,6 +327,44 @@ export function countFileItems(
 
 export function countFilesSummary(groups: readonly FileGroup[]): string {
   return countFileItems(groups.flatMap((group) => group.files));
+}
+
+export function spaceFileRoleLabel(
+  file: Pick<SpaceFileSummary, "role" | "link">,
+  linkFallback?: string,
+): string | undefined {
+  if (file.link) {
+    return file.link.role === "evidence"
+      ? "Evidence"
+      : file.link.role === "produced"
+        ? "Produced"
+        : file.link.role === "used"
+          ? "Used"
+          : linkFallback;
+  }
+  return file.role === "requested"
+    ? "Requested"
+    : file.role === "supporting"
+      ? "Supporting"
+      : undefined;
+}
+
+export function isSameSpacePanelHref(
+  base: string,
+  scene: Pick<SceneNavigation, "namespace" | "spaceSlug">,
+  href: string,
+): boolean {
+  const baseUrl = URL.parse(base, probeOrigin);
+  const target = URL.parse(href, baseUrl ?? probeOrigin);
+  if (!target || (baseUrl && target.origin !== baseUrl.origin)) return false;
+  const prefix = baseUrl ? baseUrl.pathname.replace(/\/+$/u, "") : "";
+  if (prefix && !target.pathname.startsWith(prefix + "/")) return false;
+  const matched = matchRoute(target.pathname.slice(prefix.length) || "/");
+  return (
+    (matched?.id === "task" || matched?.id === "file") &&
+    matched.params.namespace === scene.namespace &&
+    matched.params.space === scene.spaceSlug
+  );
 }
 
 export function fileBasename(path: string): string {

@@ -10,11 +10,11 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::InboxQuery;
 use crate::entity::notification::{ActiveModel, Column, Entity, Model};
 use crate::entity::notification_code::{Column as CodeColumn, Entity as CodeEntity};
 use crate::entity::notification_read::{Column as ReadColumn, Entity as ReadEntity};
 use crate::repository::notification_generation::active_generation;
+use crate::{InboxQuery, SPACES_REMOVED};
 
 pub(crate) type UpdateCandidate = (Uuid, i32, Uuid);
 
@@ -28,6 +28,36 @@ pub(crate) struct StoredUpdate {
     #[sea_orm(nested)]
     pub(crate) row: Model,
     pub(crate) read: bool,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct InboxBatchQuery<'a> {
+    pub(crate) account_id: Uuid,
+    #[builder(default = None)]
+    pub(crate) after: Option<(DateTimeWithTimeZone, Uuid)>,
+    #[builder(default = None)]
+    pub(crate) agent_id: Option<Uuid>,
+    pub(crate) limit: u64,
+    pub(crate) newest_first: bool,
+    pub(crate) since: DateTimeWithTimeZone,
+    #[builder(default = None)]
+    pub(crate) space_id: Option<Uuid>,
+    pub(crate) tenant_id: Uuid,
+    #[builder(default = None)]
+    pub(crate) type_keys: Option<&'a [String]>,
+    pub(crate) unread_only: bool,
+    #[builder(default = None)]
+    pub(crate) visible_spaces: Option<&'a [Uuid]>,
+}
+
+pub(crate) struct DigestPage {
+    pub(crate) account: Uuid,
+    pub(crate) tenant: Uuid,
+    pub(crate) person: Uuid,
+    pub(crate) start: DateTimeWithTimeZone,
+    pub(crate) end: DateTimeWithTimeZone,
+    pub(crate) before: Option<(DateTimeWithTimeZone, Uuid)>,
 }
 
 impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
@@ -258,6 +288,49 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         }
         Ok(accounts.into_iter().collect())
     }
+    pub(crate) async fn inbox_batch(
+        &self,
+        q: &InboxBatchQuery<'_>,
+    ) -> Result<Vec<StoredUpdate>, DbErr> {
+        if q.type_keys.is_some_and(<[String]>::is_empty) {
+            return Ok(Vec::new());
+        }
+        let mut s = with_read_state(q.account_id)
+            .filter(namespace(q.tenant_id))
+            .filter(Column::OccurredAt.gte(q.since));
+        if let Some(space) = q.space_id {
+            s = s.filter(Column::SpaceId.eq(space));
+        } else if let Some(vis) = q.visible_spaces {
+            let cond = Condition::any()
+                .add(Column::SpaceId.is_null())
+                .add(Column::TypeKey.eq(SPACES_REMOVED));
+            s = s.filter(if vis.is_empty() {
+                cond
+            } else {
+                cond.add(Column::SpaceId.is_in(vis.iter().copied()))
+            });
+        }
+        if let Some(keys) = q.type_keys {
+            s = s.filter(Column::TypeKey.is_in(keys.iter().cloned()));
+        }
+        if let Some(agent) = q.agent_id {
+            s = s.filter(Column::AgentId.eq(agent));
+        }
+        if q.unread_only {
+            s = s.filter(ReadColumn::NotificationId.is_null());
+        }
+        if let Some(after) = q.after {
+            s = s.filter(after_position(after, q.newest_first));
+        }
+        s = if q.newest_first {
+            s.order_by_desc(Column::OccurredAt)
+                .order_by_desc(Column::Id)
+        } else {
+            s.order_by_asc(Column::OccurredAt).order_by_asc(Column::Id)
+        };
+        s.limit(q.limit).into_model().all(self.connection).await
+    }
+
     pub(crate) async fn unread_count(
         &self,
         account_id: Uuid,
@@ -278,15 +351,6 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
             .all(self.connection)
             .await
     }
-}
-
-pub(crate) struct DigestPage {
-    pub(crate) account: Uuid,
-    pub(crate) tenant: Uuid,
-    pub(crate) person: Uuid,
-    pub(crate) start: DateTimeWithTimeZone,
-    pub(crate) end: DateTimeWithTimeZone,
-    pub(crate) before: Option<(DateTimeWithTimeZone, Uuid)>,
 }
 
 // Seventeen values per row fit below 999 SQL parameters.
@@ -310,4 +374,15 @@ fn with_read_state(account_id: Uuid) -> Select<Entity> {
         )
         .filter(Column::AccountId.eq(account_id))
         .filter(Column::Generation.in_subquery(active_generation()))
+}
+
+fn after_position((at, id): (DateTimeWithTimeZone, Uuid), newest_first: bool) -> Condition {
+    let (past_at, past_id) = if newest_first {
+        (Column::OccurredAt.lt(at), Column::Id.lt(id))
+    } else {
+        (Column::OccurredAt.gt(at), Column::Id.gt(id))
+    };
+    Condition::any()
+        .add(past_at)
+        .add(Condition::all().add(Column::OccurredAt.eq(at)).add(past_id))
 }

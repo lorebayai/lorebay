@@ -166,6 +166,7 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "cli_sign_in",
     "file",
     "idempotency",
+    "inbox",
     "knowledge",
     "member",
     "not_found",

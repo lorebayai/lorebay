@@ -63,6 +63,7 @@ fn notification_indexes() -> [IndexCreateStatement; 5] {
             .name("notification_occurred_at_idx")
             .table(Notification::Table)
             .col(Notification::OccurredAt)
+            .col(Notification::Id)
             .to_owned(),
         Index::create()
             .name("notification_code_hold_idx")

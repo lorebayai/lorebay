@@ -218,6 +218,7 @@ function FilesPage(
   },
 ) {
   const { namespace, spaceId, spaceSlug, navigation, webBase } = props;
+  const parentActive = useContext(FileViewActivity);
   const operations = useContext(FileOperations);
   const scope = { namespace, spaceId, spaceSlug, navigation, webBase };
   const released = navigation.released;
@@ -489,7 +490,7 @@ function FilesPage(
     <AllFilesView {...library} {...scope} heading={!props.phone} />
   ) : null;
   const phonePanel = props.phone && (
-    <FileViewActivity value={fileOpen}>
+    <FileViewActivity value={parentActive && fileOpen}>
       <SidePanel {...pane} variant="record">
         {record}
       </SidePanel>
@@ -694,7 +695,7 @@ function FilesPage(
       {props.phone || library?.display === "page" ? (
         board
       ) : (
-        <FileViewActivity value={fileOpen}>
+        <FileViewActivity value={parentActive && fileOpen}>
           <SidePanel {...pane} variant="record" list={board}>
             {record}
           </SidePanel>

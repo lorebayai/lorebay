@@ -8,6 +8,15 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Stored files opened from a space's Files page, All files, or a task's Files
+  tab, and recorded links opened from All files or sibling stepping, open in
+  the space side panel at their file address (with Expand to the full page and
+  Back / ✕ / Escape returning to the underlying page).
+- Claude Code and Codex plugins hold a session `Stop` once per uncheckpointed
+  working task every 30 minutes (passing immediately when Lorebay is
+  unreachable), and add a per-repository `/lorebay:stop-reminder [on|off]` /
+  `$lorebay:stop-reminder [on|off]` command (also listed in `lorebay space
+  join-prompt` connect steps).
 - Serves `/[namespace]/settings/agents` for administrators (`manage_agents`),
   showing organization agents, live status and connection filters, disconnection
   reviews (naming sponsors and keeping the runtime line without a stop prompt
@@ -51,6 +60,19 @@ that depends on a crate under `libs/rust/` can observe.
   `ChangeNotificationSettings` (exhaustive enum), `lorebay-server` enables
   the `notifications` and `unsubscribe` release surfaces by default, and
   `lorebay-server` reserves the `"notifications"` problem category for Core.
+- Inbox read routes (`GET /v1/namespaces/{namespace}/inbox` and `GET
+  /v1/namespaces/{namespace}/inbox/{update}`) and visibility-filtered
+  `inbox/counts` over the 90-day retention window (`release.inbox` remains off
+  by default; Public `/inbox/counts` and `/inbox/mark-read` return `404`).
+- **Breaking (Library):** `lorebay_notifications::NotificationsState` adds
+  required `bus` (`Arc<dyn LiveBus>`) and `directory` (`Arc<dyn
+  RecipientDirectory>`) fields plus optional `web_base`, `state(parts)` loads
+  `LiveBus`, `RecipientDirectory`, and `Bases`,
+  `lorebay_notifications::routes` requires `AuthState: FromRef<S>` and serves
+  Inbox list and show under `Surface("inbox")` + `WEB_API_SURFACE` across both
+  listeners, `lorebay-server` reserves `"inbox"` in `CORE_PROBLEM_CATEGORIES`,
+  and `lorebay-core` exports `InboxScope`, `InboxSpace`, `InboxRecordFact`,
+  `InboxRecordRef`, `inbox_scope`, and `read_inbox_record`.
 - Serve a space's Knowledge pages on the web, including landing and folder
   navigation, entry reading with `?r=<version>` revision notices, version
   history with diffs, and role-based entry creation and editing (queuing

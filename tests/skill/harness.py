@@ -132,6 +132,7 @@ class Harness:
         self.hook_sessions = []
         self.turn_count = 0
         self.prompt_hooks = []
+        self.stop_hooks = []
         self._seen_codex_hook_items = set()
 
     def environment(self):
@@ -234,7 +235,32 @@ class Harness:
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if not isinstance(entry, dict) or entry.get("type") != "response_item":
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("type") == "event_msg":
+                    ev_payload = entry.get("payload")
+                    run = ev_payload.get("run") if isinstance(ev_payload, dict) else None
+                    if (
+                        isinstance(ev_payload, dict)
+                        and ev_payload.get("type") == "hook_completed"
+                        and isinstance(run, dict)
+                        and run.get("event_name") == "stop"
+                        and (run.get("status") == "blocked" or run.get("entries"))
+                    ):
+                        stop_id = run.get("id") or f"stop:{rollout_path}:{line_no}"
+                        if stop_id not in self._seen_codex_hook_items:
+                            self._seen_codex_hook_items.add(stop_id)
+                            entries = scrub(run.get("entries", []), self.clean)
+                            self.stop_hooks.append({
+                                "turn": self.turn_count, "session_id": self.session,
+                                "status": run.get("status"), "entries": entries,
+                            })
+                            self.events.append(scrub({
+                                "type": "codex_stop_hook", "turn": self.turn_count,
+                                "session_id": self.session, "status": run.get("status"), "entries": entries,
+                            }, self.clean))
+                    continue
+                if entry.get("type") != "response_item":
                     continue
                 payload = entry.get("payload")
                 if not isinstance(payload, dict) or payload.get("type") != "message":
@@ -314,6 +340,13 @@ class Harness:
                     "stdout": scrub(event.get("stdout", ""), self.clean),
                     "exit_code": event.get("exit_code"),
                 })
+            if hook_event == "Stop":
+                self.stop_hooks.append({
+                    "turn": self.turn_count,
+                    "session_id": sid,
+                    "stdout": scrub(event.get("stdout", ""), self.clean),
+                    "exit_code": event.get("exit_code"),
+                })
         if event.get("type") == "system" and event.get("subtype") == "init":
             for prefix in ("mcp__plugin_lorebay_lorebay__", "mcp__lorebay__"):
                 self.tools.update(
@@ -323,6 +356,13 @@ class Harness:
         item = event.get("item")
         if not isinstance(item, dict):
             item = {}
+        if (event.get("type") == "item.completed" and item.get("type") == "hook_prompt"):
+            self.stop_hooks.append({
+                "turn": self.turn_count,
+                "session_id": self.session,
+                "type": "hook_prompt",
+                "item": scrub(item, self.clean),
+            })
         if (event.get("type") == "item.completed" and item.get("type") == "command_execution"
                 and item.get("exit_code") == 0 and self.skill in item.get("command", "")
                 and "# Lorebay" in item.get("aggregated_output", "")):
@@ -351,7 +391,7 @@ class Harness:
             "session": self.session, "harness": self.home["harness"], "skill": self.skill,
             "sha256": self.digest, "loaded": self.loaded, "tools": sorted(self.tools),
             "hook_sessions": self.hook_sessions, "prompt_hooks": self.prompt_hooks,
-            "events": self.events,
+            "stop_hooks": self.stop_hooks, "events": self.events,
         }
 
 

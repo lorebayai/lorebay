@@ -7,6 +7,7 @@ use axum::extract::Request;
 use axum::http::{StatusCode, Uri};
 use axum::middleware::map_response;
 use axum::response::IntoResponse;
+use axum::routing::any;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
@@ -271,25 +272,7 @@ fn branches(
     host_routes: Vec<HostRoute>,
     listener: Listener,
 ) -> (Router<AppState>, Router<AppState>) {
-    let mut api = Router::new().nest(
-        "/v1",
-        web_api_routes(state, listener)
-            .merge(discovery::routes())
-            .merge(gate(
-                Router::new().route(
-                    "/openapi.json",
-                    openapi::reference(state.documents.public.clone()),
-                ),
-                state,
-                Surface("api_reference"),
-                None,
-            ))
-            .merge(gate_notification_settings(
-                lorebay_notifications::settings_routes(),
-                state,
-            ))
-            .merge(lorebay_notifications::routes()),
-    );
+    let mut api = Router::new().nest("/v1", v1_core_routes(state, listener));
     let mut web = Router::new();
     for route in host_routes.into_iter().filter(|route| {
         route.listener == listener
@@ -329,6 +312,36 @@ fn branches(
     (api, web)
 }
 
+fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
+    let mut v1 = web_api_routes(state, listener)
+        .merge(discovery::routes())
+        .merge(gate(
+            Router::new().route(
+                "/openapi.json",
+                openapi::reference(state.documents.public.clone()),
+            ),
+            state,
+            Surface("api_reference"),
+            None,
+        ))
+        .merge(gate_notification_settings(
+            lorebay_notifications::settings_routes(),
+            state,
+        ));
+    if listener == Listener::Public {
+        v1 = v1
+            .route(
+                "/namespaces/{namespace}/inbox/counts",
+                any(fallback::not_found),
+            )
+            .route(
+                "/namespaces/{namespace}/inbox/mark-read",
+                any(fallback::not_found),
+            );
+    }
+    v1
+}
+
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut routes = lorebay_auth::routes()
         .merge(lorebay_web_api::routes())
@@ -344,6 +357,12 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             lorebay_audit::routes(),
             state,
             Surface("audit_log"),
+            Some(WEB_API_SURFACE),
+        ))
+        .merge(gate(
+            lorebay_notifications::routes(),
+            state,
+            Surface("inbox"),
             Some(WEB_API_SURFACE),
         ));
     if listener == Listener::Internal {
