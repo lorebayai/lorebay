@@ -2663,8 +2663,9 @@ async fn assert_ended_sign_in_lock_order(
     let waiting = tokio::spawn(async move {
         lorebay_auth::create_space_for_agent(&auth_clone, &stale_a_selected, input, None).await
     });
+    // Postgres truncates `pg_stat_activity.query` at 1024 bytes before the trailing `FOR UPDATE`.
     super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-        q[0].contains("agent_sign_in") && q[0].contains("FOR UPDATE")
+        q[0].contains("agent_sign_in") && q[0].contains("ORDER BY \"agent_sign_in\".\"id\"")
     })
     .await?;
     assert!(
