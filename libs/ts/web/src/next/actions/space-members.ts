@@ -11,7 +11,7 @@ import {
   type SpaceMemberWrite,
   type SpaceRequestSummary,
 } from "../../api/space-members";
-import { listTasks, type TaskSummary } from "../../api/tasks";
+import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -300,6 +300,37 @@ export async function previewViewerRoleAction(
         }
       }
 
+      const parentIds = [
+        ...new Set(
+          claimed.flatMap(({ task }) =>
+            task.parent?.task_id ? [task.parent.task_id] : [],
+          ),
+        ),
+      ];
+      const canceledParents = new Set(
+        (
+          await Promise.all(
+            parentIds.map(async (id) => {
+              const parent = await call(readTask, {
+                namespace,
+                space,
+                task: id,
+              });
+              return parent.state === "canceled" ? id : null;
+            }),
+          )
+        ).filter((id) => id !== null),
+      );
+      const cascaded = new Set<string>();
+      for (const { task, holder } of claimed) {
+        const parentId = task.parent?.task_id;
+        if (!parentId || !canceledParents.has(parentId)) continue;
+        cascaded.add(task.task_id);
+        canceledTaskIds.set(task.task_id, holder);
+        const entry = counts.get(holder);
+        if (entry) entry.tasks_canceled += 1;
+      }
+
       const plannedCursor =
         firstTasks.groups?.find((group) => group.group === "planned")
           ?.next_cursor ?? null;
@@ -317,7 +348,6 @@ export async function previewViewerRoleAction(
 
       // Becoming a Viewer cancels the descendants of a canceled task: its
       // planned tasks and the claimed ones the affected agents hold.
-      const cascaded = new Set<string>();
       let added = canceledTaskIds.size > 0;
       while (added) {
         added = false;
