@@ -5,8 +5,14 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "member")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "member_tenant_id_id_key"
+    )]
     pub id: Uuid,
+    #[sea_orm(unique_key = "member_tenant_id_id_key")]
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "member_space_agent_key")]
     pub space_id: Uuid,
     pub account_id: Uuid,
@@ -32,8 +38,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::space::Entity",
-        from = "Column::SpaceId",
-        to = "super::space::Column::Id",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
@@ -42,8 +48,8 @@ pub enum Relation {
     SpaceAgentApproval,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
-        from = "Column::AccountId",
-        to = "super::space_person::Column::Id",
+        from = "(Column::TenantId, Column::AccountId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

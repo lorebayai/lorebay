@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::{index, length};
+use super::{composite_fk, index, length};
 
 const DEPARTURE_CAUSES: [&str; 3] = ["agent_removed", "sponsor_removed", "sponsor_left"];
 
@@ -92,6 +92,7 @@ fn member() -> TableCreateStatement {
     Table::create()
         .table(Member::Table)
         .col(uuid(Member::Id).primary_key())
+        .col(uuid(Member::TenantId))
         .col(uuid(Member::SpaceId))
         .col(uuid(Member::AccountId))
         .col(uuid_null(Member::AgentId))
@@ -120,22 +121,33 @@ fn member() -> TableCreateStatement {
         .col(timestamp_with_time_zone(Member::UpdatedAt))
         .index(
             Index::create()
+                .name("member_tenant_id_id_key")
+                .unique()
+                .col(Member::TenantId)
+                .col(Member::Id),
+        )
+        .index(
+            Index::create()
                 .name("member_space_agent_key")
                 .unique()
                 .col(Member::SpaceId)
                 .col(Member::AgentId),
         )
         .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
-        .foreign_key(
-            ForeignKey::create()
-                .from(Member::Table, Member::SpaceId)
-                .to(Space::Table, Space::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(Member::Table, Member::AccountId)
-                .to(SpacePerson::Table, SpacePerson::Id),
-        )
+        .foreign_key(&mut composite_fk(
+            "member_tenant_id_space_id_fkey",
+            Member::Table,
+            (Member::TenantId, Member::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "member_tenant_id_account_id_fkey",
+            Member::Table,
+            (Member::TenantId, Member::AccountId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
         .to_owned()
 }
 
