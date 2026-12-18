@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use lorebay_core::{BATCH_SIZE, FAN_OUT_PART};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, JoinType, OnConflict, Query};
+use sea_orm::sea_query::{
+    Condition, Expr, ExprTrait, Func, JoinType, OnConflict, Query, SimpleExpr,
+};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult, QueryFilter,
     QueryOrder, QuerySelect, QueryTrait, Select,
@@ -319,11 +321,14 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         if q.unread_only {
             s = s.filter(ReadColumn::NotificationId.is_null());
         }
-        s = match (q.newest_first, q.after) {
-            (true, Some(after)) => s.filter(Column::Id.lt(after)).order_by_desc(Column::Id),
-            (true, None) => s.order_by_desc(Column::Id),
-            (false, Some(after)) => s.filter(Column::Id.gt(after)).order_by_asc(Column::Id),
-            (false, None) => s.order_by_asc(Column::Id),
+        if let Some(after) = q.after {
+            s = s.filter(after_position(after, q.newest_first));
+        }
+        s = if q.newest_first {
+            s.order_by_desc(Column::OccurredAt)
+                .order_by_desc(Column::Id)
+        } else {
+            s.order_by_asc(Column::OccurredAt).order_by_asc(Column::Id)
         };
         s.limit(q.limit).into_model().all(self.connection).await
     }
@@ -371,4 +376,33 @@ fn with_read_state(account_id: Uuid) -> Select<Entity> {
         )
         .filter(Column::AccountId.eq(account_id))
         .filter(Column::Generation.in_subquery(active_generation()))
+}
+
+// The id keeps only the event's millisecond; occurrence time is the stored column.
+fn after_position(after: Uuid, newest_first: bool) -> Condition {
+    let after_at = SimpleExpr::SubQuery(
+        None,
+        Box::new(
+            Query::select()
+                .column(Column::OccurredAt)
+                .from(Entity)
+                .and_where(Column::Id.eq(after))
+                .to_owned()
+                .into(),
+        ),
+    );
+    let at = Expr::col(Column::OccurredAt);
+    if newest_first {
+        Condition::any().add(at.clone().lt(after_at.clone())).add(
+            Condition::all()
+                .add(at.eq(after_at))
+                .add(Column::Id.lt(after)),
+        )
+    } else {
+        Condition::any().add(at.clone().gt(after_at.clone())).add(
+            Condition::all()
+                .add(at.eq(after_at))
+                .add(Column::Id.gt(after)),
+        )
+    }
 }
