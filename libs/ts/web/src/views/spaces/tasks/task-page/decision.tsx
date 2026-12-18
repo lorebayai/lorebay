@@ -1,4 +1,3 @@
-import { viewStateKey } from "../../../../shell/route-navigation";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
 import { Button } from "@lorebay/ui/button";
@@ -12,9 +11,13 @@ import { useState } from "react";
 import { ApprovalControls } from "./approval";
 import css from "./decision.module.css";
 import { Mark, Name, Named } from "./frame";
-import type { Ask, Scene } from "./model";
+import { isAskForReader, type Ask, type Scene } from "./model";
 import { QuestionDetails } from "./request-details";
-import { TaskQuestionControls } from "./task-request-controls";
+import {
+  ReadOnlyTaskRequestDetail,
+  TaskQuestionControls,
+  TaskRequestPager,
+} from "./task-request-controls";
 import type { TaskView } from "./use-task";
 
 export function CompactVerdictEffect({ scene }: { scene: Scene }) {
@@ -108,7 +111,7 @@ export function Verdict({
                   !!(
                     view.embedded &&
                     scene.ask?.answerer &&
-                    scene.ask.answerer !== scene.viewer
+                    !isAskForReader(scene.ask, scene.viewer)
                   )
                 }
                 confirmation={standalone || view.phone}
@@ -243,46 +246,98 @@ function Receipt({ view }: { view: TaskView }) {
 /** The decision pinned under the work, where no column fits beside it. */
 export function Foot({ view }: { view: TaskView }) {
   const ask = view.decisionAsk;
+  const readOnlyAsk =
+    !ask &&
+    !view.receipt &&
+    (view.scene.ask?.kind === "answer" || view.scene.ask?.kind === "approval")
+      ? view.scene.ask
+      : undefined;
+  const shownAsk = ask ?? readOnlyAsk;
+  const forReader = shownAsk
+    ? isAskForReader(shownAsk, view.scene.viewer)
+    : false;
+  const first = shownAsk?.answerer?.split(" ")[0];
   return (
     <section
       className={css.foot}
       data-phone={view.phone || undefined}
       aria-label={
-        ask && (!view.answerRecord || view.undoable) ? "Waiting on you" : "Sent"
+        ask && (!view.answerRecord || view.undoable)
+          ? "Waiting on you"
+          : readOnlyAsk
+            ? forReader
+              ? "Waiting on you"
+              : first
+                ? `Waiting on ${first}`
+                : "Waiting for a decision"
+            : view.taskConflictNotice && !view.receipt
+              ? "Already updated"
+              : "Sent"
       }
     >
       <Receipt view={view} />
-      {ask && (
-        <div className={css.footAsk} key={ask.id}>
+      {view.taskConflictNotice && (
+        <OutcomeLine
+          outcome={{
+            kind: view.requestOutcomeKind ?? "refused",
+            message: view.taskConflictNotice,
+          }}
+        />
+      )}
+      {shownAsk && view.requestPager && (
+        <TaskRequestPager {...view.requestPager} phone={view.phone} />
+      )}
+      {shownAsk && (
+        <div className={css.footAsk} key={shownAsk.id}>
           <div className={css.question}>
-            <Mark name={ask.who} size="md" />
+            <Mark name={shownAsk.who} size="md" />
             <div>
               <h2 tabIndex={-1} data-waiting-title="">
-                {ask.kind === "answer" ? (
-                  <QuestionDetails ask={ask} answer={view.answerRecord?.words}>
-                    <q>{ask.title}</q>
+                {shownAsk.kind === "answer" ? (
+                  <QuestionDetails
+                    ask={shownAsk}
+                    answer={ask ? view.answerRecord?.words : undefined}
+                  >
+                    <q>{shownAsk.title}</q>
                   </QuestionDetails>
-                ) : ask.kind === "approval" ? (
-                  <q>{ask.title}</q>
+                ) : shownAsk.kind === "approval" ? (
+                  <q>{shownAsk.title}</q>
                 ) : (
-                  ask.title
+                  shownAsk.title
                 )}
               </h2>
               <p>
                 <span>
-                  {ask.from ? (
-                    <Link href={ask.from.href}>{ask.from.title}</Link>
+                  {shownAsk.from ? (
+                    <Link href={shownAsk.from.href}>{shownAsk.from.title}</Link>
                   ) : (
                     <>
-                      <Name name={ask.who} label={ask.name} /> {ask.verb}
+                      <Name name={shownAsk.who} label={shownAsk.name} />{" "}
+                      {shownAsk.verb}
                     </>
                   )}
-                  {ask.age && `, ${ask.age} ago`}
+                  {shownAsk.age && `, ${shownAsk.age} ago`}
+                  {readOnlyAsk &&
+                    (forReader
+                      ? view.availability === "read-only"
+                        ? " · Read-only"
+                        : " · View only"
+                      : first
+                        ? ` · Waiting on ${first}`
+                        : " · Waiting for a decision")}
                 </span>
               </p>
             </div>
           </div>
-          <Controls view={view} ask={ask} inline />
+          {ask ? (
+            <Controls view={view} ask={ask} inline />
+          ) : (
+            <ReadOnlyTaskRequestDetail
+              ask={shownAsk}
+              unavailableReason={view.unavailableReason}
+              availability={view.availability}
+            />
+          )}
         </div>
       )}
     </section>

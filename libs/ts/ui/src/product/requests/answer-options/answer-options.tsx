@@ -115,6 +115,9 @@ export type AnswerOptionsProps = Omit<PartProps<"div">, "children"> & {
   scopeRef?: RefObject<HTMLElement | null>;
   /** Read on mount. Key AnswerOptions by request when switching to a different request. */
   initialState?: AnswerOptionsInitialState;
+  draft?: string;
+  onDraftChange?: (text: string) => void;
+  keepOpenOnPick?: boolean;
   alreadyAnswered?: { answer: string; time: string; picked?: string };
   labels?: Partial<AnswerOptionsLabels>;
 } & (
@@ -173,6 +176,9 @@ export function AnswerOptions({
   showKeys = false,
   scopeRef,
   initialState,
+  draft,
+  onDraftChange,
+  keepOpenOnPick = false,
   alreadyAnswered,
   onPick,
   onRecord,
@@ -202,7 +208,12 @@ export function AnswerOptions({
       ? holdAnswer(initialState.pick)
       : (initialState ?? { kind: "idle" }),
   );
-  const [text, setText] = useState("");
+  const [internalText, setInternalText] = useState(draft ?? "");
+  const text = draft ?? internalText;
+  function setText(next: string) {
+    if (draft === undefined) setInternalText(next);
+    onDraftChange?.(next);
+  }
   const [announcement, setAnnouncement] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const hadFocus = useRef(false);
@@ -244,13 +255,15 @@ export function AnswerOptions({
   function choose(option: AnswerOption, keyboard: boolean, text?: string) {
     if (onPick) {
       const surface = root.current;
+      const keepEditor = state.kind === "editor" && keepOpenOnPick;
       if (
         state.kind === "editor" &&
+        !keepEditor &&
         surface?.contains(surface.ownerDocument.activeElement)
       ) {
         focusTarget.current = { option: option.id, restoreWithin: surface };
       }
-      setState({ kind: "idle" });
+      if (!keepEditor) setState({ kind: "idle" });
       onPick({ option, keyboard, text });
       return;
     }
@@ -271,7 +284,7 @@ export function AnswerOptions({
   function openOption(option: AnswerOption, keyboard: boolean) {
     if (getEditor(option, labels, name)) {
       focusTarget.current = "editor";
-      setText("");
+      if (!keepOpenOnPick && draft === undefined) setText("");
       setState({ kind: "editor", option, keyboard });
     } else {
       choose(option, keyboard);
@@ -280,6 +293,7 @@ export function AnswerOptions({
 
   function restoreOptions(option: AnswerOption, isUndo = false) {
     focusTarget.current = { option: option.id };
+    if (!isUndo) setText("");
     setState({ kind: "idle" });
     setAnnouncement(isUndo ? labels.undone : "");
   }

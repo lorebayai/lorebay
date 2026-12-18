@@ -250,3 +250,10 @@ export interface TaskActor {
   harness?: string;
   tint?: 1 | 2 | 3;
 }
+
+export function isAskForReader(
+  ask: Pick<Ask, "forReader" | "answerer">,
+  viewer: string,
+) {
+  return ask.forReader ?? Boolean(viewer && ask.answerer === viewer);
+}

@@ -482,9 +482,9 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       );
       await taskPage.approveWaitingRequest();
       await taskPage.expectState("Working");
-      await expect(
-        session.page.locator('[data-outcome="refused"]'),
-      ).toContainText(/Nothing new was recorded\..*was already declined/u);
+      await taskPage.expectDecisionConflict(
+        /Nothing new was recorded\..*was already declined/u,
+      );
 
       await toolWrite(agent, "ask_approval", {
         space_id: space.id,

@@ -619,6 +619,31 @@ function failedRetryAsk(
   };
 }
 
+export interface InitialHold {
+  answer: AnswerRecord;
+  holdKey: string;
+  remainingMs: number;
+}
+
+export function waitingHoldEntry(
+  task: TaskDetail,
+  request: TaskRequestDetail | undefined,
+  clock: TaskClock,
+): InitialHold | null {
+  const answer = waitingHoldAnswer(task, request, clock);
+  if (!answer || !request?.hold || request.hold.kind !== "pick") return null;
+  if (request.hold.state !== "held") return null;
+  const remainingMs = Math.max(
+    0,
+    Date.parse(request.hold.deadline) - Date.parse(request.hold.server_time),
+  );
+  return {
+    answer,
+    remainingMs,
+    holdKey: `${answer.id}:${String(answer.requestVersion ?? "")}:${request.hold.option.id}:${request.hold.deadline}`,
+  };
+}
+
 export function waitingHoldAnswer(
   task: TaskDetail,
   request: TaskRequestDetail | undefined,
@@ -826,12 +851,8 @@ export function projectTask(
     key: task.key,
     title: task.title,
     space: task.space.slug,
-    // The views say "you" where these names match, so a namesake never gets the sponsor's name.
-    viewer: isSponsor
-      ? task.person
-      : reader && waitingRequest?.waits_on?.id === reader
-        ? waitingRequest.waits_on.name
-        : "",
+    // Keep viewer strictly for the sponsor so namesakes do not resolve as "you".
+    viewer: isSponsor ? task.person : "",
     sponsor: task.person,
     agent,
     status: task.state,

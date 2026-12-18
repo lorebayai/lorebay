@@ -20,7 +20,8 @@ import {
   canActInSpace,
   canCancelTask,
   projectTask,
-  waitingHoldAnswer,
+  waitingHoldEntry,
+  type InitialHold,
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
@@ -76,7 +77,7 @@ export function TaskClient({
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [chapter, setChapter] = useState<number>();
   const [decisionOpen, setDecisionOpen] = useState(false);
-  const [syncedAskKey, setSyncedAskKey] = useState<string>();
+  const [syncedAskId, setSyncedAskId] = useState<string>();
   const task = useMemo(() => newestTask(first, answered), [first, answered]);
   const source = {
     webBase,
@@ -120,7 +121,13 @@ export function TaskClient({
     },
   );
   const canCancel = writable && canCancelTask(task, reader, space);
-  const readerHolds = waitingRequestsForReader(task.waiting_requests, reader);
+  const readerHolds = useMemo(
+    () =>
+      waitingRequestsForReader(task.waiting_requests, reader).filter(({ id }) =>
+        Boolean(waitingRequests?.[id]),
+      ),
+    [task.waiting_requests, reader, waitingRequests],
+  );
   const activeWaitingRequest =
     readerHolds.length > 0
       ? ((selectedRequestId &&
@@ -150,15 +157,36 @@ export function TaskClient({
               readerHolds[
                 (activeHoldIndex + readerHolds.length - 1) % readerHolds.length
               ];
-            if (previous) setSelectedRequestId(previous.id);
+            if (previous) {
+              setSelectedRequestId(previous.id);
+              setSyncedAskId(previous.id);
+            }
           },
           onNext: () => {
             const next =
               readerHolds[(activeHoldIndex + 1) % readerHolds.length];
-            if (next) setSelectedRequestId(next.id);
+            if (next) {
+              setSelectedRequestId(next.id);
+              setSyncedAskId(next.id);
+            }
           },
         }
       : undefined;
+  const initialHolds = useMemo(() => {
+    const seen = new Set<string>();
+    const items: InitialHold[] = [];
+    const candidates = [
+      ...readerHolds.map(({ id }) => waitingRequests?.[id]),
+      activeWaitingRequest,
+    ];
+    for (const candidate of candidates) {
+      if (!candidate || seen.has(candidate.id)) continue;
+      seen.add(candidate.id);
+      const entry = waitingHoldEntry(task, candidate, clock);
+      if (entry) items.push(entry);
+    }
+    return items;
+  }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
     router.refresh();
@@ -166,11 +194,12 @@ export function TaskClient({
   const decision = useTaskDecision(
     source,
     canAct,
-    waitingHoldAnswer(task, activeWaitingRequest, clock),
+    activeWaitingRequest?.id,
+    initialHolds,
     () => {
       router.refresh();
     },
-    clock.now,
+    clock.timeZone,
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref
@@ -210,11 +239,9 @@ export function TaskClient({
     fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
     downloadUrl,
   });
-  const activeAskKey = projected.scene.ask
-    ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
-    : undefined;
-  if (activeAskKey !== syncedAskKey) {
-    setSyncedAskKey(activeAskKey);
+  const activeAskId = projected.scene.ask?.id;
+  if (activeAskId !== syncedAskId) {
+    setSyncedAskId(activeAskId);
     if (decisionOpen) setDecisionOpen(false);
   }
   return (

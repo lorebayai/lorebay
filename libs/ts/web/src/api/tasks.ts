@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
-import { requestWrites, type RequestWriteResult } from "./inbox-decisions";
+import type { RequestWriteResult } from "./inbox-decisions";
 import { getPersonRequest, type PersonRequestDetail } from "./requests";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
@@ -393,21 +393,6 @@ export const getTaskRequest = {
 
 export type TaskRequestDetail = PersonRequestDetail;
 export type { RequestWriteResult };
-
-export const answerTaskRequest = {
-  ...requestWrites.answer_request.space,
-  surface: "web_api",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-export const approveTaskRequest = {
-  ...requestWrites.approve_request.space,
-  surface: "web_api",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-export const declineTaskRequest = {
-  ...requestWrites.decline_request.space,
-  surface: "web_api",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const cancelTask = {
   method: "POST",

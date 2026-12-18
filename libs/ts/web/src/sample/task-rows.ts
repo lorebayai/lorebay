@@ -140,6 +140,7 @@ const sendDate: Ask = {
   fallback: launchRequest.fallback,
   short: "Harbor needs a send date",
   act: "Answer",
+  version: 1,
   options: [
     { id: "2", label: "Dec 12", recommended: true },
     { id: "1", label: "Dec 10" },

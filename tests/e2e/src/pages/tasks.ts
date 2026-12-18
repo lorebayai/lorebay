@@ -327,9 +327,12 @@ export class TaskPage {
     container: Page | Locator = this.page,
   ): Promise<void> {
     await expect(
-      this.waitingCard(container).getByText(`${position} of ${total}`, {
-        exact: true,
-      }),
+      this.waitingCard(container).getByText(
+        `${String(position)} of ${String(total)}`,
+        {
+          exact: true,
+        },
+      ),
     ).toBeVisible();
   }
 
@@ -399,5 +402,11 @@ export class TaskPage {
     await expect(
       card.getByRole("button", { name: /Write my own answer/u }),
     ).toHaveCount(0);
+  }
+
+  async expectDecisionConflict(pattern: RegExp | string): Promise<void> {
+    await expect(
+      this.page.getByRole("region", { name: "Already updated" }),
+    ).toContainText(pattern);
   }
 }

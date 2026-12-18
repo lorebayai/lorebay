@@ -14,7 +14,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Controls } from "./decision";
 import { AskForReview, AskSponsorDialog } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
-import { isUnrequestedDelivery } from "./model";
+import { isAskForReader, isUnrequestedDelivery } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
 import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
@@ -162,7 +162,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
     return undefined;
   const first = ask.answerer?.split(" ")[0];
   const question = ask.kind === "answer";
-  const forReader = ask.forReader ?? Boolean(viewer && ask.answerer === viewer);
+  const forReader = isAskForReader(ask, viewer);
   const elsewhere = Boolean(ask.answerer && !forReader);
   const unavailableReason = view.embedded && view.unavailableReason;
   const age = longAge(ask.age) ?? ask.age;
@@ -170,18 +170,14 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   const heading = forReader
     ? view.availability === "read-only"
       ? "Waiting on you · Read-only"
-      : !view.canAct || ask.canDecide === false
-        ? "Waiting on you · View only"
-        : "Waiting on you"
+      : "Waiting on you · View only"
     : first
       ? `Waiting on ${first}${question && elsewhere ? ` · ${first} answers here` : ""}`
       : "Waiting for a decision";
   const subtitle = forReader
     ? view.availability === "read-only"
       ? "Read-only"
-      : !view.canAct || ask.canDecide === false
-        ? "View only"
-        : "Waiting on you"
+      : "View only"
     : first
       ? `Waiting on ${first}`
       : "Waiting for a decision";
@@ -209,8 +205,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
     subtitle,
     title: ask.title,
     short: ask.short,
-    openLabel:
-      !forReader || !view.canAct || ask.canDecide === false ? "View" : ask.act,
+    openLabel: "View",
     actions: compactOtherParty ? (
       <ReadOnlyTaskRequestDetail
         ask={ask}
@@ -267,10 +262,10 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
     ask.kind === "verdict" &&
     view.embedded &&
     ask.answerer &&
-    ask.answerer !== view.scene.viewer
+    !isAskForReader(ask, view.scene.viewer)
       ? `Waiting on ${ask.answerer.split(" ")[0] ?? ask.answerer} · You can also decide`
       : ask.kind === "verdict" &&
-          (!view.canAccept || ask.answerer !== view.scene.viewer)
+          (!view.canAccept || !isAskForReader(ask, view.scene.viewer))
         ? view.waitingOnReviewer
         : undefined;
   const heading =
@@ -392,9 +387,18 @@ export function Side({
   return (
     <aside className={css.side} aria-label="Task facts and decisions">
       {!view.tight && view.taskConflictNotice && (
-        <WaitingNotice heading="Already updated">
+        <WaitingNotice
+          heading={
+            view.requestOutcomeKind === "pending"
+              ? "Still waiting"
+              : "Already updated"
+          }
+        >
           <OutcomeLine
-            outcome={{ kind: "refused", message: view.taskConflictNotice }}
+            outcome={{
+              kind: view.requestOutcomeKind ?? "refused",
+              message: view.taskConflictNotice,
+            }}
           />
         </WaitingNotice>
       )}

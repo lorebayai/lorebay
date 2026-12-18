@@ -37,6 +37,7 @@ import type {
 } from "../../requests/step-up/step-up-view";
 import type { DecisionDetails } from "../../requests/request";
 import {
+  isAskForReader,
   isUnrequestedDelivery,
   questionBindingKey,
   taskDeclineDetails,
@@ -72,7 +73,14 @@ export type TaskApproval =
 
 export type TaskAnswer = { optionId: string; hold: true } | { text: string };
 export type TaskRequestOutcome =
-  { ok: true } | { ok: false; error: string; code?: string; latest?: boolean };
+  | { ok: true }
+  | {
+      ok: false;
+      error: string;
+      code?: string;
+      outcomeKind?: "refused" | "pending";
+      latest?: boolean;
+    };
 type TaskRequestAction<Args extends unknown[]> =
   | ((...args: Args) => void)
   | ((...args: Args) => TaskRequestOutcome | Promise<TaskRequestOutcome>);
@@ -330,6 +338,7 @@ function displayScene(
   base: Scene,
   answer: AnswerRecord | null,
   held: boolean,
+  hasOtherWaiting = false,
 ): Scene {
   const { verdict, verdictReason, reviewer, cancelReason } = props;
   if (cancelReason)
@@ -363,7 +372,7 @@ function displayScene(
       why: reviewer,
       statusBy: reviewer,
     };
-  if (answer && !held && answer.id === base.ask?.id)
+  if (answer && !held && !hasOtherWaiting && answer.id === base.ask?.id)
     return {
       ...base,
       status: "working",
@@ -404,10 +413,12 @@ export function useTask(
   const acceptedUndo = useRef<string>(undefined);
   const activeWrite = useRef(0);
   const [requestPending, setRequestPending] = useState(false);
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [requestError, setRequestError] = useState<{
     requestId: string;
     taskId: string;
     code?: string;
+    outcomeKind?: "refused" | "pending";
     message: string;
   }>();
   const result = taskResultFor(
@@ -502,8 +513,10 @@ export function useTask(
     canAct &&
     props.canAnswer === true &&
     request?.canDecide !== false &&
-    (request?.forReader ??
-      (request?.answerer === undefined || request.answerer === base.viewer));
+    (request?.forReader !== undefined
+      ? request.forReader
+      : request?.answerer === undefined ||
+        isAskForReader(request, base.viewer));
   const canDecideResult =
     canAct &&
     !!result &&
@@ -726,7 +739,20 @@ export function useTask(
   const { tested } = props;
   const canCheck =
     canAct && Boolean(props.onTest) && version === latestVersion && !stale;
-  const display = displayScene(props, base, scopedAnswer, held);
+  const hasOtherWaiting =
+    (props.requestPager !== undefined && props.requestPager.total > 1) ||
+    base.facts.some(
+      ({ id }) =>
+        id.startsWith("wait-") &&
+        id.toLowerCase() !== `wait-${(scopedAnswer?.id ?? "").toLowerCase()}`,
+    );
+  const display = displayScene(
+    props,
+    base,
+    scopedAnswer,
+    held,
+    hasOtherWaiting,
+  );
   const scene =
     !canAnswer &&
     request?.kind === "verdict" &&
@@ -820,22 +846,30 @@ export function useTask(
     run: () => unknown,
     onFailure: () => void,
     fallback: string,
+    onSuccess?: () => void,
   ) {
     const requestId = request?.id;
     const taskId = props.taskId;
     const token = ++activeWrite.current;
     setRequestError(undefined);
     setRequestPending(true);
-    const release = (message: string, code?: string) => {
+    const release = (
+      message: string,
+      code?: string,
+      outcomeKind?: "refused" | "pending",
+    ) => {
       onFailure();
-      if (requestId) setRequestError({ requestId, taskId, code, message });
+      if (requestId)
+        setRequestError({ requestId, taskId, code, outcomeKind, message });
     };
     try {
       void Promise.resolve(run())
         .then(
           (outcome) => {
             if (isFailedRequestOutcome(outcome)) {
-              release(outcome.error, outcome.code);
+              release(outcome.error, outcome.code, outcome.outcomeKind);
+            } else {
+              onSuccess?.();
             }
           },
           () => {
@@ -890,8 +924,17 @@ export function useTask(
     resultEditorKey,
     decisionError,
     requestError: requestFailure,
+    requestOutcomeKind: requestError?.outcomeKind,
     taskConflictNotice,
     requestPending,
+    answerDraft: decisionAsk ? answerDrafts[decisionAsk.id] : undefined,
+    setAnswerDraft(requestId: string, text: string) {
+      setAnswerDrafts((current) =>
+        current[requestId] === text
+          ? current
+          : { ...current, [requestId]: text },
+      );
+    },
     requestPager: props.requestPager
       ? {
           ...props.requestPager,
@@ -1041,6 +1084,17 @@ export function useTask(
           acceptedAnswers.current.delete(key);
         },
         "Lorebay couldn’t save this answer. Try again.",
+        "text" in input
+          ? () => {
+              setAnswerDrafts((current) =>
+                ask.id in current
+                  ? Object.fromEntries(
+                      Object.entries(current).filter(([id]) => id !== ask.id),
+                    )
+                  : current,
+              );
+            }
+          : undefined,
       );
     },
     undo: () => {

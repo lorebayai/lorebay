@@ -316,8 +316,9 @@
   color: inherit;
   font: inherit;
   text-align: start;
-  text-decoration: underline dotted;
-  text-underline-offset: 0.18em;
+  text-decoration: underline var(--color-outline-strong);
+  text-decoration-thickness: var(--space-border);
+  text-underline-offset: 0.22em;
   cursor: pointer;
 }
 
@@ -337,29 +338,9 @@
   padding-inline-start: var(--space-md);
 }
 
-.requestPerson,
-.answerReceipt {
+.requestPerson {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-xs);
-}
-
-.questionOptions {
-  display: grid;
-}
-
-.questionOptions > * {
-  grid-area: 1 / 1;
-  min-inline-size: 0;
-}
-
-.questionOptions [data-resolved] {
-  visibility: hidden;
-}
-
-.answerReceipt {
-  align-self: start;
-  color: var(--color-on-surface);
-  font: var(--type-body-md);
 }
