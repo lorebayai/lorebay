@@ -227,6 +227,7 @@ fn account() -> TableCreateStatement {
         .col(uuid_null(Account::PhotoObjectId))
         .col(boolean(Account::SignedInBefore))
         .col(timestamp_with_time_zone_null(Account::SignedOutBefore))
+        .col(big_integer(Account::DisplayRevision).default(0))
         .col(timestamp_with_time_zone(Account::CreatedAt))
         .col(timestamp_with_time_zone(Account::UpdatedAt))
         .index(

@@ -2110,6 +2110,7 @@ pub enum WriteOperation {
     FinishTask,
     JoinSpace,
     LinkFile,
+    MarkInboxRead,
     MarkUnusedAgentSignIn,
     OkAgent,
     PassPersonRequest,

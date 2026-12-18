@@ -1095,12 +1095,12 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
         DeletePersonalContext, DeleteReplacedRefreshTokens, DeleteSession, DeleteTask,
         DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, EndAbandonedStores,
-        FinishTask, JoinSpace, LinkFile, MarkUnusedAgentSignIn, OkAgent, PassPersonRequest,
-        ProposePersonalContext, RecordRequestPickup, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson, ReturnTask, ReviewTask,
-        RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        FinishTask, JoinSpace, LinkFile, MarkInboxRead, MarkUnusedAgentSignIn, OkAgent,
+        PassPersonRequest, ProposePersonalContext, RecordRequestPickup, RefuseAgentFile,
+        RegisterAgentFile, RejectPersonRequest, RemoveAgent, RemoveMember, RemovePerson,
+        ReturnTask, ReviewTask, RevisePersonRequest, RollBackKnowledgeEntry, RotateJoinCode,
+        RuleKnowledge, SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
@@ -1130,6 +1130,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | LinkFile | RegisterAgentFile | StartTask => {
             caller.agent()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
+        }
+        MarkInboxRead => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(READ_ROLES))
         }
         WithdrawRequest => Ok(RepeatAccess::Roles(READ_ROLES)),
         ApprovePersonalContextProposal => Ok(RepeatAccess::PersonalContext(

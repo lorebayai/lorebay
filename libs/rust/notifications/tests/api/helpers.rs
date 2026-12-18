@@ -1120,6 +1120,13 @@ impl RecipientDirectory for TestNotificationDirectory {
     fn time_zones<'a>(&'a self, a: &'a [Uuid]) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
         Box::pin(async move { Ok(account_time_zones_in(self.database.connection(), a).await?) })
     }
+    fn time_zones_in<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        a: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
+        Box::pin(async move { Ok(account_time_zones_in(tx, a).await?) })
+    }
     fn email_accounts<'a>(
         &'a self,
         _: &'a [AccountEmailRead],
@@ -1132,29 +1139,16 @@ impl RecipientDirectory for TestNotificationDirectory {
         candidates: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
         Box::pin(async move {
-            let conn = self.database.connection();
-            let core: Vec<_> = candidates.iter().map(core_read_candidate).collect();
-            let decisions =
-                read_notifications_in(conn, reader.tenant_id, reader.person_id, &core).await?;
-            let missing: Vec<_> = decisions
-                .values()
-                .flat_map(|d| match d {
-                    NotificationReadDecision::Ready { unresolved_ids, .. } => {
-                        unresolved_ids.iter().copied().collect::<Vec<_>>()
-                    }
-                    NotificationReadDecision::Denied => Vec::new(),
-                })
-                .collect();
-            let mut extra = agent_names_in(conn, &missing).await?;
-            let rest: Vec<_> = missing
-                .into_iter()
-                .filter(|id| !extra.contains_key(id))
-                .collect();
-            if !rest.is_empty() {
-                extra.extend(sign_in_names_in(conn, &rest).await?);
-            }
-            Ok(map_dir_decisions(decisions, &extra))
+            test_read_notifications_on(self.database.connection(), reader, candidates).await
         })
+    }
+    fn read_notifications_in<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        reader: &'a NotificationReader,
+        candidates: &'a [NotificationCandidate],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
+        Box::pin(async move { test_read_notifications_on(tx, reader, candidates).await })
     }
     fn previous_address(&self, _: Uuid) -> BoxFuture<'_, Result<Option<String>>> {
         Box::pin(ready(Ok(None)))
@@ -1192,23 +1186,65 @@ impl RecipientDirectory for TestNotificationDirectory {
         event_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
         Box::pin(async move {
-            let conn = self.database.connection();
-            let links = notification_tenant_links_in(conn, &[reader.account_id]).await?;
-            let mut pids = BTreeSet::from_iter(reader.person_id);
-            pids.extend(
-                links
-                    .get(&reader.account_id)
-                    .into_iter()
-                    .flatten()
-                    .map(|&(_, p)| p),
-            );
-            let facts_reader = FactsReader::Recipient {
-                account_id: reader.account_id,
-                person_ids: Vec::from_iter(pids),
-            };
-            Ok(moment_facts(conn, &facts_reader, event_ids).await?)
+            test_moment_facts_on(self.database.connection(), reader, event_ids).await
         })
     }
+    fn moment_facts_in<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        reader: &'a NotificationReader,
+        event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+        Box::pin(async move { test_moment_facts_on(tx, reader, event_ids).await })
+    }
+}
+
+async fn test_read_notifications_on<C: ConnectionTrait + Sync>(
+    conn: &C,
+    reader: &NotificationReader,
+    candidates: &[NotificationCandidate],
+) -> Result<HashMap<Uuid, CurrentNotification>> {
+    let core: Vec<_> = candidates.iter().map(core_read_candidate).collect();
+    let decisions = read_notifications_in(conn, reader.tenant_id, reader.person_id, &core).await?;
+    let missing: Vec<_> = decisions
+        .values()
+        .flat_map(|d| match d {
+            NotificationReadDecision::Ready { unresolved_ids, .. } => {
+                unresolved_ids.iter().copied().collect::<Vec<_>>()
+            }
+            NotificationReadDecision::Denied => Vec::new(),
+        })
+        .collect();
+    let mut extra = agent_names_in(conn, &missing).await?;
+    let rest: Vec<_> = missing
+        .into_iter()
+        .filter(|id| !extra.contains_key(id))
+        .collect();
+    if !rest.is_empty() {
+        extra.extend(sign_in_names_in(conn, &rest).await?);
+    }
+    Ok(map_dir_decisions(decisions, &extra))
+}
+
+async fn test_moment_facts_on<C: ConnectionTrait + Sync>(
+    conn: &C,
+    reader: &NotificationReader,
+    event_ids: &[Uuid],
+) -> Result<HashMap<Uuid, BTreeMap<Uuid, String>>> {
+    let links = notification_tenant_links_in(conn, &[reader.account_id]).await?;
+    let mut pids = BTreeSet::from_iter(reader.person_id);
+    pids.extend(
+        links
+            .get(&reader.account_id)
+            .into_iter()
+            .flatten()
+            .map(|&(_, p)| p),
+    );
+    let facts_reader = FactsReader::Recipient {
+        account_id: reader.account_id,
+        person_ids: Vec::from_iter(pids),
+    };
+    Ok(moment_facts(conn, &facts_reader, event_ids).await?)
 }
 
 impl CallerResolver for UnusedInboxPort {

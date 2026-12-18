@@ -27,6 +27,18 @@ that depends on a crate under `libs/rust/` can observe.
   zero events); `lorebay_core::WriteOutcome` adds `erasure_records:
   Vec<ErasureRecord>`; and `lorebay_core::LibraryInterfaces` adds
   `personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>`.
+- Internal `POST /v1/namespaces/{namespace}/inbox/mark-read`
+  (`lorebay_notifications::inbox_routes()`, behind `inbox`) toggles single
+  updates (`{ "update", "read" }`) or marks visible unread updates through an
+  anchor in list order (`{ "through" }`) with idempotent replay (`marked` count)
+  and `account.display_revision` bumps inside one transaction; exports
+  `lorebay_auth::raise_display_revision_in` and `lorebay_core::inbox_scope_in`
+  and adds transaction-aware defaults on `RecipientDirectory` (`release.inbox`
+  remains off by default).
+- **Breaking (schema & Library):** `account` adds
+  `display_revision BIGINT NOT NULL DEFAULT 0` (recreate development databases
+  when applying the create migration) and `lorebay_core::WriteOperation` adds
+  `MarkInboxRead`.
 - Stored files opened from a space's Files page, All files, or a task's Files
   tab, and recorded links opened from All files or sibling stepping, open in
   the space side panel at their file address (with Expand to the full page and

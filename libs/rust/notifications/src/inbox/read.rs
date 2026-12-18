@@ -1,13 +1,21 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_core::{InboxRecordRef, InboxScope, read_inbox_record};
+use lorebay_auth::raise_display_revision_in;
+use lorebay_core::{
+    CallTarget, Caller, CallerError, InboxRecordRef, InboxScope, LibraryState, SpaceAccessError,
+    SpaceError, Write, WriteCall, WriteOperation, Written, inbox_scope_in, read_inbox_record,
+    write_once,
+};
 use lorebay_database::cursor_timestamp;
+use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
 use lorebay_types::{
     CursorBinding, CursorError, KeysetPosition, SortKey, decode_keyset_cursor,
     encode_keyset_cursor, sha256_hex,
 };
+use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
 use serde_json::Value;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -16,8 +24,11 @@ use uuid::Uuid;
 use super::render::{
     InboxListItemResponse, InboxPageResponse, InboxRecordResponse, InboxSpaceResponse,
     InboxUpdateResponse, RenderCandidate, RenderedUpdate, build_list_item, build_update_detail,
-    record_key, record_response, render_context_for, render_text,
+    record_key, record_response, render_context_for, render_context_in, render_text,
 };
+use super::{MarkWork, ReadState, mark_in};
+use crate::directory::RecipientDirectory;
+use crate::pipeline::BusPublish;
 use crate::repository::notification::{InboxBatchQuery, NotificationRows, StoredUpdate};
 use crate::{
     CurrentNotification, Fields, KindGroup, NotificationCandidate, NotificationReadKind,
@@ -65,6 +76,68 @@ pub(crate) enum InboxReadError {
     NotFound(String),
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum InboxMarkTarget {
+    Single {
+        code: String,
+        raw: String,
+        read: bool,
+    },
+    Through {
+        code: String,
+        raw: String,
+    },
+}
+
+#[derive(TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct MarkInboxCall<'a> {
+    pub(crate) account_id: Uuid,
+    pub(crate) caller: &'a Caller,
+    #[builder(default = None)]
+    pub(crate) keyed: Option<&'a KeyedWrite>,
+    pub(crate) library: &'a LibraryState,
+    pub(crate) namespace: &'a str,
+    pub(crate) target: &'a InboxMarkTarget,
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum InboxMarkError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error("update {0} not found")]
+    NotFound(String),
+    #[error(transparent)]
+    Scope(#[from] SpaceAccessError),
+    #[error(transparent)]
+    Space(#[from] SpaceError),
+    #[error(transparent)]
+    Unavailable(#[from] anyhow::Error),
+}
+
+impl From<MarkWork> for InboxMarkError {
+    fn from(error: MarkWork) -> Self {
+        match error {
+            MarkWork::Database(error) => Self::Database(error),
+            MarkWork::Publish(BusPublish(error)) => Self::Unavailable(error),
+        }
+    }
+}
+
+impl From<InboxReadError> for InboxMarkError {
+    fn from(error: InboxReadError) -> Self {
+        match error {
+            InboxReadError::NotFound(id) => Self::NotFound(id),
+            InboxReadError::Unavailable(error) => Self::Unavailable(error),
+            other => Self::Unavailable(other.into()),
+        }
+    }
 }
 
 impl InboxOrder {
@@ -205,12 +278,173 @@ pub(crate) async fn inbox_unread_for_scope(
         .total)
 }
 
+pub(crate) async fn mark_inbox_read(
+    state: &NotificationsState,
+    call: MarkInboxCall<'_>,
+) -> Result<usize, InboxMarkError> {
+    let write_call = WriteCall {
+        caller: call.caller,
+        keyed: call.keyed,
+        operation: WriteOperation::MarkInboxRead,
+        target: CallTarget::None,
+    };
+    let written = write_once(call.library, write_call, async |write| {
+        mark_inbox_in_tx(write, state, &call).await
+    })
+    .await?;
+    let (marked, should_drain) = match written {
+        Written::First(marked) => (marked, marked > 0),
+        Written::Repeated(outcome) => (outcome.result_ids.len(), !outcome.result_ids.is_empty()),
+    };
+    if should_drain && let Err(error) = state.bus.drain(&state.database, Duration::ZERO).await {
+        tracing::warn!(%error, "Inbox mark-read committed, but draining hints failed");
+    }
+    Ok(marked)
+}
+
+async fn mark_inbox_in_tx(
+    write: &mut Write<'_>,
+    state: &NotificationsState,
+    call: &MarkInboxCall<'_>,
+) -> Result<(usize, RecordedOutcome), InboxMarkError> {
+    write
+        .begin_operation(call.caller, WriteOperation::MarkInboxRead, CallTarget::None)
+        .await??;
+    let tx = write.transaction();
+    let scope = inbox_scope_in(tx, call.caller, call.namespace).await?;
+    let reader = InboxReader::in_tx(tx, state, &scope, call.account_id)?;
+    let base = render_context_in(tx, state, &scope, call.account_id).await?;
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let (canonical, raw, read_state, through) = match call.target {
+        InboxMarkTarget::Single { code, raw, read } => (
+            code.as_str(),
+            raw.as_str(),
+            if *read {
+                ReadState::Read(now)
+            } else {
+                ReadState::Unread
+            },
+            false,
+        ),
+        InboxMarkTarget::Through { code, raw } => {
+            (code.as_str(), raw.as_str(), ReadState::Read(now), true)
+        }
+    };
+    let anchor = reader
+        .visible_code(canonical, &base)
+        .await?
+        .ok_or_else(|| InboxMarkError::NotFound(raw.to_owned()))?;
+    let ids = if through {
+        collect_through_ids(&reader, &base, &anchor.update).await?
+    } else {
+        vec![anchor.update.row.id]
+    };
+    let changed = mark_in(tx, state.bus.as_ref(), call.account_id, &ids, read_state).await?;
+    if !changed.is_empty() {
+        raise_display_revision_in(tx, call.account_id).await?;
+    }
+    write.finish_without_record();
+    let marked = changed.len();
+    Ok((
+        marked,
+        RecordedOutcome {
+            status: 200_u16,
+            result_ids: changed,
+            erasure_entry_id: None,
+        },
+    ))
+}
+
+async fn collect_through_ids(
+    reader: &InboxReader<'_>,
+    base: &RenderContext,
+    anchor: &StoredUpdate,
+) -> Result<Vec<Uuid>, InboxMarkError> {
+    let mut ids = Vec::new();
+    if !anchor.read {
+        ids.push(anchor.row.id);
+    }
+    let filter = reader.filter(None, None, None, true);
+    let older = reader
+        .scan(&ScanRequest {
+            after: Some((anchor.row.occurred_at.to_utc(), anchor.row.id)),
+            base,
+            filter: &filter,
+            order: InboxOrder::Newest,
+            page: None,
+        })
+        .await?;
+    ids.extend(older.ids);
+    Ok(ids)
+}
+
+#[derive(Clone, Copy)]
+enum InboxDb<'a> {
+    Pool(&'a DatabaseConnection),
+    Tx(&'a DatabaseTransaction),
+}
+
+impl InboxDb<'_> {
+    async fn find_code(&self, account_id: Uuid, code: &str) -> Result<Option<StoredUpdate>, DbErr> {
+        match self {
+            Self::Pool(conn) => {
+                NotificationRows::new(*conn)
+                    .find_code(account_id, code)
+                    .await
+            }
+            Self::Tx(tx) => NotificationRows::new(*tx).find_code(account_id, code).await,
+        }
+    }
+
+    async fn inbox_batch(&self, query: &InboxBatchQuery<'_>) -> Result<Vec<StoredUpdate>, DbErr> {
+        match self {
+            Self::Pool(conn) => NotificationRows::new(*conn).inbox_batch(query).await,
+            Self::Tx(tx) => NotificationRows::new(*tx).inbox_batch(query).await,
+        }
+    }
+
+    async fn read_notifications(
+        &self,
+        directory: &dyn RecipientDirectory,
+        reader: &NotificationReader,
+        candidates: &[NotificationCandidate],
+    ) -> Result<HashMap<Uuid, CurrentNotification>> {
+        match self {
+            Self::Pool(conn) => {
+                let _ = conn;
+                directory.read_notifications(reader, candidates).await
+            }
+            Self::Tx(tx) => {
+                directory
+                    .read_notifications_in(tx, reader, candidates)
+                    .await
+            }
+        }
+    }
+
+    async fn moment_facts(
+        &self,
+        directory: &dyn RecipientDirectory,
+        reader: &NotificationReader,
+        event_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, BTreeMap<Uuid, String>>> {
+        match self {
+            Self::Pool(conn) => {
+                let _ = conn;
+                directory.moment_facts(reader, event_ids).await
+            }
+            Self::Tx(tx) => directory.moment_facts_in(tx, reader, event_ids).await,
+        }
+    }
+}
+
 const MAX_SQL_SPACES: usize = 400;
 const SCAN_BATCH: u64 = 100;
 
 struct InboxReader<'a> {
     account_id: Uuid,
     cutoff: DateTime<Utc>,
+    db: InboxDb<'a>,
     reader: NotificationReader,
     scope: &'a InboxScope,
     state: &'a NotificationsState,
@@ -248,6 +482,7 @@ struct ScanFilter {
 }
 
 struct ScanOutcome {
+    ids: Vec<Uuid>,
     items: Vec<InboxListItemResponse>,
     last: Option<(DateTime<Utc>, Uuid)>,
     more: bool,
@@ -263,6 +498,7 @@ struct ScanRequest<'a> {
 }
 
 struct ScanState {
+    ids: Vec<Uuid>,
     items: Vec<InboxListItemResponse>,
     last: Option<(DateTime<Utc>, Uuid)>,
     more: bool,
@@ -271,11 +507,35 @@ struct ScanState {
 
 impl<'a> InboxReader<'a> {
     fn new(state: &'a NotificationsState, scope: &'a InboxScope, account_id: Uuid) -> Result<Self> {
+        Self::with_db(
+            InboxDb::Pool(state.database.connection()),
+            state,
+            scope,
+            account_id,
+        )
+    }
+
+    fn in_tx(
+        tx: &'a DatabaseTransaction,
+        state: &'a NotificationsState,
+        scope: &'a InboxScope,
+        account_id: Uuid,
+    ) -> Result<Self> {
+        Self::with_db(InboxDb::Tx(tx), state, scope, account_id)
+    }
+
+    fn with_db(
+        db: InboxDb<'a>,
+        state: &'a NotificationsState,
+        scope: &'a InboxScope,
+        account_id: Uuid,
+    ) -> Result<Self> {
         let now = DateTime::<Utc>::from(state.clock.now());
         let cutoff = now - TimeDelta::from_std(UPDATE_RETENTION)?;
         Ok(Self {
             account_id,
             cutoff,
+            db,
             reader: NotificationReader {
                 account_id,
                 tenant_id: Some(scope.tenant_id),
@@ -360,7 +620,8 @@ impl<'a> InboxReader<'a> {
             (self.visible.len() <= MAX_SQL_SPACES).then_some(self.visible.as_slice()),
         );
         loop {
-            let batch = NotificationRows::new(self.state.database.connection())
+            let batch = self
+                .db
                 .inbox_batch(&InboxBatchQuery {
                     account_id: self.account_id,
                     after: scan_after.map(|(at, id)| (at.fixed_offset(), id)),
@@ -382,6 +643,7 @@ impl<'a> InboxReader<'a> {
             self.collect_batch(ready, req, &mut out).await?;
             if done || (req.page.is_some() && req.after.is_some() && out.more) {
                 return Ok(ScanOutcome {
+                    ids: out.ids,
                     items: out.items,
                     last: out.last,
                     more: out.more,
@@ -407,9 +669,8 @@ impl<'a> InboxReader<'a> {
             .into_iter()
             .collect();
         let kept = self
-            .state
-            .directory
-            .moment_facts(&self.reader, &evs)
+            .db
+            .moment_facts(self.state.directory.as_ref(), &self.reader, &evs)
             .await?;
         for r in ready {
             let Some((names, rendered)) = render_text(
@@ -444,7 +705,8 @@ impl<'a> InboxReader<'a> {
         code: &str,
         base: &RenderContext,
     ) -> Result<Option<RenderedResolved>, InboxReadError> {
-        let Some(u) = NotificationRows::new(self.state.database.connection())
+        let Some(u) = self
+            .db
             .find_code(self.account_id, code)
             .await
             .map_err(anyhow::Error::from)?
@@ -458,9 +720,12 @@ impl<'a> InboxReader<'a> {
             return Ok(None);
         };
         let kept = self
-            .state
-            .directory
-            .moment_facts(&self.reader, &[resolved.update.row.event_id])
+            .db
+            .moment_facts(
+                self.state.directory.as_ref(),
+                &self.reader,
+                &[resolved.update.row.event_id],
+            )
             .await?;
         let Some((names, rendered)) = render_text(
             self.state,
@@ -500,9 +765,8 @@ impl<'a> InboxReader<'a> {
             return Ok(Vec::new());
         }
         let cur = self
-            .state
-            .directory
-            .read_notifications(&self.reader, &cands)
+            .db
+            .read_notifications(self.state.directory.as_ref(), &self.reader, &cands)
             .await?;
         let mut resolved = Vec::with_capacity(pending.len());
         for (update, fields, kind) in pending {
@@ -607,6 +871,7 @@ impl<'a> InboxReader<'a> {
 impl ScanState {
     fn new(cap: usize) -> Self {
         Self {
+            ids: Vec::new(),
             items: Vec::with_capacity(cap),
             last: None,
             more: false,
@@ -622,6 +887,7 @@ impl ScanState {
     ) {
         self.total += 1;
         let Some(window) = page else {
+            self.ids.push(item.update.row.id);
             return;
         };
         if self.items.len() < window.limit {
