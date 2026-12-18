@@ -1,6 +1,7 @@
 import type { FileKind } from "@lorebay/ui/file-thumbnail";
 import type { Doc } from "@lorebay/ui/result-reader";
 import {
+  allowedFileContentHref,
   allowedRouteHref,
   allowedSourceHref,
   type SceneNavigation,
@@ -49,6 +50,20 @@ export function taskSourceHref(
   return allowedSourceHref(webBase, navigation, href, fileRoutes, { spaceId });
 }
 
+export function taskDownloadHref(
+  scope: SceneNavigation,
+  href: string | undefined,
+) {
+  return (
+    allowedFileContentHref(
+      scope.webBase ?? "",
+      scope.navigation,
+      href,
+      scope,
+    ) ?? taskSourceHref(scope, href)
+  );
+}
+
 export function projectTaskFile(
   file: FileRecord,
   scope: SceneNavigation & { taskId: string },
@@ -66,7 +81,7 @@ export function projectTaskFile(
   const assetUrl = source(file.asset?.url);
   const downloadUrl =
     file.download && "url" in file.download
-      ? source(file.download.url)
+      ? taskDownloadHref(scope, file.download.url)
       : undefined;
   return {
     ...file,

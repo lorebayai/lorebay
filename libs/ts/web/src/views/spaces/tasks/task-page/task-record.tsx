@@ -60,34 +60,28 @@ export function ResultRecord({ view }: { view: TaskView }) {
   const { scene, taskRecord } = view;
   const steps = taskRecord?.peopleSteppedIn;
   const { confidence } = view;
+  const confidenceParts = [confidence?.level, confidence?.words]
+    .map((part) => part?.trim())
+    .filter(Boolean);
   const related = taskRecord?.related;
   return (
     <dl className={css.record}>
       <TaskRecordFacts view={view} />
-      {scene.kind === "delivered" && (
-        <>
-          {scene.headline && (
-            <div>
-              <dt>Headline</dt>
-              <dd>
-                <Name name={scene.agent} /> says <q>{scene.headline}</q>
-              </dd>
-            </div>
-          )}
-          {(confidence?.level || confidence?.words) && (
-            <div>
-              <dt>Confidence</dt>
-              <dd>
-                <Name name={scene.agent} /> says{" "}
-                <q>
-                  {[confidence.level, confidence.words]
-                    .filter(Boolean)
-                    .join(". ")}
-                </q>
-              </dd>
-            </div>
-          )}
-        </>
+      {scene.kind === "delivered" && scene.headline && (
+        <div>
+          <dt>Headline</dt>
+          <dd>
+            <Name name={scene.agent} /> says <q>{scene.headline}</q>
+          </dd>
+        </div>
+      )}
+      {confidenceParts.length > 0 && (
+        <div>
+          <dt>Confidence</dt>
+          <dd>
+            <Name name={scene.agent} /> says <q>{confidenceParts.join(". ")}</q>
+          </dd>
+        </div>
       )}
       {steps && (
         <div>
