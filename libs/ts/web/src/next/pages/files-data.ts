@@ -1,7 +1,12 @@
 import { notFound } from "next/navigation";
 import type { z } from "zod";
 
-import type { FileGroup, LinkAudience, listSpaceFiles } from "../../api/files";
+import type {
+  FileGroup,
+  LinkAudience,
+  listSpaceFiles,
+  SpaceFileSummary,
+} from "../../api/files";
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
 import type { FileActor } from "../../views/spaces/files/file-view/file-record";
 import {
@@ -234,6 +239,27 @@ export function spaceFileTargetPath(
   duplicates: ReadonlySet<string>,
 ): string {
   return file.link || duplicates.has(file.name) ? file.key : file.name;
+}
+
+/** Picks a group's primary stored file and route destination for Latest results, if visible. */
+export function selectLatestFileTarget(
+  base: string,
+  scene: Pick<
+    SceneNavigation,
+    "namespace" | "spaceId" | "spaceSlug" | "navigation"
+  >,
+  group: FileGroup,
+): { file: SpaceFileSummary; href: string } | undefined {
+  const file =
+    group.files.find((entry) => !entry.link && entry.role === "requested") ??
+    group.files.find((entry) => !entry.link);
+  if (!file) return undefined;
+  const href = spaceFileHref(
+    base,
+    scene,
+    spaceFileTargetPath(file, duplicateStoredFileNames(group.files)),
+  );
+  return href ? { file, href } : undefined;
 }
 
 export function countFileItems(

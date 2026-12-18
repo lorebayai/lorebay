@@ -11,6 +11,7 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { FilesClient } from "./files-client";
 import {
   parseFilesQuery,
+  selectLatestFileTarget,
   taskDeliveryFromRecord,
   type FilesSearch,
   type TaskDelivery,
@@ -43,10 +44,18 @@ async function readFilesPage(scope: Params, search: FilesSearch) {
 
   const deliveries: Record<string, TaskDelivery> = {};
   if (!query.all && tasks) {
+    const scene = {
+      namespace: page.namespace.slug,
+      spaceId: page.space.id,
+      spaceSlug: page.space.slug,
+      navigation: page.navigation,
+    };
+    const candidates = answer.items.filter(
+      (group) =>
+        selectLatestFileTarget(host.bases.web, scene, group) !== undefined,
+    );
     const byId = new Map(tasks.items.map((item) => [item.task_id, item]));
-    const missing = answer.items
-      .slice(0, 12)
-      .filter(({ task }) => !byId.has(task.task_id));
+    const missing = candidates.filter(({ task }) => !byId.has(task.task_id));
     const extras = missing.length
       ? await Promise.all(
           missing.map(({ task }) =>
@@ -54,10 +63,12 @@ async function readFilesPage(scope: Params, search: FilesSearch) {
           ),
         )
       : [];
-    for (const group of answer.items) {
+    const extrasById = new Map(
+      extras.flatMap((item) => (item ? [[item.task_id, item] as const] : [])),
+    );
+    for (const group of candidates) {
       const record =
-        byId.get(group.task.task_id) ??
-        extras.find((item) => item?.task_id === group.task.task_id);
+        byId.get(group.task.task_id) ?? extrasById.get(group.task.task_id);
       if (!record) continue;
       const delivery = taskDeliveryFromRecord(record);
       if (delivery) deliveries[group.task.task_id] = delivery;

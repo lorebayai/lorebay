@@ -42,6 +42,7 @@ import {
   duplicateStoredFileNames,
   fileBasename,
   filesSearchParams,
+  selectLatestFileTarget,
   spaceActor,
   spaceFileDownloadHref,
   spaceFileHref,
@@ -290,14 +291,9 @@ export function FilesClient({
     .flatMap((group) => {
       const delivery = deliveries[group.task.task_id];
       if (!delivery) return [];
-      const chosen =
-        group.files.find((file) => !file.link && file.role === "requested") ??
-        group.files.find((file) => !file.link);
-      if (!chosen) return [];
-      const duplicateNames = duplicateStoredFileNames(group.files);
-      const targetPath = spaceFileTargetPath(chosen, duplicateNames);
-      const href = spaceFileHref(webBase, scene, targetPath);
-      if (!href) return [];
+      const target = selectLatestFileTarget(webBase, scene, group);
+      if (!target) return [];
+      const { file: chosen, href } = target;
       const minutes = Math.max(
         0,
         Math.floor((current.now - Date.parse(delivery.deliveredAt)) / 60_000),
