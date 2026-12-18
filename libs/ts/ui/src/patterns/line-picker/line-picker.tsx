@@ -6,6 +6,7 @@ import {
   ListboxItemIndicator,
 } from "@ui-sdk/react/listbox";
 import { Check } from "lucide-react";
+import type { ReactNode } from "react";
 import { useId } from "react";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
@@ -51,6 +52,24 @@ function guidance(range: LineRange | null) {
     : `Lines ${String(range.first)} to ${String(range.last)} selected.`;
 }
 
+/** Allows long slash-delimited tokens like URLs to wrap cleanly after single slashes. */
+function breakableText(text: string): ReactNode {
+  if (!text.includes("/")) return text;
+  const parts: ReactNode[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] !== "/") continue;
+    const prev = text[i - 1];
+    const next = text[i + 1];
+    if (prev === "/" || next === "/" || !next || /\s/.test(next)) continue;
+    parts.push(text.slice(start, i + 1), <wbr key={i} />);
+    start = i + 1;
+  }
+  if (!parts.length) return text;
+  if (start < text.length) parts.push(text.slice(start));
+  return parts;
+}
+
 /** Picks consecutive numbered lines by their first and last line. */
 export function LinePicker({
   label,
@@ -66,7 +85,7 @@ export function LinePicker({
   return (
     <div className={cx(styles.picker, className)}>
       <p id={guidanceId} className={styles.guidance} role="status">
-        {guidance(value)}
+        <bdi dir="auto">{guidance(value)}</bdi>
       </p>
       <Listbox
         multiple
@@ -101,7 +120,11 @@ export function LinePicker({
           >
             <span className={styles.number}>{index + 1}</span>
             <span className={styles.text} dir="auto">
-              {text.trim() ? text : <VisuallyHidden>Blank line</VisuallyHidden>}
+              {text.trim() ? (
+                breakableText(text)
+              ) : (
+                <VisuallyHidden>Blank line</VisuallyHidden>
+              )}
             </span>
             <ListboxItemIndicator className={styles.check} keepMounted>
               <Icon icon={Check} />

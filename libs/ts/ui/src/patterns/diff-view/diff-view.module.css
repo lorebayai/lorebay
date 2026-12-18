@@ -399,6 +399,12 @@
   color: var(--color-on-primary-subtle);
 }
 
+.plainLine.redline[data-change="removed"]::after {
+  background: var(--color-primary);
+}
+
 .plainLine.redline .removal {
   color: var(--color-on-surface);
+  text-decoration-color: color-mix(in oklab, currentcolor 62%, transparent);
+  text-decoration-thickness: var(--space-border);
 }

@@ -99,7 +99,7 @@ Stories in Storybook
 
 ## Review before sending
 
-The preview shows the exact copy and who can read it. Back returns to the
+The preview shows the exact copy and who can read it. Cancel returns to the
 lines with the choices kept.
 
 Stories in Storybook
