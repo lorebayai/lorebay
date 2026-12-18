@@ -1452,7 +1452,8 @@ function TaskState({
             : sample.earlierTested);
         const next: Tested[] = source.map((item) => {
           if (item.id !== id) return item;
-          const isLink = /^https?:\/\//iu.test(evidence);
+          const isLink =
+            !/[\s\p{Cc}]/u.test(evidence) && /^https?:\/\//iu.test(evidence);
           const itemEvidence = item.evidence;
           const explicitEvidence = isLink ? evidence : undefined;
           const note = !isLink && evidence ? evidence : undefined;
@@ -1472,7 +1473,10 @@ function TaskState({
           return {
             ...item,
             state: result,
-            stateLine: result === "passed" ? "Checked" : "Failed",
+            stateLine:
+              result === "passed"
+                ? `${scene.viewer} checked this`
+                : `failure reported by ${scene.viewer}`,
             who: scene.viewer,
             when: "just now",
             words:

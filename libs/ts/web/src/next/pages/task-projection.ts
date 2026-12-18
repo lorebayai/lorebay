@@ -747,7 +747,6 @@ export function projectTask(
     );
     return {
       scene,
-      attempt: review.attempt,
       isSponsor,
       actors,
       verdictReason: review.verdictReason,
@@ -827,7 +826,6 @@ export function projectTask(
   const activeRework = task.state === "working" || task.state === "waiting";
   return {
     scene,
-    attempt: task.attempt,
     isSponsor,
     actors,
     verdictReason: undefined,
@@ -1035,6 +1033,7 @@ function projectTested(
       state,
       stateLine: item.state_line,
       claimedOutcome: item.outcome,
+      claimedBy: item.outcome === "not_run" ? undefined : fallbackAgent,
       evidence: item.evidence ?? undefined,
       who:
         outcome?.by.name ??

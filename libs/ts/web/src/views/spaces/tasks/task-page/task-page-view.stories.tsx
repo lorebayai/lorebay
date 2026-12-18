@@ -1595,10 +1595,12 @@ export const ReviewAsViewer: Story = {
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
     await waitFor(async () => {
-      await expect(view.getByText("Checked")).toBeVisible();
-      await expect(view.getByText("Claimed pass")).toBeVisible();
-      await expect(view.getByText("Not run")).toBeVisible();
-      await expect(view.getByText("Failed")).toBeVisible();
+      await expect(view.getByText("Miles Carter checked this")).toBeVisible();
+      await expect(view.getByText(/says it passes/u)).toBeVisible();
+      await expect(view.getByText("not run")).toBeVisible();
+      await expect(
+        view.getByText("failure reported by Priya Nair"),
+      ).toBeVisible();
     });
     await userEvent.click(
       view.getByRole("button", {
@@ -1648,8 +1650,8 @@ export const ReviewAsViewerPanel: Story = {
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
     await waitFor(async () => {
-      await expect(view.getByText("Checked")).toBeVisible();
-      await expect(view.getByText("Claimed pass")).toBeVisible();
+      await expect(view.getByText("Miles Carter checked this")).toBeVisible();
+      await expect(view.getByText(/says it passes/u)).toBeVisible();
     });
     await userEvent.click(
       view.getByRole("button", {
@@ -1821,9 +1823,9 @@ export const CheckSavedAfterRetry: Story = {
     const { view, submit } = await submitFailedCheck(context);
     await context.userEvent.click(submit);
     await waitFor(async () => {
-      await expect(view.getAllByText("Failed").length).toBeGreaterThanOrEqual(
-        1,
-      );
+      await expect(
+        view.getByText("failure reported by Elena Ortiz"),
+      ).toBeVisible();
       await expect(
         view.getByText(/Staging link returned 404 after redirect\./u),
       ).toBeVisible();

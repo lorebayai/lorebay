@@ -90,6 +90,7 @@ export function TaskClient({
     resultsPage,
     onVersionChange,
     onSelectChoice,
+    selectLatest,
     applyVerifiedItem,
   } = useResultVersions(source, task, tab);
   const permissions = scene.navigation.permissions;
@@ -101,12 +102,17 @@ export function TaskClient({
     canActInSpace(space) &&
     version === task.result_version &&
     task.result_version > 0;
-  const { onTest } = useTaskReview(source, allowCheck, task.result_version, {
-    onVerified: applyVerifiedItem,
-    onRefresh: () => {
-      router.refresh();
+  const { onTest, checkRecovery, clearCheckRecovery } = useTaskReview(
+    source,
+    allowCheck,
+    task.result_version,
+    {
+      onVerified: applyVerifiedItem,
+      onRefresh: () => {
+        router.refresh();
+      },
     },
-  });
+  );
   const canCancel = writable && canCancelTask(task, reader, space);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
@@ -190,10 +196,16 @@ export function TaskClient({
       }
       resultChoices={resultChoices}
       selectedChoice={selectedChoice}
-      onSelectChoice={onSelectChoice}
+      onSelectChoice={(choiceKey) => {
+        clearCheckRecovery();
+        onSelectChoice(choiceKey);
+      }}
       versionPage={versionPage}
       resultsPage={resultsPage}
-      onVersionChange={onVersionChange}
+      onVersionChange={(nextVersion) => {
+        clearCheckRecovery();
+        onVersionChange(nextVersion);
+      }}
       tab={tab}
       onTabChange={setTab}
       chapter={chapter}
@@ -233,9 +245,9 @@ export function TaskClient({
       onShowCommentsChange={noop}
       onStepUpChange={noop}
       onLatest={() => {
-        if (task.result_version > 0) {
-          onSelectChoice(`saved:${String(task.result_version)}`);
-        }
+        clearCheckRecovery();
+        selectLatest();
+        router.refresh();
       }}
       onVerdict={() => false}
       answerRecord={decision.answerRecord}
@@ -243,6 +255,7 @@ export function TaskClient({
       onApproval={decision.onApproval}
       onUndoAnswer={decision.onUndoAnswer}
       onReview={noop}
+      checkRecovery={checkRecovery}
       onTest={allowCheck ? onTest : undefined}
     />
   );

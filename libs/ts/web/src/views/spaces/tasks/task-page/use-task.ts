@@ -240,6 +240,11 @@ export interface TaskPageViewProps extends SceneNavigation {
   onDialogChange: (dialog: Verdict | null) => void;
   initialCheck?: string;
   initialTestedRow?: string;
+  checkRecovery?: {
+    item: string;
+    version: number;
+    message: string;
+  };
   showComments?: boolean;
   onShowCommentsChange: (open: boolean) => void;
   verdict?: Verdict | null;
@@ -1023,6 +1028,7 @@ export function useTask(
     tested,
     verifiedCount: props.verifiedCount,
     canCheck,
+    checkRecovery: props.checkRecovery,
     record(id: string, result: "passed" | "failed", words: string) {
       const item = tested.find((entry) => entry.id === id);
       if (!canCheck || !item) return;

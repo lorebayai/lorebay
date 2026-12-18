@@ -133,6 +133,7 @@ export interface Tested {
   state: CheckState;
   stateLine?: string;
   claimedOutcome?: "pass" | "fail" | "not_run";
+  claimedBy?: string;
   who?: string;
   when?: string;
   words?: string;

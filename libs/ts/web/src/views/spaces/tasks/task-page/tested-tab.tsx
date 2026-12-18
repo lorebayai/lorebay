@@ -18,7 +18,15 @@ import {
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import type { FileRecord } from "./files-model";
-import { Disc, Name, Pips, TaskLink, TaskNavigation, Who } from "./frame";
+import {
+  Disc,
+  Name,
+  Named,
+  Pips,
+  TaskLink,
+  TaskNavigation,
+  Who,
+} from "./frame";
 import type { Tested, TestedOutcome } from "./model";
 import { Row, StaticRow, WhenAppeared } from "./tabs";
 import { checkedWords, type TaskView } from "./use-task";
@@ -30,7 +38,7 @@ function isUsableLink(
   raw: string | undefined,
   scope: SceneNavigation | undefined,
 ): raw is string {
-  if (!raw || raw !== raw.trim()) return false;
+  if (!raw || /[\s\p{Cc}]/u.test(raw) || raw !== raw.trim()) return false;
   if (new TextEncoder().encode(raw).byteLength > LINK_MAX_BYTES) return false;
   if (!safeEvidenceHref(raw, scope)) return false;
   const parsed = URL.parse(raw);
@@ -271,6 +279,8 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
             type="button"
             size={view.buttonSize}
             variant="ghost"
+            className={css.cancel}
+            data-phone={view.phone || undefined}
             disabled={pending}
             onClick={cancel}
           >
@@ -282,21 +292,21 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   );
 }
 
-function defaultStateLine(state: Tested["state"]): string {
-  switch (state) {
-    case "passed":
-      return "Checked";
-    case "claimed":
-      return "Claimed pass";
-    case "failed":
-      return "Failed";
-    case "unchecked":
-      return "Not run";
-  }
-}
-
 function testedMeta(item: Tested): ReactNode {
-  return item.stateLine ?? defaultStateLine(item.state);
+  if (!item.who) return item.stateLine ?? "not run";
+  const first = item.who.split(" ")[0] ?? item.who;
+  const fallback =
+    item.state === "failed"
+      ? `failure reported by ${first}`
+      : item.state === "passed"
+        ? `${first} checked this`
+        : `${first} says it passes`;
+  const words = item.stateLine ?? fallback;
+  return (
+    <span title={item.when}>
+      <Who name={item.who} words={<Named>{words}</Named>} />
+    </span>
+  );
 }
 
 function outcomeVerdictLabel(outcome: TestedOutcome): string {
@@ -308,6 +318,7 @@ function safeEvidenceHref(
   raw: string,
   scope: SceneNavigation | undefined,
 ): { href: string; external: boolean } | undefined {
+  if (/[\s\p{Cc}]/u.test(raw)) return undefined;
   if (scope) {
     const base = scope.webBase ?? "";
     const internal = allowedRouteHref(base, scope.navigation, raw, undefined, {
@@ -449,15 +460,38 @@ function Evidence({
     Boolean(evidence) &&
     (!outcomes?.length ||
       outcomes.every((entry) => entry.evidence !== evidence));
+  const hasClaim =
+    item.claimedOutcome !== undefined && item.claimedOutcome !== "not_run";
+  const claimActor =
+    item.claimedBy ?? (!outcomes?.length ? item.who : undefined);
+  const showStandaloneClaim = hasClaim && Boolean(claimActor);
+  const showLegacyMeta = !hasClaim && !outcomes?.length;
+  const evidenceNode = file ? (
+    <>
+      <button
+        type="button"
+        className={css.evidence}
+        onClick={() => {
+          if (onOpenEvidence) onOpenEvidence(file);
+          else view.openFilePreview(file.id);
+        }}
+      >
+        <Icon icon={FileText} /> {evidence}
+      </button>
+      {file.tombstone && <p>{file.tombstone}</p>}
+    </>
+  ) : (
+    showItemEvidence && evidence && <EvidenceText evidence={evidence} />
+  );
 
   return (
     <>
-      {!outcomes?.length && item.words && (
+      {showLegacyMeta && item.words && (
         <p>
           <q>{renderLinkedText(item.words, scope)}</q>
         </p>
       )}
-      {!outcomes?.length && item.who && (
+      {showLegacyMeta && item.who && (
         <p className={css.outcomeMeta}>
           <Who
             name={item.who}
@@ -472,26 +506,30 @@ function Evidence({
           />
         </p>
       )}
-      {file ? (
-        <>
-          <button
-            type="button"
-            className={css.evidence}
-            onClick={() => {
-              if (onOpenEvidence) onOpenEvidence(file);
-              else view.openFilePreview(file.id);
-            }}
-          >
-            <Icon icon={FileText} /> {evidence}
-          </button>
-          {file.tombstone && <p>{file.tombstone}</p>}
-        </>
-      ) : (
-        showItemEvidence && evidence && <EvidenceText evidence={evidence} />
-      )}
-      {outcomes && outcomes.length > 0 && (
+      {!showStandaloneClaim && evidenceNode}
+      {(showStandaloneClaim || (outcomes && outcomes.length > 0)) && (
         <ul className={css.outcomeList}>
-          {outcomes.map((outcome) => (
+          {showStandaloneClaim && claimActor && (
+            <li className={css.outcomeRow}>
+              <Who
+                name={claimActor}
+                words={
+                  <>
+                    <Name name={claimActor} />
+                    <span className={css.outcomeMeta}>
+                      {" "}
+                      ·{" "}
+                      {item.claimedOutcome === "fail"
+                        ? "Failed"
+                        : "Claimed pass"}
+                    </span>
+                  </>
+                }
+              />
+              {evidenceNode}
+            </li>
+          )}
+          {outcomes?.map((outcome) => (
             <OutcomeEntry key={outcome.id} outcome={outcome} scope={scope} />
           ))}
         </ul>
@@ -515,46 +553,73 @@ export function TestedRows({
   view: TaskView;
   onOpenEvidence?: (file: FileRecord) => void;
 }) {
-  const [open, setOpen] = useState<string | null>(
-    view.initialTestedRow ?? null,
+  const [open, setOpen] = useState<string | null>(() =>
+    view.initialTestedRow
+      ? `${view.taskId}:${String(view.version)}:${view.initialTestedRow}`
+      : null,
   );
   return (
     <ul className={css.list}>
-      {view.tested.map((item) => (
-        <Row
-          key={`${view.taskId}:${String(view.version)}:${item.id}`}
-          disc={<Disc state={item.state} />}
-          name={
-            <>
-              <q>{item.title}</q>
-              <span className={css.itemKey} data-item-key="">
-                {item.id}
-              </span>
-            </>
-          }
-          meta={testedMeta(item)}
-          open={open === item.id}
-          onOpen={() => {
-            setOpen(open === item.id ? null : item.id);
-          }}
-        >
-          <Evidence item={item} view={view} onOpenEvidence={onOpenEvidence} />
-        </Row>
-      ))}
+      {view.tested.map((item) => {
+        const rowKey = `${view.taskId}:${String(view.version)}:${item.id}`;
+        return (
+          <Row
+            key={rowKey}
+            disc={<Disc state={item.state} />}
+            name={
+              <>
+                <q>{item.title}</q>
+                <span className={css.itemKey} data-item-key="">
+                  {item.id}
+                </span>
+              </>
+            }
+            meta={testedMeta(item)}
+            open={open === rowKey}
+            onOpen={() => {
+              setOpen(open === rowKey ? null : rowKey);
+            }}
+          >
+            <Evidence item={item} view={view} onOpenEvidence={onOpenEvidence} />
+          </Row>
+        );
+      })}
     </ul>
   );
 }
 
 export function TestedTab({ view }: { view: TaskView }) {
+  const recovery =
+    view.checkRecovery &&
+    (!view.canCheck || view.version !== view.checkRecovery.version)
+      ? view.checkRecovery
+      : undefined;
+  const recoveryLine = recovery && (
+    <div className={css.checkError} data-check-recovery="">
+      <OutcomeLine
+        outcome={{ kind: "refused", message: recovery.message }}
+        action={{
+          label: "View latest version",
+          onClick: () => {
+            view.latest();
+          },
+        }}
+      />
+    </div>
+  );
   if (!view.tested.length) {
     return (
-      <ul className={css.list}>
-        <StaticRow name="Tested" meta="None stated" />
-      </ul>
+      <>
+        {recoveryLine}
+        <ul className={css.list}>
+          <StaticRow name="Tested" meta="None stated" />
+        </ul>
+      </>
     );
   }
   return (
     <>
+      {recoveryLine}
       <p className={css.testedSummary}>
         <span className={css.testedLabel}>Tested</span>
         <span className={css.testedFigure}>

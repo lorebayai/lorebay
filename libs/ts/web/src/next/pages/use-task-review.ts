@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { VerifiedItemResponse } from "../../api/tasks";
 import { newIdempotencyKey } from "../../shell/action-result";
@@ -20,7 +20,7 @@ function classifyCheckInput(raw: string): {
 } {
   const trimmed = raw.trim();
   if (!trimmed) return {};
-  const parsed = URL.parse(trimmed);
+  const parsed = !/[\s\p{Cc}]/u.test(trimmed) ? URL.parse(trimmed) : null;
   if (
     parsed &&
     trimmed === raw &&
@@ -37,6 +37,12 @@ function classifyCheckInput(raw: string): {
 
 export type TaskCheckOutcome = TaskRequestOutcome & {
   latest?: boolean;
+};
+
+export type TaskCheckRecovery = {
+  item: string;
+  version: number;
+  message: string;
 };
 
 /** Records verification checks bound to the task, version and item key. */
@@ -57,11 +63,19 @@ export function useTaskReview(
   const attempt = useRef<
     { signature: string; key: string; uncertain: boolean } | undefined
   >(undefined);
+  const [trackedTask, setTrackedTask] = useState(source.task);
+  const [checkRecovery, setCheckRecovery] = useState<TaskCheckRecovery>();
+  if (trackedTask !== source.task) {
+    setTrackedTask(source.task);
+    if (checkRecovery !== undefined) setCheckRecovery(undefined);
+  }
   const scope = `${source.task}:${String(version)}`;
+  const activeTask = useRef(source.task);
   const activeScope = useRef(scope);
   useEffect(() => {
+    activeTask.current = source.task;
     activeScope.current = scope;
-  }, [scope]);
+  }, [source.task, scope]);
 
   async function onTest(
     item: string,
@@ -94,6 +108,7 @@ export function useTaskReview(
       };
     }
     const { key } = attempt.current;
+    const callTask = source.task;
     const callScope = `${source.task}:${String(testedVersion)}`;
     try {
       const answer = await networkResult(
@@ -111,8 +126,8 @@ export function useTaskReview(
           }),
         checkUnavailable,
       );
-      if (activeScope.current !== callScope) {
-        return { ok: true };
+      if (activeTask.current !== callTask) {
+        return { ok: false, error: checkUnavailable };
       }
       if (!answer.ok) {
         if (answer.code === "unavailable") {
@@ -121,7 +136,17 @@ export function useTaskReview(
         }
         attempt.current = undefined;
         if (answer.code === "task.result_changed") {
-          callbacks.onRefresh();
+          const message =
+            answer.detail ??
+            "A newer result version was saved before this check.";
+          setCheckRecovery({ item, version: testedVersion, message });
+          return {
+            ok: false,
+            error: message,
+            latest: true,
+          };
+        }
+        if (activeScope.current !== callScope) {
           return {
             ok: false,
             error:
@@ -138,6 +163,7 @@ export function useTaskReview(
         };
       }
       attempt.current = undefined;
+      setCheckRecovery(undefined);
       if (
         answer.value.task_id === source.task &&
         answer.value.version === testedVersion &&
@@ -161,5 +187,11 @@ export function useTaskReview(
     }
   }
 
-  return { onTest };
+  return {
+    onTest,
+    checkRecovery,
+    clearCheckRecovery: () => {
+      setCheckRecovery(undefined);
+    },
+  };
 }

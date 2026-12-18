@@ -146,8 +146,6 @@ export const listTasks = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-// `taskPath`, `taskRef`, and `parentTask` are declared above.
-
 const taskCheckpoint = z.object({
   id: z.string(),
   at: z.string(),

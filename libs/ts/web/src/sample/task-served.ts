@@ -22,6 +22,7 @@ const doneScene: Scene = {
   id: "T-61",
   key: "T-61",
   title: "Plan changes for the launch brief",
+  why: "To you, no review asked",
   headline: undefined,
   facts: [agentFact("Lark")],
 };
@@ -80,6 +81,7 @@ const rolloutDoneScene: Scene = {
   key: "T-62",
   title: "Rollout notes for support",
   agent: "Harbor",
+  why: "To you, no review asked",
   headline: undefined,
   facts: [agentFact("Harbor")],
 };
@@ -87,7 +89,7 @@ const rolloutDoneScene: Scene = {
 const viewerReviewScene: Scene = {
   id: "T-71",
   spaceId: "crew",
-  kind: "result",
+  kind: "delivered",
   status: "to review",
   word: "To review",
   tone: "wait",
@@ -95,7 +97,7 @@ const viewerReviewScene: Scene = {
   key: "T-71",
   title: "Help center navigation and support schedule",
   space: "crew",
-  viewer: "Nina Patel",
+  viewer: "Dana Brooks",
   agent: "Harbor",
   sponsor: "Elena Ortiz",
   role: "viewer",
@@ -129,7 +131,7 @@ const panelNoReviewerScene: Scene = {
 const compareV2Scene: Scene = {
   id: "T-73",
   spaceId: "crew",
-  kind: "result",
+  kind: "delivered",
   status: "to review",
   word: "To review",
   tone: "wait",
@@ -192,7 +194,7 @@ const reworkCurrentScene: Scene = {
 
 const reworkV1Scene: Scene = {
   ...reworkCurrentScene,
-  kind: "result",
+  kind: "delivered",
   status: "returned",
   word: "Returned",
   tone: "risk",
@@ -739,19 +741,13 @@ const viewerMultiTested: readonly Tested[] = [
     id: "V-1",
     title: "Sidebar navigation order matches help center index",
     state: "passed",
-    stateLine: "Checked",
+    stateLine: "Miles Carter checked this",
     claimedOutcome: "pass",
+    claimedBy: "Harbor",
+    who: "Miles Carter",
+    when: "Nov 25, 10:15",
     evidence: "https://checks.rowanfield.example/runs/help-navigation",
     outcomes: [
-      {
-        id: "o-1",
-        pass: true,
-        by: { kind: "agent", id: "harbor", name: "Harbor" },
-        at: "Nov 25, 09:42",
-        evidence: "https://checks.rowanfield.example/runs/help-navigation",
-        note: "Automated check verified every link.",
-        independent: false,
-      },
       {
         id: "o-2",
         pass: true,
@@ -766,27 +762,19 @@ const viewerMultiTested: readonly Tested[] = [
     id: "V-2",
     title: "Long verification report resolves for all onboarding pages",
     state: "claimed",
-    stateLine: "Claimed pass",
+    stateLine: "Harbor says it passes",
     claimedOutcome: "pass",
+    claimedBy: "Harbor",
+    who: "Harbor",
     evidence:
       "https://checks.rowanfield.example/builds/onboarding-verification-2026-11-25/reports/help-navigation-and-redirects/long-verification-run-report-output.html",
-    outcomes: [
-      {
-        id: "o-3",
-        pass: true,
-        by: { kind: "agent", id: "harbor", name: "Harbor" },
-        at: "Nov 25, 09:44",
-        evidence:
-          "https://checks.rowanfield.example/builds/onboarding-verification-2026-11-25/reports/help-navigation-and-redirects/long-verification-run-report-output.html",
-        independent: false,
-      },
-    ],
+    outcomes: [],
   },
   {
     id: "V-3",
     title: "Live production webhook smoke test after deploy",
     state: "unchecked",
-    stateLine: "Not run",
+    stateLine: "not run",
     claimedOutcome: "not_run",
     outcomes: [],
   },
@@ -794,17 +782,12 @@ const viewerMultiTested: readonly Tested[] = [
     id: "V-4",
     title: "Support hours banner matches weekday schedule",
     state: "failed",
-    stateLine: "Failed",
+    stateLine: "failure reported by Priya Nair",
     claimedOutcome: "fail",
+    claimedBy: "Harbor",
+    who: "Priya Nair",
+    when: "Nov 25, 10:22",
     outcomes: [
-      {
-        id: "o-4",
-        pass: false,
-        by: { kind: "agent", id: "harbor", name: "Harbor" },
-        at: "Nov 25, 09:45",
-        note: "Staging banner showed old weekend hours.",
-        independent: false,
-      },
       {
         id: "o-5",
         pass: false,
@@ -822,18 +805,13 @@ const compareV1Tested: readonly Tested[] = [
     id: "V-1",
     title: "Portal redirect resolves cleanly without extra login hop",
     state: "failed",
-    stateLine: "Failed",
+    stateLine: "failure reported by Elena Ortiz",
     claimedOutcome: "pass",
+    claimedBy: "Lark",
+    who: "Elena Ortiz",
+    when: "Nov 24, 16:02",
     evidence: "https://checks.rowanfield.example/runs/v1-redirect",
     outcomes: [
-      {
-        id: "c-1",
-        pass: true,
-        by: { kind: "agent", id: "lark", name: "Lark" },
-        at: "Nov 24, 15:10",
-        evidence: "https://checks.rowanfield.example/runs/v1-redirect",
-        independent: false,
-      },
       {
         id: "c-2",
         pass: false,
@@ -851,19 +829,12 @@ const reworkV1Tested: readonly Tested[] = [
     id: "V-1",
     title: "Portal staging link resolves for signed-in support agents",
     state: "claimed",
-    stateLine: "Claimed pass",
+    stateLine: "Lark says it passes",
     claimedOutcome: "pass",
+    claimedBy: "Lark",
+    who: "Lark",
     evidence: "https://checks.rowanfield.example/runs/rework-v1",
-    outcomes: [
-      {
-        id: "r-1",
-        pass: true,
-        by: { kind: "agent", id: "lark", name: "Lark" },
-        at: "Nov 24, 14:20",
-        evidence: "https://checks.rowanfield.example/runs/rework-v1",
-        independent: false,
-      },
-    ],
+    outcomes: [],
   },
 ];
 
@@ -873,25 +844,19 @@ const checkErrorTested: readonly Tested[] = [
     id: "V-2",
     title: "Staging portal links open for every support role",
     state: "claimed",
-    stateLine: "Claimed pass",
+    stateLine: "Harbor says it passes",
     claimedOutcome: "pass",
+    claimedBy: "Harbor",
+    who: "Harbor",
     evidence: "https://checks.rowanfield.example/runs/redirect-routes",
-    outcomes: [
-      {
-        id: "ce-1",
-        pass: true,
-        by: { kind: "agent", id: "harbor", name: "Harbor" },
-        at: "Nov 25, 09:50",
-        evidence: "https://checks.rowanfield.example/runs/redirect-routes",
-        independent: false,
-      },
-    ],
+    outcomes: [],
   },
 ];
 
 const compareV1EarlierVerdicts: readonly EarlierVerdict[] = [
   {
     id: "ev-1",
+    review: "changes_requested",
     who: "Elena Ortiz",
     version: 1,
     when: "Nov 24",
@@ -1069,7 +1034,6 @@ export function servedSample<T extends object>(
   layout?: "panel" | "page";
   version?: number;
   latestVersion?: number;
-  attempt?: number;
   returnReason?: string;
   returnTag?: string;
   initialCheck?: string;
@@ -1096,7 +1060,6 @@ export function servedSample<T extends object>(
     layout: isPanel ? ("panel" as const) : ("page" as const),
     version: state === "served-compare" ? 2 : 1,
     latestVersion: state === "served-compare" ? 2 : 1,
-    attempt: state === "served-compare" || state === "served-rework" ? 2 : 1,
     returnReason:
       state === "served-rework" ? "Needs the live staging link." : undefined,
     returnTag: state === "served-rework" ? "Needs evidence" : undefined,

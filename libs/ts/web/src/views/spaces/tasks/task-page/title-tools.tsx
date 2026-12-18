@@ -55,9 +55,8 @@ export function TitleTools({ view }: { view: TaskView }) {
   const showTools =
     !view.historyRequest &&
     Boolean(
-      view.resultComments ||
-      choices.length > 0 ||
-      comments ||
+      (!verdictOnly && (view.resultComments || choices.length > 1)) ||
+      comments > 0 ||
       link ||
       canCancelTask ||
       view.supplementVerdicts,

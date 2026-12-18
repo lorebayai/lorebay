@@ -3,6 +3,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -241,18 +242,17 @@ export function useResultVersions(
   );
   const [moreError, setMoreError] = useState<string>();
   const [verifiedPatch, setVerifiedPatch] = useState<VerifiedPatch>();
-  const pending = useRef(false);
-  const seqRef = useRef(0);
+  const [tracked, setTracked] = useState({ task, generation: 0 });
+  const [followLatest, setFollowLatest] = useState(false);
+  const inFlight = useRef<{ seq: number; scope: string } | null>(null);
+  const seqRef = useRef(tracked.generation);
   const activeScopeRef = useRef(scope);
-  const lastTaskRef = useRef(task);
 
-  if (task !== lastTaskRef.current) {
-    lastTaskRef.current = task;
-    seqRef.current += 1;
-    activeScopeRef.current = scope;
-    pending.current = false;
+  if (tracked.task !== task) {
+    setTracked({ task, generation: tracked.generation + 1 });
     if (read.scope !== task.task_id) {
       setChosen(undefined);
+      setFollowLatest(false);
       setRead({
         scope: task.task_id,
         rows: [],
@@ -265,10 +265,20 @@ export function useResultVersions(
       setMoreError(undefined);
       setVerifiedPatch(undefined);
     } else {
-      // Server refresh invalidates cached checks and verdicts so stale rows are not trusted.
-      if (verifiedPatch !== undefined) setVerifiedPatch(undefined);
-      if (failure !== undefined) setFailure(undefined);
-      if (moreError !== undefined) setMoreError(undefined);
+      // Server refresh invalidates cached checks, verdicts, and prior request spinners.
+      setLoading(undefined);
+      setFailure(undefined);
+      setMoreStatus("idle");
+      setMoreError(undefined);
+      setVerifiedPatch(undefined);
+      if (followLatest) {
+        setFollowLatest(false);
+        if (task.state === "done") {
+          setChosen(undefined);
+        } else if (task.result_version > 0) {
+          setChosen(task.result_version);
+        }
+      }
       if (!read.stale || read.firstLoaded) {
         setRead((prior) =>
           prior.stale && !prior.firstLoaded
@@ -277,6 +287,19 @@ export function useResultVersions(
         );
       }
     }
+  }
+
+  useLayoutEffect(() => {
+    seqRef.current = tracked.generation;
+    activeScopeRef.current = scope;
+  }, [tracked.generation, scope]);
+
+  function isPending() {
+    return (
+      inFlight.current !== null &&
+      inFlight.current.seq === seqRef.current &&
+      inFlight.current.scope === activeScopeRef.current
+    );
   }
 
   const preferFreshDone =
@@ -341,12 +364,12 @@ export function useResultVersions(
   }
 
   async function loadFirstPage() {
-    if (pending.current) return;
-    pending.current = true;
-    setMoreStatus("loading");
-    setMoreError(undefined);
+    if (isPending()) return;
     const callSeq = seqRef.current;
     const callScope = activeScopeRef.current;
+    inFlight.current = { seq: callSeq, scope: callScope };
+    setMoreStatus("loading");
+    setMoreError(undefined);
     try {
       const page = await fetchVersionPage(undefined);
       if (!page) return;
@@ -366,22 +389,23 @@ export function useResultVersions(
       setMoreStatus("failed");
       setMoreError("Couldn’t load earlier verdicts.");
     } finally {
-      if (callSeq === seqRef.current && callScope === activeScopeRef.current)
-        pending.current = false;
+      if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
+        inFlight.current = null;
+      }
     }
   }
 
   async function loadMore() {
-    if (pending.current || read.cursor === null) return;
+    if (isPending() || read.cursor === null) return;
     if (!read.firstLoaded || read.cursor === undefined) {
       await loadFirstPage();
       return;
     }
-    pending.current = true;
-    setMoreStatus("loading");
-    setMoreError(undefined);
     const callSeq = seqRef.current;
     const callScope = activeScopeRef.current;
+    inFlight.current = { seq: callSeq, scope: callScope };
+    setMoreStatus("loading");
+    setMoreError(undefined);
     try {
       const page = await fetchVersionPage(read.cursor);
       if (!page) return;
@@ -399,13 +423,14 @@ export function useResultVersions(
       setMoreStatus("failed");
       setMoreError("Couldn’t load more verdicts.");
     } finally {
-      if (callSeq === seqRef.current && callScope === activeScopeRef.current)
-        pending.current = false;
+      if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
+        inFlight.current = null;
+      }
     }
   }
 
   async function onChoose(version: number | "current") {
-    if (pending.current) return;
+    if (isPending()) return;
     setFailure(undefined);
     if (version === "current") {
       setChosen(undefined);
@@ -419,18 +444,19 @@ export function useResultVersions(
       setChosen(version);
       return;
     }
-    pending.current = true;
-    setLoading(version);
     const callSeq = seqRef.current;
     const callScope = activeScopeRef.current;
+    inFlight.current = { seq: callSeq, scope: callScope };
+    setLoading(version);
     let rows = read.stale ? [] : read.rows;
-    let cursor = read.stale ? undefined : read.cursor;
+    const baseCursor = read.stale ? undefined : read.cursor;
     const oldest = rows.at(-1)?.version;
     // Versions saved since the last read come before its cursor, so read from the newest again.
     let next =
       oldest !== undefined && version > oldest
         ? undefined
-        : (cursor ?? undefined);
+        : (baseCursor ?? undefined);
+    let cursor = baseCursor;
     try {
       for (;;) {
         const page = await fetchVersionPage(next);
@@ -441,18 +467,25 @@ export function useResultVersions(
           next === undefined
         )
           cursor = page.next_cursor;
-        setRead({
-          scope: task.task_id,
-          rows,
-          cursor,
-          firstLoaded: true,
-          stale: false,
-        });
         if (rows.some((row) => row.version === version)) {
+          setRead({
+            scope: task.task_id,
+            rows,
+            cursor,
+            firstLoaded: true,
+            stale: false,
+          });
           setChosen(version);
           break;
         }
         if (page.next_cursor === null) {
+          setRead({
+            scope: task.task_id,
+            rows,
+            cursor,
+            firstLoaded: true,
+            stale: false,
+          });
           setFailure({
             version,
             words: `Couldn’t find version ${String(version)}.`,
@@ -470,7 +503,7 @@ export function useResultVersions(
       });
     } finally {
       if (callSeq === seqRef.current && callScope === activeScopeRef.current) {
-        pending.current = false;
+        inFlight.current = null;
         setLoading(undefined);
       }
     }
@@ -487,7 +520,13 @@ export function useResultVersions(
   const hasEarlierHistory = task.state === "done" ? newest > 1 : newest >= 1;
 
   useEffect(() => {
-    if (tab !== "details" || !hasEarlierHistory || read.firstLoaded) return;
+    if (
+      tab !== "details" ||
+      !hasEarlierHistory ||
+      read.firstLoaded ||
+      (chosenSavedVersion !== undefined && read.stale)
+    )
+      return;
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (!cancelled) refreshHistoryOnDetails();
@@ -495,7 +534,13 @@ export function useResultVersions(
     return () => {
       cancelled = true;
     };
-  }, [tab, hasEarlierHistory, read.firstLoaded]);
+  }, [
+    tab,
+    hasEarlierHistory,
+    read.firstLoaded,
+    chosenSavedVersion,
+    read.stale,
+  ]);
 
   useEffect(() => {
     if (chosenSavedVersion === undefined || !read.stale) return;
@@ -586,9 +631,11 @@ export function useResultVersions(
     versionPage,
     resultsPage,
     onVersionChange: (version: number) => {
+      setFollowLatest(false);
       void onChoose(version);
     },
     onSelectChoice: (key: string) => {
+      setFollowLatest(false);
       if (key === "current") {
         void onChoose("current");
         return;
@@ -596,6 +643,14 @@ export function useResultVersions(
       if (key.startsWith("saved:")) {
         const num = Number(key.slice("saved:".length));
         if (Number.isInteger(num) && num > 0) void onChoose(num);
+      }
+    },
+    selectLatest: () => {
+      setFollowLatest(true);
+      if (task.state === "done") {
+        setChosen(undefined);
+      } else if (task.result_version > 0) {
+        void onChoose(task.result_version);
       }
     },
     applyVerifiedItem,

@@ -55,6 +55,43 @@ function orderedUniqueVerdicts(
   });
 }
 
+function EarlierVerdictsStatus({
+  resultsPage,
+  buttonSize,
+}: {
+  resultsPage: NonNullable<TaskView["resultsPage"]>;
+  buttonSize: TaskView["buttonSize"];
+}) {
+  return (
+    <>
+      {resultsPage.error && !resultsPage.loading && (
+        <OutcomeLine
+          outcome={{ kind: "failed", message: resultsPage.error }}
+          onRetry={resultsPage.onRetry}
+        />
+      )}
+      {resultsPage.loading && !resultsPage.hasMore && (
+        <p role="status" className={css.outcomeMeta}>
+          Loading earlier verdicts…
+        </p>
+      )}
+      {resultsPage.hasMore && (
+        <div className={css.moreVerdicts}>
+          <Button
+            variant="ghost"
+            size={buttonSize}
+            loading={resultsPage.loading}
+            loadingLabel="Loading…"
+            onClick={resultsPage.onMore}
+          >
+            Show earlier verdicts
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function DetailsTab({ view }: { view: TaskView }) {
   const [open, setOpen] = useState<string | null>(null);
   const { voidedVerdict, resultsPage } = view;
@@ -152,9 +189,16 @@ export function DetailsTab({ view }: { view: TaskView }) {
         },
       ]
     : [];
+  const hasEarlier = Boolean(showEarlier && latestRecord);
+  const hasHistoryControls = Boolean(
+    resultsPage &&
+    ((resultsPage.error && !resultsPage.loading) ||
+      resultsPage.loading ||
+      resultsPage.hasMore),
+  );
   const items = [
     ...recorded,
-    ...(showEarlier && latestRecord
+    ...(hasEarlier && latestRecord
       ? [
           {
             id: "earlier",
@@ -194,24 +238,11 @@ export function DetailsTab({ view }: { view: TaskView }) {
                       )}
                   </PriorVerdict>
                 ))}
-                {resultsPage?.error && !resultsPage.loading && (
-                  <OutcomeLine
-                    outcome={{ kind: "failed", message: resultsPage.error }}
-                    onRetry={resultsPage.onRetry}
+                {resultsPage && (
+                  <EarlierVerdictsStatus
+                    resultsPage={resultsPage}
+                    buttonSize={view.buttonSize}
                   />
-                )}
-                {resultsPage?.hasMore && (
-                  <div className={css.moreVerdicts}>
-                    <Button
-                      variant="ghost"
-                      size={view.buttonSize}
-                      loading={resultsPage.loading}
-                      loadingLabel="Loading…"
-                      onClick={resultsPage.onMore}
-                    >
-                      Show earlier verdicts
-                    </Button>
-                  </div>
                 )}
               </>
             ),
@@ -219,6 +250,14 @@ export function DetailsTab({ view }: { view: TaskView }) {
         ]
       : []),
   ];
+  const showStandaloneHistory = Boolean(
+    resultsPage &&
+    ((!hasEarlier && hasHistoryControls) ||
+      (hasEarlier &&
+        open !== "earlier" &&
+        resultsPage.error &&
+        !resultsPage.loading)),
+  );
   return (
     <>
       {items.length > 0 && (
@@ -241,6 +280,14 @@ export function DetailsTab({ view }: { view: TaskView }) {
             ),
           )}
         </ul>
+      )}
+      {showStandaloneHistory && resultsPage && (
+        <div className={css.moreVerdicts}>
+          <EarlierVerdictsStatus
+            resultsPage={resultsPage}
+            buttonSize={view.buttonSize}
+          />
+        </div>
       )}
       <ResultRecord view={view} />
     </>

@@ -281,7 +281,6 @@ export function projectCompletedReview(
     };
   }
 
-  // `review === "unreviewed"` with an active review request (current completed result).
   const activeRequest =
     !selected && task.state === "done" ? task.review_request : null;
   if (activeRequest) {
@@ -289,7 +288,7 @@ export function projectCompletedReview(
     const waitAge = age(activeRequest.asked_at, clock);
     const waitsOnYou = Boolean(reader && waiter?.id === reader);
     const waiterText = waitsOnYou
-      ? "Waiting on you"
+      ? undefined
       : waiter
         ? `Waiting on ${firstName(waiter.name)}`
         : "Waiting for reviewer";
@@ -320,7 +319,10 @@ export function projectCompletedReview(
         kind: "delivered",
         tone: "wait",
         word: "No reviewer yet",
-        why: reviewWords || `Finished on ${on}`,
+        why:
+          reviewWords && reviewWords !== "No reviewer yet"
+            ? reviewWords
+            : `Finished on ${on}`,
         noReviewerReason:
           reviewReason ??
           `Ask an owner or admin of ${task.space.name} to review this result.`,
@@ -341,8 +343,11 @@ export function projectCompletedReview(
       tone: "ok",
       word: "Delivered",
       why:
-        reviewWords ??
-        (settledBy ? `${settledBy} finished it on ${on}` : `Finished on ${on}`),
+        reviewWords && !reviewWords.startsWith("Delivered ")
+          ? reviewWords
+          : settledBy
+            ? `${settledBy} finished it on ${on}`
+            : `Finished on ${on}`,
       statusBy: !selected ? settledBy : undefined,
     },
   };

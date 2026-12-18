@@ -21,7 +21,7 @@ const LINK_MAX_BYTES = 2048;
 
 function isEvidenceLink(value: string): boolean {
   if (
-    value.includes("\0") ||
+    /[\s\p{Cc}]/u.test(value) ||
     value !== value.trim() ||
     new TextEncoder().encode(value).byteLength > LINK_MAX_BYTES
   )
