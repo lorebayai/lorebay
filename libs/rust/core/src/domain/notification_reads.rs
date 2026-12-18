@@ -659,7 +659,7 @@ async fn read_inbox_task(
     Ok(Some(InboxRecordFact {
         id: Some(encode_task_id(random_id)),
         kind: Some("task".into()),
-        read_command: Some(read_command("task", &key, &space.slug)),
+        read_command: Some(read_command("task", &key, &scope.tenant_slug, &space.slug)),
         state: Some(inbox_task_state(&state)),
         title: Some(title),
         key,
@@ -717,7 +717,12 @@ async fn read_inbox_knowledge(
     Ok(Some(InboxRecordFact {
         id: Some(target.id.to_string()),
         kind: Some("knowledge".into()),
-        read_command: Some(read_command("knowledge", &key, &space.slug)),
+        read_command: Some(read_command(
+            "knowledge",
+            &key,
+            &scope.tenant_slug,
+            &space.slug,
+        )),
         state: Some(state.into()),
         title: Some(display_name_or_derived(&path, display_name.as_deref())),
         key,
@@ -818,8 +823,8 @@ fn format_month_day(at: DateTime<FixedOffset>) -> String {
     at.with_timezone(&Utc).format("%b %-d").to_string()
 }
 
-fn read_command(noun: &str, key: &str, space_slug: &str) -> String {
-    format!("lorebay {noun} show {key} --space {space_slug}")
+fn read_command(noun: &str, key: &str, namespace_slug: &str, space_slug: &str) -> String {
+    format!("lorebay {noun} show {key} --space {namespace_slug}/{space_slug}")
 }
 
 fn key_only_fact(key: String) -> InboxRecordFact {

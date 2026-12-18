@@ -908,7 +908,10 @@ async fn assert_inbox_show_and_errors(
     assert_eq!(shown["records"][0]["state"], "In force");
     assert_eq!(
         shown["records"][0]["read_command"],
-        format!("lorebay knowledge show {} --space {space_slug}", entry.key)
+        format!(
+            "lorebay knowledge show {} --space team/{space_slug}",
+            entry.key
+        )
     );
 
     // Removing the knowledge entry swaps its detail record to a tombstone without its old title.

@@ -314,7 +314,7 @@ fn assert_live_task_record(task_detail: &Value, task: &Value, second: &Value) ->
     assert_eq!(task_detail["records"][0]["state"], "Done");
     assert_eq!(
         task_detail["records"][0]["read_command"],
-        format!("lorebay task show {task_key} --space {second_slug}")
+        format!("lorebay task show {task_key} --space team/{second_slug}")
     );
     assert!(task_detail["records"][0]["id"].is_string());
     Ok(())

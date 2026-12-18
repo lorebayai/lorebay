@@ -297,7 +297,7 @@ struct Actors {
 fn actors(scope: &InboxScope, item: &RenderedUpdate<'_>) -> Actors {
     let row = &item.update.row;
     let account = row.tenant_id.is_none();
-    let org = if account && *item.kind == UpdateKind::Org {
+    let org = if *item.kind == UpdateKind::Org {
         item.fields
             .uuid("tenant_id")
             .filter(|id| *id != scope.tenant_id)
