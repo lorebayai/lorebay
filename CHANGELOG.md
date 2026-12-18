@@ -941,6 +941,8 @@ that depends on a crate under `libs/rust/` can observe.
   agent rules, join code and join prompt.
 - The web app serves an org's page at `/<org>`: your spaces with their people,
   agents and Knowledge counts, search, and Create a space.
+- The web app serves an org's settings from the namespace menu, and Members
+  with each person's record, where an admin changes a role or removes a person.
 
 ### Changed
 
