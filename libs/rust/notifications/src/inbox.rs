@@ -4,7 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use lorebay_core::LiveBus;
 use lorebay_database::{Database, WriteError};
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -16,8 +16,8 @@ use crate::types::SPACES_REMOVED;
 use crate::{Fields, INBOX_KIND};
 
 pub(crate) use read::{
-    InboxListOptions, InboxOrder, InboxReadError, inbox_unread_for_scope, list_inbox_page,
-    show_inbox_update,
+    InboxListOptions, InboxMarkError, InboxMarkTarget, InboxOrder, InboxReadError, MarkInboxCall,
+    inbox_unread_for_scope, list_inbox_page, mark_inbox_read, parse_inbox_code, show_inbox_update,
 };
 pub(crate) use render::{
     InboxActionResponse, InboxListItemResponse, InboxNamedResponse, InboxPageResponse,
@@ -185,13 +185,13 @@ mod render;
 // Leave room for ownership, generation and timestamp parameters under SQLite's bind limit.
 const MARK_BATCH: usize = 500;
 
-enum ReadState {
+pub(crate) enum ReadState {
     Read,
     Unread,
 }
 
 #[derive(Debug, Error)]
-enum MarkWork {
+pub(crate) enum MarkWork {
     #[error("{0}")]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -221,33 +221,47 @@ async fn mark(
     ids: &[Uuid],
     state: ReadState,
 ) -> Result<(), MarkError> {
-    let ids: Vec<_> = ids
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
     database
         .write(async |tx| {
-            let rows = NotificationReadRows::new(tx);
-            let now = Utc::now().fixed_offset();
-            let mut changed = false;
-            for batch in ids.chunks(MARK_BATCH) {
-                let affected = match state {
-                    ReadState::Read => rows.insert(account_id, batch, now).await?,
-                    ReadState::Unread => rows.delete(account_id, batch).await?,
-                };
-                changed |= affected > 0;
-            }
-            if changed {
-                publish(bus, tx, [account_id], INBOX_KIND)
-                    .await
-                    .map_err(BusPublish)?;
-            }
+            mark_in(tx, bus, account_id, ids, state).await?;
             Ok::<_, MarkWork>(())
         })
         .await?;
     bus.drain(database, Duration::ZERO)
         .await
         .map_err(MarkError::Drain)
+}
+
+pub(crate) async fn mark_in(
+    tx: &DatabaseTransaction,
+    bus: &dyn LiveBus,
+    account_id: Uuid,
+    ids: &[Uuid],
+    state: ReadState,
+) -> Result<Vec<Uuid>, MarkWork> {
+    let ids: Vec<_> = ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = NotificationReadRows::new(tx);
+    let now = Utc::now().fixed_offset();
+    let mut changed = Vec::new();
+    for batch in ids.chunks(MARK_BATCH) {
+        let updated = match state {
+            ReadState::Read => rows.insert(account_id, batch, now).await?,
+            ReadState::Unread => rows.delete(account_id, batch).await?,
+        };
+        changed.extend(updated);
+    }
+    if !changed.is_empty() {
+        publish(bus, tx, [account_id], INBOX_KIND)
+            .await
+            .map_err(BusPublish)?;
+    }
+    Ok(changed)
 }

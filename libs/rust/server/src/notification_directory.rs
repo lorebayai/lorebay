@@ -20,7 +20,7 @@ use lorebay_notifications::{
     NotificationSource, RecipientDirectory, RelayDecision, RenderedText,
 };
 use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
 /// Core and Auth backed `RecipientDirectory` over the server's database.
@@ -56,6 +56,14 @@ impl RecipientDirectory for ServerNotificationDirectory {
         Box::pin(async move { Ok(account_time_zones_in(self.db(), a).await?) })
     }
 
+    fn time_zones_in<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        a: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
+        Box::pin(async move { Ok(account_time_zones_in(tx, a).await?) })
+    }
+
     fn email_accounts<'a>(
         &'a self,
         a: &'a [AccountEmailRead],
@@ -85,35 +93,16 @@ impl RecipientDirectory for ServerNotificationDirectory {
         r: &'a NotificationReader,
         cands: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
-        Box::pin(async move {
-            if cands.is_empty() {
-                return Ok(HashMap::new());
-            }
-            // TODO(#472): stop filtering request candidates once Core request reads land.
-            let supported: Vec<_> = cands
-                .iter()
-                .filter(|c| !matches!(c.kind, NotificationReadKind::Request))
-                .collect();
-            if supported.is_empty() {
-                // TODO(#472): return request read decisions once #472 adds request reads.
-                bail!("request notifications are not supported yet");
-            }
-            if !account_is_readable(self.db(), r).await? {
-                let deny = |c: &&NotificationCandidate| (c.id, CurrentNotification::Denied);
-                return Ok(supported.iter().map(deny).collect());
-            }
-            let core: Vec<_> = supported.iter().map(|c| core_candidate(c)).collect();
-            let dec = read_notifications_in(self.db(), r.tenant_id, r.person_id, &core).await?;
-            let mut missing = BTreeSet::new();
-            for d in dec.values() {
-                if let NotificationReadDecision::Ready { unresolved_ids, .. } = d {
-                    missing.extend(unresolved_ids.iter().copied());
-                }
-            }
-            let ids: Vec<_> = missing.into_iter().collect();
-            let extra = resolve_auth_names(self.db(), &ids).await?;
-            Ok(map_decisions(dec, &extra))
-        })
+        Box::pin(async move { read_notifications_on(self.db(), r, cands).await })
+    }
+
+    fn read_notifications_in<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        r: &'a NotificationReader,
+        cands: &'a [NotificationCandidate],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
+        Box::pin(async move { read_notifications_on(tx, r, cands).await })
     }
 
     fn previous_address(&self, id: Uuid) -> BoxFuture<'_, Result<Option<String>>> {
@@ -192,26 +181,75 @@ impl RecipientDirectory for ServerNotificationDirectory {
         r: &'a NotificationReader,
         eids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
-        Box::pin(async move {
-            if eids.is_empty() {
-                return Ok(HashMap::new());
-            }
-            let links = notification_tenant_links_in(self.db(), &[r.account_id]).await?;
-            let mut pids = BTreeSet::from_iter(r.person_id);
-            pids.extend(
-                links
-                    .get(&r.account_id)
-                    .into_iter()
-                    .flatten()
-                    .map(|&(_, p)| p),
-            );
-            let reader = FactsReader::Recipient {
-                account_id: r.account_id,
-                person_ids: Vec::from_iter(pids),
-            };
-            Ok(moment_facts(self.db(), &reader, eids).await?)
-        })
+        Box::pin(async move { moment_facts_on(self.db(), r, eids).await })
     }
+
+    fn moment_facts_in<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        r: &'a NotificationReader,
+        eids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+        Box::pin(async move { moment_facts_on(tx, r, eids).await })
+    }
+}
+
+async fn read_notifications_on<C: ConnectionTrait + Sync>(
+    conn: &C,
+    r: &NotificationReader,
+    cands: &[NotificationCandidate],
+) -> Result<HashMap<Uuid, CurrentNotification>> {
+    if cands.is_empty() {
+        return Ok(HashMap::new());
+    }
+    // TODO(#472): stop filtering request candidates once Core request reads land.
+    let supported: Vec<_> = cands
+        .iter()
+        .filter(|c| !matches!(c.kind, NotificationReadKind::Request))
+        .collect();
+    if supported.is_empty() {
+        // TODO(#472): return request read decisions once #472 adds request reads.
+        bail!("request notifications are not supported yet");
+    }
+    if !account_is_readable(conn, r).await? {
+        let deny = |c: &&NotificationCandidate| (c.id, CurrentNotification::Denied);
+        return Ok(supported.iter().map(deny).collect());
+    }
+    let core: Vec<_> = supported.iter().map(|c| core_candidate(c)).collect();
+    let dec = read_notifications_in(conn, r.tenant_id, r.person_id, &core).await?;
+    let mut missing = BTreeSet::new();
+    for d in dec.values() {
+        if let NotificationReadDecision::Ready { unresolved_ids, .. } = d {
+            missing.extend(unresolved_ids.iter().copied());
+        }
+    }
+    let ids: Vec<_> = missing.into_iter().collect();
+    let extra = resolve_auth_names(conn, &ids).await?;
+    Ok(map_decisions(dec, &extra))
+}
+
+async fn moment_facts_on<C: ConnectionTrait + Sync>(
+    conn: &C,
+    r: &NotificationReader,
+    eids: &[Uuid],
+) -> Result<HashMap<Uuid, BTreeMap<Uuid, String>>> {
+    if eids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let links = notification_tenant_links_in(conn, &[r.account_id]).await?;
+    let mut pids = BTreeSet::from_iter(r.person_id);
+    pids.extend(
+        links
+            .get(&r.account_id)
+            .into_iter()
+            .flatten()
+            .map(|&(_, p)| p),
+    );
+    let reader = FactsReader::Recipient {
+        account_id: r.account_id,
+        person_ids: Vec::from_iter(pids),
+    };
+    Ok(moment_facts(conn, &reader, eids).await?)
 }
 
 fn from_auth_email(state: AuthEmailState) -> AccountEmailState {
@@ -226,7 +264,10 @@ fn from_auth_email(state: AuthEmailState) -> AccountEmailState {
     }
 }
 
-async fn account_is_readable(conn: &DatabaseConnection, r: &NotificationReader) -> Result<bool> {
+async fn account_is_readable<C: ConnectionTrait + Sync>(
+    conn: &C,
+    r: &NotificationReader,
+) -> Result<bool> {
     let q = AuthEmailRead::builder()
         .account_id(r.account_id)
         .lookup(AuthEmailLookup::Status)
@@ -282,8 +323,8 @@ fn core_candidate(c: &NotificationCandidate) -> NotificationReadCandidate {
         .build()
 }
 
-async fn resolve_auth_names(
-    c: &DatabaseConnection,
+async fn resolve_auth_names<C: ConnectionTrait + Sync>(
+    c: &C,
     ids: &[Uuid],
 ) -> Result<BTreeMap<Uuid, String>> {
     if ids.is_empty() {

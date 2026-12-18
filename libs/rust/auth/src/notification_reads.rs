@@ -89,6 +89,18 @@ pub async fn lock_notification_account_in(
     live_account_status(tx, account).await
 }
 
+/// Bumps the account's Inbox display revision inside an open write transaction.
+pub async fn raise_display_revision_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<(), DbErr> {
+    AccountRepository::builder()
+        .connection(tx)
+        .build()
+        .raise_display_revision(account_id)
+        .await
+}
+
 /// Reads a single account's live status and time zone without row locks (safe in read transactions).
 pub async fn read_notification_account_in(
     connection: &impl ConnectionTrait,

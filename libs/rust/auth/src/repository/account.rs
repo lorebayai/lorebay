@@ -103,6 +103,18 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn raise_display_revision(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(
+                Column::DisplayRevision,
+                Expr::col(Column::DisplayRevision).add(1),
+            )
+            .filter(Column::Id.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())

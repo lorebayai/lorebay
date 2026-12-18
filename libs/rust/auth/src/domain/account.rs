@@ -400,6 +400,7 @@ async fn insert_account(
                 photo_object_id: None,
                 signed_in_before: false,
                 signed_out_before: None,
+                display_revision: 0,
                 created_at: now,
                 updated_at: now,
             }

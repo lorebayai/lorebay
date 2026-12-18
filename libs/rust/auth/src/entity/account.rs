@@ -22,6 +22,7 @@ pub struct Model {
     pub photo_object_id: Option<Uuid>,
     pub signed_in_before: bool,
     pub signed_out_before: Option<DateTimeWithTimeZone>,
+    pub display_revision: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

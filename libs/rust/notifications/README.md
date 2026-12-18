@@ -37,11 +37,12 @@ Each copy has 24 hours to send from its original slot.
 /namespaces/{namespace}/inbox` (keyset paging by ID in `newest`/`oldest`, `after`
 code or `position`, filters, omitting `read` for non-browser callers) and `GET
 /namespaces/{namespace}/inbox/{update}` (with live, removed or key-only record
-facts; leaves unread), `inbox_routes()` serves counts via `inbox_scope` with
-90-day retention and visibility checks, `settings_routes()` serves `GET`/`PATCH
-/me/notification-settings` (`501` without email, `422
+facts; leaves unread), `inbox_routes()` serves browser-only `counts` and `POST
+/namespaces/{namespace}/inbox/mark-read` (`inbox_scope_in`, `{update, read}` or
+`{through}`, idempotent, bumps `display_revision`), `settings_routes()` serves
+`GET`/`PATCH /me/notification-settings` (`501` without email, `422
 notifications.unsubscribe_token_invalid` when unaccepted), and `openapi()`
-describes all five operations. `state(parts)` reads Config, `DigestTimer`,
+describes all six operations. `state(parts)` reads Config, `DigestTimer`,
 `LiveBus`, `RecipientDirectory` and `Bases`. `find_update` finds canonical codes
 across namespaces; check access before exposing updates. Render in
 `RenderContext` with `with_moment_facts`, zone, gates, email, web base and slugs.

@@ -4,6 +4,7 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -32,6 +33,15 @@ pub trait RecipientDirectory: Send + Sync {
         account_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>>;
 
+    /// Reads profile time zones inside an open write transaction.
+    fn time_zones_in<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        account_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
+        self.time_zones(account_ids)
+    }
+
     /// Current email state for each account read, including explicit absence and deletion.
     /// An omitted result means the read is incomplete.
     fn email_accounts<'a>(
@@ -48,6 +58,16 @@ pub trait RecipientDirectory: Send + Sync {
         reader: &'a NotificationReader,
         candidates: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>>;
+
+    /// Reads candidates with current access inside an open write transaction.
+    fn read_notifications_in<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        reader: &'a NotificationReader,
+        candidates: &'a [NotificationCandidate],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
+        self.read_notifications(reader, candidates)
+    }
 
     /// The address an `account.email_changed` event replaced, while it is kept.
     /// The caller treats an absent required address as a handler failure. Errors from the
@@ -111,6 +131,16 @@ pub trait RecipientDirectory: Send + Sync {
         reader: &'a NotificationReader,
         event_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>>;
+
+    /// Reads kept moment names inside an open write transaction.
+    fn moment_facts_in<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        reader: &'a NotificationReader,
+        event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+        self.moment_facts(reader, event_ids)
+    }
 }
 
 /// A question to check against the open questions waiting on the same person.

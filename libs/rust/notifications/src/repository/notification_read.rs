@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, LockType, OnConflict, Order, Query, SelectStatement};
-use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryResult, QueryTrait,
+};
 use uuid::Uuid;
 
 use crate::entity::notification::{Column as UpdateColumn, Entity as UpdateEntity};
@@ -26,13 +28,16 @@ impl<'a, C: ConnectionTrait> NotificationReadRows<'a, C> {
         Ok(())
     }
 
-    pub(crate) async fn delete(&self, account_id: Uuid, ids: &[Uuid]) -> Result<u64, DbErr> {
-        Ok(Entity::delete_many()
+    pub(crate) async fn delete(&self, account_id: Uuid, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut delete = Entity::delete_many()
             .filter(Column::AccountId.eq(account_id))
             .filter(Column::NotificationId.in_subquery(owned_updates(account_id, ids)))
-            .exec(self.connection)
-            .await?
-            .rows_affected)
+            .into_query();
+        delete.returning(Query::returning().columns([Column::NotificationId]));
+        read_notification_ids(&self.connection.query_all(&delete).await?)
     }
 
     pub(crate) async fn insert(
@@ -40,7 +45,10 @@ impl<'a, C: ConnectionTrait> NotificationReadRows<'a, C> {
         account_id: Uuid,
         ids: &[Uuid],
         now: DateTimeWithTimeZone,
-    ) -> Result<u64, DbErr> {
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut updates = owned_updates(account_id, ids);
         // Keep the selected updates present until their read rows commit.
         updates
@@ -62,9 +70,14 @@ impl<'a, C: ConnectionTrait> NotificationReadRows<'a, C> {
                 OnConflict::column(Column::NotificationId)
                     .do_nothing()
                     .to_owned(),
-            );
-        Ok(self.connection.execute(&insert).await?.rows_affected())
+            )
+            .returning(Query::returning().columns([Column::NotificationId]));
+        read_notification_ids(&self.connection.query_all(&insert).await?)
     }
+}
+
+fn read_notification_ids(rows: &[QueryResult]) -> Result<Vec<Uuid>, DbErr> {
+    rows.iter().map(|row| row.try_get_by_index(0)).collect()
 }
 
 fn owned_updates(account_id: Uuid, ids: &[Uuid]) -> SelectStatement {

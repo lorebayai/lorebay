@@ -4,29 +4,31 @@ use axum::extract::{FromRef, FromRequestParts, OriginalUri, Path, Query, Request
 use axum::http::Method;
 use axum::http::header::AUTHORIZATION;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, patch};
+use axum::routing::{any, get, patch, post};
 use axum::{Json, Router};
 use lorebay_auth::{AuthProblem, AuthState, PersonAccount, VerifiedCaller, no_store_headers};
-use lorebay_core::{SpaceAccessError, TenantError, inbox_scope};
+use lorebay_core::{SpaceAccessError, SpaceError, TenantError, inbox_scope};
 use lorebay_http::{
-    DEFAULT_PAGE_LIMIT, IdempotencyKey, MAX_PAGE_LIMIT, NOT_FOUND_GENERIC, PageQuery,
-    ProblemResponse, WriteResult, idempotency_layer, malformed, method_not_allowed,
-    validation_failed,
+    DEFAULT_PAGE_LIMIT, IdempotencyCaller, IdempotencyKey, KeyedWrite, MAX_PAGE_LIMIT,
+    NOT_FOUND_GENERIC, PageQuery, ProblemResponse, RequestDigest, RouteCall, WriteResult,
+    idempotency_layer, malformed, method_not_allowed, validation_failed,
 };
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::inbox::{
-    InboxListOptions, InboxOrder, InboxPageResponse, InboxReadError, InboxUpdateResponse,
-    inbox_unread_for_scope, list_inbox_page, show_inbox_update,
+    InboxListOptions, InboxMarkError, InboxMarkTarget, InboxOrder, InboxPageResponse,
+    InboxReadError, InboxUpdateResponse, MarkInboxCall, inbox_unread_for_scope, list_inbox_page,
+    mark_inbox_read as mark_inbox_updates, parse_inbox_code, show_inbox_update,
 };
 use crate::settings::{
     ChangeNotificationSettingsRequest, NotificationSettingsResponse, UnsubscribeResponse,
-    UnsubscribeTokenRequest, change_settings_keyed, internal, parse_signed_change,
+    UnsubscribeTokenRequest, change_settings_keyed, field_problem, internal, parse_signed_change,
     parse_unsubscribe_body, read_json_map, read_settings, require_email_support, settings_problem,
     unsubscribe_with_token,
 };
@@ -38,7 +40,16 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    Router::new().route("/namespaces/{namespace}/inbox/counts", get(counts))
+    Router::new()
+        .route("/namespaces/{namespace}/inbox/counts", get(counts))
+        .merge(
+            Router::new()
+                .route(
+                    "/namespaces/{namespace}/inbox/mark-read",
+                    post(mark_inbox_read),
+                )
+                .layer(idempotency_layer()),
+        )
 }
 
 /// Notification settings and signed-out category unsubscribe routes.
@@ -88,6 +99,38 @@ pub(crate) enum PatchNotificationSettingsResult {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CountsResponse {
     unread: u64,
+}
+
+#[derive(ToSchema)]
+#[serde(untagged)]
+#[expect(
+    dead_code,
+    reason = "documents both modes of POST /v1/namespaces/{namespace}/inbox/mark-read in OpenAPI"
+)]
+pub(crate) enum MarkInboxReadRequest {
+    Single(MarkInboxUpdateRequest),
+    Through(MarkInboxThroughRequest),
+}
+
+#[derive(ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[expect(dead_code, reason = "OpenAPI request body schema")]
+pub(crate) struct MarkInboxUpdateRequest {
+    read: bool,
+    update: String,
+}
+
+#[derive(ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[expect(dead_code, reason = "OpenAPI request body schema")]
+pub(crate) struct MarkInboxThroughRequest {
+    through: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct MarkInboxReadResponse {
+    marked: usize,
 }
 
 #[utoipa::path(
@@ -340,6 +383,193 @@ pub(crate) async fn counts(
     Ok(Json(CountsResponse { unread }))
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/inbox/mark-read",
+    operation_id = "mark_inbox_read",
+    params(("namespace" = String, Path)),
+    extensions(("x-internal" = json!(true))),
+    request_body = MarkInboxReadRequest,
+    responses(
+        (status = 200, description = "Number of updates whose read state changed", body = WriteResult<MarkInboxReadResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "A caller policy limit refuses the write", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed, idempotency.key_reused, idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout, idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn mark_inbox_read(
+    State(state): State<NotificationsState>,
+    State(auth): State<AuthState>,
+    caller: VerifiedCaller,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    caller.person()?;
+    caller.web_session(&auth.bases.web)?;
+    let Path(namespace) = path.map_err(|_| AuthProblem::from(TenantError::NotFound))?;
+    let key = request.extensions().get::<IdempotencyKey>().copied();
+    let body = read_json_map(request).await?;
+    let target = parse_mark_read_body(&body)?;
+    let account_id = Uuid::parse_str(caller.account_id())
+        .map_err(|error| internal(&error, "read account ID"))?;
+    let library_caller = caller.library_caller();
+    let tenant_id = Uuid::parse_str(&library_caller.tenant_id)
+        .map_err(|error| internal(&error, "read tenant ID"))?;
+    let keyed = mark_keyed_write(&state, key, (account_id, tenant_id), &namespace, &target)
+        .map_err(|error| internal(error.as_ref(), "prepare Inbox mark-read key"))?;
+    let marked = mark_inbox_updates(
+        &state,
+        MarkInboxCall::builder()
+            .account_id(account_id)
+            .caller(&library_caller)
+            .keyed(keyed.as_ref())
+            .library(&auth.library)
+            .namespace(namespace.as_str())
+            .target(&target)
+            .build(),
+    )
+    .await
+    .map_err(mark_read_problem)?;
+    Ok((
+        no_store_headers(),
+        Json(WriteResult::done(MarkInboxReadResponse { marked })),
+    )
+        .into_response())
+}
+
+#[derive(Serialize)]
+struct CanonicalMarkDigest<'a> {
+    namespace: &'a str,
+    #[serde(flatten)]
+    target: CanonicalMarkTarget<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum CanonicalMarkTarget<'a> {
+    Single { read: bool, update: &'a str },
+    Through { through: &'a str },
+}
+
+fn parse_mark_read_body(body: &Map<String, Value>) -> Result<InboxMarkTarget, AuthProblem> {
+    for field in body.keys() {
+        if !matches!(field.as_str(), "read" | "through" | "update") {
+            return Err(field_problem(
+                field,
+                "unknown",
+                "Unknown Inbox mark-read field.",
+            ));
+        }
+    }
+    if body.contains_key("through") {
+        if body.contains_key("update") || body.contains_key("read") {
+            return Err(field_problem(
+                "through",
+                "invalid",
+                "Send either an update with read or through, not both.",
+            ));
+        }
+        let (code, raw) = parse_mark_code(body, "through")?;
+        return Ok(InboxMarkTarget::Through { code, raw });
+    }
+    let (code, raw) = parse_mark_code(body, "update")?;
+    let read = match body.get("read") {
+        Some(Value::Bool(read)) => *read,
+        None => {
+            return Err(field_problem(
+                "read",
+                "required",
+                "Send whether the update is read.",
+            ));
+        }
+        Some(_) => {
+            return Err(field_problem(
+                "read",
+                "invalid",
+                "Send read as true or false.",
+            ));
+        }
+    };
+    Ok(InboxMarkTarget::Single { code, raw, read })
+}
+
+fn parse_mark_code(
+    body: &Map<String, Value>,
+    field: &str,
+) -> Result<(String, String), AuthProblem> {
+    match body.get(field) {
+        Some(Value::String(raw)) => parse_inbox_code(raw)
+            .map(|code| (code, raw.clone()))
+            .ok_or_else(|| {
+                field_problem(
+                    field,
+                    "invalid",
+                    "That isn't an update ID, such as up_7kd2.",
+                )
+            }),
+        None => Err(field_problem(
+            field,
+            "required",
+            "Send an update ID or through.",
+        )),
+        Some(_) => Err(field_problem(
+            field,
+            "invalid",
+            "Send the update ID as text.",
+        )),
+    }
+}
+
+fn mark_keyed_write(
+    state: &NotificationsState,
+    key: Option<IdempotencyKey>,
+    (account_id, tenant_id): (Uuid, Uuid),
+    namespace: &str,
+    target: &InboxMarkTarget,
+) -> anyhow::Result<Option<KeyedWrite>> {
+    let Some(key) = key else {
+        return Ok(None);
+    };
+    let call = RouteCall::builder()
+        .method("POST")
+        .route("/v1/namespaces/{namespace}/inbox/mark-read")
+        .tenant_id(tenant_id)
+        .build();
+    let canonical = match target {
+        InboxMarkTarget::Single { code, read, .. } => CanonicalMarkTarget::Single {
+            read: *read,
+            update: code.as_str(),
+        },
+        InboxMarkTarget::Through { code, .. } => CanonicalMarkTarget::Through {
+            through: code.as_str(),
+        },
+    };
+    let digest = RequestDigest::of(
+        &call,
+        &CanonicalMarkDigest {
+            namespace,
+            target: canonical,
+        },
+    )?;
+    Ok(Some(
+        KeyedWrite::builder()
+            .caller(IdempotencyCaller::Account(account_id))
+            .key(key)
+            .call(call)
+            .digest(digest)
+            .received_at(state.clock.now())
+            .build(),
+    ))
+}
+
 struct ParsedListQuery {
     after: Option<String>,
     agent: Option<Uuid>,
@@ -523,15 +753,38 @@ fn inbox_problem(error: InboxReadError, operation: &'static str) -> AuthProblem 
             "Send a cursor this list returned.",
         )])
         .into(),
-        InboxReadError::NotFound(id) => Problem::builder()
-            .code(NOT_FOUND_GENERIC)
-            .detail(format!(
-                "Update {id} doesn't exist or you don't have access."
-            ))
-            .build()
-            .into(),
+        InboxReadError::NotFound(id) => not_found_update(&id),
         InboxReadError::Unavailable(error) => internal(error.as_ref(), operation),
     }
+}
+
+fn mark_read_problem(error: InboxMarkError) -> AuthProblem {
+    match error {
+        InboxMarkError::Caller(error) => error.into(),
+        InboxMarkError::Database(error) => internal(&error, "mark Inbox updates read"),
+        InboxMarkError::Idempotency(error) => error.into(),
+        InboxMarkError::NotFound(id) => not_found_update(&id),
+        InboxMarkError::Scope(error) => scope_problem(error),
+        InboxMarkError::Space(error) => match error {
+            SpaceError::Access(error) => scope_problem(error),
+            SpaceError::Caller(error) => error.into(),
+            SpaceError::Tenant(error) => error.into(),
+            SpaceError::Database(error) => internal(&error, "mark Inbox updates read"),
+            SpaceError::Internal(error) => internal(error.as_ref(), "mark Inbox updates read"),
+            other => internal(&other, "mark Inbox updates read"),
+        },
+        InboxMarkError::Unavailable(error) => internal(error.as_ref(), "mark Inbox updates read"),
+    }
+}
+
+fn not_found_update(id: &str) -> AuthProblem {
+    Problem::builder()
+        .code(NOT_FOUND_GENERIC)
+        .detail(format!(
+            "Update {id} doesn't exist or you don't have access."
+        ))
+        .build()
+        .into()
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

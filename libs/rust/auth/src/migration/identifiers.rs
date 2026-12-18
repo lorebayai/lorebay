@@ -133,6 +133,7 @@ pub(super) enum RefreshTokenHistory {
 #[derive(DeriveIden)]
 pub(super) enum Account {
     CreatedAt,
+    DisplayRevision,
     Email,
     EmailKey,
     EmailVerifiedAt,

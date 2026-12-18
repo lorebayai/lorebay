@@ -10,8 +10,8 @@ use lorebay_storage::{
     covering_tombstones,
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
-    QuerySelect, RelationTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -169,33 +169,43 @@ pub async fn inbox_scope(
     caller.person()?;
     state
         .run_read(caller, operation, CallTarget::None, async |handle| {
-            let tx = handle.transaction();
-            let tenant = check_caller_namespace(tx, caller, namespace).await?;
-            let (tenant_id, person_id) = (
-                require_stored_id(&tenant.id)?,
-                require_stored_id(caller.person_id())?,
-            );
-            let person_ok = sperson::Entity::find_by_id(person_id)
-                .filter(sperson::Column::TenantId.eq(tenant_id))
-                .filter(sperson::Column::RemovedAt.is_null())
-                .filter(sperson::Column::Left.eq(false))
-                .one(tx)
-                .await?
-                .is_some();
-            if !person_ok || is_tombstoned(tx, Tenant, tenant_id).await? {
-                return Err(TenantError::NotFound.into());
-            }
-            let (spaces, retained_slugs) = readable_inbox_spaces(tx, tenant_id, person_id).await?;
-            Ok(InboxScope {
-                person_id,
-                retained_slugs,
-                spaces,
-                tenant_id,
-                tenant_name: tenant.name,
-                tenant_slug: tenant.slug,
-            })
+            inbox_scope_in(handle.transaction(), caller, namespace).await
         })
         .await
+}
+
+/// Verifies namespace access inside an open transaction and returns the caller's person ID,
+/// namespace info, and readable spaces. A foreign namespace answers `TenantError::NotFound`.
+pub async fn inbox_scope_in(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    namespace: &str,
+) -> Result<InboxScope, SpaceAccessError> {
+    caller.person()?;
+    let tenant = check_caller_namespace(tx, caller, namespace).await?;
+    let (tenant_id, person_id) = (
+        require_stored_id(&tenant.id)?,
+        require_stored_id(caller.person_id())?,
+    );
+    let person_ok = sperson::Entity::find_by_id(person_id)
+        .filter(sperson::Column::TenantId.eq(tenant_id))
+        .filter(sperson::Column::RemovedAt.is_null())
+        .filter(sperson::Column::Left.eq(false))
+        .one(tx)
+        .await?
+        .is_some();
+    if !person_ok || is_tombstoned(tx, Tenant, tenant_id).await? {
+        return Err(TenantError::NotFound.into());
+    }
+    let (spaces, retained_slugs) = readable_inbox_spaces(tx, tenant_id, person_id).await?;
+    Ok(InboxScope {
+        person_id,
+        retained_slugs,
+        spaces,
+        tenant_id,
+        tenant_name: tenant.name,
+        tenant_slug: tenant.slug,
+    })
 }
 
 /// Reads current record facts for Inbox detail, distinguishing removed records from lost access.
