@@ -788,10 +788,40 @@ export const ManyServerEntriesPhone: Story = {
   args: { ...ManyServerEntries.args, phone: true },
   globals: phone,
 };
+const namespaceWithSettings = {
+  ...inbox.namespace,
+  settingsHref: "#settings",
+};
+export const NamespaceMenu: Story = {
+  name: "The namespace menu",
+  args: {
+    ...InboxSelected.args,
+    namespace: namespaceWithSettings,
+    initialPanel: "namespace",
+    namespaceMenuEnd: undefined,
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const settings = await page.findByRole("menuitem", {
+      name: `${namespaceWithSettings.name} settings`,
+    });
+    await waitFor(async () => {
+      await expect(settings).toBeVisible();
+    });
+    await expect(settings).toHaveAttribute("href", "#settings");
+    await expect(page.queryByRole("separator")).toBeNull();
+  },
+};
+export const NamespaceMenuPhone: Story = {
+  name: "The namespace menu on a phone",
+  args: { ...NamespaceMenu.args, phone: true },
+  globals: phone,
+};
 export const NamespaceMenuManyEntries: Story = {
   name: "The namespace menu, many entries",
   args: {
     ...InboxSelected.args,
+    namespace: namespaceWithSettings,
     initialPanel: "namespace",
     namespaceMenuEnd: numbered("‹namespaceMenuEnd›", 24).map((label, index) => (
       <MenuItem key={label} value={label}>

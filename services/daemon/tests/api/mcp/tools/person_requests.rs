@@ -1,3 +1,4 @@
+use lorebay_http::ApiTime;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -21,7 +22,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
     call(
         &server,
         &agent,
-        "update_task",
+        "finish_task",
         json!({"task_id":task["task_id"], "state":"done", "result":{"headline":"Done"}}),
     )
     .await;
@@ -138,6 +139,28 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
     assert!(waiting["state_reason"].is_null());
     assert_eq!(waiting["waiting_requests"][0]["id"], question["id"]);
     assert_eq!(waiting["waiting_requests"][1]["id"], approval["id"]);
+    assert!(
+        serde_json::from_value::<ApiTime>(waiting["waiting_requests"][0]["asked_at"].clone())
+            .is_ok()
+    );
+    let listed = call(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id": server.space_id()}),
+    )
+    .await;
+    let listed_waiting = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["task_id"] == task["task_id"])
+        .unwrap();
+    assert_eq!(listed_waiting["waiting_request"]["id"], question["id"]);
+    assert!(
+        serde_json::from_value::<ApiTime>(listed_waiting["waiting_request"]["asked_at"].clone())
+            .is_ok()
+    );
     let requests = namespace_space_path(SPACE) + "/requests";
     let response = request(
         server,

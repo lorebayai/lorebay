@@ -12,6 +12,31 @@ that depends on a crate under `libs/rust/` can observe.
   (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
   stored file pages, renders recorded link cards at `.../files/F-<n>`, and
   serves signed-in file downloads through `/web/downloads/<id>`.
+- Notification log consumption and email delivery in `lorebay-server`:
+  `Server::builder` now constructs the configured `Notifier` (`NoNotifier`
+  or `MailgunNotifier` when `notifier.adapter` is `"mailgun"`, falling back to
+  `NoNotifier` and logging errors on invalid credentials or keys without key
+  material), while `ServerBuilder::run` runs one `NotificationConsumer` per
+  active or building generation instance over Core and Auth stores and
+  `DeliveryWorker`, `RelayCopyJob`, `DigestJob` and `NotificationRetentionJob`
+  (`ServerBuilder::build` wires and registers consumers and jobs without
+  starting them) while keeping the `notifications`, `unsubscribe` and `inbox`
+  release surfaces off by default; adds `lorebay_core::{active_tenant_links_in,
+  read_notifications_in, notification_names_in, namespace_slugs_in,
+  NotificationReadCandidate, NotificationObjectKind, NotificationReadDecision,
+  RelayDecisionRead}`, `lorebay_auth::{agent_names_in, sign_in_names_in}` and
+  `lorebay_testkit::MailStub`.
+- **Breaking (Library):** `lorebay_notifications::consumers` now takes
+  `(registry, settings, instances)` and `lorebay_notifications::jobs` now takes
+  `(registry, settings, bus, digest_timer)`.
+- Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
+  `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
+  `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
+  omitted when absent) on `waiting` tasks with an active holding request;
+  OpenAPI `TaskSummaryResponse` and `TaskResponse` expose optional
+  `waiting_request`. **Breaking (Library):** `lorebay_core::Task` and
+  `lorebay_core::TaskSummary` add the public field `waiting_request:
+  Option<TaskWaitingRequest>`.
 - **Breaking (schema):** Adds `tenant_id`, parent composite unique keys, and
   `ON DELETE NO ACTION` composite foreign keys across `member`,
   `space_knowledge`, `space_person_request`, `space_request_hold`,
@@ -545,10 +570,12 @@ that depends on a crate under `libs/rust/` can observe.
   and `checkpoint_count`.
 - The web app serves a task's page at `/<namespace>/<space>/tasks/<key>` in
   every state, with its result and earlier versions, files, links, history
-  and waiting requests. A task's sponsor, or an owner or admin of the space,
-  can cancel it there once it is Working with a quiet agent or a lapsed claim,
-  or Planned and not started for 24 hours: they give a reason, then confirm
-  the server's preview.
+  and waiting requests. Opened from the Tasks list, the task shows in a side
+  panel over the list at the same address. A task's sponsor, or an owner or
+  admin of the space, can cancel it there once it is Working with a quiet
+  agent or a lapsed claim, Waiting with an agent silent for 24 hours, or
+  Planned and not started for 24 hours: they give a reason, then confirm the
+  server's preview.
 - When departure cancels a parent, its Planned descendants are canceled too,
   including held plans being released by that departure. Their parent links and
   planner history remain, and their open requests are withdrawn with the
@@ -995,9 +1022,32 @@ that depends on a crate under `libs/rust/` can observe.
   agent rules, join code and join prompt.
 - The web app serves an org's page at `/<org>`: your spaces with their people,
   agents and Knowledge counts, search, and Create a space.
+- The web app serves an org's settings from the namespace menu, and Members
+  with each person's record, where an admin changes a role or removes a person.
+- The web app serves an org's audit log to its admins, with filters kept in
+  the address and a CSV export through `GET /web/audit-events`.
+- `@lorebay/web` and `apps/app` serve `/settings`, `/settings/profile`,
+  `/settings/security`, and `/settings/notifications` with `@lorebay/web` server
+  reads and Server Actions (`GET`/`PATCH /v1/me/profile`,
+  `GET`/`DELETE /v1/me/sessions`, `GET`/`PATCH /v1/me/notification-settings`,
+  including released-without-email handling and illustrative preview),
+  `lorebay-server` restores `me_tab` on by default, and `@lorebay/app` exposes
+  `GET /web/me-tab` with `Cache-Control: private, no-store` to populate the
+  phone Me sheet from any shell page with same-address Back handling.
 
 ### Changed
 
+- **Breaking (MCP):** Separate MCP task operations replace `update_task` and
+  split creation from planning: `start_task(space_id, title)` starts and holds
+  a parentless Working task, `create_task(space_id, title, parent)` requires a
+  held Working `parent` to plan a child, `change_task(task_id, title?, result?)`
+  updates titles and draft results only on held Working or Waiting tasks
+  (`task.state_invalid` on Planned), `finish_task(task_id, state, ...)` ends a
+  task as `done` or `failed` (without `title`, refusing `review: false` with a
+  named `reviewer`), and `cancel_task(task_id, reason, side_effects?)` records
+  agent cancellation. `start_task` and `create_task` return the full
+  `WriteResult::done` task projection with `task_title`, while explicit calls
+  to `update_task` fail with `-32602` (`Unknown tool`).
 - **Breaking (Web API):** A tool that registers `posts: false` settles where it
   posts only when its vendor mark is `verified`. For any other tool, consent
   asks the person, and `POST /v1/namespaces/{namespace}/sign-ins` without
@@ -1786,6 +1836,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `lorebay-core` adds `CreatedTask::into_task_write` to project the newly
+  created task inside its creation transaction.
+- **Breaking (Library):** `lorebay_core::change_task` (shared by MCP
+  `change_task` and agent Web API `PATCH .../tasks/{task}`) refuses to change
+  a `Planned` task with `task.state_invalid`; it used to accept title edits.
+  Claim the task first.
 - **Breaking (Library):** `ServerConfig` adds `server_admins` (`ServerAdmin`,
   validated at load). The builder refuses a Server admin the users file doesn't
   hold. `UsersFileAccounts::add_admin`. `apply` refuses a named username another
@@ -2064,7 +2120,7 @@ that depends on a crate under `libs/rust/` can observe.
   table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
   `goals_timeline`, `goal_check_forms`, `copy_done_condition`,
   `achievement_requests`, `template_suggestions`, `short_links`, `step_up`,
-  `mutes`, `me_tab`, `space_order`, `admin_links`, `search_by_key`,
+  `mutes`, `space_order`, `admin_links`, `search_by_key`,
   `search_by_name`, `tokens`, `server_settings`, `suggestions`, `comments`,
   `pins`, `board`, `goal_map`, `returned_failed`, `target_readings` and
   `opened_signal`. Discovery omits them; their `release.<surface>` overrides

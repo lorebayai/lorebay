@@ -368,7 +368,7 @@ const sharedRoutes = {
     surface: "namespace_settings",
     audience: { permission: "read_tenant" },
     frame: "shell",
-    hints: [],
+    hints: ["members", "tenant"],
   },
   members: {
     path: "/[namespace]/settings/members",
@@ -376,7 +376,7 @@ const sharedRoutes = {
     audience: { permission: "read_tenant" },
     frame: "shell",
     nav: "namespace_settings",
-    hints: ["members", "agents"],
+    hints: ["members", "agents", "tenant"],
     searchName: "Members",
   },
   member: {
@@ -384,7 +384,7 @@ const sharedRoutes = {
     surface: "members",
     audience: { permission: "read_tenant" },
     frame: "shell",
-    hints: ["members", "agents"],
+    hints: ["members", "agents", "tenant"],
   },
   audit_log: {
     path: "/[namespace]/settings/audit-log",
@@ -392,7 +392,7 @@ const sharedRoutes = {
     audience: { permission: "read_audit_log" },
     frame: "shell",
     nav: "namespace_settings",
-    hints: ["audit", "agents", "members", "spaces"],
+    hints: ["audit", "agents", "members", "spaces", "tenant"],
     searchName: "Audit log",
   },
   agent_registry: {

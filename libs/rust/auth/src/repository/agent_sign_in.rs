@@ -85,6 +85,19 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn tool_names_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::ToolName])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_ids_with_client(
         &self,
         tenant: Uuid,

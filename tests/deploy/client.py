@@ -53,7 +53,7 @@ def large():
     space = cli("space", "create", "Streaming and persistence")
     agent = Agent(CLIENTS, 0, "Deployment probe")
     state = {"space": space["slug"], "agent": agent.token}
-    task = agent.call("create_task", space_id=space["id"], title="Large file persistence")
+    task = agent.call("start_task", space_id=space["id"], title="Large file persistence")
     size = 100_000_000
     payload = Path("/work/large.bin")
     try:

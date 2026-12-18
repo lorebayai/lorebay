@@ -19,6 +19,7 @@ import {
 } from "react";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Agent, Face } from "@lorebay/ui/space-list";
+import { isWaitingOnReader } from "../tasks-list/task-appearance";
 import {
   groupNames,
   resultKind,
@@ -47,6 +48,7 @@ export type KanbanBoardProps = {
   anchorTaskKey?: string;
   unseen?: ReadonlySet<string>;
   currentReader: string;
+  currentReaderId?: string;
   onOpen: (id: string, trigger?: HTMLButtonElement) => void;
   onDecision: (
     id: string,
@@ -98,10 +100,12 @@ function ColumnMark({
   column,
   groupBy,
   currentReader,
+  currentReaderId,
 }: {
   column: KanbanColumn;
   groupBy: GroupBy;
   currentReader: string;
+  currentReaderId?: string;
 }) {
   if (column.agent) return <Agent name={column.agent} />;
   if (groupBy === "goal") {
@@ -111,7 +115,9 @@ function ColumnMark({
   }
   const attention =
     (column.id === "waiting" || column.id === "review") &&
-    column.tasks.some((task) => task.waiter === currentReader);
+    column.tasks.some((task) =>
+      isWaitingOnReader(task, currentReader, currentReaderId),
+    );
   return (
     <span
       className={css.dot}
@@ -168,6 +174,7 @@ function pullNote(task: Task) {
 function TaskCard({
   task,
   currentReader,
+  currentReaderId,
   showStatus,
   unseen,
   selected,
@@ -181,6 +188,7 @@ function TaskCard({
 }: {
   task: Task;
   currentReader: string;
+  currentReaderId?: string;
   showStatus: boolean;
   unseen: boolean;
   selected: boolean;
@@ -299,7 +307,7 @@ function TaskCard({
           <CardAgent name={task.agent} info={task.agentInfo} />
           {waiter && (
             <span className={css.waiter}>
-              {waiter === currentReader ? (
+              {isWaitingOnReader(task, currentReader, currentReaderId) ? (
                 "You"
               ) : (
                 <Face name={waiter} size="sm" />
@@ -373,6 +381,7 @@ function Lane({
   id,
   groupBy,
   currentReader,
+  currentReaderId,
   folded,
   selectedId,
   anchorTaskKey,
@@ -391,6 +400,7 @@ function Lane({
   id: string;
   groupBy: GroupBy;
   currentReader: string;
+  currentReaderId?: string;
   folded: boolean;
   selectedId?: string;
   anchorTaskKey?: string;
@@ -451,6 +461,7 @@ function Lane({
           key={task.key}
           task={task}
           currentReader={currentReader}
+          currentReaderId={currentReaderId}
           showStatus={showStatus}
           unseen={unseen?.has(task.key) ?? false}
           selected={task.key === selectedId}
@@ -503,6 +514,7 @@ function Lane({
       column={column}
       groupBy={groupBy}
       currentReader={currentReader}
+      currentReaderId={currentReaderId}
     />
   );
   return (
@@ -676,6 +688,7 @@ export function KanbanBoard({
   anchorTaskKey,
   unseen,
   currentReader,
+  currentReaderId,
   onOpen,
   onDecision,
   onShowCanceled,
@@ -1058,6 +1071,7 @@ export function KanbanBoard({
                   id={`${id}-${String(index)}`}
                   groupBy={groupBy}
                   currentReader={currentReader}
+                  currentReaderId={currentReaderId}
                   folded={folded}
                   selectedId={selectedId}
                   anchorTaskKey={

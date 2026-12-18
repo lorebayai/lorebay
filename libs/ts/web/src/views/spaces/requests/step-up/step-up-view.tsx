@@ -126,6 +126,13 @@ export function useDecisionCapture() {
       setAccepted(new Set(claimed.current));
       return true;
     },
+    release(...keys: string[]) {
+      let changed = false;
+      for (const key of keys) {
+        if (claimed.current.delete(key)) changed = true;
+      }
+      if (changed) setAccepted(new Set(claimed.current));
+    },
   };
 }
 

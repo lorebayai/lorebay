@@ -59,6 +59,7 @@ import {
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { world } from "@lorebay/ui/story-data";
+import { SidePanel } from "@lorebay/ui/side-panel";
 import { Tile } from "@lorebay/ui/tile";
 import { ChevronRight } from "lucide-react";
 import { useContext, useEffect, useState, useSyncExternalStore } from "react";
@@ -1193,18 +1194,6 @@ function TaskState({
       backHref={routePath("namespace", { namespace: "rowanfield" })}
       taskHref={taskHref}
       planSheetHref="https://sheets.rowanfield.example/crew/plan"
-      panelOpen={panelOpen}
-      onPanelOpenChange={setPanelOpen}
-      panelList={
-        <TaskList
-          scene={scene}
-          open={panelOpen}
-          onOpen={(key) => {
-            if (key === scene.key) setPanelOpen(true);
-            else navigate(taskAddress({ key, space: scene.space }));
-          }}
-        />
-      }
       onCloseFocus={undefined}
       tab={tab}
       onTabChange={setTab}
@@ -1270,10 +1259,7 @@ function TaskState({
       staleFromVersion={
         historical ? record.selectedVersion : sample.stale ? 1 : undefined
       }
-      navigate={(href) => {
-        if (panel && href === taskHref) setExpand(true);
-        else navigate(href);
-      }}
+      navigate={navigate}
       onBack={
         goBack ??
         (() => {
@@ -1463,6 +1449,32 @@ function TaskState({
   );
 
   if (record && !record.fullPage) return taskView;
+  const taskArea = panel ? (
+    <SidePanel
+      pinned
+      label={`Task ${scene.key}`}
+      open={panelOpen}
+      onOpenChange={setPanelOpen}
+      contentKey={scene.key}
+      onExpand={() => {
+        setExpand(true);
+      }}
+      list={
+        <TaskList
+          scene={scene}
+          open={panelOpen}
+          onOpen={(key) => {
+            if (key === scene.key) setPanelOpen(true);
+            else navigate(taskAddress({ key, space: scene.space }));
+          }}
+        />
+      }
+    >
+      {taskView}
+    </SidePanel>
+  ) : (
+    taskView
+  );
   if (stepUp && approvalStepUp && availability === "ready")
     return <SpaceStoryLinks navigate={navigate}>{taskView}</SpaceStoryLinks>;
   const framed = (
@@ -1540,7 +1552,7 @@ function TaskState({
           Back
         </Button>
       )}
-      {taskView}
+      {taskArea}
     </SampleAppFrame>
   );
   return <SpaceStoryLinks navigate={navigate}>{framed}</SpaceStoryLinks>;

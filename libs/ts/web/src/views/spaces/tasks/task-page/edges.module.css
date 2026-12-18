@@ -117,8 +117,7 @@
 
 .loading[data-phone] .loadingFacts {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   order: 1;
 }
 
@@ -130,9 +129,7 @@
 }
 
 .loading[data-phone] .loadingFacts > div + div {
-  padding-inline-start: var(--space-sm);
-  border-block-start: 0;
-  border-inline-start: var(--space-border) solid var(--color-outline-subtle);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .loading[data-phone] .loadingPill {
@@ -162,8 +159,7 @@
 
   .loading[data-server-markup] .loadingFacts {
     display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     order: 1;
   }
 
@@ -175,9 +171,7 @@
   }
 
   .loading[data-server-markup] .loadingFacts > div + div {
-    padding-inline-start: var(--space-sm);
-    border-block-start: 0;
-    border-inline-start: var(--space-border) solid var(--color-outline-subtle);
+    border-block-start: var(--space-border) solid var(--color-outline-subtle);
   }
 
   .loading[data-server-markup] .loadingPill {

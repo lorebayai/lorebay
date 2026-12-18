@@ -41,7 +41,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     Commit, Fixture, Records, observed_library, rollback_library, sign_in_config,
-    users_file_builder, write_users_file,
+    sign_in_config_for_namespace, users_file_builder, write_users_file,
 };
 
 mod person_requests;
@@ -172,6 +172,9 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let alice = sign_in_config(fixture.config.clone(), "alice")
         .await
         .unwrap();
+    let alice_personal = sign_in_config_for_namespace(fixture.config.clone(), "alice", "alice")
+        .await
+        .unwrap();
     let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
     let carol = sign_in_config(fixture.config.clone(), "carol")
         .await
@@ -186,6 +189,14 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     .await;
     assert_eq!(space["name"], "Bounded team");
     let space_slug = space["slug"].as_str().unwrap().to_owned();
+    expect_problem(
+        &router,
+        (Method::POST, "/api/v1/namespaces/team/spaces"),
+        Some(json!({"name":"Duplicate slug","slug":&space_slug})),
+        (Some(&alice), None),
+        (StatusCode::CONFLICT, "space.slug_taken"),
+    )
+    .await;
     let ids = list_people_ids(&router, &alice).await;
     promote_admin(&fixture, &ids["alice"]).await;
     assert_users_file_refusals(&router, &alice, &ids["bob"]).await;
@@ -196,6 +207,7 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     assert_eq!(list_people_ids(&router, &alice).await, ids);
     let callers = PeopleCallers {
         alice: &alice,
+        alice_personal: &alice_personal,
         bob: &bob,
         carol: &carol,
     };
@@ -227,6 +239,7 @@ async fn rebuild_accounts_server(fixture: &mut Fixture, policy: &Arc<TestCallerP
 
 struct PeopleCallers<'a> {
     alice: &'a str,
+    alice_personal: &'a str,
     bob: &'a str,
     carol: &'a str,
 }
@@ -572,6 +585,25 @@ async fn assert_not_found_and_non_admin_patch(
         Some(json!({"name":"Carol"})),
         (Some(callers.bob), None),
         (StatusCode::FORBIDDEN, "access.role_not_allowed"),
+    )
+    .await;
+    expect_problem(
+        router,
+        (Method::DELETE, &carol_path),
+        None,
+        (Some(callers.bob), None),
+        (StatusCode::FORBIDDEN, "access.role_not_allowed"),
+    )
+    .await;
+    expect_problem(
+        router,
+        (
+            Method::DELETE,
+            &format!("/api/v1/namespaces/alice/people/{personal_id}"),
+        ),
+        None,
+        (Some(callers.alice_personal), None),
+        (StatusCode::CONFLICT, "tenant.personal_namespace"),
     )
     .await;
 }

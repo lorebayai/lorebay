@@ -45,8 +45,9 @@ times, and never searches by email address.
 as `to` for `ask_question` and `ask_approval`. A Question with `task_id` and
 `wait: true`, or an Approval with `task_id`, holds the task Waiting when
 raised by its holder. Task reads list `waiting_requests`; resolving the last
-resumes it. `update_task` cannot set or clear Waiting. Knowledge proposals
-take no `wait` and leave task state alone.
+resumes it. `change_task` cannot set or clear Waiting; `finish_task` and
+`cancel_task` end a task. Knowledge proposals take no `wait` and leave task
+state alone.
 
 `list_members` groups people by name with their agents and pending state. It
 accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
@@ -64,13 +65,18 @@ task) or one task's files (`requested` first, then `supporting`, then links).
 `get_file` returns a completed version's extracted text (hidden runs omitted
 and counted, cut past 1 MB) for scanned text and PDF files, metadata and
 `download` for other stored files, or metadata for link records.
-`update_task` accepts `result.verified` items only when finishing a task as
-`done`, plus `review` or `reviewer` to ask for review; `verify_task` records
-an outcome on one Verified item, and `review_task` asks for review on a Done
-task. `accept_task`, `return_task` and `decline_task` record person-only review
-verdicts (refusing agents with `caller.person_only` on reachable spaces),
-`list_tasks` exposes the `returned` group, and `claim_task` lets the same
-sponsor claim a returned task for its next attempt.
+`start_task` starts and holds a parentless Working task; `create_task` plans
+a child under a held `parent`. `change_task` renames held Working or Waiting
+tasks and replaces draft results (supporting `result.verified` items while
+refusing Planned tasks with `task.state_invalid`). `finish_task` ends a held
+task as `done` (with optional `review` or `reviewer`) or `failed`, and
+`cancel_task` records cancellation with an agent reason. Creation and updates
+return the committed task projection with `outcome: done` and `task_title`.
+`verify_task` records an outcome on one Verified item, and `review_task` asks for
+review on a Done task. `accept_task`, `return_task` and `decline_task` record
+person-only review verdicts (refusing agents with `caller.person_only` on
+reachable spaces), `list_tasks` exposes the `returned` group, and `claim_task`
+lets the same sponsor claim a returned task for its next attempt.
 
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`
 from the workspace root. `moon run root:request-card` checks the request

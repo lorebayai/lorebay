@@ -1,9 +1,10 @@
 "use client";
 
+import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import type { TaskDetail } from "../../api/tasks";
+import type { TaskDetail, TaskRequestDetail } from "../../api/tasks";
 import {
   basedRouteHref,
   sceneRouteHref,
@@ -18,12 +19,14 @@ import {
   canActInSpace,
   canCancelTask,
   projectTask,
+  waitingHoldAnswer,
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
 import {
   useResultVersions,
   useTaskCancel,
+  useTaskDecision,
   useTaskOutline,
 } from "./task-session";
 import { usePhone } from "./use-phone";
@@ -39,26 +42,34 @@ function newestTask(first: TaskDetail, answered: TaskDetail | undefined) {
 }
 
 export function TaskClient({
+  layout,
   scene,
   webBase,
   reader,
   space,
   first,
+  waitingRequest,
   clock,
 }: {
+  layout: "page" | "panel";
   scene: SceneNavigation;
   webBase: string;
   reader: string | undefined;
   space: TaskSpaceAccess;
   first: TaskDetail;
+  waitingRequest?: TaskRequestDetail;
   clock: TaskClock;
 }) {
   const router = useRouter();
-  const phone = usePhone();
+  const pagePhone = usePhone();
+  const panelPhone = useSidePanelPhone();
+  const phone = layout === "panel" ? panelPhone : pagePhone;
   const [answered, setAnswered] = useState<TaskDetail>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [chapter, setChapter] = useState<number>();
+  const [decisionOpen, setDecisionOpen] = useState(false);
+  const [syncedAskKey, setSyncedAskKey] = useState<string>();
   const task = newestTask(first, answered);
   const source = {
     webBase,
@@ -73,11 +84,25 @@ export function TaskClient({
   );
   const permissions = scene.navigation.permissions;
   const writable = permissions?.has("write_content") ?? false;
+  const canAct = writable && canActInSpace(space);
   const canCancel = writable && canCancelTask(task, reader, space);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
     router.refresh();
   });
+  const decision = useTaskDecision(
+    source,
+    canAct,
+    waitingHoldAnswer(task, waitingRequest, clock),
+    () => {
+      router.refresh();
+    },
+    clock.now,
+  );
+  const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
+  const fullTaskHref = taskHref
+    ? (URL.parse(taskHref, webBase)?.href ?? taskHref)
+    : undefined;
   const navigation =
     cancel.held && !writable
       ? {
@@ -94,29 +119,39 @@ export function TaskClient({
     });
     return { url: `${base}/web/file-content?${params.toString()}` };
   };
+  const projected = projectTask(task, {
+    reader,
+    clock,
+    checkpoints,
+    result,
+    waitingRequest,
+    taskHref: fullTaskHref,
+    fileHref: (name) =>
+      basedRouteHref(webBase, "file", {
+        namespace: scene.namespace,
+        space: scene.spaceSlug,
+        path: name,
+      }),
+    fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
+    downloadUrl,
+  });
+  const activeAskKey = projected.scene.ask
+    ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
+    : undefined;
+  if (activeAskKey !== syncedAskKey) {
+    setSyncedAskKey(activeAskKey);
+    if (decisionOpen) setDecisionOpen(false);
+  }
   return (
     <TaskPageView
       {...scene}
-      {...projectTask(task, {
-        reader,
-        clock,
-        checkpoints,
-        result,
-        fileHref: (name) =>
-          basedRouteHref(webBase, "file", {
-            namespace: scene.namespace,
-            space: scene.spaceSlug,
-            path: name,
-          }),
-        fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
-        downloadUrl,
-      })}
+      {...projected}
       navigation={navigation}
       webBase={webBase}
       taskId={task.task_id}
       taskKey={task.key}
-      taskHref={sceneRouteHref(webBase, scene, "task", task.key)}
-      layout="page"
+      taskHref={taskHref}
+      layout={layout}
       device={phone ? "phone" : "desktop"}
       availability="ready"
       version={version}
@@ -136,11 +171,11 @@ export function TaskClient({
       chapter={chapter}
       onChapterChange={setChapter}
       historyPage={historyPage}
-      canAct={writable && canActInSpace(space)}
+      canAct={canAct}
       canCancelTask={canCancel || cancel.held}
       canAccept={false}
       canRequestReview={false}
-      canAnswer={false}
+      canAnswer={canAct}
       canDecideResult={false}
       mode={cancel.open ? "cancel" : "ask"}
       onModeChange={(mode) => {
@@ -165,14 +200,17 @@ export function TaskClient({
       previewFile={previewFile}
       onPreviewFileChange={setPreviewFile}
       onResultFileChange={noop}
-      onDecisionOpenChange={noop}
+      decisionOpen={decisionOpen}
+      onDecisionOpenChange={setDecisionOpen}
       onDialogChange={noop}
       onShowCommentsChange={noop}
       onStepUpChange={noop}
       onLatest={noop}
       onVerdict={() => false}
-      onAnswer={noop}
-      onUndoAnswer={noop}
+      answerRecord={decision.answerRecord}
+      onAnswer={decision.onAnswer}
+      onApproval={decision.onApproval}
+      onUndoAnswer={decision.onUndoAnswer}
       onReview={noop}
     />
   );

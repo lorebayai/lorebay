@@ -1,13 +1,25 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
 import { expectGenericPage, expectLinkNotice } from "../pages/notices";
-import { cliSignInNeeds, readNamespacePermissions } from "../flows";
-import { expect, test } from "../fixtures";
+import { at, sameAddress } from "../address";
 import {
+  asPerson,
   browserSignInNeeds,
+  cliSignInNeeds,
+  httpRefusal,
   needsWithRefusals,
   openInbox,
   personAt,
+  readNamespacePermissions,
 } from "../flows";
+import { newIdempotencyKey } from "../idempotency";
+import { expect, test } from "../fixtures";
 import { Shell } from "../pages/shell";
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
 
 test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out from the avatar menu", async ({
   target,
@@ -15,14 +27,16 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
   page,
   signIn,
 }) => {
-  const org = await target.makeOrg(1);
+  const org = await target.makeOrg(2);
   if (
     !(await needsWithRefusals({ discovery, page, org }, ...browserSignInNeeds))
   ) {
     return;
   }
   const web = discovery.bases.web;
-  const session = await signIn(org, personAt(org, 0));
+  const owner = personAt(org, 0);
+  const other = personAt(org, 1);
+  const session = await signIn(org, owner);
   const signedIn = session.page;
   const shell = new Shell(signedIn, web);
   await openInbox(signedIn, web, org.slug, org.name);
@@ -41,10 +55,37 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await expect(menu).toBeHidden();
   });
 
+  let permissions: ReadonlySet<string> | undefined;
+  let checkedPermissionNeeds = false;
+  let canReadPermissions = false;
+  const ensurePermissions = async () => {
+    if (!checkedPermissionNeeds) {
+      canReadPermissions = await needsWithRefusals(
+        { discovery, page, org },
+        "surface.web_api",
+        ...cliSignInNeeds,
+      );
+      checkedPermissionNeeds = true;
+      if (canReadPermissions) {
+        permissions = await readNamespacePermissions(
+          discovery,
+          session,
+          org.slug,
+        );
+      }
+    }
+    return canReadPermissions;
+  };
+
+  if (
+    discovery.surfaces.includes("namespace_page") ||
+    (discovery.surfaces.includes("namespace_settings") &&
+      discovery.surfaces.includes("members"))
+  ) {
+    await ensurePermissions();
+  }
+
   await test.step("Settings addresses keep one shell and their served view, notice or refusal", async () => {
-    let permissions: ReadonlySet<string> | undefined;
-    let checkedPermissionNeeds = false;
-    let canReadPermissions = false;
     const rows = [
       ["/settings", "profile", undefined, "Profile"],
       ["/settings/profile", "profile", undefined, "Profile"],
@@ -59,33 +100,17 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       ["/settings/tokens", "tokens"],
       ["/settings/webhooks", "webhooks"],
       ["/settings/export", "profile"],
-      [`/${org.slug}/settings`, "namespace_settings", "read_tenant"],
-      [`/${org.slug}/settings/members`, "members", "read_tenant"],
       [
-        `/${org.slug}/settings/members/${personAt(org, 0).username}`,
-        "members",
-        "read_tenant",
+        `/${org.slug}/settings/audit-log`,
+        "audit_log",
+        "read_audit_log",
+        "Audit log",
       ],
-      [`/${org.slug}/settings/audit-log`, "audit_log", "read_audit_log"],
       [`/${org.slug}/settings/agents`, "agent_registry", "manage_agents"],
     ] as const;
     for (const [path, surface, permission, servedHeading] of rows) {
       if (permission && discovery.surfaces.includes(surface)) {
-        if (!checkedPermissionNeeds) {
-          canReadPermissions = await needsWithRefusals(
-            { discovery, page, org },
-            "surface.web_api",
-            ...cliSignInNeeds,
-          );
-          checkedPermissionNeeds = true;
-          if (canReadPermissions)
-            permissions = await readNamespacePermissions(
-              discovery,
-              session,
-              org.slug,
-            );
-        }
-        if (!canReadPermissions) continue;
+        if (!(await ensurePermissions())) continue;
       }
       const address = discovery.bases.web + path;
       await signedIn.goto(address);
@@ -109,6 +134,274 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     }
     await openInbox(signedIn, web, org.slug, org.name);
   });
+
+  if (test.needs("surface.namespace_page")) {
+    await test.step("an org's page opens its spaces and creates a space", async () => {
+      const orgUrl = at(web, org.slug);
+      await signedIn.goto(orgUrl.href);
+      await signedIn.waitForURL((url) => sameAddress(url, orgUrl));
+      await shell.expectNamespace(org.name);
+      if (canReadPermissions && !permissions?.has("write_content")) return;
+      const spaceName = `Shell space ${randomUUID().slice(0, 6)}`;
+      await signedIn
+        .getByRole("button", { name: "Create a space", exact: true })
+        .click();
+      await signedIn.getByLabel("Name", { exact: true }).fill(spaceName);
+      await signedIn
+        .getByRole("button", { name: "Create space", exact: true })
+        .click();
+      await signedIn.waitForURL(
+        (url) =>
+          url.pathname.startsWith(`/${encodeURIComponent(org.slug)}/`) &&
+          url.pathname !== `/${encodeURIComponent(org.slug)}/`,
+      );
+      await expect(signedIn.getByRole("main")).toHaveCount(1);
+      await signedIn.goto(orgUrl.href);
+      await signedIn
+        .getByRole("searchbox", { name: "Search spaces", exact: true })
+        .fill(spaceName);
+      await expect(
+        signedIn.getByRole("link", {
+          name: new RegExp(escapeRegExp(spaceName)),
+        }),
+      ).toBeVisible();
+    });
+  }
+
+  let nonAdminSession: Awaited<ReturnType<typeof signIn>> | undefined;
+  if (
+    test.needs("surface.namespace_settings") &&
+    test.needs("surface.members")
+  ) {
+    await test.step("org settings open Members, and a non-admin member sees no admin controls", async () => {
+      const nsMenu = await shell.openNamespaceMenu(org.name);
+      await shell.menuItem(nsMenu, `${org.name} settings`).click();
+      await signedIn.waitForURL(at(web, `${org.slug}/settings/members`).href);
+      await expect(
+        signedIn.getByRole("heading", {
+          level: 1,
+          name: "Members",
+          exact: true,
+        }),
+      ).toBeVisible();
+
+      const findPerson = async (
+        caller: typeof session,
+        username: string,
+      ): Promise<{ id: string; name: string } | undefined> => {
+        if (!canReadPermissions) return;
+        let cursor: string | undefined;
+        for (;;) {
+          const query = cursor
+            ? `limit=100&cursor=${encodeURIComponent(cursor)}`
+            : "limit=100";
+          const response = await asPerson(
+            discovery,
+            caller,
+            `v1/namespaces/${encodeURIComponent(org.slug)}/people?${query}`,
+          );
+          expect(response.status).toBe(200);
+          const body = (await response.json()) as {
+            items: { id: string; username: string; name: string }[];
+            next_cursor?: string | null;
+          };
+          const match = body.items.find(
+            (person) => person.username === username,
+          );
+          if (match) return match;
+          if (!body.next_cursor) return undefined;
+          cursor = body.next_cursor;
+        }
+      };
+
+      const otherPerson = await findPerson(session, other.username);
+      const otherLabel = otherPerson?.name ?? other.username;
+      await signedIn.getByPlaceholder("Find by name").fill(otherLabel);
+      await signedIn
+        .getByRole("list", { name: "Members", exact: true })
+        .getByRole("link", {
+          name: new RegExp(`^${escapeRegExp(otherLabel)}(?:\\s|·|$)`),
+        })
+        .first()
+        .click();
+      await signedIn.waitForURL((url) =>
+        url.pathname.endsWith(
+          `/settings/members/${encodeURIComponent(other.username)}`,
+        ),
+      );
+      await expect(
+        signedIn.getByRole("heading", {
+          name: new RegExp(escapeRegExp(otherLabel)),
+        }),
+      ).toBeVisible();
+
+      let nonAdmin = session;
+      let targetUser = other;
+      let targetRecord = otherPerson;
+      if (permissions?.has("manage_members")) {
+        await signedIn.getByRole("button", { name: /^Role for /i }).click();
+        await signedIn.getByRole("menuitemradio", { name: /^Admin\b/ }).click();
+        await expect(signedIn.getByText("Saved")).toBeVisible();
+        await signedIn.getByRole("button", { name: /^Role for /i }).click();
+        await signedIn
+          .getByRole("menuitemradio", { name: /^Member\b/ })
+          .click();
+        await expect(signedIn.getByText("Saved")).toBeVisible();
+
+        nonAdmin = await signIn(org, other);
+        nonAdminSession = nonAdmin;
+        targetUser = owner;
+        targetRecord = await findPerson(nonAdmin, owner.username);
+        await nonAdmin.page.goto(
+          at(web, `${org.slug}/settings/members/${owner.username}`).href,
+        );
+      }
+
+      const memberPage = nonAdmin.page;
+      await expect(
+        memberPage.getByRole("button", { name: /^Role for /i }),
+      ).toHaveCount(0);
+      await expect(
+        memberPage.getByRole("button", { name: "Remove" }),
+      ).toHaveCount(0);
+
+      if (targetRecord) {
+        const roleWrite = await asPerson(
+          discovery,
+          nonAdmin,
+          `v1/namespaces/${encodeURIComponent(org.slug)}/people/${encodeURIComponent(targetRecord.id)}`,
+          {
+            method: "PATCH",
+            headers: {
+              "content-type": "application/json",
+              "idempotency-key": newIdempotencyKey(),
+            },
+            body: JSON.stringify({ role: "admin" }),
+          },
+        );
+        httpRefusal(roleWrite.status);
+      }
+
+      await memberPage.goto(at(web, `${targetUser.username}/settings`).href);
+      await expectGenericPage(memberPage);
+
+      await shell.usePhone();
+      try {
+        await signedIn.goto(at(web, `${org.slug}/settings`).href);
+        await expect(
+          signedIn.getByRole("heading", {
+            level: 1,
+            name: "Settings",
+            exact: true,
+          }),
+        ).toBeVisible();
+        await shell.settingsIndexEntry("Members").click();
+        await signedIn.waitForURL(at(web, `${org.slug}/settings/members`).href);
+        await shell.openSettingsIndex();
+        await expect(shell.settingsIndexEntry("Members")).toBeVisible();
+      } finally {
+        await signedIn.setViewportSize({ width: 1280, height: 720 });
+      }
+      await openInbox(signedIn, web, org.slug, org.name);
+    });
+  }
+
+  if (
+    test.needs("surface.namespace_settings") &&
+    test.needs("surface.audit_log")
+  ) {
+    await test.step("org settings open Audit log for admins and hide it from a non-admin member", async () => {
+      const canReadAuditLog = !permissions || permissions.has("read_audit_log");
+      if (canReadAuditLog) {
+        await signedIn.goto(at(web, `${org.slug}/settings`).href);
+        await shell.settingsItem("Audit log").click();
+        await signedIn.waitForURL(
+          at(web, `${org.slug}/settings/audit-log`).href,
+        );
+        await expect(
+          signedIn.getByRole("heading", {
+            level: 1,
+            name: "Audit log",
+            exact: true,
+          }),
+        ).toBeVisible();
+
+        await signedIn.getByRole("combobox", { name: /^Actor, / }).click();
+        await signedIn
+          .getByRole("option", { name: "People", exact: true })
+          .click();
+        await signedIn.waitForURL(
+          (url) => url.searchParams.get("actor") === "people",
+        );
+        await signedIn.getByRole("combobox", { name: /^Actor, / }).click();
+        await signedIn
+          .getByRole("option", { name: "People and agents", exact: true })
+          .click();
+        await signedIn.waitForURL((url) => !url.searchParams.has("actor"));
+
+        const downloadPromise = signedIn.waitForEvent("download");
+        await signedIn
+          .getByRole("button", { name: "Export CSV", exact: true })
+          .click();
+        const download = await downloadPromise;
+        expect(download.suggestedFilename()).toBe("audit-log.csv");
+        const csvPath = await download.path();
+        expect(csvPath).toBeTruthy();
+        const csv = await readFile(csvPath, "utf8");
+        expect(csv.startsWith("event_id,occurred_at,kind,")).toBe(true);
+        await expect(
+          signedIn
+            .getByRole("list", { name: "Audit events", exact: true })
+            .getByText(/Exported the audit log/)
+            .first(),
+        ).toBeVisible();
+
+        await shell.usePhone();
+        try {
+          await expect(
+            signedIn.getByText("Open the audit log on a computer."),
+          ).toBeVisible();
+          await signedIn
+            .getByRole("link", {
+              name: new RegExp(`^Back to ${escapeRegExp(org.name)} settings$`),
+            })
+            .click();
+          await signedIn.waitForURL(at(web, `${org.slug}/settings`).href);
+        } finally {
+          await signedIn.setViewportSize({ width: 1280, height: 720 });
+        }
+      }
+
+      if (
+        !canReadAuditLog ||
+        (canReadPermissions && permissions?.has("manage_members"))
+      ) {
+        const memberSession = canReadAuditLog
+          ? (nonAdminSession ?? (await signIn(org, other)))
+          : session;
+        const memberPage = memberSession.page;
+        const memberShell = new Shell(memberPage, web);
+        await memberPage.goto(at(web, `${org.slug}/settings`).href);
+        await expect(memberShell.settingsItem("Members")).toBeVisible();
+        await expect(memberShell.settingsItem("Audit log")).toHaveCount(0);
+        await memberPage.goto(at(web, `${org.slug}/settings/audit-log`).href);
+        await expectGenericPage(memberPage);
+        if (canReadPermissions) {
+          const refused = await asPerson(
+            discovery,
+            memberSession,
+            `v1/namespaces/${encodeURIComponent(org.slug)}/audit-events`,
+          );
+          await refused.body?.cancel();
+          httpRefusal(refused.status);
+        }
+      }
+
+      if (canReadAuditLog) {
+        await openInbox(signedIn, web, org.slug, org.name);
+      }
+    });
+  }
 
   if (!test.needs("surface.single_key_shortcuts")) {
     await test.step("Help and shortcuts offers no single-key switch", async () => {

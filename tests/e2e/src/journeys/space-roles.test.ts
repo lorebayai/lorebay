@@ -113,7 +113,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     expect(removed.exitCode).toBe(2);
     expect(removed.problem?.code).toBe("cli.usage");
     toolRefusal(
-      await toolWrite(reviewer, "create_task", {
+      await toolWrite(reviewer, "start_task", {
         space_id: space.id,
         title: "Check the access",
       }),
@@ -130,7 +130,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
 
   const seedWork = async (label: string, parentState: "done" | "working") => {
     const parent = toolRecord<TaskRecord>(
-      await toolWrite(reviewer, "create_task", {
+      await toolWrite(reviewer, "start_task", {
         space_id: space.id,
         title: `${label} parent`,
       }),
@@ -144,7 +144,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     );
     if (parentState === "done") {
       toolRecord(
-        await toolWrite(reviewer, "update_task", {
+        await toolWrite(reviewer, "finish_task", {
           task_id: parent.task_id,
           result: { headline: `Queued ${label} work.` },
           state: "done",
@@ -177,7 +177,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       }),
     );
     const started = toolRecord<TaskRecord>(
-      await toolWrite(reviewer, "create_task", {
+      await toolWrite(reviewer, "start_task", {
         space_id: space.id,
         title: `${label} started`,
       }),

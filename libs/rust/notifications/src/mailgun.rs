@@ -27,7 +27,6 @@ pub enum NotifierError {
     Client(#[from] reqwest::Error),
 }
 
-// TODO(#597): build when notifier.adapter is mailgun.
 /// Sends through Mailgun's messages API over HTTPS, one sending identity per class.
 pub struct MailgunNotifier {
     client: Client,
