@@ -124,12 +124,7 @@ export function basedRouteHref(base: string, route: RouteId, params?: Params) {
   return (absolute ? origin : "") + prefix + routePath(route, params);
 }
 
-function basedAddress(
-  base: string,
-  href: string,
-  asPackagePath = false,
-  pages: PageRoutes = routes,
-) {
+function parseBaseTarget(base: string, href: string, asPackagePath = false) {
   if (href !== href.trim() || href.startsWith("//") || href.includes("\\"))
     return;
   const configured = configuredBase(base);
@@ -153,17 +148,32 @@ function basedAddress(
   const path = alreadyBased
     ? target.pathname.slice(prefix.length) || "/"
     : target.pathname;
-  const match = matchRoute(path, pages);
-  if (!match) return;
   const suffix = target.href.slice(origin.length + target.pathname.length);
   return {
-    ...match,
-    query: target.searchParams,
-    href:
+    target,
+    path,
+    resolvedHref:
       (absolute ? origin : "") +
       prefix +
       (alreadyBased && target.pathname === prefix ? "" : path) +
       suffix,
+  };
+}
+
+function basedAddress(
+  base: string,
+  href: string,
+  asPackagePath = false,
+  pages: PageRoutes = routes,
+) {
+  const parsed = parseBaseTarget(base, href, asPackagePath);
+  if (!parsed) return;
+  const match = matchRoute(parsed.path, pages);
+  if (!match) return;
+  return {
+    ...match,
+    query: parsed.target.searchParams,
+    href: parsed.resolvedHref,
   };
 }
 
@@ -381,6 +391,35 @@ export function allowedDownloadHref(base: string, href: string | undefined) {
   return (
     (configured.absolute ? configured.origin : "") + target.pathname + suffix
   );
+}
+
+/** Allows only the app's authenticated file-content download handler within the active space scope. */
+export function allowedFileContentHref(
+  base: string,
+  navigation: RouteNavigation,
+  href: string | undefined,
+  { namespace, spaceId, spaceSlug }: SceneScope,
+): string | undefined {
+  if (!href) return;
+  const parsed = parseBaseTarget(base, href, false);
+  if (
+    !parsed ||
+    parsed.path !== "/web/file-content" ||
+    parsed.target.hash !== "" ||
+    !navigation.permissions?.has("read_content") ||
+    !namespace ||
+    navigation.namespace !== namespace ||
+    !navigation.spaces?.some((space) => space.id === spaceId)
+  )
+    return;
+  const query = parsed.target.searchParams;
+  if (
+    query.get("namespace") !== namespace ||
+    query.get("space") !== spaceSlug ||
+    !query.get("file")
+  )
+    return;
+  return parsed.resolvedHref;
 }
 
 export function isPlainLinkClick(event: MouseEvent) {

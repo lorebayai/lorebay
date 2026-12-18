@@ -85,6 +85,15 @@ export function TaskClient({
           permissions: new Set([...(permissions ?? []), "write_content"]),
         }
       : scene.navigation;
+  const downloadUrl = (fileId: string) => {
+    const base = webBase.replace(/\/+$/u, "");
+    const params = new URLSearchParams({
+      namespace: scene.namespace,
+      space: scene.spaceSlug,
+      file: fileId,
+    });
+    return { url: `${base}/web/file-content?${params.toString()}` };
+  };
   return (
     <TaskPageView
       {...scene}
@@ -100,6 +109,7 @@ export function TaskClient({
             path: name,
           }),
         fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
+        downloadUrl,
       })}
       navigation={navigation}
       webBase={webBase}
@@ -150,7 +160,6 @@ export function TaskClient({
       stale={false}
       earlierVerdicts={[]}
       reviewers={[]}
-      tested={[]}
       documents={[]}
       planSheet=""
       previewFile={previewFile}
@@ -165,7 +174,6 @@ export function TaskClient({
       onAnswer={noop}
       onUndoAnswer={noop}
       onReview={noop}
-      onTest={noop}
     />
   );
 }
