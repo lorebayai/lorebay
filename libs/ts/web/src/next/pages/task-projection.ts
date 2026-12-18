@@ -107,6 +107,7 @@ function waitingLabel(
   const person = request.waits_on?.name;
   const firstName = person?.split(" ")[0] ?? person;
   return {
+    waitsOnYou,
     recipient: waitsOnYou ? "you" : (firstName ?? "Not assigned yet"),
     who: person,
     key: request.key,
@@ -125,7 +126,7 @@ function waitFact(
     id: `wait-${request.id}`,
     label: "Waiting on",
     value: hold.recipient,
-    sub: [hold.key, hold.kind, hold.age.replace(" ", "\u00a0")].join(" · "),
+    sub: [hold.key, hold.kind, `Asked ${hold.age} ago`].join(" · "),
     keepSub: true,
     who: hold.who,
   };
@@ -224,7 +225,7 @@ function waitingStatus(
   return {
     ...status,
     word: `Waiting on ${hold.recipient}`,
-    face: hold.recipient === "you" ? undefined : hold.who,
+    face: hold.waitsOnYou ? undefined : hold.who,
     why,
   };
 }

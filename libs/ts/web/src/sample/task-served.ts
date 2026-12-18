@@ -33,7 +33,7 @@ const workingScene: Scene = {
 
 const abandonedScene: Scene = {
   ...workingScene,
-  why: "Updated 5 h ago",
+  why: "Updated 5 hours ago",
 };
 
 const waitingHoldsScene: Scene = {
@@ -47,7 +47,7 @@ const waitingHoldsScene: Scene = {
       id: "wait-r-21",
       label: "Waiting on",
       value: "Priya",
-      sub: "R-21 · Approval · 4\u00a0hours",
+      sub: "R-21 · Approval · Asked 4 hours ago",
       keepSub: true,
       who: "Priya Nair",
     },

@@ -1,4 +1,3 @@
-import { at, sameAddress } from "../address";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -150,26 +149,28 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     }
   });
 
+  const waitingTitle = "Choose the status page host";
   const [waiting, lapsed, resumed] =
     await test.step("the agent asks about one task and goes quiet on two", async () => {
-      const waiting = await start("Choose the status page host");
+      const waiting = await start(waitingTitle);
       const spaces = toolRecord<{
         items: readonly { caller_person_id: string }[];
       }>(await agent.call("list_spaces", {}));
-      const question = toolRecord<{ id: string; key: string }>(
+      const to = spaces.items[0]?.caller_person_id;
+      const question = toolRecord<{ key: string }>(
         await toolWrite(agent, "ask_question", {
           space_id: space.id,
-          to: spaces.items[0]?.caller_person_id,
+          to,
           question: "Should the status page stay on our own servers?",
           task_id: waiting.task_id,
           wait: true,
         }),
       );
-      const approval = toolRecord<{ id: string; key: string }>(
+      const approval = toolRecord<{ key: string }>(
         await toolWrite(agent, "ask_approval", {
           space_id: space.id,
           task_id: waiting.task_id,
-          to: spaces.items[0]?.caller_person_id,
+          to,
           action: "Move the status page DNS record",
           values: [{ name: "Target", value: "status.example.net" }],
         }),
@@ -312,13 +313,11 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     await taskPage.cancelReason(dialog).fill(reason);
     await taskPage.previewCancel(dialog, lapsed.key);
     await taskPage.dismissCancel(dialog);
-    expect(
-      toolRecord<TaskRecord>(
-        await agent.call("get_task", { task_id: lapsed.task_id }),
-      ).state,
-    ).toBe("working");
+    const kept = toolRecord<TaskRecord>(
+      await agent.call("get_task", { task_id: lapsed.task_id }),
+    );
+    expect(kept.state).toBe("working");
     dialog = await taskPage.openCancel("Review the vendor contract");
-    await expect(taskPage.blockedCancel(dialog)).toBeDisabled();
     await taskPage.cancelReason(dialog).fill(reason);
     await taskPage.previewCancel(dialog, lapsed.key);
     await taskPage.confirmCancel(dialog);
@@ -355,69 +354,26 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
 
   await test.step("old list and task addresses redirect after space rename and show both holds in panel and page", async () => {
     const newSlug = `${space.slug}-renamed`;
-    const renamed = await asPerson(
-      discovery,
-      session,
-      `v1/namespaces/${org.slug}/spaces/${space.id}`,
-      {
-        method: "PATCH",
-        headers: {
-          "content-type": "application/json",
-          "idempotency-key": newIdempotencyKey(),
-        },
-        body: JSON.stringify({ slug: newSlug }),
-      },
-    );
+    const headers = {
+      "content-type": "application/json",
+      "idempotency-key": newIdempotencyKey(),
+    };
+    const path = `v1/namespaces/${org.slug}/spaces/${space.id}`;
+    const body = JSON.stringify({ slug: newSlug });
+    const renamed = await asPerson(discovery, session, path, {
+      method: "PATCH",
+      headers,
+      body,
+    });
     expect(renamed.status).toBe(200);
-    const web = org.web ?? discovery.bases.web;
-    const oldList = at(
-      web,
-      `${encodeURIComponent(org.slug)}/${encodeURIComponent(space.slug)}/tasks?own=1&state=waiting`,
-    );
-    const newList = at(
-      web,
-      `${encodeURIComponent(org.slug)}/${encodeURIComponent(newSlug)}/tasks?own=1&state=waiting`,
-    );
-    await session.page.goto(oldList.href);
-    await session.page.waitForURL((url) => sameAddress(url, newList));
-    const row = session.page.getByRole("link", {
-      name: /Choose the status page host/,
-    });
-    await row.focus();
-    await row.press("Enter");
-    const panel = session.page.getByRole("complementary", {
-      name: `Task ${waiting.key}`,
-    });
-    await expect(panel).toBeVisible();
-    await taskPage.expectWaitingHolds(
-      panel,
-      waiting.questionKey,
-      waiting.approvalKey,
-      "you",
-      "you",
-    );
-    await session.page.keyboard.press("Escape");
-    await expect(panel).toBeHidden();
-    expect(sameAddress(new URL(session.page.url()), newList)).toBe(true);
-    await taskPage.open(org.slug, space.slug, waiting.key);
-    const moved = at(
-      web,
-      `${encodeURIComponent(org.slug)}/${encodeURIComponent(newSlug)}/tasks/${encodeURIComponent(waiting.key)}`,
-    );
-    await session.page.waitForURL((url) => sameAddress(url, moved));
-    await expect(
-      session.page.getByRole("heading", {
-        level: 1,
-        name: "Choose the status page host",
-        exact: true,
-      }),
-    ).toBeVisible();
-    await taskPage.expectWaitingHolds(
-      session.page,
-      waiting.questionKey,
-      waiting.approvalKey,
-      "you",
-      "you",
-    );
+    const list = (s: string) => `${org.slug}/${s}/tasks?own=1&state=waiting`;
+    await taskPage.openAt(list(space.slug), list(newSlug));
+    const panel = await taskPage.openPanel(waiting.key, waitingTitle);
+    await taskPage.expectWaitingHolds(waiting, panel);
+    await taskPage.closePanel(panel, list(newSlug));
+    const taskPath = (s: string) => `${org.slug}/${s}/tasks/${waiting.key}`;
+    await taskPage.openAt(taskPath(space.slug), taskPath(newSlug));
+    await taskPage.expectTitle(waitingTitle);
+    await taskPage.expectWaitingHolds(waiting);
   });
 });

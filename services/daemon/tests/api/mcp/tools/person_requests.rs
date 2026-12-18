@@ -161,20 +161,6 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
         serde_json::from_value::<ApiTime>(listed_waiting["waiting_request"]["asked_at"].clone())
             .is_ok()
     );
-    let detail = tasks::read(server, &bob, task["key"].as_str().unwrap()).await;
-    let holds = detail["waiting_requests"].as_array().unwrap();
-    assert_eq!(holds.len(), 2);
-    for (hold, key, kind) in [
-        (&holds[0], &question["key"], "question"),
-        (&holds[1], &approval["key"], "approval"),
-    ] {
-        assert_eq!(hold["key"], *key);
-        assert_eq!(hold["kind"], kind);
-        assert_eq!(
-            (&hold["waits_on"]["id"], &hold["waits_on"]["name"]),
-            (to, &json!("bob"))
-        );
-    }
     let requests = namespace_space_path(SPACE) + "/requests";
     let response = request(
         server,

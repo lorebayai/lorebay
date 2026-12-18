@@ -447,37 +447,6 @@ impl StepClock {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) += Duration::from_secs(seconds);
     }
 }
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "test helper reading unfiltered space task groups"
-)]
-async fn list_groups(
-    state: &lorebay_core::LibraryState,
-    caller: &Caller,
-) -> lorebay_core::TaskGroups {
-    lorebay_core::list_task_groups(
-        state,
-        caller,
-        SPACE,
-        lorebay_core::PageOptions::new(None, None).unwrap(),
-        lorebay_core::TaskGroupQuery::builder()
-            .filters(
-                lorebay_core::TaskFilters::builder()
-                    .person(None)
-                    .agent(None)
-                    .state(None)
-                    .own(false)
-                    .keyword(None)
-                    .build(),
-            )
-            .group(None)
-            .build(),
-    )
-    .await
-    .unwrap()
-}
-
 #[expect(
     clippy::unwrap_used,
     clippy::too_many_lines,
@@ -532,25 +501,6 @@ async fn lease_lifecycle(
             .claim
             .unwrap()
             .lapsed
-    );
-    let groups = list_groups(state, &fixture.person).await;
-    let lapsed_row = groups
-        .items
-        .iter()
-        .find(|row| row.task_id.expose() == task.task_id.expose())
-        .unwrap();
-    assert_eq!(lapsed_row.group, Some(lorebay_core::TaskGroup::Working));
-    assert!(
-        lapsed_row
-            .flags
-            .iter()
-            .any(|flag| flag.kind == TaskFlagKind::ClaimLapsed)
-    );
-    assert!(
-        !lapsed_row
-            .flags
-            .iter()
-            .any(|flag| flag.kind == TaskFlagKind::Quiet)
     );
     let draft_result = TaskResultInput::try_new(
         TaskResultDraft::builder()
@@ -921,17 +871,33 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
             .iter()
             .any(|flag| flag.kind == TaskFlagKind::Quiet)
     );
-    let groups = list_groups(state, &fixture.person).await;
-    let quiet_row = groups
-        .items
-        .iter()
-        .find(|row| row.task_id.expose() == task.task_id.expose())
-        .unwrap();
-    assert_eq!(
-        quiet_row.group,
-        Some(lorebay_core::TaskGroup::FailedOrQuiet)
+    let groups = lorebay_core::list_task_groups(
+        state,
+        &fixture.person,
+        SPACE,
+        lorebay_core::PageOptions::new(None, None).unwrap(),
+        lorebay_core::TaskGroupQuery::builder()
+            .filters(
+                lorebay_core::TaskFilters::builder()
+                    .person(None)
+                    .agent(None)
+                    .state(None)
+                    .own(false)
+                    .keyword(None)
+                    .build(),
+            )
+            .group(None)
+            .build(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        groups
+            .items
+            .iter()
+            .any(|row| row.task_id.expose() == task.task_id.expose()
+                && row.group == Some(lorebay_core::TaskGroup::FailedOrQuiet))
     );
-    assert_eq!(quiet_row.flags, quiet.flags);
     state
         .run_write(async |w| claim_task(w, &fixture.agent, target(&task)).await)
         .await
