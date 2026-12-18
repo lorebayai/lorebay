@@ -1,3 +1,4 @@
+import { at } from "../address";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -5,6 +6,7 @@ import {
   cliRecord,
   cliRefusal,
   cliSignInNeeds,
+  createEntry as writeKnowledgeEntry,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -16,7 +18,10 @@ import {
   type RequestRecord,
   type TaskRecord,
 } from "../flows";
+import { KnowledgePage } from "../pages/knowledge";
+import { expectGenericPage, expectLinkNotice } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
+import { SpaceMembersPage } from "../pages/space-members";
 import { loginOf } from "../target";
 
 test("core/spaces/spaces: Give each person the right Space role", async ({
@@ -52,11 +57,10 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   const owners = await signIn(org, owner);
   const members = await test.step("the member signs in on the web", () =>
     signIn(org, member));
+  const spaceName = `Roles ${owner.username}`;
   const { space, reviewer } =
     await test.step("a viewer joins the Space and connects Reviewer", async () => {
-      const space = await spaceWith(owners, `Roles ${owner.username}`, [
-        [member, "viewer"],
-      ]);
+      const space = await spaceWith(owners, spaceName, [[member, "viewer"]]);
       const reviewer = await connect(org, member, "Reviewer");
       await joinSpace(members, reviewer, space, "Reviewer");
       return { space, reviewer };
@@ -119,6 +123,26 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       }),
     );
   });
+
+  if (test.needs("surface.space_settings")) {
+    await test.step("a viewer sees no space settings, while an owner opens them", async () => {
+      const web = org.web ?? discovery.bases.web;
+      await members.page.goto(
+        at(web, `${org.slug}/${space.slug}/settings`).href,
+      );
+      await expectGenericPage(members.page);
+      await owners.page.goto(
+        at(web, `${org.slug}/${space.slug}/settings`).href,
+      );
+      await expect(
+        owners.page.getByRole("heading", {
+          level: 1,
+          name: "Space settings",
+          exact: true,
+        }),
+      ).toBeVisible();
+    });
+  }
 
   await test.step("a contributor proposes Knowledge", async () => {
     await setRole("contributor");
@@ -217,31 +241,319 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   };
   await test.step("becoming a Viewer ends the sponsored agent's work", async () => {
     const work = await seedWork("demotion", "done");
-    const sponsor = await setRole("viewer");
+    const sponsor = cliRecord<{ name: string }>(
+      await owners.cli.run(
+        "member",
+        "change",
+        member.username,
+        "--role",
+        "contributor",
+        "--space",
+        space.slug,
+      ),
+    );
+    if (test.needs("surface.space_pages")) {
+      const membersPage = new SpaceMembersPage(
+        owners.page,
+        org.web ?? discovery.bases.web,
+      );
+      await membersPage.open(org.slug, space.slug);
+      await membersPage.openMember(sponsor.name);
+      await membersPage.chooseRole(sponsor.name, "Viewer");
+      await membersPage.expectViewerDialog(sponsor.name, "Reviewer", [
+        "1 task canceled",
+        "1 planned task returned to Planned",
+        "2 requests withdrawn",
+      ]);
+      await membersPage.confirmViewer(sponsor.name);
+    } else {
+      await setRole("viewer");
+    }
     await checkDeparture(
       work,
       `${sponsor.name} became a Viewer of Roles ${owner.username}`,
     );
   });
 
-  const access =
+  const { admin, access } =
     await test.step("an admin writes Knowledge directly", async () => {
-      await setRole("admin");
-      return cliRecord<EntryRecord>(await createEntry("access.md"));
+      const admin = await setRole("admin");
+      const access = cliRecord<EntryRecord>(await createEntry("access.md"));
+      if (test.needs("surface.space_pages")) {
+        const ownerRecord = await owners.cli.run(
+          "member",
+          "change",
+          owner.username,
+          "--role",
+          "owner",
+          "--space",
+          space.slug,
+        );
+        const ownerDisplayName = cliRecord<{ name: string }>(ownerRecord).name;
+        const adminMembersPage = new SpaceMembersPage(
+          members.page,
+          org.web ?? discovery.bases.web,
+        );
+        await adminMembersPage.open(org.slug, space.slug);
+        await adminMembersPage.expectAddPeoplePerson(ownerDisplayName);
+      }
+      return { admin, access };
     });
+
+  const web = org.web ?? discovery.bases.web;
+  const ownerKnowledge = new KnowledgePage(owners.page, web);
+  const memberKnowledge = new KnowledgePage(members.page, web);
+
+  if (test.needs("surface.space_pages")) {
+    await test.step("an owner browses Knowledge, edits directly, and reads older revisions and history", async () => {
+      await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/onboarding",
+        "Onboarding guide",
+        "# Onboarding\n\nComplete workspace setup first.",
+      );
+
+      await ownerKnowledge.openLanding(org.slug, space.slug);
+      await expect(
+        owners.page.getByRole("link", { name: /^Guides\b/ }),
+      ).toBeVisible();
+      await expect(
+        owners.page.getByRole("link", { name: /^Access\.md\b/i }),
+      ).toBeVisible();
+
+      await ownerKnowledge.openFolder("Guides", "guides");
+      await expect(
+        owners.page.getByRole("link", { name: /^Onboarding\b/ }),
+      ).toBeVisible();
+
+      await ownerKnowledge.openEntry("Onboarding", "guides/onboarding");
+      await expect(
+        owners.page.getByText("Complete workspace setup first."),
+      ).toBeVisible();
+
+      await ownerKnowledge.editBody(
+        "Onboarding",
+        "# Onboarding\n\nComplete workspace setup and tour the library.",
+        "Publish",
+      );
+      await expect(
+        owners.page.getByText("Complete workspace setup and tour the library."),
+      ).toBeVisible();
+
+      await ownerKnowledge.openEntryVersion(
+        org.slug,
+        space.slug,
+        "guides/onboarding",
+        1,
+      );
+      await expect(
+        owners.page.getByText("Version 1. Version 2 is in force."),
+      ).toBeVisible();
+      await expect(
+        owners.page.getByText("Complete workspace setup first."),
+      ).toBeVisible();
+      await ownerKnowledge.expectNoEdit("Onboarding");
+
+      await owners.page
+        .getByRole("link", { name: "View current version", exact: true })
+        .click();
+      await expect(owners.page).toHaveURL(/\/guides\/onboarding$/);
+      await expect(
+        owners.page.getByText("Complete workspace setup and tour the library."),
+      ).toBeVisible();
+      await ownerKnowledge.openHistory("Onboarding");
+      await expect(
+        owners.page.getByRole("button", { name: /^v2\b/ }),
+      ).toBeVisible();
+      await owners.page.getByRole("button", { name: /^v1\b/ }).click();
+      await expect(owners.page).toHaveURL(/\/history\?r=1$/);
+
+      await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/history",
+        "Release history notes",
+        "# Release history notes\n\nEarlier workspace changes live here.",
+      );
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "history").href,
+      );
+      await expect(
+        owners.page.getByText("Earlier workspace changes live here."),
+      ).toBeVisible();
+
+      const ruleEntry = await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/session-rule",
+        "Session rule",
+        "# Session rule\n\nCheck space guidelines before writing.",
+      );
+      cliRecord(
+        await owners.cli.run(
+          "knowledge",
+          "rule",
+          ruleEntry.key,
+          "--space",
+          space.slug,
+          "--version",
+          "1",
+          "--rule",
+          "true",
+        ),
+      );
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "session-rule")
+          .href,
+      );
+      await expect(
+        owners.page.getByText(
+          `Agents read this in full at the start of every session in ${spaceName}.`,
+        ),
+      ).toHaveCount(1);
+      await ownerKnowledge.editBody(
+        "Session rule",
+        "# Session rule\n\nCheck space guidelines and confirm formatting before writing.",
+        "Publish",
+      );
+      await expect(
+        owners.page.getByText(
+          "Check space guidelines and confirm formatting before writing.",
+        ),
+      ).toBeVisible();
+
+      const movable = await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/movable",
+        "Movable notes",
+        "# Movable notes\n\nInitial location text.",
+      );
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "movable").href,
+      );
+      await ownerKnowledge.openEntryAction("Movable", "Edit entry");
+      await owners.page
+        .getByRole("radio", { name: "Write", exact: true })
+        .click();
+      await owners.page
+        .getByRole("textbox", { name: "Body", exact: true })
+        .fill("# Movable notes\n\nDraft edited before move.");
+      cliRecord(
+        await owners.cli.run(
+          "knowledge",
+          "move",
+          movable.id,
+          "--space",
+          space.slug,
+          "--to",
+          "guides/moved-archive",
+        ),
+      );
+      await writeKnowledgeEntry(
+        owners,
+        space,
+        "guides/movable",
+        "Replacement notes",
+        "# Replacement notes\n\nFresh entry at old path.",
+      );
+      await owners.page
+        .getByRole("button", { name: "Publish", exact: true })
+        .click();
+      await owners.page
+        .getByRole("region", { name: "Publish this change?", exact: true })
+        .getByRole("button", { name: "Publish", exact: true })
+        .click();
+      await expect(
+        owners.page.getByRole("heading", {
+          name: "Entry changed since you opened it",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await owners.page.goto(
+        ownerKnowledge.address(org.slug, space.slug, "guides", "movable").href,
+      );
+      await expect(
+        owners.page.getByText("Fresh entry at old path."),
+      ).toBeVisible();
+    });
+
+    await test.step("a contributor proposes an edit on Knowledge and a viewer sees no edit", async () => {
+      await setRole("contributor");
+      await members.page.goto(
+        memberKnowledge.address(org.slug, space.slug, "guides", "onboarding")
+          .href,
+      );
+      await expect(
+        members.page.getByText(
+          "Complete workspace setup and tour the library.",
+        ),
+      ).toBeVisible();
+      await memberKnowledge.editBody(
+        "Onboarding",
+        "# Onboarding\n\nComplete workspace setup and check space policies.",
+        "Ask for approval",
+      );
+      await expect(
+        members.page
+          .getByRole("status")
+          .filter({ hasText: /sent for approval/i }),
+      ).toBeVisible();
+
+      await setRole("viewer");
+      await members.page.goto(
+        memberKnowledge.address(org.slug, space.slug, "guides", "onboarding")
+          .href,
+      );
+      await expect(
+        members.page.getByText(
+          "Complete workspace setup and tour the library.",
+        ),
+      ).toBeVisible();
+      await memberKnowledge.expectNoEdit("Onboarding");
+
+      await setRole("admin");
+    });
+  } else {
+    await test.step("the unreleased Knowledge page shows the link notice", async () => {
+      await owners.page.goto(ownerKnowledge.address(org.slug, space.slug).href);
+      await expectLinkNotice(owners.page);
+    });
+  }
 
   await test.step("a removed person can't read or write the space", async () => {
     const work = await seedWork("removal", "working");
-    cliRecord(
-      await owners.cli.run(
-        "member",
-        "remove",
-        member.username,
-        "--yes",
-        "--space",
-        space.slug,
-      ),
-    );
+    if (test.needs("surface.space_pages")) {
+      const membersPage = new SpaceMembersPage(
+        owners.page,
+        org.web ?? discovery.bases.web,
+      );
+      await membersPage.open(org.slug, space.slug);
+      await membersPage.openMember(admin.name);
+      await membersPage.startRemove(admin.name, spaceName);
+      await membersPage.expectRemoveDialog(admin.name, "Reviewer");
+      await membersPage.keepMember(admin.name);
+      await membersPage.expectMemberListed(admin.name);
+      await membersPage.startRemove(admin.name, spaceName);
+      await membersPage.expectRemoveDialog(admin.name, "Reviewer");
+      await membersPage.confirmRemove(admin.name);
+      await membersPage.expectRemovedReceipt(admin.name, spaceName);
+      await membersPage.filterFormer();
+      await membersPage.expectMemberListed(admin.name);
+      await membersPage.expectFormerAgent("Reviewer");
+    } else {
+      cliRecord(
+        await owners.cli.run(
+          "member",
+          "remove",
+          member.username,
+          "--yes",
+          "--space",
+          space.slug,
+        ),
+      );
+    }
     await checkDeparture(work, "disconnected by Lorebay");
     // TODO(#566): Check that a removed member can still find the Open Space.
     cliRefusal(

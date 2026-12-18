@@ -1,0 +1,165 @@
+import { z } from "zod";
+
+import { endpoint } from "./endpoint";
+
+const scope = z.object({ namespace: z.string(), space: z.string() });
+const memberScope = scope.extend({ member: z.string() });
+
+export const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
+export type SpaceMemberRole = z.infer<typeof spaceRole>;
+
+const writeOutcome = z.enum(["done", "partly_done", "waiting"]);
+const timestamp = z.string();
+
+const formerSpan = z.object({
+  joined_at: timestamp,
+  left_at: timestamp,
+});
+
+export const spaceMemberAgent = z.object({
+  kind: z.string(),
+  agent: z.object({
+    id: z.string(),
+    name: z.string(),
+  }),
+  role: spaceRole,
+  state: z.enum(["active", "pending"]).optional(),
+  joined_at: timestamp.nullable(),
+  former: formerSpan.optional(),
+});
+
+export type SpaceMemberAgent = z.infer<typeof spaceMemberAgent>;
+
+export const spaceMemberGroup = z.object({
+  kind: z.string(),
+  person: z.object({
+    id: z.string(),
+    username: z.string(),
+    name: z.string(),
+  }),
+  role: spaceRole,
+  joined_at: timestamp,
+  former: formerSpan.optional(),
+  agents: z.array(spaceMemberAgent),
+});
+
+export type SpaceMemberGroup = z.infer<typeof spaceMemberGroup>;
+
+const roleCounts = z.object({
+  owner: z.number().int().nonnegative(),
+  admin: z.number().int().nonnegative(),
+  contributor: z.number().int().nonnegative(),
+  viewer: z.number().int().nonnegative(),
+});
+
+export const spaceMembersPage = z.object({
+  items: z.array(spaceMemberGroup),
+  counts: z.object({
+    people: z.number().int().nonnegative(),
+    agents: z.number().int().nonnegative(),
+    by_role: roleCounts,
+  }),
+  next_cursor: z.string().nullable(),
+});
+
+export type SpaceMembersPage = z.infer<typeof spaceMembersPage>;
+
+const memberWriteAnswer = z.object({
+  outcome: writeOutcome,
+  type: z.enum(["human", "agent"]),
+  username: z.string(),
+  name: z.string(),
+  role: spaceRole,
+  agent_name: z.string().optional(),
+  agent_id: z.string().optional(),
+});
+
+export type SpaceMemberWrite = z.infer<typeof memberWriteAnswer>;
+
+export const listMembers = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/members",
+  input: scope.extend({
+    limit: z.literal(100),
+    cursor: z.string().optional(),
+    former: z.boolean().optional(),
+  }),
+  answer: spaceMembersPage,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const spaceRequestSummary = z.object({
+  id: z.string(),
+  key: z.string().nullable(),
+  kind: z.string(),
+  status: z.string(),
+  requester_agent_id: z.string().nullable(),
+  waits_on: z
+    .object({
+      id: z.string(),
+      username: z.string().optional(),
+      name: z.string(),
+    })
+    .nullable(),
+  task: z
+    .object({
+      task_id: z.string(),
+      key: z.string(),
+    })
+    .nullable(),
+});
+
+export type SpaceRequestSummary = z.infer<typeof spaceRequestSummary>;
+
+export const listSpaceRequests = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests",
+  input: scope.extend({
+    status: z.string().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(spaceRequestSummary),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const addMember = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/members",
+  input: scope.extend({
+    person: z.string(),
+    role: spaceRole,
+  }),
+  answer: memberWriteAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const changeMember = endpoint({
+  method: "PATCH",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
+  input: memberScope.extend({
+    role: spaceRole,
+  }),
+  answer: memberWriteAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const removeMember = endpoint({
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
+  input: memberScope.extend({
+    confirm: z.boolean(),
+  }),
+  answer: z.object({
+    outcome: writeOutcome,
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});

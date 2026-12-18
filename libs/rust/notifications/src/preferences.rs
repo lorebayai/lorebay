@@ -5,7 +5,9 @@ use chrono::{DateTime, Utc};
 use lorebay_database::{Database, WriteError};
 use lorebay_types::Surface;
 use sea_orm::{ConnectionTrait, DbErr, Set};
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::entity::notification_preference::ActiveModel;
@@ -25,7 +27,8 @@ pub struct NotificationPreferences {
     pub waiting_on_you: Choice,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Choice {
     Off,
     #[default]

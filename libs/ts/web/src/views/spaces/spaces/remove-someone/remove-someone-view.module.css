@@ -8,10 +8,27 @@
 .agentEffect {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
   gap: var(--space-2xs) var(--space-sm);
   min-inline-size: 0;
   overflow-wrap: normal;
+}
+
+.agentRoleOutcome {
+  margin-inline-start: auto;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.requestLines {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .preview {
@@ -37,7 +54,15 @@
 }
 
 .agentEffects {
+  display: grid;
+  gap: var(--space-2xs);
   margin-block-start: var(--space-2xs);
+}
+
+.effectLine {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .consequenceGroup > summary {

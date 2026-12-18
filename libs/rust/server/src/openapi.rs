@@ -9,7 +9,8 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::OpenApi as DeriveOpenApi;
 use utoipa::openapi::path::Operation;
-use utoipa::openapi::{InfoBuilder, OpenApi, Server};
+use utoipa::openapi::security::SecurityRequirement;
+use utoipa::openapi::{InfoBuilder, OpenApi, RefOr, Schema, Server};
 
 use crate::{HostRoute, Listener, ServerError};
 
@@ -54,6 +55,7 @@ pub(crate) fn documents(
     if let Some(host) = host {
         document.merge(host.clone());
     }
+    strip_closed_notification_settings(&mut document, released);
     document.info = InfoBuilder::new()
         .title(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
@@ -65,9 +67,7 @@ pub(crate) fn documents(
     let full = filter_openapi(&document, |path, method, _| {
         path.is_none_or(|path| match host_route(routes, path) {
             Some(route) => host_released(route, path, method, released),
-            None => core_surfaces(path, method)
-                .iter()
-                .all(|surface| released.contains(Surface(surface))),
+            None => core_route_released(path, method, released),
         })
     });
     let mut public = filter_openapi(&full, |path, _, operation| {
@@ -94,6 +94,67 @@ pub(crate) fn reference<S: Clone + Send + Sync + 'static>(document: OpenApi) -> 
 #[openapi(paths(crate::discovery::get_discovery, reference))]
 struct ServerDocument;
 
+fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
+    if path == "/v1/me/notification-settings" && method == "patch" {
+        return released.contains(Surface("web_api"))
+            && (released.contains(Surface("notifications"))
+                || released.contains(Surface("unsubscribe")));
+    }
+    core_surfaces(path, method)
+        .iter()
+        .all(|surface| released.contains(Surface(surface)))
+}
+
+fn strip_closed_notification_settings(document: &mut OpenApi, released: &Released) {
+    let notifications = released.contains(Surface("notifications"));
+    let unsubscribe = released.contains(Surface("unsubscribe"));
+    if notifications == unsubscribe {
+        return;
+    }
+    let Some(operation) = document
+        .paths
+        .paths
+        .get_mut("/v1/me/notification-settings")
+        .and_then(|item| item.patch.as_mut())
+    else {
+        return;
+    };
+    let empty_security = SecurityRequirement::default();
+    if let Some(security) = &mut operation.security {
+        security.retain(|req| {
+            let anonymous = req == &empty_security;
+            (anonymous && unsubscribe) || (!anonymous && notifications)
+        });
+    }
+    let keep_index = usize::from(!notifications);
+    if let Some(RefOr::T(body)) = &mut operation.request_body {
+        body.description = Some(if notifications {
+            "Send signed notification settings fields with a bearer token.".to_owned()
+        } else {
+            "Send only unsubscribe_token without Authorization.".to_owned()
+        });
+        if let Some(RefOr::T(media)) = body.content.get_mut("application/json")
+            && let Some(schema) = &mut media.schema
+        {
+            narrow_one_of(schema, keep_index);
+        }
+    }
+    if let Some(RefOr::T(ok)) = operation.responses.responses.get_mut("200")
+        && let Some(RefOr::T(media)) = ok.content.get_mut("application/json")
+        && let Some(schema) = &mut media.schema
+    {
+        narrow_one_of(schema, keep_index);
+    }
+}
+
+fn narrow_one_of(schema: &mut RefOr<Schema>, index: usize) {
+    if let RefOr::T(Schema::OneOf(one_of)) = schema
+        && let Some(selected) = one_of.items.get(index).cloned()
+    {
+        *schema = selected;
+    }
+}
+
 fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
         "/v1/namespaces/{namespace}/changes"
@@ -102,6 +163,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/spaces/{space}/viewers" => &["web_api", "presence"],
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
+        "/v1/me/notification-settings" => &["web_api", "notifications"],
         "/v1/me/profile" => &["web_api", "profile"],
         "/v1/me/sessions" if method == "get" => &["web_api", "sign_in_security"],
         "/v1/me/sessions/{session}" => &["web_api", "sign_in", "sign_in_security"],

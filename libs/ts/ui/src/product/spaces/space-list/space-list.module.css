@@ -579,7 +579,8 @@
   white-space: normal;
 }
 @container rows (width < 560px) {
-  .row[data-wrap-reason] .rowButton {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end]))
+    .rowButton {
     grid-template-columns:
       32px minmax(0, 1fr) var(--row-compact-figure, var(--row-default-figure))
       var(--row-arrow-width, var(--space-icon-sm));
@@ -588,35 +589,39 @@
     padding-inline: calc(var(--space-sm) + var(--row-indent, 0px))
       var(--space-sm);
   }
-  .row[data-wrap-reason] .rowButton:not(:has(> .mark)) {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end]))
+    .rowButton:not(:has(> .mark)) {
     grid-template-rows: auto auto 0;
   }
-  .row[data-wrap-reason] .rowText {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .rowText {
     display: contents;
   }
-  .row[data-wrap-reason] .rowTitle {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .rowTitle {
     grid-area: 1 / 2;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: normal;
     overflow-wrap: normal;
   }
-  .row[data-wrap-reason] .rowButton > .mark {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end]))
+    .rowButton
+    > .mark {
     grid-area: 3 / 2;
     align-self: start;
   }
-  .row[data-wrap-reason] .reason {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .reason {
     grid-area: 2 / 2;
   }
-  .row[data-wrap-reason] .leading,
-  .row[data-wrap-reason] .rowFigure,
-  .row[data-wrap-reason] .chevron {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .leading,
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .rowFigure,
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .chevron {
     grid-row: 1 / span 3;
   }
-  .row[data-wrap-reason] .rowFigure {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end]))
+    .rowFigure {
     grid-column: 3;
   }
-  .row[data-wrap-reason] .chevron {
+  .row[data-wrap-reason]:not(:where([data-row-role][data-keep-end])) .chevron {
     grid-column: 4;
   }
 }

@@ -169,6 +169,7 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "knowledge",
     "member",
     "not_found",
+    "notifications",
     "person",
     "person_request",
     "profile",
