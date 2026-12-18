@@ -2197,14 +2197,14 @@ export const QuestionCustomAnswerError: Story = {
       await page.findByRole("button", { name: /Write my own answer/u }),
     );
     const box = await page.findByRole("textbox");
-    await userEvent.type(box, "Hold launch until billing audit clears.");
+    await userEvent.type(box, "Hold launch until support sign-off clears.");
     await userEvent.click(
       await page.findByRole("button", { name: "Send answer" }),
     );
     await expect(
       await page.findByText("Temporary outage. Try again."),
     ).toBeVisible();
-    await expect(box).toHaveValue("Hold launch until billing audit clears.");
+    await expect(box).toHaveValue("Hold launch until support sign-off clears.");
   },
 };
 
@@ -2225,14 +2225,14 @@ export const QuestionCustomAnswerErrorPhone: Story = {
       await page.findByRole("button", { name: /Write my own answer/u }),
     );
     const box = await page.findByRole("textbox");
-    await userEvent.type(box, "Hold launch until billing audit clears.");
+    await userEvent.type(box, "Hold launch until support sign-off clears.");
     await userEvent.click(
       await page.findByRole("button", { name: "Send answer" }),
     );
     await expect(
       await page.findByText("Temporary outage. Try again."),
     ).toBeVisible();
-    await expect(box).toHaveValue("Hold launch until billing audit clears.");
+    await expect(box).toHaveValue("Hold launch until support sign-off clears.");
   },
 };
 
