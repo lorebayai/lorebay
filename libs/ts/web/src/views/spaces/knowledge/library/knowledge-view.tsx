@@ -4,7 +4,10 @@ import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { routePath } from "../../../../routes";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   routeIsVisible,
@@ -56,6 +59,7 @@ import {
   knowledgeHref,
   levelsAt,
   searchKnowledge,
+  syntheticRulesFolderId,
   type Entry,
   type Folder,
   type Location,
@@ -74,6 +78,7 @@ export interface KnowledgeViewProps extends SceneNavigation {
   canEdit: boolean;
   canFix: boolean;
   canSeeProposed?: boolean;
+  activity?: boolean;
   edge?: string;
   empty?: boolean;
   canCopyPrompt?: boolean;
@@ -195,8 +200,8 @@ function KnowledgeLibrary(
     onHealth,
     onReview,
     onFix,
+    activity = true,
   } = props;
-  const activity = true;
   const searchable = isReleased("knowledge_search", navigation.released);
   const shownQuery = searchable ? query : "";
   const order = location.order ?? "name";
@@ -274,7 +279,9 @@ function KnowledgeLibrary(
     record?: Entry,
   ) {
     const rulesFolder =
-      !record && targetPath.length === 1 && targetPath[0] === "rules";
+      !record &&
+      targetPath.length === 1 &&
+      targetPath[0] === syntheticRulesFolderId;
     return allowedRouteHref(
       webBase,
       navigation,
@@ -419,7 +426,7 @@ function KnowledgeLibrary(
     asOf,
     availableEntries,
   };
-  const limit = at.id === "rules" && (
+  const limit = at.id === syntheticRulesFolderId && (
     <RulesLimit
       count={entryCount(at)}
       percent={props.ruleUse}
@@ -603,15 +610,17 @@ function KnowledgeLibrary(
     const { entries, fresh, daily } = folderNumbers(folder);
     const facts: Fact[] = [{ label: "Entries", value: entries }];
     if (fresh > 0) facts.push({ label: "New", value: fresh });
-    facts.push({
-      label: "Agent reads, 14 days",
-      value: daily
-        .reduce((total, count) => total + count, 0)
-        .toLocaleString("en-US"),
-      figure: (
-        <DailyBars counts={daily} variant={isPhone ? "phone" : "cover"} />
-      ),
-    });
+    if (activity) {
+      facts.push({
+        label: "Agent reads, 14 days",
+        value: daily
+          .reduce((total, count) => total + count, 0)
+          .toLocaleString("en-US"),
+        figure: (
+          <DailyBars counts={daily} variant={isPhone ? "phone" : "cover"} />
+        ),
+      });
+    }
     return <FactList facts={facts} phone={isPhone} variant="cover" />;
   };
 
@@ -750,7 +759,11 @@ function KnowledgeLibrary(
       onOrder={(next) => {
         onLocation({ ...location, order: next });
       }}
-      fixCount={!listBlocked && !path.length && !entry ? counts.fix : undefined}
+      fixCount={
+        !listBlocked && activity && !path.length && !entry
+          ? counts.fix
+          : undefined
+      }
       onReview={() => {
         onReview();
       }}
@@ -1036,11 +1049,13 @@ function KnowledgeLibrary(
                     >
                       {numbers(at)}
                     </Cover>
-                    <ReadMost
-                      entries={entriesIn(at)}
-                      hue={at.hue}
-                      onEntry={onEntry}
-                    />
+                    {activity && (
+                      <ReadMost
+                        entries={entriesIn(at)}
+                        hue={at.hue}
+                        onEntry={onEntry}
+                      />
+                    )}
                     {!entryCount(at) && !at.folders.length && (
                       <p className={styles.note}>This folder is empty.</p>
                     )}
@@ -1058,17 +1073,19 @@ function KnowledgeLibrary(
         canEdit &&
         canWrite &&
         props.entryEditDock && (
-          <Dock>
-            <Button
-              size="touch"
-              variant="primary"
-              onClick={() => {
-                onAction("/edit");
-              }}
-            >
-              Edit
-            </Button>
-          </Dock>
+          <PhoneWorkspaceFooter>
+            <Dock>
+              <Button
+                size="touch"
+                variant="primary"
+                onClick={() => {
+                  onAction("/edit");
+                }}
+              >
+                Edit
+              </Button>
+            </Dock>
+          </PhoneWorkspaceFooter>
         )}
       {phone && pendingReview && (
         <KnowledgeWaiting

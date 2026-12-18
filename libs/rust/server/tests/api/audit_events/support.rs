@@ -10,8 +10,8 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, state as auth_state};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Caller, CallerResolver, Event, EventLog, EventWake, FactName,
-    OrgRole, Position as EventPosition, RecordRef, Refs, TARGET_PUBLIC_ID, TaskTarget, TenantKind,
-    delete_agent_file, delete_task, keep_moment_facts, read_events,
+    NewTenant, OrgRole, Position as EventPosition, RecordRef, Refs, TARGET_PUBLIC_ID, TaskTarget,
+    TenantKind, delete_agent_file, delete_task, keep_moment_facts, read_events,
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_http::ListenerKind;
@@ -34,7 +34,7 @@ use crate::STARTUP_TIMEOUT;
 use crate::auth_boundary::{mounted_body, mounted_upload};
 use crate::helpers::{
     ConfigurableReadPolicy, Fixture, ReadPause, browser_session, host_job, join_space_agent,
-    json_call, mcp_tool_call, oauth_agent_connection, seed_library, sign_in_with,
+    json_call, mcp_tool_call, oauth_agent_connection, seed_library, seed_tenants, sign_in_with,
     users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, request_headers, serve};
@@ -108,10 +108,17 @@ pub struct ExpectedEvents {
 }
 
 pub async fn start_audited_server() -> AuditedWorld {
+    start_audited_server_with_tenants(Vec::new()).await
+}
+
+pub async fn start_audited_server_with_tenants(tenants: Vec<NewTenant>) -> AuditedWorld {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     fixture.config.audit = true;
     fixture.config.bases.web = Some(WEB_BASE.into());
+    if !tenants.is_empty() {
+        seed_tenants(&fixture, tenants).await.unwrap();
+    }
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",

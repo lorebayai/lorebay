@@ -6,6 +6,7 @@ import {
   countsFor,
   entryCount,
   listedEntries,
+  syntheticRulesFolderId,
   totalReads,
   type Entry,
   type Folder,
@@ -49,13 +50,14 @@ function knowledgeItems(
 ) {
   const children = [...folder.folders].sort(
     (a, b) =>
-      Number(b.id === "rules") - Number(a.id === "rules") || compareNames(a, b),
+      Number(b.id === syntheticRulesFolderId) -
+        Number(a.id === syntheticRulesFolderId) || compareNames(a, b),
   );
   const projectedRules =
     depth === 0
       ? new Set(
           folder.folders
-            .find(({ id }) => id === "rules")
+            .find(({ id }) => id === syntheticRulesFolderId)
             ?.entries.map(({ id }) => id),
         )
       : new Set<string>();

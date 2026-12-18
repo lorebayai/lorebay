@@ -130,6 +130,10 @@
   list-style: none;
 }
 
+.samples {
+  padding: var(--space-md) var(--space-md) 0;
+}
+
 .resultRows[data-phone] > li + li {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
@@ -247,12 +251,25 @@
   align-items: start;
   gap: var(--space-xs);
   padding: var(--space-sm);
+  border: var(--space-border) dashed var(--color-outline);
+  border-radius: var(--radius-md);
+  color: var(--color-on-surface-muted);
 }
 
 .exampleRow strong,
 .exampleRow small {
   display: block;
   overflow-wrap: anywhere;
+}
+
+.exampleRow strong {
+  font-weight: 500;
+}
+
+.exampleLabel {
+  display: block;
+  margin-block-end: 2px;
+  font: var(--type-label-sm);
 }
 
 .exampleRow small {

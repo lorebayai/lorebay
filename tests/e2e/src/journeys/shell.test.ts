@@ -363,6 +363,30 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             .first(),
         ).toBeVisible();
 
+        if (canReadPermissions && nonAdminSession) {
+          const created = await asPerson(
+            discovery,
+            nonAdminSession,
+            `v1/namespaces/${encodeURIComponent(org.slug)}/spaces`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "idempotency-key": newIdempotencyKey(),
+              },
+              body: JSON.stringify({ name: `Audit ${randomUUID()}` }),
+            },
+          );
+          await created.body?.cancel();
+          expect(created.status).toBe(201);
+          await expect(async () => {
+            await signedIn.reload();
+            await expect(
+              signedIn.getByText(/^\d+ events? in \d+ private spaces?$/),
+            ).toBeVisible({ timeout: 1000 });
+          }).toPass();
+        }
+
         await shell.usePhone();
         try {
           await expect(

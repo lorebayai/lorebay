@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Extension;
+use lorebay_core::{NewTenant, TenantDetails, TenantKind};
 use lorebay_http::ListenerKind;
 use sea_orm::sea_query::LockType;
 use serde_json::json;
@@ -30,7 +31,8 @@ use self::support::{
     AuditedWorld, ExpectedEvents, HostSetupIds, WEB_BASE, connect_agent, create_knowledge,
     create_space, create_task, delete_knowledge, json_get, personal_namespace_slug,
     propose_knowledge, raw_get, resolve_caller_for_token, seed_host_records, start_audited_server,
-    stop_server, upload_task_file, wait_for_events, wait_for_hidden_events, wait_for_items,
+    start_audited_server_with_tenants, stop_server, upload_task_file, wait_for_events,
+    wait_for_hidden_events, wait_for_items,
 };
 use crate::helpers::users_file_builder;
 
@@ -203,6 +205,39 @@ async fn list_audit_events_refuses_unauthorized_and_invalid_ranges() {
 
     assert_role_and_scope_refusals(&world, &agent_token).await;
     assert_validation_and_policy_refusals(&world).await;
+
+    world.shutdown().await;
+}
+
+#[tokio::test]
+async fn list_audit_events_refuses_another_orgs_log() {
+    let other_org = NewTenant::builder()
+        .kind(TenantKind::Org)
+        .creator_account_id(None)
+        .id(Uuid::now_v7().to_string())
+        .details(
+            TenantDetails::new("Other".into(), "other".to_owned().try_into().unwrap()).unwrap(),
+        )
+        .creator_person_id(Some(Uuid::now_v7().to_string()))
+        .build();
+    let world = start_audited_server_with_tenants(vec![other_org]).await;
+
+    for accept in ["", "Accept: text/csv\r\n"] {
+        let raw = raw_get(
+            world.internal,
+            "/v1/namespaces/other/audit-events",
+            &world.alice,
+            accept,
+        )
+        .await;
+        let refusal = mounted_body(&raw, 404);
+        assert_eq!(refusal["code"], "not_found.generic", "{refusal}");
+        assert_eq!(refusal["exit_code"], 4, "{refusal}");
+        assert_eq!(
+            refusal["detail"], "It doesn't exist or you don't have access.",
+            "{refusal}"
+        );
+    }
 
     world.shutdown().await;
 }
