@@ -128,13 +128,17 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
         )
       : null;
 
+  const namespaceName =
+    namespace.kind === "personal" && profile?.name
+      ? (profile.name.trim().split(/\s+/u)[0] ?? namespace.name)
+      : namespace.name;
   const frame: FrameData = {
     hostPages: host.routes.filter(
       (entry): entry is HostPageRoute => !("handler" in entry),
     ),
     namespace: {
-      name: namespace.name,
-      initial: initials(namespace.name, 1),
+      name: namespaceName,
+      initial: initials(namespaceName, 1),
       href: webAddress(
         host.bases,
         routePath("namespace", { namespace: namespace.slug }),

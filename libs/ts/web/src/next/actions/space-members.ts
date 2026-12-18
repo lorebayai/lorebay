@@ -284,6 +284,7 @@ export async function previewViewerRoleAction(
         ...remainingActive.flat(),
       ];
 
+      const claimed: { task: TaskSummary; holder: string }[] = [];
       for (const task of allActive) {
         if (task.state !== "working" && task.state !== "waiting") continue;
         const holder = task.holder_id ?? task.agent_id;
@@ -295,46 +296,63 @@ export async function previewViewerRoleAction(
           entry.tasks_canceled += 1;
           canceledTaskIds.set(task.task_id, holder);
         } else {
-          entry.planned_tasks_returned += 1;
+          claimed.push({ task, holder });
         }
       }
 
-      if (canceledTaskIds.size > 0) {
-        const plannedCursor =
-          firstTasks.groups?.find((group) => group.group === "planned")
-            ?.next_cursor ?? null;
-        const remainingPlanned = plannedCursor
+      const plannedCursor =
+        firstTasks.groups?.find((group) => group.group === "planned")
+          ?.next_cursor ?? null;
+      const remainingPlanned =
+        canceledTaskIds.size > 0 && plannedCursor
           ? await walkTaskGroupRemaining(namespace, space, plannedCursor)
           : [];
-        const planned = [
-          ...firstTasks.items.filter((item) => item.group === "planned"),
-          ...remainingPlanned,
-        ];
+      const planned =
+        canceledTaskIds.size > 0
+          ? [
+              ...firstTasks.items.filter((item) => item.group === "planned"),
+              ...remainingPlanned,
+            ]
+          : [];
 
-        // Becoming a Viewer cancels planned descendant tasks whose parent cancels.
-        let added = true;
-        while (added) {
-          added = false;
-          for (const task of planned) {
-            if (
-              task.state !== "planned" ||
-              task.planner === null ||
-              canceledTaskIds.has(task.task_id)
-            ) {
-              continue;
-            }
-            const parentId = task.parent?.task_id;
-            const agentId = parentId
-              ? canceledTaskIds.get(parentId)
-              : undefined;
-            if (!agentId) continue;
-            canceledTaskIds.set(task.task_id, agentId);
-            taskByAgent.set(task.task_id, agentId);
-            const entry = counts.get(agentId);
-            if (entry) entry.tasks_canceled += 1;
-            added = true;
+      // Becoming a Viewer cancels the descendants of a canceled task: its
+      // planned tasks and the claimed ones the affected agents hold.
+      const cascaded = new Set<string>();
+      let added = canceledTaskIds.size > 0;
+      while (added) {
+        added = false;
+        for (const task of planned) {
+          if (
+            task.state !== "planned" ||
+            task.planner === null ||
+            canceledTaskIds.has(task.task_id)
+          ) {
+            continue;
           }
+          const parentId = task.parent?.task_id;
+          const agentId = parentId ? canceledTaskIds.get(parentId) : undefined;
+          if (!agentId) continue;
+          canceledTaskIds.set(task.task_id, agentId);
+          taskByAgent.set(task.task_id, agentId);
+          const entry = counts.get(agentId);
+          if (entry) entry.tasks_canceled += 1;
+          added = true;
         }
+        for (const { task, holder } of claimed) {
+          if (cascaded.has(task.task_id)) continue;
+          const parentId = task.parent?.task_id;
+          if (!parentId || !canceledTaskIds.has(parentId)) continue;
+          cascaded.add(task.task_id);
+          canceledTaskIds.set(task.task_id, holder);
+          const entry = counts.get(holder);
+          if (entry) entry.tasks_canceled += 1;
+          added = true;
+        }
+      }
+      for (const { task, holder } of claimed) {
+        if (cascaded.has(task.task_id)) continue;
+        const entry = counts.get(holder);
+        if (entry) entry.planned_tasks_returned += 1;
       }
     }
 

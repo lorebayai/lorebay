@@ -1052,12 +1052,12 @@ function Roster({
       )}
       {offline && <OfflineNotice onRetry={onRetry} />}
       {receipt && (
-        <Notice role="status" tone="success">
+        <Notice role="status" tone="success" className={css.notice}>
           {receipt}
         </Notice>
       )}
       {refusal && (
-        <Notice role="alert" tone="warning">
+        <Notice role="alert" tone="warning" className={css.notice}>
           {refusal}
         </Notice>
       )}
