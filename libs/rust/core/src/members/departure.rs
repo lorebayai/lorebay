@@ -140,7 +140,7 @@ async fn assign_owners(
             if let Some(id) = removed.get(&(space, person)) {
                 reactivated.push(*id);
             } else {
-                additions.push(owner_membership(space, person)?);
+                additions.push(owner_membership(require_stored_id(tenant)?, space, person)?);
             }
             WriteOperation::AddMember
         };
@@ -193,13 +193,18 @@ async fn removed_owner_rows(
     Ok(removed)
 }
 
-fn owner_membership(space: Uuid, person: Uuid) -> anyhow::Result<member::ActiveModel> {
+fn owner_membership(
+    tenant: Uuid,
+    space: Uuid,
+    person: Uuid,
+) -> anyhow::Result<member::ActiveModel> {
     let now = stored_time(lorebay_types::now_millis()?)?;
     Ok(member::ActiveModel {
         agent_id: Set(None),
         agent_name: Set(None),
         state: Set("active".to_owned()),
         id: Set(Uuid::now_v7()),
+        tenant_id: Set(tenant),
         space_id: Set(space),
         account_id: Set(person),
         role: Set("owner".to_owned()),
