@@ -8,6 +8,26 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Notification settings and signed-out unsubscribe over HTTP:
+  `lorebay_notifications::settings_routes()` serves `GET` and `PATCH`
+  `/v1/me/notification-settings` across both listeners (checking bearer
+  authentication before `501 server.feature_unsupported` when email is not
+  configured), supports idempotent atomic updates (`waiting_on_you`,
+  `digest.frequency`, `digest.hour`, `digest.skip_quiet_days`), reflects
+  configured `always_sent` categories, and accepts signed-out
+  `{ "unsubscribe_token" }` requests (`422 notifications.unsubscribe_token_invalid`
+  when unaccepted or when the server does not offer `Activity` email); exports
+  `lorebay_auth::{PersonAccount, LiveAccountStatus, lock_notification_account_in,
+  read_notification_account_in}` and `lorebay_notifications::DigestTimer`.
+- **Breaking (Library):** `lorebay_notifications::state` now takes required
+  `Parts` (`Config`, `Clock`, `Database`, `DigestTimer`, `LibraryState`,
+  `Notifier`, `TypeRegistry`, `Released`) and returns `Result<NotificationsState>`,
+  `NotificationsState` drops `Default` and adds required public fields (`clock`,
+  `database`, `digest_timer`, `library`, `notifier`, `registry`, `released`,
+  `unsubscribe_keys`), `lorebay_core::WriteOperation` adds
+  `ChangeNotificationSettings` (exhaustive enum), `lorebay-server` enables
+  the `notifications` and `unsubscribe` release surfaces by default, and
+  `lorebay-server` reserves the `"notifications"` problem category for Core.
 - Serve a space's Knowledge pages on the web, including landing and folder
   navigation, entry reading with `?r=<version>` revision notices, version
   history with diffs, and role-based entry creation and editing (queuing

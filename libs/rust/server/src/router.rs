@@ -21,7 +21,9 @@ use url::Url;
 
 use crate::bases::{base_authority, join, request_authority};
 use crate::discovery::DISCOVERY_PATH;
-use crate::release_gate::{gate, gate_method, gate_methods, gate_other_session};
+use crate::release_gate::{
+    gate, gate_method, gate_methods, gate_notification_settings, gate_other_session,
+};
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
@@ -93,6 +95,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/openapi.json",
     NAMESPACES,
     "/v1/me/profile",
+    "/v1/me/notification-settings",
     "/v1/me/sessions",
     "/v1/me/device-requests",
     "/v1/me/username",
@@ -280,6 +283,10 @@ fn branches(
                 state,
                 Surface("api_reference"),
                 None,
+            ))
+            .merge(gate_notification_settings(
+                lorebay_notifications::settings_routes(),
+                state,
             ))
             .merge(lorebay_notifications::routes()),
     );

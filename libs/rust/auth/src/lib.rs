@@ -2,6 +2,7 @@
 
 pub use account_store::*;
 pub use bot_check::*;
+pub use caller::PersonAccount;
 pub use caller_resolver::*;
 pub use config::*;
 pub use domain::account_deletion::account_is_live;
