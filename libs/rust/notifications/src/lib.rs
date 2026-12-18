@@ -58,6 +58,7 @@ mod relay;
 mod repository;
 mod retention;
 mod routes;
+mod settings;
 mod state;
 mod types;
 mod unsubscribe;

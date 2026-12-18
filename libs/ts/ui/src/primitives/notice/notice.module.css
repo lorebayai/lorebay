@@ -39,6 +39,7 @@
 .notice[data-tone="warning"] .icon {
   color: var(--color-warning);
 }
+.notice[data-tone="danger"]:not([data-variant="tinted"]),
 .notice[data-tone="danger"] .icon {
   color: var(--color-danger);
 }

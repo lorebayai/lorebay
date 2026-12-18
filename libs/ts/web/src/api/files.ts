@@ -1,0 +1,135 @@
+import { z } from "zod";
+
+import { endpoint } from "./endpoint";
+
+const scope = z.object({ namespace: z.string(), space: z.string() });
+
+export const spaceFileKinds = [
+  "image",
+  "svg",
+  "pdf",
+  "markdown",
+  "plain_text",
+  "csv",
+  "json",
+  "document",
+  "slides",
+  "spreadsheet",
+  "video",
+  "audio",
+  "page",
+  "archive",
+  "code",
+  "other",
+] as const;
+
+const fileTaskSchema = z.object({
+  task_id: z.string(),
+  key: z.string(),
+  title: z.string(),
+});
+
+const linkAudienceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.enum(["space", "org", "restricted", "unknown"]) }),
+  z.object({
+    kind: z.literal("people"),
+    people: z.array(z.string()).readonly(),
+  }),
+]);
+
+const linkRecordSchema = z.object({
+  address: z.string(),
+  source: z.string().optional(),
+  source_kind: z.string().optional(),
+  title: z.string().optional(),
+  role: z.enum(["evidence", "produced", "used"]).optional(),
+  version: z.string().optional(),
+  status: z.string().optional(),
+  status_at: z.string().optional(),
+  audience: linkAudienceSchema.optional(),
+  recorded_for_person_id: z.string(),
+  recorded_for_name: z.string(),
+});
+
+export const spaceFileSummarySchema = z.object({
+  id: z.string(),
+  key: z.string(),
+  name: z.string(),
+  title: z.string(),
+  kind: z.enum([...spaceFileKinds, "link"]),
+  summary: z.string().optional(),
+  role: z.enum(["requested", "supporting"]).optional(),
+  text: z.string().optional(),
+  agent_id: z.string(),
+  agent_name: z.string(),
+  size: z.number().int().nonnegative().optional(),
+  scanned: z.boolean().optional(),
+  link: linkRecordSchema.optional(),
+  created_at: z.string(),
+  completed_at: z.string(),
+});
+
+export type SpaceFileSummary = z.output<typeof spaceFileSummarySchema>;
+export type LinkRecord = z.output<typeof linkRecordSchema>;
+export type LinkAudience = z.output<typeof linkAudienceSchema>;
+export type FileTaskSummary = z.output<typeof fileTaskSchema>;
+
+export const fileGroupSchema = z.object({
+  task: fileTaskSchema,
+  files: z.array(spaceFileSummarySchema).readonly(),
+});
+
+export type FileGroup = z.output<typeof fileGroupSchema>;
+
+const spaceIdentitySchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+});
+
+export const fileDetailSchema = spaceFileSummarySchema.extend({
+  space: spaceIdentitySchema,
+  task: fileTaskSchema.nullable(),
+  attached_to: z.unknown().nullable(),
+});
+
+export type FileDetail = z.output<typeof fileDetailSchema>;
+
+export const listSpaceFiles = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files",
+  input: scope.extend({
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+    name: z.string().optional(),
+    task: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(fileGroupSchema).readonly(),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const getSpaceFile = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
+  input: scope.extend({
+    file: z.string(),
+  }),
+  answer: fileDetailSchema,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const getFileContent = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content",
+  input: scope.extend({
+    file: z.string(),
+  }),
+  answer: z.never(),
+  surface: "web_api",
+  caller: "web_session",
+});

@@ -92,6 +92,10 @@ impl<'a, C: ConnectionTrait> DigestSettingRows<'a, C> {
             .await
     }
 
+    pub(crate) async fn find(&self, account_id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(account_id).one(self.connection).await
+    }
+
     pub(crate) async fn lock(&self, account_id: Uuid) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(account_id);
         if self.connection.get_database_backend() == DbBackend::Postgres {

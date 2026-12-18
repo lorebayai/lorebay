@@ -77,6 +77,7 @@ export interface FileViewRecord {
   related?: { title: string; href: string };
   live?: { title: string; href: string; question: string };
   versions: readonly FileCopy[];
+  text?: string;
   document?: Doc;
   preview?: "unsupported" | "preparing";
   description?: string;

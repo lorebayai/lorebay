@@ -24,6 +24,14 @@ export const taskStates = [
   "canceled",
 ] as const;
 
+const taskReviewState = z.enum([
+  "accepted",
+  "changes_requested",
+  "declined",
+  "unreviewed",
+]);
+
+const parentTask = z.object({ task_id: z.string(), key: z.string() });
 const taskWaitingRequest = z.object({
   id: z.string(),
   key: z.string(),
@@ -37,16 +45,19 @@ const taskSummary = z.object({
   key: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
+  review: taskReviewState.nullable().optional(),
+  review_request: taskWaitingRequest.nullable().optional(),
   state_reason: z.string().nullable(),
   state_changed_at: z.string(),
   group: z.enum(taskGroupNames).nullable(),
   person: z.string(),
   agent_id: z.string().nullable(),
+  holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
+  parent: parentTask.nullable().optional(),
   planner: z.string().nullable(),
   planner_agent_name: z.string().nullable(),
   last_activity_at: z.string(),
-  review_request: taskWaitingRequest.nullable().optional(),
   waiting_request: taskWaitingRequest.nullish(),
   latest_checkpoint: z
     .object({ headline: z.string(), at: z.string() })
@@ -89,8 +100,6 @@ const taskPath = scope.extend({ task: z.string() });
 export const taskRef = z
   .string()
   .regex(/^(?:T-[1-9][0-9]*|[0-7][0-9a-hjkmnp-tv-z]{25})$/u);
-
-const parentTask = z.object({ task_id: z.string(), key: z.string() });
 
 const taskCheckpoint = z.object({
   id: z.string(),
@@ -264,6 +273,8 @@ const taskDetail = z.object({
   task_id: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
+  review: taskReviewState.nullable().optional(),
+  review_request: taskWaitingRequest.nullable().optional(),
   person: z.string(),
   person_id: z.string(),
   agent_id: z.string().nullable(),

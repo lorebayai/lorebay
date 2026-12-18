@@ -240,6 +240,7 @@
 @container markdown-editor (width <= 520px) {
   .tools {
     flex: 1 1 100%;
+    flex-wrap: wrap;
     margin-inline-start: 0;
   }
 }

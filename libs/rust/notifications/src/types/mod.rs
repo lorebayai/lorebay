@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::Url;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::RequestFacts;
@@ -129,7 +130,8 @@ pub enum NotificationClass {
 }
 
 /// A group of activity emails a person can turn on or off together.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Category {
     Digest,
     WaitingOnYou,

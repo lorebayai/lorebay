@@ -15,6 +15,34 @@ that depends on a crate under `libs/rust/` can observe.
   approval requests, and serves `/auth/connector/claude-app` and
   `/auth/connector/chatgpt` for any visitor with copyable setup values and
   instructions.
+- A space's Files page now shows its latest results, opens All files
+  (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
+  stored file pages, renders recorded link cards at `.../files/F-<n>`, and
+  serves signed-in file downloads through `/web/downloads/<id>`.
+- Notification settings and signed-out unsubscribe over HTTP:
+  `lorebay_notifications::settings_routes()` serves `GET` and `PATCH`
+  `/v1/me/notification-settings` across both listeners (checking bearer
+  authentication before `501 server.feature_unsupported` when email is not
+  configured), supports idempotent atomic updates (`waiting_on_you`,
+  `digest.frequency`, `digest.hour`, `digest.skip_quiet_days`), reflects
+  configured `always_sent` categories, and accepts signed-out
+  `{ "unsubscribe_token" }` requests (`422 notifications.unsubscribe_token_invalid`
+  when unaccepted or when the server does not offer `Activity` email); exports
+  `lorebay_auth::{PersonAccount, LiveAccountStatus, lock_notification_account_in,
+  read_notification_account_in}` and `lorebay_notifications::DigestTimer`.
+- **Breaking (Library):** `lorebay_notifications::state` now takes required
+  `Parts` (`Config`, `Clock`, `Database`, `DigestTimer`, `LibraryState`,
+  `Notifier`, `TypeRegistry`, `Released`) and returns `Result<NotificationsState>`,
+  `NotificationsState` drops `Default` and adds required public fields (`clock`,
+  `database`, `digest_timer`, `library`, `notifier`, `registry`, `released`,
+  `unsubscribe_keys`), `lorebay_core::WriteOperation` adds
+  `ChangeNotificationSettings` (exhaustive enum), `lorebay-server` enables
+  the `notifications` and `unsubscribe` release surfaces by default, and
+  `lorebay-server` reserves the `"notifications"` problem category for Core.
+- Serve a space's Knowledge pages on the web, including landing and folder
+  navigation, entry reading with `?r=<version>` revision notices, version
+  history with diffs, and role-based entry creation and editing (queuing
+  Contributor changes as approval requests).
 - Serves `/agents/<name>` both directly as a full page and in an overlay side
   panel from in-app agent links, showing waiting entries, connected and
   private spaces, live and disconnected sign-ins (with unverified mark and
@@ -77,6 +105,7 @@ that depends on a crate under `libs/rust/` can observe.
   single or bulk agent disconnection, alongside the 4-group status model
   (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
   empty state.
+
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
   `upload_file` completion responses include `task_id` so `PostToolUse` tracks
@@ -1031,6 +1060,8 @@ that depends on a crate under `libs/rust/` can observe.
   agents and Knowledge counts, search, and Create a space.
 - The web app serves an org's settings from the namespace menu, and Members
   with each person's record, where an admin changes a role or removes a person.
+- The web app serves a space's Members: its people and agents, Add people,
+  role changes and removal with its preview.
 - The web app serves an org's audit log to its admins, with filters kept in
   the address and a CSV export through `GET /web/audit-events`.
 - `@lorebay/web` and `apps/app` serve `/settings`, `/settings/profile`,

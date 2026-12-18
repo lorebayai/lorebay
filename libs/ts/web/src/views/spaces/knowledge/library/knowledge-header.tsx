@@ -99,10 +99,10 @@ export function KnowledgeHeader({
 
   const orders: { id: KnowledgeOrder; label: string }[] = [
     { id: "name", label: "A–Z" },
-    { id: "recent", label: "Recently changed" },
   ];
   if (activity)
     orders.push(
+      { id: "recent", label: "Recently changed" },
       { id: "reads", label: "Most read" },
       { id: "attention", label: "Needs attention" },
     );
@@ -206,7 +206,7 @@ export function KnowledgeHeader({
                       Personal context
                     </MenuItem>
                   )}
-                  {!root && (
+                  {!root && orders.length > 1 && (
                     <>
                       <MenuGroup>
                         <MenuGroupLabel>Order entries</MenuGroupLabel>

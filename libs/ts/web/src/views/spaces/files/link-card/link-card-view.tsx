@@ -42,7 +42,7 @@ import {
   type RecordPinControls,
   readerPin,
 } from "@lorebay/ui/pin-button";
-import { Agent, Dock, Face, Header, Modal } from "@lorebay/ui/space-list";
+import { Agent, Face, Header, Modal } from "@lorebay/ui/space-list";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { usePinUndoOrigin } from "../../../../shell/pin-undo";
@@ -83,6 +83,7 @@ export interface LinkCardRecord {
   date: string;
   summary: string;
   live?: boolean;
+  versionLabel?: string;
   status: string;
   statusAge?: string;
   access: string;
@@ -101,6 +102,7 @@ export interface LinkCardViewProps extends SceneNavigation {
   fileContext?: {
     metadata: string;
     preview?: FileThumbnailPreview;
+    backLabel?: string;
     onBack: () => void;
     role?: string;
     goal?: { title: string; href: string };
@@ -273,7 +275,7 @@ function LinkCard({
       trailingIcon={ExternalLink}
       render={<a href={href} target="_blank" rel="noopener noreferrer" />}
     >
-      Open in {record.source}
+      {record.source ? `Open in ${record.source}` : "Open link"}
       <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
     </Button>
   );
@@ -348,13 +350,16 @@ function LinkCard({
       {!hideTitle && (
         <Header
           title={record.title}
+          detail={fileContext?.metadata}
           actions={!phone && pin ? <PinIconButton {...pin} /> : undefined}
           menu={more}
         />
       )}
       {!hideTitle && spaceBanner}
       {offline && <OfflineNotice onRetry={onRetry} />}
-      {fileContext && <p>{fileContext.metadata}</p>}
+      {fileContext && hideTitle && (
+        <p className={css.panelMeta}>{fileContext.metadata}</p>
+      )}
       {(fileContext || taskHref || (hideTitle && more)) && (
         <div className={css.toolbar}>
           {(fileContext || taskHref) && (
@@ -374,7 +379,9 @@ function LinkCard({
               }
               onClick={fileContext?.onBack}
             >
-              {fileContext ? "Back to Files" : record.task.title}
+              {fileContext
+                ? (fileContext.backLabel ?? "Back to Files")
+                : record.task.title}
             </Button>
           )}
           {hideTitle && more && (
@@ -395,8 +402,8 @@ function LinkCard({
           <span className={fileStyles.thumbnail}>
             <FileThumbnail fit="wide" preview={fileContext.preview} />
           </span>
-          <strong>{record.source}</strong>
-          <span>{record.access}</span>
+          {record.source && <strong>{record.source}</strong>}
+          {record.access && <span>{record.access}</span>}
           <CapabilityLine cause="unsupported">
             Lorebay does not preview links.
           </CapabilityLine>
@@ -407,9 +414,11 @@ function LinkCard({
           icon={FileText}
           heading={
             <div className={css.linkSource}>
-              <span>
-                {record.source}&nbsp;·&nbsp;{record.kind}
-              </span>
+              {(record.source || record.kind) && (
+                <span>
+                  {[record.source, record.kind].filter(Boolean).join(" · ")}
+                </span>
+              )}
               <span className={css.linkHost}>
                 {record.host.split(/(?<=\.)/u).map((part, index) => (
                   <Fragment key={part}>
@@ -435,45 +444,57 @@ function LinkCard({
                 </span>
               </dd>
             </div>
-            <div>
-              <dt>{record.author.name}’s summary</dt>
-              <dd>
-                <blockquote>“{record.summary}”</blockquote>
-              </dd>
-            </div>
-            {record.sampleCopy.length > 0 && (
+            {record.summary && (
               <div>
-                <dt>Version</dt>
+                <dt>{record.author.name}’s summary</dt>
                 <dd>
-                  {record.live && (
-                    <span>Live link&nbsp;·&nbsp;follows the latest</span>
-                  )}
-                  <Link
-                    className={css.linkCopy}
-                    render={<button type="button" />}
-                    onClick={() => {
-                      setShowCopy(true);
-                    }}
-                  >
-                    Copy as of {record.date}
-                    <Icon icon={ChevronRight} />
-                  </Link>
+                  <blockquote>“{record.summary}”</blockquote>
                 </dd>
               </div>
             )}
-            <div>
-              <dt>Status</dt>
-              <dd>
-                {record.status}
-                {record.statusAge && (
-                  <span className={css.linkAge}> ({record.statusAge})</span>
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>Who can open it</dt>
-              <dd>{record.access}</dd>
-            </div>
+            {(record.live ||
+              record.versionLabel ||
+              record.sampleCopy.length > 0) && (
+              <div>
+                <dt>Version</dt>
+                <dd>
+                  {record.live ? (
+                    <span>Live link&nbsp;·&nbsp;follows the latest</span>
+                  ) : record.versionLabel ? (
+                    <span>{record.versionLabel}</span>
+                  ) : null}
+                  {record.sampleCopy.length > 0 && (
+                    <Link
+                      className={css.linkCopy}
+                      render={<button type="button" />}
+                      onClick={() => {
+                        setShowCopy(true);
+                      }}
+                    >
+                      Copy as of {record.date}
+                      <Icon icon={ChevronRight} />
+                    </Link>
+                  )}
+                </dd>
+              </div>
+            )}
+            {record.status && (
+              <div>
+                <dt>Status</dt>
+                <dd>
+                  {record.status}
+                  {record.statusAge && (
+                    <span className={css.linkAge}> ({record.statusAge})</span>
+                  )}
+                </dd>
+              </div>
+            )}
+            {record.access && (
+              <div>
+                <dt>Who can open it</dt>
+                <dd>{record.access}</dd>
+              </div>
+            )}
             {fileContext?.role && (
               <div>
                 <dt>Role</dt>
@@ -492,7 +513,7 @@ function LinkCard({
                 <dd>{asLink(taskHref, record.task.title)}</dd>
               </div>
             )}
-            {fileContext && (
+            {fileContext && fileContext.versions.length > 0 && (
               <div>
                 <dt>Versions</dt>
                 <dd>
@@ -535,7 +556,9 @@ function LinkCard({
           )}
           {!fileContext?.preview && (
             <CapabilityLine cause="unsupported" className={css.linkLocation}>
-              Lives in {record.source}. Lorebay does not preview it.
+              {record.source
+                ? `Lives in ${record.source}. Lorebay does not preview it.`
+                : "Lorebay does not preview links."}
             </CapabilityLine>
           )}
           {!phone && (
@@ -547,12 +570,12 @@ function LinkCard({
         </Card>
       </Tray>
       {phone && (
-        <Dock>
+        <div className={css.phoneDock}>
           <div className={css.linkActions}>
             {open}
             {report}
           </div>
-        </Dock>
+        </div>
       )}
       {showCopy && (
         <Modal
