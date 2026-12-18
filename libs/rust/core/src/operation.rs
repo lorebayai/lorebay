@@ -662,6 +662,7 @@ impl LibraryState {
             erasure_records: Vec::new(),
             rate_limit_reservation: None,
             rate_limit_savepoint: None,
+            deferred_agent_write_limit: None,
             unchanged_person: None,
             write_limit_charged: false,
             join_new_agent: false,
@@ -1075,6 +1076,7 @@ pub struct MembershipPage<'a> {
 pub struct Write<'a> {
     rate_limit_reservation: Option<AgentWriteReservation>,
     rate_limit_savepoint: Option<DatabaseTransaction>,
+    deferred_agent_write_limit: Option<CallerError>,
     write_limit_charged: bool,
     state: &'a LibraryState,
     transaction: &'a DatabaseTransaction,
@@ -1355,8 +1357,17 @@ impl Write<'_> {
             && let Some(agent) = &caller.agent
         {
             let charged = if operation == WriteOperation::SetPersonalContext {
-                self.charge_agent_write_in_savepoint(&agent.id, &agent.name)
+                match self
+                    .charge_agent_write_in_savepoint(&agent.id, &agent.name)
                     .await?
+                {
+                    Ok(()) => Ok(()),
+                    Err(refused) => {
+                        // Defer quota refusal until the locked document is known to change.
+                        self.deferred_agent_write_limit = Some(refused);
+                        Ok(())
+                    }
+                }
             } else {
                 self.charge_agent_write(&agent.id, &agent.name).await?
             };
@@ -1410,7 +1421,7 @@ impl Write<'_> {
         agent_id: &str,
         agent_name: &str,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        if self.write_limit_charged {
+        if self.write_limit_charged || self.deferred_agent_write_limit.is_some() {
             return Ok(Ok(()));
         }
         let savepoint = self
@@ -1466,11 +1477,13 @@ impl Write<'_> {
                 )
                 .build(),
         };
-        let reservation = hit.reservation.map(|reservation| AgentWriteReservation {
-            store: self.state.rate_limits.clone(),
-            reservation: Some(reservation),
-        });
         if let Decision::Limited { retry_after } = hit.decision {
+            if let Some(reservation) = hit.reservation {
+                self.state
+                    .rate_limits
+                    .release_reservation(reservation)
+                    .await?;
+            }
             return Ok(Err(CallerError::AgentTooManyWrites {
                 agent: agent_name.to_owned(),
                 retry_after,
@@ -1478,18 +1491,27 @@ impl Write<'_> {
             }));
         }
         self.write_limit_charged = true;
-        self.rate_limit_reservation = reservation;
+        self.rate_limit_reservation = hit.reservation.map(|reservation| AgentWriteReservation {
+            store: self.state.rate_limits.clone(),
+            reservation: Some(reservation),
+        });
         Ok(Ok(()))
     }
 
-    pub(crate) async fn commit_agent_write_charge(&mut self) -> InterfaceResult<()> {
+    pub(crate) async fn commit_agent_write_charge(
+        &mut self,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        if let Some(refused) = self.deferred_agent_write_limit.take() {
+            return Ok(Err(refused));
+        }
         if let Some(savepoint) = self.rate_limit_savepoint.take() {
             savepoint.commit().await.map_err(anyhow::Error::from)?;
         }
-        Ok(())
+        Ok(Ok(()))
     }
 
     pub(crate) async fn rollback_agent_write_charge(&mut self) -> InterfaceResult<()> {
+        self.deferred_agent_write_limit = None;
         if let Some(savepoint) = self.rate_limit_savepoint.take() {
             savepoint.rollback().await.map_err(anyhow::Error::from)?;
         }
@@ -1499,6 +1521,7 @@ impl Write<'_> {
     }
 
     async fn abandon_rate_limit_savepoint(&mut self) {
+        self.deferred_agent_write_limit = None;
         if let Some(savepoint) = self.rate_limit_savepoint.take() {
             rollback_rate_limit_savepoint(savepoint).await;
         }
@@ -1532,6 +1555,7 @@ impl Write<'_> {
 
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
+        self.deferred_agent_write_limit = None;
         self.unchanged_person = None;
         self.join_new_agent = false;
         let can_begin = !matches!(self.progress, WriteProgress::Pending);

@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 use serde::Serialize;
+use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::domain::format_count;
@@ -20,6 +21,29 @@ pub enum RemovedTextKind {
     Secret,
 }
 
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum PersonalContextTextError {
+    #[error("{}", append_warnings("Enter some text.".to_owned(), removed))]
+    Blank { removed: Vec<RemovedTextItem> },
+    #[error("Remove the null character.")]
+    NulByte,
+    #[error(
+        "{}",
+        append_warnings(
+            format!(
+                "Personal context is {} characters. The limit is {}.",
+                format_count(*actual),
+                format_count(PERSONAL_CONTEXT_MAX_CHARACTERS),
+            ),
+            removed,
+        )
+    )]
+    TooManyCharacters {
+        actual: usize,
+        removed: Vec<RemovedTextItem>,
+    },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RemovedTextItem {
@@ -27,6 +51,26 @@ pub struct RemovedTextItem {
     pub field: &'static str,
     pub kind: RemovedTextKind,
     pub line: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SanitizedPersonalContext {
+    pub removed: Vec<RemovedTextItem>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SecretMatch {
+    /// UTF-8 byte offsets of the secret value, excluding any surrounding assignment.
+    pub range: Range<usize>,
+    /// One-based line number of the secret's first byte.
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextSanitizer {
+    removals: Vec<(String, RemovalCounts)>,
 }
 
 impl RemovedTextItem {
@@ -51,39 +95,9 @@ impl RemovedTextItem {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct SanitizedPersonalContext {
-    pub removed: Vec<RemovedTextItem>,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PersonalContextTextError {
-    Blank {
-        removed: Vec<RemovedTextItem>,
-    },
-    NulByte,
-    TooManyCharacters {
-        actual: usize,
-        removed: Vec<RemovedTextItem>,
-    },
-}
-
 impl PersonalContextTextError {
     pub fn detail(&self) -> String {
-        match self {
-            Self::Blank { removed } => append_warnings("Enter some text.".to_owned(), removed),
-            Self::NulByte => "Remove the null character.".to_owned(),
-            Self::TooManyCharacters { actual, removed } => append_warnings(
-                format!(
-                    "Personal context is {} characters. The limit is {}.",
-                    format_count(*actual),
-                    format_count(PERSONAL_CONTEXT_MAX_CHARACTERS),
-                ),
-                removed,
-            ),
-        }
+        self.to_string()
     }
 
     pub const fn field_code(&self) -> &'static str {
@@ -100,86 +114,6 @@ impl PersonalContextTextError {
             Self::NulByte => &[],
         }
     }
-}
-
-/// Validates and cleans Personal context across the full normalized document, tracking 1-based lines.
-pub fn sanitize_personal_context(
-    text: &str,
-) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
-    if text.contains('\0') {
-        return Err(PersonalContextTextError::NulByte);
-    }
-    let norm = normalize_line_endings(text);
-    let line_starts: Vec<usize> = once(0)
-        .chain(norm.match_indices('\n').map(|(index, _)| index + 1))
-        .collect();
-    let mut cleaned = norm;
-    let mut orig: Vec<usize> = (0..cleaned.len()).collect();
-    let mut counts: BTreeMap<(usize, RemovedTextKind), usize> = BTreeMap::new();
-    let mut record = |orig_at: usize, kind: RemovedTextKind| {
-        let line = line_starts.partition_point(|&start| start <= orig_at);
-        *counts.entry((line, kind)).or_default() += 1;
-    };
-    strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
-        record(at, RemovedTextKind::Hidden);
-    });
-    strip_html_comments_with(&mut cleaned, Some(&mut orig), &mut record);
-    let replaced = replace_secrets_with(&mut cleaned, Some(&mut orig), |at| {
-        record(at, RemovedTextKind::Secret);
-    });
-    if replaced > 0 {
-        strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
-            record(at, RemovedTextKind::Hidden);
-        });
-    }
-    let removed: Vec<_> = counts
-        .into_iter()
-        .map(|((line, kind), count)| RemovedTextItem {
-            count,
-            field: "text",
-            kind,
-            line,
-        })
-        .collect();
-    if cleaned.trim().is_empty() {
-        return Err(PersonalContextTextError::Blank { removed });
-    }
-    let actual = cleaned.chars().count();
-    if actual > PERSONAL_CONTEXT_MAX_CHARACTERS {
-        return Err(PersonalContextTextError::TooManyCharacters { actual, removed });
-    }
-    Ok(SanitizedPersonalContext {
-        removed,
-        text: cleaned,
-    })
-}
-
-fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
-    for item in removed {
-        base.push(' ');
-        base.push_str(&item.warning());
-    }
-    base
-}
-
-fn normalize_line_endings(text: &str) -> String {
-    if !text.contains('\r') {
-        return text.to_owned();
-    }
-    text.replace("\r\n", "\n").replace('\r', "\n")
-}
-
-#[derive(Clone, Debug)]
-pub struct SecretMatch {
-    /// UTF-8 byte offsets of the secret value, excluding any surrounding assignment.
-    pub range: Range<usize>,
-    /// One-based line number of the secret's first byte.
-    pub line: usize,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct TextSanitizer {
-    removals: Vec<(String, RemovalCounts)>,
 }
 
 impl TextSanitizer {
@@ -240,6 +174,58 @@ impl TextSanitizer {
     }
 }
 
+/// Validates and cleans Personal context across the full normalized document, tracking 1-based lines.
+pub fn sanitize_personal_context(
+    text: &str,
+) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
+    if text.contains('\0') {
+        return Err(PersonalContextTextError::NulByte);
+    }
+    let norm = normalize_line_endings(text);
+    let line_starts: Vec<usize> = once(0)
+        .chain(norm.match_indices('\n').map(|(index, _)| index + 1))
+        .collect();
+    let mut cleaned = norm;
+    let mut orig: Vec<usize> = (0..cleaned.len()).collect();
+    let mut counts: BTreeMap<(usize, RemovedTextKind), usize> = BTreeMap::new();
+    let mut record = |orig_at: usize, kind: RemovedTextKind| {
+        let line = line_starts.partition_point(|&start| start <= orig_at);
+        *counts.entry((line, kind)).or_default() += 1;
+    };
+    strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
+        record(at, RemovedTextKind::Hidden);
+    });
+    strip_html_comments_with(&mut cleaned, Some(&mut orig), &mut record);
+    let replaced = replace_secrets_with(&mut cleaned, Some(&mut orig), |at| {
+        record(at, RemovedTextKind::Secret);
+    });
+    if replaced > 0 {
+        strip_hidden_chars_with(&mut cleaned, Some(&mut orig), |at, _| {
+            record(at, RemovedTextKind::Hidden);
+        });
+    }
+    let removed: Vec<_> = counts
+        .into_iter()
+        .map(|((line, kind), count)| RemovedTextItem {
+            count,
+            field: "text",
+            kind,
+            line,
+        })
+        .collect();
+    if cleaned.trim().is_empty() {
+        return Err(PersonalContextTextError::Blank { removed });
+    }
+    let actual = cleaned.chars().count();
+    if actual > PERSONAL_CONTEXT_MAX_CHARACTERS {
+        return Err(PersonalContextTextError::TooManyCharacters { actual, removed });
+    }
+    Ok(SanitizedPersonalContext {
+        removed,
+        text: cleaned,
+    })
+}
+
 /// Stops at the first secret; never returns the secret's text.
 pub fn find_first_secret(text: &str) -> Option<SecretMatch> {
     let (range, _) = rules()
@@ -251,6 +237,21 @@ pub fn find_first_secret(text: &str) -> Option<SecretMatch> {
         .count()
         + 1;
     Some(SecretMatch { range, line })
+}
+
+fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
+    for item in removed {
+        base.push(' ');
+        base.push_str(&item.warning());
+    }
+    base
+}
+
+fn normalize_line_endings(text: &str) -> String {
+    if !text.contains('\r') {
+        return text.to_owned();
+    }
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]

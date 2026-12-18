@@ -1,15 +1,17 @@
 use std::env;
+use std::error::Error;
 use std::sync::Arc;
 
 use lorebay_core::{
     AGENT_WRITE_LIMIT, CallTarget, Caller, DeletePersonalContextInput,
     FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, IneligibleReason, LibraryState,
     PERSONAL_CONTEXT_DISCLOSURE, PERSONAL_CONTEXT_MAX_CHARACTERS, PersonDetails,
-    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextError, PersonalContextVendor,
-    PersonalContextWriter, Position, RemovedTextItem, RemovedTextKind, SetPersonalContextInput,
-    SpaceRole, WriteOperation, add_person, add_space_member, authorize_repeat,
-    delete_personal_context, get_personal_context, get_personal_context_with_selectors,
-    read_events, set_personal_context, validate_personal_context_selectors,
+    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextError,
+    PersonalContextTextError, PersonalContextVendor, PersonalContextWriter, Position,
+    RemovedTextItem, RemovedTextKind, SetPersonalContextInput, SpaceRole, WriteOperation,
+    add_person, add_space_member, authorize_repeat, delete_personal_context, get_personal_context,
+    get_personal_context_with_selectors, read_events, set_personal_context,
+    validate_personal_context_selectors,
 };
 use lorebay_http::DatabaseRateLimitStore;
 use lorebay_types::SystemClock;
@@ -125,7 +127,7 @@ async fn personal_context_reads_saves_sanitizes_and_deletes() {
 }
 
 #[tokio::test]
-async fn personal_context_refusals_and_repeat_authorization() {
+async fn personal_context_refuses_ineligible_callers_and_checks_repeats() {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("postgres") {
         with_sqlite(async |fixture, _| refusals(fixture).await).await;
     }
@@ -140,8 +142,9 @@ async fn lifecycle(fixture: &Fixture) {
     assert_empty_reads_and_missing_identity(fixture, &h).await;
     let first_rev = assert_multiline_save_and_limits(fixture, &h).await;
     let saved_rev = assert_validation_and_stale(&h, &first_rev).await;
-    assert_noop_savepoint_and_fallback(fixture, &h, &saved_rev).await;
-    assert_overwrite_and_missing_journal(fixture, &h, &saved_rev).await;
+    let (latest_rev, latest_text) =
+        assert_noop_savepoint_and_fallback(fixture, &h, &saved_rev).await;
+    assert_overwrite_and_missing_journal(fixture, &h, &latest_rev, &latest_text).await;
     assert_delete_and_zero_events(fixture, &h).await;
 }
 
@@ -316,7 +319,6 @@ async fn assert_length_edges(h: &Harness, rev: &str) {
     assert!(
         matches!(expanded_err, PersonalContextError::Validation { ref removed, .. } if removed.len() == 1)
     );
-    // Restore readable baseline for no-op assertions below.
     h.save(
         &h.agent,
         SetPersonalContextInput::builder()
@@ -404,6 +406,7 @@ async fn assert_revision_and_proposal_conflicts(h: &Harness) {
             .to_string()
             .starts_with("Save the exact suggestion you showed ")
     );
+    assert_proposal_and_error_contracts(h).await;
 
     let stale = h
         .save(
@@ -422,7 +425,44 @@ async fn assert_revision_and_proposal_conflicts(h: &Harness) {
     );
 }
 
-async fn assert_noop_savepoint_and_fallback(fixture: &Fixture, h: &Harness, rev: &str) {
+async fn assert_proposal_and_error_contracts(h: &Harness) {
+    let current = h.read(&h.agent).await.unwrap();
+    let missing_proposal = h
+        .save(
+            &h.agent,
+            SetPersonalContextInput::builder()
+                .revision(current.revision)
+                .proposal_id(Uuid::now_v7().to_string())
+                .text("hi")
+                .build(),
+        )
+        .await
+        .unwrap_err();
+    let proposal_problem = missing_proposal.problem().unwrap();
+    assert_eq!(proposal_problem.code.code, "not_found.generic");
+    assert_eq!(proposal_problem.code.status, 404);
+    assert_eq!(
+        proposal_problem.detail,
+        "This private proposal doesn't exist or you don't have access."
+    );
+    let held_problem = PersonalContextError::Held {
+        detail: "Space is held.".to_owned(),
+        reason: "quota".to_owned(),
+    }
+    .problem()
+    .unwrap();
+    assert_eq!(held_problem.code.code, "space.held");
+    assert_eq!(held_problem.code.status, 409);
+    assert_eq!(held_problem.detail, "Space is held.");
+    let text_err: &dyn Error = &PersonalContextTextError::NulByte;
+    assert_eq!(text_err.to_string(), "Remove the null character.");
+}
+
+async fn assert_noop_savepoint_and_fallback(
+    fixture: &Fixture,
+    h: &Harness,
+    rev: &str,
+) -> (String, String) {
     let current = h.read(&h.agent).await.unwrap();
     assert_eq!(current.revision, rev);
     let journal_before = fixture.personal_context_erasure.entries().len();
@@ -451,11 +491,71 @@ async fn assert_noop_savepoint_and_fallback(fixture: &Fixture, h: &Harness, rev:
         fixture.personal_context_erasure.entries().len(),
         journal_before
     );
-    assert_memory_noop_limit(fixture, &current.revision).await;
+    let (latest_rev, latest_text) =
+        assert_exhausted_db_quota_noop(fixture, h, current.revision, "Line A\nLine B".to_owned())
+            .await;
+    let (final_rev, final_text) = assert_memory_noop_limit(fixture, latest_rev, latest_text).await;
     assert_fallback_writer_attribution(fixture, h).await;
+    (final_rev, final_text)
 }
 
-async fn assert_memory_noop_limit(fixture: &Fixture, rev: &str) {
+async fn assert_exhausted_db_quota_noop(
+    fixture: &Fixture,
+    h: &Harness,
+    mut latest_rev: String,
+    mut latest_text: String,
+) -> (String, String) {
+    for step in 3..AGENT_WRITE_LIMIT {
+        latest_text = format!("Line A\nDB quota {step}");
+        let saved = h
+            .save(
+                &h.agent,
+                SetPersonalContextInput::builder()
+                    .revision(latest_rev)
+                    .text(latest_text.clone())
+                    .build(),
+            )
+            .await
+            .unwrap();
+        assert!(saved.changed);
+        latest_rev = saved.revision;
+    }
+    let db_limited = h
+        .save(
+            &h.agent,
+            SetPersonalContextInput::builder()
+                .revision(latest_rev.clone())
+                .text("Over DB quota")
+                .build(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(db_limited.code(), "agent.too_many_writes");
+    let journal_before_exhausted_noop = fixture.personal_context_erasure.entries().len();
+    let db_noop = h
+        .save(
+            &h.agent,
+            SetPersonalContextInput::builder()
+                .revision(latest_rev.clone())
+                .text(latest_text.replace('\n', "\r\n"))
+                .build(),
+        )
+        .await
+        .unwrap();
+    assert!(!db_noop.changed);
+    assert_eq!(db_noop.revision, latest_rev);
+    assert_eq!(
+        fixture.personal_context_erasure.entries().len(),
+        journal_before_exhausted_noop
+    );
+    (latest_rev, latest_text)
+}
+
+async fn assert_memory_noop_limit(
+    fixture: &Fixture,
+    mut rev: String,
+    mut text: String,
+) -> (String, String) {
     let mem_h = Harness::from(fixture, false);
     for _ in 0..=AGENT_WRITE_LIMIT {
         assert!(
@@ -463,8 +563,8 @@ async fn assert_memory_noop_limit(fixture: &Fixture, rev: &str) {
                 .save(
                     &mem_h.agent,
                     SetPersonalContextInput::builder()
-                        .revision(rev.to_owned())
-                        .text("Line A\nLine B")
+                        .revision(rev.clone())
+                        .text(text.clone())
                         .build()
                 )
                 .await
@@ -472,10 +572,48 @@ async fn assert_memory_noop_limit(fixture: &Fixture, rev: &str) {
                 .changed
         );
     }
+    for step in 0..AGENT_WRITE_LIMIT {
+        text = format!("Line A\nMem quota {step}");
+        let saved = mem_h
+            .save(
+                &mem_h.agent,
+                SetPersonalContextInput::builder()
+                    .revision(rev)
+                    .text(text.clone())
+                    .build(),
+            )
+            .await
+            .unwrap();
+        assert!(saved.changed);
+        rev = saved.revision;
+    }
+    let mem_limited = mem_h
+        .save(
+            &mem_h.agent,
+            SetPersonalContextInput::builder()
+                .revision(rev.clone())
+                .text("Over memory quota")
+                .build(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(mem_limited.code(), "agent.too_many_writes");
+    let mem_noop = mem_h
+        .save(
+            &mem_h.agent,
+            SetPersonalContextInput::builder()
+                .revision(rev.clone())
+                .text(text.clone())
+                .build(),
+        )
+        .await
+        .unwrap();
+    assert!(!mem_noop.changed);
+    assert_eq!(mem_noop.revision, rev);
+    (rev, text)
 }
 
 async fn assert_fallback_writer_attribution(fixture: &Fixture, h: &Harness) {
-    // Fallback attribution when resolver lacks agent row metadata.
     let no_writer_resolver = Arc::new(TestCallerResolver::default());
     no_writer_resolver.set_access("person-sign-in", PersonalContextAccess::Person);
     let fallback_state = fixture.state_with(Gates {
@@ -500,8 +638,12 @@ async fn assert_fallback_writer_attribution(fixture: &Fixture, h: &Harness) {
     );
 }
 
-async fn assert_overwrite_and_missing_journal(fixture: &Fixture, h: &Harness, rev: &str) {
-    // Missing journal fails server.internal before committing overwrite.
+async fn assert_overwrite_and_missing_journal(
+    fixture: &Fixture,
+    h: &Harness,
+    rev: &str,
+    expected_text: &str,
+) {
     let no_journal = fixture.state_with(Gates {
         caller: Some(h.resolver.clone()),
         personal_context_erasure: None,
@@ -525,7 +667,7 @@ async fn assert_overwrite_and_missing_journal(fixture: &Fixture, h: &Harness, re
     assert_eq!(err.code(), "server.internal");
     assert_eq!(
         h.read(&h.person).await.unwrap().text.as_deref(),
-        Some("Line A\nLine B")
+        Some(expected_text)
     );
 
     let updated = h

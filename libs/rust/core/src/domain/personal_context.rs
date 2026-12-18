@@ -1,12 +1,17 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use lorebay_http::ApiTime;
-use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError, covering_tombstones};
+use lorebay_storage::{
+    ErasureRegistry, PurgeClass, Scope, ScopeKind, StorageError, covering_tombstones,
+};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::SpaceError;
 use super::personal_context_erasure::{PersonalContextScope, erase_personal_context};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space_unlocked,
@@ -44,17 +49,6 @@ pub const FORBIDDEN_PERSONAL_CONTEXT_SELECTORS: [&str; 10] = [
     "destination_space_id",
 ];
 
-const ROLE_NOT_ALLOWED_CODE: &str = "access.role_not_allowed";
-const AGENT_AUDIENCE_CODE: &str = "agent_sign_in.audience_not_allowed";
-const PERSON_ONLY_CODE: &str = "caller.person_only";
-const AGENT_ONLY_CODE: &str = "knowledge.agent_only";
-const CONTEXT_CHANGED_CODE: &str = "knowledge.context_changed";
-const PROPOSAL_PENDING_CODE: &str = "knowledge.context_proposal_pending";
-const NOT_FOUND_CODE: &str = "not_found.generic";
-const ARCHIVED_CODE: &str = "space.archived";
-const PERSONAL_TOKEN_CODE: &str = "token.personal_context_not_allowed";
-const VALIDATION_FAILED_CODE: &str = "validation.failed";
-
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum PersonalContextError {
@@ -69,7 +63,7 @@ pub enum PersonalContextError {
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{detail}")]
-    Held { code: &'static str, detail: String },
+    Held { detail: String, reason: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("It doesn't exist or you don't have access.")]
@@ -89,57 +83,6 @@ pub enum PersonalContextError {
         field: &'static str,
         removed: Vec<RemovedTextItem>,
     },
-}
-
-impl PersonalContextError {
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::Access(error) => error.code(),
-            Self::Archived(_) => ARCHIVED_CODE,
-            Self::Caller(error) => error.code(),
-            Self::ConfirmRequired(_) | Self::Validation { .. } => VALIDATION_FAILED_CODE,
-            Self::Database(_) | Self::Internal(_) => "server.internal",
-            Self::Held { code, .. } => code,
-            Self::NotFound | Self::ProposalNotFound => NOT_FOUND_CODE,
-            Self::ProposalPending { .. } => PROPOSAL_PENDING_CODE,
-            Self::RevisionChanged => CONTEXT_CHANGED_CODE,
-        }
-    }
-}
-
-impl From<SpaceAccessError> for PersonalContextError {
-    fn from(error: SpaceAccessError) -> Self {
-        match error {
-            SpaceAccessError::Caller(error) => Self::Caller(error),
-            SpaceAccessError::Database(error) => Self::Database(error),
-            SpaceAccessError::Internal(error) => Self::Internal(error),
-            SpaceAccessError::NotFound | SpaceAccessError::Tenant(TenantError::NotFound) => {
-                Self::NotFound
-            }
-            other => Self::Access(other),
-        }
-    }
-}
-
-impl From<TenantError> for PersonalContextError {
-    fn from(error: TenantError) -> Self {
-        match error {
-            TenantError::Caller(error) => Self::Caller(error),
-            TenantError::Database(error) => Self::Database(error),
-            TenantError::Internal(error) => Self::Internal(error),
-            TenantError::NotFound => Self::NotFound,
-            other => Self::Access(other.into()),
-        }
-    }
-}
-
-impl From<StorageError> for PersonalContextError {
-    fn from(error: StorageError) -> Self {
-        match error {
-            StorageError::ScopeErased(_) => Self::NotFound,
-            other => Self::Internal(other.into()),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -227,27 +170,68 @@ pub struct DeletePersonalContextResult {
     pub revision: String,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum PersonalContextAction {
-    ApproveProposal,
-    DeclineProposal,
-    Delete,
-    Propose,
-    Read,
-    Set,
+impl PersonalContextError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Access(error) => error.code(),
+            Self::Archived(_) => ARCHIVED_CODE,
+            Self::Caller(error) => error.code(),
+            Self::ConfirmRequired(_) | Self::Validation { .. } => VALIDATION_FAILED_CODE,
+            Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::Held { .. } => HELD_CODE,
+            Self::NotFound | Self::ProposalNotFound => NOT_FOUND_CODE,
+            Self::ProposalPending { .. } => PROPOSAL_PENDING_CODE,
+            Self::RevisionChanged => CONTEXT_CHANGED_CODE,
+        }
+    }
 }
 
-impl PersonalContextAction {
-    const fn is_mutation(self) -> bool {
-        !matches!(self, Self::Read)
+impl From<SpaceAccessError> for PersonalContextError {
+    fn from(error: SpaceAccessError) -> Self {
+        match error {
+            SpaceAccessError::Caller(error) => Self::Caller(error),
+            SpaceAccessError::Database(error) => Self::Database(error),
+            SpaceAccessError::Internal(error) => Self::Internal(error),
+            SpaceAccessError::NotFound | SpaceAccessError::Tenant(TenantError::NotFound) => {
+                Self::NotFound
+            }
+            other => Self::Access(other),
+        }
     }
+}
 
-    const fn person_only_clause(self) -> Option<&'static str> {
-        match self {
-            Self::ApproveProposal => Some("approve this private proposal"),
-            Self::DeclineProposal => Some("decline this private proposal"),
-            Self::Delete => Some("delete Personal context"),
-            Self::Propose | Self::Read | Self::Set => None,
+impl From<TenantError> for PersonalContextError {
+    fn from(error: TenantError) -> Self {
+        match error {
+            TenantError::Caller(error) => Self::Caller(error),
+            TenantError::Database(error) => Self::Database(error),
+            TenantError::Internal(error) => Self::Internal(error),
+            TenantError::NotFound => Self::NotFound,
+            other => Self::Access(other.into()),
+        }
+    }
+}
+
+impl From<StorageError> for PersonalContextError {
+    fn from(error: StorageError) -> Self {
+        match error {
+            StorageError::ScopeErased(_) => Self::NotFound,
+            other => Self::Internal(other.into()),
+        }
+    }
+}
+
+impl From<PersonalContextError> for SpaceError {
+    fn from(error: PersonalContextError) -> Self {
+        match error {
+            PersonalContextError::Access(error) => Self::Access(error),
+            PersonalContextError::Caller(error) => Self::Caller(error),
+            PersonalContextError::Database(error) => Self::Database(error),
+            PersonalContextError::Internal(error) => Self::Internal(error),
+            PersonalContextError::NotFound | PersonalContextError::ProposalNotFound => {
+                Self::Access(SpaceAccessError::NotFound)
+            }
+            other => Self::Internal(anyhow::Error::new(other)),
         }
     }
 }
@@ -304,6 +288,11 @@ pub async fn get_personal_context_with_selectors(
                 )
                 .await?;
                 validate_personal_context_selectors(selectors.iter().map(String::as_str))?;
+                check_personal_context_space_state(
+                    &authorized.space,
+                    caller,
+                    PersonalContextAction::Read,
+                )?;
                 read_personal_context_in(state, handle.transaction(), caller, authorized).await
             },
         )
@@ -404,13 +393,59 @@ pub async fn delete_personal_context(
     apply_delete_personal_context(write, locked, &revision, input.confirm).await
 }
 
+const ROLE_NOT_ALLOWED_CODE: &str = "access.role_not_allowed";
+const AGENT_AUDIENCE_CODE: &str = "agent_sign_in.audience_not_allowed";
+const PERSON_ONLY_CODE: &str = "caller.person_only";
+const AGENT_ONLY_CODE: &str = "knowledge.agent_only";
+const CONTEXT_CHANGED_CODE: &str = "knowledge.context_changed";
+const PROPOSAL_PENDING_CODE: &str = "knowledge.context_proposal_pending";
+const NOT_FOUND_CODE: &str = "not_found.generic";
+const ARCHIVED_CODE: &str = "space.archived";
+const HELD_CODE: &str = "space.held";
+const PERSONAL_TOKEN_CODE: &str = "token.personal_context_not_allowed";
+const VALIDATION_FAILED_CODE: &str = "validation.failed";
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum PersonalContextAction {
+    ApproveProposal,
+    DeclineProposal,
+    Delete,
+    Propose,
+    Read,
+    Set,
+}
+
+impl PersonalContextAction {
+    const fn is_mutation(self) -> bool {
+        !matches!(self, Self::Read)
+    }
+
+    const fn person_only_clause(self) -> Option<&'static str> {
+        match self {
+            Self::ApproveProposal => Some("approve this private proposal"),
+            Self::DeclineProposal => Some("decline this private proposal"),
+            Self::Delete => Some("delete Personal context"),
+            Self::Propose | Self::Read | Self::Set => None,
+        }
+    }
+}
+
+struct LockedPersonalContext {
+    agent_member: Option<member::Model>,
+    doc: Option<doc::Model>,
+    human_member: member::Model,
+    person: space_person::Model,
+    proposals: Vec<proposal::Model>,
+    space: space::Model,
+}
+
 pub(super) async fn authorize_personal_context_repeat(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     action: PersonalContextAction,
     target: CallTarget<'_>,
-) -> Result<(), super::SpaceError> {
+) -> Result<(), SpaceError> {
     validate_agent_session_key(caller.agent_session_key.as_deref())?;
     let space = match target {
         CallTarget::Space(space) => space.to_owned(),
@@ -423,21 +458,6 @@ pub(super) async fn authorize_personal_context_repeat(
         .await
         .map(|_| ())
         .map_err(Into::into)
-}
-
-impl From<PersonalContextError> for super::SpaceError {
-    fn from(error: PersonalContextError) -> Self {
-        match error {
-            PersonalContextError::Access(error) => Self::Access(error),
-            PersonalContextError::Caller(error) => Self::Caller(error),
-            PersonalContextError::Database(error) => Self::Database(error),
-            PersonalContextError::Internal(error) => Self::Internal(error),
-            PersonalContextError::NotFound | PersonalContextError::ProposalNotFound => {
-                Self::Access(SpaceAccessError::NotFound)
-            }
-            other => Self::Internal(anyhow::Error::new(other)),
-        }
-    }
 }
 
 async fn read_personal_context_in(
@@ -467,7 +487,6 @@ async fn read_personal_context_in(
             person.context_owner,
             current_revision,
         ),
-        &[],
     )
     .await?;
     let row = PersonalContextRepository::builder()
@@ -478,6 +497,7 @@ async fn read_personal_context_in(
             (person.context_owner, current_revision),
         )
         .await?;
+    // TODO(#986): Hydrate pending private proposals for human callers in the proposal workflow.
     let proposals = (!caller.is_agent()).then(Vec::new);
     let Some(row) = row else {
         return Ok(GetPersonalContextResult {
@@ -521,7 +541,7 @@ async fn apply_set_personal_context(
         return Err(PersonalContextError::RevisionChanged);
     }
     if caller.is_agent() && proposal_id.is_some() {
-        // Proposal agreement matching lives in the proposal workflow; reject unmatched IDs safely.
+        // TODO(#986): Match pending proposals for chat agreement in the proposal workflow; reject unmatched IDs safely.
         return Err(PersonalContextError::ProposalNotFound);
     }
     let active_doc = locked.doc.as_ref().filter(|row| {
@@ -565,7 +585,7 @@ async fn persist_changed_personal_context(
     current_revision: Uuid,
     sanitized: crate::SanitizedPersonalContext,
 ) -> Result<SetPersonalContextResult, PersonalContextError> {
-    write.commit_agent_write_charge().await?;
+    write.commit_agent_write_charge().await??;
     let active_doc_exists = has_active_doc(&locked, current_revision);
     let active_proposal_exists = locked.proposals.iter().any(|row| {
         row.context_owner == locked.person.context_owner && row.revision == current_revision
@@ -604,7 +624,7 @@ async fn persist_changed_personal_context(
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .rotate_context_revision(keys.0, locked.human_member.id, new_revision, now)
+        .rotate_context_revision(keys.0, locked.human_member.id, new_revision)
         .await?;
     let erasure_entry_id = match registry {
         Some(registry) => Some(retire_revision(write, &registry, keys, current_revision).await?),
@@ -657,7 +677,6 @@ async fn apply_delete_personal_context(
         ));
     }
     let registry = write.personal_context_erasure()?.registry().clone();
-    let now = stored_time(write.state().now_millis()?)?;
     let new_revision = Uuid::now_v7();
     let keys = (locked.space.tenant_id, locked.space.id, locked.person.id);
     let scope = (locked.person.context_owner, current_revision);
@@ -669,7 +688,7 @@ async fn apply_delete_personal_context(
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .rotate_context_revision(keys.0, locked.human_member.id, new_revision, now)
+        .rotate_context_revision(keys.0, locked.human_member.id, new_revision)
         .await?;
     let erasure_entry_id = retire_revision(write, &registry, keys, current_revision).await?;
     write.finish_without_record();
@@ -688,7 +707,7 @@ fn has_active_doc(locked: &LockedPersonalContext, current_revision: Uuid) -> boo
 
 async fn retire_revision(
     write: &mut Write<'_>,
-    registry: &lorebay_storage::ErasureRegistry,
+    registry: &ErasureRegistry,
     (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
     current_revision: Uuid,
 ) -> Result<Uuid, PersonalContextError> {
@@ -707,15 +726,6 @@ async fn retire_revision(
     let entry_id = record.entry_id;
     write.record_erasure(record);
     Ok(entry_id)
-}
-
-struct LockedPersonalContext {
-    agent_member: Option<member::Model>,
-    doc: Option<doc::Model>,
-    human_member: member::Model,
-    person: space_person::Model,
-    proposals: Vec<proposal::Model>,
-    space: space::Model,
 }
 
 async fn lock_personal_context_state(
@@ -764,15 +774,10 @@ async fn lock_personal_context_state(
         tx,
         caller,
         action,
-        (
-            &human_member,
-            agent_member.as_ref(),
-            &person,
-            &space,
-            &proposals,
-        ),
+        (&human_member, agent_member.as_ref(), &person, &space),
     )
     .await?;
+    let proposals = exclude_tombstoned_proposals(tx, proposals).await?;
     Ok(LockedPersonalContext {
         agent_member,
         doc,
@@ -821,29 +826,47 @@ async fn recheck_locked_state(
         Option<&member::Model>,
         &space_person::Model,
         &space::Model,
-        &[proposal::Model],
     ),
 ) -> Result<(), PersonalContextError> {
-    let (human_member, agent_member, person, space, proposals) = locked;
-    verify_access_tier(state, tx, caller).await?;
+    let (human_member, agent_member, person, space) = locked;
+    verify_personal_context_access(state, tx, caller).await?;
     let role = effective_member_role(human_member, agent_member)?;
     check_personal_context_role(role, &space.name, action)?;
     check_personal_context_space_state(space, caller, action)?;
     let revision = human_member
         .context_revision
         .ok_or(PersonalContextError::NotFound)?;
-    let active_proposals: Vec<_> = proposals
-        .iter()
-        .filter(|row| row.context_owner == person.context_owner && row.revision == revision)
-        .map(|row| row.id)
-        .collect();
     check_tombstones(
         tx,
         caller,
         (space.tenant_id, space.id, person.context_owner, revision),
-        &active_proposals,
     )
     .await
+}
+
+async fn exclude_tombstoned_proposals(
+    tx: &DatabaseTransaction,
+    mut proposals: Vec<proposal::Model>,
+) -> Result<Vec<proposal::Model>, PersonalContextError> {
+    if proposals.is_empty() {
+        return Ok(proposals);
+    }
+    let scopes: Vec<_> = proposals
+        .iter()
+        .map(|row| Scope {
+            kind: ScopeKind::PersonalContext,
+            id: row.id,
+        })
+        .collect();
+    let tombstoned: HashSet<_> = covering_tombstones(tx, &scopes)
+        .await?
+        .into_iter()
+        .map(|tombstone| tombstone.scope.id)
+        .collect();
+    if !tombstoned.is_empty() {
+        proposals.retain(|row| !tombstoned.contains(&row.id));
+    }
+    Ok(proposals)
 }
 
 fn effective_member_role(
@@ -872,13 +895,13 @@ async fn check_personal_context_access(
 ) -> Result<AuthorizedSpace, PersonalContextError> {
     let tx = access.handle().transaction();
     let authorized = check_space_unlocked(access, caller, space_ref, READ_ROLES).await?;
-    verify_access_tier(state, tx, caller).await?;
+    verify_personal_context_access(state, tx, caller).await?;
     check_caller_kind(tx, caller, action).await?;
     check_personal_context_role(authorized.role, &authorized.space.name, action)?;
     Ok(authorized)
 }
 
-async fn verify_access_tier(
+async fn verify_personal_context_access(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     caller: &Caller,
@@ -958,7 +981,7 @@ const fn check_personal_context_space_state(
     _caller: &Caller,
     _action: PersonalContextAction,
 ) -> Result<(), PersonalContextError> {
-    // TODO(#671): Refuse archived/held spaces (allowing person delete/decline, and refusing agents on archived with "<Space> is archived. You can't do that here.").
+    // TODO(#671): Refuse archived/held spaces (allowing person read/delete/decline, and refusing agents on archived with "<Space> is archived. You can't do that here.").
     Ok(())
 }
 
@@ -966,9 +989,8 @@ async fn check_tombstones(
     tx: &DatabaseTransaction,
     caller: &Caller,
     (tenant_id, space_id, context_owner, revision): (Uuid, Uuid, Uuid, Uuid),
-    proposals: &[Uuid],
 ) -> Result<(), PersonalContextError> {
-    let mut scopes = Vec::with_capacity(5 + proposals.len());
+    let mut scopes = Vec::with_capacity(5);
     scopes.push(Scope {
         kind: ScopeKind::Tenant,
         id: tenant_id,
@@ -991,12 +1013,6 @@ async fn check_tombstones(
         kind: ScopeKind::PersonalContext,
         id: revision,
     });
-    for &proposal_id in proposals {
-        scopes.push(Scope {
-            kind: ScopeKind::PersonalContext,
-            id: proposal_id,
-        });
-    }
     if !covering_tombstones(tx, &scopes).await?.is_empty() {
         return Err(PersonalContextError::NotFound);
     }
@@ -1007,12 +1023,12 @@ async fn active_person(
     tx: &DatabaseTransaction,
     caller: &Caller,
 ) -> Result<space_person::Model, PersonalContextError> {
-    let tenant_id = parse_id(&caller.tenant_id)?;
-    let person_id = parse_id(caller.person_id())?;
+    parse_id(&caller.tenant_id)?;
+    parse_id(caller.person_id())?;
     PersonRepository::builder()
         .connection(tx)
         .build()
-        .share_by_id(tenant_id, person_id)
+        .by_id(&caller.tenant_id, caller.person_id())
         .await?
         .filter(|row| row.removed_at.is_none())
         .ok_or(PersonalContextError::NotFound)

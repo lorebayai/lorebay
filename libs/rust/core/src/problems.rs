@@ -152,8 +152,21 @@ impl PersonalContextError {
                 return Some(problem);
             }
             Self::Database(_) | Self::Internal(_) => return None,
-            Self::Held { code, .. } => (*code, 409, "Conflict", 1),
-            Self::NotFound | Self::ProposalNotFound => ("not_found.generic", 404, "Not found", 4),
+            Self::Held { .. } => (self.code(), 409, "Conflict", 1),
+            Self::NotFound => ("not_found.generic", 404, "Not found", 4),
+            Self::ProposalNotFound => {
+                return Some(
+                    Problem::builder()
+                        .code(ErrorCode {
+                            code: "not_found.generic",
+                            status: 404,
+                            title: "Not found",
+                            exit_code: 4,
+                        })
+                        .detail(self.to_string())
+                        .build(),
+                );
+            }
             Self::ProposalPending { .. } | Self::RevisionChanged => {
                 (self.code(), 409, "Conflict", 1)
             }

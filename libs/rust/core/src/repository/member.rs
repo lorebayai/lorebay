@@ -317,13 +317,11 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         tenant_id: Uuid,
         member_id: Uuid,
         new_revision: Uuid,
-        now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
         Entity::update_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::Id.eq(member_id))
             .col_expr(Column::ContextRevision, Expr::value(new_revision))
-            .col_expr(Column::UpdatedAt, Expr::value(now))
             .exec(self.connection)
             .await?;
         Ok(())

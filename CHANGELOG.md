@@ -8,6 +8,25 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Core Personal context read, direct save, and deletion operations
+  (`lorebay_core::{get_personal_context, get_personal_context_with_selectors,
+  set_personal_context, delete_personal_context,
+  validate_personal_context_selectors}`), full-document multi-line secret and
+  hidden-text sanitization (`lorebay_core::{sanitize_personal_context,
+  RemovedTextKind, RemovedTextItem, SanitizedPersonalContext,
+  PersonalContextTextError}`), `lorebay_core::PersonalContextError` problem
+  mapping, synchronous post-commit erasure journaling via
+  `lorebay_core::{PersonalContextJournal, LibraryState::finish_write_with_erasures}`
+  (wired by `lorebay_server` and forwarded by `lorebay_auth`), and
+  `lorebay_core::spaces::authorize_repeat` Personal context routing (enforcing
+  caller access, caller kind, and Viewer read-only checks while allowing retries
+  in archived or held spaces). **Breaking (Library):**
+  `lorebay_core::WriteOperation` adds `ApprovePersonalContextProposal`,
+  `DeclinePersonalContextProposal`, `DeletePersonalContext`,
+  `ProposePersonalContext`, and `SetPersonalContext` (exhaustive enum, emitting
+  zero events); `lorebay_core::WriteOutcome` adds `erasure_records:
+  Vec<ErasureRecord>`; and `lorebay_core::LibraryInterfaces` adds
+  `personal_context_erasure: Option<Arc<dyn PersonalContextJournal>>`.
 - Stored files opened from a space's Files page, All files, or a task's Files
   tab, and recorded links opened from All files or sibling stepping, open in
   the space side panel at their file address (with Expand to the full page and
