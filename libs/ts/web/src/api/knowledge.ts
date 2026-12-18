@@ -203,6 +203,7 @@ export const restoreKnowledge = {
 export const removeKnowledge = {
   method: "DELETE",
   path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry+}",
+  queryInput: true,
   input: entryVersion,
   answer: knowledgeWrite,
   ...meta,
@@ -254,6 +255,7 @@ const knowledgeProposal = z.object({
   base_version: z.number().int().nullable(),
   rationale: nullableStr,
   base_name: nullableStr,
+  base_name_explicit: z.boolean(),
   base_path: nullableStr,
   decided_by: nullableStr,
   decided_at: time.nullable(),

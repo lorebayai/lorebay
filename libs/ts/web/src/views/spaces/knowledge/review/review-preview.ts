@@ -22,8 +22,12 @@ function applyApproved(entry: Entry, { change, decision }: Approved): Entry {
     change.kind === "move"
       ? (decision.destinationPath ?? change.destinationPath)
       : undefined;
+  // Approving a change with content to a removed entry restores it.
+  const restores = change.kind !== "remove" && change.body !== undefined;
+  const restored: Entry = { ...entry };
+  if (restores) delete restored.removed;
   return {
-    ...entry,
+    ...restored,
     name: decision.name ?? change.name ?? entry.name,
     body,
     ...(change.summary !== undefined ? { summary: change.summary } : {}),

@@ -442,7 +442,7 @@ export async function readKnowledgeReviewData({
         item.clear_name === true ||
         (!item.new_name &&
           proposedPath !== basePath &&
-          baseName === derivedNameOf(basePath));
+          !item.base_name_explicit);
       const newName =
         item.new_name ??
         (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
