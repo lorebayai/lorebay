@@ -41,27 +41,36 @@ def _git(repo, *args):
     )
 
 
+def _write_agent_instructions(directory):
+    (directory / "AGENTS.md").write_text("Project instructions.\n", encoding="utf-8")
+    claude_md = directory / "CLAUDE.md"
+    if claude_md.is_symlink() or claude_md.exists():
+        claude_md.unlink()
+    claude_md.symlink_to("AGENTS.md")
+
+
 def _prepare_workdirs(directory, project, scenario, variables):
+    repo_paths = []
     for repo in scenario.get("repos", []):
         repo_path = directory / repo
         repo_path.mkdir(mode=0o700, parents=True, exist_ok=True)
-        (repo_path / "AGENTS.md").write_text(f"- Lorebay space: `{variables['space']}`\n", encoding="utf-8")
-        (repo_path / "CLAUDE.md").symlink_to("AGENTS.md")
+        _write_agent_instructions(repo_path)
         _git(repo_path, "init")
         _git(repo_path, "config", "user.email", "skill-suite@lorebay.example.com")
         _git(repo_path, "config", "user.name", "Skill Suite")
         _git(repo_path, "add", "AGENTS.md", "CLAUDE.md")
-        _git(repo_path, "commit", "-m", "Initial space instructions")
+        _git(repo_path, "commit", "-m", "Initial instructions")
         variables[repo] = str(repo_path)
+        repo_paths.append(repo_path)
     worktrees = scenario.get("worktrees", [])
     folders = scenario.get("folders", [])
     if not worktrees and not folders:
-        return
+        return repo_paths
     _git(project, "init")
     _git(project, "config", "user.email", "skill-suite@lorebay.example.com")
     _git(project, "config", "user.name", "Skill Suite")
     _git(project, "add", "AGENTS.md", "CLAUDE.md")
-    _git(project, "commit", "-m", "Initial space instructions")
+    _git(project, "commit", "-m", "Initial instructions")
     for idx, wt in enumerate(worktrees):
         wt_path = directory / wt
         _git(project, "worktree", "add", str(wt_path), "-b", f"wt-{idx}")
@@ -70,6 +79,7 @@ def _prepare_workdirs(directory, project, scenario, variables):
         folder_path = directory / folder
         folder_path.mkdir(mode=0o700, parents=True, exist_ok=True)
         variables[folder] = str(folder_path)
+    return repo_paths
 
 
 def _harness_dir(home):
@@ -93,33 +103,102 @@ def _state_files(home, kind):
     return [path] if path.is_file() else []
 
 
+def _default_choices_path(home):
+    env = home.get("environment")
+    if not isinstance(env, dict):
+        return None
+    if home.get("harness") == "claude" and env.get("CLAUDE_PLUGIN_DATA"):
+        return Path(env["CLAUDE_PLUGIN_DATA"]) / "choices.json"
+    return _harness_dir(home) / "lorebay-choices.json"
+
+
+def _choice_files_for_seed(home):
+    if not isinstance(home.get("environment"), dict):
+        return []
+    files = _state_files(home, "choices")
+    if files:
+        return files
+    default = _default_choices_path(home)
+    if default is None:
+        return []
+    default.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    default.write_text('{"version": 1, "repositories": {}, "folders": {}}\n', encoding="utf-8")
+    return [default]
+
+
+def _find_path_entry(mapping, target_key):
+    direct = mapping.get(target_key)
+    if isinstance(direct, dict):
+        return direct
+    return next(
+        (v for k, v in mapping.items() if isinstance(v, dict) and os.path.realpath(k) == target_key),
+        {},
+    )
+
+
+def _seed_choices(home, directory, home_name, project, repo_paths, space, namespace, mcp_url):
+    choice_files = _choice_files_for_seed(home)
+    if not choice_files:
+        return
+    setup_key = str((directory / f"setup-{home_name}").resolve())
+    resolved_mcp = _configured_mcp_url(home, mcp_url)
+    for choices_path in choice_files:
+        try:
+            doc = json.loads(choices_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = {}
+        if not isinstance(doc, dict):
+            doc = {}
+        repos = doc.setdefault("repositories", {})
+        folders = doc.setdefault("folders", {})
+        setup_entry = _find_path_entry(folders, setup_key)
+        if not setup_entry:
+            setup_entry = next(
+                (
+                    v for v in (*folders.values(), *repos.values())
+                    if isinstance(v, dict) and v.get("agent_name") == home.get("agent")
+                ),
+                {},
+            )
+        entry = {
+            k: v for k, v in {
+                "agent_id": setup_entry.get("agent_id"),
+                "agent_name": setup_entry.get("agent_name") or home.get("agent"),
+                "tenant": setup_entry.get("tenant") or namespace,
+                "server": setup_entry.get("server") or resolved_mcp,
+                "space_slug": space,
+                "confirmed": True,
+            }.items() if v is not None and v != ""
+        }
+        if (project / ".git").exists():
+            repos[str(project.resolve())] = dict(entry)
+        else:
+            folders[str(project.resolve())] = dict(entry)
+        for repo_path in repo_paths:
+            repos[str(repo_path.resolve())] = dict(entry)
+        doc.setdefault("version", 1)
+        choices_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+
 def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
     folder = Path(expand(setup["folder"], variables)).resolve()
     space = expand(setup["space"], variables)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (folder / "AGENTS.md").write_text(f"- Lorebay space: `{space}`\n", encoding="utf-8")
-    claude_md = folder / "CLAUDE.md"
-    if claude_md.is_symlink() or claude_md.exists():
-        claude_md.unlink()
-    claude_md.symlink_to("AGENTS.md")
+    _write_agent_instructions(folder)
     choice_files = _state_files(home, "choices")
     require(choice_files, "Expected choices file before subfolder override setup")
     repo_key = str(project.resolve())
     for choices_path in choice_files:
         doc = json.loads(choices_path.read_text(encoding="utf-8"))
         repos = doc.setdefault("repositories", {})
-        repo_entry = repos.get(repo_key)
-        if not isinstance(repo_entry, dict):
-            repo_entry = next(
-                (v for k, v in repos.items() if isinstance(v, dict) and os.path.realpath(k) == repo_key),
-                {},
-            )
         folders = doc.setdefault("folders", {})
+        repo_entry = _find_path_entry(repos, repo_key) or _find_path_entry(folders, repo_key)
         entry = {
             "agent_id": repo_entry.get("agent_id"),
-            "agent_name": repo_entry.get("agent_name"),
+            "agent_name": repo_entry.get("agent_name") or home.get("agent"),
             "tenant": repo_entry.get("tenant") or namespace,
             "server": repo_entry.get("server") or mcp_url,
+            "space_slug": space,
         }
         folders[str(folder)] = {k: v for k, v in entry.items() if v}
         choices_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
@@ -631,8 +710,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         clients.cli("space", "show", space, person=2)
         project = directory / "project"
         project.mkdir(mode=0o700)
-        (project / "AGENTS.md").write_text(f"- Lorebay space: `{space}`\n")
-        (project / "CLAUDE.md").symlink_to("AGENTS.md")
+        _write_agent_instructions(project)
         same_home = "codex" if selected == "claude" else "claude"
         needed_homes = list(dict.fromkeys(
             selected if step.get("role", "primary") == "primary" else (
@@ -648,7 +726,12 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
             "same_agent": config["homes"][same_home]["agent"],
             "other_agent": config["homes"]["other"]["agent"],
         }
-        _prepare_workdirs(directory, project, scenario, variables)
+        repo_paths = _prepare_workdirs(directory, project, scenario, variables)
+        for home_name in needed_homes:
+            _seed_choices(
+                config["homes"][home_name], directory, home_name, project, repo_paths,
+                space, config["namespace"], config["mcp"],
+            )
         checks = Checks(clients, space, variables, agents, project)
         expected_tools = server_tools(agents["owner"])
         for action in scenario["starting_state"]:

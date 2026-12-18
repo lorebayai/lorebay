@@ -42,7 +42,7 @@ and interactive harness sessions must use the same locks. Locks live beside
 the profiles, outside reset contents.
 
 Each attempt creates a fresh space and project, adds the other person and
-admin, and records that space in the project's instructions. Script agents
+admin, and seeds that space in saved choices. Script agents
 join directly through `join_space`; each needed harness home joins before
 scenario sessions start. Setup verifies membership and an empty task list. Each
 role continues by explicit session ID; steps may name a `session` under a role

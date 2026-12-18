@@ -1,10 +1,11 @@
 # Lorebay skill
 
 Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record
-work in a Lorebay space. It targets Claude Code 2.1.347 or Codex 0.177.4 (or
-newer), with Python 3.11+ on `PATH` for the plugin's `SessionStart`,
-`UserPromptSubmit` arrival/command, `PreToolUse` session-binding, `PostToolUse`
-lease-renewal/saved-choice and `Stop` checkpoint-reminder hooks.
+work, files, evidence, reviews and proposals in a Lorebay space. It targets
+Claude Code 2.1.347 or Codex 0.177.4 (or newer), with Python 3.11+ on `PATH`
+for the plugin's `SessionStart`, `UserPromptSubmit` arrival/command,
+`PreToolUse` session-binding, `PostToolUse` lease-renewal/saved-choice and
+`Stop` checkpoint-reminder hooks.
 
 ## Usage
 
@@ -84,10 +85,8 @@ A server using a private certificate authority, such as
 as `~/.local/share/lorebay/ca.crt`, and a combined `bundle.pem` (`cat
 /etc/ssl/certs/ca-certificates.crt ca.crt > bundle.pem`) for `SSL_CERT_FILE`.
 
-A person in several spaces names one per project (`- Lorebay space: \`team\`` in
-the project's committed agent instructions). Install the CLI and sign in with
-`lorebay login --device --server <url>`; see the
-[root README](../README.md#getting-started) and
+Install the CLI and sign in as your person with `lorebay login --device
+--server <url>`; see the [root README](../README.md#getting-started) and
 [apps/cli/README.md](../apps/cli/README.md).
 
 ## Configuration

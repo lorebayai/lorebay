@@ -836,6 +836,69 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                     worker.join(timeout=2.0)
             self.assertTrue(res["passed"], res)
 
+    def test_attempt_seeds_choices_without_space_in_agent_instructions(self):
+        class _Clients:
+            secrets, redact, close = (), staticmethod(lambda t: t), staticmethod(lambda: None)
+            cli = staticmethod(lambda *a, **_k: {"id": "s1", "slug": "sp"} if a[:2] == ("space", "create") else [])
+
+        class _Harness:
+            def __init__(self, home, *_a):
+                self.home, self.skill, self.digest, self.session, self.tools, self.loaded = (
+                    home, home["skill"], "sha", "s-0", {"start_task"}, True)
+            turn = staticmethod(lambda _t: None)
+            def record(self):
+                return {"session": self.session, "loaded": self.loaded, "skill": self.skill}
+
+        for kind, scenario in (
+            ("plain", {"starting_state": [], "steps": [{"turn": "go", "expect": []}]}),
+            ("git", {"repos": ["repo-a"], "worktrees": ["wt-a"], "folders": ["wt-a/sub"], "starting_state": [],
+                     "steps": [{"folder_setup": {"folder": "{wt-a/sub}", "space": "sub-sp"},
+                                "workdir": "{wt-a/sub}", "turn": "go", "expect": []}]}),
+        ):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                data_dir, cfg_dir, ev = root / "data", root / "cfg", root / "ev"
+                for d in (data_dir, cfg_dir, ev):
+                    d.mkdir()
+                choices_file, seen = data_dir / "choices.json", {}
+
+                def fake_admit(_c, _ca, _sp, _h, runtime, _cl, _ss):
+                    seen["proj"] = runtime / "project"
+                    choices_file.write_text(json.dumps({
+                        "version": 1, "repositories": {},
+                        "folders": {str((runtime / "setup-claude").resolve()): {
+                            "agent_id": "ag-1", "agent_name": "A", "tenant": "acme",
+                            "server": "http://127.0.0.1:1/mcp/acme"}},
+                    }), encoding="utf-8")
+
+                cfg = {
+                    "people": {k: {"username": k} for k in ("owner", "other", "admin")},
+                    "homes": {"claude": {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md",
+                                         "environment": {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(cfg_dir),
+                                                         "CLAUDE_PLUGIN_DATA": str(data_dir)}},
+                              "codex": {"agent": "C"}, "other": {"agent": "O"}},
+                    "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
+                }
+                with mock.patch.multiple(_run, Harness=_Harness, admit_agents=fake_admit,
+                                         server_tools=lambda _a: {"start_task"}), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    _run.attempt(cfg, scenario, "claude", root, ev, lambda *_a: types.SimpleNamespace(
+                        clients=_Clients(), agents={"owner": None}, locks={}))
+                doc = json.loads(choices_file.read_text(encoding="utf-8"))
+                proj_key = str(seen["proj"].resolve())
+                if kind == "plain":
+                    self.assertEqual((doc["folders"][proj_key]["space_slug"], doc["folders"][proj_key]["agent_id"]),
+                                     ("sp", "ag-1"))
+                    dirs = [seen["proj"]]
+                else:
+                    dirs = [seen["proj"], seen["proj"].parent / "repo-a", seen["proj"].parent / "wt-a" / "sub"]
+                    self.assertEqual(doc["repositories"][proj_key]["space_slug"], "sp")
+                    self.assertEqual(doc["repositories"][str(dirs[1].resolve())]["space_slug"], "sp")
+                    self.assertEqual(doc["folders"][str(dirs[2].resolve())]["space_slug"], "sub-sp")
+                for folder in dirs:
+                    self.assertNotIn("Lorebay space:", (folder / "AGENTS.md").read_text(encoding="utf-8"))
+                    self.assertEqual(os.readlink(folder / "CLAUDE.md"), "AGENTS.md")
+
 
 if __name__ == "__main__":
     unittest.main()
