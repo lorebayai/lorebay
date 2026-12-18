@@ -63,6 +63,11 @@
   }
 }
 
+.namespaceMenuLabel {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .spacePage {
   display: contents;
 }

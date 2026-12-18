@@ -26,7 +26,13 @@ import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
 import NotFoundPage from "../not-found";
 import FrameRoute from "./frame-route";
 
-export default async function AppLayout({ children }: { children: ReactNode }) {
+export default async function AppLayout({
+  children,
+  panel,
+}: {
+  children: ReactNode;
+  panel?: ReactNode;
+}) {
   const [address, restriction] = await Promise.all([
     requestAddress(),
     readInboxDocumentRestriction(),
@@ -85,6 +91,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       webBase={host.bases.web}
       signOut={signOutAction}
       saveShortcuts={saveSingleKeyShortcutsAction}
+      panel={panel}
     >
       {children}
     </FrameRoute>

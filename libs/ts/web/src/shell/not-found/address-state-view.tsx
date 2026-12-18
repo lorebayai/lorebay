@@ -16,6 +16,7 @@ export type AddressStateViewProps =
       state: "unknown" | "no-access";
       outside?: boolean | "decision" | "standalone";
       phone?: boolean;
+      headingLevel?: 1 | 2;
       backLabel?: string;
       onBack?: () => void;
       backHref?: string;
@@ -25,7 +26,9 @@ export type AddressStateViewProps =
       state: "error" | "offline";
       outside?: boolean | "decision" | "standalone";
       phone?: boolean;
+      headingLevel?: 1 | 2;
       status?: string;
+      title?: string;
       detail?: string;
     } & (
       | { onRetry: () => void; retryHref?: never }
@@ -112,6 +115,7 @@ export function AddressStateView(props: AddressStateViewProps) {
               <ErrorState
                 variant={props.state}
                 appearance="shell"
+                title={props.title}
                 detail={props.detail}
                 action={retry("page-action")}
               />
@@ -142,6 +146,7 @@ export function AddressStateView(props: AddressStateViewProps) {
       <div className={styles.moment}>
         <ErrorState
           variant="generic"
+          headingLevel={props.headingLevel}
           title={unavailableAddressTitle}
           detail={[]}
           home={back("lg")}
@@ -181,12 +186,14 @@ export function AddressStateView(props: AddressStateViewProps) {
     <div className={styles.moment}>
       <ErrorState
         variant={props.state}
+        headingLevel={props.headingLevel}
         appearance="shell"
         size={props.phone ? "compact" : "full"}
         title={
-          props.state === "offline"
+          props.title ??
+          (props.state === "offline"
             ? "You’re offline"
-            : "Lorebay couldn’t load this page"
+            : "Lorebay couldn’t load this page")
         }
         detail={
           detail ??

@@ -83,21 +83,21 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
   const { task_id, key } =
     await test.step("the agent drafts a result, then ends its task with a headline", async () => {
       const task = toolRecord<{ task_id: string; key: string }>(
-        await toolWrite(agent, "create_task", {
+        await toolWrite(agent, "start_task", {
           space_id: space.id,
           title: "Summarize the survey",
         }),
       );
       expect(
         toolRecord<TaskRecord>(
-          await toolWrite(agent, "update_task", {
+          await toolWrite(agent, "change_task", {
             task_id: task.task_id,
             result: { next: "First draft notes." },
           }),
         ),
       ).toMatchObject({ state: "working", result_version: 0 });
       toolRefusal(
-        await toolWrite(agent, "update_task", {
+        await toolWrite(agent, "finish_task", {
           task_id: task.task_id,
           state: "done",
         }),
@@ -122,7 +122,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       );
       expect(
         toolRecord<TaskRecord>(
-          await toolWrite(agent, "update_task", {
+          await toolWrite(agent, "finish_task", {
             task_id: task.task_id,
             result: resultInput,
             state: "done",
@@ -155,7 +155,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       await taskPage.open(org.slug, space.slug, key);
       await taskPage.expectTitle("Summarize the survey");
       await taskPage.expectState("Done");
-      await taskPage.expectText(result.next ?? "");
+      await taskPage.expectNextStep(result.next ?? "");
       await taskPage.expectHeadline("Writer", result.headline ?? "");
       await taskPage.openFiles();
       await taskPage.expectFile("themes.md", "Survey answers by theme");

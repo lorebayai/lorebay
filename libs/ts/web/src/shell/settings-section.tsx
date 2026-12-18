@@ -145,7 +145,7 @@ export function SettingsReadFailure({
           headingLevel={2}
           appearance="shell"
           title={`${sectionTitle} didn't load`}
-          detail="Try again in a moment."
+          detail={`The server couldn’t load ${sectionTitle} right now. Try again or reload the page.`}
           action={
             <Button variant="primary" render={<a href={retryHref} />}>
               Try again

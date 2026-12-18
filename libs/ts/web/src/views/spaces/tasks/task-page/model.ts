@@ -162,9 +162,11 @@ export interface Ask {
   fallback?: string;
   approval?: {
     decisions?: readonly InboxDecision[];
-    amount: string;
-    payee: string;
-    period: string;
+    values?: readonly { name: string; value: string }[];
+    preview?: readonly string[];
+    amount?: string;
+    payee?: string;
+    period?: string;
     goal: string;
     goalHref: string;
     gate?: string;

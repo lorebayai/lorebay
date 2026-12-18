@@ -19,6 +19,16 @@
   grid-area: usage;
 }
 
+.usageStack {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.stop {
+  justify-self: start;
+}
+
 .page,
 .card,
 .work,
@@ -29,21 +39,41 @@
   min-inline-size: 0;
 }
 
-.page[data-phone] .work {
-  gap: var(--space-lg);
-  min-block-size: 116px;
+.page[data-phone]:not([data-panel]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
 
 .columns {
   display: grid;
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   grid-template-areas: "work about" "usage about";
   gap: var(--space-md);
   align-items: start;
 }
 
-.page:not([data-phone]) {
+.page:not([data-phone]):not([data-panel]) {
   padding-block-start: var(--space-lg);
+}
+
+.panelMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.panelMetaText {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.note {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .pageHeader.pageHeader {
@@ -112,6 +142,7 @@
 .page[data-phone] .columns,
 .columns[data-in-pane] {
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
   grid-template-areas: "work" "about" "usage";
 }
 
@@ -126,6 +157,10 @@
   min-inline-size: 0;
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
   gap: var(--space-lg);
+}
+
+.loadingGroups[data-in-pane] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .loadingSection {
@@ -155,6 +190,15 @@
   inline-size: min(68%, 32rem);
 }
 
+@media (width <= 640px) {
+  :global(body:has(nav[aria-label="Phone navigation"])) .toastRegion {
+    --toast-bottom-offset: calc(
+      var(--space-target-touch) + var(--space-sm) +
+        max(var(--space-xs), env(safe-area-inset-bottom))
+    );
+  }
+}
+
 @media (width < 640px),
   (height <= 430px) and (orientation: landscape) and (pointer: coarse) {
   .loading {
@@ -164,4 +208,30 @@
   .loadingGroups {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.pinnedDock {
+  position: sticky;
+  z-index: 3;
+  inset-block-end: 0;
+  margin-block-start: auto;
+  margin-block-end: calc(-1 * var(--shell-inset-bottom, 0px));
+  margin-inline: calc(-1 * var(--shell-inset-left, 0px))
+    calc(-1 * var(--shell-inset-right, 0px));
+}
+
+@media (width <= 1024px) and (height <= 480px) {
+  .pinnedDock {
+    position: static;
+  }
+}
+
+.modalBody {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.modalBody form {
+  display: grid;
+  gap: var(--space-md);
 }

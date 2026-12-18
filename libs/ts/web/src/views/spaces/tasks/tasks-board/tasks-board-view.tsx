@@ -84,6 +84,7 @@ export interface TasksBoardViewProps extends SceneNavigation {
   selected?: string;
   unseen?: ReadonlySet<string>;
   currentReader: string;
+  currentReaderId?: string;
   dragEnabled: boolean;
   preview?: DragPreview;
   initiallyFolded?: boolean;
@@ -180,6 +181,7 @@ function ScopedTasksBoard({
   selected,
   unseen,
   currentReader,
+  currentReaderId,
   dragEnabled,
   preview,
   initiallyFolded,
@@ -220,6 +222,7 @@ function ScopedTasksBoard({
               anchorTaskKey={place?.key}
               unseen={unseen}
               currentReader={currentReader}
+              currentReaderId={currentReaderId}
               onOpen={open}
               onDecision={(id, move, version, trigger) => {
                 if (trigger) origin.current = trigger;
@@ -250,6 +253,7 @@ function ScopedTasksBoard({
             phone={phone}
             groupBy={groupBy}
             currentReader={currentReader}
+            currentReaderId={currentReaderId}
             unseen={unseen}
             anchorTaskKey={place?.key}
           />

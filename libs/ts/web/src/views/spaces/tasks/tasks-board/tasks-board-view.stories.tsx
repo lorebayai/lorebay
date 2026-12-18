@@ -305,7 +305,7 @@ export const BoardWithheldFallsBackToList: Story = {
       await page.findByRole("heading", { name: "Tasks" }),
     ).toBeVisible();
     await expect(
-      await page.findByRole("button", { name: /Crew FAQ and emails/u }),
+      await page.findByRole("link", { name: /Crew FAQ and emails/u }),
     ).toBeVisible();
     await expect(page.queryByLabelText("Tasks board")).not.toBeInTheDocument();
     await expect(page.queryByLabelText("Task view")).not.toBeInTheDocument();

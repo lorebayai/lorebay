@@ -61,6 +61,10 @@ export function taskRow(
   const age = ageText(minutes);
   const latest = summary.latest_checkpoint;
   const updatedMinutes = latest ? minutesSince(latest.at) : 0;
+  const waiter =
+    summary.state === "waiting"
+      ? summary.waiting_request?.waits_on
+      : summary.review_request?.waits_on;
   return {
     id: summary.task_id,
     key: summary.key,
@@ -70,6 +74,8 @@ export function taskRow(
     status: summary.state,
     agent: summary.agent_name ?? summary.planner_agent_name ?? summary.person,
     sponsor: summary.person,
+    waiter: waiter?.name ?? undefined,
+    waiterId: waiter?.id ?? undefined,
     reason:
       summary.state_reason ??
       (summary.state === "working" ? latest?.headline : undefined) ??

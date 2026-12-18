@@ -2,6 +2,7 @@ import type {
   TaskCheckpoint,
   TaskDetail,
   TaskFile,
+  TaskRequestDetail,
   TaskResult,
 } from "../../api/tasks";
 import { noticeDate } from "../../tables/notice-change";
@@ -13,11 +14,13 @@ import {
 } from "../../views/spaces/tasks/task-page/files-model";
 import type { HistoryChapter } from "../../views/spaces/tasks/task-page/history/history";
 import type {
+  Ask,
   Fact,
   Scene,
   TaskActor,
 } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
+import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
 import type { NowContent } from "../../views/spaces/tasks/task-page/views";
 import {
   longAge,
@@ -50,7 +53,8 @@ function isAbandoned({ state, flags }: TaskDetail) {
   return flags.some(({ kind }) =>
     state === "working"
       ? kind === "quiet" || kind === "claim_lapsed"
-      : state === "planned" && kind === "not_started",
+      : (state === "waiting" && kind === "agent_silent") ||
+        (state === "planned" && kind === "not_started"),
   );
 }
 
@@ -114,7 +118,7 @@ function waitFact(
   };
 }
 
-function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
+export function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
   return requests.reduce<WaitingRequest | undefined>(
     (first, request) =>
       first && Date.parse(first.asked_at) <= Date.parse(request.asked_at)
@@ -442,6 +446,147 @@ function taskContent(
   }
 }
 
+function decisionVersion(
+  request: TaskRequestDetail,
+  operations: readonly string[],
+) {
+  const version = request.decisions.find(({ operation }) =>
+    operations.includes(operation),
+  )?.bound.version;
+  return typeof version === "number" ? version : undefined;
+}
+
+function waitingAsk(
+  task: TaskDetail,
+  reader: string | undefined,
+  clock: TaskClock,
+  request: TaskRequestDetail | undefined,
+): Ask | undefined {
+  const oldest = oldestWaitingRequest(task.waiting_requests);
+  if (
+    task.state !== "waiting" ||
+    !oldest ||
+    !reader ||
+    oldest.waits_on?.id !== reader ||
+    !request ||
+    request.id !== oldest.id ||
+    !request.words
+  )
+    return undefined;
+  const { words } = request;
+  const who = request.requester_agent_name ?? agentName(task) ?? task.person;
+  const askedAge = age(oldest.asked_at, clock);
+  if ("question" in words) {
+    return {
+      taskId: task.task_id,
+      spaceId: task.space.id,
+      id: request.id,
+      kind: "answer",
+      version: decisionVersion(request, ["answer_request"]),
+      who,
+      verb: "asked",
+      age: askedAge,
+      title: words.question,
+      short: words.question,
+      act: "Answer",
+      options: words.options,
+      answerer: request.waits_on?.name ?? undefined,
+      meanwhile: words.meanwhile,
+      fallback: words.if_no_answer?.text,
+    };
+  }
+  if ("action" in words) {
+    return {
+      taskId: task.task_id,
+      spaceId: task.space.id,
+      id: request.id,
+      kind: "approval",
+      version: decisionVersion(request, ["approve_request", "decline_request"]),
+      who,
+      verb: "asked for approval",
+      age: askedAge,
+      title: words.action,
+      short: words.action,
+      act: "Approve",
+      meanwhile: words.meanwhile,
+      approval: {
+        decisions: request.decisions,
+        values: words.values,
+        preview: words.preview?.filter(
+          (item): item is string => typeof item === "string",
+        ),
+        goal: "",
+        goalHref: "",
+        gate: words.gate,
+      },
+    };
+  }
+  return undefined;
+}
+
+function failedRetryAsk(
+  task: TaskDetail,
+  isSponsor: boolean,
+  clock: TaskClock,
+  taskHref?: string,
+): Ask | undefined {
+  if (task.state !== "failed" || !isSponsor) return undefined;
+  const agent = agentName(task);
+  const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
+  const nextStep = task.failure?.next?.trim();
+  const needs = task.failure?.needs?.trim();
+  const prompt = [
+    `Start a new task linked to ${target}.`,
+    nextStep && `Last next step: ${nextStep}.`,
+    needs && `It needs: ${needs}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return {
+    taskId: task.task_id,
+    spaceId: task.space.id,
+    id: "retry",
+    kind: "prompt",
+    who: agent ?? task.person,
+    verb: "stopped",
+    age: age(task.ended_at ?? task.state_changed_at, clock),
+    title: agent
+      ? `Start a new task with ${agent}`
+      : "Start a new task to retry",
+    short: agent ? `Retry with ${agent}` : "Retry task",
+    act: "Retry",
+    prompt: {
+      button: "Copy a prompt to retry",
+      text: prompt,
+      hint: "Paste it in your agent chat.",
+    },
+  };
+}
+
+export function waitingHoldAnswer(
+  task: TaskDetail,
+  request: TaskRequestDetail | undefined,
+  clock: TaskClock,
+): AnswerRecord | null {
+  if (!request?.hold || request.hold.kind !== "pick") return null;
+  if (request.hold.state !== "held") return null;
+  const remaining = Math.max(
+    0,
+    Date.parse(request.hold.deadline) - Date.parse(request.hold.server_time),
+  );
+  return {
+    id: request.id,
+    taskId: task.task_id,
+    spaceId: task.space.id,
+    requestVersion: decisionVersion(request, ["answer_request"]),
+    optionId: request.hold.option.id,
+    words: request.hold.option.label,
+    date: day(request.hold.server_time, clock),
+    due: clock.now + remaining,
+    channel: "on the web",
+  };
+}
+
 /** A task as its page draws it, from the server's answers alone. */
 export function projectTask(
   task: TaskDetail,
@@ -450,6 +595,8 @@ export function projectTask(
     clock,
     checkpoints,
     result,
+    waitingRequest,
+    taskHref,
     downloadUrl,
   }: {
     /** The reader's person ID, when the server gives it. */
@@ -458,11 +605,16 @@ export function projectTask(
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;
+    waitingRequest?: TaskRequestDetail;
+    taskHref?: string;
     downloadUrl?: (fileId: string) => FileRecord["download"];
   },
 ) {
   const agent = agentName(task) ?? task.person;
   const isSponsor = isTaskSponsor(task, reader);
+  const ask =
+    waitingAsk(task, reader, clock, waitingRequest) ??
+    failedRetryAsk(task, isSponsor, clock, taskHref);
   const scene: Scene = {
     id: task.task_id,
     spaceId: task.space.id,
@@ -477,6 +629,7 @@ export function projectTask(
     ...taskStatus(task, reader, clock),
     facts: taskFacts(task, reader, clock),
     headline: result?.headline ?? undefined,
+    ask,
     comments: 0,
   };
   const doneResult = task.state === "done" ? result : null;

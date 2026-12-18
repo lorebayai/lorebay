@@ -24,6 +24,7 @@ mod discovery;
 mod helpers;
 mod host_accounts;
 mod namespaces;
+mod notifications;
 mod org_directory;
 mod reference_host;
 mod refusals;

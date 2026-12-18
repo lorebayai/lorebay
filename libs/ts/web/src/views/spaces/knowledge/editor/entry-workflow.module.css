@@ -244,6 +244,12 @@
   min-inline-size: 0;
 }
 
+.confirmationForm {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
 .confirmation > p {
   margin: 0;
 }

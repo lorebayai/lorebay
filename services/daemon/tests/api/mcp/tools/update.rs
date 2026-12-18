@@ -9,7 +9,7 @@ use crate::helpers::{
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
-async fn call_update_task_returns_task_title_and_sets_status() {
+async fn call_change_and_finish_task_return_task_title_and_set_status() {
     let (server, person, agent) = tasks::setup().await;
     for version in [NEWEST_VERSION, "2025-03-26", "2025-06-18", "2025-11-25"] {
         if version != NEWEST_VERSION {
@@ -18,7 +18,7 @@ async fn call_update_task_returns_task_title_and_sets_status() {
         let task = call_version(
             &server,
             &agent,
-            "create_task",
+            "start_task",
             json!({"space_id":server.space_id(), "title":version}),
             version,
         )
@@ -29,14 +29,21 @@ async fn call_update_task_returns_task_title_and_sets_status() {
 }
 
 #[tokio::test]
-async fn call_update_task_fails_when_arguments_are_invalid() {
+async fn call_change_task_fails_when_arguments_are_invalid() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
     let malformed = (StatusCode::BAD_REQUEST, "validation.malformed");
     let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    let empty = call_error(
+        &server,
+        &agent,
+        "change_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    assert_eq!(empty["errors"][0]["detail"], "Provide a title or result.");
     for (changes, (status, code)) in [
-        (json!({}), failed),
         (json!({"unknown":"private-sentinel"}), malformed),
         (json!({"space":SPACE, "title":"Forbidden"}), malformed),
         (json!({"title":""}), failed),
@@ -44,9 +51,6 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
         (json!({"title":"x".repeat(201)}), failed),
         (json!({"title":null}), malformed),
         (json!({"title":false}), malformed),
-        (json!({"state":"closed"}), malformed),
-        (json!({"state":null}), malformed),
-        (json!({"state":false}), malformed),
         (json!({"result":{"next":"x".repeat(20_001)}}), failed),
         (json!({"result":{}}), failed),
         (json!({"result":null}), malformed),
@@ -54,7 +58,7 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
     ] {
         let mut arguments = changes.clone();
         arguments["task_id"] = task["task_id"].clone();
-        let error = call_error(&server, &agent, "update_task", arguments).await;
+        let error = call_error(&server, &agent, "change_task", arguments).await;
         assert_eq!(error["code"], "validation.failed");
         let response = request(
             &server,
@@ -72,6 +76,16 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
         }
         assert!(!error.to_string().contains("private-sentinel"));
     }
+    for tool in ["change_task", "finish_task"] {
+        let refused = call_error(
+            &server,
+            &agent,
+            tool,
+            json!({"task_id":task["task_id"], "state":"planned"}),
+        )
+        .await;
+        assert_eq!(refused["errors"][0]["field"], "state");
+    }
     assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
     server.stop().await;
 }
@@ -81,7 +95,7 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
     clippy::too_many_lines,
     reason = "one access boundary scenario before and after explicit agent admission"
 )]
-async fn call_update_task_fails_when_task_is_outside_writable_party() {
+async fn call_finish_task_fails_when_task_is_outside_writable_party() {
     let first = task_key(1);
     let second = task_key(2);
     let (server, person, owner_agent) = tasks::setup().await;
@@ -92,22 +106,23 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
     let unknown = call_error(
         &server,
         &bob_agent,
-        "update_task",
-        json!({"task_id":"unknown", "state":"done"}),
+        "finish_task",
+        json!({"task_id":"unknown", "state":"done", "result":{"headline":"Done"}}),
     )
     .await;
     assert_eq!(unknown["code"], "not_found.generic");
-    let alice_close = json!({"task_id":alice_task["task_id"], "state":"done"});
+    let alice_close =
+        json!({"task_id":alice_task["task_id"], "state":"done", "result":{"headline":"Done"}});
     assert_eq!(
-        call_error(&server, &bob_agent, "update_task", alice_close.clone()).await,
+        call_error(&server, &bob_agent, "finish_task", alice_close.clone()).await,
         unknown
     );
     assert_eq!(
         call_error(
             &server,
             &owner_agent,
-            "update_task",
-            json!({"task_id":task_key(1), "state":"done"})
+            "finish_task",
+            json!({"task_id":task_key(1), "state":"done", "result":{"headline":"Done"}})
         )
         .await,
         unknown
@@ -115,29 +130,30 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
     assert_eq!(
-        call_error(&server, &bob_agent, "update_task", alice_close.clone()).await["code"],
+        call_error(&server, &bob_agent, "finish_task", alice_close.clone()).await["code"],
         "task.not_holder"
     );
     let bob_task = tasks::create(&server, &bob_agent, SPACE, "Bob task").await;
     let bob_original = tasks::read(&server, &person, &second).await;
-    let bob_close = json!({"task_id":bob_task["task_id"], "state":"done"});
+    let bob_close =
+        json!({"task_id":bob_task["task_id"], "state":"done", "result":{"headline":"Done"}});
     assert_eq!(
-        call_error(&server, &owner_agent, "update_task", bob_close.clone()).await["code"],
+        call_error(&server, &owner_agent, "finish_task", bob_close.clone()).await["code"],
         "task.not_holder"
     );
     tasks::space_member(&server, &person, Method::PATCH, "admin").await;
     assert_eq!(
-        call_error(&server, &bob_agent, "update_task", alice_close).await["code"],
+        call_error(&server, &bob_agent, "finish_task", alice_close).await["code"],
         "task.not_holder"
     );
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
     assert_eq!(
-        call_error(&server, &bob_agent, "update_task", bob_close.clone()).await["code"],
+        call_error(&server, &bob_agent, "finish_task", bob_close.clone()).await["code"],
         "space.permission_required"
     );
     tasks::space_member(&server, &person, Method::DELETE, "").await;
     assert_eq!(
-        call_error(&server, &bob_agent, "update_task", bob_close).await["code"],
+        call_error(&server, &bob_agent, "finish_task", bob_close).await["code"],
         "space.sponsor_removed"
     );
     assert_eq!(tasks::read(&server, &person, &first).await, alice_original);
@@ -160,12 +176,22 @@ async fn update_and_refuse_reopen(
     task: &Value,
     version: &str,
 ) {
+    let renamed = call_version(
+        server,
+        agent,
+        "change_task",
+        json!({"task_id":task["task_id"], "title":"Revised title"}),
+        version,
+    )
+    .await;
+    assert_eq!(renamed["task_title"], "Revised title");
+    assert_eq!(renamed["state"], "working");
     let updated = call_version(
         server,
         agent,
-        "update_task",
+        "finish_task",
         json!({
-            "task_id":task["task_id"], "title":"Revised title", "state":"done",
+            "task_id":task["task_id"], "state":"done",
             "result":{"headline":"First result", "next":"First result"}
         }),
         version,
@@ -205,8 +231,8 @@ async fn update_and_refuse_reopen(
     let response = invoke(
         server,
         agent,
-        "update_task",
-        json!({"task_id":task["task_id"],"state":"working"}),
+        "finish_task",
+        json!({"task_id":task["task_id"],"state":"failed","reason":"Reopen attempt"}),
         version,
     )
     .await;
@@ -233,7 +259,7 @@ async fn refuse_result_after_done(
     let response = invoke(
         server,
         agent,
-        "update_task",
+        "change_task",
         json!({"task_id":updated["task_id"], "result":{"headline":"Replacement result"}}),
         version,
     )

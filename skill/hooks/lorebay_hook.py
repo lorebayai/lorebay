@@ -47,9 +47,12 @@ class _DeadlineExceeded(Exception):
 
 
 WORK_TOOLS = frozenset({
+    "start_task",
     "create_task",
     "claim_task",
-    "update_task",
+    "change_task",
+    "finish_task",
+    "cancel_task",
     "add_checkpoint",
     "propose_knowledge",
     "ask_question",
@@ -1115,10 +1118,17 @@ def _task_lease_change(
         return None
     if bare_name == "create_task":
         parent = _nonempty_str(tool_input.get("parent"))
-        if parent:
-            return ("track", parent)
+        return ("track", parent) if parent else None
+    if bare_name == "start_task":
         tid = _nonempty_str(result.get("task_id"))
-        return ("track", tid) if tid else None
+        if not tid:
+            return None
+        state = result.get("state")
+        if state in ENDED_TASK_STATES:
+            return ("remove", tid)
+        if state is None or state in HELD_TASK_STATES:
+            return ("track", tid)
+        return None
     if bare_name == "claim_task":
         if tool_input.get("renew") is True:
             return None
@@ -1129,12 +1139,15 @@ def _task_lease_change(
     tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
     if not tid:
         return None
-    if bare_name == "update_task":
-        state = result.get("state")
+    state = result.get("state")
+    if bare_name in ("finish_task", "cancel_task"):
+        return ("remove", tid) if (state is None or state in ENDED_TASK_STATES) else None
+    if bare_name == "change_task":
         if state in ENDED_TASK_STATES:
             return ("remove", tid)
         if isinstance(state, str) and state not in HELD_TASK_STATES:
             return None
+        return ("track", tid)
     return ("track", tid)
 
 

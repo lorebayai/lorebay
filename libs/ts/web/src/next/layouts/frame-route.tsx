@@ -2,7 +2,11 @@
 
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
-import { usePathname, useRouter } from "next/navigation";
+import {
+  usePathname,
+  useRouter,
+  useSelectedLayoutSegments,
+} from "next/navigation";
 import {
   startTransition,
   useCallback,
@@ -23,6 +27,7 @@ import {
 import { FrameContext } from "../../shell/frame-context";
 import { settingsRouteScope } from "../../routes/settings";
 import { navigationTarget, withinBasePath } from "../../routes/web-address";
+import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
@@ -91,6 +96,9 @@ const shellHints: ReadonlySet<HintKind> = new Set([
 const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
   inbox: ["requests", "tasks", "goals", "knowledge", "files"],
   namespace: ["spaces", "knowledge", "requests", "members", "agents"],
+  members: ["members", "agents"],
+  member: ["members", "agents"],
+  audit_log: ["spaces", "members", "agents"],
   my_agents: ["tasks"],
   agent: ["tasks"],
   agent_registry: ["requests"],
@@ -137,6 +145,7 @@ export default function FrameRoute({
   signOut,
   saveShortcuts,
   children,
+  panel,
 }: {
   frame: FrameData;
   namespace: { id: string; slug: string; permissions: ReadonlySet<string> };
@@ -144,6 +153,7 @@ export default function FrameRoute({
   signOut: () => Promise<never>;
   saveShortcuts: (on: boolean) => Promise<ActionResult>;
   children: ReactNode;
+  panel?: ReactNode;
 }) {
   const pages = useMemo(
     () => createPageRoutes(frame.hostPages),
@@ -160,8 +170,15 @@ export default function FrameRoute({
   const path = withinBasePath(pathname, remainingBasePath)
     ? pathname.slice(remainingBasePath.length) || "/"
     : pathname;
-  const match = matchRoute(path, pages);
+  const agentPanelOpen =
+    agentPanelRecord(useSelectedLayoutSegments("panel")) !== undefined;
+  const [behind, setBehind] = useState(path);
+  if (!agentPanelOpen && behind !== path) setBehind(path);
+  const routedPath = agentPanelOpen ? behind : path;
+  const match = matchRoute(routedPath, pages);
   const entry = match ? pageRoute(match.id, pages) : undefined;
+  const panelMatch = agentPanelOpen ? matchRoute(path, pages) : null;
+  const panelEntry = panelMatch ? pageRoute(panelMatch.id, pages) : undefined;
   const spaceAddress =
     match?.params.space &&
     (match.params.namespace === undefined ||
@@ -174,6 +191,7 @@ export default function FrameRoute({
             }),
         ).href
       : undefined;
+  const openSpace = match?.params.space;
   const currentSpace = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
     : undefined;
@@ -218,6 +236,7 @@ export default function FrameRoute({
     useState(false);
   const postedNamespace = useRef<string | undefined>(undefined);
   const drawnNamespace = useRef<string | undefined>(undefined);
+  const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
   const pendingNavigation = useRef<() => void>(undefined);
   useLayoutEffect(() => {
@@ -234,6 +253,8 @@ export default function FrameRoute({
     (id: string) => {
       if (signingOut.current) return;
       drawnNamespace.current = id;
+      if (leavingNamespace.current && leavingNamespace.current !== id)
+        leavingNamespace.current = undefined;
       let active = true;
       if (id !== namespaceId) {
         void pendingPost.current.then(() => {
@@ -280,20 +301,29 @@ export default function FrameRoute({
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug);
+      // Next.js also intercepts a push from another space's page, and draws the task as missing.
+      const opensAlone =
+        destination?.id === "task" && destination.params.space !== openSpace;
       return pendingPost.current.then(() => {
         if (signingOut.current) return;
+        if (opensAlone) {
+          window.location.assign(target.href);
+          return;
+        }
+        const pushOptions =
+          destination?.id === "agent" ? { scroll: false } : undefined;
         if (withinNamespace && target.pathname !== window.location.pathname) {
           return new Promise<void>((finish) => {
             pendingNavigation.current?.();
             pendingNavigation.current = finish;
-            router.push(target.href);
+            router.push(target.href, pushOptions);
           });
         }
-        if (withinNamespace) router.push(target.href);
+        if (withinNamespace) router.push(target.href, pushOptions);
         else window.location.assign(target.href);
       });
     },
-    [base, baseOrigin, basePath, namespace.slug, router, pages],
+    [base, baseOrigin, basePath, namespace.slug, openSpace, router, pages],
   );
 
   const countsScope = useRef<{ id: string; latest: number } | null>(null);
@@ -327,7 +357,8 @@ export default function FrameRoute({
         return (
           !signingOut.current &&
           (drawnNamespace.current === undefined ||
-            drawnNamespace.current === namespaceId)
+            (drawnNamespace.current === namespaceId &&
+              leavingNamespace.current !== drawnNamespace.current))
         );
       }
       if (!showingNamespace()) return;
@@ -364,16 +395,23 @@ export default function FrameRoute({
       const recheckNamespace =
         accessChanged ||
         (kind === "inbox" && scopes.some(({ scope }) => scope === "person"));
-      const pageShowsHint =
-        !openingFailed &&
-        entry?.hints.includes(kind) &&
+      const shows = (
+        hint: HintKind,
+        shown: PageRouteEntry | undefined,
+        shownMatch: typeof match,
+      ) =>
+        shown?.hints.includes(hint) === true &&
         scopes.some(
           (scope) =>
             scope.scope !== "switcher" ||
-            (match !== null &&
-              (!isRouteId(match.id) ||
-                structuralSwitcherHints[match.id]?.includes(kind) === true)),
+            (shownMatch !== null &&
+              (!isRouteId(shownMatch.id) ||
+                structuralSwitcherHints[shownMatch.id]?.includes(hint) ===
+                  true)),
         );
+      const pageShowsHint =
+        !openingFailed &&
+        (shows(kind, entry, match) || shows(kind, panelEntry, panelMatch));
       const refreshAfterCounts =
         accessChanged || pageShowsHint || shellMetadataHints.has(kind);
       if (!recheckNamespace) {
@@ -527,7 +565,7 @@ export default function FrameRoute({
     },
     hideDesktopHeader: true,
     spacePageLayout: section === "knowledge",
-    scrollPhoneWorkspace: section === "knowledge",
+    scrollPhoneWorkspace: true,
     onNavigate: navigate,
     onSignOut: () => {
       if (signingOut.current) return;
@@ -538,6 +576,13 @@ export default function FrameRoute({
       });
     },
   };
+  const leave = useCallback(() => {
+    const id = drawnNamespace.current;
+    leavingNamespace.current = id;
+    return () => {
+      if (leavingNamespace.current === id) leavingNamespace.current = undefined;
+    };
+  }, []);
   const scope = settingsRouteScope(entry);
   const content = (
     <>
@@ -555,13 +600,16 @@ export default function FrameRoute({
         <FrameContext
           value={{
             frame: frameProps,
-            path,
+            path: routedPath,
             scope,
             lastSpace,
             navigate: follow,
+            leave,
           }}
         >
-          {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}
+          <AgentPanel panel={panel}>
+            {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}
+          </AgentPanel>
         </FrameContext>
       </FrameWebBase.Provider>
     </CurrentNamespace.Provider>

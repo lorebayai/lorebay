@@ -3046,7 +3046,9 @@ dependencies = [
  "lorebay-core",
  "lorebay-database",
  "lorebay-http",
+ "lorebay-notifications",
  "lorebay-server",
+ "lorebay-storage",
  "lorebay-telemetry",
  "lorebay-testkit",
  "lorebay-types",
@@ -3401,6 +3403,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "aws-sdk-s3",
+ "axum",
  "futures-util",
  "reqwest",
  "sea-orm",

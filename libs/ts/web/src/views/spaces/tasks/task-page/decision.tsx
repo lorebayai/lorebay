@@ -233,74 +233,86 @@ function QuestionOptions({ view, ask }: { view: TaskView; ask: Ask }) {
   }, [answer]);
 
   return (
-    <div className={css.questionOptions}>
-      <div
-        ref={options}
-        inert={Boolean(answer)}
-        data-resolved={Boolean(answer) || undefined}
-      >
-        <AnswerOptions
-          key={viewStateKey(
-            ask.id,
-            ask.version,
-            ...(ask.options?.map(({ id, label }) => viewStateKey(id, label)) ??
-              []),
-          )}
-          asker={view.embedded ? { name: ask.who, tint: actor?.tint } : ask.who}
-          variant="stacked"
-          className={css.options}
-          data-phone={view.phone || undefined}
-          options={[
-            ...(ask.options ?? []),
-            { id: "own", label: "Write my own answer" },
-          ]}
-          labels={{ ownAnswerSubmit: "Send answer" }}
-          onPick={({ option, text }) => {
-            shouldFocus.current = true;
-            if (text !== undefined) view.answer(ask, { text });
-            else if (option.id !== "own")
-              view.answer(ask, { optionId: option.id, hold: true });
-          }}
-        />
-      </div>
-      {answer && (
-        <div className={css.answerReceipt}>
-          <span
-            ref={receipt}
-            role="status"
-            tabIndex={-1}
-            data-decision-receipt=""
-            title={
-              answer.due === undefined
-                ? `${view.scene.viewer} · ${answer.date} · ${answer.channel}`
-                : undefined
-            }
-          >
-            Answered {answer.words}
-            {answer.due === undefined && (
-              <VisuallyHidden>
-                {view.scene.viewer} · {answer.date} · {answer.channel}
-              </VisuallyHidden>
+    <div className={css.stack}>
+      <OutcomeLine
+        outcome={
+          view.requestError
+            ? { kind: "refused", message: view.requestError }
+            : undefined
+        }
+      />
+      <div className={css.questionOptions}>
+        <div
+          ref={options}
+          inert={Boolean(answer)}
+          data-resolved={Boolean(answer) || undefined}
+        >
+          <AnswerOptions
+            key={viewStateKey(
+              ask.id,
+              ask.version,
+              ...(ask.options?.map(({ id, label }) =>
+                viewStateKey(id, label),
+              ) ?? []),
             )}
-          </span>
-          {view.undoable && (
-            <>
-              <span aria-hidden="true">·</span>
-              <Button
-                variant="ghost"
-                size={view.buttonSize}
-                className={css.undo}
-                onClick={() => {
-                  shouldFocus.current = true;
-                  view.undo();
-                }}
-              >
-                Undo
-              </Button>
-            </>
-          )}
+            asker={
+              view.embedded ? { name: ask.who, tint: actor?.tint } : ask.who
+            }
+            variant="stacked"
+            className={css.options}
+            data-phone={view.phone || undefined}
+            options={[
+              ...(ask.options ?? []),
+              { id: "own", label: "Write my own answer" },
+            ]}
+            labels={{ ownAnswerSubmit: "Send answer" }}
+            onPick={({ option, text }) => {
+              shouldFocus.current = true;
+              if (text !== undefined) view.answer(ask, { text });
+              else if (option.id !== "own")
+                view.answer(ask, { optionId: option.id, hold: true });
+            }}
+          />
         </div>
-      )}
+        {answer && (
+          <div className={css.answerReceipt}>
+            <span
+              ref={receipt}
+              role="status"
+              tabIndex={-1}
+              data-decision-receipt=""
+              title={
+                answer.due === undefined
+                  ? `${view.scene.viewer} · ${answer.date} · ${answer.channel}`
+                  : undefined
+              }
+            >
+              Answered {answer.words}
+              {answer.due === undefined && (
+                <VisuallyHidden>
+                  {view.scene.viewer} · {answer.date} · {answer.channel}
+                </VisuallyHidden>
+              )}
+            </span>
+            {view.undoable && (
+              <>
+                <span aria-hidden="true">·</span>
+                <Button
+                  variant="ghost"
+                  size={view.buttonSize}
+                  className={css.undo}
+                  onClick={() => {
+                    shouldFocus.current = true;
+                    view.undo();
+                  }}
+                >
+                  Undo
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

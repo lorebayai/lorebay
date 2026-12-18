@@ -1879,12 +1879,16 @@ here.
 - **SidePanel.** Push opens a 440px detail pane beside an independently
   scrollable list. The current item keeps its own address and can expand to
   a page. On phones, the detail view fills the screen and returns to the list
-  with Back. Overlay opens a raised, trailing drawer over a scrim and holds
-  focus inside. Opening either form focuses its first toolbar control. Both
-  forms keep their controls above the scrolling content and can pin actions
-  in a footer below it. A panel that moves through steps pins each step's own
-  actions there, and a step with none has no footer. On a phone, a decision
-  about content that runs below the fold follows that content instead.
+  with Back. Over a page that scrolls, the push form is pinned: the page
+  keeps its own scroll, a 540px pane stays in view beside it, and the row
+  that opened it stays in place. Where the page has less than 860px, the pane
+  takes its place until it closes. Overlay opens a raised, trailing drawer
+  over a scrim and holds focus inside. Opening either form focuses its first
+  toolbar control. Both forms keep their controls above the scrolling content
+  and can pin actions in a footer below it. A panel that moves through steps
+  pins each step's own actions there, and a step with none has no footer. On
+  a phone, a decision about content that runs below the fold follows that
+  content instead.
 - **Menus.** Row actions use a 248px raised menu with 12px corners, an
   `outline-subtle` border, `shadow-float`, and bare separators. View
   options use a 220px menu with group labels and trailing checks. Checkbox
@@ -3561,6 +3565,7 @@ components:
   consequence-list-label: {width: 112px}
   reason-field-textarea: {height: 72px}
   side-panel: {width: 440px, typography: "600 1.375rem/1.25 var(--font-fraunces)"}
+  side-panel-pinned: {width: 540px}
   side-panel-slide: {size: 260ms}
   side-panel-fade: {size: 120ms}
   confirm-dialog-duration: {size: 200ms}

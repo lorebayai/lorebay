@@ -13,6 +13,7 @@ import { Dot, Face } from "@lorebay/ui/space-list";
 import { resultKind, type Task } from "../tasks-list/tasks-list-model";
 import {
   oldestWait,
+  isWaitingOnReader,
   statusWord,
   stylesFor,
   TaskMark,
@@ -65,10 +66,12 @@ function ShelfReviewCover({ task }: { task: Task }) {
   );
 }
 
-function shelfRackStatus(tasks: Task[], reader: string) {
+function shelfRackStatus(tasks: Task[], reader: string, readerId?: string) {
   const waiting = tasks.filter((task) => task.group === "waiting");
-  const ownRequest = waiting.find((task) => task.waiter === reader);
-  if (ownRequest) return statusWord(ownRequest, reader);
+  const ownRequest = waiting.find((task) =>
+    isWaitingOnReader(task, reader, readerId),
+  );
+  if (ownRequest) return statusWord(ownRequest, reader, readerId);
 
   const latest = [...tasks]
     .filter((task) => task.minutes !== undefined)
@@ -77,7 +80,7 @@ function shelfRackStatus(tasks: Task[], reader: string) {
 
   const quiet = tasks.find((task) => task.status === "quiet");
   if (quiet) return quiet.reason;
-  if (waiting[0]) return statusWord(waiting[0], reader);
+  if (waiting[0]) return statusWord(waiting[0], reader, readerId);
   if (tasks.some((task) => task.status === "working")) return "Working";
   return latest?.age ? "Idle · " + latest.age : "Idle";
 }
@@ -176,6 +179,7 @@ export function Shelves({
   phone,
   groupBy,
   currentReader,
+  currentReaderId,
   unseen,
   anchorTaskKey,
 }: {
@@ -188,6 +192,7 @@ export function Shelves({
   phone: boolean;
   groupBy: GroupBy;
   currentReader: string;
+  currentReaderId?: string;
   unseen?: ReadonlySet<string>;
   anchorTaskKey?: string;
 }) {
@@ -264,7 +269,9 @@ export function Shelves({
   const reveal = (records: Task[]) =>
     records.some(({ key }) => key === anchorTaskKey || key === active);
   const tone = (task: Task) =>
-    task.waiter === currentReader ? "attention" : stylesFor[task.status].tone;
+    isWaitingOnReader(task, currentReader, currentReaderId)
+      ? "attention"
+      : stylesFor[task.status].tone;
 
   function taskButton(task: Task, onFocus: () => void) {
     return {
@@ -286,7 +293,7 @@ export function Shelves({
           word={
             task.group === "waiting"
               ? "Waiting"
-              : statusWord(task, currentReader)
+              : statusWord(task, currentReader, currentReaderId)
           }
           tone={tone(task)}
         />
@@ -372,7 +379,13 @@ export function Shelves({
                       <span className={shelves.sponsor}>
                         <Face name={sponsor} size="sm" /> {sponsor}
                       </span>
-                      <span>{shelfRackStatus(agentTasks, currentReader)}</span>
+                      <span>
+                        {shelfRackStatus(
+                          agentTasks,
+                          currentReader,
+                          currentReaderId,
+                        )}
+                      </span>
                     </span>
                     {latest && (
                       <span className={shelves.checkpoint}>
@@ -423,51 +436,62 @@ export function Shelves({
             Waiting on people <small>{wait.length}</small>
           </h2>
           <div className={css.faceRail}>
-            {[...new Set(wait.map((task) => task.waiter ?? currentReader))].map(
-              (name) => (
-                <div key={name} className={css.faceLane}>
-                  <div className={css.faceLabel}>
-                    <Face name={name} size="md" />
-                    <strong>{name === currentReader ? "You" : name}</strong>
-                  </div>
-                  {wait
-                    .filter((task) => (task.waiter ?? currentReader) === name)
-                    .map((task) => (
-                      <Card
-                        key={task.key}
-                        size="tight"
-                        render={<button type="button" />}
-                        className={
-                          String(css.waitingCard) +
-                          " " +
-                          String(shelves.waitingCard)
-                        }
-                        data-linked={highlight === task.agent || undefined}
-                        {...taskButton(task, () => {
-                          setHighlight(task.agent);
-                        })}
-                      >
-                        <span
-                          className={
-                            String(css.waitingQuestion) +
-                            " " +
-                            String(shelves.question)
-                          }
-                        >
-                          <ShelfQuestion words={task.ask ?? task.reason} />
-                          {unseen?.has(task.key) && (
-                            <VisuallyHidden>
-                              Changed since you looked.
-                            </VisuallyHidden>
-                          )}
-                        </span>
-                        <CardAgent name={task.agent} info={task.agentInfo} />
-                        {stateAndAge(task)}
-                      </Card>
-                    ))}
-                </div>
+            {[
+              ...new Set(
+                wait.map((task) =>
+                  isWaitingOnReader(task, currentReader, currentReaderId)
+                    ? currentReader
+                    : (task.waiter ?? currentReader),
+                ),
               ),
-            )}
+            ].map((name) => (
+              <div key={name} className={css.faceLane}>
+                <div className={css.faceLabel}>
+                  <Face name={name} size="md" />
+                  <strong>{name === currentReader ? "You" : name}</strong>
+                </div>
+                {wait
+                  .filter(
+                    (task) =>
+                      (isWaitingOnReader(task, currentReader, currentReaderId)
+                        ? currentReader
+                        : (task.waiter ?? currentReader)) === name,
+                  )
+                  .map((task) => (
+                    <Card
+                      key={task.key}
+                      size="tight"
+                      render={<button type="button" />}
+                      className={
+                        String(css.waitingCard) +
+                        " " +
+                        String(shelves.waitingCard)
+                      }
+                      data-linked={highlight === task.agent || undefined}
+                      {...taskButton(task, () => {
+                        setHighlight(task.agent);
+                      })}
+                    >
+                      <span
+                        className={
+                          String(css.waitingQuestion) +
+                          " " +
+                          String(shelves.question)
+                        }
+                      >
+                        <ShelfQuestion words={task.ask ?? task.reason} />
+                        {unseen?.has(task.key) && (
+                          <VisuallyHidden>
+                            Changed since you looked.
+                          </VisuallyHidden>
+                        )}
+                      </span>
+                      <CardAgent name={task.agent} info={task.agentInfo} />
+                      {stateAndAge(task)}
+                    </Card>
+                  ))}
+              </div>
+            ))}
           </div>
         </section>
       )}
