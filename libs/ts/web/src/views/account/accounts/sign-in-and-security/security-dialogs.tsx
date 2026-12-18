@@ -3,7 +3,10 @@
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { Button } from "@lorebay/ui/button";
-import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import {
+  ConfirmDialog,
+  type ConfirmDialogProps,
+} from "@lorebay/ui/confirm-dialog";
 import { ConsequenceList } from "@lorebay/ui/consequence-list";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
@@ -641,15 +644,18 @@ export function SecurityOverlay({
   onSubmit: (action: SecuritySubmission) => void;
 }) {
   const presentation = phone ? "sheet" : "dialog";
-  const close = (open: boolean) => {
-    if (
-      !open &&
-      !(
-        (dialog.kind === "sign-out" || dialog.kind === "sign-out-browser") &&
-        dialog.busy
-      )
-    )
-      onClose();
+  const busySignOut =
+    (dialog.kind === "sign-out" || dialog.kind === "sign-out-browser") &&
+    Boolean(dialog.busy);
+  const close: NonNullable<ConfirmDialogProps["onOpenChange"]> = (
+    open,
+    details,
+  ) => {
+    if (!open && (details.reason === "action" || busySignOut)) {
+      details.cancel();
+      return;
+    }
+    if (!open) onClose();
   };
   switch (dialog.kind) {
     case "setup":
@@ -711,6 +717,7 @@ export function SecurityOverlay({
         <ConfirmDialog
           {...presence}
           presentation={presentation}
+          dismissible={!dialog.busy}
           onOpenChange={close}
           tone="danger"
           title="Sign out everywhere else?"
@@ -748,11 +755,10 @@ export function SecurityOverlay({
               )}
             </>
           }
-          confirmDisabled={Boolean(dialog.busy)}
+          confirmLoading={dialog.busy || undefined}
+          confirmLoadingLabel="Signing out…"
           cancelLabel="Keep other browsers signed in"
-          confirmLabel={
-            dialog.busy ? "Signing out…" : "Sign out everywhere else"
-          }
+          confirmLabel="Sign out everywhere else"
           onConfirm={() => {
             onSubmit({ kind: "sign-out" });
           }}
@@ -763,19 +769,16 @@ export function SecurityOverlay({
         <ConfirmDialog
           {...presence}
           presentation={presentation}
+          dismissible={!dialog.busy}
           onOpenChange={close}
           tone="danger"
           title={`Sign out ${dialog.session.name}?`}
-          description={`${dialog.session.name} will need to sign in again.`}
+          description="That browser will need to sign in again."
           consequences={
             <>
               <ConsequenceList
+                className={styles.signOutConsequences}
                 rows={[
-                  {
-                    id: "target",
-                    label: dialog.session.name,
-                    content: "Signs out",
-                  },
                   {
                     id: "current",
                     label: "This browser",
@@ -796,9 +799,10 @@ export function SecurityOverlay({
               )}
             </>
           }
-          confirmDisabled={Boolean(dialog.busy)}
+          confirmLoading={dialog.busy || undefined}
+          confirmLoadingLabel="Signing out…"
           cancelLabel="Keep signed in"
-          confirmLabel={dialog.busy ? "Signing out…" : "Sign out browser"}
+          confirmLabel="Sign out browser"
           onConfirm={() => {
             onSubmit({ kind: "sign-out-browser", id: dialog.session.id });
           }}

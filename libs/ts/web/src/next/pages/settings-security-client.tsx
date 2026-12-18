@@ -12,6 +12,7 @@ import type {
   SecuritySubmission,
 } from "../../views/account/accounts/sign-in-and-security/security-model";
 import { SecurityView } from "../../views/account/accounts/sign-in-and-security/security-view";
+import { deleteSessionAction } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 
@@ -72,20 +73,16 @@ export function SettingsSecurityClient({
       setDialog({ ...dialog, busy: true, error: undefined });
     }
 
-    void (async () => {
-      const { deleteSessionAction } =
-        await import("../actions/personal-settings");
-      return networkResult(
-        () =>
-          deleteSessionAction({
-            viewerId,
-            idempotencyKey,
-            returnPath,
-            target,
-          }),
-        "We couldn’t end that sign-in. Try again.",
-      );
-    })()
+    void networkResult(
+      () =>
+        deleteSessionAction({
+          viewerId,
+          idempotencyKey,
+          returnPath,
+          target,
+        }),
+      "We couldn’t end that sign-in. Try again.",
+    )
       .then((result) => {
         if (result.ok) {
           pendingRetry.current = null;
@@ -136,6 +133,18 @@ export function SettingsSecurityClient({
                 busy: false,
                 error:
                   result.detail ?? "We couldn’t end that sign-in. Try again.",
+              }
+            : current,
+        );
+      })
+      .catch(() => {
+        pendingRetry.current = { target, key: idempotencyKey };
+        setDialog((current) =>
+          current?.kind === "sign-out" || current?.kind === "sign-out-browser"
+            ? {
+                ...current,
+                busy: false,
+                error: "We couldn’t end that sign-in. Try again.",
               }
             : current,
         );

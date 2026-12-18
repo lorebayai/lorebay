@@ -282,6 +282,7 @@ export function SecurityView({
             <SettingsTray heading="Where you’re signed in" icon={Monitor}>
               <div
                 className={styles.browsers}
+                data-phone={phone || undefined}
                 data-scroll={scrollBrowsers || undefined}
                 tabIndex={scrollBrowsers ? 0 : undefined}
                 role={scrollBrowsers ? "region" : undefined}
@@ -290,24 +291,32 @@ export function SecurityView({
                 {orderedBrowsers.map((browser) => (
                   <SettingsRow
                     key={browser.id}
+                    className={styles.browserRow}
+                    data-has-action={
+                      browser.live !== false && !browser.current
+                        ? ""
+                        : undefined
+                    }
                     label={browser.name}
                     leading={
                       <Icon icon={browser.mobile ? Smartphone : Monitor} />
                     }
                     value={
-                      <span className={styles.browserFacts}>
-                        {browser.current && <strong>This browser</strong>}
-                        <span>Signed in {browser.lastSignIn}</span>
-                      </span>
+                      browser.live === false ? null : (
+                        <span className={styles.browserFacts}>
+                          {browser.current && <strong>This browser</strong>}
+                          <span>Signed in {browser.lastSignIn}</span>
+                        </span>
+                      )
                     }
                     action={
                       browser.current ? undefined : browser.live === false ? (
                         <span className={styles.muted}>Signed out</span>
                       ) : (
                         <Button
-                          size="page-action"
-                          variant="ghost"
-                          data-security-sign-out={browser.id}
+                          className={phone ? styles.browserSignOut : undefined}
+                          size={phone ? "touch" : "page-action"}
+                          variant="secondary"
                           aria-label={`Sign out ${browser.name}`}
                           onClick={() => {
                             openChange({
@@ -329,8 +338,9 @@ export function SecurityView({
                   data-phone={phone || undefined}
                 >
                   <Button
-                    variant="ghost"
-                    size="page-action"
+                    className={phone ? styles.sessionsFootAction : undefined}
+                    variant="secondary"
+                    size={phone ? "touch" : "page-action"}
                     onClick={() => {
                       openChange({ kind: "sign-out" });
                     }}

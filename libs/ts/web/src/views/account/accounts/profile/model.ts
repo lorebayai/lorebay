@@ -131,5 +131,10 @@ export const profileFields = {
 const letters = new Intl.Segmenter();
 
 export function profileInitial(name: string) {
-  return letters.segment(name.trim()).containing(0)?.segment ?? "?";
+  const parts = name.trim().split(/\s+/u).filter(Boolean).slice(0, 2);
+  const glyphs = parts
+    .map((part) => letters.segment(part).containing(0)?.segment ?? "")
+    .join("")
+    .toLocaleUpperCase();
+  return glyphs || "?";
 }

@@ -285,7 +285,21 @@ function ProfileContent({
       (active === name && name !== "photo" && name !== "delete")
     )
       return null;
-    return (
+    return compact ? (
+      <Button
+        data-profile-edit={name}
+        size="touch"
+        variant="secondary"
+        className={className}
+        aria-label={label === display ? undefined : label}
+        aria-disabled={blocked || undefined}
+        onClick={() => {
+          props.onPanelChange(name);
+        }}
+      >
+        {display}
+      </Button>
+    ) : (
       <ProfileRowAction
         data-profile-edit={name}
         className={className}
@@ -309,6 +323,7 @@ function ProfileContent({
         value={account[field]}
         initialValue={props.initialDraft}
         timeZones={props.timeZones}
+        compact={compact}
         save={save?.field === field ? save : undefined}
         webBase={props.webBase}
         hasTokens={hasTokens}
@@ -340,7 +355,7 @@ function ProfileContent({
       </Button>
       <Button
         size="lg"
-        variant="ghost"
+        variant={compact ? "secondary" : "ghost"}
         disabled={blocked}
         onClick={() => {
           props.onDismissZoneOffer(offer);
@@ -388,7 +403,7 @@ function ProfileContent({
               <div className={styles.record} key={field}>
                 <SettingsRow
                   variant="profile"
-                  stackValue={field === "email" && compact}
+                  stackValue={compact}
                   label={profileFields[field]}
                   value={
                     field === "username" ? (

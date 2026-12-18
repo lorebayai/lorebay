@@ -22,10 +22,9 @@ export async function renderProfileSettingsPage(
     const access = await gate(route);
     if (access.kind === "notice") return { kind: "notice" as const };
     const viewer = await requireViewer(address);
-    const [profile, discovery, exportAccess, namespace] = await Promise.all([
+    const [profile, discovery, namespace] = await Promise.all([
       readProfile(),
       readDiscovery(),
-      gate("settings_export"),
       pageNamespace(),
     ]);
     return {
@@ -34,7 +33,6 @@ export async function renderProfileSettingsPage(
       namespaceId: namespace.id,
       profile,
       discovery,
-      canExport: exportAccess.kind === "open",
     };
   });
 
@@ -51,7 +49,7 @@ export async function renderProfileSettingsPage(
     return <LinkNoticePage />;
   }
 
-  const { viewerId, namespaceId, profile, discovery, canExport } = result.value;
+  const { viewerId, namespaceId, profile, discovery } = result.value;
   const usernameChange =
     discovery.capabilities.account.includes("username_change");
 
@@ -67,10 +65,10 @@ export async function renderProfileSettingsPage(
           username: profile.username,
           email: profile.email ?? "",
           zone: profile.time_zone,
-          photo: profile.photo ?? undefined,
+          photo: undefined,
         }}
         usernameChange={usernameChange}
-        exportHref={canExport ? routePath("settings_export") : undefined}
+        exportHref={routePath("settings_export")}
       />
     </>
   );

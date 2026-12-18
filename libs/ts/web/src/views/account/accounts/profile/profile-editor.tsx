@@ -47,6 +47,7 @@ export function ProfileEditor({
   hasTokens,
   hasWebhooks,
   confirmBoth,
+  compact,
   save,
   onSave,
   onCancel,
@@ -59,6 +60,7 @@ export function ProfileEditor({
   hasTokens: boolean;
   hasWebhooks: boolean;
   confirmBoth?: boolean;
+  compact?: boolean;
   save?: ProfileSave;
   onSave: (value: string) => void;
   onCancel: () => void;
@@ -224,6 +226,7 @@ export function ProfileEditor({
                 disabled={saving}
                 onClick={() => {
                   change(save.suggestion ?? "");
+                  control.current?.focus();
                 }}
               >
                 Try {save.suggestion}
@@ -247,7 +250,7 @@ export function ProfileEditor({
         </Button>
         <Button
           size="lg"
-          variant="ghost"
+          variant={compact ? "secondary" : "ghost"}
           type="button"
           disabled={saving}
           onClick={onCancel}

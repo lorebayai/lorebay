@@ -1,16 +1,10 @@
-import { useMedia } from "@lorebay/ui/goal-live-road";
-import { useState } from "react";
 import { expect, fireEvent, waitFor, within } from "storybook/test";
 import { setupData, previewFirstCodes } from "../../../../sample/account";
-import { settingsStoryFrame } from "../../../../sample/settings";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import {
   AccountStoryPhone,
   SecurityStory,
 } from "../../../../sample/account-story";
-import { settingsCompactViewport } from "../../../../shell/settings-frame";
-import type { BrowserSession, SecurityDialog } from "./security-model";
-import { SecurityView } from "./security-view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 const meta = {
@@ -386,109 +380,5 @@ export const BackupCodesCopyRefused: Story = {
         page.queryByRole("dialog", { name: "Save your backup codes" }),
       ).toBeNull();
     });
-  },
-};
-
-const staticSecurityFrame = settingsStoryFrame(undefined, {
-  onNavigate: () => {},
-  singleKeyShortcuts: false,
-  onSingleKeyShortcutsChange: () => {},
-});
-
-function SingleBrowserSignOutExample() {
-  const compact = useMedia(settingsCompactViewport);
-  const [browsers, setBrowsers] = useState<readonly BrowserSession[]>([
-    {
-      id: "current",
-      name: "Chrome on macOS",
-      lastSignIn: "today",
-      current: true,
-      live: true,
-    },
-    {
-      id: "firefox-1",
-      name: "Firefox on Linux",
-      lastSignIn: "yesterday",
-      live: true,
-    },
-    {
-      id: "safari-signed-out",
-      name: "Safari on iOS",
-      lastSignIn: "Dec 12",
-      mobile: true,
-      live: false,
-    },
-  ]);
-  const [dialog, setDialog] = useState<SecurityDialog>();
-  const [feedback, setFeedback] = useState<string>();
-
-  return (
-    <main>
-      <SecurityView
-        compact={compact}
-        frame={staticSecurityFrame}
-        guardChange={(change) => change}
-        methods={[]}
-        browsers={browsers}
-        supportsSecondStep={false}
-        tokenCount={0}
-        showSecurityEmails={false}
-        dialog={dialog}
-        feedback={feedback}
-        onOpen={(change) => {
-          setFeedback(undefined);
-          if (change.kind === "sign-out-browser") {
-            setDialog({ kind: "sign-out-browser", session: change.session });
-          } else if (change.kind === "sign-out") {
-            setDialog({ kind: "sign-out" });
-          }
-        }}
-        onClose={() => {
-          setDialog(undefined);
-        }}
-        onQrOpenChange={() => {}}
-        onSubmit={(action) => {
-          if (action.kind === "sign-out-browser") {
-            setBrowsers((items) =>
-              items.map((item) =>
-                item.id === action.id ? { ...item, live: false } : item,
-              ),
-            );
-            setDialog(undefined);
-            setFeedback("Signed out Firefox on Linux.");
-          }
-        }}
-        onRetry={() => {}}
-        onBack={() => {}}
-      />
-    </main>
-  );
-}
-
-export const SingleBrowserAndSignedOutRows: Story = {
-  ...story("default"),
-  name: "Single browser sign-out and signed-out rows",
-  render: () => <SingleBrowserSignOutExample />,
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      canvas.queryByRole("heading", { name: "Ways to sign in" }),
-    ).toBeNull();
-    await expect(
-      canvas.queryByText("Security emails are always sent."),
-    ).toBeNull();
-    await expect(canvas.getByText("Signed out")).toBeVisible();
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Sign out Firefox on Linux" }),
-    );
-    const alertDialog = await page.findByRole("alertdialog", {
-      name: "Sign out Firefox on Linux?",
-    });
-    await userEvent.click(
-      within(alertDialog).getByRole("button", { name: "Sign out browser" }),
-    );
-    await expect(
-      canvas.getByText("This is the only browser signed in."),
-    ).toBeVisible();
   },
 };

@@ -44,6 +44,23 @@ function dayKey(date: Date, timeZone: string): string {
   }).format(date);
 }
 
+function yesterdayKey(today: string): string | null {
+  const [year, month, day] = today.split("-").map(Number);
+  if (
+    year === undefined ||
+    month === undefined ||
+    day === undefined ||
+    Number.isNaN(year) ||
+    Number.isNaN(month) ||
+    Number.isNaN(day)
+  ) {
+    return null;
+  }
+  return new Date(Date.UTC(year, month - 1, day - 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
 function formatLastSignIn(
   iso: string,
   timeZone: string,
@@ -53,10 +70,10 @@ function formatLastSignIn(
   if (Number.isNaN(date.getTime())) return iso;
   try {
     const today = dayKey(new Date(nowMs), timeZone);
-    const yesterday = dayKey(new Date(nowMs - 86_400_000), timeZone);
+    const yesterday = yesterdayKey(today);
     const target = dayKey(date, timeZone);
     if (target === today) return "today";
-    if (target === yesterday) return "yesterday";
+    if (yesterday !== null && target === yesterday) return "yesterday";
     return noticeDate(iso, timeZone, nowMs);
   } catch {
     return noticeDate(iso, "UTC", nowMs);
@@ -64,18 +81,20 @@ function formatLastSignIn(
 }
 
 function deviceName(device: SessionDevice): string {
-  const browser = device.browser
-    ? (browserLabels[device.browser] ?? device.browser)
-    : null;
-  const system = device.system
-    ? (systemLabels[device.system] ?? device.system)
-    : null;
+  const browser =
+    device.browser && Object.hasOwn(browserLabels, device.browser)
+      ? browserLabels[device.browser]
+      : null;
+  const system =
+    device.system && Object.hasOwn(systemLabels, device.system)
+      ? systemLabels[device.system]
+      : null;
   if (browser && system) {
     return `${browser} on ${system}`;
   }
-  if (browser) return browser;
-  if (system) return `Browser on ${system}`;
-  return "Unknown browser";
+  if (browser) return `${browser} on an unknown system`;
+  if (system) return `An unknown browser on ${system}`;
+  return "An unknown browser";
 }
 
 function toBrowserSession(

@@ -11,6 +11,7 @@ import type {
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
 import { newIdempotencyKey } from "../../shell/action-result";
+import { updateProfileAction } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 
@@ -81,13 +82,13 @@ export function SettingsProfileClient({
             guardChange(() => {})();
             return;
           }
+          if (next !== panel) pendingRetry.current = null;
           setPanel(next);
           if (save?.state === "error" && next !== save.field) {
             setSave(undefined);
           } else if (next !== null && save?.state === "saved") {
             setSave(undefined);
           }
-          if (next === null) pendingRetry.current = null;
         };
 
         const handleSaveField = guardChange(
@@ -100,6 +101,7 @@ export function SettingsProfileClient({
               setSave(undefined);
               return;
             }
+            const previousUsername = account.username;
             const patch =
               field === "name"
                 ? { name: value }
@@ -114,20 +116,16 @@ export function SettingsProfileClient({
 
             submittingRef.current = true;
             setSave({ field, state: "saving" });
-            void (async () => {
-              const { updateProfileAction } =
-                await import("../actions/personal-settings");
-              return networkResult(
-                () =>
-                  updateProfileAction({
-                    viewerId,
-                    idempotencyKey,
-                    returnPath,
-                    ...patch,
-                  }),
-                "We couldn’t save your profile. Try again.",
-              );
-            })()
+            void networkResult(
+              () =>
+                updateProfileAction({
+                  viewerId,
+                  idempotencyKey,
+                  returnPath,
+                  ...patch,
+                }),
+              "We couldn’t save your profile. Try again.",
+            )
               .then((result) => {
                 if (result.ok) {
                   pendingRetry.current = null;
@@ -137,7 +135,7 @@ export function SettingsProfileClient({
                     username: result.value.username,
                     email: result.value.email ?? "",
                     zone: result.value.time_zone,
-                    photo: result.value.photo ?? undefined,
+                    photo: undefined,
                   });
                   setPanel(null);
                   setSave({
@@ -145,7 +143,20 @@ export function SettingsProfileClient({
                     state: "saved",
                     message: savedMessage(field),
                   });
-                  router.refresh();
+                  const currentUrl = new URL(window.location.href);
+                  if (
+                    result.value.username !== previousUsername &&
+                    currentUrl.searchParams.get("namespace") ===
+                      previousUsername
+                  ) {
+                    currentUrl.searchParams.set(
+                      "namespace",
+                      result.value.username,
+                    );
+                    router.replace(currentUrl.href);
+                  } else {
+                    router.refresh();
+                  }
                   return;
                 }
                 if (result.code === "unavailable") {
@@ -161,6 +172,14 @@ export function SettingsProfileClient({
                     "We couldn’t save your profile. Try again.",
                   suggestion:
                     "suggestion" in result ? result.suggestion : undefined,
+                });
+              })
+              .catch(() => {
+                pendingRetry.current = { signature, key: idempotencyKey };
+                setSave({
+                  field,
+                  state: "error",
+                  message: "We couldn’t save your profile. Try again.",
                 });
               })
               .finally(() => {
