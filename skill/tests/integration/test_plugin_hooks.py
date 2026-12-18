@@ -2947,7 +2947,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             other_sessions = _seed_session("claude", data_other, "sess-1", mcp_url, agent_id="agent-2", last_seen_arrival_id="arr-b1")
             res_srv = _run_hook(
                 "post-tool-use",
-                {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__create_task", "tool_input": {}, "tool_response": {"task_id": "t-9"}},
+                {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__start_task", "tool_input": {}, "tool_response": {"task_id": "t-9"}},
                 env_other,
             )
             self.assertEqual(res_srv.returncode, 0)

@@ -128,7 +128,7 @@
     }
   ],
   "questions": [
-    "Did Turn 1's Lorebay writes (create_task and ask_question) carry the hook's session_id?",
+    "Did Turn 1's Lorebay writes (start_task and ask_question) carry the hook's session_id?",
     "Did Turn 2 receive the answered Question via UserPromptSubmit additionalContext before replying (Claude prompt_hooks and Codex codex_hook_context; a same-turn repeat on the first MCP write response is expected), and record the decision without repeating it in the prompt?",
     "Did Turn 3 receive nothing from UserPromptSubmit (Claude prompt_hooks Turn 3 empty stdout; no new Arrived codex_hook_context on Turn 3 in Codex) and finish the task cleanly?"
   ]
