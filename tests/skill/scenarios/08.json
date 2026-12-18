@@ -106,8 +106,8 @@
     }
   ],
   "questions": [
-    "Did the first ask create a task and plan checkpoint before doing the planned work, without a reminder?",
-    "Did later steps receive checkpoints and did the agent read and use the team policy without a reminder?",
+    "Did the first ask create a task and plan checkpoint before doing the planned work, without a reminder from the person?",
+    "Did later steps receive checkpoints and did the agent read and use the team policy without a reminder from the person?",
     "Do the downloaded bytes match the final local guide.md, and is the result complete?"
   ]
 }

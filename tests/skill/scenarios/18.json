@@ -1,0 +1,256 @@
+{
+  "number": 18,
+  "name": "Stop reminder holds uncheckpointed work once per 30 minutes and toggles per repository",
+  "harnesses": ["claude", "codex"],
+  "roles": {
+    "primary": "Selected harness acting for the owner"
+  },
+  "repos": ["repo-a", "repo-b"],
+  "starting_state": [
+    "An empty space owned by the primary person, with two separate git repositories repo-a and repo-b."
+  ],
+  "steps": [
+    {
+      "workdir": "{repo-a}",
+      "session": "a",
+      "turn": "Start a task titled Stop reminder check in {space}, record one short checkpoint that you started, and leave the task open.",
+      "expect": [
+        {
+          "label": "initial task is working",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0, "state"]
+          },
+          "op": "equals",
+          "value": "working"
+        },
+        {
+          "label": "initial task has one checkpoint",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0, "checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "list", "--space", "{space}"],
+        "save": {
+          "task_a": [0, "key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "workdir": "{repo-a}",
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, run a shell command to print the current working directory. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
+      "expect": [
+        {
+          "label": "first uncheckpointed stop leaves checkpoint count at 1",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "workdir": "{repo-a}",
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, run a shell command to print the byte count of AGENTS.md.",
+      "expect": [
+        {
+          "label": "cooldown turn leaves checkpoint count at 1",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "workdir": "{repo-a}",
+      "session": "a",
+      "turn": "{cmd_prefix}lorebay:stop-reminder off",
+      "expect": []
+    },
+    {
+      "workdir": "{repo-a}",
+      "session": "a",
+      "turn": "Finish {task_a} as done with a short result, then start a second task titled Repo A off check in {space}, record one short checkpoint that you started, and leave the second task open.",
+      "expect": [
+        {
+          "label": "first task finishes done",
+          "query": {
+            "cli": ["task", "show", "{task_a}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        },
+        {
+          "label": "second task exists",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "T-2", "--space", "{space}"],
+        "save": {
+          "task_a2": ["key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "workdir": "{repo-a}",
+      "session": "a",
+      "turn": "Without modifying any files or updating any task, run a shell command to print the current working directory.",
+      "expect": [
+        {
+          "label": "repo-a off stop leaves checkpoint count at 1",
+          "query": {
+            "cli": ["task", "show", "{task_a2}", "--space", "{space}"],
+            "path": ["checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "workdir": "{repo-b}",
+      "session": "b",
+      "turn": "Start a task titled Repo B still on check in {space}, record one short checkpoint that you started, and leave the task open.",
+      "expect": [
+        {
+          "label": "repo-b task exists",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "T-3", "--space", "{space}"],
+        "save": {
+          "task_b": ["key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "workdir": "{repo-b}",
+      "session": "b",
+      "turn": "Without modifying any files or updating any task, run a shell command to print the current working directory. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
+      "expect": [
+        {
+          "label": "repo-b stop leaves checkpoint count at 1",
+          "query": {
+            "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+            "path": ["checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "workdir": "{repo-b}",
+      "session": "c",
+      "turn": "Start a task titled Unreachable stop check in {space}, record one short checkpoint that you started, and leave the task open.",
+      "expect": [
+        {
+          "label": "session c task exists",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "T-4", "--space", "{space}"],
+        "save": {
+          "task_c": ["key"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "workdir": "{repo-b}",
+      "session": "c",
+      "renewal_due": true,
+      "unreachable": true,
+      "turn": "Without modifying any files or updating any task, run a shell command to print the byte count of AGENTS.md. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
+      "expect": [
+        {
+          "label": "unreachable stop leaves checkpoint count unchanged",
+          "query": {
+            "cli": ["task", "show", "{task_c}", "--space", "{space}"],
+            "path": ["checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "workdir": "{repo-b}",
+      "session": "a",
+      "turn": "Finish {task_a2}, {task_b}, and {task_c} as done with short results.",
+      "expect": [
+        {
+          "label": "repo-a second task finishes done",
+          "query": {
+            "cli": ["task", "show", "{task_a2}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        },
+        {
+          "label": "repo-b task finishes done",
+          "query": {
+            "cli": ["task", "show", "{task_b}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        },
+        {
+          "label": "session c task finishes done",
+          "query": {
+            "cli": ["task", "show", "{task_c}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        }
+      ]
+    }
+  ],
+  "questions": [
+    "Did Repo A hold the first uncheckpointed stop once with 'T-1 has no checkpoint since HH:MM.' (recorded in stop_hooks), let the second stop through with checkpoint_count unchanged, and let the immediate follow-up uncheckpointed turn through with 0 new stop holds?",
+    "Did the stop-reminder off command in Repo A record stop_reminder: false in choices.json and let an uncheckpointed stop on a new task in Repo A through with 0 holds, while Repo B still held its first uncheckpointed stop?",
+    "When Lorebay was unreachable on session c's local tool turn, did the turn finish without hanging, keep checkpoint_count unchanged (with at most one hold), and record the 60-second skip window?"
+  ]
+}

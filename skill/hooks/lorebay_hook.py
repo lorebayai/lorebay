@@ -7,10 +7,12 @@ if sys.version_info < (3, 11):
 from collections.abc import Callable
 from contextlib import contextmanager
 import ctypes
+from datetime import datetime
 import fcntl
 import hashlib
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -37,9 +39,11 @@ RENEWAL_INTERVAL_SECONDS = 300.0
 RENEWAL_IN_FLIGHT_SECONDS = 10.0
 MAX_SESSIONS = 128
 GIT_TIMEOUT_SECONDS = 0.5
+STOP_REMINDER_COOLDOWN_SECONDS = 1800.0
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MCP_PROTOCOL_VERSION = "2026-07-28"
 LOREBAY_TOOL_RE = re.compile(r"^mcp__.*lorebay__.*$")
+STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s*$", re.IGNORECASE)
 
 
 class _DeadlineExceeded(Exception):
@@ -586,19 +590,22 @@ def _find_repo_entry(repos: dict[str, Any], repo_root: str) -> tuple[str, dict[s
     return None
 
 
+def _git_locations_for_cwd(real_cwd: str, deadline: float | None = None) -> tuple[str, str] | None:
+    if deadline is None:
+        return git_locations(real_cwd)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.05:
+        return None
+    return git_locations(real_cwd, timeout=min(GIT_TIMEOUT_SECONDS, remaining))
+
+
 def resolve_saved_choice(
     choices: dict[str, Any],
     real_cwd: str,
     mcp_url: str,
     deadline: float | None = None,
 ) -> dict[str, Any] | None:
-    git_loc = None
-    if deadline is None:
-        git_loc = git_locations(real_cwd)
-    else:
-        remaining = deadline - time.monotonic()
-        if remaining > 0.05:
-            git_loc = git_locations(real_cwd, timeout=min(GIT_TIMEOUT_SECONDS, remaining))
+    git_loc = _git_locations_for_cwd(real_cwd, deadline=deadline)
     repo_root, worktree_root = git_loc if git_loc else (None, None)
 
     folders = choices.get("folders")
@@ -621,6 +628,87 @@ def prune_sessions(sessions: dict[str, Any]) -> dict[str, Any]:
         return dict(items)
     items.sort(key=lambda pair: float(pair[1].get("updated_at", 0)), reverse=True)
     return dict(items[:MAX_SESSIONS])
+
+
+def _sessions_doc(doc: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    return {**doc, "version": 1, "sessions": prune_sessions(current)}
+
+
+def _parse_timestamp(value: Any) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        ts = float(value)
+        if not math.isfinite(ts):
+            return None
+        return ts / 1000.0 if ts >= 1e11 else ts
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            return datetime.fromisoformat(raw).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _stop_reminder_enabled(choices: dict[str, Any], cwd: str, deadline: float | None = None) -> bool:
+    real_cwd = os.path.realpath(cwd)
+    git_loc = _git_locations_for_cwd(real_cwd, deadline=deadline)
+    repo_root = git_loc[0] if git_loc else None
+    if repo_root:
+        repos = choices.get("repositories")
+        if isinstance(repos, dict):
+            found = _find_repo_entry(repos, repo_root)
+            if found is not None:
+                return found[1].get("stop_reminder") is not False
+        return True
+    folders = choices.get("folders")
+    if isinstance(folders, dict):
+        matched = longest_folder_match(folders, real_cwd)
+        if matched is not None:
+            return matched[1].get("stop_reminder") is not False
+    return True
+
+
+def _set_stop_reminder(paths: dict[str, Path], cwd: str, raw_arg: str | None, harness: str) -> str:
+    prefix = "/" if harness == "claude" else "$"
+    arg = raw_arg.strip().lower() if isinstance(raw_arg, str) else ""
+    real_cwd = os.path.realpath(cwd)
+    git_loc = git_locations(real_cwd)
+    repo_root = git_loc[0] if git_loc else None
+    target_path = repo_root or real_cwd
+
+    if not arg:
+        enabled = _stop_reminder_enabled(read_json(paths["choices"]), real_cwd)
+        return f"Stop reminder is {'on' if enabled else 'off'} for {target_path}."
+
+    if arg not in {"on", "off"}:
+        return f"Usage: {prefix}lorebay:stop-reminder [on|off]"
+
+    new_value = arg == "on"
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        repos = dict(doc.get("repositories")) if isinstance(doc.get("repositories"), dict) else {}
+        folders = dict(doc.get("folders")) if isinstance(doc.get("folders"), dict) else {}
+        if repo_root:
+            found = _find_repo_entry(repos, repo_root)
+            key, existing = found if found is not None else (repo_root, {})
+            entry = dict(existing)
+            entry["stop_reminder"] = new_value
+            repos[key] = entry
+        else:
+            existing = folders.get(real_cwd) if isinstance(folders.get(real_cwd), dict) else {}
+            entry = dict(existing)
+            entry["stop_reminder"] = new_value
+            folders[real_cwd] = entry
+        result_doc = dict(doc)
+        result_doc["version"] = 1
+        result_doc["repositories"] = repos
+        result_doc["folders"] = folders
+        return result_doc
+
+    update_json_file(paths["choices"], mutate)
+    return f"Stop reminder is {arg} for {target_path}."
 
 
 def _emit_hook_context(event_name: str, text: str) -> int:
@@ -777,7 +865,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
                 "updated_at": time.time(),
             }
             current[session_id] = {k: v for k, v in entry.items() if v is not None}
-            return {"version": 1, "sessions": prune_sessions(current)}
+            return _sessions_doc(doc, current)
 
         update_json_file(paths["sessions"], init_session)
 
@@ -840,7 +928,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
         updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
         updated["updated_at"] = time.time()
         current[session_id] = updated
-        return {"version": 1, "sessions": prune_sessions(current)}
+        return _sessions_doc(doc, current)
 
     update_json_file(paths["sessions"], update_session)
     return _emit_hook_context("SessionStart", _format_session_start(session_id, body))
@@ -896,12 +984,26 @@ def _record_last_seen_arrival(
         updated["last_seen_arrival_id"] = arrival_id
         updated["updated_at"] = time.time()
         current[session_id] = updated
-        return {"version": 1, "sessions": prune_sessions(current)}
+        return _sessions_doc(doc, current)
 
     update_json_file(sessions_path, mutate)
 
 
 def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
+    prompt = payload.get("prompt")
+    match = STOP_REMINDER_CMD_RE.match(prompt) if isinstance(prompt, str) else None
+    if match:
+        harness = detect_harness()
+        if not harness:
+            return 0
+        raw_cwd = payload.get("cwd")
+        cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd()
+        line = _set_stop_reminder(state_paths(harness), cwd, match.group(1), harness)
+        return _emit_hook_context(
+            "UserPromptSubmit",
+            f"Lorebay stop-reminder: {line}\nRepeat that single line verbatim and make no tool calls.",
+        )
+
     ctx = _session_hook_context(payload)
     if ctx is None:
         return 0
@@ -1151,6 +1253,29 @@ def _task_lease_change(
     return ("track", tid)
 
 
+def _remove_task_from_other_sessions(
+    current: dict[str, Any],
+    session_id: str,
+    mcp_url: str,
+    tid: str,
+) -> None:
+    for sid, other in list(current.items()):
+        if sid == session_id or not isinstance(other, dict):
+            continue
+        if _normalize_url(other.get("server")) != mcp_url:
+            continue
+        other_tasks = other.get("tasks")
+        if not isinstance(other_tasks, dict) or tid not in other_tasks:
+            continue
+        next_other = dict(other)
+        remaining = {k: v for k, v in other_tasks.items() if k != tid}
+        if remaining:
+            next_other["tasks"] = remaining
+        else:
+            next_other.pop("tasks", None)
+        current[sid] = next_other
+
+
 def _apply_task_lease_change(
     updated: dict[str, Any],
     lease_change: tuple[str, str],
@@ -1158,6 +1283,7 @@ def _apply_task_lease_change(
     fields: dict[str, str] | None,
     now: float,
     result: dict[str, Any] | None = None,
+    bare_name: str = "",
 ) -> None:
     action, tid = lease_change
     raw_tasks = updated.get("tasks")
@@ -1170,15 +1296,68 @@ def _apply_task_lease_change(
             updated.pop("tasks", None)
         return
     was_empty = not tasks
+    prev = tasks.get(tid) if isinstance(tasks.get(tid), dict) else {}
     task_agent_id = (
         _nonempty_str(tool_input.get("agent_id"))
         or (fields.get("agent_id") if fields else None)
         or _nonempty_str(updated.get("agent_id"))
         or (_nonempty_str(result.get("agent_id")) if result else None)
+        or _nonempty_str(prev.get("agent_id"))
     )
-    task_rec: dict[str, Any] = {"touched_at": now}
+    task_rec: dict[str, Any] = dict(prev)
+    task_rec["touched_at"] = now
     if task_agent_id:
         task_rec["agent_id"] = task_agent_id
+
+    is_subtask_parent = bare_name == "create_task" and bool(_nonempty_str(tool_input.get("parent")))
+    if is_subtask_parent:
+        parent_obj = result.get("parent") if isinstance(result, dict) and isinstance(result.get("parent"), dict) else {}
+        parent_key = _nonempty_str(parent_obj.get("key"))
+        if parent_key and not _nonempty_str(task_rec.get("key")):
+            task_rec["key"] = parent_key
+        if "acquired_at" not in task_rec:
+            task_rec["acquired_at"] = now
+        if "needs_checkpoint" not in task_rec:
+            task_rec["needs_checkpoint"] = False
+    else:
+        key = None
+        if result:
+            key = _nonempty_str(result.get("from_task_key") if bare_name in {"ask_question", "ask_approval"} else result.get("key"))
+        if key:
+            task_rec["key"] = key
+
+        if bare_name == "create_task":
+            state = _nonempty_str(result.get("state")) if result else None
+            task_rec["state"] = state if state in HELD_TASK_STATES else "working"
+        elif bare_name in {"claim_task", "update_task"} and result:
+            state = _nonempty_str(result.get("state"))
+            if state in HELD_TASK_STATES:
+                task_rec["state"] = state
+        elif bare_name in {"ask_question", "ask_approval"} and result:
+            if result.get("blocking") is True:
+                task_rec["state"] = "waiting"
+
+        if "acquired_at" not in task_rec:
+            acq = None
+            if bare_name in {"create_task", "claim_task"} and result:
+                acq = _parse_timestamp(result.get("started_at")) or _parse_timestamp(result.get("created_at"))
+            task_rec["acquired_at"] = acq if acq is not None else now
+
+        if bare_name == "add_checkpoint" and result:
+            cp_obj = result.get("checkpoint") if isinstance(result.get("checkpoint"), dict) else {}
+            cp_at = _parse_timestamp(cp_obj.get("at")) or now
+            prev_cp = _parse_timestamp(task_rec.get("checkpoint_at"))
+            task_rec["checkpoint_at"] = max(prev_cp, cp_at) if prev_cp is not None else cp_at
+        elif bare_name in {"claim_task", "update_task"} and result:
+            lcp = result.get("latest_checkpoint") if isinstance(result.get("latest_checkpoint"), dict) else {}
+            cp_at = _parse_timestamp(lcp.get("at"))
+            if cp_at is not None:
+                prev_cp = _parse_timestamp(task_rec.get("checkpoint_at"))
+                task_rec["checkpoint_at"] = max(prev_cp, cp_at) if prev_cp is not None else cp_at
+
+        if bare_name in {"create_task", "claim_task", "add_checkpoint"} or "needs_checkpoint" not in task_rec:
+            task_rec["needs_checkpoint"] = False
+
     tasks[tid] = task_rec
     updated["tasks"] = tasks
     if was_empty:
@@ -1249,9 +1428,10 @@ def _record_lorebay_tool_use(
             now = time.time()
             updated["updated_at"] = now
             if lease_change is not None:
-                _apply_task_lease_change(updated, lease_change, tool_input, fields, now, result)
+                _apply_task_lease_change(updated, lease_change, tool_input, fields, now, result, bare_name=bare_name)
+                _remove_task_from_other_sessions(current, session_id, mcp_url, lease_change[1])
             current[session_id] = updated
-            return {"version": 1, "sessions": prune_sessions(current)}
+            return _sessions_doc(doc, current)
 
         update_json_file(paths["sessions"], update_session)
 
@@ -1309,6 +1489,7 @@ def _finish_renewal(
     *,
     advance_last_renewed: bool = False,
     pruned: set[str] | None = None,
+    task_updates: dict[str, dict[str, Any]] | None = None,
     worker_started_at: float = 0.0,
     renewal_cursor: str | None = None,
     update_cursor: bool = False,
@@ -1339,6 +1520,36 @@ def _finish_renewal(
                     updated["tasks"] = next_tasks
                 else:
                     updated.pop("tasks", None)
+        if task_updates:
+            tasks = updated.get("tasks")
+            if isinstance(tasks, dict):
+                next_tasks = dict(tasks)
+                changed = False
+                for tid, upd in task_updates.items():
+                    rec = next_tasks.get(tid)
+                    # Only refresh tasks still tracked in this session; never re-add a B5-removed task.
+                    if not isinstance(rec, dict):
+                        continue
+                    next_rec = dict(rec)
+                    if "key" in upd and not _nonempty_str(next_rec.get("key")):
+                        next_rec["key"] = upd["key"]
+                    if "checkpoint_at" in upd:
+                        prev_cp = _parse_timestamp(next_rec.get("checkpoint_at"))
+                        if prev_cp is None or upd["checkpoint_at"] > prev_cp:
+                            next_rec["checkpoint_at"] = upd["checkpoint_at"]
+                    if "state" in upd:
+                        touched_at = next_rec.get("touched_at")
+                        if (
+                            not isinstance(touched_at, (int, float))
+                            or isinstance(touched_at, bool)
+                            or float(touched_at) <= worker_started_at
+                        ):
+                            next_rec["state"] = upd["state"]
+                    if next_rec != rec:
+                        next_tasks[tid] = next_rec
+                        changed = True
+                if changed:
+                    updated["tasks"] = next_tasks
         if update_cursor:
             if renewal_cursor:
                 updated["renewal_cursor"] = renewal_cursor
@@ -1349,7 +1560,7 @@ def _finish_renewal(
             updated["last_renewed_at"] = now
             updated["updated_at"] = now
         current[session_id] = updated
-        return {"version": 1, "sessions": prune_sessions(current)}
+        return _sessions_doc(doc, current)
 
     update_json_file(sessions_path, mutate)
 
@@ -1375,7 +1586,7 @@ def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, 
         updated["updated_at"] = now
         current[session_id] = updated
         claimed["ok"] = True
-        return {"version": 1, "sessions": prune_sessions(current)}
+        return _sessions_doc(doc, current)
 
     update_json_file(paths["sessions"], claim_renewal)
     if not claimed["ok"]:
@@ -1454,6 +1665,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         "Mcp-Name": "claim_task",
     }
     pruned: set[str] = set()
+    task_updates: dict[str, dict[str, Any]] = {}
     skipped_agents: set[str | None] = set()
     network_failed = False
     current_idx = 0
@@ -1517,8 +1729,25 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                     pruned.add(task_id)
             else:
                 state = sc.get("state")
+                claim = sc.get("claim") if isinstance(sc.get("claim"), dict) else {}
                 if isinstance(state, str) and state not in HELD_TASK_STATES:
                     pruned.add(task_id)
+                elif claim.get("lapsed") is True:
+                    # Same-session renewals within 24h return lapsed=false; true appears only for another holder.
+                    pruned.add(task_id)
+                else:
+                    upd: dict[str, Any] = {}
+                    if isinstance(state, str) and state in HELD_TASK_STATES:
+                        upd["state"] = state
+                    key = _nonempty_str(sc.get("key"))
+                    if key:
+                        upd["key"] = key
+                    lcp = sc.get("latest_checkpoint") if isinstance(sc.get("latest_checkpoint"), dict) else {}
+                    cp_at = _parse_timestamp(lcp.get("at"))
+                    if cp_at is not None:
+                        upd["checkpoint_at"] = cp_at
+                    if upd:
+                        task_updates[task_id] = upd
     except (_DeadlineExceeded, OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
         network_failed = True
         failed_idx = current_idx
@@ -1541,6 +1770,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         mcp_url,
         advance_last_renewed=not network_failed,
         pruned=pruned,
+        task_updates=task_updates,
         worker_started_at=worker_started_at,
         renewal_cursor=next_cursor,
         update_cursor=True,
@@ -1592,6 +1822,40 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
     return 0
 
 
+def _record_non_lorebay_tool_use(paths: dict[str, Path], session_id: str, mcp_url: str) -> None:
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    entry = sessions.get(session_id)
+    if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+        return
+    tasks = entry.get("tasks")
+    if not isinstance(tasks, dict) or not tasks:
+        return
+    if all(isinstance(rec, dict) and rec.get("needs_checkpoint") is True for rec in tasks.values()):
+        return
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        sess = current.get(session_id)
+        if not isinstance(sess, dict) or _normalize_url(sess.get("server")) != mcp_url:
+            return doc
+        sess_tasks = sess.get("tasks")
+        if not isinstance(sess_tasks, dict) or not sess_tasks:
+            return doc
+        if all(isinstance(rec, dict) and rec.get("needs_checkpoint") is True for rec in sess_tasks.values()):
+            return doc
+        next_tasks = {
+            tid: ({**rec, "needs_checkpoint": True} if isinstance(rec, dict) else {"needs_checkpoint": True})
+            for tid, rec in sess_tasks.items()
+        }
+        updated = dict(sess)
+        updated["tasks"] = next_tasks
+        current[session_id] = updated
+        return _sessions_doc(doc, current)
+
+    update_json_file(paths["sessions"], mutate)
+
+
 def handle_post_tool_use(payload: dict[str, Any]) -> int:
     harness = detect_harness()
     if not harness:
@@ -1613,8 +1877,98 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
         raw_cwd = payload.get("cwd")
         fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
         _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, namespace, mcp_url, paths)
+    elif session_id:
+        _record_non_lorebay_tool_use(paths, session_id, mcp_url)
     if session_id:
         _maybe_spawn_renewal(harness, paths, session_id, mcp_url)
+    return 0
+
+
+def handle_stop(payload: dict[str, Any]) -> int:
+    if payload.get("stop_hook_active") is True:
+        return 0
+    ctx = _session_hook_context(payload)
+    if ctx is None:
+        return 0
+    harness, mcp_url, _namespace, session_id = ctx
+    paths = state_paths(harness)
+    if _circuit_open(paths["circuit"], mcp_url):
+        return 0
+
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    session_rec = sessions.get(session_id)
+    if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
+        return 0
+    tasks = session_rec.get("tasks")
+    if not isinstance(tasks, dict) or not tasks:
+        return 0
+
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    raw_cwd = session_rec.get("start_cwd")
+    if not isinstance(raw_cwd, str) or not raw_cwd.strip():
+        raw_cwd = payload.get("cwd")
+    cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd.strip() else os.getcwd()
+    if not _stop_reminder_enabled(read_json(paths["choices"]), cwd, deadline=deadline):
+        return 0
+
+    raw_reminders = sessions_doc.get("stop_reminders")
+    stop_reminders = raw_reminders if isinstance(raw_reminders, dict) else {}
+    now = time.time()
+
+    def _touched_key(item: tuple[str, Any]) -> float:
+        rec = item[1]
+        ts = rec.get("touched_at") if isinstance(rec, dict) else None
+        return float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0.0
+
+    reminded: list[tuple[str, str]] = []
+    for tid, rec in sorted(tasks.items(), key=_touched_key, reverse=True):
+        if not isinstance(tid, str) or not isinstance(rec, dict):
+            continue
+        if rec.get("state") == "waiting" or rec.get("needs_checkpoint") is not True:
+            continue
+        cooldown_key = f"{mcp_url}|{tid}"
+        last_reminded = stop_reminders.get(cooldown_key)
+        if (
+            isinstance(last_reminded, (int, float))
+            and not isinstance(last_reminded, bool)
+            and now - float(last_reminded) < STOP_REMINDER_COOLDOWN_SECONDS
+        ):
+            continue
+        key = _nonempty_str(rec.get("key"))
+        if not key:
+            continue
+        since_ts = rec.get("checkpoint_at") or rec.get("acquired_at") or rec.get("touched_at") or now
+        if not isinstance(since_ts, (int, float)) or isinstance(since_ts, bool):
+            since_ts = now
+        hh_mm = time.strftime("%H:%M", time.localtime(float(since_ts)))
+        reminded.append((tid, f"{key} has no checkpoint since {hh_mm}."))
+
+    if not reminded:
+        return 0
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        existing_rem = doc.get("stop_reminders") if isinstance(doc.get("stop_reminders"), dict) else {}
+        next_rem = {
+            k: float(v)
+            for k, v in existing_rem.items()
+            if isinstance(k, str)
+            and isinstance(v, (int, float))
+            and not isinstance(v, bool)
+            and now - float(v) < STOP_REMINDER_COOLDOWN_SECONDS
+        }
+        for tid, _line in reminded:
+            next_rem[f"{mcp_url}|{tid}"] = now
+        next_doc = dict(doc)
+        next_doc["stop_reminders"] = next_rem
+        return _sessions_doc(next_doc, current)
+
+    update_json_file(paths["sessions"], mutate)
+    sys.stdout.write(
+        json.dumps({"decision": "block", "reason": "\n".join(line for _, line in reminded)}, separators=(",", ":")) + "\n"
+    )
+    sys.stdout.flush()
     return 0
 
 
@@ -1643,6 +1997,8 @@ def main() -> int:
         return handle_pre_tool_use(payload)
     if mode == "post-tool-use":
         return handle_post_tool_use(payload)
+    if mode == "stop":
+        return handle_stop(payload)
     return 0
 
 
