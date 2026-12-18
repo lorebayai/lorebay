@@ -67,7 +67,12 @@ calls. When a session stops while holding an uncheckpointed working task, `Stop`
 holds the stop once per task every 30 minutes (or passes at once when Lorebay
 is unreachable); toggle it per repository in chat using
 `/lorebay:stop-reminder [on|off]` (Claude Code) or
-`$lorebay:stop-reminder [on|off]` (Codex).
+`$lorebay:stop-reminder [on|off]` (Codex). On `SessionStart` (or in the
+background after a Lorebay tool call), the plugin mints a renewal-only bearer
+token stored in `${CLAUDE_PLUGIN_DATA}/renewal.json` (fallback
+`$CLAUDE_CONFIG_DIR/lorebay-renewal.json`) or
+`$CODEX_HOME/lorebay-renewal.json`, so claim renewals keep running after the
+15-minute access token expires.
 
 `lorebay agent list` supplies stable IDs; `agent disconnect <agent-id>` ends a
 named agent and `agent disconnect-sign-in <sign-in-id>` ends a connection. When

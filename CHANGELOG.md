@@ -113,6 +113,23 @@ that depends on a crate under `libs/rust/` can observe.
   space acceptance authority, show version-changed and already-decided
   conflicts without silently mutating stale forms, and keep `Earlier verdicts`
   and return context across attempts.
+- Agent sign-ins mint renewal-only bearer credentials (`POST
+  /v1/namespaces/{namespace}/sign-ins/current/renewal-token`) restricted to
+  extending held task claims (`POST
+  /v1/namespaces/{namespace}/sign-ins/current/claim-renewals`). Claude Code and
+  Codex plugins keep held task leases alive across long local work after their
+  15-minute access tokens expire without modifying harness OAuth credentials,
+  and stop immediately when the agent, space membership, sign-in, or sponsor is
+  revoked.
+- **Breaking (schema):** Adds `renewal_token_hash` (unique index
+  `agent_sign_in_renewal_token_hash_key`) and `renewal_token_generation`
+  (default `0`) columns to `agent_sign_in` in migration
+  `m20261201_04_create_agents`. Recreate development databases.
+- **Breaking (Web API, OpenAPI, MCP):** Removes `renew` from MCP `claim_task`
+  and removes `renew` and `session_id` from Web API `POST
+  /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim`; session lease
+  renewal uses `POST
+  /v1/namespaces/{namespace}/sign-ins/current/claim-renewals`.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
