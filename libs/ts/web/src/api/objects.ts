@@ -25,6 +25,9 @@ export const getSpace = {
   answer: namedSpace.extend({
     role: spaceRole.nullish(),
     caller_person: z.string(),
+    about: z.string().nullish(),
+    agent_ok: z.boolean().optional(),
+    agent_role: spaceRole.optional(),
   }),
   surface: "web_api",
   caller: "web_session",

@@ -1,3 +1,4 @@
+from datetime import datetime
 import hashlib
 import json
 import re
@@ -99,6 +100,12 @@ class Checks:
                 else:
                     haystack = actual if isinstance(actual, str) else json.dumps(actual)
                     passed = bool(re.search(expected, haystack, re.IGNORECASE))
+            elif operation == "after":
+                passed = (
+                    isinstance(actual, str)
+                    and isinstance(expected, str)
+                    and datetime.fromisoformat(actual) > datetime.fromisoformat(expected)
+                )
             else:
                 passed = bool(actual)
             require(passed, "Expectation differs from the state read back")

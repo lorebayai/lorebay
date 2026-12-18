@@ -24,8 +24,8 @@ moon run tests/skill:skill -- /path/to/config.json
 The direct equivalent is `python3 -B tests/skill/run.py CONFIG.json`.
 Add `--start-server SERVER.json` to manage a local server. Its users file and
 data directory must match the authorized homes, `bases.web` the suite origin,
-and it must set `database_url`, `identity.hash_key`, `internal_listen_address`
-and `render_listen_address`. `--database-url POSTGRES_URL` selects
+and it must set `database_url`, `identity.hash_key`, `internal_listen_address`,
+`render_listen_address` and `server_admins` (a user in its users file). `--database-url POSTGRES_URL` selects
 a provisioned Postgres database. `--server PATH` selects the executable
 (default `target/debug/lorebayd`). Server data and sign-ins persist.
 People use the compiled CLI with their persistent `LOREBAY_HOME`. Script
@@ -43,13 +43,13 @@ the profiles, outside reset contents.
 
 Each attempt creates a fresh space and project, adds the other person and
 admin, and records that space in the project's instructions. Script agents
-join directly through `join_space`; each needed harness home joins in an
-isolated setup turn before scenario sessions start. Setup verifies membership
-and an empty task list. Each role continues by explicit session ID. Homes and
-remote work survive the run; temporary projects are removed on success, failure
-and interruption. Before a set of real sessions, reset each harness home
-with the checkout's plugin while keeping its authorization and model sign-in.
-After a server wipe, the external authorizer restores all ended sign-ins.
+join directly through `join_space`; each needed harness home joins before
+scenario sessions start. Setup verifies membership and an empty task list. Each
+role continues by explicit session ID; steps may name a `session` under a role
+and set `renewal_due` to backdate `last_renewed_at` before a turn and await
+renewal. Homes and remote work survive the run; temporary projects are removed
+afterward. Before a set of real sessions, reset each harness home while keeping
+its authorization and model sign-in; after a wipe, external scripts restore it.
 
 Every expectation prints pass or fail. Sessions compare tools with the server's
 paginated catalog and record the installed skill path and SHA-256. A successful
@@ -81,7 +81,7 @@ Each harness home must name its Lorebay MCP server `lorebay`.
 | --- | --- |
 | `origin`, `namespace`, `authority` | Running origin, the org's slug and trusted PEM authority; HTTP may use `null` authority |
 | `cli`, `output`, `timeout` | CLI executable, external evidence directory, seconds per turn (default 600) |
-| `scenarios`, `harnesses` | Scenario numbers 1 to 15; `claude` and/or `codex` |
+| `scenarios`, `harnesses` | Scenario numbers 1 to 16; `claude` and/or `codex` |
 | `people.owner`, `people.other`, `people.admin` | `username`, persistent CLI `home`, shared `lock` |
 | `script_agents.owner`, `script_agents.other` | Lorebay `agent` name, external `command` array, script-agent `home` and shared `lock` |
 | `homes.claude`, `homes.codex`, `homes.other` | `harness`, `person`, agent name, `command`, `environment`, installed `skill`, `lock` |

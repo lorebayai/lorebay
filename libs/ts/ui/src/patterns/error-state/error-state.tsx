@@ -227,7 +227,7 @@ const pageCopy = {
       "Lorebay shows what it last loaded and catches up when you’re back.",
   },
   error: {
-    title: "This page didn’t load",
+    title: "Lorebay couldn’t load this page",
     detail:
       "It’s on our side, and nothing you did is lost. Try again in a minute.",
   },

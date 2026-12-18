@@ -27,7 +27,7 @@ import {
   useTaskDecision,
   useTaskOutline,
 } from "./task-session";
-import { useTasksPhone } from "./tasks-loading";
+import { usePhone } from "./use-phone";
 
 const noop = () => {};
 
@@ -59,7 +59,7 @@ export function TaskClient({
   clock: TaskClock;
 }) {
   const router = useRouter();
-  const pagePhone = useTasksPhone();
+  const pagePhone = usePhone();
   const panelPhone = useSidePanelPhone();
   const phone = layout === "panel" ? panelPhone : pagePhone;
   const [answered, setAnswered] = useState<TaskDetail>();

@@ -664,6 +664,7 @@ async fn executable_config(directory: &Path, data: &Path, database_url: Option<S
             "render_listen_address": "127.0.0.1:0",
             "bases": {"web":"http://127.0.0.1:8080"},
             "users_file": users,
+            "server_admins": [{"name": TEST_USERNAME, "username": TEST_USERNAME}],
             "data_directory": data,
             "database_url": database_url.unwrap_or_else(|| format!("sqlite:{}", data.join("lorebay.sqlite3").display())),
             "org": {"name":"Team", "slug":"team"},
@@ -772,6 +773,40 @@ async fn startup_refuses_empty_users_file() {
     );
     assert!(error.contains("at least one user"), "{error}");
     assert_no_ready_log(&output.stdout);
+    assert!(!data.join("keys").exists());
+}
+
+#[tokio::test]
+async fn start_refuses_a_configuration_with_no_server_admin() {
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, directory.database_url()).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings.as_object_mut().unwrap().remove("server_admins");
+    let output = refused_config(&config, &settings).await;
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("This Lorebay server needs at least one Server admin in its configuration."),
+        "{error}"
+    );
+    assert!(!data.exists());
+}
+
+#[tokio::test]
+async fn start_refuses_a_server_admin_the_users_file_does_not_hold() {
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, directory.database_url()).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["server_admins"] = json!([{"name": "Dana Kim", "username": "dana"}]);
+    let output = refused_config(&config, &settings).await;
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("Server admin Dana Kim (dana) is not in users_file"),
+        "{error}"
+    );
     assert!(!data.join("keys").exists());
 }
 

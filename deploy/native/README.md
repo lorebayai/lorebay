@@ -34,7 +34,7 @@ Remove the password input. Obtain the domain's certificate and unencrypted key:
 python3 -B deploy/native/install.py install --version "$VERSION" \
   --domain lorebay.example.com --org-slug team --org-name Team --users /srv/inputs/users.yaml \
   --certificate /srv/inputs/certificate.pem --key /srv/inputs/key.pem \
-  --data /srv/lorebay-data
+  --data /srv/lorebay-data --admin alice
 systemctl status lorebay nginx
 journalctl -u lorebay
 curl https://lorebay.example.com/readyz
@@ -88,7 +88,7 @@ Run `moon run deploy:check` from the repo root with Docker, OpenSSL and Python 3
 ## Configuration
 
 Paths use letters, digits, `/`, `.`, `_`, `-` and must be absolute. Required:
-`--domain` (lowercase DNS), `--users`, `--certificate`, `--key`, `--data`;
+`--domain` (lowercase DNS), `--users`, `--certificate`, `--key`, `--data`, `--admin` (Server admin's username);
 `--org-slug`/`--org-name` default to `team`/`Team`.
 Loopback ports 8080, 8081 and 8082 must be free; select `--version` explicitly.
 The installer generates `identity.hash_key` once in `/etc/lorebay/lorebayd.json`

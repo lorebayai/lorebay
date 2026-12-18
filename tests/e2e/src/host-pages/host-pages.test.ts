@@ -456,7 +456,7 @@ settingsTest.describe("Settings sections", () => {
       await page.getByRole("link", { name: "Profile", exact: true }).click();
       await expect(
         page.getByRole("heading", {
-          name: "Lorebay couldn't load this page",
+          name: "Lorebay couldn’t load this page",
           exact: true,
         }),
       ).toBeVisible();

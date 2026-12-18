@@ -1,8 +1,21 @@
 import { z } from "zod";
 
-import type { Endpoint } from "./endpoint";
+import { endpoint, type Endpoint } from "./endpoint";
 
 const role = z.enum(["owner", "admin", "contributor", "viewer"]);
+const spaceCounts = z.object({
+  people: z.number().int().nonnegative(),
+  agents: z.number().int().nonnegative(),
+  knowledge: z.number().int().nonnegative(),
+});
+const listedSpace = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  role: role.nullish(),
+  about: z.string().nullish(),
+  counts: spaceCounts.nullish(),
+});
 
 export const listSpaces = {
   method: "GET",
@@ -14,17 +27,10 @@ export const listSpaces = {
   }),
   answer: z.object({
     items: z
-      .array(
-        z.object({
-          id: z.string(),
-          slug: z.string(),
-          name: z.string(),
-          role: role.nullish(),
-        }),
-      )
+      .array(listedSpace)
       .transform((items) =>
-        items.flatMap(({ id, slug, name, role }) =>
-          role == null ? [] : [{ id, slug, name, role }],
+        items.flatMap(({ id, slug, name, role, about, counts }) =>
+          role == null ? [] : [{ id, slug, name, role, about, counts }],
         ),
       ),
     next_cursor: z.string().nullable(),
@@ -32,3 +38,22 @@ export const listSpaces = {
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export type ListedSpace = z.output<typeof listSpaces.answer>["items"][number];
+
+export const createSpace = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces",
+  input: z.object({
+    namespace: z.string(),
+    name: z.string(),
+    slug: z.string(),
+  }),
+  answer: z.object({
+    id: z.string(),
+    slug: z.string(),
+    name: z.string(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});

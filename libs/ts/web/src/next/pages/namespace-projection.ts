@@ -1,0 +1,46 @@
+import type { DirectorySpace } from "@lorebay/ui/space-card";
+
+import type { ListedSpace } from "../../api/spaces";
+import { pageNumber, type Search, words } from "./query-values";
+
+export interface NamespaceQuery {
+  q?: string;
+  page: number;
+}
+
+export function namespaceQuery(search: Search): NamespaceQuery {
+  return {
+    q: words(search.q),
+    page: pageNumber(search.page),
+  };
+}
+
+export function namespaceSearch({ q, page }: NamespaceQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (q !== undefined) params.set("q", q);
+  if (page > 1) params.set("page", String(page));
+  return params;
+}
+
+export function directorySpace(
+  space: ListedSpace,
+  waiting: number,
+  href: string,
+): DirectorySpace {
+  return {
+    id: space.id,
+    href,
+    name: space.name,
+    icon: "layers",
+    tint: 1,
+    about: space.about ?? undefined,
+    visibility: "Open",
+    joined: true,
+    people: space.counts?.people,
+    agents: space.counts?.agents,
+    entries: space.counts?.knowledge,
+    goals: [],
+    waiting,
+    changed: false,
+  };
+}

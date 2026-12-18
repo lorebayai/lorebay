@@ -32,6 +32,7 @@ import { IconButton } from "../../primitives/icon-button";
 import { cx } from "../../styles/cx";
 import { InlineOverflow } from "../../styles/inline-overflow";
 import { useOverflowProps } from "../../styles/overflow";
+import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import styles from "./side-panel.module.css";
 
 type PanelProps = {
@@ -86,17 +87,27 @@ export type SidePanelActionsProps = {
   main?: ReactNode;
   /** Leaves or refuses. */
   other?: ReactNode;
+  /** Keeps phone actions pinned in the footer, or puts them inline after the step's body. */
+  onPhone?: "pinned" | "inline";
 };
 
-/** Pins a step's actions below the panel's body. */
-export function SidePanelActions({ main, other }: SidePanelActionsProps) {
+/** Pins a step's actions below an overlay panel's body, or places them inline on a phone. */
+export function SidePanelActions({
+  main,
+  other,
+  onPhone = "pinned",
+}: SidePanelActionsProps) {
   const { element, phone } = useContext(PanelActionsContext);
-  if (!element) return null;
   const actions = [
     <Fragment key="other">{other}</Fragment>,
     <Fragment key="main">{main}</Fragment>,
   ];
-  return createPortal(phone ? actions.reverse() : actions, element);
+  const ordered = phone ? actions.reverse() : actions;
+  if (phone && onPhone === "inline") {
+    return <div className={styles.inlineActions}>{ordered}</div>;
+  }
+  if (!element) return null;
+  return createPortal(ordered, element);
 }
 
 function PanelToolbar({
@@ -194,6 +205,12 @@ function PanelBody({
   if (!swapping && displayedChildren !== children) {
     setDisplayedChildren(children);
   }
+
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element) return;
+    return observeBlockScrollEdges(element);
+  }, []);
 
   useLayoutEffect(() => {
     if (open && scroll.current) scroll.current.scrollTop = 0;
