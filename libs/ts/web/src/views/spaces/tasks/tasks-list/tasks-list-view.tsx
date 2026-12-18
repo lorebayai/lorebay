@@ -63,6 +63,7 @@ import { TasksBoardView } from "../tasks-board/tasks-board-view";
 import {
   isWaitingOnReader,
   oldestWait,
+  singleQueueReviews,
   statusWord,
   TaskAgent,
   TaskMark,
@@ -401,8 +402,11 @@ export function orderedTasks(
     });
 }
 function rowReason(task: Task) {
-  if (task.status === "returned" && task.reviewActor)
-    return `${String(task.reviewActor.split(" ")[0])} returned v${String(task.version ?? 1)} · ${task.reviewReason ?? task.reason}`;
+  if (task.status === "returned") {
+    if (task.reviewActor)
+      return `${String(task.reviewActor.split(" ")[0])} returned v${String(task.version ?? 1)} · ${task.reviewReason ?? task.reason}`;
+    return task.reviewReason ?? task.reason;
+  }
   if (task.status === "quiet") return task.checkpoint?.headline ?? task.reason;
   return task.reason;
 }
@@ -425,6 +429,7 @@ function PagedRows({
   row,
   phone,
   pageSource,
+  queryKey,
   reviewFold,
   total,
   more,
@@ -436,29 +441,33 @@ function PagedRows({
   row: (task: Task) => ReactNode;
   phone: boolean;
   pageSource?: object;
-  reviewFold?: { defaultOpen?: boolean };
+  queryKey?: string;
+  reviewFold?: { defaultOpen?: boolean; oldestFirst?: boolean };
   total?: number;
   more?: boolean;
   loading?: boolean;
   failed?: boolean;
   onNext?: () => void;
 }) {
-  const [request, setRequest] = useState({ source: pageSource, page: 0 });
-  const requestedPage = request.source === pageSource ? request.page : 0;
-  const prefix = reviewFold ? 2 : 0;
-  const tail = rows.slice(prefix);
-  const current = Math.min(
-    requestedPage,
-    Math.max(0, Math.ceil(tail.length / 20) - 1),
-  );
+  const [request, setRequest] = useState({
+    source: pageSource,
+    query: queryKey,
+    page: 0,
+  });
+  const requestedPage =
+    request.source === pageSource && request.query === queryKey
+      ? request.page
+      : 0;
+  const maxPage = Math.max(0, Math.ceil(rows.length / 20) - 1);
+  const current = Math.min(requestedPage, maxPage);
   const start = current * 20;
   const next = start + 20;
-  const count = Math.max(total ?? 0, tail.length);
-  const nextLoaded = next < tail.length;
+  const count = Math.max(total ?? 0, rows.length);
+  const nextLoaded = next < rows.length;
   const size = phone ? "touch" : "lg";
   const content = (
     <>
-      {[...rows.slice(0, prefix), ...tail.slice(start, next)].map(row)}
+      {rows.slice(start, next).map(row)}
       {(count > 20 || more) && (
         <nav className={css.pager} aria-label="Task group pages">
           <Button
@@ -466,13 +475,17 @@ function PagedRows({
             disabled={!current}
             focusableWhenDisabled
             onClick={() => {
-              setRequest({ source: pageSource, page: current - 1 });
+              setRequest({
+                source: pageSource,
+                query: queryKey,
+                page: current - 1,
+              });
             }}
           >
             Previous
           </Button>
           <span role="status">
-            {`${String(start + 1)}–${String(Math.min(next, tail.length))} of ${String(count)}`}
+            {`${String(start + 1)}–${String(Math.min(next, rows.length))} of ${String(count)}`}
           </span>
           <Button
             size={size}
@@ -480,7 +493,11 @@ function PagedRows({
             focusableWhenDisabled
             loading={loading && !nextLoaded}
             onClick={() => {
-              setRequest({ source: pageSource, page: current + 1 });
+              setRequest({
+                source: pageSource,
+                query: queryKey,
+                page: current + 1,
+              });
               if (!nextLoaded) onNext?.();
             }}
           >
@@ -489,14 +506,40 @@ function PagedRows({
         </nav>
       )}
       {failed && requestedPage > current && !nextLoaded && (
-        <Notice tone="danger" role="alert" className={css.pageFailed}>
+        <Notice
+          tone="danger"
+          role="alert"
+          className={css.pageFailed}
+          action={
+            onNext
+              ? {
+                  label: "Try again",
+                  onClick: () => {
+                    setRequest({
+                      source: pageSource,
+                      query: queryKey,
+                      page: current + 1,
+                    });
+                    onNext();
+                  },
+                }
+              : undefined
+          }
+        >
           Couldn’t load more tasks.
         </Notice>
       )}
     </>
   );
   return reviewFold ? (
-    <ReviewTaskFold defaultOpen={reviewFold.defaultOpen} more={tail.length}>
+    <ReviewTaskFold
+      defaultOpen={reviewFold.defaultOpen}
+      more={Math.max(0, count - 2)}
+      oldestFirst={reviewFold.oldestFirst}
+      onOpenChange={(open) => {
+        if (!open) setRequest({ source: pageSource, query: queryKey, page: 0 });
+      }}
+    >
       {content}
     </ReviewTaskFold>
   ) : (
@@ -999,6 +1042,11 @@ function ScopedTasksList(props: TasksListViewProps) {
       )}
     </TaskFold>
   );
+  const queryKey = JSON.stringify([
+    address.query,
+    address.sort,
+    address.filters,
+  ]);
   const groups = order.map((key) => {
     const items = ordered.filter(
       ({ group, key: id }) =>
@@ -1013,6 +1061,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       row,
       phone,
       pageSource: served?.counts,
+      queryKey,
       total,
       more: served?.more.has(key),
       loading: served?.loading === key,
@@ -1084,23 +1133,37 @@ function ScopedTasksList(props: TasksListViewProps) {
     }
     if (key === "review") {
       const review = foldedGroup ? [...folded, ...items] : items;
-      const full =
-        (group === groupNames.review && !initialReviewExpanded) ||
-        !!foldedGroup;
+      const hasMore =
+        (served?.more.has(key) ?? false) ||
+        (total !== undefined && total > review.length);
+      const foldReview =
+        !foldedGroup && (group !== groupNames.review || initialReviewExpanded);
       return (
         <Group
           key={key}
           title={groupNames[key]}
           count={Math.max(total ?? 0, review.length)}
-          headingDetail={oldestWait(review)}
+          headingDetail={oldestWait(review, { more: hasMore, readerId })}
         >
           {foldedGroup}
-          {full ? (
+          {foldedGroup ? (
             items.map(row)
           ) : (
             <PagedRows
               {...paging}
-              reviewFold={{ defaultOpen: initialReviewExpanded }}
+              reviewFold={
+                foldReview
+                  ? {
+                      defaultOpen: initialReviewExpanded,
+                      oldestFirst: singleQueueReviews(review, {
+                        served: Boolean(served),
+                        more: hasMore,
+                        reader,
+                        readerId,
+                      }),
+                    }
+                  : undefined
+              }
             />
           )}
         </Group>
