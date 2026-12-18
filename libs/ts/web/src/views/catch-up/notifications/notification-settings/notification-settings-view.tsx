@@ -23,6 +23,7 @@ import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
 import {
   Select,
   SelectContent,
@@ -45,6 +46,7 @@ import {
   useState,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { EmailPreview } from "./email-preview";
 import {
@@ -80,6 +82,7 @@ type ViewState =
       preview: NotificationPreview;
       previewOpen: boolean;
       onPreviewOpenChange: (open: boolean) => void;
+      previewTriggerRef?: RefObject<HTMLButtonElement | null>;
       initialDisclosure?: "always-sent" | "muted";
     };
 
@@ -213,6 +216,7 @@ function Preferences({
     preview,
     previewOpen,
     onPreviewOpenChange,
+    previewTriggerRef,
     initialDisclosure,
   } = props;
   const disabled = !canEdit || props.state === "offline-cached";
@@ -244,7 +248,6 @@ function Preferences({
     setTimeDraft(undefined);
     setTimeError(undefined);
   }
-  const previewTrigger = useRef<HTMLButtonElement>(null);
   const alwaysSent = useRef<HTMLElement>(null);
   const noEmail = useRef<HTMLParagraphElement>(null);
   const unmuteButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -304,22 +307,6 @@ function Preferences({
         description={
           email ? "These choices apply in every organization." : undefined
         }
-        actions={
-          email &&
-          compact && (
-            <Button
-              ref={previewTrigger}
-              size="touch"
-              variant="secondary"
-              className={styles.previewButton}
-              onClick={() => {
-                onPreviewOpenChange(true);
-              }}
-            >
-              Preview email
-            </Button>
-          )
-        }
       >
         {!email && (
           <p ref={noEmail} tabIndex={-1} className={styles.noEmail}>
@@ -327,9 +314,9 @@ function Preferences({
           </p>
         )}
         {email && saveError && (
-          <p role="alert" className={styles.saveError}>
+          <Notice tone="danger" role="alert">
             {saveError}
-          </p>
+          </Notice>
         )}
         {activePreferences && (
           <ToggleSetting
@@ -421,7 +408,7 @@ function Preferences({
                       }
                       if (!formatDigestHour(value)) {
                         setTimeDraft(value);
-                        setTimeError("Choose a whole hour, like 08:00.");
+                        setTimeError("Pick a whole hour, such as 08:00.");
                         return;
                       }
                       setTimeDraft(undefined);
@@ -441,7 +428,7 @@ function Preferences({
                             ? "Enter a whole hour, from 00:00 to 23:00."
                             : formatDigestHour(timeDraft)
                               ? undefined
-                              : "Choose a whole hour, like 08:00.",
+                              : "Pick a whole hour, such as 08:00.",
                         );
                       }
                     }}
@@ -543,7 +530,7 @@ function Preferences({
           title="Email preview"
           open={previewOpen}
           onOpenChange={onPreviewOpenChange}
-          finalFocus={() => previewTrigger.current}
+          finalFocus={() => previewTriggerRef?.current ?? null}
         >
           <EmailPreview
             mode={mode}

@@ -66,6 +66,17 @@ const notificationSettingsDigestInput = z
   })
   .strict();
 
+function hasDefinedDigestField(
+  digest: z.infer<typeof notificationSettingsDigestInput> | undefined,
+): boolean {
+  if (!digest) return false;
+  return (
+    digest.frequency !== undefined ||
+    digest.hour !== undefined ||
+    digest.skip_quiet_days !== undefined
+  );
+}
+
 const changeNotificationSettingsInput = z
   .object({
     viewerId: z.string().min(1),
@@ -77,8 +88,7 @@ const changeNotificationSettingsInput = z
   .strict()
   .refine(
     ({ waiting_on_you, digest }) =>
-      waiting_on_you !== undefined ||
-      (digest !== undefined && Object.keys(digest).length > 0),
+      waiting_on_you !== undefined || hasDefinedDigestField(digest),
     { error: "No notification preference changes were provided." },
   );
 export async function updateProfileAction(
@@ -219,10 +229,15 @@ export async function changeNotificationSettingsAction(
 ): Promise<NotificationSettingsActionResult> {
   const parsed = changeNotificationSettingsInput.safeParse(raw);
   if (!parsed.success) {
+    const hourInvalid = parsed.error.issues.some(
+      (issue) => issue.path[0] === "digest" && issue.path[1] === "hour",
+    );
     return {
       ok: false,
       code: "validation.failed",
-      detail: "Choose a valid whole hour and try again.",
+      detail: hourInvalid
+        ? "Pick a whole hour, such as 08:00."
+        : "Check your changes and try again.",
     };
   }
   const { viewerId, idempotencyKey, returnPath, waiting_on_you, digest } =
@@ -259,8 +274,16 @@ export async function changeNotificationSettingsAction(
     }
     const patch: z.input<typeof changeNotificationSettings.input> = {};
     if (waiting_on_you !== undefined) patch.waiting_on_you = waiting_on_you;
-    if (digest !== undefined && Object.keys(digest).length > 0) {
-      patch.digest = digest;
+    if (digest !== undefined) {
+      const digestPatch: NonNullable<typeof patch.digest> = {};
+      if (digest.frequency !== undefined) {
+        digestPatch.frequency = digest.frequency;
+      }
+      if (digest.hour !== undefined) digestPatch.hour = digest.hour;
+      if (digest.skip_quiet_days !== undefined) {
+        digestPatch.skip_quiet_days = digest.skip_quiet_days;
+      }
+      if (Object.keys(digestPatch).length > 0) patch.digest = digestPatch;
     }
     return await call(changeNotificationSettings, patch, { idempotencyKey });
   }, "We couldn’t save your email preferences. Try again.");

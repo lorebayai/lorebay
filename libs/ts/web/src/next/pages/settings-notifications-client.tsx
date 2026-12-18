@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
+import { Button } from "@lorebay/ui/button";
 
 import type { Capabilities } from "../../api/discovery";
 import type {
@@ -19,11 +20,19 @@ import {
   type NotificationPreview,
 } from "../../views/catch-up/notifications/notification-settings/model";
 import { NotificationSettingsView } from "../../views/catch-up/notifications/notification-settings/notification-settings-view";
-import { changeNotificationSettingsAction } from "../actions/personal-settings";
+import {
+  changeNotificationSettingsAction,
+  type NotificationSettingsActionResult,
+} from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 
 type SettingsPatch = z.input<typeof changeNotificationSettings.input>;
+
+type QueuedPatch = {
+  patch: SettingsPatch;
+  signature: string;
+};
 
 function buildPatch(
   previous: NotificationPreferences,
@@ -81,11 +90,16 @@ export function SettingsNotificationsClient({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [saveError, setSaveError] = useState<string>();
 
+  const previewTriggerRef = useRef<HTMLButtonElement>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const pendingRef = useRef(0);
   const optimisticRef = useRef(initialPrefs);
   const confirmedRef = useRef(initialSettings);
-  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const queueRef = useRef<QueuedPatch[]>([]);
+  const drainingRef = useRef(false);
+  const pendingRetryRef = useRef<{ signature: string; key: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     confirmedRef.current = confirmed;
@@ -94,8 +108,8 @@ export function SettingsNotificationsClient({
 
   if (initialSettings !== prevInitial) {
     setPrevInitial(initialSettings);
-    setConfirmed(initialSettings);
     if (pendingCount === 0) {
+      setConfirmed(initialSettings);
       const synced = initialSettings
         ? preferencesFromSettings(initialSettings)
         : undefined;
@@ -103,45 +117,66 @@ export function SettingsNotificationsClient({
     }
   }
 
-  const enqueuePatch = (
-    next: NotificationPreferences,
-    patch: SettingsPatch,
-  ) => {
-    setSaveError(undefined);
-    optimisticRef.current = next;
-    setPreferences(next);
-    pendingRef.current += 1;
-    setPendingCount(pendingRef.current);
+  const drainQueue = async () => {
+    if (drainingRef.current) return;
+    drainingRef.current = true;
+    let committedInBatch = false;
+    try {
+      while (queueRef.current.length > 0) {
+        const item = queueRef.current.shift();
+        if (!item) break;
+        const matchedRetry =
+          pendingRetryRef.current?.signature === item.signature
+            ? pendingRetryRef.current.key
+            : undefined;
+        if (!matchedRetry) {
+          pendingRetryRef.current = null;
+        }
+        const idempotencyKey = matchedRetry ?? newIdempotencyKey();
 
-    queueRef.current = queueRef.current
-      .then(async () => {
-        const idempotencyKey = newIdempotencyKey();
-        const result = await networkResult(
-          () =>
-            changeNotificationSettingsAction({
-              viewerId,
-              idempotencyKey,
-              returnPath,
-              ...patch,
-            }),
-          "We couldn’t save your email preferences. Try again.",
-        );
-        const remaining = Math.max(0, pendingRef.current - 1);
-        pendingRef.current = remaining;
-        setPendingCount(remaining);
+        let result: NotificationSettingsActionResult;
+        try {
+          result = await networkResult(
+            () =>
+              changeNotificationSettingsAction({
+                viewerId,
+                idempotencyKey,
+                returnPath,
+                ...item.patch,
+              }),
+            "We couldn’t save your email preferences. Try again.",
+          );
+        } catch {
+          result = {
+            ok: false,
+            code: "unavailable",
+            detail: "We couldn’t save your email preferences. Try again.",
+          };
+        }
 
         if (result.ok) {
+          committedInBatch = true;
+          pendingRetryRef.current = null;
           confirmedRef.current = result.value;
           setConfirmed(result.value);
-          if (remaining === 0) {
+          setSaveError(undefined);
+          pendingRef.current = queueRef.current.length;
+          setPendingCount(pendingRef.current);
+          if (queueRef.current.length === 0) {
             const synced = preferencesFromSettings(result.value);
             optimisticRef.current = synced;
             setPreferences(synced);
-            router.refresh();
           }
-          return;
+          continue;
         }
 
+        pendingRetryRef.current =
+          result.code === "unavailable"
+            ? { signature: item.signature, key: idempotencyKey }
+            : null;
+        queueRef.current = [];
+        pendingRef.current = 0;
+        setPendingCount(0);
         const fallback = confirmedRef.current
           ? preferencesFromSettings(confirmedRef.current)
           : undefined;
@@ -151,22 +186,52 @@ export function SettingsNotificationsClient({
           result.detail ??
             "We couldn’t save your email preferences. Try again.",
         );
-      })
-      .catch(() => {
-        const remaining = Math.max(0, pendingRef.current - 1);
-        pendingRef.current = remaining;
-        setPendingCount(remaining);
-        const fallback = confirmedRef.current
-          ? preferencesFromSettings(confirmedRef.current)
-          : undefined;
-        optimisticRef.current = fallback;
-        setPreferences(fallback);
-        setSaveError("We couldn’t save your email preferences. Try again.");
-      });
+        break;
+      }
+    } finally {
+      drainingRef.current = false;
+      if (committedInBatch) {
+        router.refresh();
+      }
+    }
+  };
+
+  const enqueuePatch = (
+    next: NotificationPreferences,
+    patch: SettingsPatch,
+  ) => {
+    setSaveError(undefined);
+    optimisticRef.current = next;
+    setPreferences(next);
+    queueRef.current.push({
+      patch,
+      signature: JSON.stringify(patch),
+    });
+    pendingRef.current += 1;
+    setPendingCount(pendingRef.current);
+    void drainQueue();
   };
 
   return (
-    <PersonalSection title="Notifications">
+    <PersonalSection
+      title="Notifications"
+      headerAction={({ compact }) =>
+        compact &&
+        hasEmail &&
+        preferences !== undefined && (
+          <Button
+            ref={previewTriggerRef}
+            size="touch"
+            variant="secondary"
+            onClick={() => {
+              setPreviewOpen(true);
+            }}
+          >
+            Preview email
+          </Button>
+        )
+      }
+    >
       {({ compact, offline, frame, guardChange }) => {
         const handlePreferencesChange = guardChange(
           (
@@ -200,6 +265,7 @@ export function SettingsNotificationsClient({
             preview={preview}
             previewOpen={previewOpen}
             onPreviewOpenChange={setPreviewOpen}
+            previewTriggerRef={previewTriggerRef}
             frame={frame}
             compact={compact}
           />
