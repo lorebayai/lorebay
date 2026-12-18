@@ -14,6 +14,7 @@ import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   Select,
   SelectContent,
@@ -47,6 +48,9 @@ export interface CreateASpaceViewProps {
   webBase?: string;
   organization: string;
   personal?: boolean;
+  showVisibility?: boolean;
+  pending?: boolean;
+  refusal?: { draft: SpaceDraft; field?: "name" | "slug"; message: string };
   addressUnavailable: (slug: string) => "reserved" | "taken" | undefined;
   initialName?: string;
   initialAddress?: string;
@@ -65,6 +69,9 @@ export function CreateASpaceView({
   webBase,
   organization,
   personal,
+  showVisibility = true,
+  pending = false,
+  refusal,
   addressUnavailable,
   initialName = "",
   initialAddress,
@@ -90,7 +97,9 @@ export function CreateASpaceView({
       .normalize("NFKD")
       .replace(/\p{Mark}/gu, "")
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
+      .replace(/^-|-$/g, "")
+      .slice(0, 63)
+      .replace(/-+$/u, "");
   const validSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug);
   const availability = validSlug ? addressUnavailable(slug) : undefined;
   const nameError = name.trim() ? "" : "Enter a space name.";
@@ -102,6 +111,16 @@ export function CreateASpaceView({
         : validSlug
           ? ""
           : "Enter an address with lowercase letters, numbers and hyphens.";
+  const shownRefusal =
+    refusal && name.trim() === refusal.draft.name && slug === refusal.draft.slug
+      ? refusal
+      : undefined;
+  const nameMessage =
+    (attempted && nameError) ||
+    (shownRefusal?.field === "name" ? shownRefusal.message : "");
+  const addressMessage =
+    (attempted && addressError) ||
+    (shownRefusal?.field === "slug" ? shownRefusal.message : "");
   const size = phone ? "touch" : "lg";
   const canCreate =
     allowedRouteHref(
@@ -117,9 +136,13 @@ export function CreateASpaceView({
     space: validSlug ? slug : "your-space",
   });
   const visibilityBlocked =
-    !personal && visibility === "Private" && Boolean(privateLimit);
+    showVisibility &&
+    !personal &&
+    visibility === "Private" &&
+    Boolean(privateLimit);
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     setAttempted(true);
     if (
       !canCreate ||
@@ -132,7 +155,7 @@ export function CreateASpaceView({
     onCreate({
       name: name.trim(),
       slug,
-      visibility: personal ? "Open" : visibility,
+      visibility: showVisibility && !personal ? visibility : "Open",
     });
   }
 
@@ -153,6 +176,7 @@ export function CreateASpaceView({
             form={form}
             variant="primary"
             disabled={visibilityBlocked}
+            loading={pending}
           >
             Create space
           </Button>
@@ -169,7 +193,7 @@ export function CreateASpaceView({
         onSubmit={submit}
         noValidate
       >
-        <Field invalid={attempted && Boolean(nameError)}>
+        <Field invalid={Boolean(nameMessage)}>
           <label className={css.nameLabel} htmlFor={form + "-name"}>
             Name
           </label>
@@ -179,9 +203,9 @@ export function CreateASpaceView({
             aria-required="true"
             onValueChange={setName}
           />
-          {attempted && nameError && <FieldError>{nameError}</FieldError>}
+          {nameMessage && <FieldError>{nameMessage}</FieldError>}
         </Field>
-        {edited === undefined && !(attempted && addressError) ? (
+        {edited === undefined && !addressMessage ? (
           <div className={css.address}>
             <p>
               {address.split(/(?<=[/-])/u).map((part, index) => (
@@ -202,18 +226,18 @@ export function CreateASpaceView({
             </Button>
           </div>
         ) : (
-          <Field>
+          <Field invalid={Boolean(addressMessage)}>
             <FieldLabel className={css.label}>Address</FieldLabel>
             <Input
               value={slug}
               onValueChange={setEdited}
               aria-describedby={
-                attempted && addressError ? form + "-address-error" : undefined
+                addressMessage ? form + "-address-error" : undefined
               }
             />
           </Field>
         )}
-        {!personal && (
+        {showVisibility && !personal && (
           <div className={css.visibility}>
             <span className={css.label} id={form + "-visibility"}>
               Who can find it?
@@ -247,14 +271,19 @@ export function CreateASpaceView({
             )}
           </div>
         )}
-        {attempted && addressError && (
+        {addressMessage && (
           <p
             role="status"
             id={form + "-address-error"}
             className={css.addressError}
           >
-            {addressError}
+            {addressMessage}
           </p>
+        )}
+        {shownRefusal && !shownRefusal.field && (
+          <OutcomeLine
+            outcome={{ kind: "refused", message: shownRefusal.message }}
+          />
         )}
       </form>
     </DirectoryDialog>

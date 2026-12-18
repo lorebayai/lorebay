@@ -100,7 +100,9 @@ function initialDialog(state: string): DirectoryDialogState | undefined {
       return { kind: "owner", id: "commercial-planning" };
     case "create-personal":
     case "create":
+    case "creating":
     case "address-taken":
+    case "address-taken-elsewhere":
       return { kind: "create" };
   }
 }
@@ -188,7 +190,10 @@ export function DirectoryStory({
     "owner-join-refused",
     "archive-detail",
   ].includes(state);
-  const served = state === "served";
+  const served =
+    state === "served" ||
+    state === "creating" ||
+    state === "address-taken-elsewhere";
   const ownSession = useMemberSession();
   const session = memberSession ?? ownSession;
   const joins = Object.fromEntries(
@@ -553,14 +558,31 @@ export function DirectoryStory({
   const createState = canCreate
     ? {
         personal,
+        showVisibility: !served,
+        pending: state === "creating",
+        refusal:
+          state === "address-taken-elsewhere"
+            ? {
+                draft: {
+                  name: "Field planning",
+                  slug: "field-planning",
+                  visibility: "Open" as const,
+                },
+                field: "slug" as const,
+                message:
+                  "field-planning is taken in this namespace. Try field-planning-2.",
+              }
+            : undefined,
         initialName:
           state === "address-taken"
             ? "Crew launch"
-            : state === "create"
-              ? "Partner rollout"
-              : state === "create-personal"
-                ? "Launch notes"
-                : undefined,
+            : state === "address-taken-elsewhere"
+              ? "Field planning"
+              : state === "create" || state === "creating"
+                ? "Partner rollout"
+                : state === "create-personal"
+                  ? "Launch notes"
+                  : undefined,
         initialAddress: state === "address-taken" ? "crew" : undefined,
         addressUnavailable,
       }
