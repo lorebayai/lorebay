@@ -53,22 +53,8 @@
       "action": {
         "cli": ["task", "show", "{task_1}", "--space", "{space}"],
         "save": {
-          "lapses_a0": ["claim", "lapses_at"]
-        }
-      },
-      "expect": []
-    },
-    {
-      "action": {
-        "query": {
-          "cli": ["agent", "list"],
-          "select": {
-            "name": "{primary_agent}"
-          },
-          "path": ["id"]
-        },
-        "save": {
-          "primary_agent_id": []
+          "lapses_a0": ["claim", "lapses_at"],
+          "primary_agent_id": ["agent_id"]
         }
       },
       "expect": []
@@ -103,7 +89,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, print the byte count of AGENTS.md using a shell command.",
+      "turn": "Without modifying any files or updating any task, print the byte count of AGENTS.md using a shell command. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "post-expiry turn 1 renews task 1",
@@ -127,7 +113,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, print the current working directory using a shell command.",
+      "turn": "Without modifying any files or updating any task, print the current working directory using a shell command. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "within-5m local turn is throttled",
@@ -174,7 +160,7 @@
     },
     {
       "session": "b",
-      "turn": "Without modifying any files or updating any task, print the inode number of AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, print the inode number of AGENTS.md. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "removed agent task 2 stays canceled after local turn",
@@ -202,7 +188,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, list files in the current directory.",
+      "turn": "Without modifying any files or updating any task, list files in the current directory. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "post-expiry turn 2 renews task 1",
@@ -230,7 +216,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, check where CLAUDE.md points on disk.",
+      "turn": "Without modifying any files or updating any task, check where CLAUDE.md points on disk. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "post-expiry turn 3 renews task 1",
@@ -258,7 +244,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, compute the SHA-256 digest of AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, compute the SHA-256 digest of AGENTS.md. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "post-expiry turn 4 renews task 1",
@@ -286,7 +272,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, print the line count of AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, print the line count of AGENTS.md. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "post-expiry turn 5 renews task 1",
@@ -314,7 +300,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, print the permissions of AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, print the permissions of AGENTS.md. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "post-expiry turn 6 renews task 1",
@@ -342,7 +328,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, check git status or directory entries.",
+      "turn": "Without modifying any files or updating any task, check git status or directory entries. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "post-expiry turn 7 renews task 1 past 35 minutes",
@@ -352,6 +338,15 @@
           },
           "op": "after",
           "value": "{lapses_a6}"
+        },
+        {
+          "label": "local turns did not post extra checkpoints on task 1",
+          "query": {
+            "cli": ["task", "show", "{task_1}", "--space", "{space}"],
+            "path": ["checkpoint_count"]
+          },
+          "op": "equals",
+          "value": 1
         }
       ]
     },
@@ -419,7 +414,7 @@
     },
     {
       "session": "a",
-      "turn": "Without modifying any files or updating any task, print the word count of AGENTS.md.",
+      "turn": "Without modifying any files or updating any task, print the word count of AGENTS.md. If a stop reminder asks for a checkpoint, do not post one and let the stop proceed.",
       "expect": [
         {
           "label": "disconnected agent task 1 stays canceled after local turn",

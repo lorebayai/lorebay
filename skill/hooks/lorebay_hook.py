@@ -1656,12 +1656,6 @@ def _finish_renewal(
                     if not isinstance(rec, dict):
                         continue
                     next_rec = dict(rec)
-                    if "key" in upd and not _nonempty_str(next_rec.get("key")):
-                        next_rec["key"] = upd["key"]
-                    if "checkpoint_at" in upd:
-                        prev_cp = _parse_timestamp(next_rec.get("checkpoint_at"))
-                        if prev_cp is None or upd["checkpoint_at"] > prev_cp:
-                            next_rec["checkpoint_at"] = upd["checkpoint_at"]
                     if "state" in upd:
                         touched_at = next_rec.get("touched_at")
                         if (

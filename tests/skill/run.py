@@ -228,6 +228,14 @@ def _wait_renewal_settle(home, session_id, backdated_at):
     raise RuntimeError("Detached renewal worker did not complete within 3.5s")
 
 
+def _wait_renewal_idle(home, session_id):
+    if not session_id or not isinstance(home.get("environment"), dict):
+        return
+    deadline = time.monotonic() + 3.5
+    while time.monotonic() < deadline and _renewal_in_flight(home, session_id):
+        time.sleep(0.05)
+
+
 def _clear_circuit_entry(home, target_url):
     normalized = target_url.rstrip("/")
     for circuit_path in _state_files(home, "circuit"):
@@ -721,6 +729,8 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                         sessions[role].turn(expand(step["turn"], variables))
                         if backdated_at is not None:
                             _wait_renewal_settle(config["homes"][home_name], sessions[role].session, backdated_at)
+                        else:
+                            _wait_renewal_idle(config["homes"][home_name], sessions[role].session)
             for expectation in step.get("expect", []):
                 checks.check(expectation)
     except RunInterrupted:

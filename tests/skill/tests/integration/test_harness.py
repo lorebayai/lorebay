@@ -777,6 +777,65 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
         self.assertFalse(failed_res["passed"])
         self.assertIn("FAIL loaded SKILL.md primary-0", failed_out)
 
+    def test_attempt_waits_for_in_flight_renewal_on_wall_clock_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir, cfg_dir, ev = root / "data", root / "cfg", root / "ev"
+            for d in (data_dir, cfg_dir, ev):
+                d.mkdir()
+            sessions_path, state, worker = data_dir / "sessions.json", {"done": False}, None
+
+            class _Clients:
+                secrets, redact, close = (), staticmethod(lambda text: text), staticmethod(lambda: None)
+                cli = staticmethod(lambda *a, **_k: {"id": "s1", "slug": "sp"}
+                                   if a[:2] == ("space", "create") else (["ok"] if state["done"] else []))
+
+            class _Harness:
+                def __init__(self, home, *_args):
+                    self.home, self.skill, self.digest = home, home["skill"], "sha"
+                    self.session, self.tools, self.loaded = "s-0", {"create_task"}, True
+
+                def turn(self, _t):
+                    nonlocal worker
+                    sessions_path.write_text(json.dumps({
+                        "version": 1, "sessions": {self.session: {"renewal_in_flight_until": time.time() + 10.0}},
+                    }), encoding="utf-8")
+
+                    def finish():
+                        time.sleep(0.15)
+                        state["done"] = True
+                        sessions_path.write_text(
+                            json.dumps({"version": 1, "sessions": {self.session: {}}}), encoding="utf-8"
+                        )
+
+                    worker = threading.Thread(target=finish, daemon=True)
+                    worker.start()
+
+                def record(self):
+                    return {"session": self.session, "loaded": self.loaded, "skill": self.skill}
+
+            cfg = {
+                "people": {k: {"username": k} for k in ("owner", "other", "admin")},
+                "homes": {"claude": {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md",
+                                     "environment": {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(cfg_dir),
+                                                     "CLAUDE_PLUGIN_DATA": str(data_dir)}},
+                          "codex": {"agent": "C"}, "other": {"agent": "O"}},
+                "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
+            }
+            sc = {"starting_state": [], "steps": [
+                {"turn": "go", "expect": [{"label": "t", "query": {"cli": ["t"]}, "op": "count", "value": 1}]},
+            ]}
+            try:
+                with mock.patch.multiple(_run, Harness=_Harness, admit_agents=lambda *_a: None,
+                                         server_tools=lambda _a: {"create_task"}):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        res = _run.attempt(cfg, sc, "claude", root, ev, lambda *_a: types.SimpleNamespace(
+                            clients=_Clients(), agents={"owner": None}, locks={}))
+            finally:
+                if worker is not None:
+                    worker.join(timeout=2.0)
+            self.assertTrue(res["passed"], res)
+
 
 if __name__ == "__main__":
     unittest.main()
