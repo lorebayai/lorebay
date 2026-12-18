@@ -4,13 +4,15 @@ import {
   ConfirmDialog,
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Notice } from "@lorebay/ui/notice";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { AgentMark, type AgentMarkProps } from "@lorebay/ui/agent-mark";
 import {
   ConfirmDialogPresence,
   type ConfirmationPresence,
 } from "../../../shell/confirm-dialog-presence";
+import styles from "./disconnect-dialog.module.css";
 
 type Work = {
   goals?: readonly string[];
@@ -73,10 +75,20 @@ function targetKey(subject: DisconnectSubject) {
 function workSummary(work?: Work): ConfirmDialogSection[] {
   const future = (count: number, labels: readonly string[]) => {
     if (!labels.length || labels.length > 4) return String(count);
-    const shown = labels.join(", ");
     const hidden = count - labels.length;
-    if (hidden <= 0) return `${String(count)}: ${shown}`;
-    return `${String(count)}: ${shown} (${String(hidden)} in ${hidden === 1 ? "a private space" : "private spaces"})`;
+    if (labels.length === 1 && hidden <= 0) return labels[0];
+    return (
+      <ul className={styles.taskList}>
+        {labels.map((label) => (
+          <li key={label}>{label}</li>
+        ))}
+        {hidden > 0 && (
+          <li>
+            {hidden} in {hidden === 1 ? "a private space" : "private spaces"}
+          </li>
+        )}
+      </ul>
+    );
   };
   const tasks = work?.working ?? [];
   const workingCount = work?.workingCount ?? tasks.length;
@@ -86,17 +98,33 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
   const requests = work?.requests ?? 0;
   const effects = [
     ...(workingCount
-      ? [["Working tasks canceled", future(workingCount, tasks)] as const]
+      ? [
+          [
+            workingCount === 1
+              ? "Working task canceled"
+              : "Working tasks canceled",
+            future(workingCount, tasks),
+          ] as const,
+        ]
       : []),
     ...(plannedCount
       ? [
           [
-            "Planned tasks returned for other agents",
+            plannedCount === 1
+              ? "Planned task returned for another agent"
+              : "Planned tasks returned for other agents",
             future(plannedCount, planned),
           ] as const,
         ]
       : []),
-    ...(requests ? [["Requests withdrawn", String(requests)] as const] : []),
+    ...(requests
+      ? [
+          [
+            requests === 1 ? "Request withdrawn" : "Requests withdrawn",
+            String(requests),
+          ] as const,
+        ]
+      : []),
   ];
   if (!goals.length && !effects.length) return [];
   return [
@@ -162,12 +190,18 @@ function DisconnectConfirmation({
   if (dialog.open !== open) setDialog({ open, phase: "ready" });
 
   const active = useRef<{ accepted: boolean }>(undefined);
+  const refusal = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     active.current = open ? { accepted: false } : undefined;
     return () => {
       active.current = undefined;
     };
   }, [open]);
+  useEffect(() => {
+    if (dialog.phase === "refused") {
+      refusal.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [dialog.phase]);
 
   async function accept() {
     const intent = active.current;
@@ -217,7 +251,9 @@ function DisconnectConfirmation({
     <ConfirmDialog
       {...presence}
       variant="counted-effects"
-      confirmDisabled={offline || dialog.phase === "saving"}
+      confirmDisabled={offline}
+      confirmLoading={dialog.phase === "saving" || undefined}
+      confirmLoadingLabel="Disconnecting…"
       presentation={phone ? "sheet" : "dialog"}
       title={title}
       cancelLabel={endsTool ? "Keep it" : `Keep ${name}`}
@@ -225,18 +261,15 @@ function DisconnectConfirmation({
       tone="danger"
       onOpenChange={(open, details) => {
         if (open) return;
+        if (dialog.phase === "saving") {
+          details.cancel();
+          return;
+        }
         if (details.returnValue === "confirm") {
           details.cancel();
           void accept();
         } else onClose();
       }}
-      description={
-        dialog.phase === "refused" ? (
-          <span role="alert">
-            {dialog.error ?? "Couldn’t disconnect. Try again."}
-          </span>
-        ) : undefined
-      }
       sections={
         endsTool
           ? [
@@ -313,6 +346,12 @@ function DisconnectConfirmation({
               },
             ]
       }
-    />
+    >
+      {dialog.phase === "refused" && (
+        <Notice ref={refusal} role="alert" tone="danger" variant="tinted">
+          {dialog.error ?? "Couldn’t disconnect. Try again."}
+        </Notice>
+      )}
+    </ConfirmDialog>
   );
 }

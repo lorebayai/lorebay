@@ -34,6 +34,14 @@ import { SearchField } from "@lorebay/ui/search-field";
 import { SetupCard } from "@lorebay/ui/setup-card";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { SortControl } from "@lorebay/ui/sort-control";
+import {
+  createToaster,
+  Toast,
+  ToastClose,
+  ToastProgress,
+  ToastRegion,
+  ToastTitle,
+} from "@lorebay/ui/toast";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { Bot, Check, Ellipsis, Search } from "lucide-react";
 import {
@@ -573,7 +581,15 @@ export function MyAgentsView({
   const [more, setMore] = useState(false);
   const [controlsShown, setControlsShown] = useState(false);
   const [detailFocus, setDetailFocus] = useState<AgentPaneFocusReturn>();
+  const [toaster] = useState(() => createToaster({ duration: 5000 }));
   const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!receipt) return;
+    const id = toaster(receipt);
+    return () => {
+      toaster.dismiss(id);
+    };
+  }, [receipt, toaster]);
   const controls = useRef<HTMLDivElement>(null);
   const connectTrigger = useRef<HTMLButtonElement>(null);
   const joinDock = useRef<HTMLDivElement>(null);
@@ -1421,7 +1437,6 @@ export function MyAgentsView({
                       action={
                         record.bringBack && (
                           <Button
-                            variant="ghost"
                             size={size}
                             disabled={offline}
                             onClick={record.bringBack}
@@ -1445,11 +1460,6 @@ export function MyAgentsView({
             empty={visible.length === 0 && recent.length === 0}
             onNoMatch={focusControls}
           />
-        )}
-        {receipt && (
-          <p className={styles.note} role="status">
-            {receipt}
-          </p>
         )}
       </div>
       {!phone && (pane || (!noAgents && joinCard)) && (
@@ -1513,6 +1523,20 @@ export function MyAgentsView({
         phone={phone}
         offline={offline}
       />
+      <ToastRegion
+        toaster={toaster}
+        variant={phone ? "phone" : undefined}
+        className={styles.toastRegion}
+        aria-label="Agent updates"
+      >
+        {() => (
+          <Toast>
+            <ToastTitle />
+            <ToastClose aria-label="Dismiss" />
+            <ToastProgress />
+          </Toast>
+        )}
+      </ToastRegion>
     </section>,
     dock,
   );

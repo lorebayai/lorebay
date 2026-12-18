@@ -492,3 +492,16 @@
 .workspace[data-phone] .widgetBand > * {
   flex-basis: 100%;
 }
+
+.toastRegion {
+  --my-agents-dock-offset: calc(
+    var(--space-target-touch) + var(--space-sm) +
+      max(var(--space-xs), env(safe-area-inset-bottom))
+  );
+}
+
+@media (width <= 640px) {
+  :global(body:has(nav[aria-label="Phone navigation"])) .toastRegion {
+    --toast-bottom-offset: var(--my-agents-dock-offset);
+  }
+}

@@ -66,6 +66,24 @@ export type MyAgentsClientProps = {
   agentRefusalEnd?: Readonly<Record<string, ReactNode>>;
 };
 
+function searchKey(query: AgentsQuery, preservedNamespace?: string) {
+  return toSearch(query, preservedNamespace).toString();
+}
+
+type QueryEntry = {
+  seq: number;
+  key: string;
+  dispatched: boolean;
+};
+
+function lastDispatchedKey(local: readonly QueryEntry[]): string | undefined {
+  for (let index = local.length - 1; index >= 0; index -= 1) {
+    const entry = local[index];
+    if (entry?.dispatched) return entry.key;
+  }
+  return undefined;
+}
+
 export function MyAgentsClient({
   namespace,
   viewerId,
@@ -93,18 +111,74 @@ export function MyAgentsClient({
   const phone = usePhone();
   const router = useRouter();
 
-  const [shownQuery, setShownQuery] = useState(initialQuery);
-  const [syncedQuery, setSyncedQuery] = useState(initialQuery);
-  if (syncedQuery !== initialQuery) {
-    setSyncedQuery(initialQuery);
-    setShownQuery(initialQuery);
+  const [queryState, setQueryState] = useState<{
+    shown: AgentsQuery;
+    synced: AgentsQuery;
+    syncedNamespace: string;
+    local: readonly QueryEntry[];
+  }>(() => ({
+    shown: initialQuery,
+    synced: initialQuery,
+    syncedNamespace: namespace.slug,
+    local: [],
+  }));
+  if (
+    queryState.synced !== initialQuery ||
+    queryState.syncedNamespace !== namespace.slug
+  ) {
+    const sameNamespace = queryState.syncedNamespace === namespace.slug;
+    const arrivedKey = searchKey(initialQuery, preservedNamespace);
+    const ackIndex = sameNamespace
+      ? queryState.local.findIndex(
+          (entry) => entry.dispatched && entry.key === arrivedKey,
+        )
+      : -1;
+    if (ackIndex >= 0) {
+      const remaining = queryState.local.slice(ackIndex + 1);
+      const keepShown =
+        remaining.length > 0 ||
+        (queryState.shown.q.trim() === initialQuery.q &&
+          searchKey(queryState.shown, preservedNamespace) === arrivedKey);
+      setQueryState({
+        shown: keepShown ? queryState.shown : initialQuery,
+        synced: initialQuery,
+        syncedNamespace: namespace.slug,
+        local: remaining,
+      });
+    } else if (
+      sameNamespace &&
+      queryState.local.length > 0 &&
+      arrivedKey === searchKey(queryState.synced, preservedNamespace)
+    ) {
+      setQueryState({
+        ...queryState,
+        synced: initialQuery,
+      });
+    } else {
+      setQueryState({
+        shown: initialQuery,
+        synced: initialQuery,
+        syncedNamespace: namespace.slug,
+        local: [],
+      });
+    }
   }
+  const shownQuery = queryState.shown;
   const [receipt, setReceipt] = useState<string>();
   const pendingQuery = useRef(shownQuery);
-  useLayoutEffect(() => {
-    pendingQuery.current = shownQuery;
-  }, [shownQuery]);
+  const lastNavKey = useRef(searchKey(initialQuery, preservedNamespace));
+  const nextSeq = useRef(0);
   const searchTimer = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    pendingQuery.current = queryState.shown;
+    lastNavKey.current =
+      lastDispatchedKey(queryState.local) ??
+      searchKey(queryState.synced, preservedNamespace);
+    if (queryState.local.length === 0 && searchTimer.current !== undefined) {
+      window.clearTimeout(searchTimer.current);
+      searchTimer.current = undefined;
+    }
+  }, [queryState, preservedNamespace]);
   useEffect(
     () => () => {
       if (searchTimer.current !== undefined) {
@@ -115,9 +189,15 @@ export function MyAgentsClient({
   );
 
   const navigateQuery = (next: AgentsQuery, immediate = true) => {
+    const seq = ++nextSeq.current;
+    const nextKey = searchKey(next, preservedNamespace);
     pendingQuery.current = next;
-    setShownQuery(next);
-    const apply = () => {
+    if (searchTimer.current !== undefined) {
+      window.clearTimeout(searchTimer.current);
+      searchTimer.current = undefined;
+    }
+
+    const replaceUrl = () => {
       const search = toSearch(next, preservedNamespace).toString();
       const baseHref =
         basedRouteHref(webBase, "my_agents") ?? routePath("my_agents");
@@ -127,14 +207,44 @@ export function MyAgentsClient({
         router.replace(url.href, { scroll: false });
       });
     };
-    if (searchTimer.current !== undefined) {
-      window.clearTimeout(searchTimer.current);
+
+    const commit = () => {
       searchTimer.current = undefined;
+      if (lastNavKey.current === nextKey) {
+        setQueryState((prev) => ({
+          ...prev,
+          local: prev.local.filter((entry) => entry.seq !== seq),
+        }));
+        return;
+      }
+      lastNavKey.current = nextKey;
+      setQueryState((prev) => ({
+        ...prev,
+        local: prev.local.map((entry) =>
+          entry.seq === seq ? { ...entry, dispatched: true } : entry,
+        ),
+      }));
+      replaceUrl();
+    };
+
+    const willDispatchImmediately = immediate && lastNavKey.current !== nextKey;
+    if (willDispatchImmediately) {
+      lastNavKey.current = nextKey;
     }
-    if (immediate) {
-      apply();
-    } else {
-      searchTimer.current = window.setTimeout(apply, 180);
+    setQueryState((prev) => ({
+      ...prev,
+      shown: next,
+      local: [
+        ...prev.local.filter((entry) => entry.dispatched),
+        ...(immediate && !willDispatchImmediately
+          ? []
+          : [{ seq, key: nextKey, dispatched: willDispatchImmediately }]),
+      ],
+    }));
+    if (willDispatchImmediately) {
+      replaceUrl();
+    } else if (!immediate) {
+      searchTimer.current = window.setTimeout(commit, 180);
     }
   };
 

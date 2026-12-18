@@ -228,9 +228,19 @@ button.agentRow {
   grid-column: 3;
 }
 
-.agentRow:not([data-plain], [data-history]) .rosterLine {
+.agentRow:not([data-plain], [data-history], [data-phone], [data-wrap-line])
+  .rosterLine {
   /* The ellipsized line must not widen the name's column, which keeps its longest word. */
   contain: inline-size;
+}
+
+.agentRow[data-phone]:not([data-plain], [data-history], [data-wrap-line])
+  .rosterLine {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .agentRow:is([data-plain], [data-wrap-line]) .rosterLine {
@@ -265,7 +275,7 @@ button.agentRow {
 
 .agentRow[data-phone] .rosterMark {
   grid-row: 1;
-  justify-self: end;
+  justify-self: start;
 }
 
 .agentRow[data-phone] .todayFigure {
@@ -282,6 +292,33 @@ button.agentRow {
   grid-row: 1 / 3;
   justify-self: end;
   min-inline-size: 0;
+}
+
+.agentRow[data-history]:not([data-phone]) .historyAction > button {
+  white-space: nowrap;
+}
+
+.agentRow[data-phone][data-history] {
+  grid-template-columns: var(--space-control-lg) minmax(0, 1fr);
+}
+
+.agentRow[data-phone][data-history] .rosterLine,
+.agentRow[data-phone][data-history] .rosterMeta {
+  grid-column: 2;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.agentRow[data-phone][data-history] .historyAction {
+  grid-column: 2;
+  grid-row: 3;
+  justify-self: start;
+  margin-block-start: var(--space-xs);
+}
+
+.agentRow[data-phone][data-history][data-meta] .historyAction {
+  grid-row: 4;
 }
 
 .splitRow {
@@ -334,7 +371,7 @@ button.agentRow {
 
   .agentRow:not([data-plain]) .rosterMark {
     grid-row: 1;
-    justify-self: end;
+    justify-self: start;
   }
 
   .agentRow:not([data-plain]) .todayFigure {
@@ -421,52 +458,79 @@ button.agentRow {
 @container (width >= 16rem) {
   .agentRow[data-phone]:not([data-plain], [data-history]) {
     grid-template-columns:
-      var(--space-control-lg) minmax(0, 1fr) minmax(0, 7.75rem)
-      var(--agent-row-figure, 0px) var(--space-icon-sm);
+      var(--space-control-lg) minmax(0, 1fr) 7.75rem
+      var(--space-icon-sm);
   }
 
-  .agentRow[data-phone]:not([data-plain], [data-history], [data-figure]) {
+  .agentRow[data-phone][data-split]:not([data-plain], [data-history]) {
     grid-template-columns:
-      var(--space-control-lg) minmax(0, 1fr) minmax(0, 7.75rem)
-      var(--space-icon-sm);
+      var(--space-control-lg) minmax(0, 1fr)
+      calc(7.75rem - 10px);
+  }
+
+  .agentRow[data-phone][data-figure]:not([data-plain], [data-history]) {
+    grid-template-columns:
+      var(--space-control-lg) minmax(0, 1fr)
+      calc(7.75rem - var(--agent-row-figure) - var(--space-xs))
+      var(--agent-row-figure) var(--space-icon-sm);
+  }
+
+  .agentRow[data-phone][data-figure][data-split]:not(
+      [data-plain],
+      [data-history]
+    ) {
+    grid-template-columns:
+      var(--space-control-lg) minmax(0, 1fr)
+      calc(7.75rem - 10px - var(--agent-row-figure) - var(--space-xs))
+      var(--agent-row-figure);
   }
 
   .agentRow[data-phone]:not(
       [data-plain],
       [data-history],
-      [data-figure],
-      :has(.rosterChevron)
+      :has(.rosterChevron),
+      [data-split]
     ) {
-    grid-template-columns: var(--space-control-lg) minmax(0, 1fr) minmax(
-        0,
-        7.75rem
-      );
+    grid-template-columns: var(--space-control-lg) minmax(0, 1fr) 7.75rem;
   }
 
   .agentRow[data-phone][data-figure]:not(
       [data-plain],
       [data-history],
-      :has(.rosterChevron)
+      :has(.rosterChevron),
+      [data-split]
     ) {
     grid-template-columns:
-      var(--space-control-lg) minmax(0, 1fr) minmax(0, 7.75rem)
-      var(--agent-row-figure, 0px);
+      var(--space-control-lg) minmax(0, 1fr)
+      calc(7.75rem - var(--agent-row-figure) - var(--space-xs))
+      var(--agent-row-figure);
   }
 
   .agentRow[data-phone]:not([data-plain], [data-history]) .rosterMark {
     grid-column: 3;
     grid-row: 1;
-    justify-self: end;
+    justify-self: start;
+  }
+
+  .agentRow[data-phone][data-figure]:not([data-plain], [data-history])
+    .rosterMark {
+    grid-column: 3 / 5;
   }
 
   .agentRow[data-phone]:not([data-plain], [data-history]) .todayFigure {
     grid-column: 4;
-    grid-row: 1;
+    grid-row: 2;
+    align-self: center;
   }
 
   .agentRow[data-phone]:not([data-plain], [data-history]) .rosterLine,
   .agentRow[data-phone]:not([data-plain], [data-history]) .rosterMeta {
     grid-column: 2 / -1;
+  }
+
+  .agentRow[data-phone][data-figure]:not([data-plain], [data-history])
+    .rosterLine {
+    grid-column: 2 / 4;
   }
 
   .agentRow[data-phone]:not([data-plain], [data-history]):has(.rosterChevron)
@@ -479,7 +543,10 @@ button.agentRow {
   .agentRow[data-phone][data-figure]:not([data-plain], [data-history]):has(
       .rosterChevron
     )
-    .rosterLine,
+    .rosterLine {
+    grid-column: 2 / 4;
+  }
+
   .agentRow[data-phone][data-figure]:not([data-plain], [data-history]):has(
       .rosterChevron
     )

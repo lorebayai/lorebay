@@ -46,6 +46,7 @@ import styles from "./agent-detail.module.css";
 
 export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   "Waiting on you": "waiting",
+  "Waiting on another person": "waiting",
   Working: "working",
 };
 
