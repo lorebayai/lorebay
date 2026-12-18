@@ -679,6 +679,9 @@ fn format_deliverables(value: &Value) -> String {
         .map(|item| {
             let key = display_value(&item["key"]);
             if let Some(tombstone) = item["tombstone"].as_str() {
+                if let Some(name) = item["name"].as_str() {
+                    return format!("{key} {name} — {tombstone}");
+                }
                 return format!("{key} — {tombstone}");
             }
             let title = display_value(&item["title"]);

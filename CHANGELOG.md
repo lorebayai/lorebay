@@ -40,6 +40,24 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking (Library):** `lorebay_notifications::consumers` now takes
   `(registry, settings, instances)` and `lorebay_notifications::jobs` now takes
   `(registry, settings, bus, digest_timer)`.
+- Claude Code and Codex plugins deliver unread session arrivals (`Arrived`) on
+  `UserPromptSubmit` within 3 seconds, advance per-session `seen` watermarks
+  after flush and on MCP `list_arrivals` responses, and back off for 60 seconds
+  after timeouts.
+- **Breaking (Web API, OpenAPI, MCP, CLI, Library):**
+  `lorebay_core::ResultDeliverableTombstone` adds `name: String` and
+  `role: lorebay_core::TombstoneDeliverableRole` (`Link`, `Requested`,
+  `Supporting`) so deleted-file deliverables preserve their display name and
+  role (`"link"`, `"requested"`, or `"supporting"`). Web API/OpenAPI
+  `DeliverableTombstoneResponse` (in task and task-result reads) and MCP
+  `get_task` serialize `name` and `role`, and `lorebay task show` renders
+  deleted deliverables as `<key> <name> — <tombstone>`.
+- **Breaking (schema):** `space_task_result_deliverable` in migration
+  `m20261201_08_create_files` adds nullable `deleted_name` (checked
+  `1..=2048` chars) and `deleted_role` (`"requested"`, `"supporting"`, or
+  `"link"`) columns paired with `file_id` and `tombstone_line` by
+  `space_task_result_deliverable_tombstone_pair_check`. Recreate development
+  databases.
 - Serves `/agents` ("My agents") from the merged web host, listing the signed-in
   person's sponsored agents with server-backed status, space, tool, connection,
   search, and sort controls, cursor paging, multi-namespace agent counts, and
