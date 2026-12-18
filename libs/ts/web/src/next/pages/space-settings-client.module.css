@@ -4,3 +4,7 @@
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
+
+.joinPromptBody {
+  padding-block-start: var(--space-2xs);
+}

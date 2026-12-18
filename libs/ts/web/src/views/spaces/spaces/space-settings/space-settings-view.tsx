@@ -117,6 +117,7 @@ export type SpaceSettingsConfirmation =
       description: ReactNode;
       children?: ReactNode;
       label: string;
+      cancelLabel?: string;
       onConfirm: () => void;
       pending?: boolean;
       error?: string;
@@ -278,6 +279,7 @@ function advancedRows(
       defaultValue: settings.joinCode.defaultValue,
       action: settings.joinCode.onReissue && (
         <Button
+          variant="ghost"
           size="page-action"
           disabled={locked}
           onClick={settings.joinCode.onReissue}
@@ -574,7 +576,9 @@ function Section({
               variant="profile"
               label={row.label}
               value={row.value}
-              hint={row.hint}
+              hint={
+                edit === row.id && row.edit?.field.hint ? undefined : row.hint
+              }
               saveState={row.saved ? "saved" : undefined}
               action={
                 editable && (row.action || row.edit || row.reset) ? (
@@ -636,15 +640,18 @@ export function SpaceSettingsLoading({ phone }: { phone: boolean }) {
         role="status"
         aria-label="Loading space settings"
       >
-        {[1, 2].map((group) => (
-          <div className={css.placeholderGroup} key={group}>
+        {[3, 2].map((rows, group) => (
+          <Tray key={group}>
             <Skeleton className={css.placeholderTitle} />
-            {[1, 2, 3].map((row) => (
-              <div className={css.placeholderRow} key={row}>
-                <Skeleton className={css.placeholderLine} />
-              </div>
-            ))}
-          </div>
+            <Card size="tight" className={css.rows}>
+              {Array.from({ length: rows }, (_, row) => (
+                <div className={css.placeholderRow} key={row}>
+                  <Skeleton className={css.placeholderLabel} />
+                  <Skeleton className={css.placeholderLine} />
+                </div>
+              ))}
+            </Card>
+          </Tray>
         ))}
       </div>
     </SettingsLayout>
@@ -686,12 +693,13 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       />
     );
   }
-  const overviewHref = isReleased("overview", navigation.released)
-    ? allowedRouteHref(base, navigation, routePath("space", params), "space", {
-        spaceId,
-        params,
-      })
-    : undefined;
+  const overviewHref = allowedRouteHref(
+    base,
+    navigation,
+    routePath("space", params),
+    "space",
+    { spaceId, params },
+  );
   const editable =
     props.state === "ready" &&
     !props.notice &&
@@ -805,19 +813,23 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
           />
         )}
         {props.phone ? (
-          overviewHref ? (
-            <SettingsHandoff
-              icon={Monitor}
-              message="Space settings are available on a computer."
-              backLabel="Back to Overview"
-              onBack={() => {
-                if (navigation.onNavigate) navigation.onNavigate(overviewHref);
-                else window.location.assign(overviewHref);
-              }}
-            />
-          ) : (
-            <p>Space settings are available on a computer.</p>
-          )
+          <SettingsHandoff
+            icon={Monitor}
+            message="Space settings are available on a computer."
+            backLabel={overviewHref ? "Back to Overview" : undefined}
+            backHref={
+              overviewHref && !navigation.onNavigate ? overviewHref : undefined
+            }
+            onBack={
+              overviewHref
+                ? () => {
+                    if (navigation.onNavigate)
+                      navigation.onNavigate(overviewHref);
+                    else window.location.assign(overviewHref);
+                  }
+                : undefined
+            }
+          />
         ) : (
           <>
             {props.receipt && (
@@ -912,7 +924,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                       disabled={confirmation.pending}
                       onClick={props.onCloseConfirmation}
                     >
-                      Keep it as it is
+                      {confirmation.cancelLabel ?? "Keep it as it is"}
                     </Button>
                     <Button
                       variant="primary"

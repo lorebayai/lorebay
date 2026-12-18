@@ -1,7 +1,7 @@
 "use client";
 
-import { Button } from "@lorebay/ui/button";
 import { CodeBlock } from "@lorebay/ui/code-block";
+import { CopyButton } from "@lorebay/ui/copy-button";
 import {
   Disclosure,
   DisclosurePanel,
@@ -9,7 +9,6 @@ import {
 } from "@lorebay/ui/disclosure";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
-import { Copy } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   Fragment,
@@ -26,7 +25,6 @@ import {
 } from "../../api/space-settings";
 import { routePath } from "../../routes";
 import { newIdempotencyKey } from "../../shell/action-result";
-import { copyText } from "../../shell/copy-text";
 import css from "./space-settings-client.module.css";
 import { ActionDialog } from "../../shell/dialog-parts";
 import type { RouteNavigation } from "../../shell/route-navigation";
@@ -353,7 +351,6 @@ export function SpaceSettingsClient({
   const [confirmation, setConfirmation] = useState<
     ConfirmationState | undefined
   >();
-  const [copiedPrompt, setCopiedPrompt] = useState<string | undefined>();
   const [manualCopy, setManualCopy] = useState<string | undefined>();
   const [manualAttempt, setManualAttempt] = useState(0);
 
@@ -517,7 +514,6 @@ export function SpaceSettingsClient({
       if (next.connected_tool) {
         const connectedLabel = toolLabelFor(next.connected_tool);
         finishWrite({
-          id: "tool",
           receipt: `${connectedLabel} is connected.`,
         });
       } else if (next.connect_step !== null) {
@@ -568,7 +564,6 @@ export function SpaceSettingsClient({
       if (next.connected_tool) {
         const connectedLabel = toolLabelFor(next.connected_tool);
         finishWrite({
-          id: "tool",
           receipt: `${connectedLabel} is connected.`,
         });
       } else {
@@ -631,21 +626,6 @@ export function SpaceSettingsClient({
     }
   }
 
-  function handleCopyJoinPrompt() {
-    const text = joinPrompt.prompt;
-    void copyText(text).then(
-      () => {
-        setCopiedPrompt(text);
-        setManualCopy(undefined);
-      },
-      () => {
-        setCopiedPrompt(undefined);
-        setManualAttempt((attempt) => attempt + 1);
-        setManualCopy(text);
-      },
-    );
-  }
-
   const connectedToolLabel = joinPrompt.connected_tool
     ? toolLabelFor(joinPrompt.connected_tool)
     : undefined;
@@ -697,7 +677,7 @@ export function SpaceSettingsClient({
     {
       id: "about",
       label: "About",
-      value: space.about ?? "",
+      value: space.about ?? "Add a line…",
       saved: saved === "about",
       edit: {
         label: "Edit About",
@@ -727,20 +707,33 @@ export function SpaceSettingsClient({
       label: "Join prompt",
       value: (
         <Disclosure>
-          <DisclosureTrigger>Show join prompt</DisclosureTrigger>
+          <DisclosureTrigger variant="inline">
+            Show join prompt
+          </DisclosureTrigger>
           <DisclosurePanel>
-            <TextLines text={joinPrompt.prompt} />
+            <div className={css.joinPromptBody}>
+              <TextLines text={joinPrompt.prompt} />
+            </div>
           </DisclosurePanel>
         </Disclosure>
       ),
       action: (
-        <Button
+        <CopyButton
+          key={joinPrompt.prompt}
           variant="ghost"
-          leadingIcon={Copy}
-          onClick={handleCopyJoinPrompt}
-        >
-          {copiedPrompt === joinPrompt.prompt ? "Copied" : "Copy"}
-        </Button>
+          size="page-action"
+          hideIcon
+          text={joinPrompt.prompt}
+          failedLabel="Couldn’t copy"
+          onResult={(result) => {
+            if (result === "copied") {
+              setManualCopy(undefined);
+            } else {
+              setManualAttempt((attempt) => attempt + 1);
+              setManualCopy(joinPrompt.prompt);
+            }
+          }}
+        />
       ),
     },
     {
@@ -848,6 +841,7 @@ export function SpaceSettingsClient({
         "Finish connecting in your tool, then paste this space’s join prompt into its chat.",
       children: <ConnectSteps step={confirmation.step} />,
       label: "I connected the tool",
+      cancelLabel: "Cancel",
       pending: pending?.kind === "connect",
       error: confirmation.error,
       onConfirm: () => {
