@@ -106,6 +106,7 @@ export default async function RequestPage({
     now,
     timeZone,
     namespace: page.namespace.slug,
+    reader: page.namespace.person_id,
   });
   const backHref =
     basedRouteHref(host.bases.web, "space", scope) ?? routePath("space", scope);

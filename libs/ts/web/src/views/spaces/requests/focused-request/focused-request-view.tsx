@@ -53,6 +53,7 @@ export interface FocusedRequestViewProps {
   error?: string;
   recovery?: ReactNode;
   back?: { href: string; label: string };
+  readOnlyHint?: string;
   settled?: Settled;
 }
 
@@ -115,6 +116,7 @@ export function FocusedRequestView({
   error,
   recovery,
   back,
+  readOnlyHint,
   settled = emptySettled,
 }: FocusedRequestViewProps) {
   const answerScope = useRef<HTMLDivElement>(null);
@@ -154,6 +156,7 @@ export function FocusedRequestView({
       offline={offline}
       error={error}
       recovery={recovery}
+      readOnlyHint={readOnlyHint}
     />
   );
 
@@ -162,6 +165,7 @@ export function FocusedRequestView({
       <PhonePane
         open={open}
         title={heading}
+        keyLabel={request.targetRequestId}
         back={back?.label ?? "Back"}
         close={onClose ?? noop}
         bodyRef={answerScope}

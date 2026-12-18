@@ -23,6 +23,13 @@ import { usePhone } from "./use-phone";
 
 const requestUnavailable = "Lorebay couldn’t record that decision. Try again.";
 
+function normalizeAlreadyDecidedText(detail: string): string {
+  return detail
+    .replaceAll(" CLI, Lorebay CLI ", " via CLI ")
+    .replace(/ CLI, ([^:]+?) at (\d{2}:\d{2}):/u, " via CLI ($1) at $2:")
+    .replace(/ CLI at (\d{2}:\d{2}):/u, " via CLI at $1:");
+}
+
 const refreshErrorCodes = new Set([
   "request.version_changed",
   "request.already_decided",
@@ -148,6 +155,7 @@ export function FocusedRequestClient({
   >();
   const [failedWrite, setFailedWrite] = useState<FailedWrite>();
   const [error, setError] = useState<string>();
+  const [errorCode, setErrorCode] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   if (tracked !== model) {
@@ -155,6 +163,7 @@ export function FocusedRequestClient({
     if (tracked?.id !== model?.id) {
       setClosing(false);
       setError(undefined);
+      setErrorCode(undefined);
       setFailedWrite(undefined);
     } else if (model?.status !== "pending") {
       setFailedWrite(undefined);
@@ -202,6 +211,7 @@ export function FocusedRequestClient({
   async function runWrite(intent: WriteIntent, idempotencyKey: string) {
     setBusy(true);
     setError(undefined);
+    setErrorCode(undefined);
     try {
       const result = await networkResult(async () => {
         switch (intent.kind) {
@@ -254,6 +264,7 @@ export function FocusedRequestClient({
           return;
         }
         setFailedWrite(undefined);
+        setErrorCode(result.code);
         setError(result.detail ?? requestUnavailable);
         if (refreshErrorCodes.has(result.code)) {
           if (intent.kind === "undo") setHold(undefined);
@@ -394,6 +405,12 @@ export function FocusedRequestClient({
     />
   ) : undefined;
 
+  const displayedError =
+    errorCode === "request.already_decided"
+      ? (currentModel.staleDecisionText ??
+        (error ? normalizeAlreadyDecidedText(error) : undefined))
+      : error;
+
   return (
     <FocusedRequestView
       variant={variant}
@@ -418,8 +435,9 @@ export function FocusedRequestClient({
       actionsSuspended={busy}
       navigation={{ ...navigation, onNavigate }}
       phone={phone}
-      error={error}
+      error={displayedError}
       recovery={recovery}
+      readOnlyHint={currentModel.readOnlyHint}
       back={back}
     />
   );

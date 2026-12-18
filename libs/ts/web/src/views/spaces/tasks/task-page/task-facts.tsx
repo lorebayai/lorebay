@@ -150,7 +150,7 @@ export function Facts({
             <Named>{version ? String(view.version) : fact.value}</Named>
           ),
           detail:
-            version && shownDetail
+            (version || (waitRef && !view.phone)) && shownDetail
               ? `· ${shownDetail}`
               : fact.keepSub && shownDetail?.includes(" · ")
                 ? shownDetail.split(" · ").map((part, index, parts) => (

@@ -46,6 +46,8 @@ export type FocusedRequestModel = {
   outcome?: Outcome;
   receipt?: Receipt;
   notice?: Receipt;
+  staleDecisionText?: string;
+  readOnlyHint?: string;
   writeTarget: RequestWriteTarget;
 };
 
@@ -72,8 +74,19 @@ function requestKind(kind: string): Request["kind"] {
 }
 
 function decisionChannelText(channel: string | null | undefined): string {
-  if (channel === "web") return "on the web";
-  return channel ? channel : "CLI";
+  const trimmed = channel?.trim() ?? "";
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === "cli" || lower === "cli, lorebay cli") {
+    return "via CLI";
+  }
+  if (lower === "web" || lower === "on the web") {
+    return "on the web";
+  }
+  if (lower.startsWith("cli, ")) {
+    const device = trimmed.slice(5).trim();
+    return device ? `via CLI (${device})` : "via CLI";
+  }
+  return trimmed;
 }
 
 function clockAt(iso: string, timeZone: string, now: number): string {
@@ -149,24 +162,63 @@ function buildTarget(
   };
 }
 
+function buildStaleDecisionText(
+  req: PersonRequestDetail,
+  actor: { isReader: boolean; name: string },
+  channelText: string,
+  when: string,
+): string | undefined {
+  const res = req.resolution;
+  if (!res) return undefined;
+  const label = req.key ?? "This request";
+  const at = when ? ` at ${when}` : "";
+  if (req.kind === "question") {
+    return actor.isReader
+      ? `Nothing new was recorded. You already answered ${label} ${channelText}${at}: “${res.outcome}”.`
+      : `Nothing new was recorded. ${label} was already answered by ${actor.name} ${channelText}${at}: “${res.outcome}”.`;
+  }
+  const verb =
+    res.decision === "decline_request"
+      ? "declined"
+      : (operationVerb(res.decision) ?? "resolved").toLowerCase();
+  const verbText = verb === "changes requested" ? "requested changes" : verb;
+  const hasReason =
+    Boolean(res.outcome) &&
+    res.outcome !== "Declined" &&
+    res.outcome !== "Approved" &&
+    res.outcome !== "Accepted" &&
+    res.outcome !== "Returned";
+  const suffix = hasReason ? `: “${res.outcome}”` : "";
+  return actor.isReader
+    ? `Nothing new was recorded. You already ${verbText} ${label} ${channelText}${at}${suffix}.`
+    : `Nothing new was recorded. ${label} was already ${verbText} by ${actor.name} ${channelText}${at}${suffix}.`;
+}
+
 function buildResolvedState(
   req: PersonRequestDetail,
-  ctx: { timeZone: string; now: number },
-): { outcome?: Outcome; receipt?: Receipt } {
+  ctx: { timeZone: string; now: number; reader?: string },
+): { outcome?: Outcome; receipt?: Receipt; staleDecisionText?: string } {
   const res = req.resolution;
   if (!res) return {};
 
+  const isReader = Boolean(
+    ctx.reader &&
+    ((res.by && res.by.id === ctx.reader) ||
+      (!res.by && req.decided_by === ctx.reader)),
+  );
   const outcome: Outcome = {
     verb: operationVerb(res.decision) ?? "Resolved",
-    actor: res.by?.name,
+    actor: isReader ? undefined : res.by?.name,
     answer: res.outcome,
     channel: res.channel,
     message: res.by ? undefined : res.outcome,
   };
 
-  const actorName = res.by?.name ?? req.decided_by ?? "Someone";
+  const actorName = isReader
+    ? "You"
+    : (res.by?.name ?? req.decided_by ?? "Someone");
   const when = clockAt(res.resolved_at, ctx.timeZone, ctx.now);
-  const detail = `${actorName} · ${decisionChannelText(res.channel)}`;
+  const channelText = decisionChannelText(res.channel);
   const pickedUp = req.receipts?.picked_up_at
     ? clockAt(req.receipts.picked_up_at, ctx.timeZone, ctx.now)
     : undefined;
@@ -193,15 +245,21 @@ function buildResolvedState(
 
   return {
     outcome,
+    staleDecisionText: buildStaleDecisionText(
+      req,
+      { isReader, name: actorName },
+      channelText,
+      when,
+    ),
     receipt: {
       words,
-      detail,
+      detail: channelText,
       when,
       trail:
-        req.kind === "question"
+        req.kind === "question" && pickedUp
           ? {
               answered: when,
-              ...(pickedUp ? { pickedUp } : {}),
+              pickedUp,
             }
           : undefined,
     },
@@ -221,6 +279,7 @@ export function projectFocusedRequest(
     now: number;
     timeZone: string;
     namespace: string;
+    reader?: string;
   },
 ): FocusedRequestModel {
   const createdMs = Date.parse(req.created_at);
@@ -327,6 +386,7 @@ export function projectFocusedRequest(
   let notice: Receipt | undefined;
   let outcome: Outcome | undefined;
   let receipt: Receipt | undefined;
+  let staleDecisionText: string | undefined;
 
   if (
     req.status === "pending" &&
@@ -348,10 +408,15 @@ export function projectFocusedRequest(
     req.status === "approved" ||
     req.status === "rejected"
   ) {
-    ({ outcome, receipt } = buildResolvedState(req, ctx));
+    ({ outcome, receipt, staleDecisionText } = buildResolvedState(req, ctx));
     if (req.hold?.kind === "pick" && req.hold.state === "beaten") {
+      const beatenByReader = Boolean(
+        ctx.reader && req.hold.beaten_by.by.id === ctx.reader,
+      );
       notice = {
-        words: `Already answered by ${req.hold.beaten_by.by.name}`,
+        words: beatenByReader
+          ? "Already answered by you"
+          : `Already answered by ${req.hold.beaten_by.by.name}`,
         detail: decisionChannelText(req.hold.beaten_by.channel),
         when: clockAt(req.hold.beaten_by.at, ctx.timeZone, ctx.now),
       };
@@ -402,6 +467,14 @@ export function projectFocusedRequest(
     targetRequestId: key,
   };
 
+  const readOnlyHint =
+    req.status === "pending" &&
+    allowedVerbs.length === 0 &&
+    req.waits_on &&
+    (!ctx.reader || req.waits_on.id !== ctx.reader)
+      ? `Only ${req.waits_on.name} can ${req.kind === "question" ? "answer" : "decide"}.`
+      : undefined;
+
   return {
     id: req.id,
     key,
@@ -418,6 +491,8 @@ export function projectFocusedRequest(
     outcome,
     receipt,
     notice,
+    staleDecisionText,
+    readOnlyHint,
     writeTarget: {
       namespace: ctx.namespace,
       space: req.space?.slug,

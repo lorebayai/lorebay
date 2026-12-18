@@ -29,7 +29,13 @@ function agentIdentity(name: string): {
   const entry = requiredFixture(agent(name), `agent ${name}`);
   return {
     actor: { name: entry.name, type: "agent", tint: entry.tint },
-    provenance: [{ kind: "agent", name: entry.name, forName: entry.sponsor }],
+    provenance: [
+      {
+        kind: "agent",
+        name: entry.name,
+        forName: entry.sponsor === world.me.name ? "you" : entry.sponsor,
+      },
+    ],
     sponsor: entry.sponsor,
   };
 }
@@ -118,6 +124,33 @@ export const focusedTaskApproval: Request = {
   meanwhile: "Holding the print order until approved.",
 };
 
+export const focusedLongApproval: Request = {
+  ...focusedTaskApproval,
+  id: "R-15",
+  targetRequestId: "R-15",
+  question:
+    "Approve the October print production invoice and rush courier dispatch?",
+  why: "The launch mailer must reach the regional print depot before Friday noon so Starter kits arrive with the first onboarding cohort.",
+  approval: {
+    values: [
+      { name: "Payee", value: "Tidewater Print" },
+      { name: "Invoice", value: "TP-2026-1048" },
+      { name: "Amount", value: tidewaterPaymentPrompt.fig },
+      { name: "Period", value: "October" },
+      { name: "Cost center", value: "Ops & launch fulfillment" },
+      { name: "Print run", value: "400 Starter launch kits" },
+      { name: "Paper stock", value: "Matte recycled 170 gsm" },
+      { name: "Proof check", value: "Signed off by Dana Brooks" },
+      { name: "Courier", value: "Harbor Freight Express" },
+      { name: "Drop window", value: "Thursday 14:00–17:00" },
+      { name: "Destination", value: "Portland fulfillment hub" },
+      { name: "Budget remaining", value: "$1,820 after approval" },
+    ],
+  },
+  meanwhile:
+    "Holding the print order and courier booking until approved. Confirming now releases the queued purchase order and notifies Ops.",
+};
+
 export const focusedTaskQuestion: Request = {
   id: "R-18",
   targetRequestId: "R-18",
@@ -175,8 +208,8 @@ export const focusedResolvedOutcome: Outcome = {
 };
 
 export const focusedResolvedReceipt: Receipt = {
-  words: `${world.me.name} answered “Dec 10”`,
-  detail: `${world.me.name} · on the web`,
+  words: "You answered “Dec 10”",
+  detail: "on the web",
   when: "09:14",
   trail: {
     answered: "09:14",
@@ -218,8 +251,8 @@ export const focusedRecoverySample = {
     answer: "Send Starter on Dec 10 and Fleet on Dec 12.",
   } satisfies Outcome,
   receipt: {
-    words: `${world.me.name} answered “Send Starter on Dec 10 and Fleet on Dec 12.”`,
-    detail: `${world.me.name} · on the web`,
+    words: "You answered “Send Starter on Dec 10 and Fleet on Dec 12.”",
+    detail: "on the web",
     when: "09:22",
   } satisfies Receipt,
 };

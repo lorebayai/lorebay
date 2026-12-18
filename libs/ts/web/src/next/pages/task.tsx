@@ -107,6 +107,7 @@ async function readTaskPage(
           now,
           timeZone,
           namespace: page.namespace.slug,
+          reader: page.namespace.person_id,
         })
       : undefined;
   return {

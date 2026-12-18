@@ -154,6 +154,7 @@ async function readNamespacePage(requestQuery: string | undefined) {
       now: Date.now(),
       timeZone,
       namespace: namespace.slug,
+      reader: namespace.person_id,
     });
   }
   return {

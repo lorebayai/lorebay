@@ -87,6 +87,7 @@ export function RequestDetail({
   afterActions,
   recovery,
   details,
+  readOnlyHint,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -126,6 +127,7 @@ export function RequestDetail({
   afterActions?: ReactNode;
   recovery?: ReactNode;
   details?: ReactNode;
+  readOnlyHint?: string;
 }) {
   const currentReceipt = notice ?? receipt;
   const base = useContext(FrameWebBase);
@@ -156,7 +158,6 @@ export function RequestDetail({
     />
   ) : outcome && held && onUndo ? (
     <RequestRowHeld
-      className={phone ? css.heldOnPhone : undefined}
       verb={outcome.verb}
       detail={outcome.answer}
       variant="line"
@@ -372,7 +373,7 @@ export function RequestDetail({
       {request.approval && (
         <>
           {request.approval.values.length > 0 && (
-            <dl>
+            <dl className={css.approvalValues}>
               {request.approval.values.map(({ name, value }, index) => (
                 <div key={index}>
                   <dt>{name}</dt>
@@ -458,6 +459,9 @@ export function RequestDetail({
             </li>
           )}
         </ol>
+      )}
+      {!receipt && !outcome && !currentReceipt && readOnlyHint && (
+        <p className={css.subdued}>{readOnlyHint}</p>
       )}
       {!receipt && request.ifNoAnswer && (
         <p className={css.subdued}>{request.ifNoAnswer}</p>

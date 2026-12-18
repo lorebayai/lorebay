@@ -88,6 +88,22 @@
   padding-inline-end: max(var(--space-2xs), env(safe-area-inset-right));
 }
 
+.phonePaneBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.phonePaneKey {
+  flex: none;
+  padding-inline-end: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-md);
+  font-variant-numeric: tabular-nums;
+}
+
 .phonePaneBody {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
@@ -126,6 +142,15 @@
   font: var(--type-label-lg, var(--type-label-md));
   text-align: center;
   white-space: normal;
+}
+
+.phonePaneBody .decisionFoot [data-request-held] button {
+  inline-size: auto;
+  min-block-size: var(--space-target-touch);
+  padding-block: 0;
+  padding-inline: var(--space-3xs);
+  font: var(--type-label-button);
+  white-space: nowrap;
 }
 
 .phonePaneBody .paneCard[data-flow] {

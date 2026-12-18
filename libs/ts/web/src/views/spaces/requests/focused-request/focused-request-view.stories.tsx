@@ -4,6 +4,7 @@ import { expect, userEvent, within } from "storybook/test";
 import {
   focusedCrewSpace,
   focusedHarbor,
+  focusedLongApproval,
   focusedOpsSpace,
   focusedQuill,
   focusedRecoverySample,
@@ -204,6 +205,7 @@ export const ReadOnlyPage: Story = {
     space: focusedOpsSpace,
     provenance: focusedScout.provenance,
     back: { href: focusedOpsSpace.href, label: "Back to Ops & support" },
+    readOnlyHint: `Only ${focusedScout.sponsor} can decide.`,
     allowedVerbs: [],
   },
 };
@@ -362,6 +364,20 @@ export const TaskDrawerApprovalPhone: Story = {
   args: {
     ...TaskDrawerApproval.args,
     phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const TaskDrawerLongApprovalPhone: Story = {
+  name: "Phone · request drawer long Approval scroll",
+  args: {
+    variant: "drawer",
+    phone: true,
+    request: focusedLongApproval,
+    actor: focusedScout.actor,
+    space: focusedOpsSpace,
+    provenance: focusedScout.provenance,
+    allowedVerbs: ["Approved", "Declined"],
   },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

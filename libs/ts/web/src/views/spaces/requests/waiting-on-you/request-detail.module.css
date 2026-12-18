@@ -96,7 +96,41 @@
   inline-size: 100%;
 }
 
-.heldOnPhone {
-  flex-wrap: wrap;
-  justify-content: end;
+.approvalValues {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+
+.approvalValues > div {
+  display: grid;
+  grid-template-columns: minmax(0, 35%) minmax(0, 1fr);
+  gap: var(--space-xs);
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.approvalValues dt {
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  overflow-wrap: anywhere;
+}
+
+.approvalValues dd {
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+@media (width <= 640px) {
+  .approvalValues > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3xs);
+  }
 }
