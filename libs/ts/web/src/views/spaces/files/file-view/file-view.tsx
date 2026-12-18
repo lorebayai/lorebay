@@ -113,7 +113,10 @@ import { fileRoutes, fileSource, tombstoneWords } from "./file-record";
 
 export interface FileViewProps extends SceneNavigation {
   phone: boolean;
+  panel?: boolean;
+  headingLevel?: 1 | 2;
   paneHeader?: boolean;
+  hideBack?: boolean;
   state?:
     | "ready"
     | "loading"
@@ -208,7 +211,7 @@ function Person({ name }: { name: string }) {
 }
 
 function Author({ actor }: { actor: FileActor }) {
-  return actor.harness ? (
+  return actor.agent || actor.harness ? (
     <Agent {...actor} small label />
   ) : (
     <Person name={actor.name} />
@@ -546,6 +549,7 @@ export function FileView(props: FileViewProps) {
     address,
     state = "ready",
     phone,
+    headingLevel,
     onRetry,
     onBack,
     navigation,
@@ -583,6 +587,7 @@ export function FileView(props: FileViewProps) {
     <AddressStateView
       state="unknown"
       phone={phone}
+      headingLevel={headingLevel}
       backLabel="Back to Spaces"
       onBack={onBack}
     />
@@ -596,9 +601,23 @@ export function FileView(props: FileViewProps) {
       : fileRoutes.some((route) => routeIsVisible(navigation, route)));
   if (!routeAdmitted) return unknown;
   if (state === "loading")
-    return <SpacePageLoading page="file-view" release={1} phone={phone} />;
+    return (
+      <SpacePageLoading
+        page="file-view"
+        release={1}
+        phone={phone}
+        headingLevel={headingLevel}
+      />
+    );
   if (state === "offline-empty")
-    return <AddressStateView state="offline" phone={phone} onRetry={onRetry} />;
+    return (
+      <AddressStateView
+        state="offline"
+        phone={phone}
+        headingLevel={headingLevel}
+        onRetry={onRetry}
+      />
+    );
   if (state === "error")
     return (
       <PageListState
@@ -616,7 +635,12 @@ export function FileView(props: FileViewProps) {
   ) {
     if (state === "offline")
       return (
-        <AddressStateView state="offline" phone={phone} onRetry={onRetry} />
+        <AddressStateView
+          state="offline"
+          phone={phone}
+          headingLevel={headingLevel}
+          onRetry={onRetry}
+        />
       );
     return unknown;
   }
@@ -642,7 +666,10 @@ function FileRecordView({
   webBase,
   operations,
   phone,
+  panel,
+  headingLevel,
   paneHeader,
+  hideBack,
   state = "ready",
   blockedReason,
   readOnlyNotice,
@@ -870,13 +897,20 @@ function FileRecordView({
           pinsReleased ? pinFor?.({ kind: "link", link }) : undefined,
           !inactive && canLead,
         )}
+        headingLevel={headingLevel}
         hideTitle={paneHeader}
+        hideBack={hideBack}
+        panel={panel}
         spaceBanner={spaceBanner}
         fileContext={
           file &&
           copy && {
             metadata: [
-              file.filename,
+              file.filename &&
+              file.filename.trim() !== link.title.trim() &&
+              file.filename.trim() !== link.host.trim()
+                ? file.filename
+                : undefined,
               showVersions ? `File v${String(copy.number)}` : undefined,
               copy.verdict,
             ]
@@ -914,6 +948,7 @@ function FileRecordView({
       <AddressStateView
         state="unknown"
         phone={phone}
+        headingLevel={headingLevel}
         backLabel="Back to Spaces"
         onBack={onBack}
       />
@@ -1107,15 +1142,23 @@ function FileRecordView({
         : undefined,
       summary: entry.when ?? "",
       badge: who ? { name: who, tint: checker?.tint } : undefined,
-      by: checker?.harness
-        ? {
-            kind: "agent",
-            name: checker.name,
-            harness: { harness: checker.harness },
-          }
-        : who
-          ? { kind: "action", actor: who, action: "Checked", date: entry.when }
-          : undefined,
+      by:
+        checker?.agent || checker?.harness
+          ? {
+              kind: "agent",
+              name: checker.name,
+              ...(checker.harness
+                ? { harness: { harness: checker.harness } }
+                : {}),
+            }
+          : who
+            ? {
+                kind: "action",
+                actor: who,
+                action: "Checked",
+                date: entry.when,
+              }
+            : undefined,
     };
   });
   const openCompare = () => {
@@ -1317,12 +1360,23 @@ function FileRecordView({
     );
   };
   if (commentRecord?.unavailableLink) {
-    return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
+    return (
+      <AddressStateView
+        state="unknown"
+        phone={phone}
+        headingLevel={headingLevel}
+        onBack={onBack}
+      />
+    );
   }
 
+  const textDir =
+    file.kind === "Code" || file.kind === "JSON" || file.kind === "CSV"
+      ? "ltr"
+      : "auto";
   const textPreview = (text: string) => (
     <div className={css.sourceText}>
-      <pre>{text}</pre>
+      <pre dir={textDir}>{text}</pre>
     </div>
   );
 
@@ -1402,7 +1456,7 @@ function FileRecordView({
         {[first, last].map((version) => (
           <section key={version.number}>
             <h2>File v{version.number}</h2>
-            <pre>{sourceText(version)}</pre>
+            <pre dir={textDir}>{sourceText(version)}</pre>
           </section>
         ))}
       </div>
@@ -1439,7 +1493,7 @@ function FileRecordView({
   else if (source)
     preview = (
       <div className={css.sourceText}>
-        <pre>{sourceText(copy)}</pre>
+        <pre dir={textDir}>{sourceText(copy)}</pre>
       </div>
     );
   else if (copy.picture)
@@ -1642,6 +1696,7 @@ function FileRecordView({
     <article
       className={css.root}
       data-phone={phone || undefined}
+      data-panel={panel || undefined}
       aria-labelledby={fileId}
     >
       {blockedReason &&
@@ -1657,36 +1712,59 @@ function FileRecordView({
       ) : (
         <Header
           reflowTitle={phone}
+          headingLevel={headingLevel}
           title={<span id={fileId}>{file.title}</span>}
           actions={!phone && pin ? <PinIconButton {...pin} /> : undefined}
           menu={more}
-          detail={
-            <span className={css.fileDetails}>
-              <span className={css.filename}>{file.filename}</span>
-              {(comparing || showVersions) && (
-                <span className={css.version}>
-                  {comparing
-                    ? `Compare v${String(first.number)} and v${String(last.number)}`
-                    : `File v${String(copy.number)}`}
-                </span>
-              )}
-              {!comparing && opening && copy.verdict && (
-                <Dot
-                  word={verdictWords[copy.verdict]}
-                  tone={copy.verdict === "to review" ? "attention" : "quiet"}
-                />
-              )}
-              {scanNotice}
-              {comparing && doc && !source && (
-                <span
-                  className={[ink, css.compareLegend].filter(Boolean).join(" ")}
-                  aria-label="Difference key"
-                >
-                  <ins>Added</ins> <del>Removed</del>
-                </span>
-              )}
-            </span>
-          }
+          detail={(() => {
+            const distinctFilename =
+              file.filename && file.filename.trim() !== file.title.trim()
+                ? file.filename
+                : undefined;
+            const showVerdict = !comparing && opening && copy.verdict;
+            const showLegend = comparing && doc && !source;
+            if (
+              !distinctFilename &&
+              !comparing &&
+              !showVersions &&
+              !showVerdict &&
+              !scanNotice &&
+              !showLegend
+            ) {
+              return undefined;
+            }
+            return (
+              <span className={css.fileDetails}>
+                {distinctFilename && (
+                  <span className={css.filename}>{distinctFilename}</span>
+                )}
+                {(comparing || showVersions) && (
+                  <span className={css.version}>
+                    {comparing
+                      ? `Compare v${String(first.number)} and v${String(last.number)}`
+                      : `File v${String(copy.number)}`}
+                  </span>
+                )}
+                {showVerdict && copy.verdict && (
+                  <Dot
+                    word={verdictWords[copy.verdict]}
+                    tone={copy.verdict === "to review" ? "attention" : "quiet"}
+                  />
+                )}
+                {scanNotice}
+                {showLegend && (
+                  <span
+                    className={[ink, css.compareLegend]
+                      .filter(Boolean)
+                      .join(" ")}
+                    aria-label="Difference key"
+                  >
+                    <ins>Added</ins> <del>Removed</del>
+                  </span>
+                )}
+              </span>
+            );
+          })()}
         />
       )}
       {!paneHeader && spaceBanner}
@@ -1727,51 +1805,55 @@ function FileRecordView({
         </div>
       )}
       <div className={css.toolbar}>
-        <Button
-          className={css.back}
-          size={size}
-          variant="ghost"
-          leadingIcon={ArrowLeft}
-          onClick={backHref ? undefined : back}
-          render={
-            backHref ? (
-              <a
-                href={backHref}
-                onClick={(event) => {
-                  followRouteLink(event, backHref, onNavigate);
-                }}
-              />
-            ) : undefined
-          }
-        >
-          {comparing
-            ? "Back to file"
-            : (origin?.label ??
-              (libraryHref
-                ? "All files"
-                : taskBackHref
-                  ? "Back to Tasks"
-                  : "Go back"))}
-        </Button>
+        {(!hideBack || comparing) && (
+          <Button
+            className={css.back}
+            size={size}
+            variant="ghost"
+            leadingIcon={ArrowLeft}
+            onClick={backHref ? undefined : back}
+            render={
+              backHref ? (
+                <a
+                  href={backHref}
+                  onClick={(event) => {
+                    followRouteLink(event, backHref, onNavigate);
+                  }}
+                />
+              ) : undefined
+            }
+          >
+            {comparing
+              ? "Back to file"
+              : (origin?.label ??
+                (libraryHref
+                  ? "All files"
+                  : taskBackHref
+                    ? "Back to Tasks"
+                    : "Go back"))}
+          </Button>
+        )}
         <div className={css.toolActions}>
-          <IconButton
-            className={css.phoneControl}
-            label="Previous file"
-            icon={ArrowUp}
-            disabled={at <= 0}
-            onClick={() => {
-              move(-1);
-            }}
-          />
-          <IconButton
-            className={css.phoneControl}
-            label="Next file"
-            icon={ArrowDown}
-            disabled={at >= files.length - 1}
-            onClick={() => {
-              move(1);
-            }}
-          />
+          <span className={css.steppers}>
+            <IconButton
+              className={css.phoneControl}
+              label="Previous file"
+              icon={ArrowUp}
+              disabled={at <= 0}
+              onClick={() => {
+                move(-1);
+              }}
+            />
+            <IconButton
+              className={css.phoneControl}
+              label="Next file"
+              icon={ArrowDown}
+              disabled={at >= files.length - 1}
+              onClick={() => {
+                move(1);
+              }}
+            />
+          </span>
           {!phone && primary}
           {paneHeader && more}
         </div>
@@ -1816,13 +1898,13 @@ function FileRecordView({
                   <>
                     <Face name={file.correctedDescription.by} size="sm" />
                     <span>Description by {file.correctedDescription.by},</span>
-                    {original.harness ? (
+                    {original.agent || original.harness ? (
                       <Agent {...original} small label prefix="correcting" />
                     ) : (
                       <span>correcting {original.name}</span>
                     )}
                   </>
-                ) : original.harness ? (
+                ) : original.agent || original.harness ? (
                   <Agent {...original} small label prefix="Description by" />
                 ) : (
                   <>

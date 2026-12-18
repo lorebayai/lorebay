@@ -24,8 +24,8 @@ use uuid::Uuid;
 
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
-    Directory, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, create_space,
-    login, request,
+    Directory, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, call,
+    create_space, list_page, login, request,
 };
 
 #[tokio::test]
@@ -59,10 +59,19 @@ async fn get_inbox_counts_answers_browser_session() {
     wait_for_unread(&server, bob, "team", 1).await.unwrap();
     let alice = login(&server, TEST_USERNAME).await;
 
-    let server = check_inbox_restart_and_erase(server, &users, cfg, &alice, bob)
+    let (server, second) = check_inbox_restart_and_erase(server, &users, cfg, &alice, bob)
         .await
         .unwrap();
 
+    assert_inbox_openapi(&server).await;
+    assert_inbox_list_and_show(&server, &alice, access, bob, &second)
+        .await
+        .unwrap();
+    assert_inbox_caller_boundaries(&server, access, bob).await;
+    assert_inbox_release_gate(server, access).await;
+}
+
+async fn assert_inbox_openapi(server: &Server) {
     let document: Value = server
         .internal(Method::GET, "/openapi.json", "127.0.0.1")
         .send()
@@ -71,9 +80,26 @@ async fn get_inbox_counts_answers_browser_session() {
         .json()
         .await
         .unwrap();
-    assert!(document["paths"]["/v1/namespaces/{namespace}/inbox/counts"]["get"].is_object());
-    assert_inbox_caller_boundaries(&server, access, bob).await;
-    assert_inbox_release_gate(server, access).await;
+    for path in [
+        "/v1/namespaces/{namespace}/inbox/counts",
+        "/v1/namespaces/{namespace}/inbox",
+        "/v1/namespaces/{namespace}/inbox/{update}",
+    ] {
+        assert!(document["paths"][path]["get"].is_object());
+    }
+    let public_doc: Value = server
+        .get("/api/v1/openapi.json")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(public_doc["paths"]["/v1/namespaces/{namespace}/inbox"]["get"].is_object());
+    assert!(public_doc["paths"]["/v1/namespaces/{namespace}/inbox/{update}"]["get"].is_object());
+    assert!(
+        public_doc["paths"]
+            .get("/v1/namespaces/{namespace}/inbox/counts")
+            .is_none()
+    );
 }
 
 async fn check_inbox_restart_and_erase(
@@ -82,7 +108,7 @@ async fn check_inbox_restart_and_erase(
     cfg: impl Fn(&mut Value) + Clone + Send + Sync + 'static,
     alice: &Value,
     bob: &str,
-) -> Result<Server> {
+) -> Result<(Server, Value)> {
     let first = create_space(&server, alice, "Team updates").await;
     let first_id = Uuid::parse_str(first["id"].as_str().context("space id")?)?;
     add_member(
@@ -117,7 +143,322 @@ async fn check_inbox_restart_and_erase(
     erase_space(&dir, team_id, first_id).await?;
     let server = Server::restart_with_users_configured(dir, users, cfg).await;
     wait_for_unread(&server, bob, "team", 2).await?;
-    Ok(server)
+    Ok((server, second))
+}
+
+async fn assert_inbox_list_and_show(
+    server: &Server,
+    alice: &Value,
+    access: &str,
+    bob: &str,
+    second: &Value,
+) -> Result<()> {
+    // Filtering, order, after-by-code/position, arrival between pages, and show leaves unread.
+    let newest = get_inbox(server, bob, "/v1/namespaces/team/inbox?limit=1").await?;
+    assert_eq!(newest["total"], 2);
+    assert_eq!(newest["items"].as_array().map(Vec::len), Some(1));
+    let first_id = newest["items"][0]["id"].as_str().context("first id")?;
+    let first_pos = newest["items"][0]["position"].as_str().context("pos")?;
+    let cursor = newest["next_cursor"].as_str().context("next_cursor")?;
+    let oldest = get_inbox(server, bob, "/v1/namespaces/team/inbox?order=oldest").await?;
+    assert_eq!(oldest["items"].as_array().map(Vec::len), Some(2));
+    assert_ne!(oldest["items"][0]["id"], first_id);
+
+    let after_code = get_inbox(
+        server,
+        bob,
+        &format!("/v1/namespaces/team/inbox?after={first_id}"),
+    )
+    .await?;
+    let after_pos = get_inbox(
+        server,
+        bob,
+        &format!("/v1/namespaces/team/inbox?after={first_pos}"),
+    )
+    .await?;
+    assert_eq!(after_code["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(after_code["items"][0]["id"], after_pos["items"][0]["id"]);
+    assert_eq!(after_code["items"][0]["id"], oldest["items"][0]["id"]);
+
+    let spaces_only = get_inbox(
+        server,
+        bob,
+        "/v1/namespaces/team/inbox?kind=people_and_spaces&unread=true",
+    )
+    .await?;
+    assert_eq!(spaces_only["items"].as_array().map(Vec::len), Some(2));
+    let tasks_only = get_inbox(
+        server,
+        bob,
+        "/v1/namespaces/team/inbox?kind=results_and_tasks",
+    )
+    .await?;
+    assert_eq!(tasks_only["items"].as_array().map(Vec::len), Some(0));
+
+    assert_inbox_arrival_and_show(
+        server,
+        alice,
+        bob,
+        (first_id, cursor),
+        oldest["items"][0]["id"].clone(),
+    )
+    .await?;
+
+    // Live task record appears for sponsor on show without marking read.
+    assert_live_task_and_isolation(server, alice, access, bob, second).await
+}
+
+async fn assert_inbox_arrival_and_show(
+    server: &Server,
+    alice: &Value,
+    bob: &str,
+    (first_id, cursor): (&str, &str),
+    expected_second: Value,
+) -> Result<()> {
+    let arrived = create_space(server, alice, "Arrival between pages").await;
+    add_member(
+        server,
+        alice,
+        arrived["slug"].as_str().context("slug")?,
+        "bob",
+    )
+    .await?;
+    wait_for_unread(server, bob, "team", 3).await?;
+    let page2 = get_inbox(
+        server,
+        bob,
+        &format!("/v1/namespaces/team/inbox?limit=1&cursor={cursor}"),
+    )
+    .await?;
+    assert_eq!(page2["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page2["items"][0]["id"], expected_second);
+    assert_eq!(page2["next_cursor"], Value::Null);
+
+    let shown = get_inbox(
+        server,
+        bob,
+        &format!("/v1/namespaces/team/inbox/{first_id}"),
+    )
+    .await?;
+    assert_eq!(shown["not_me"], Value::Null);
+    assert_eq!(shown["not_me_command"], Value::Null);
+    ensure!(unread_count(server, bob, "team").await? == 3);
+    Ok(())
+}
+
+async fn assert_live_task_and_isolation(
+    server: &Server,
+    alice: &Value,
+    access: &str,
+    bob: &str,
+    second: &Value,
+) -> Result<()> {
+    let agent = server.authorize_agent("inbox-live-agent").await;
+    let prompt = list_page(
+        server,
+        alice,
+        &format!(
+            "/v1/namespaces/team/spaces/{}/join-prompt",
+            second["slug"].as_str().context("slug")?
+        ),
+        &[("tool", "other")],
+    )
+    .await;
+    let joined = call(
+        server,
+        &agent.tokens,
+        "join_space",
+        json!({"name": "inbox-live-agent", "code": prompt["join_code"]}),
+    )
+    .await;
+    ensure!(joined["join"] == "joined", "agent join: {joined}");
+    let task = call(
+        server,
+        &agent.tokens,
+        "start_task",
+        json!({"space_id": second["id"], "title": "Live sprint"}),
+    )
+    .await;
+    call(
+        server,
+        &agent.tokens,
+        "finish_task",
+        json!({"task_id": task["task_id"], "state": "done", "result": {"headline": "Sprint finished"}}),
+    )
+    .await;
+    let task_page = wait_for_inbox_item(
+        server,
+        access,
+        "/v1/namespaces/team/inbox?kind=results_and_tasks",
+    )
+    .await?;
+    let task_code = task_page["items"][0]["id"]
+        .as_str()
+        .context("task update code")?;
+    let task_detail = get_inbox(
+        server,
+        access,
+        &format!("/v1/namespaces/team/inbox/{task_code}"),
+    )
+    .await?;
+    assert_live_task_record(&task_detail, &task, second)?;
+    assert_cli_and_errors(server, bob, task_code).await
+}
+
+fn assert_live_task_record(task_detail: &Value, task: &Value, second: &Value) -> Result<()> {
+    let task_key = task["key"].as_str().context("task key")?;
+    let second_slug = second["slug"].as_str().context("second slug")?;
+    assert_eq!(task_detail["records"][0]["kind"], "task");
+    assert_eq!(task_detail["records"][0]["key"], task_key);
+    assert_eq!(task_detail["records"][0]["title"], "Live sprint");
+    assert_eq!(task_detail["records"][0]["state"], "Done");
+    assert_eq!(
+        task_detail["records"][0]["read_command"],
+        format!("lorebay task show {task_key} --space team/{second_slug}")
+    );
+    assert!(task_detail["records"][0]["id"].is_string());
+    Ok(())
+}
+
+async fn assert_cli_and_errors(server: &Server, bob: &str, task_code: &str) -> Result<()> {
+    // CLI omits `read` on both listeners, refuses `unread`, and stays isolated by tenant/account.
+    let cli = server.tokens().await;
+    let cli_token = cli["access_token"].as_str().context("cli token")?;
+    for (pub_req, path) in [
+        (false, "/v1/namespaces/team/inbox"),
+        (true, "/api/v1/namespaces/team/inbox"),
+    ] {
+        let res = if pub_req {
+            server
+                .json(Method::GET, path, Value::Null, Some(cli_token))
+                .await
+        } else {
+            server
+                .internal(Method::GET, path, "127.0.0.1")
+                .bearer_auth(cli_token)
+                .send()
+                .await?
+        };
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: Value = res.json().await?;
+        assert!(body["items"][0].get("read").is_none());
+    }
+    let denied_unread = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/inbox?unread=true",
+            Value::Null,
+            Some(cli_token),
+        )
+        .await;
+    assert_problem(denied_unread, StatusCode::FORBIDDEN, "caller.browser_only").await;
+
+    assert_inbox_error_matrix(server, bob, cli_token, task_code).await
+}
+
+async fn assert_inbox_error_matrix(
+    server: &Server,
+    bob: &str,
+    cli_token: &str,
+    task_code: &str,
+) -> Result<()> {
+    for (path, status, code) in [
+        (
+            "/api/v1/namespaces/team/inbox/counts",
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+        (
+            "/api/v1/namespaces/team/inbox/mark-read",
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+        (
+            "/v1/namespaces/team/inbox?kind=bogus",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            "/v1/namespaces/team/inbox?after=nope",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            "/v1/namespaces/team/inbox/nope",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            "/v1/namespaces/team/inbox/up_zzzz",
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+        (
+            "/v1/namespaces/team/inbox?space=missing",
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+    ] {
+        let res = if path.starts_with("/api/") {
+            server
+                .json(Method::GET, path, Value::Null, Some(cli_token))
+                .await
+        } else {
+            server
+                .internal(Method::GET, path, "127.0.0.1")
+                .bearer_auth(bob)
+                .send()
+                .await?
+        };
+        assert_problem(res, status, code).await;
+    }
+    assert_inbox_tenant_isolation(server, bob, task_code).await
+}
+
+async fn assert_inbox_tenant_isolation(server: &Server, bob: &str, task_code: &str) -> Result<()> {
+    for path in [
+        format!("/v1/namespaces/{TEST_USERNAME}/inbox"),
+        format!("/v1/namespaces/team/inbox/{task_code}"),
+    ] {
+        let res = server
+            .internal(Method::GET, &path, "127.0.0.1")
+            .bearer_auth(bob)
+            .send()
+            .await?;
+        assert_problem(res, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    Ok(())
+}
+
+async fn get_inbox(server: &Server, bearer: &str, path: &str) -> Result<Value> {
+    let res = server
+        .internal(Method::GET, path, "127.0.0.1")
+        .bearer_auth(bearer)
+        .send()
+        .await?;
+    ensure!(
+        res.status() == StatusCode::OK,
+        "inbox {path}: {}",
+        res.status()
+    );
+    Ok(res.json::<Value>().await?)
+}
+
+async fn wait_for_inbox_item(server: &Server, bearer: &str, path: &str) -> Result<Value> {
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            let page = get_inbox(server, bearer, path).await?;
+            if page["items"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+            {
+                return Ok::<_, anyhow::Error>(page);
+            }
+            sleep(POLL).await;
+        }
+    })
+    .await
+    .with_context(|| format!("inbox item timeout {path}"))?
 }
 
 async fn assert_inbox_caller_boundaries(server: &Server, access: &str, bob: &str) {
@@ -182,6 +523,8 @@ async fn assert_inbox_nonbrowser_callers(server: &Server) {
 
 async fn assert_inbox_release_gate(server: Server, access: &str) {
     let server = Server::restart(server.stop().await).await;
+    let cli = server.tokens().await;
+    let cli_token = cli["access_token"].as_str().unwrap();
     for (bearer, status, code) in [
         (
             access,
@@ -190,18 +533,47 @@ async fn assert_inbox_release_gate(server: Server, access: &str) {
         ),
         ("bad", StatusCode::UNAUTHORIZED, "auth.unauthorized"),
     ] {
-        let response = server
-            .internal(Method::GET, "/v1/namespaces/team/inbox/counts", "127.0.0.1")
-            .bearer_auth(bearer)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), status);
-        let problem = response.json::<Value>().await.unwrap();
-        assert_eq!(problem["code"], code);
-        if status == StatusCode::NOT_IMPLEMENTED {
-            assert_eq!(problem["exit_code"], 7);
+        for path in [
+            "/v1/namespaces/team/inbox/counts",
+            "/v1/namespaces/team/inbox",
+            "/v1/namespaces/team/inbox/up_7k2m",
+        ] {
+            let response = server
+                .internal(Method::GET, path, "127.0.0.1")
+                .bearer_auth(bearer)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+            let problem = response.json::<Value>().await.unwrap();
+            assert_eq!(problem["code"], code);
+            if status == StatusCode::NOT_IMPLEMENTED {
+                assert_eq!(problem["exit_code"], 7);
+            }
         }
+    }
+    let pub_list = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/inbox",
+            Value::Null,
+            Some(cli_token),
+        )
+        .await;
+    assert_problem(
+        pub_list,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
+    for path in [
+        "/api/v1/namespaces/team/inbox/counts",
+        "/api/v1/namespaces/team/inbox/mark-read",
+    ] {
+        let res = server
+            .json(Method::GET, path, Value::Null, Some(cli_token))
+            .await;
+        assert_problem(res, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
     server.stop().await;
 }

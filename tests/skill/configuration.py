@@ -53,14 +53,16 @@ def _validate_rel_paths(paths, label):
 
 def load_scenarios():
     scenarios = [json.loads(path.read_text()) for path in sorted((DIRECTORY / "scenarios").glob("*.json"))]
-    require([row["number"] for row in scenarios] == list(range(1, 18)), "Expected scenarios 1 through 17")
+    require([row["number"] for row in scenarios] == list(range(1, 19)), "Expected scenarios 1 through 18")
     for row in scenarios:
         required = {"number", "name", "harnesses", "roles", "starting_state", "steps", "questions"}
-        require(required <= set(row) <= required | {"worktrees", "folders"}, "Invalid scenario fields")
+        require(required <= set(row) <= required | {"worktrees", "folders", "repos"}, "Invalid scenario fields")
         if "worktrees" in row:
             _validate_rel_paths(row["worktrees"], "worktrees")
         if "folders" in row:
             _validate_rel_paths(row["folders"], "folders")
+        if "repos" in row:
+            _validate_rel_paths(row["repos"], "repos")
         require(row["harnesses"] and set(row["harnesses"]) <= {"claude", "codex"}, "Invalid harnesses")
         require(row["roles"] and row["questions"] and row["starting_state"], "Scenario is incomplete")
         require(any("turn" in step for step in row["steps"]), "Scenario needs a person's turn")
@@ -121,7 +123,7 @@ def validate_configuration(config):
     require(isinstance(config["namespace"], str)
             and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", config["namespace"]), "Invalid namespace")
     config["output"] = str(outside(config["output"]))
-    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 18)), "Invalid scenario selection")
+    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 19)), "Invalid scenario selection")
     require(config["harnesses"] and set(config["harnesses"]) <= {"claude", "codex"}, "Invalid harness selection")
     require(set(config["people"]) == {"owner", "other", "admin"}, "Configure three CLI people")
     for person in config["people"].values():

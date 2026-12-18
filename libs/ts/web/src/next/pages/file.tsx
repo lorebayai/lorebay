@@ -10,6 +10,7 @@ import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { FileClient } from "./file-client";
+import { FilePanelFailure } from "./file-panel-error";
 import {
   duplicateStoredFileNames,
   isFileKeyOrId,
@@ -23,9 +24,13 @@ import {
   SpacePageFailure,
 } from "./space-page";
 
-type Params = { namespace: string; space: string; path: string[] };
+export type FileRouteParams = {
+  namespace: string;
+  space: string;
+  path: string[];
+};
 
-async function readFileRoute({ namespace, space, path }: Params) {
+async function readFileRoute({ namespace, space, path }: FileRouteParams) {
   const rawPath = path.join("/");
   if (!rawPath) notFound();
 
@@ -100,7 +105,7 @@ export async function FileRoute({
   params,
   layout,
 }: {
-  params: Promise<Params>;
+  params: Promise<FileRouteParams>;
   layout: "page" | "panel";
 }) {
   const address = await requestAddress();
@@ -111,7 +116,11 @@ export async function FileRoute({
     return readFileRoute(resolved);
   });
   if (result.kind === "failed")
-    return <SpacePageFailure address={address} detail={result.detail} />;
+    return layout === "panel" ? (
+      <FilePanelFailure detail={result.detail} />
+    ) : (
+      <SpacePageFailure address={address} detail={result.detail} />
+    );
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
   const {
@@ -174,7 +183,7 @@ export async function FileRoute({
 export default async function FilePage({
   params,
 }: {
-  params: Promise<Params>;
+  params: Promise<FileRouteParams>;
 }) {
   return FileRoute({ params, layout: "page" });
 }

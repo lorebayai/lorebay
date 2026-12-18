@@ -23,6 +23,7 @@ export type FileRecords = Readonly<Partial<Record<string, FileViewRecord>>>;
 
 export interface FileActor {
   name: string;
+  agent?: boolean;
   harness?: string;
   tint?: 1 | 2 | 3;
 }
