@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use lorebay_core::LibraryState;
 use lorebay_database::Database;
 use lorebay_types::{Clock, Parts, Released};
+use tracing::error;
 use typed_builder::TypedBuilder;
 
 use crate::{Config, DEFAULT_DIGEST_TIMER, DigestTimer, Notifier, TypeRegistry, UnsubscribeKeys};
@@ -41,7 +42,19 @@ pub fn state(parts: &Parts) -> Result<NotificationsState> {
     let config = parts
         .get::<Config>()
         .context("missing notifications Config")?;
-    let unsubscribe_keys = UnsubscribeKeys::from_config(&config)?;
+    let unsubscribe_keys = match parts.get::<Option<UnsubscribeKeys>>() {
+        Some(keys) => keys,
+        None => match UnsubscribeKeys::from_config(&config) {
+            Ok(keys) => keys,
+            Err(error) => {
+                error!(
+                    %error,
+                    "could not load notification unsubscribe keys; category unsubscribes are disabled"
+                );
+                None
+            }
+        },
+    };
     Ok(NotificationsState::builder()
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .database(parts.get::<Database>().context("missing Database")?)

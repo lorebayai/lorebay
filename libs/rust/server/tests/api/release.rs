@@ -1386,21 +1386,43 @@ async fn assert_config_documents(
                 !public_only
             );
         }
-        if overrides["notifications"] == false {
-            assert!(!document["components"]["schemas"]["NotificationSettingsResponse"].is_object());
-            assert!(
-                !document["components"]["schemas"]["ChangeNotificationSettingsRequest"].is_object()
-            );
-        }
-        if overrides["unsubscribe"] == false {
-            assert!(!document["components"]["schemas"]["UnsubscribeResponse"].is_object());
-            assert!(!document["components"]["schemas"]["UnsubscribeTokenRequest"].is_object());
-        }
+        assert_settings_document(&document, overrides);
         if public_only {
             if let Some(previous) = &previous {
                 assert_eq!(previous, &document);
             }
             previous = Some(document);
+        }
+    }
+}
+
+fn assert_settings_document(document: &Value, overrides: &Value) {
+    for (off, schema_a, schema_b, keep, drop) in [
+        (
+            "notifications",
+            "NotificationSettingsResponse",
+            "ChangeNotificationSettingsRequest",
+            "unsubscribe_token",
+            "bearer",
+        ),
+        (
+            "unsubscribe",
+            "UnsubscribeResponse",
+            "UnsubscribeTokenRequest",
+            "bearer",
+            "unsubscribe_token",
+        ),
+    ] {
+        if overrides[off] != false {
+            continue;
+        }
+        assert!(!document["components"]["schemas"][schema_a].is_object());
+        assert!(!document["components"]["schemas"][schema_b].is_object());
+        if let Some(desc) =
+            document["paths"]["/v1/me/notification-settings"]["patch"]["requestBody"]["description"]
+                .as_str()
+        {
+            assert!(desc.contains(keep) && !desc.contains(drop), "{desc}");
         }
     }
 }

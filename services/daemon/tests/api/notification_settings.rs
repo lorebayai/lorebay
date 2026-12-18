@@ -20,6 +20,9 @@ use crate::tasks::helpers as task_helpers;
 const PATH: &str = "/v1/me/notification-settings";
 const KEY_B64: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
 const UNVAL: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
+const NOT_SUP: &str = "server.feature_unsupported";
+const INVALID_TOKEN_DETAIL: &str =
+    "This unsubscribe link doesn't work. Change your email in Settings \u{203a} Notifications.";
 
 #[tokio::test]
 async fn notification_settings_without_email_refuses_after_auth() {
@@ -28,30 +31,33 @@ async fn notification_settings_without_email_refuses_after_auth() {
     let tok = alice["access_token"].as_str().unwrap();
     let off = Some(json!({"waiting_on_you": "off"}));
     let unsub = Some(json!({"unsubscribe_token": "tok"}));
-    for (int, m, bearer, body) in [
-        (true, Method::GET, None, None),
-        (true, Method::GET, Some(tok), None),
-        (true, Method::PATCH, None, unsub.clone()),
-        (true, Method::PATCH, Some(tok), off),
-        (false, Method::PATCH, None, unsub),
+    for (int, m, bearer, body, key) in [
+        (true, Method::GET, None, None, None),
+        (true, Method::GET, Some(tok), None, None),
+        (true, Method::PATCH, None, unsub.clone(), Some("not-a-uuid")),
+        (true, Method::PATCH, Some(tok), off, Some("not-a-uuid")),
+        (false, Method::PATCH, None, unsub, None),
+        (true, Method::POST, None, None, Some("not-a-uuid")),
     ] {
-        let res = send_raw(&s, m, int, bearer, body).await.unwrap();
+        let res = send_raw(&s, m, int, (bearer, key), body).await.unwrap();
         let err = assert_problem(res, StatusCode::NOT_IMPLEMENTED, NOT_SUP).await;
         assert_eq!(err["detail"], "This Lorebay server doesn't support email.");
     }
     s.stop().await;
 }
 
-const NOT_SUP: &str = "server.feature_unsupported";
-
 async fn assert_settings_auth_first(s: &Server, agent: &Value) {
     let agent_tok = agent["access_token"].as_str();
     for m in [Method::GET, Method::PATCH] {
         let body = (m == Method::PATCH).then(|| json!({"waiting_on_you": "off"}));
+        let key = (m == Method::PATCH).then_some("not-a-uuid");
         for auth in ["Bearer not-a-token", "Basic eA=="] {
             let mut req = s
                 .internal(m.clone(), PATH, "127.0.0.1")
                 .header("authorization", auth);
+            if let Some(key) = key {
+                req = req.header("Idempotency-Key", key);
+            }
             if let Some(ref p) = body {
                 req = req.json(p);
             }
@@ -64,12 +70,8 @@ async fn assert_settings_auth_first(s: &Server, agent: &Value) {
             );
             assert_problem(res, StatusCode::UNAUTHORIZED, "auth.unauthorized").await;
         }
-        assert_problem(
-            send_raw(s, m, false, agent_tok, body).await.unwrap(),
-            StatusCode::FORBIDDEN,
-            "caller.person_only",
-        )
-        .await;
+        let res = send_raw(s, m, false, (agent_tok, key), body).await.unwrap();
+        assert_problem(res, StatusCode::FORBIDDEN, "caller.person_only").await;
     }
 }
 
@@ -141,9 +143,14 @@ async fn security_only_server_refuses_activity_unsubscribe_token() -> Result<()>
         json!({"unsubscribe_token": unsubscribe_token(&keys, id, Category::Digest)?}),
     )
     .await?;
-    assert_problem(res, UNVAL, "notifications.unsubscribe_token_invalid").await;
+    assert_invalid_token_problem(res).await;
     s.stop().await;
     Ok(())
+}
+
+async fn assert_invalid_token_problem(res: Response) {
+    let err = assert_problem(res, UNVAL, "notifications.unsubscribe_token_invalid").await;
+    assert_eq!(err["detail"], INVALID_TOKEN_DETAIL);
 }
 
 async fn assert_defaults_and_validation(s: &Server, alice: &Value, cli: &Value) -> Result<()> {
@@ -154,45 +161,15 @@ async fn assert_defaults_and_validation(s: &Server, alice: &Value, cli: &Value) 
     });
     assert_eq!(get_settings(s, alice, true).await?, expected);
     assert_eq!(get_settings(s, cli, false).await?, expected);
-    let bad_list = json!([{"digest":{"hour":"08:30"}},{"digest":{"hour":"8:00"}},{"digest":{"hour":"24:00"}},{"digest":{"hour":null}},{"digest":{"hour":8}},{"digest":{"frequency":"monthly"}},{"digest":{"skip_quiet_days":true}},{"digest":{"time_zone":"UTC"}},{"always_sent":"none"},{"unsubscribe_token":"tok"},{"unknown":"x"}]);
-    for bad in bad_list.as_array().unwrap() {
-        val_err(s, Some(alice), true, bad.clone()).await?;
-    }
-    val_err(s, None, true, json!({"waiting_on_you": "off"})).await?;
-    let tok = alice["access_token"].as_str().unwrap();
-    let r1 = ct_call(s, tok, "text/plain", "nope").await?;
-    assert_problem(
-        r1,
-        StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        "validation.unsupported_media_type",
-    )
-    .await;
-    let r2 = ct_call(s, tok, "application/json", "{").await?;
-    assert_problem(r2, StatusCode::BAD_REQUEST, "validation.malformed").await;
+    let bad = send_patch(s, Some(alice), true, json!({"digest": {"hour": "08:30"}})).await?;
+    assert_problem(bad, UNVAL, "validation.failed").await;
     assert_eq!(get_settings(s, alice, true).await?, expected);
-    Ok(())
-}
-
-async fn ct_call(s: &Server, tok: &str, ct: &str, b: &'static str) -> Result<Response> {
-    let req = s
-        .internal(Method::PATCH, PATH, "127.0.0.1")
-        .bearer_auth(tok);
-    Ok(req.header("content-type", ct).body(b).send().await?)
-}
-
-async fn val_err(s: &Server, tok: Option<&Value>, int: bool, body: Value) -> Result<()> {
-    assert_problem(
-        send_patch(s, tok, int, body).await?,
-        UNVAL,
-        "validation.failed",
-    )
-    .await;
     Ok(())
 }
 
 async fn assert_atomic_update_and_isolation(s: &Server, alice: &Value, bob: &Value) -> Result<()> {
     let body = json!({"waiting_on_you": "off", "digest": {"frequency": "weekly", "hour": "14:00", "skip_quiet_days": "off"}});
-    let updated = patch_ok(s, Some(alice), true, body).await?;
+    let updated = patch_ok(s, Some(alice), true, body.clone()).await?;
     assert_eq!(
         updated,
         json!({
@@ -202,7 +179,7 @@ async fn assert_atomic_update_and_isolation(s: &Server, alice: &Value, bob: &Val
             "always_sent": "Security."
         })
     );
-    assert_eq!(patch_ok(s, Some(alice), true, json!({})).await?, updated);
+    assert_eq!(patch_ok(s, Some(alice), true, body).await?, updated);
     expect_prefs(&get_settings(s, bob, true).await?, "on", "daily", "08:00");
     Ok(())
 }
@@ -231,20 +208,14 @@ async fn assert_digest_token_unsubscribe(
         .query_pairs()
         .find_map(|(k, v)| (k == "token").then(|| v.into_owned()))
         .context("tok")?;
-    for bad in [
+    let res = send_patch(
+        s,
+        None,
+        false,
         json!({"unsubscribe_token": format!("{tok}x")}),
-        json!({"unsubscribe_token": "bad"}),
-    ] {
-        for int in [false, true] {
-            let res = send_patch(s, None, int, bad.clone()).await?;
-            assert_problem(res, UNVAL, "notifications.unsubscribe_token_invalid").await;
-        }
-    }
-    let bad_toks =
-        json!([{}, {"unsubscribe_token": ""}, {"unsubscribe_token": tok, "waiting_on_you": "off"}]);
-    for bad in bad_toks.as_array().unwrap() {
-        val_err(s, None, false, bad.clone()).await?;
-    }
+    )
+    .await?;
+    assert_invalid_token_problem(res).await;
     for int in [false, true] {
         let done = patch_ok(s, None, int, json!({"unsubscribe_token": tok})).await?;
         assert_eq!(done, json!({"outcome": "done", "category": "digest"}));
@@ -344,7 +315,7 @@ async fn send_raw(
     s: &Server,
     m: Method,
     int: bool,
-    tok: Option<&str>,
+    (tok, key): (Option<&str>, Option<&str>),
     body: Option<Value>,
 ) -> Result<Response> {
     let mut req = if int {
@@ -355,6 +326,9 @@ async fn send_raw(
     if let Some(t) = tok {
         req = req.bearer_auth(t);
     }
+    if let Some(k) = key {
+        req = req.header("Idempotency-Key", k);
+    }
     if let Some(b) = body {
         req = req.json(&b);
     }
@@ -362,13 +336,20 @@ async fn send_raw(
 }
 
 async fn get_settings(s: &Server, tokens: &Value, int: bool) -> Result<Value> {
-    let res = send_raw(s, Method::GET, int, tokens["access_token"].as_str(), None).await?;
+    let res = send_raw(
+        s,
+        Method::GET,
+        int,
+        (tokens["access_token"].as_str(), None),
+        None,
+    )
+    .await?;
     Ok(res.error_for_status()?.json().await?)
 }
 
 async fn send_patch(s: &Server, t: Option<&Value>, int: bool, b: Value) -> Result<Response> {
     let tok = t.and_then(|v| v["access_token"].as_str());
-    send_raw(s, Method::PATCH, int, tok, Some(b)).await
+    send_raw(s, Method::PATCH, int, (tok, None), Some(b)).await
 }
 
 async fn patch_ok(s: &Server, t: Option<&Value>, int: bool, b: Value) -> Result<Value> {

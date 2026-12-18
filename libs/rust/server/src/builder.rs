@@ -33,8 +33,8 @@ use lorebay_jobs::{
 use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_notifications::{
-    NotificationType, RecipientDirectory, TypeRegistry, core_types, default_notifier,
-    notification_instances,
+    NotificationType, RecipientDirectory, TypeRegistry, UnsubscribeKeys, core_types,
+    default_notifier, notification_instances,
 };
 use lorebay_problem::ErrorCode;
 use lorebay_renderer::default_preview_renderer;
@@ -464,6 +464,17 @@ impl ServerBuilder {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
         self.emit_startup_diagnostics();
+        let unsubscribe_keys = match UnsubscribeKeys::from_config(&self.config.notifications) {
+            Ok(keys) => keys,
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    "could not load notification unsubscribe keys; category unsubscribes are disabled"
+                );
+                None
+            }
+        };
+        self.parts.insert(unsubscribe_keys);
         self.parts.insert(bases);
         self.check_users_file_wiring()?;
         let root = Root::new(&self.config.storage.root).context("invalid storage.root")?;

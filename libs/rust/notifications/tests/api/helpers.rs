@@ -23,9 +23,9 @@ use lorebay_auth::{
 use lorebay_core::{
     AllowAll, Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog,
     EventWake, FactName, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage,
-    NewSpace, NewTenant, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteRecord,
-    add_person, create_space, create_tenant, keep_moment_facts, people_in_tenant,
-    register_positions, tenants_by_id,
+    NewSpace, NewTenant, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteOperation,
+    WriteRecord, WriteScope, add_person, create_space, create_tenant, keep_moment_facts,
+    people_in_tenant, register_positions, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
@@ -36,6 +36,7 @@ use lorebay_notifications::{
     Channel, Delivery, DeliverySettings, DeliveryWorker, EmailClass, NoDigestSections, NoNotifier,
     NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory, RenderContext,
     RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes,
+    settings_routes,
 };
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, Scope, ScopeKind,
@@ -149,6 +150,7 @@ fn seeding_library(db: &TestDatabase) -> Result<LibraryState> {
             database: db.database.clone(),
             accounts: Arc::default(),
             commits: Arc::default(),
+            records: Arc::default(),
         }),
         Arc::new(AllowAll),
         vec![Arc::new(DropSeededEvents)],
@@ -252,6 +254,7 @@ impl InboxHarness {
             database: db.database.clone(),
             accounts: Arc::default(),
             commits: Arc::default(),
+            records: Arc::default(),
         });
         let library = inbox_library(host.clone(), policy, Vec::new())?;
         let input = NewTenant {
@@ -342,17 +345,7 @@ impl InboxHarness {
             .extension(ListenerKind::Internal)
             .header("authorization", format!("Bearer {bearer}"))
             .body(Body::empty())?;
-        let app = InboxApp {
-            auth: self.auth.clone(),
-            notifications: NotificationsState::builder()
-                .clock(self.auth.clock.clone())
-                .database(self.auth.database.clone())
-                .library(self.auth.library.clone())
-                .notifier(Arc::new(NoNotifier) as Arc<dyn Notifier>)
-                .registry(Arc::new(TypeRegistry::new(core_types())?))
-                .released(Released::builder().surfaces(HashSet::new()).build())
-                .build(),
-        };
+        let app = self.app(Arc::new(NoNotifier))?;
         let response = inbox_routes().with_state(app).oneshot(request).await?;
         let status = response.status();
         let body = to_bytes(response.into_body(), 64 * 1024).await?;
@@ -362,6 +355,43 @@ impl InboxHarness {
             serde_json::from_slice(&body)?
         };
         Ok((status, body))
+    }
+
+    pub async fn patch_settings(&self, bearer: &str, body: Value) -> Result<(StatusCode, Value)> {
+        let request = Request::builder()
+            .method("PATCH")
+            .uri("/me/notification-settings")
+            .extension(ListenerKind::Internal)
+            .header("authorization", format!("Bearer {bearer}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))?;
+        let app = self.app(Arc::new(CapturingNotifier::default()))?;
+        let response = settings_routes().with_state(app).oneshot(request).await?;
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 64 * 1024).await?;
+        Ok((status, serde_json::from_slice(&body)?))
+    }
+
+    pub fn writes(&self) -> RecordedWrites {
+        self.host
+            .records
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn app(&self, notifier: Arc<dyn Notifier>) -> Result<InboxApp> {
+        Ok(InboxApp {
+            auth: self.auth.clone(),
+            notifications: NotificationsState::builder()
+                .clock(self.auth.clock.clone())
+                .database(self.auth.database.clone())
+                .library(self.auth.library.clone())
+                .notifier(notifier)
+                .registry(Arc::new(TypeRegistry::new(core_types())?))
+                .released(Released::builder().surfaces(HashSet::new()).build())
+                .build(),
+        })
     }
 }
 
@@ -694,6 +724,7 @@ async fn open(url: Secret<String>, leases: Arc<dyn JobLeases>) -> Result<TestDat
             database: database.clone(),
             accounts: Arc::default(),
             commits: library_commits.clone(),
+            records: Arc::default(),
         }),
         Arc::new(lorebay_core::AllowAll),
         Vec::new(),
@@ -752,6 +783,7 @@ pub(super) async fn open_auth_state(
         database: db.database.clone(),
         accounts: Arc::default(),
         commits: Arc::default(),
+        records: Arc::default(),
     });
     let library = inbox_library(host, Arc::new(AllowAll), consumers)?;
     let config = AuthConfig::builder()
@@ -870,6 +902,8 @@ fn inbox_library(
     )
 }
 
+type RecordedWrites = Vec<Vec<(WriteOperation, WriteScope)>>;
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct InboxHost {
@@ -877,6 +911,7 @@ struct InboxHost {
     database: Database,
     accounts: Arc<Mutex<BTreeMap<String, Uuid>>>,
     commits: Arc<AtomicUsize>,
+    records: Arc<Mutex<RecordedWrites>>,
 }
 
 impl UsersFileAccountMap for InboxHost {
@@ -969,11 +1004,19 @@ impl DatabaseTransactions for InboxHost {
     fn commit_write<'a>(
         &'a self,
         tx: DatabaseTransaction,
-        _records: &'a [WriteRecord<'a>],
+        records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
+        let batch = records
+            .iter()
+            .map(|record| (record.operation, record.scope.clone()))
+            .collect();
         Box::pin(async move {
             self.database.commit_write(tx).await?;
             self.commits.fetch_add(1, Ordering::SeqCst);
+            self.records
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(batch);
             Ok(())
         })
     }

@@ -16,13 +16,18 @@ that depends on a crate under `libs/rust/` can observe.
   `digest.frequency`, `digest.hour`, `digest.skip_quiet_days`), reflects
   configured `always_sent` categories, and accepts signed-out
   `{ "unsubscribe_token" }` requests (`422 notifications.unsubscribe_token_invalid`
-  when unaccepted or when the server does not offer `Activity` email).
-  `lorebay-server` enables the `notifications` and `unsubscribe` release
-  surfaces by default, reserves the `"notifications"` problem category for Core,
-  adds `WriteOperation::ChangeNotificationSettings`, exports `lorebay_auth::PersonAccount`,
-  `lorebay_notifications::{DigestTimer, settings_routes}`, and updates
-  `lorebay_notifications::state` to return `Result<NotificationsState>` from
-  `Parts`.
+  when unaccepted or when the server does not offer `Activity` email); exports
+  `lorebay_auth::{PersonAccount, LiveAccountStatus, lock_notification_account_in,
+  read_notification_account_in}` and `lorebay_notifications::DigestTimer`.
+- **Breaking (Library):** `lorebay_notifications::state` now takes required
+  `Parts` (`Config`, `Clock`, `Database`, `DigestTimer`, `LibraryState`,
+  `Notifier`, `TypeRegistry`, `Released`) and returns `Result<NotificationsState>`,
+  `NotificationsState` drops `Default` and adds required public fields (`clock`,
+  `database`, `digest_timer`, `library`, `notifier`, `registry`, `released`,
+  `unsubscribe_keys`), `lorebay_core::WriteOperation` adds
+  `ChangeNotificationSettings` (exhaustive enum), `lorebay-server` enables
+  the `notifications` and `unsubscribe` release surfaces by default, and
+  `lorebay-server` reserves the `"notifications"` problem category for Core.
 - Notification log consumption and email delivery in `lorebay-server`:
   `Server::builder` now constructs the configured `Notifier` (`NoNotifier`
   or `MailgunNotifier` when `notifier.adapter` is `"mailgun"`, falling back to

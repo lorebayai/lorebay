@@ -11,7 +11,10 @@ use lorebay_auth::{
     AuthProblem, LiveAccountStatus, PersonAccount, lock_notification_account_in,
     read_notification_account_in,
 };
-use lorebay_core::{AccountCall, ActorChannel, CallerError, WriteOperation};
+use lorebay_core::{
+    AccountCall, ActorChannel, CallerError, OperationWriteRecord, RecordRef, Refs, WriteOperation,
+    WriteScope,
+};
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
     Claim, DEFAULT_BODY_LIMIT, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -25,6 +28,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -39,22 +43,17 @@ use crate::{
     notification_preferences,
 };
 
-const NOTIFICATIONS_UNSUBSCRIBE_TOKEN_INVALID: ErrorCode = ErrorCode {
-    code: "notifications.unsubscribe_token_invalid",
-    status: 422,
-    title: "Invalid unsubscribe token",
-    exit_code: 2,
-};
-
 /// Effective email notification settings for one account.
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct NotificationSettingsResponse {
     always_sent: String,
     digest: DigestSettingsResponse,
     waiting_on_you: Choice,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct DigestSettingsResponse {
     frequency: DigestFrequency,
     hour: String,
@@ -62,45 +61,79 @@ pub(crate) struct DigestSettingsResponse {
     time_zone: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ChangeNotificationSettingsRequest {
+    #[builder(default = None)]
     #[schema(nullable = false)]
     digest: Option<ChangeDigestSettingsRequest>,
+    #[builder(default = None)]
     #[schema(nullable = false)]
     waiting_on_you: Option<Choice>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, ToSchema)]
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ChangeDigestSettingsRequest {
+    #[builder(default = None)]
     #[schema(nullable = false)]
     frequency: Option<DigestFrequency>,
+    #[builder(default = None)]
     #[schema(nullable = false)]
     hour: Option<String>,
+    #[builder(default = None)]
     #[schema(nullable = false)]
     skip_quiet_days: Option<Choice>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct UnsubscribeTokenRequest {
     unsubscribe_token: String,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct UnsubscribeResponse {
     pub(crate) category: Category,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct SettingsChange {
+    #[builder(default = None)]
     digest: Option<DigestChange>,
+    #[builder(default = None)]
     waiting_on_you: Option<Choice>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct DigestChange {
+#[derive(Clone, Copy, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DigestChange {
+    #[builder(default = None)]
     frequency: Option<DigestFrequency>,
+    #[builder(default = None)]
     hour: Option<u8>,
+    #[builder(default = None)]
     quiet_days: Option<QuietDays>,
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum SettingsError {
+    #[error("This account was deleted.")]
+    AccountDeleted,
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error(
+        "This unsubscribe link doesn't work. Change your email in Settings \u{203a} Notifications."
+    )]
+    InvalidUnsubscribeToken,
+    #[error("account not found")]
+    NotFound,
+    #[error(transparent)]
+    Unavailable(#[from] anyhow::Error),
 }
 
 impl SettingsChange {
@@ -114,22 +147,6 @@ impl SettingsChange {
             waiting_on_you: self.waiting_on_you,
         }
     }
-}
-
-#[derive(Debug, Error)]
-pub(crate) enum SettingsError {
-    #[error("This account was deleted.")]
-    AccountDeleted,
-    #[error(transparent)]
-    Caller(#[from] CallerError),
-    #[error(transparent)]
-    Idempotency(#[from] IdempotencyError),
-    #[error("This unsubscribe link isn't valid.")]
-    InvalidUnsubscribeToken,
-    #[error("account not found")]
-    NotFound,
-    #[error(transparent)]
-    Unavailable(#[from] anyhow::Error),
 }
 
 impl From<DbErr> for SettingsError {
@@ -205,7 +222,8 @@ pub(crate) async fn change_settings_keyed(
             Claim::Fresh(run) => Some(run),
             Claim::Recorded(_) => None,
         });
-        let response = write_settings_change(state, &tx, caller.account_id, change, &call).await?;
+        let (response, changed) =
+            write_settings_change(state, &tx, caller.account_id, change, &call).await?;
         if let Some(run) = run {
             let outcome = RecordedOutcome {
                 status: 200_u16,
@@ -213,12 +231,17 @@ pub(crate) async fn change_settings_keyed(
             };
             run.record(&tx, &outcome).await?;
         }
-        Ok::<_, SettingsError>(response)
+        Ok::<_, SettingsError>((response, changed))
     }
     .await;
     match result {
-        Ok(response) => {
-            state.library.finish_write(tx, &[], None).await?;
+        Ok((response, changed)) => {
+            let records = if changed {
+                vec![account_settings_record(caller.account_id)]
+            } else {
+                Vec::new()
+            };
+            state.library.finish_write(tx, &records, None).await?;
             Ok(response)
         }
         Err(error) => {
@@ -373,11 +396,35 @@ pub(crate) fn internal(error: &(dyn Error + 'static), operation: &'static str) -
     }
 }
 
-#[derive(Clone, Copy)]
+const NOTIFICATIONS_UNSUBSCRIBE_TOKEN_INVALID: ErrorCode = ErrorCode {
+    code: "notifications.unsubscribe_token_invalid",
+    status: 422,
+    title: "Invalid unsubscribe token",
+    exit_code: 2,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct DigestSnapshot {
     frequency: DigestFrequency,
     hour: u8,
     quiet_days: QuietDays,
+}
+
+fn account_settings_record(account_id: Uuid) -> OperationWriteRecord {
+    OperationWriteRecord::builder()
+        .operation(WriteOperation::ChangeNotificationSettings)
+        .caller(None)
+        .scope(WriteScope::Account(account_id.to_string()))
+        .space_id(None)
+        .refs(vec![
+            Refs::builder()
+                .record(Some(
+                    RecordRef::builder().kind("account").id(account_id).build(),
+                ))
+                .build(),
+        ])
+        .build()
 }
 
 async fn write_settings_change(
@@ -386,7 +433,7 @@ async fn write_settings_change(
     account_id: Uuid,
     change: &SettingsChange,
     call: &AccountCall,
-) -> Result<NotificationSettingsResponse, SettingsError> {
+) -> Result<(NotificationSettingsResponse, bool), SettingsError> {
     state.library.allow_account_call(tx, call).await??;
     let time_zone = match lock_notification_account_in(tx, account_id).await? {
         LiveAccountStatus::Active { time_zone } => time_zone,
@@ -401,11 +448,15 @@ async fn write_settings_change(
     let now = DateTime::from(state.clock.now());
     let prefs = notification_preferences(tx, account_id).await?;
     let current_row = DigestSettingRows::new(tx).lock(account_id).await?;
-    let mut snapshot = effective_snapshot(current_row.as_ref(), prefs.digest)?;
+    let before = effective_snapshot(current_row.as_ref(), prefs.digest)?;
+    let mut snapshot = before;
     if let Some(digest) = change.digest {
         snapshot.frequency = digest.frequency.unwrap_or(snapshot.frequency);
         snapshot.hour = digest.hour.unwrap_or(snapshot.hour);
         snapshot.quiet_days = digest.quiet_days.unwrap_or(snapshot.quiet_days);
+    }
+    let digest_changed = snapshot != before;
+    if digest_changed {
         let zone = TimeZone::get(&time_zone)
             .map_err(|_| DbErr::Custom(format!("invalid account time zone: {time_zone}")))?;
         let setting = DigestSetting {
@@ -417,19 +468,13 @@ async fn write_settings_change(
         };
         set_digest_setting_in(tx, &setting, now, state.digest_timer).await?;
     }
-    let waiting_on_you = match change.waiting_on_you {
-        Some(choice) => {
-            write_preference(tx, account_id, Category::WaitingOnYou, choice, now).await?;
-            choice
-        }
-        None => prefs.waiting_on_you,
-    };
-    Ok(build_settings_response(
-        state,
-        waiting_on_you,
-        snapshot,
-        time_zone,
-    ))
+    let waiting_on_you = change.waiting_on_you.unwrap_or(prefs.waiting_on_you);
+    let waiting_changed = waiting_on_you != prefs.waiting_on_you;
+    if waiting_changed {
+        write_preference(tx, account_id, Category::WaitingOnYou, waiting_on_you, now).await?;
+    }
+    let response = build_settings_response(state, waiting_on_you, snapshot, time_zone);
+    Ok((response, digest_changed || waiting_changed))
 }
 
 fn effective_snapshot(

@@ -127,11 +127,17 @@ fn strip_closed_notification_settings(document: &mut OpenApi, released: &Release
         });
     }
     let keep_index = usize::from(!notifications);
-    if let Some(RefOr::T(body)) = &mut operation.request_body
-        && let Some(RefOr::T(media)) = body.content.get_mut("application/json")
-        && let Some(schema) = &mut media.schema
-    {
-        narrow_one_of(schema, keep_index);
+    if let Some(RefOr::T(body)) = &mut operation.request_body {
+        body.description = Some(if notifications {
+            "Send signed notification settings fields with a bearer token.".to_owned()
+        } else {
+            "Send only unsubscribe_token without Authorization.".to_owned()
+        });
+        if let Some(RefOr::T(media)) = body.content.get_mut("application/json")
+            && let Some(schema) = &mut media.schema
+        {
+            narrow_one_of(schema, keep_index);
+        }
     }
     if let Some(RefOr::T(ok)) = operation.responses.responses.get_mut("200")
         && let Some(RefOr::T(media)) = ok.content.get_mut("application/json")

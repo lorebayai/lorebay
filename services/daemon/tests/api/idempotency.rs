@@ -232,7 +232,7 @@ async fn cross_tenant_and_cross_account_idempotency_isolation() {
 
 #[tokio::test]
 async fn in_progress_key_waits_then_answers_backend_outcome() {
-    let (server, person, agent) = task_helpers::setup().await;
+    let (_stub, server, person, agent) = setup_email_server().await;
     let session = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
     let account_cases = account_write_cases(&server, &session).await;
     if server.directory.database_url().is_none() {
@@ -266,10 +266,9 @@ async fn in_progress_key_waits_then_answers_backend_outcome() {
         assert_account_replay_row(&server, row).await;
     }
     server.stop().await;
-    assert_settings_idempotency().await;
 }
 
-async fn assert_settings_idempotency() {
+async fn setup_email_server() -> (lorebay_testkit::MailStub, Server, Value, Value) {
     let stub = lorebay_testkit::MailStub::start().await.unwrap();
     let url = stub.base_url().unwrap();
     let users = [
@@ -280,93 +279,10 @@ async fn assert_settings_idempotency() {
         c["notifier"] = json!({"adapter": "mailgun", "activity_from": "act@act.example.com", "activity_key": "act-k", "mailgun_api_url": url.as_str()});
     })
     .await;
-    let alice = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
-    let bob_pwd = api_helpers::password_session("bob", api_helpers::TEST_PASSWORD);
-    let bob: Value = server
-        .create_session("127.0.0.1", Some(api_helpers::DEVICE_A), None, bob_pwd)
-        .await
-        .json()
-        .await
-        .unwrap();
-    let path = "/v1/me/notification-settings";
-    if server.directory.database_url().is_some() {
-        assert_settings_postgres_hold(&server, &alice, path).await;
-    }
-    assert_settings_replays(&server, &alice, &bob, path).await;
-    server.stop().await;
-}
-
-async fn assert_settings_postgres_hold(server: &Server, alice: &Value, path: &str) {
-    use sea_orm::TransactionTrait;
-    let sub = api_helpers::decode_claims(alice["access_token"].as_str().unwrap())["sub"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let db = server.directory.open_database().await;
-    let hold = db.begin().await.unwrap();
-    let body = json!({"waiting_on_you": "off"});
-    let case = [(alice, Method::PATCH, path.to_owned(), body.clone())];
-    let keys = hold_write_cases(
-        &hold,
-        &case,
-        &sub,
-        "00000000-0000-7000-8000-000000000001",
-        alice,
-    )
-    .await;
-    let pending = send(server, alice, (Method::PATCH, path, &keys[0]), body.clone()).await;
-    assert_eq!(pending.headers()["retry-after"], "1");
-    assert_problem(
-        pending,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "idempotency.in_progress",
-    )
-    .await;
-    hold.rollback().await.unwrap();
-    assert_eq!(
-        send(server, alice, (Method::PATCH, path, &keys[0]), body)
-            .await
-            .status(),
-        StatusCode::OK
-    );
-}
-
-async fn assert_settings_replays(server: &Server, alice: &Value, bob: &Value, path: &str) {
-    let pair = (
-        json!({"waiting_on_you": "off"}),
-        Some(json!({"waiting_on_you": "on"})),
-    );
-    let (_, shared) = replay(server, alice, (Method::PATCH, path), pair, StatusCode::OK).await;
-    let patch = |who, key, body| send(server, who, (Method::PATCH, path, key), body);
-    let bad_key = Uuid::now_v7().to_string();
-    let bad = patch(alice, &bad_key, json!({"digest": {"hour": "08:30"}})).await;
-    assert_problem(bad, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
-    assert_eq!(
-        patch(alice, &bad_key, json!({"waiting_on_you": "off"}))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        patch(bob, &shared, json!({"waiting_on_you": "on"}))
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    let del_key = Uuid::now_v7().to_string();
-    assert_eq!(
-        send(
-            server,
-            alice,
-            (Method::DELETE, "/v1/me/sessions/current", &del_key),
-            Value::Null
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let ended = patch(alice, &shared, json!({"waiting_on_you": "off"})).await;
-    assert_problem(ended, StatusCode::UNAUTHORIZED, "session.ended").await;
+    let person = server.tokens().await;
+    api_helpers::create_space(&server, &person, "Team").await;
+    let agent = api_helpers::authorize_for(&server, &person, "Research agent").await;
+    (stub, server, person, agent)
 }
 
 async fn assert_postgres_claim_waits(
@@ -575,6 +491,12 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
         ),
         (
             session,
+            Method::PATCH,
+            "/v1/me/notification-settings".to_owned(),
+            json!({"waiting_on_you":"off"}),
+        ),
+        (
+            session,
             Method::DELETE,
             format!("/v1/me/sessions/{id}"),
             Value::Null,
@@ -610,7 +532,11 @@ async fn assert_account_replay_row(server: &Server, (tokens, method, path, body)
         )
         .await;
     } else {
-        let changed = (method == Method::PATCH).then(|| json!({"time_zone":"UTC"}));
+        let changed = if path == "/v1/me/notification-settings" {
+            Some(json!({"waiting_on_you": "on"}))
+        } else {
+            (method == Method::PATCH).then(|| json!({"time_zone": "UTC"}))
+        };
         replay(
             server,
             tokens,

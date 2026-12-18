@@ -1,19 +1,23 @@
 use std::collections::HashSet;
 
+use axum::body::Body;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{FromRef, FromRequestParts, Path, Request, State};
+use axum::extract::{FromRef, FromRequestParts, OriginalUri, Path, Request, State};
+use axum::http::Method;
 use axum::http::header::AUTHORIZATION;
-use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get, patch};
 use axum::{Json, Router};
 use lorebay_auth::{AuthProblem, AuthState, PersonAccount, VerifiedCaller, no_store_headers};
 use lorebay_core::{
     MAX_PAGE_SIZE, PageOptions, SpaceError, TenantError, list_spaces, read_namespace,
 };
-use lorebay_http::{IdempotencyKey, WriteResult, idempotency_layer};
+use lorebay_http::{
+    IdempotencyKey, ProblemResponse, WriteResult, idempotency_layer, method_not_allowed,
+};
 use lorebay_problem::ProblemDocument;
 use serde::Serialize;
+use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -42,12 +46,7 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    Router::new()
-        .route(
-            "/me/notification-settings",
-            get(get_notification_settings).patch(change_notification_settings),
-        )
-        .layer(idempotency_layer())
+    Router::new().route("/me/notification-settings", any(notification_settings))
 }
 
 pub fn routes<S>() -> Router<S>
@@ -55,7 +54,7 @@ where
     NotificationsState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    // TODO(#597): serve the Inbox routes in PR 3+.
+    // TODO(#597): serve the Inbox routes.
     Router::new()
 }
 
@@ -102,13 +101,10 @@ pub(crate) struct CountsResponse {
     ),
 )]
 pub(crate) async fn get_notification_settings(
-    State(state): State<NotificationsState>,
-    State(auth): State<AuthState>,
-    request: Request,
+    state: &NotificationsState,
+    account_id: Uuid,
 ) -> Result<Response, AuthProblem> {
-    let (mut parts, _) = request.into_parts();
-    let caller = require_person_email(&mut parts, &auth, &state).await?;
-    let settings = read_settings(&state, caller.account_id)
+    let settings = read_settings(state, account_id)
         .await
         .map_err(settings_problem)?;
     Ok((no_store_headers(), Json(settings)).into_response())
@@ -141,21 +137,28 @@ pub(crate) async fn get_notification_settings(
 pub(crate) async fn change_notification_settings(
     State(state): State<NotificationsState>,
     State(auth): State<AuthState>,
-    request: Request,
+    mut request: Request,
 ) -> Result<Response, AuthProblem> {
-    if request.headers().contains_key(AUTHORIZATION) {
-        let (mut parts, body) = request.into_parts();
-        let key = parts.extensions.get::<IdempotencyKey>().copied();
-        let caller = PersonAccount::from_request_parts(&mut parts, &auth).await?;
-        require_email_support(&state)?;
-        let body = read_json_map(Request::from_parts(parts, body)).await?;
+    let caller = match request.extensions_mut().remove::<PersonAccount>() {
+        Some(caller) => Some(caller),
+        None if request.headers().contains_key(AUTHORIZATION) => {
+            let (mut parts, body) = request.into_parts();
+            let caller = PersonAccount::from_request_parts(&mut parts, &auth).await?;
+            request = Request::from_parts(parts, body);
+            Some(caller)
+        }
+        None => None,
+    };
+    require_email_support(&state)?;
+    if let Some(caller) = caller {
+        let key = request.extensions().get::<IdempotencyKey>().copied();
+        let body = read_json_map(request).await?;
         let change = parse_signed_change(&body)?;
         let settings = change_settings_keyed(&state, &caller, &change, key)
             .await
             .map_err(settings_problem)?;
         return Ok((no_store_headers(), Json(WriteResult::done(settings))).into_response());
     }
-    require_email_support(&state)?;
     let body = read_json_map(request).await?;
     let token = parse_unsubscribe_body(&body)?;
     let category = unsubscribe_with_token(&state, &token)
@@ -163,23 +166,11 @@ pub(crate) async fn change_notification_settings(
         .map_err(settings_problem)?;
     Ok((
         no_store_headers(),
-        Json(WriteResult::done(UnsubscribeResponse { category })),
+        Json(WriteResult::done(
+            UnsubscribeResponse::builder().category(category).build(),
+        )),
     )
         .into_response())
-}
-
-async fn require_person_email(
-    parts: &mut Parts,
-    auth: &AuthState,
-    state: &NotificationsState,
-) -> Result<PersonAccount, AuthProblem> {
-    if parts.headers.contains_key(AUTHORIZATION) {
-        let caller = PersonAccount::from_request_parts(parts, auth).await?;
-        require_email_support(state)?;
-        return Ok(caller);
-    }
-    require_email_support(state)?;
-    PersonAccount::from_request_parts(parts, auth).await
 }
 
 #[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox/counts", operation_id = "get_inbox_counts",
@@ -242,4 +233,73 @@ pub(crate) async fn counts(
         .await
         .map_err(|error| internal(&error, "count unread updates"))?;
     Ok(Json(CountsResponse { unread }))
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SettingsApp {
+    auth: AuthState,
+    state: NotificationsState,
+}
+
+impl FromRef<SettingsApp> for NotificationsState {
+    fn from_ref(app: &SettingsApp) -> Self {
+        app.state.clone()
+    }
+}
+
+impl FromRef<SettingsApp> for AuthState {
+    fn from_ref(app: &SettingsApp) -> Self {
+        app.auth.clone()
+    }
+}
+
+async fn notification_settings(
+    State(state): State<NotificationsState>,
+    State(auth): State<AuthState>,
+    OriginalUri(uri): OriginalUri,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    let (mut parts, body) = request.into_parts();
+    let caller = if parts.headers.contains_key(AUTHORIZATION) {
+        Some(PersonAccount::from_request_parts(&mut parts, &auth).await?)
+    } else {
+        None
+    };
+    require_email_support(&state)?;
+    let method = parts.method.clone();
+    let mut request = Request::from_parts(parts, body);
+    match method {
+        Method::GET | Method::HEAD => {
+            let caller = match caller {
+                Some(caller) => caller,
+                None => {
+                    let (mut parts, _) = request.into_parts();
+                    PersonAccount::from_request_parts(&mut parts, &auth).await?
+                }
+            };
+            let mut response = get_notification_settings(&state, caller.account_id).await?;
+            if method == Method::HEAD {
+                *response.body_mut() = Body::empty();
+            }
+            Ok(response)
+        }
+        Method::PATCH => {
+            if let Some(caller) = caller {
+                request.extensions_mut().insert(caller);
+            }
+            let router = Router::new()
+                .route(
+                    "/me/notification-settings",
+                    patch(change_notification_settings),
+                )
+                .layer(idempotency_layer())
+                .with_state(SettingsApp { auth, state });
+            let Ok(response) = router.oneshot(request).await;
+            Ok(response)
+        }
+        method => {
+            Ok(ProblemResponse::from(method_not_allowed(uri.path(), &method)).into_response())
+        }
+    }
 }

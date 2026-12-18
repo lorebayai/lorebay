@@ -12,7 +12,6 @@ import {
   needsWithRefusals,
   personAt,
   readProfile,
-  spaceWith,
 } from "../flows";
 import { expectLinkNotice } from "../pages/notices";
 import { Shell } from "../pages/shell";
@@ -74,32 +73,35 @@ async function pollDigestLinks(
       };
       const hit = messages?.find(
         (m) =>
-          m.To?.some((to) => to.Address === recipientEmail) &&
-          /digest/iu.test(m.Subject),
+          m.To?.some(
+            (to) => to.Address.toLowerCase() === recipientEmail.toLowerCase(),
+          ) && /digest/iu.test(m.Subject),
       );
       if (hit) {
         const [msgRes, hdrRes] = await Promise.all([
           fetch(at(mailboxUrl, `api/v1/message/${hit.ID}`)),
           fetch(at(mailboxUrl, `api/v1/message/${hit.ID}/headers`)),
         ]);
-        const msg = (await msgRes.json()) as { HTML?: string; Text?: string };
-        const hdrs = (await hdrRes.json()) as Record<string, string[]>;
-        const body = `${msg.HTML ?? ""}\n${msg.Text ?? ""}`.replaceAll(
-          "&amp;",
-          "&",
-        );
-        const footer =
-          /https?:\/\/[^\s"'<>]+\/notifications\/unsubscribe\?token=[^&\s"'<>]+/u.exec(
-            body,
-          )?.[0];
-        const unsub = Object.entries(hdrs).find(
-          ([k]) => k.toLowerCase() === "list-unsubscribe",
-        )?.[1][0];
-        const oneClick = unsub
-          ? /<(https?:\/\/[^>]+)>/u.exec(unsub)?.[1]
-          : undefined;
-        if (footer && oneClick)
-          return { footerUrl: footer, oneClickUrl: oneClick };
+        if (msgRes.ok && hdrRes.ok) {
+          const msg = (await msgRes.json()) as { HTML?: string; Text?: string };
+          const hdrs = (await hdrRes.json()) as Record<string, string[]>;
+          const body = `${msg.HTML ?? ""}\n${msg.Text ?? ""}`.replaceAll(
+            "&amp;",
+            "&",
+          );
+          const footer =
+            /https?:\/\/[^\s"'<>]+\/notifications\/unsubscribe\?token=[^&\s"'<>]+/u.exec(
+              body,
+            )?.[0];
+          const unsub = Object.entries(hdrs).find(
+            ([k]) => k.toLowerCase() === "list-unsubscribe",
+          )?.[1][0];
+          const oneClick = unsub
+            ? /<(https?:\/\/[^>]+)>/u.exec(unsub)?.[1]
+            : undefined;
+          if (footer && oneClick)
+            return { footerUrl: footer, oneClickUrl: oneClick };
+        }
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -168,23 +170,22 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
     if (
       needsAll(
         ...browserSignInNeeds,
+        ...cliSignInNeeds,
         "surface.notifications",
         "surface.web_api",
       )
     ) {
       const org = await target.makeOrg(1);
       const session = await signIn(org, personAt(org, 0));
-      if (test.needs("surface.cli_sign_in")) {
-        await test.step("without email configured, signed notification settings answer 501", async () => {
-          const getRes = await asPerson(
-            discovery,
-            session,
-            "v1/me/notification-settings",
-          );
-          await getRes.body?.cancel();
-          expect(getRes.status).toBe(501);
-        });
-      }
+      await test.step("without email configured, signed notification settings answer 501", async () => {
+        const getRes = await asPerson(
+          discovery,
+          session,
+          "v1/me/notification-settings",
+        );
+        await getRes.body?.cancel();
+        expect(getRes.status).toBe(501);
+      });
     }
     return;
   }
@@ -206,9 +207,8 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
     return;
   }
 
-  const org = await target.makeOrg(2);
+  const org = await target.makeOrg(1);
   const recipient = await signIn(org, personAt(org, 0));
-  const actor = await signIn(org, personAt(org, 1));
   const profile = await readProfile(discovery, recipient);
   if (!profile.email) throw new Error("recipient profile requires an email");
 
@@ -216,7 +216,6 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
     waiting_on_you: "on",
     digest: { frequency: "daily", skip_quiet_days: "off" },
   });
-  await spaceWith(actor, "Digest notice", [[personAt(org, 0), "contributor"]]);
   const { footerUrl, oneClickUrl } = await pollDigestLinks(
     mailbox.url,
     profile.email,
