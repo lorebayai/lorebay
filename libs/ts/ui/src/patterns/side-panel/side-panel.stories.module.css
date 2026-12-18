@@ -478,3 +478,12 @@
   overflow-x: auto;
   white-space: nowrap;
 }
+
+.pinned {
+  --shell-inset-left: 20px;
+  --shell-inset-right: 20px;
+
+  min-block-size: 100dvh;
+  padding: var(--space-lg) var(--shell-inset-right) var(--space-xl)
+    var(--shell-inset-left);
+}

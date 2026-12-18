@@ -154,7 +154,7 @@
 .me {
   display: grid;
   align-content: start;
-  gap: var(--space-sm);
+  gap: var(--space-md);
   min-width: 0;
 }
 
@@ -170,6 +170,8 @@
 }
 
 .phoneIdentity .email {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
   line-height: 1.3;
 }
 
@@ -249,6 +251,7 @@
 .note {
   margin: 0;
   padding-inline: var(--space-2xs);
+  font: var(--type-body-sm);
 }
 
 .appearanceSheet[data-presentation="sheet"]::before {
@@ -318,8 +321,29 @@
 :global(:root[data-motion="reduce"]) .themeControl .themeChoice:active {
   transform: none;
 }
+.indexGroup {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
 .indexRow.indexRow {
   min-block-size: 48px;
+}
+
+.indexRow.indexRow[aria-current="page"] {
+  background: var(--list-row-selected-background-color);
+  color: var(--list-row-selected-text-color);
+}
+
+.indexRow.indexRow[aria-current="page"] .indexSummary {
+  color: var(--list-row-selected-text-color);
+}
+
+.indexRow.indexRow[aria-disabled="true"],
+.indexAction.indexAction[aria-disabled="true"] {
+  color: var(--color-on-surface-muted);
+  cursor: not-allowed;
 }
 
 .indexAction.indexAction {
@@ -349,13 +373,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
+  font: var(--type-body-sm);
+  line-height: 1.3;
 }
 
 .indexNote {
-  padding: var(--space-xs);
+  padding: 0 var(--space-xs);
   color: var(--color-on-surface-muted);
-  font: var(--type-label-sm);
+  font: var(--type-body-sm);
 }
 
 .settingsIndex {

@@ -724,7 +724,7 @@ export function OrgSpacesView({
       {state === "error" ? (
         <PageListState
           title="Couldn’t load spaces"
-          line="Try again in a moment."
+          line="The server couldn’t load your spaces right now. Try again or reload the page."
           action={{ label: "Try again", onClick: onRetry }}
           pose="error"
         />

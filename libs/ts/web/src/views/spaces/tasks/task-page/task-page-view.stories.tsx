@@ -1,8 +1,11 @@
 import { Button } from "@lorebay/ui/button";
-import { useState } from "react";
+import { TaskPageView, type TaskPageViewProps } from "./task-page-view";
+import type { AnswerRecord, TaskRequestOutcome } from "./use-task";
+import { taskSample } from "../../../../sample/task";
+import { useRef, useState } from "react";
 import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
-import { sharedFrame } from "../../../../sample/frame";
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { sampleReader } from "../../../../sample/story-account";
 import { SpaceStoryDestination } from "../../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../../sample/story-session";
@@ -1304,5 +1307,284 @@ export const TaskReviewWrongSubject: Story = {
         page.getByLabelText("Recorded Task verdict count"),
       ).toHaveTextContent(/^0$/u);
     }
+  },
+};
+
+const noop = () => {};
+
+function DecisionHarness({
+  mode,
+  phone = false,
+  initialOpen = false,
+  failOnce = false,
+}: {
+  mode: "question" | "deploy-approval";
+  phone?: boolean;
+  initialOpen?: boolean;
+  failOnce?: boolean;
+}) {
+  const sample = taskSample(
+    mode === "question" ? "waiting" : "approval",
+    phone,
+    false,
+    false,
+    [],
+  );
+  const [decisionOpen, setDecisionOpen] = useState(initialOpen);
+  const [tab, setTab] = useState<TaskPageViewProps["tab"]>(sample.tab);
+  const [answerRecord, setAnswerRecord] = useState<AnswerRecord | null>(null);
+  const answerFailed = useRef(false);
+  const undoFailed = useRef(false);
+  const declineFailed = useRef(false);
+  const approveFailed = useRef(false);
+  const ask =
+    mode === "deploy-approval" && sample.scene.ask
+      ? {
+          ...sample.scene.ask,
+          version: sample.scene.ask.version ?? 1,
+          title: "Deploy orders-worker 2026.12.4 to production?",
+          short: "Approve deploy",
+          approval: {
+            decisions: sample.scene.ask.approval?.decisions,
+            values: [
+              { name: "Service", value: "orders-worker" },
+              { name: "Environment", value: "production" },
+              { name: "Version", value: "2026.12.4" },
+              { name: "Region", value: "us-east-1" },
+              {
+                name: "Rollback",
+                value: "Revert release on failed health check",
+              },
+            ],
+            preview: ["Roll out 2 canary instances before full cutover"],
+            gate: "Production deploy",
+            goal: "",
+            goalHref: "",
+          },
+        }
+      : sample.scene.ask
+        ? {
+            ...sample.scene.ask,
+            version: sample.scene.ask.version ?? 1,
+          }
+        : undefined;
+
+  return (
+    <TaskPageView
+      {...sample}
+      scene={{ ...sample.scene, ask }}
+      navigation={sampleNavigation(sharedFrame, undefined, true)}
+      webBase="https://lorebay.example"
+      namespace={world.org.slug}
+      spaceId={sample.scene.spaceId}
+      spaceSlug={sample.scene.space}
+      taskId={sample.scene.id}
+      taskKey={sample.scene.key}
+      earlierVerdicts={[]}
+      reviewers={[]}
+      latestVersion={sample.version}
+      tab={tab}
+      onTabChange={setTab}
+      previewFile={null}
+      onPreviewFileChange={noop}
+      onResultFileChange={noop}
+      onVersionChange={noop}
+      onChapterChange={noop}
+      decisionOpen={decisionOpen}
+      onDecisionOpenChange={setDecisionOpen}
+      dialog={null}
+      onDialogChange={noop}
+      showComments={false}
+      onShowCommentsChange={noop}
+      onStepUpChange={noop}
+      navigate={noop}
+      onRetry={noop}
+      onLatest={noop}
+      onVerdict={() => false}
+      onReview={noop}
+      onTest={noop}
+      onCancel={noop}
+      answerRecord={answerRecord}
+      undoable={answerRecord?.due !== undefined}
+      onAnswer={async (ask, input, channel): Promise<TaskRequestOutcome> => {
+        await Promise.resolve();
+        if (failOnce && !answerFailed.current) {
+          answerFailed.current = true;
+          return { ok: false, error: "Temporary outage. Try again." };
+        }
+        const optionId = "optionId" in input ? input.optionId : undefined;
+        const words =
+          "text" in input
+            ? input.text.trim()
+            : (ask.options?.find(({ id }) => id === optionId)?.label ?? "");
+        setAnswerRecord({
+          id: ask.id,
+          taskId: ask.taskId,
+          spaceId: ask.spaceId,
+          requestVersion: ask.version,
+          optionId,
+          words,
+          date: "just now",
+          due: "hold" in input ? Date.now() + 10_000 : undefined,
+          channel,
+        });
+        return { ok: true };
+      }}
+      onUndoAnswer={async (): Promise<TaskRequestOutcome> => {
+        await Promise.resolve();
+        if (failOnce && !undoFailed.current) {
+          undoFailed.current = true;
+          return { ok: false, error: "Could not undo right now." };
+        }
+        setAnswerRecord(null);
+        return { ok: true };
+      }}
+      onApproval={async (targetAsk, decision): Promise<TaskRequestOutcome> => {
+        await Promise.resolve();
+        if (failOnce) {
+          if (
+            decision.operation === "decline_request" &&
+            !declineFailed.current
+          ) {
+            declineFailed.current = true;
+            return { ok: false, error: "Could not save decline." };
+          }
+          if (
+            decision.operation === "approve_request" &&
+            !approveFailed.current
+          ) {
+            approveFailed.current = true;
+            return { ok: false, error: "Could not save approval." };
+          }
+        }
+        setAnswerRecord({
+          id: targetAsk.id,
+          taskId: targetAsk.taskId,
+          spaceId: targetAsk.spaceId,
+          requestVersion: decision.version,
+          words:
+            decision.operation === "approve_request" ? "Approved" : "Declined",
+          date: "just now",
+          channel: "on the web",
+        });
+        return { ok: true };
+      }}
+    />
+  );
+}
+
+const deployFields = [
+  ["Service", "orders-worker"],
+  ["Environment", "production"],
+  ["Version", "2026.12.4"],
+  ["Region", "us-east-1"],
+  ["Rollback", "Revert release on failed health check"],
+] as const;
+
+export const DeployApproval: Story = {
+  name: "Approval · arbitrary named evidence",
+  render: () => <DecisionHarness mode="deploy-approval" />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    for (const [label, value] of deployFields) {
+      await expect(await page.findByText(label)).toBeVisible();
+      await expect(page.getByText(value)).toBeVisible();
+    }
+    await expect(
+      page.getByText("Roll out 2 canary instances before full cutover"),
+    ).toBeVisible();
+  },
+};
+
+export const DeployApprovalPhone: Story = {
+  name: "Approval · arbitrary named evidence on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <DecisionHarness mode="deploy-approval" phone />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Open approval" }),
+    );
+    for (const [label, value] of deployFields) {
+      await expect(await page.findByText(label)).toBeVisible();
+      await expect(page.getByText(value)).toBeVisible();
+    }
+  },
+};
+
+export const ControlledPhoneDecisionSheet: Story = {
+  name: "Phone · controlled decision sheet opens from dock",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <DecisionHarness mode="question" phone />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const trigger = await page.findByRole("button", { name: "Answer" });
+    await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(trigger);
+    await expect(await page.findByRole("dialog")).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: /^Dec 12/u }),
+    ).toBeVisible();
+  },
+};
+
+export const QuestionRetryOnFailure: Story = {
+  name: "Waiting · question and undo recover after failure",
+  render: () => <DecisionHarness mode="question" failOnce />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    const pick = await page.findByRole("button", { name: /^Dec 12/u });
+    await userEvent.click(pick);
+    await expect(
+      await view.findByText("Temporary outage. Try again."),
+    ).toBeVisible();
+    await userEvent.click(pick);
+    await expect(await page.findByText(/Answered Dec 12/u)).toBeVisible();
+    const undo = await page.findByRole("button", { name: "Undo" });
+    await userEvent.click(undo);
+    await expect(
+      await view.findByText("Could not undo right now."),
+    ).toBeVisible();
+    await userEvent.click(undo);
+    await waitFor(async () => {
+      await expect(
+        page.queryByText(/Answered Dec 12/u),
+      ).not.toBeInTheDocument();
+    });
+  },
+};
+
+export const ApprovalRetryOnFailure: Story = {
+  name: "Approval · guards release and preserve reason on failure",
+  render: () => <DecisionHarness mode="deploy-approval" failOnce />,
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline…" }),
+    );
+    const reason = await page.findByRole("textbox", { name: "Why decline?" });
+    await userEvent.type(reason, "Check rollback notes");
+    const submitDecline = page.getByRole("button", {
+      name: "Decline approval",
+    });
+    await userEvent.click(submitDecline);
+    await expect(
+      await view.findByText("Could not save decline."),
+    ).toBeVisible();
+    await expect(reason).toHaveValue("Check rollback notes");
+    await expect(submitDecline).toBeEnabled();
+    await userEvent.click(page.getByRole("button", { name: "Back" }));
+    const approve = page.getByRole("button", { name: "Approve" });
+    await userEvent.click(approve);
+    await expect(
+      await view.findByText("Could not save approval."),
+    ).toBeVisible();
+    await expect(approve).toBeEnabled();
+    await userEvent.click(approve);
+    await expect(
+      await page.findByText(/Approved · Dana Brooks/u),
+    ).toBeVisible();
   },
 };

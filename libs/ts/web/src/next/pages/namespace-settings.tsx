@@ -1,0 +1,62 @@
+import { host } from "@host";
+import { notFound, redirect } from "next/navigation";
+
+import { routePath } from "../../routes";
+import { requestAddress, webAddress } from "../../server/address";
+import { readDiscovery } from "../../server/discovery";
+import { frameAvailability } from "../../server/frame-counts";
+import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
+import { readPageRoutes } from "../../server/page-routes";
+import { namespaceSettingsStart } from "../../server/settings";
+import { SettingsReadFailure } from "../../shell/settings-section";
+import { slotContext } from "../../slots";
+import { DrawnNamespace } from "../layouts/current-namespace";
+import LinkNoticePage from "./link-notice";
+import { NamespaceSettingsEntry } from "./namespace-settings-entry";
+import { guardedRead } from "./read-guard";
+
+export default async function NamespaceSettingsPage() {
+  const address = await requestAddress();
+  const full = new URL(address, host.bases.web);
+  const result = await guardedRead(address, async () => {
+    const access = await gate("namespace_settings");
+    if (access.kind === "notice") return { kind: "notice" } as const;
+    const [namespace, discovery] = await Promise.all([
+      pageNamespace(),
+      readDiscovery(),
+    ]);
+    const { released, restrictedTo } = frameAvailability(discovery, namespace);
+    const start = namespaceSettingsStart(
+      { released, restrictedTo, pageRoutes: readPageRoutes() },
+      namespace,
+      host.slots.settingsNavItems?.(slotContext(discovery, namespace, null)) ??
+        [],
+    );
+    return { kind: "ready", namespace, start } as const;
+  });
+  if (result.kind === "failed")
+    return (
+      <SettingsReadFailure
+        detail={result.detail}
+        retryHref={full.href}
+        sectionTitle="Settings"
+      />
+    );
+  if (result.value.kind === "notice") return <LinkNoticePage />;
+
+  const { namespace, start } = result.value;
+  if (namespace.kind === "personal")
+    redirect(start ?? webAddress(host.bases, routePath("settings")).href);
+  if (!start) notFound();
+
+  return (
+    <>
+      <DrawnNamespace id={namespace.id} address={address} />
+      <NamespaceSettingsEntry
+        start={start}
+        title={`${namespace.name} settings`}
+      />
+    </>
+  );
+}

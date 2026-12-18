@@ -1,6 +1,13 @@
 "use client";
 
-import { useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { z } from "zod";
 
 import {
@@ -11,8 +18,19 @@ import {
   type TaskResultVersion,
 } from "../../api/tasks";
 import { newIdempotencyKey } from "../../shell/action-result";
+import type { Ask } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
-import { cancelTaskAction } from "../actions/task";
+import type {
+  AnswerRecord,
+  TaskAnswer,
+  TaskApproval,
+  TaskRequestOutcome,
+} from "../../views/spaces/tasks/task-page/use-task";
+import {
+  answerTaskRequestAction,
+  cancelTaskAction,
+  decideTaskApprovalAction,
+} from "../actions/task";
 import { networkResult } from "./network-result";
 
 /** The task whose record the browser reads and changes. */
@@ -344,5 +362,272 @@ export function useTaskCancel(
     onCancel: (reason: string) => {
       void onCancel(reason);
     },
+  };
+}
+
+const requestUnavailable =
+  "Lorebay couldn’t get the result of this change. Try again.";
+
+type HoldDeadline = {
+  key: string;
+  due: number;
+  delayMs?: number;
+};
+
+type DecisionState = {
+  answer: AnswerRecord | null;
+  syncedKey: string | undefined;
+  hold?: HoldDeadline;
+};
+
+function answerSyncKey(answer: AnswerRecord | null) {
+  return answer
+    ? `${answer.id}:${String(answer.requestVersion ?? "")}:${answer.optionId ?? ""}`
+    : undefined;
+}
+
+function holdDeadline(
+  answer: AnswerRecord | null,
+  referenceNow?: number,
+): HoldDeadline | undefined {
+  if (!answer || answer.due === undefined) return undefined;
+  return {
+    key: `${answerSyncKey(answer) ?? ""}:${String(answer.due)}`,
+    due: answer.due,
+    delayMs:
+      referenceNow !== undefined
+        ? Math.max(0, answer.due - referenceNow)
+        : undefined,
+  };
+}
+
+function initialDecisionState(
+  initialAnswer: AnswerRecord | null,
+  serverNow?: number,
+): DecisionState {
+  return {
+    answer: initialAnswer,
+    syncedKey: answerSyncKey(initialAnswer),
+    hold: holdDeadline(initialAnswer, serverNow),
+  };
+}
+
+export function useTaskDecision(
+  source: Pick<TaskSource, "namespace" | "space">,
+  allowed: boolean,
+  initialAnswer: AnswerRecord | null,
+  onDone: () => void,
+  serverNow?: number,
+) {
+  const [state, setState] = useState<DecisionState>(() =>
+    initialDecisionState(initialAnswer, serverNow),
+  );
+  const pending = useRef(false);
+
+  const nextSyncedKey = answerSyncKey(initialAnswer);
+  if (nextSyncedKey !== state.syncedKey) {
+    setState(initialDecisionState(initialAnswer, serverNow));
+  }
+
+  const refreshAtDeadline = useEffectEvent(() => {
+    onDone();
+  });
+  const activeHold = state.hold;
+
+  useEffect(() => {
+    if (!activeHold) return;
+    const delay =
+      activeHold.delayMs ?? Math.max(0, activeHold.due - Date.now());
+    const timer = setTimeout(() => {
+      setState((current) =>
+        current.hold?.key === activeHold.key && current.answer
+          ? {
+              ...current,
+              answer: { ...current.answer, due: undefined },
+              hold: undefined,
+            }
+          : current,
+      );
+      refreshAtDeadline();
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [activeHold]);
+
+  async function answer(
+    ask: Ask,
+    input: TaskAnswer,
+    channel: string,
+  ): Promise<TaskRequestOutcome> {
+    const version = ask.version;
+    if (!allowed || pending.current || !version)
+      return { ok: false, error: requestUnavailable };
+    pending.current = true;
+    const optionId = "optionId" in input ? input.optionId : undefined;
+    const words =
+      "text" in input
+        ? input.text.trim()
+        : ask.options?.find(({ id }) => id === optionId)?.label;
+    if (!words) {
+      pending.current = false;
+      return { ok: false, error: requestUnavailable };
+    }
+    try {
+      const result = await networkResult(
+        () =>
+          answerTaskRequestAction({
+            namespace: source.namespace,
+            space: source.space,
+            request: ask.id,
+            version,
+            ...(optionId !== undefined
+              ? { option: optionId }
+              : { text: words }),
+            idempotencyKey: newIdempotencyKey(),
+          }),
+        requestUnavailable,
+      );
+      if (!result.ok) {
+        onDone();
+        return {
+          ok: false,
+          error:
+            result.detail ?? "Lorebay couldn’t save this answer. Try again.",
+        };
+      }
+      const hold = result.value.hold;
+      const remaining =
+        hold && hold.kind === "pick" && hold.state === "held"
+          ? Math.max(
+              0,
+              Date.parse(hold.deadline) - Date.parse(hold.server_time),
+            )
+          : undefined;
+      const now = Date.now();
+      const due = remaining !== undefined ? now + remaining : undefined;
+      const nextAnswer: AnswerRecord = {
+        id: ask.id,
+        taskId: ask.taskId,
+        spaceId: ask.spaceId,
+        requestVersion: version,
+        optionId,
+        words,
+        date: "just now",
+        due,
+        channel,
+      };
+      setState((current) => ({
+        ...current,
+        answer: nextAnswer,
+        hold: holdDeadline(nextAnswer, now),
+      }));
+      onDone();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: requestUnavailable };
+    } finally {
+      pending.current = false;
+    }
+  }
+
+  async function undo(
+    ask: Ask,
+    record: AnswerRecord,
+  ): Promise<TaskRequestOutcome> {
+    const version = record.requestVersion ?? ask.version;
+    if (!allowed || pending.current || !version)
+      return { ok: false, error: requestUnavailable };
+    pending.current = true;
+    try {
+      const result = await networkResult(
+        () =>
+          answerTaskRequestAction({
+            namespace: source.namespace,
+            space: source.space,
+            request: ask.id,
+            version,
+            undo: true,
+            idempotencyKey: newIdempotencyKey(),
+          }),
+        requestUnavailable,
+      );
+      if (!result.ok) {
+        onDone();
+        return {
+          ok: false,
+          error:
+            result.detail ?? "Lorebay couldn’t undo this answer. Try again.",
+        };
+      }
+      setState((current) => ({ ...current, answer: null, hold: undefined }));
+      onDone();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: requestUnavailable };
+    } finally {
+      pending.current = false;
+    }
+  }
+
+  async function approve(
+    ask: Ask,
+    decision: TaskApproval,
+  ): Promise<TaskRequestOutcome> {
+    if (!allowed || pending.current)
+      return { ok: false, error: requestUnavailable };
+    pending.current = true;
+    try {
+      const result = await networkResult(
+        () =>
+          decideTaskApprovalAction({
+            namespace: source.namespace,
+            space: source.space,
+            request: ask.id,
+            operation: decision.operation,
+            version: decision.version,
+            reason: "reason" in decision ? decision.reason : undefined,
+            idempotencyKey: newIdempotencyKey(),
+          }),
+        requestUnavailable,
+      );
+      if (!result.ok) {
+        onDone();
+        return {
+          ok: false,
+          error:
+            result.detail ?? "Lorebay couldn’t save this decision. Try again.",
+        };
+      }
+      const nextAnswer: AnswerRecord = {
+        id: ask.id,
+        taskId: ask.taskId,
+        spaceId: ask.spaceId,
+        requestVersion: decision.version,
+        words:
+          decision.operation === "approve_request" ? "Approved" : "Declined",
+        date: "just now",
+        channel: "on the web",
+      };
+      setState((current) => ({
+        ...current,
+        answer: nextAnswer,
+        hold: undefined,
+      }));
+      onDone();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: requestUnavailable };
+    } finally {
+      pending.current = false;
+    }
+  }
+
+  return {
+    answerRecord: state.answer,
+    onAnswer: (ask: Ask, input: TaskAnswer, channel: string) =>
+      answer(ask, input, channel),
+    onUndoAnswer: (ask: Ask, record: AnswerRecord) => undo(ask, record),
+    onApproval: (ask: Ask, decision: TaskApproval) => approve(ask, decision),
   };
 }
