@@ -396,3 +396,98 @@
     grid-column: -2;
   }
 }
+
+.pushPanel .actions:empty {
+  display: none;
+}
+
+.root[data-pinned] {
+  --side-panel-width: var(--side-panel-pinned-width);
+
+  block-size: auto;
+  margin-inline-end: calc(-1 * var(--shell-inset-right, 0px));
+}
+
+/* A closed panel leaves no box, so the page lays out as if the panel weren't there. */
+.root[data-pinned]:not([data-open]),
+.root[data-pinned]:not([data-open]) > .split,
+.root[data-pinned]:not([data-open]) > .split > .list {
+  display: contents;
+}
+
+.root[data-pinned]:not([data-open]) > .split > .pushPanel {
+  display: none;
+}
+
+.root[data-pinned] > .split {
+  block-size: auto;
+  overflow: visible;
+  transition: none;
+}
+
+.root[data-pinned] > .split > .list {
+  overflow: visible;
+  padding-inline-end: var(--shell-inset-right, 0px);
+  border-inline-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.root[data-pinned] > .split > .pushPanel {
+  position: sticky;
+  inset-block-start: var(--space-md);
+  align-self: start;
+  block-size: max(30rem, calc(100dvh - 7rem));
+  transform: none;
+  transition: none;
+}
+
+.root[data-pinned] > .split > .pushPanel::before {
+  display: none;
+}
+
+@container side-panel (max-width: 860px) {
+  .root[data-pinned] > .split[data-open] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .root[data-pinned] > .split[data-open] > :is(.list, .pushPanel) {
+    grid-area: 1 / 1;
+  }
+
+  .root[data-pinned] > .split[data-open] > .list {
+    visibility: hidden;
+  }
+
+  .root[data-pinned] > .split[data-open] > .pushPanel {
+    margin-inline-start: calc(-1 * var(--shell-inset-left, 0px));
+  }
+
+  .root[data-pinned] > .split > .pushPanel > .pin {
+    inline-size: 100%;
+  }
+}
+
+.root[data-pinned] > .split[data-open] > .pushPanel[popover] {
+  position: fixed;
+  inset: 0;
+  inline-size: 100%;
+  max-inline-size: none;
+  block-size: 100dvh;
+  max-block-size: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  color: inherit;
+}
+
+.root[data-pinned] > .split > .pushPanel[popover] > .pin {
+  inline-size: 100%;
+}
+
+/* A sticky bar inside the record stops at its scroller's padding, so the space below it belongs to the body. */
+.root[data-pinned] > .split > .pushPanel[popover] .scroll {
+  padding-block-end: 0;
+}
+
+.root[data-pinned] > .split > .pushPanel[popover] .body {
+  padding-block-end: max(var(--space-lg), env(safe-area-inset-bottom));
+}

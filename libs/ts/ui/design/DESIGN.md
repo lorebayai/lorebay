@@ -3547,6 +3547,7 @@ components:
   consequence-list-label: {width: 112px}
   reason-field-textarea: {height: 72px}
   side-panel: {width: 440px, typography: "600 1.375rem/1.25 var(--font-fraunces)"}
+  side-panel-pinned: {width: 540px}
   side-panel-slide: {size: 260ms}
   side-panel-fade: {size: 120ms}
   confirm-dialog-duration: {size: 200ms}

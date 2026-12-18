@@ -6,6 +6,8 @@ import {
   Fragment,
   isValidElement,
   useContext,
+  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -50,6 +52,8 @@ type PanelProps = {
 type PushProps = PanelProps & {
   variant?: "push" | "record";
   list: ReactNode;
+  /** The list scrolls with the page, and the panel stays in view beside it. */
+  pinned?: boolean;
   phoneBackLabel?: string;
   phoneActions?: ReactNode;
   phoneFooter?: ReactNode;
@@ -84,7 +88,7 @@ export type SidePanelActionsProps = {
   other?: ReactNode;
 };
 
-/** Pins a step's actions below an overlay panel's body. */
+/** Pins a step's actions below the panel's body. */
 export function SidePanelActions({ main, other }: SidePanelActionsProps) {
   const { element, phone } = useContext(PanelActionsContext);
   if (!element) return null;
@@ -249,7 +253,8 @@ function subscribeToPhoneLayout(onChange: () => void) {
   };
 }
 
-function usePhoneLayout() {
+/** Whether a side panel fills the screen. Its content picks its phone form with this, not with the page's width. */
+export function useSidePanelPhone() {
   return useSyncExternalStore(
     subscribeToPhoneLayout,
     () => window.matchMedia(phoneLayout).matches,
@@ -278,8 +283,19 @@ function focusFirst(...targets: (HTMLElement | null | undefined)[]) {
   }
 }
 
+/** An open panel narrows the list and rewraps its rows; scrolls the page so `item` stays put. */
+function keepInPlace(root: HTMLElement | null, item: HTMLElement | null) {
+  if (!root || !item?.isConnected) return;
+  const narrowed = item.getBoundingClientRect().top;
+  root.removeAttribute("data-open");
+  const before = item.getBoundingClientRect().top;
+  root.setAttribute("data-open", "");
+  window.scrollBy({ top: narrowed - before, behavior: "instant" });
+}
+
 function PushPanel({
   variant = "push",
+  pinned = false,
   open,
   onOpenChange,
   label,
@@ -297,28 +313,71 @@ function PushPanel({
   phoneFooter,
   recordHeader,
 }: PushProps) {
-  const phone = usePhoneLayout();
+  const phone = useSidePanelPhone();
   const root = useRef<HTMLDivElement>(null);
   const listRegion = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const previous = useRef({ open, contentKey, phone });
   const lastFocus = useRef<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const current = useRef<HTMLElement | null>(null);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const expand = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
+  const fullScreen = pinned && open && phone;
   const close = () => {
     onOpenChange(false);
   };
+  const closeFromPage = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === "Escape" && event.target === document.body) close();
+  });
+
+  // A control that leaves the panel, such as Try again, drops focus on the page, out of the panel's own handler.
+  useEffect(() => {
+    if (!pinned || !open) return;
+    document.addEventListener("keydown", closeFromPage);
+    return () => {
+      document.removeEventListener("keydown", closeFromPage);
+    };
+  }, [open, pinned]);
+
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!fullScreen || !element) return;
+    element.showPopover();
+    return () => {
+      if (element.matches(":popover-open")) element.hidePopover();
+    };
+  }, [fullScreen]);
 
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = { open, contentKey, phone };
     if (!open) {
-      if (before.open) {
-        focusFirst(returnFocus?.current, opener.current, listRegion.current);
+      const { activeElement, body } = document;
+      const leavesFocus =
+        pinned &&
+        activeElement !== body &&
+        !panel.current?.contains(activeElement);
+      if (before.open && !leavesFocus) {
+        focusFirst(
+          returnFocus?.current,
+          current.current,
+          opener.current,
+          listRegion.current,
+          // A closed pinned list has no box to focus, so its page's own root takes it.
+          listRegion.current?.querySelector<HTMLElement>(":scope > [tabindex]"),
+        );
       }
       return;
+    }
+    if (pinned) {
+      current.current =
+        listRegion.current?.querySelector<HTMLElement>(
+          '[aria-current="true"]',
+        ) ?? opener.current;
+      if (!before.open) keepInPlace(root.current, current.current);
     }
 
     // Browsers can blur a control as soon as a responsive style hides it.
@@ -337,7 +396,7 @@ function PushPanel({
       if (phone) focusFirst(back.current, panel.current);
       else focusFirst(expand.current, closeButton.current, panel.current);
     }
-  }, [contentKey, open, phone, returnFocus]);
+  }, [contentKey, open, phone, pinned, returnFocus]);
 
   useLayoutEffect(() => {
     const host = root.current;
@@ -371,6 +430,8 @@ function PushPanel({
       ref={root}
       className={cx(styles.root, className)}
       data-variant={variant}
+      data-pinned={pinned || undefined}
+      data-open={open ? "" : undefined}
       data-record-header={Boolean(recordHeader) || undefined}
     >
       <div
@@ -397,7 +458,17 @@ function PushPanel({
           }
         }}
         onKeyDown={(event) => {
-          if (!open || event.key !== "Escape" || event.defaultPrevented) return;
+          // React also bubbles keys here from dialogs and menus drawn outside this element.
+          const inside =
+            event.target instanceof Node &&
+            event.currentTarget.contains(event.target);
+          if (
+            !open ||
+            !inside ||
+            event.key !== "Escape" ||
+            event.defaultPrevented
+          )
+            return;
           event.stopPropagation();
           close();
         }}
@@ -418,6 +489,9 @@ function PushPanel({
           className={styles.pushPanel}
           aria-label={label}
           inert={!open}
+          // Some Safari versions place a fixed box against a query container; the top layer always fills the screen.
+          popover={fullScreen ? "manual" : undefined}
+          data-side-panel-screen={fullScreen || undefined}
           ref={panel}
           tabIndex={-1}
         >
@@ -450,10 +524,23 @@ function PushPanel({
               </Button>
               {phoneActions}
             </div>
-            <PanelBody open={open} contentKey={contentKey}>
-              {children}
-            </PanelBody>
-            {footer != null && <div className={styles.footer}>{footer}</div>}
+            <PanelActionsContext.Provider value={{ element: actions, phone }}>
+              {/* A pinned panel's route draws its new record at once, so a fade would hide it. */}
+              <PanelBody
+                open={open}
+                contentKey={pinned ? undefined : contentKey}
+              >
+                {children}
+              </PanelBody>
+            </PanelActionsContext.Provider>
+            {footer != null ? (
+              <div className={styles.footer}>{footer}</div>
+            ) : (
+              <div
+                ref={setActions}
+                className={cx(styles.footer, styles.actions)}
+              />
+            )}
             {phoneFooter != null && (
               <div className={styles.phoneFooter}>{phoneFooter}</div>
             )}
@@ -481,7 +568,7 @@ function OverlayPanel(props: OverlayProps) {
     variant,
     className,
   } = displayed;
-  const phone = usePhoneLayout();
+  const phone = useSidePanelPhone();
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const expand = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);

@@ -443,6 +443,12 @@ a:is(.area, .tab, .section) {
   }
 }
 
+/* A full-screen side panel covers the shell, so its controls must not take focus. */
+.frame:has([data-side-panel-screen])
+  :is(.rail, .sidebar, .topStart, .search, .phoneSections, .dock) {
+  visibility: hidden;
+}
+
 .frame:where([data-motion="reduce"] *) {
   --shell-press-duration: 0ms;
 }
