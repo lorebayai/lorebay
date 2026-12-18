@@ -37,10 +37,15 @@ export class TaskPage {
     return panel;
   }
 
-  async closePanel(panel: Locator, expected: string): Promise<void> {
-    await this.page.keyboard.press("Escape");
-    await expect(panel).toBeHidden();
-    await this.expectAt(expected);
+  async closePanel(panel?: Locator, expected?: string): Promise<void> {
+    if (panel) {
+      await this.page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      if (expected !== undefined) await this.expectAt(expected);
+      return;
+    }
+    await this.panel().getByRole("button", { name: /Close/u }).click();
+    await expect(this.panel()).toHaveCount(0);
   }
 
   async openList(namespace: string, space: string): Promise<void> {
@@ -111,6 +116,78 @@ export class TaskPage {
     await expect(
       this.page.getByRole("button", {
         name: /^(Accept|Request changes|Decline)/u,
+      }),
+    ).toHaveCount(0);
+  }
+
+  async openDeclineDialog(
+    title: string,
+    reasonOption: string,
+  ): Promise<Locator> {
+    const inlineDecline = this.page.getByRole("button", {
+      name: "Decline…",
+      exact: true,
+    });
+    let scope: Locator;
+    if ((await inlineDecline.count()) > 0) {
+      await inlineDecline.click();
+      scope = this.page.locator("main");
+    } else {
+      await this.openMenu(title);
+      await this.page
+        .getByRole("menuitem", { name: "Decline…", exact: true })
+        .click();
+      scope = this.cancelDialog();
+      await expect(scope).toBeVisible();
+    }
+    await scope.getByRole("combobox", { name: "Reason" }).click();
+    await this.page
+      .getByRole("option", { name: reasonOption, exact: true })
+      .click();
+    return scope;
+  }
+
+  async requestChanges(
+    tag: string,
+    reason: string,
+    scope: Page | Locator = this.page,
+  ): Promise<void> {
+    await scope
+      .getByRole("button", { name: "Request changes…", exact: true })
+      .click();
+    const tagButton = scope.getByRole("button", { name: tag, exact: true });
+    if (await tagButton.count()) {
+      await tagButton.click();
+    } else {
+      await scope.getByRole("combobox", { name: "Tag (optional)" }).click();
+      await this.page.getByRole("option", { name: tag, exact: true }).click();
+    }
+    await scope.getByRole("textbox").fill(reason);
+    await scope
+      .getByRole("button", { name: /^(Send|Request) changes$/u })
+      .click();
+  }
+
+  async selectResultVersion(label: string): Promise<void> {
+    await this.page
+      .getByRole("combobox", { name: "Result version", exact: true })
+      .click();
+    await this.page.getByRole("option", { name: label, exact: true }).click();
+  }
+
+  async expectNoVerdictsAnywhere(title: string): Promise<void> {
+    await expect(
+      this.page.getByRole("button", {
+        name: /^(Accept|Request changes|Decline)/u,
+      }),
+    ).toHaveCount(0);
+    await this.openMenu(title);
+    await expect(
+      this.page.getByRole("menuitem", { name: "Copy task link", exact: true }),
+    ).toBeVisible();
+    await expect(
+      this.page.getByRole("menuitem", {
+        name: /^(Accept result|Request changes|Decline)/u,
       }),
     ).toHaveCount(0);
   }
@@ -327,9 +404,12 @@ export class TaskPage {
     container: Page | Locator = this.page,
   ): Promise<void> {
     await expect(
-      this.waitingCard(container).getByText(`${position} of ${total}`, {
-        exact: true,
-      }),
+      this.waitingCard(container).getByText(
+        `${String(position)} of ${String(total)}`,
+        {
+          exact: true,
+        },
+      ),
     ).toBeVisible();
   }
 
@@ -399,5 +479,11 @@ export class TaskPage {
     await expect(
       card.getByRole("button", { name: /Write my own answer/u }),
     ).toHaveCount(0);
+  }
+
+  async expectDecisionConflict(pattern: RegExp | string): Promise<void> {
+    await expect(
+      this.page.getByRole("region", { name: "Already updated" }),
+    ).toContainText(pattern);
   }
 }

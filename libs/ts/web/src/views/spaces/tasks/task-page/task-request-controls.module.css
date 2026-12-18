@@ -76,23 +76,19 @@
   overflow-wrap: anywhere;
 }
 
-.evidence[data-confirmation] {
-  padding: var(--space-md);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
+.previewLine {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .stack,
 .actions {
   display: grid;
   gap: var(--space-xs);
+  min-inline-size: 0;
 }
 
-.stack {
-  justify-items: start;
-}
-
-.stack[data-phone],
 .actions[data-phone] {
   justify-items: stretch;
 }
@@ -153,7 +149,7 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: var(--space-3xs);
+  gap: var(--space-2xs);
   margin-inline-start: auto;
   color: var(--color-on-surface-muted);
   font: var(--type-label-md);
@@ -162,5 +158,5 @@
 }
 
 .pagerCount {
-  padding-inline: var(--space-3xs);
+  padding-inline: var(--space-2xs);
 }

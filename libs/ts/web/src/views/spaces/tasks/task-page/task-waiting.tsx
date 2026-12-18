@@ -14,7 +14,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Controls } from "./decision";
 import { AskForReview, AskSponsorDialog } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
-import { isUnrequestedDelivery } from "./model";
+import { isAskForReader, isUnrequestedDelivery } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
 import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
@@ -127,6 +127,8 @@ export function AskSponsor({
 export function DeliveredActs({ view }: { view: TaskView }) {
   const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   if (
+    view.stale ||
+    view.version !== view.latestVersion ||
     !isUnrequestedDelivery(view.scene) ||
     (!view.canAccept && !canRequestReview) ||
     view.verdict ||
@@ -135,6 +137,9 @@ export function DeliveredActs({ view }: { view: TaskView }) {
     return null;
   return (
     <WaitingNotice heading="No review asked">
+      {!view.canAccept && view.canDecideResult && view.acceptanceAuthority && (
+        <p>{view.acceptanceAuthority}</p>
+      )}
       <div className={css.acts} data-phone={view.phone || undefined}>
         {view.canAccept && (
           <Button
@@ -144,7 +149,9 @@ export function DeliveredActs({ view }: { view: TaskView }) {
               view.showVerdictDialog("accepted");
             }}
           >
-            Accept result
+            {view.nameVerdictVersion && view.version > 0
+              ? `Accept version ${String(view.version)}`
+              : "Accept result"}
           </Button>
         )}
         {canRequestReview && (
@@ -156,6 +163,34 @@ export function DeliveredActs({ view }: { view: TaskView }) {
           />
         )}
       </div>
+    </WaitingNotice>
+  );
+}
+
+export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
+  const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
+  const deliveredShown =
+    !view.stale &&
+    view.version === view.latestVersion &&
+    isUnrequestedDelivery(view.scene) &&
+    (view.canAccept || canRequestReview) &&
+    !view.verdict &&
+    !view.reviewer;
+  if (
+    view.historyRequest ||
+    view.stale ||
+    !view.canDecideResult ||
+    view.canAccept ||
+    !view.acceptanceAuthority ||
+    view.scene.word === "Accepted" ||
+    view.verdict === "accepted" ||
+    view.decisionAsk?.kind === "verdict" ||
+    deliveredShown
+  )
+    return null;
+  return (
+    <WaitingNotice heading="Accepting this result">
+      <p>{view.acceptanceAuthority}</p>
     </WaitingNotice>
   );
 }
@@ -189,7 +224,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
     return undefined;
   const first = ask.answerer?.split(" ")[0];
   const question = ask.kind === "answer";
-  const forReader = ask.forReader ?? Boolean(viewer && ask.answerer === viewer);
+  const forReader = isAskForReader(ask, viewer);
   const elsewhere = Boolean(ask.answerer && !forReader);
   const unavailableReason = view.embedded && view.unavailableReason;
   const age = longAge(ask.age) ?? ask.age;
@@ -197,18 +232,14 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   const heading = forReader
     ? view.availability === "read-only"
       ? "Waiting on you · Read-only"
-      : !view.canAct || ask.canDecide === false
-        ? "Waiting on you · View only"
-        : "Waiting on you"
+      : "Waiting on you · View only"
     : first
       ? `Waiting on ${first}${question && elsewhere ? ` · ${first} answers here` : ""}`
       : "Waiting for a decision";
   const subtitle = forReader
     ? view.availability === "read-only"
       ? "Read-only"
-      : !view.canAct || ask.canDecide === false
-        ? "View only"
-        : "Waiting on you"
+      : "View only"
     : first
       ? `Waiting on ${first}`
       : "Waiting for a decision";
@@ -239,8 +270,7 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
     subtitle,
     title: ask.title,
     short: ask.short,
-    openLabel:
-      !forReader || !view.canAct || ask.canDecide === false ? "View" : ask.act,
+    openLabel: "View",
     actions: compactOtherParty ? (
       <ReadOnlyTaskRequestDetail
         ask={ask}
@@ -294,14 +324,14 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
     !view.answerRecord && view.mode === "ask" ? ask.chatHint : undefined;
   const age = view.embedded ? (longAge(ask.age) ?? ask.age) : ask.age;
   const waitingOnReviewer =
-    ask.kind === "verdict" &&
-    view.embedded &&
-    ask.answerer &&
-    ask.answerer !== view.scene.viewer
-      ? `Waiting on ${ask.answerer.split(" ")[0] ?? ask.answerer} · You can also decide`
-      : ask.kind === "verdict" &&
-          (!view.canAccept || ask.answerer !== view.scene.viewer)
-        ? view.waitingOnReviewer
+    ask.kind === "verdict" && view.embedded
+      ? (view.waitingOnReviewer ??
+        (!view.canAnswer && ask.answerer
+          ? `Waiting on ${ask.answerer.split(" ")[0] ?? ask.answerer} · You can also decide`
+          : undefined))
+      : ask.kind === "verdict" && (!view.canAccept || !view.canAnswer)
+        ? (view.waitingOnReviewer ??
+          (!view.canAnswer ? "Waiting for reviewer" : undefined))
         : undefined;
   const heading =
     view.answerRecord && !view.undoable
@@ -423,9 +453,18 @@ export function Side({
   return (
     <aside className={css.side} aria-label="Task facts and decisions">
       {!view.tight && view.taskConflictNotice && (
-        <WaitingNotice heading="Already updated">
+        <WaitingNotice
+          heading={
+            view.requestOutcomeKind === "pending"
+              ? "Still waiting"
+              : "Already updated"
+          }
+        >
           <OutcomeLine
-            outcome={{ kind: "refused", message: view.taskConflictNotice }}
+            outcome={{
+              kind: view.requestOutcomeKind ?? "refused",
+              message: view.taskConflictNotice,
+            }}
           />
         </WaitingNotice>
       )}
@@ -442,6 +481,7 @@ export function Side({
       {retry}
       <NoReviewerCard view={view} />
       <DeliveredActs view={view} />
+      <AcceptanceAuthorityNotice view={view} />
       <Facts view={view} />
     </aside>
   );

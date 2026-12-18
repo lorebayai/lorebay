@@ -12,6 +12,7 @@ import {
 import type { ResultVerdict as Verdict } from "../../requests/waiting-on-you/result-verdict";
 import type { Doc } from "@lorebay/ui/result-reader";
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -37,11 +38,14 @@ import type {
 } from "../../requests/step-up/step-up-view";
 import type { DecisionDetails } from "../../requests/request";
 import {
+  isAskForReader,
   isUnrequestedDelivery,
   questionBindingKey,
+  matchesLiveTaskResult,
   taskDeclineDetails,
   taskResultFor,
   type BoundTaskResult,
+  type LiveTaskResultBinding,
   type QuestionBinding,
 } from "./model";
 import type {
@@ -72,7 +76,15 @@ export type TaskApproval =
 
 export type TaskAnswer = { optionId: string; hold: true } | { text: string };
 export type TaskRequestOutcome =
-  { ok: true } | { ok: false; error: string; code?: string; latest?: boolean };
+  | { ok: true }
+  | {
+      ok: false;
+      error: string;
+      code?: string;
+      outcomeKind?: "refused" | "pending";
+      latest?: boolean;
+      conflict?: "already_decided" | "version_changed";
+    };
 type TaskRequestAction<Args extends unknown[]> =
   | ((...args: Args) => void)
   | ((...args: Args) => TaskRequestOutcome | Promise<TaskRequestOutcome>);
@@ -155,6 +167,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   taskId: string;
   taskKey: string;
   result?: BoundTaskResult;
+  liveResult?: LiveTaskResultBinding;
   duplicateTaskKeys?: ReadonlySet<string>;
   layout: "page" | "panel" | "sheet";
   embedded?: "list" | "board";
@@ -183,6 +196,15 @@ export interface TaskPageViewProps extends SceneNavigation {
   canAnswer?: boolean;
   canTakeBackVerdict?: boolean;
   waitingOnReviewer?: string;
+  pendingVerdict?: boolean;
+  decisionError?: string;
+  onClearDecisionError?: () => void;
+  verdictConflict?: {
+    kind: "already_decided" | "version_changed";
+    message: string;
+    latestVersion?: number;
+    fromVersion?: number;
+  };
   stale: boolean;
   staleFromVersion?: number;
   taskHref?: string;
@@ -297,7 +319,7 @@ export interface TaskPageViewProps extends SceneNavigation {
     version: number,
     reason?: string,
     details?: DecisionDetails,
-  ) => boolean;
+  ) => boolean | TaskRequestOutcome | Promise<boolean | TaskRequestOutcome>;
   onAnswer: TaskRequestAction<[ask: Ask, answer: TaskAnswer, channel: string]>;
   onApproval?: TaskRequestAction<[ask: Ask, decision: TaskApproval]>;
   onUndoAnswer: TaskRequestAction<[ask: Ask, answer: AnswerRecord]>;
@@ -330,6 +352,7 @@ function displayScene(
   base: Scene,
   answer: AnswerRecord | null,
   held: boolean,
+  hasOtherWaiting = false,
 ): Scene {
   const { verdict, verdictReason, reviewer, cancelReason } = props;
   if (cancelReason)
@@ -363,7 +386,7 @@ function displayScene(
       why: reviewer,
       statusBy: reviewer,
     };
-  if (answer && !held && answer.id === base.ask?.id)
+  if (answer && !held && !hasOtherWaiting && answer.id === base.ask?.id)
     return {
       ...base,
       status: "working",
@@ -404,10 +427,12 @@ export function useTask(
   const acceptedUndo = useRef<string>(undefined);
   const activeWrite = useRef(0);
   const [requestPending, setRequestPending] = useState(false);
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [requestError, setRequestError] = useState<{
     requestId: string;
     taskId: string;
     code?: string;
+    outcomeKind?: "refused" | "pending";
     message: string;
   }>();
   const result = taskResultFor(
@@ -471,25 +496,6 @@ export function useTask(
   const isWorking = base.kind === "now" && base.word === "Working";
   const quietPrompt =
     canAct && isSponsor ? props.content.now?.quietPrompt : undefined;
-  const [authority, setAuthority] = useState({ canAct, canCancelTask });
-  if (
-    authority.canAct !== canAct ||
-    authority.canCancelTask !== canCancelTask
-  ) {
-    setAuthority({ canAct, canCancelTask });
-    if (
-      (authority.canAct && !canAct) ||
-      (authority.canCancelTask && !canCancelTask)
-    )
-      setDraftMode("ask");
-  }
-  const chosenMode = props.mode ?? draftMode;
-  const allowed = chosenMode === "cancel" ? canCancelTask : canAct;
-  const mode = allowed ? chosenMode : "ask";
-  const setMode = props.onModeChange ?? setDraftMode;
-  const openDecision = props.onDecisionOpenChange;
-  const setShowComments = props.onShowCommentsChange;
-  const setTab = props.onTabChange;
   const waiting = verdict ? props.nextAsk : base.ask;
   const request =
     waiting?.spaceId === props.spaceId &&
@@ -502,14 +508,70 @@ export function useTask(
     canAct &&
     props.canAnswer === true &&
     request?.canDecide !== false &&
-    (request?.forReader ??
-      (request?.answerer === undefined || request.answerer === base.viewer));
+    (request?.forReader !== undefined
+      ? request.forReader
+      : request?.answerer === undefined ||
+        isAskForReader(request, base.viewer));
   const canDecideResult =
     canAct &&
-    !!result &&
+    (Boolean(result) ||
+      matchesLiveTaskResult(
+        props.liveResult,
+        props.spaceId,
+        props.taskId,
+        version,
+        props.liveResult?.reviewRevision,
+      )) &&
     currentVerdict !== "declined" &&
     (props.canDecideResult ??
       (canAccept || (canAnswer && request?.kind === "verdict")));
+  const [authority, setAuthority] = useState({
+    canAct,
+    canCancelTask,
+    canDecideResult,
+  });
+  if (
+    authority.canAct !== canAct ||
+    authority.canCancelTask !== canCancelTask ||
+    authority.canDecideResult !== canDecideResult
+  ) {
+    setAuthority({ canAct, canCancelTask, canDecideResult });
+    if (
+      (authority.canAct && !canAct) ||
+      (authority.canCancelTask && !canCancelTask) ||
+      (authority.canDecideResult && !canDecideResult)
+    )
+      setDraftMode("ask");
+  }
+  const chosenMode = props.mode ?? draftMode;
+  const allowed =
+    chosenMode === "cancel"
+      ? canCancelTask
+      : chosenMode === "changes"
+        ? canDecideResult && canRequestChanges
+        : chosenMode === "decline"
+          ? canDecideResult
+          : canAct;
+  const mode = allowed ? chosenMode : "ask";
+  const [decisionErrorState, setDecisionErrorState] = useState<{
+    key: string;
+    message: string;
+  }>();
+  const clearVerdictError = () => {
+    if (decisionErrorState !== undefined) setDecisionErrorState(undefined);
+    props.onClearDecisionError?.();
+  };
+  const rawSetMode = props.onModeChange ?? setDraftMode;
+  const setMode = (next: Mode) => {
+    clearVerdictError();
+    rawSetMode(next);
+  };
+  const openDecision = (next: boolean) => {
+    if (next !== decisionOpen) clearVerdictError();
+    props.onDecisionOpenChange(next);
+  };
+  const setShowComments = props.onShowCommentsChange;
+  const setTab = props.onTabChange;
   const canRequestReview =
     canAct &&
     props.canRequestReview === true &&
@@ -721,25 +783,56 @@ export function useTask(
     version === latestVersion &&
     (currentVerdict === "accepted" ||
       currentVerdict === "changes" ||
-      base.kind === "delivered" ||
+      (base.kind === "delivered" && decisionAsk?.kind !== "verdict") ||
       (base.kind === "result" && !decisionAsk));
   const { tested } = props;
   const canCheck =
     canAct && Boolean(props.onTest) && version === latestVersion && !stale;
-  const display = displayScene(props, base, scopedAnswer, held);
+  const hasOtherWaiting =
+    (props.requestPager !== undefined && props.requestPager.total > 1) ||
+    base.facts.some(
+      ({ id }) =>
+        id.startsWith("wait-") &&
+        id.toLowerCase() !== `wait-${(scopedAnswer?.id ?? "").toLowerCase()}`,
+    );
+  const display = displayScene(
+    props,
+    base,
+    scopedAnswer,
+    held,
+    hasOtherWaiting,
+  );
+  const decidedReview =
+    currentVerdict === "accepted" ||
+    currentVerdict === "changes" ||
+    currentVerdict === "declined";
+  const resolvedFacts = decidedReview
+    ? display.facts.filter(
+        (fact) =>
+          fact.label !== "Waiting on" ||
+          (fact.id !== "wait" &&
+            !fact.sub?.includes("· Review ·") &&
+            fact.id !== `wait-${request?.id ?? ""}`),
+      )
+    : display.facts;
+  const trimmedDisplay =
+    resolvedFacts.length === display.facts.length
+      ? display
+      : { ...display, facts: resolvedFacts };
   const scene =
+    base.kind !== "delivered" &&
     !canAnswer &&
     request?.kind === "verdict" &&
     request.answerer &&
     !verdict &&
     !base.verdictChannel
       ? {
-          ...display,
+          ...trimmedDisplay,
           why:
             props.waitingOnReviewer ??
             `Waiting on ${request.answerer} for review`,
         }
-      : display;
+      : trimmedDisplay;
 
   const historyRequest: HistoryRequest | undefined =
     chapter === undefined ? undefined : { chapter, token: chapterToken };
@@ -757,19 +850,78 @@ export function useTask(
   }
 
   function latest() {
+    props.onDialogChange(null);
+    setMode("ask");
     if (latestVersion !== undefined) props.onVersionChange(latestVersion);
     props.onLatest();
   }
 
-  const [decisionError, setDecisionError] = useState<string>();
   const attempted = useRef<string | undefined>(undefined);
+  const permissionKey = props.navigation.permissions
+    ? [...props.navigation.permissions].sort().join(",")
+    : "";
   const resultEditorKey = viewStateKey(
     props.taskId,
     version,
+    props.liveResult?.reviewRevision,
     request?.id,
     currentVerdict,
     canDecideResult,
+    canAccept,
+    canRequestChanges,
+    props.availability,
+    permissionKey,
+    base.viewer,
   );
+  const [trackedEditorKey, setTrackedEditorKey] = useState(resultEditorKey);
+  if (trackedEditorKey !== resultEditorKey) {
+    setTrackedEditorKey(resultEditorKey);
+    if (draftMode === "changes" || draftMode === "decline") {
+      setDraftMode("ask");
+    }
+    if (decisionErrorState !== undefined) {
+      setDecisionErrorState(undefined);
+    }
+  }
+  const decisionError =
+    decisionErrorState?.key === resultEditorKey
+      ? decisionErrorState.message
+      : undefined;
+  useEffect(() => {
+    attempted.current = undefined;
+  }, [resultEditorKey]);
+  const prevEditorKey = useRef(resultEditorKey);
+  const { onClearDecisionError, onDialogChange, onModeChange } = props;
+  useEffect(() => {
+    const changed = prevEditorKey.current !== resultEditorKey;
+    prevEditorKey.current = resultEditorKey;
+    if (changed) onClearDecisionError?.();
+    const dialogBlocked =
+      !canDecideResult ||
+      (verdictDialog === "accepted" && !canAccept) ||
+      (verdictDialog === "changes" && !canRequestChanges);
+    if (verdictDialog !== null && (changed || dialogBlocked)) {
+      onDialogChange(null);
+    }
+    const modeBlocked =
+      !canDecideResult || (props.mode === "changes" && !canRequestChanges);
+    if (
+      (props.mode === "changes" || props.mode === "decline") &&
+      (changed || modeBlocked)
+    ) {
+      onModeChange?.("ask");
+    }
+  }, [
+    resultEditorKey,
+    canDecideResult,
+    canAccept,
+    canRequestChanges,
+    verdictDialog,
+    props.mode,
+    onClearDecisionError,
+    onDialogChange,
+    onModeChange,
+  ]);
   function decide(
     next: Verdict,
     reason?: string,
@@ -781,12 +933,16 @@ export function useTask(
         ? taskDeclineDetails(details, scene.key, props.duplicateTaskKeys)
         : undefined;
     if (next === "declined" && !decline && canDecideResult) {
-      setDecisionError(
-        "Choose a reason and enter another task in this space for a duplicate.",
-      );
+      props.onClearDecisionError?.();
+      setDecisionErrorState({
+        key: resultEditorKey,
+        message:
+          "Choose a reason and enter another task in this space for a duplicate.",
+      });
       return;
     }
     if (
+      props.pendingVerdict ||
       !canDecideResult ||
       stale ||
       version !== latestVersion ||
@@ -796,46 +952,95 @@ export function useTask(
     )
       return;
     attempted.current = resultEditorKey;
-    setDecisionError(undefined);
-    if (
-      !props.onVerdict(
-        next,
-        version,
-        next === "declined" ? undefined : reason,
-        decline ?? details,
-      )
-    ) {
-      attempted.current = undefined;
-      props.onVersionChange(latestVersion);
+    clearVerdictError();
+    const finishSuccess = () => {
+      setAnimateVerdict(!document.activeElement?.matches(":focus-visible"));
       setMode("ask");
+      openDecision(false);
+      props.onDialogChange(null);
+    };
+    const outcome = props.onVerdict(
+      next,
+      version,
+      next === "declined" ? undefined : reason,
+      decline ?? details,
+    );
+    if (typeof outcome === "boolean") {
+      if (!outcome) {
+        attempted.current = undefined;
+        props.onVersionChange(latestVersion);
+        setMode("ask");
+        return;
+      }
+      finishSuccess();
       return;
     }
-    setAnimateVerdict(!document.activeElement?.matches(":focus-visible"));
-    setMode("ask");
-    openDecision(false);
-    props.onDialogChange(null);
+    void Promise.resolve(outcome).then(
+      (answer) => {
+        if (answer === true || (typeof answer === "object" && answer.ok)) {
+          finishSuccess();
+          return;
+        }
+        attempted.current = undefined;
+        if (answer === false) {
+          props.onVersionChange(latestVersion);
+          setMode("ask");
+          return;
+        }
+        if (answer.conflict === "already_decided") {
+          setMode("ask");
+          openDecision(false);
+          props.onDialogChange(null);
+          return;
+        }
+        if (answer.conflict === "version_changed") {
+          setMode("ask");
+          props.onDialogChange(null);
+          return;
+        }
+        setDecisionErrorState({
+          key: resultEditorKey,
+          message: answer.error,
+        });
+      },
+      () => {
+        attempted.current = undefined;
+        setDecisionErrorState({
+          key: resultEditorKey,
+          message: "Lorebay couldn’t save this verdict. Try again.",
+        });
+      },
+    );
   }
 
   function runRequestWrite(
     run: () => unknown,
     onFailure: () => void,
     fallback: string,
+    onSuccess?: () => void,
   ) {
     const requestId = request?.id;
     const taskId = props.taskId;
     const token = ++activeWrite.current;
     setRequestError(undefined);
     setRequestPending(true);
-    const release = (message: string, code?: string) => {
+    const release = (
+      message: string,
+      code?: string,
+      outcomeKind?: "refused" | "pending",
+    ) => {
       onFailure();
-      if (requestId) setRequestError({ requestId, taskId, code, message });
+      if (requestId)
+        setRequestError({ requestId, taskId, code, outcomeKind, message });
     };
     try {
       void Promise.resolve(run())
         .then(
           (outcome) => {
             if (isFailedRequestOutcome(outcome)) {
-              release(outcome.error, outcome.code);
+              release(outcome.error, outcome.code, outcome.outcomeKind);
+            } else {
+              onSuccess?.();
             }
           },
           () => {
@@ -888,10 +1093,20 @@ export function useTask(
     ...props,
     result,
     resultEditorKey,
-    decisionError,
+    decisionError: decisionError ?? props.decisionError,
+    clearDecisionError: clearVerdictError,
     requestError: requestFailure,
+    requestOutcomeKind: requestError?.outcomeKind,
     taskConflictNotice,
     requestPending,
+    answerDraft: decisionAsk ? answerDrafts[decisionAsk.id] : undefined,
+    setAnswerDraft(requestId: string, text: string) {
+      setAnswerDrafts((current) =>
+        current[requestId] === text
+          ? current
+          : { ...current, [requestId]: text },
+      );
+    },
     requestPager: props.requestPager
       ? {
           ...props.requestPager,
@@ -1041,6 +1256,17 @@ export function useTask(
           acceptedAnswers.current.delete(key);
         },
         "Lorebay couldn’t save this answer. Try again.",
+        "text" in input
+          ? () => {
+              setAnswerDrafts((current) =>
+                ask.id in current
+                  ? Object.fromEntries(
+                      Object.entries(current).filter(([id]) => id !== ask.id),
+                    )
+                  : current,
+              );
+            }
+          : undefined,
       );
     },
     undo: () => {

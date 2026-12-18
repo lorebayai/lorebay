@@ -634,6 +634,31 @@ function failedRetryAsk(
   };
 }
 
+export interface InitialHold {
+  answer: AnswerRecord;
+  holdKey: string;
+  remainingMs: number;
+}
+
+export function waitingHoldEntry(
+  task: TaskDetail,
+  request: TaskRequestDetail | undefined,
+  clock: TaskClock,
+): InitialHold | null {
+  const answer = waitingHoldAnswer(task, request, clock);
+  if (!answer || !request?.hold || request.hold.kind !== "pick") return null;
+  if (request.hold.state !== "held") return null;
+  const remainingMs = Math.max(
+    0,
+    Date.parse(request.hold.deadline) - Date.parse(request.hold.server_time),
+  );
+  return {
+    answer,
+    remainingMs,
+    holdKey: `${answer.id}:${String(answer.requestVersion ?? "")}:${request.hold.option.id}:${request.hold.deadline}`,
+  };
+}
+
 export function waitingHoldAnswer(
   task: TaskDetail,
   request: TaskRequestDetail | undefined,
@@ -663,6 +688,8 @@ export function projectTask(
   task: TaskDetail,
   {
     reader,
+    space,
+    writable,
     clock,
     checkpoints,
     result,
@@ -677,6 +704,8 @@ export function projectTask(
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
+    space: TaskSpaceAccess;
+    writable: boolean;
     clock: TaskClock;
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
@@ -716,6 +745,8 @@ export function projectTask(
     const review = projectCompletedReview(task, {
       selected: selectedRow,
       reader,
+      space,
+      writable,
       isSponsor,
       clock,
       taskHref,
@@ -771,8 +802,7 @@ export function projectTask(
             ? "returned"
             : review.status.word === "Declined"
               ? "declined"
-              : review.status.word === "To review" ||
-                  review.status.word === "Waiting on you"
+              : review.status.word === "To review"
                 ? "to review"
                 : "delivered",
       ...review.status,
@@ -788,6 +818,13 @@ export function projectTask(
     return {
       scene,
       isSponsor,
+      canAccept: review.canAccept,
+      canDecideResult: review.canDecideResult,
+      canAnswer: review.canAnswer,
+      acceptanceAuthority: review.acceptanceAuthority,
+      waitingOnReviewer: review.waitingOnReviewer,
+      liveResult: review.liveResult,
+      nameVerdictVersion: review.liveResult !== undefined,
       actors,
       verdictReason: review.verdictReason,
       earlierVerdicts,
@@ -843,12 +880,8 @@ export function projectTask(
     key: task.key,
     title: task.title,
     space: task.space.slug,
-    // The views say "you" where these names match, so a namesake never gets the sponsor's name.
-    viewer: isSponsor
-      ? task.person
-      : reader && waitingRequest?.waits_on?.id === reader
-        ? waitingRequest.waits_on.name
-        : "",
+    // Keep viewer strictly for the sponsor so namesakes do not resolve as "you".
+    viewer: isSponsor ? task.person : "",
     sponsor: task.person,
     agent,
     status: task.state,
@@ -871,6 +904,13 @@ export function projectTask(
   return {
     scene,
     isSponsor,
+    canAccept: false,
+    canDecideResult: false,
+    canAnswer: canActInSpace(space),
+    acceptanceAuthority: undefined,
+    waitingOnReviewer: undefined,
+    liveResult: undefined,
+    nameVerdictVersion: undefined,
     actors,
     verdictReason: undefined,
     earlierVerdicts: mergeEarlierVerdicts(

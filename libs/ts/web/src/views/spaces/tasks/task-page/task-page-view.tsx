@@ -28,8 +28,8 @@ import { FileText } from "lucide-react";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
 import { Dock } from "@lorebay/ui/dock";
-import { SidePanelActions } from "@lorebay/ui/side-panel";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { SidePanelActions } from "@lorebay/ui/side-panel";
 import { WaitingCard } from "@lorebay/ui/waiting-card";
 import {
   useContext,
@@ -61,6 +61,7 @@ import { Facts } from "./task-facts";
 import { Header } from "./task-header";
 import { TaskRequestPager } from "./task-request-controls";
 import {
+  AcceptanceAuthorityNotice,
   AskSponsor,
   currentAction,
   decisionReceipt,
@@ -344,7 +345,7 @@ function TaskPage({
   ]);
 
   useLayoutEffect(() => {
-    if (!view.decidedNow || !view.verdict) return;
+    if (!view.decidedNow) return;
     const target =
       page.current?.querySelector<HTMLElement>("[data-decision-receipt]") ??
       page.current?.querySelector<HTMLElement>("[data-task-status]");
@@ -386,14 +387,16 @@ function TaskPage({
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
   const action = currentAction(view);
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
-  const waiting =
-    action ??
-    (!receipt &&
+  const readOnlyWaiting = !receipt ? readOnlyRequest(view) : undefined;
+  const readOnlyPanelWaiting =
+    !view.decisionAsk &&
+    !receipt &&
     (view.scene.ask?.kind === "answer" || view.scene.ask?.kind === "approval")
-      ? readOnlyRequest(view)
-      : undefined);
+      ? readOnlyWaiting
+      : undefined;
+  const waiting = action ?? readOnlyWaiting;
   const pager =
-    action && view.decisionAsk && view.requestPager ? (
+    waiting && view.requestPager ? (
       <TaskRequestPager {...view.requestPager} phone={phone} />
     ) : undefined;
   const retry = scene.kind === "failed" &&
@@ -416,6 +419,7 @@ function TaskPage({
     <div className={css.phoneFacts}>
       <NoReviewerCard view={view} />
       <DeliveredActs view={view} />
+      <AcceptanceAuthorityNotice view={view} />
       <Facts view={view} />
     </div>
   );
@@ -531,6 +535,15 @@ function TaskPage({
             {status && <> {status}</>}
           </p>
         )}
+        {scene.kind === "delivered" &&
+          view.verdictConflict?.kind === "already_decided" && (
+            <OutcomeLine
+              outcome={{
+                kind: "refused",
+                message: view.verdictConflict.message,
+              }}
+            />
+          )}
         {scene.kind === "result" &&
           view.content.delivered &&
           scene.headline && (
@@ -543,6 +556,7 @@ function TaskPage({
           )}
         <WaitingCard
           action={waiting}
+          pager={pager}
           receipt={
             returned
               ? undefined
@@ -663,7 +677,11 @@ function TaskPage({
   }
   if (panel) {
     const pinnedActions =
-      !view.historyRequest && (view.decisionAsk || receipt) ? (
+      !view.historyRequest &&
+      (view.decisionAsk ||
+        receipt ||
+        view.taskConflictNotice ||
+        Boolean(readOnlyPanelWaiting)) ? (
         <Foot view={view} />
       ) : (
         retry
@@ -671,11 +689,29 @@ function TaskPage({
     return (
       <article ref={page} className={css.panelBody} data-task-panel="">
         <Header view={view} level={2} />
+        {!view.historyRequest &&
+          view.stale &&
+          !view.verdictDialog &&
+          view.decisionAsk?.kind !== "verdict" &&
+          (view.latestVersion !== undefined ||
+            view.verdictConflict?.kind === "version_changed") && (
+            <Button
+              className={css.latestVersion}
+              variant="primary"
+              size={view.buttonSize}
+              onClick={view.latest}
+            >
+              {view.latestVersion === undefined
+                ? "Review latest version"
+                : `Review version ${String(view.latestVersion)}`}
+            </Button>
+          )}
         <TaskBody view={view} compact />
         {!view.historyRequest && (
           <>
             <NoReviewerCard view={view} />
             <DeliveredActs view={view} />
+            <AcceptanceAuthorityNotice view={view} />
             <Facts view={view} />
           </>
         )}
@@ -690,16 +726,25 @@ function TaskPage({
     <>
       <Header view={view} />
       {props.spaceBanner}
-      {view.stale && !view.decisionAsk && view.latestVersion !== undefined && (
-        <Button
-          className={css.latestVersion}
-          variant="primary"
-          size={view.buttonSize}
-          onClick={view.latest}
-        >
-          Review version {view.latestVersion}
-        </Button>
-      )}
+      {view.stale &&
+        !view.verdictDialog &&
+        !(
+          view.decisionAsk?.kind === "verdict" &&
+          (!phone || view.showDecision)
+        ) &&
+        (view.latestVersion !== undefined ||
+          view.verdictConflict?.kind === "version_changed") && (
+          <Button
+            className={css.latestVersion}
+            variant="primary"
+            size={view.buttonSize}
+            onClick={view.latest}
+          >
+            {view.latestVersion === undefined
+              ? "Review latest version"
+              : `Review version ${String(view.latestVersion)}`}
+          </Button>
+        )}
       {phoneFactsFirst && !view.historyRequest && phoneFacts}
       <div className={css.main}>
         <TaskBody view={view} compact={view.layout === "panel"} />
@@ -729,7 +774,11 @@ function TaskPage({
       }
       receipt={receipt}
       animate={view.animateVerdict}
-      focusSheetTitle={view.decisionAsk?.kind === "answer"}
+      focusSheetTitle={Boolean(
+        view.decisionAsk &&
+        (view.decisionAsk.kind === "answer" ||
+          view.decisionAsk.kind === "approval"),
+      )}
       open={view.showDecision}
       onOpenChange={view.openDecision}
     />
@@ -739,7 +788,10 @@ function TaskPage({
       {phone && retry}
       {phone && view.taskConflictNotice && (
         <OutcomeLine
-          outcome={{ kind: "refused", message: view.taskConflictNotice }}
+          outcome={{
+            kind: view.requestOutcomeKind ?? "refused",
+            message: view.taskConflictNotice,
+          }}
         />
       )}
       {view.onCloseFocus && (waiting || receipt) && (
@@ -747,11 +799,15 @@ function TaskPage({
           <WaitingCard action={waiting} receipt={receipt} pager={pager} />
         </div>
       )}
-      {view.tight && (action || receipt) && (
-        <div ref={foot} className={css.footBar} data-task-foot="">
-          <Foot view={view} />
-        </div>
-      )}
+      {view.tight &&
+        (action ||
+          receipt ||
+          view.taskConflictNotice ||
+          Boolean(readOnlyPanelWaiting)) && (
+          <div ref={foot} className={css.footBar} data-task-foot="">
+            <Foot view={view} />
+          </div>
+        )}
     </>
   );
   return (

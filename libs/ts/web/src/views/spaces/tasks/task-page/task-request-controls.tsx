@@ -12,7 +12,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { viewStateKey } from "../../../../shell/route-navigation";
-import { TaskLink as Link, useTaskActor } from "./frame";
+import { useTaskActor } from "./frame";
 import type { Ask, RequestPager } from "./model";
 import css from "./task-request-controls.module.css";
 import type { TaskView } from "./use-task";
@@ -25,7 +25,7 @@ export function TaskRequestPager({
   phone,
 }: RequestPager & { phone?: boolean }) {
   if (total <= 1) return null;
-  const size = phone ? "touch" : "page-action";
+  const size = phone ? "md" : "sm";
   return (
     <div className={css.pager} role="group" aria-label="Waiting requests">
       <IconButton
@@ -35,7 +35,7 @@ export function TaskRequestPager({
         label="Previous request"
         onClick={onPrevious}
       />
-      <span className={css.pagerCount}>
+      <span className={css.pagerCount} aria-live="polite">
         {position} of {total}
       </span>
       <IconButton
@@ -52,24 +52,21 @@ export function TaskRequestPager({
 export function TaskApprovalEvidence({
   approval,
   meanwhile,
-  confirmation = false,
 }: {
   approval: NonNullable<Ask["approval"]>;
   meanwhile?: string;
-  confirmation?: boolean;
 }) {
-  const { values, preview, amount, payee, period, goal, goalHref, gate } =
-    approval;
+  const { values, preview, amount, payee, period, gate } = approval;
   const subline = [payee, period].filter(Boolean).join(" · ");
   const hasDetails =
     Boolean(values?.length) ||
     Boolean(amount || subline) ||
     Boolean(preview?.length) ||
     Boolean(meanwhile) ||
-    Boolean(goal || gate);
+    Boolean(gate);
   if (!hasDetails) return null;
   return (
-    <div className={css.evidence} data-confirmation={confirmation || undefined}>
+    <div className={css.evidence}>
       {values && values.length > 0 ? (
         <dl className={css.values}>
           {values.map(({ name, value }, index) => (
@@ -87,22 +84,21 @@ export function TaskApprovalEvidence({
           </div>
         )
       )}
-      {!!preview?.length && (
-        <ul className={css.preview}>
-          {preview.map((line, index) => (
-            <li key={index}>{line}</li>
-          ))}
-        </ul>
+      {preview && preview.length === 1 ? (
+        <p className={css.previewLine}>{preview[0]}</p>
+      ) : (
+        !!preview?.length && (
+          <ul className={css.preview}>
+            {preview.map((line, index) => (
+              <li key={index}>{line}</li>
+            ))}
+          </ul>
+        )
       )}
       {meanwhile && <p className={css.meanwhile}>Meanwhile: {meanwhile}</p>}
-      {(goal || gate) && (
+      {gate && (
         <p className={css.policy}>
-          {goal && (
-            <>
-              <Link href={goalHref}>{goal}</Link> ·{" "}
-            </>
-          )}
-          Ask before: {gate ? <q>{gate}</q> : "not listed"}
+          Ask before: <q>{gate}</q>
         </p>
       )}
     </div>
@@ -125,7 +121,9 @@ export function TaskQuestionControls({
 
   useEffect(() => {
     if (!shouldFocus.current) return;
+    if (view.requestPending) return;
     shouldFocus.current = false;
+    if (view.requestError && !answer) return;
     if (answer) {
       if (view.undoable && undoRef.current) {
         undoRef.current.focus({ preventScroll: true });
@@ -135,15 +133,20 @@ export function TaskQuestionControls({
     } else {
       options.current?.querySelector("button")?.focus({ preventScroll: true });
     }
-  }, [answer, view.undoable]);
+  }, [answer, view.undoable, view.requestError, view.requestPending]);
 
   const busy = view.requestPending;
+  const responder = ask.answerer || view.scene.viewer;
+  const ownOption = { id: "own", label: "Write my own answer" };
   return (
     <div className={css.stack} data-phone={view.phone || undefined}>
       <OutcomeLine
         outcome={
           view.requestError
-            ? { kind: "refused", message: view.requestError }
+            ? {
+                kind: view.requestOutcomeKind ?? "refused",
+                message: view.requestError,
+              }
             : undefined
         }
       />
@@ -166,17 +169,26 @@ export function TaskQuestionControls({
             variant="stacked"
             className={css.options}
             data-phone={view.phone || undefined}
-            options={[
-              ...(ask.options ?? []),
-              { id: "own", label: "Write my own answer" },
-            ]}
+            options={[...(ask.options ?? []), ownOption]}
             labels={{ ownAnswerSubmit: "Send answer" }}
+            draft={view.answerDraft ?? ""}
+            keepOpenOnPick
+            initialState={
+              view.answerDraft
+                ? { kind: "editor", option: ownOption }
+                : undefined
+            }
+            onDraftChange={(text) => {
+              view.setAnswerDraft(ask.id, text);
+            }}
             onPick={({ option, text }) => {
               if (busy) return;
-              shouldFocus.current = true;
-              if (text !== undefined) view.answer(ask, { text });
-              else if (option.id !== "own")
+              if (text !== undefined) {
+                view.answer(ask, { text });
+              } else if (option.id !== "own") {
+                shouldFocus.current = true;
                 view.answer(ask, { optionId: option.id, hold: true });
+              }
             }}
           />
         </div>
@@ -184,7 +196,8 @@ export function TaskQuestionControls({
           (view.undoable && answer.due !== undefined ? (
             <RequestRowHeld
               variant="line"
-              verb={`Answered ${answer.words}`}
+              verb="Answered"
+              detail={answer.words}
               until={answer.due}
               paused={busy}
               undoRef={undoRef}
@@ -197,7 +210,7 @@ export function TaskQuestionControls({
           ) : (
             <div className={css.answerReceipt}>
               {(() => {
-                const detail = [view.scene.viewer, answer.date, answer.channel]
+                const detail = [responder, answer.date, answer.channel]
                   .filter(Boolean)
                   .join(" · ");
                 return (
@@ -252,7 +265,10 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
       <OutcomeLine
         outcome={
           view.requestError
-            ? { kind: "refused", message: view.requestError }
+            ? {
+                kind: view.requestOutcomeKind ?? "refused",
+                message: view.requestError,
+              }
             : undefined
         }
       />
@@ -260,7 +276,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
         <p className={css.receiptLine} role="status">
           {[
             answerRecord.words,
-            view.scene.viewer,
+            ask.answerer || view.scene.viewer,
             answerRecord.date,
             answerRecord.channel,
           ]

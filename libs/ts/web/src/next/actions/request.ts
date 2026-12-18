@@ -107,13 +107,6 @@ export async function answerRequestAction(
           { namespace, request, ...payload },
           { idempotencyKey },
         );
-    if (
-      answer.outcome !== "done" &&
-      answer.outcome !== "waiting" &&
-      answer.outcome !== "partly_done"
-    ) {
-      throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
-    }
     return answer;
   }, "Lorebay couldn’t get the result of this change. Try again.");
   return normalizeWriteResult(result);

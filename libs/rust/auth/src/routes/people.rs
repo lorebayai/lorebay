@@ -2,7 +2,6 @@ use axum::Json;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
-use chrono::{DateTime, Datelike};
 use lorebay_core::{CallerError, Person, TenantKind, read_namespace};
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
@@ -21,8 +20,8 @@ use crate::domain::people_admin::{
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
-    AuthProblem, internal, not_found, person_only, person_problem, read_json, refused,
-    tenant_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, api_time, internal, not_found, person_only,
+    person_problem, read_json, refused, tenant_problem,
 };
 use crate::{AuthState, OrgPersonError, OrgRole};
 
@@ -172,12 +171,6 @@ pub(crate) async fn remove(
     Ok((status, Json(OutcomeResponse::done())))
 }
 
-const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
-    code: "access.role_not_allowed",
-    status: 403,
-    title: "Role not allowed",
-    exit_code: 1,
-};
 const PERSON_USERS_FILE: ErrorCode = ErrorCode {
     code: "person.users_file",
     status: 409,
@@ -279,13 +272,7 @@ pub(super) fn person_response(
 }
 
 pub(super) fn required_time(millis: i64) -> Result<ApiTime, ProblemResponse> {
-    DateTime::from_timestamp_millis(millis)
-        .filter(|time| (0..=9999).contains(&time.year()))
-        .map(ApiTime)
-        .ok_or_else(|| {
-            tracing::error!(millis, "stored time is out of range");
-            ProblemResponse::from(server_internal())
-        })
+    api_time(millis).ok_or_else(|| ProblemResponse::from(server_internal()))
 }
 
 pub(super) fn optional_time(millis: Option<i64>) -> Result<Option<ApiTime>, ProblemResponse> {

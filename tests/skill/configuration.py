@@ -53,7 +53,7 @@ def _validate_rel_paths(paths, label):
 
 def load_scenarios():
     scenarios = [json.loads(path.read_text()) for path in sorted((DIRECTORY / "scenarios").glob("*.json"))]
-    require([row["number"] for row in scenarios] == list(range(1, 19)), "Expected scenarios 1 through 18")
+    require([row["number"] for row in scenarios] == list(range(1, 20)), "Expected scenarios 1 through 19")
     for row in scenarios:
         required = {"number", "name", "harnesses", "roles", "starting_state", "steps", "questions"}
         require(required <= set(row) <= required | {"worktrees", "folders", "repos"}, "Invalid scenario fields")
@@ -73,9 +73,19 @@ def load_scenarios():
         for step in row["steps"]:
             allowed = {
                 "turn", "role", "new_session", "session", "renewal_due",
-                "action", "expect", "compact", "workdir", "unreachable", "folder_setup",
+                "wait_seconds", "action", "expect", "compact", "workdir", "unreachable", "folder_setup",
             }
             require(set(step) <= allowed, "Unknown step field")
+            if "wait_seconds" in step:
+                wait_seconds = step["wait_seconds"]
+                require(
+                    isinstance(wait_seconds, int) and not isinstance(wait_seconds, bool) and wait_seconds > 0,
+                    "Invalid step wait_seconds",
+                )
+                require(
+                    not any(key in step for key in ("turn", "compact", "renewal_due", "unreachable", "folder_setup")),
+                    "wait_seconds cannot combine with a turn",
+                )
             if "session" in step:
                 require(isinstance(step["session"], str) and bool(step["session"].strip()), "Invalid step session")
                 require(not step.get("new_session"), "session and new_session cannot combine")
@@ -123,7 +133,7 @@ def validate_configuration(config):
     require(isinstance(config["namespace"], str)
             and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", config["namespace"]), "Invalid namespace")
     config["output"] = str(outside(config["output"]))
-    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 19)), "Invalid scenario selection")
+    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 20)), "Invalid scenario selection")
     require(config["harnesses"] and set(config["harnesses"]) <= {"claude", "codex"}, "Invalid harness selection")
     require(set(config["people"]) == {"owner", "other", "admin"}, "Configure three CLI people")
     for person in config["people"].values():

@@ -4,7 +4,11 @@ import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
-import type { TaskDetail, TaskRequestDetail } from "../../api/tasks";
+import type {
+  TaskDetail,
+  TaskRequestDetail,
+  VerdictTaskResult,
+} from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import {
   basedRouteHref,
@@ -15,6 +19,10 @@ import {
   TaskPageView,
   type TaskPageViewProps,
 } from "../../views/spaces/tasks/task-page/task-page-view";
+import type {
+  Mode,
+  Verdict,
+} from "../../views/spaces/tasks/task-page/use-task";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import { isSameSpacePanelHref, spaceFileDownloadHref } from "./files-data";
 import { FocusedRequestClient } from "./focused-request-client";
@@ -23,7 +31,8 @@ import {
   canActInSpace,
   canCancelTask,
   projectTask,
-  waitingHoldAnswer,
+  waitingHoldEntry,
+  type InitialHold,
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
@@ -45,6 +54,37 @@ function newestTask(first: TaskDetail, answered: TaskDetail | undefined) {
     Date.parse(answered.state_changed_at) > Date.parse(first.state_changed_at)
     ? { ...answered, outline: first.outline }
     : first;
+}
+
+function applyVerdictOverride(
+  task: TaskDetail,
+  verdict: VerdictTaskResult | undefined,
+): TaskDetail {
+  if (
+    !verdict ||
+    verdict.task_id !== task.task_id ||
+    verdict.version !== task.result_version ||
+    task.state !== "done" ||
+    verdict.review_revision <= (task.review_revision ?? -1)
+  ) {
+    return task;
+  }
+  return {
+    ...task,
+    review: verdict.review,
+    review_words: verdict.review_words,
+    review_revision: verdict.review_revision,
+    review_reason: verdict.verdict.reason,
+    return_tag:
+      verdict.review === "changes_requested" ? verdict.verdict.tag : null,
+    return_reason:
+      verdict.review === "changes_requested" ? verdict.verdict.reason : null,
+    review_request: null,
+    verdicts: [
+      verdict.verdict,
+      ...task.verdicts.filter(({ id }) => id !== verdict.verdict.id),
+    ],
+  };
 }
 
 export function TaskClient({
@@ -77,12 +117,22 @@ export function TaskClient({
   const phone = layout === "panel" ? panelPhone : pagePhone;
   const [answered, setAnswered] = useState<TaskDetail>();
   const [selectedRequestId, setSelectedRequestId] = useState<string>();
+  const [verdictOverride, setVerdictOverride] = useState<VerdictTaskResult>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [chapter, setChapter] = useState<number>();
+  const [mode, setMode] = useState<Mode>("ask");
+  const [dialog, setDialog] = useState<Verdict | null>(null);
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [syncedAskKey, setSyncedAskKey] = useState<string>();
-  const task = useMemo(() => newestTask(first, answered), [first, answered]);
+  const baseTask = useMemo(
+    () => newestTask(first, answered),
+    [first, answered],
+  );
+  const task = useMemo(
+    () => applyVerdictOverride(baseTask, verdictOverride),
+    [baseTask, verdictOverride],
+  );
   const source = {
     webBase,
     namespace: scene.namespace,
@@ -102,6 +152,7 @@ export function TaskClient({
     onVersionChange,
     onSelectChoice,
     selectLatest,
+    pinVersion,
     applyVerifiedItem,
   } = useResultVersions(source, task, tab);
   const permissions = scene.navigation.permissions;
@@ -113,19 +164,14 @@ export function TaskClient({
     canActInSpace(space) &&
     version === task.result_version &&
     task.result_version > 0;
-  const { onTest, checkRecovery, clearCheckRecovery } = useTaskReview(
-    source,
-    allowCheck,
-    task.result_version,
-    {
-      onVerified: applyVerifiedItem,
-      onRefresh: () => {
-        router.refresh();
-      },
-    },
-  );
   const canCancel = writable && canCancelTask(task, reader, space);
-  const readerHolds = waitingRequestsForReader(task.waiting_requests, reader);
+  const readerHolds = useMemo(
+    () =>
+      waitingRequestsForReader(task.waiting_requests, reader).filter(({ id }) =>
+        Boolean(waitingRequests?.[id]),
+      ),
+    [task.waiting_requests, reader, waitingRequests],
+  );
   const activeWaitingRequest =
     readerHolds.length > 0
       ? ((selectedRequestId &&
@@ -155,15 +201,36 @@ export function TaskClient({
               readerHolds[
                 (activeHoldIndex + readerHolds.length - 1) % readerHolds.length
               ];
-            if (previous) setSelectedRequestId(previous.id);
+            if (previous) {
+              setSelectedRequestId(previous.id);
+              setSyncedAskKey(previous.id);
+            }
           },
           onNext: () => {
             const next =
               readerHolds[(activeHoldIndex + 1) % readerHolds.length];
-            if (next) setSelectedRequestId(next.id);
+            if (next) {
+              setSelectedRequestId(next.id);
+              setSyncedAskKey(next.id);
+            }
           },
         }
       : undefined;
+  const initialHolds = useMemo(() => {
+    const seen = new Set<string>();
+    const items: InitialHold[] = [];
+    const candidates = [
+      ...readerHolds.map(({ id }) => waitingRequests?.[id]),
+      activeWaitingRequest,
+    ];
+    for (const candidate of candidates) {
+      if (!candidate || seen.has(candidate.id)) continue;
+      seen.add(candidate.id);
+      const entry = waitingHoldEntry(task, candidate, clock);
+      if (entry) items.push(entry);
+    }
+    return items;
+  }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
     router.refresh();
@@ -171,11 +238,12 @@ export function TaskClient({
   const decision = useTaskDecision(
     source,
     canAct,
-    waitingHoldAnswer(task, activeWaitingRequest, clock),
+    activeWaitingRequest?.id,
+    initialHolds,
     () => {
       router.refresh();
     },
-    clock.now,
+    clock.timeZone,
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref
@@ -208,6 +276,8 @@ export function TaskClient({
       : undefined;
   const projected = projectTask(task, {
     reader,
+    space,
+    writable,
     clock,
     checkpoints,
     result,
@@ -225,8 +295,43 @@ export function TaskClient({
     fileThumbnail: (file) => spaceFileDownloadHref(webBase, scene, file.id),
     downloadUrl,
   });
+  const review = useTaskReview(
+    source,
+    allowCheck,
+    task.result_version,
+    version,
+    {
+      liveResult: projected.liveResult,
+      onVerified: applyVerifiedItem,
+      onVerdictApplied: (applied) => {
+        setVerdictOverride(applied);
+      },
+      onVersionChanged: (fromVersion) => {
+        if (fromVersion > 0) pinVersion(fromVersion);
+      },
+      onRefresh: () => {
+        router.refresh();
+      },
+    },
+  );
+  const versionConflict = review.conflict;
+  const staleVersion =
+    versionConflict?.kind === "version_changed" &&
+    versionConflict.fromVersion === version
+      ? versionConflict
+      : undefined;
+  const newerResultVersion =
+    task.result_version > version ? task.result_version : undefined;
+  const latestVersion = staleVersion
+    ? Math.max(newerResultVersion ?? 0, staleVersion.latestVersion ?? 0) ||
+      undefined
+    : task.result_version > 0
+      ? task.result_version
+      : undefined;
   const activeAskKey = projected.scene.ask
-    ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
+    ? projected.scene.ask.kind === "verdict"
+      ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
+      : projected.scene.ask.id
     : undefined;
   if (activeAskKey !== syncedAskKey) {
     setSyncedAskKey(activeAskKey);
@@ -246,7 +351,7 @@ export function TaskClient({
         device={phone ? "phone" : "desktop"}
         availability="ready"
         version={version}
-        latestVersion={task.result_version}
+        latestVersion={latestVersion}
         resultVersions={
           task.state === "planned"
             ? undefined
@@ -258,13 +363,17 @@ export function TaskClient({
         resultChoices={resultChoices}
         selectedChoice={selectedChoice}
         onSelectChoice={(choiceKey) => {
-          clearCheckRecovery();
+          review.clearCheckRecovery();
+          review.clearConflict();
+          review.clearDecidedNow();
           onSelectChoice(choiceKey);
         }}
         versionPage={versionPage}
         resultsPage={resultsPage}
         onVersionChange={(nextVersion) => {
-          clearCheckRecovery();
+          review.clearCheckRecovery();
+          review.clearConflict();
+          review.clearDecidedNow();
           onVersionChange(nextVersion);
         }}
         tab={tab}
@@ -274,14 +383,19 @@ export function TaskClient({
         historyPage={historyPage}
         canAct={canAct}
         canCancelTask={canCancel || cancel.held}
-        canAccept={false}
         canRequestReview={false}
-        canAnswer={canAct}
-        canDecideResult={false}
-        mode={cancel.open ? "cancel" : "ask"}
-        onModeChange={(mode) => {
-          cancel.setOpen(mode === "cancel");
+        mode={cancel.open ? "cancel" : mode}
+        onModeChange={(next) => {
+          cancel.setOpen(next === "cancel");
+          if (next !== "cancel") setMode(next);
+          review.clearError();
+          review.clearDecidedNow();
         }}
+        pendingVerdict={review.pendingVerdict}
+        decisionError={review.decisionError}
+        onClearDecisionError={review.clearError}
+        verdictConflict={versionConflict}
+        decidedNow={review.decidedNow}
         cancelPending={cancel.pending}
         cancelPreview={cancel.preview}
         cancelError={cancel.error}
@@ -300,7 +414,8 @@ export function TaskClient({
         onRetry={() => {
           router.refresh();
         }}
-        stale={false}
+        stale={Boolean(staleVersion)}
+        staleFromVersion={staleVersion?.fromVersion}
         reviewers={[]}
         documents={[]}
         planSheet=""
@@ -308,24 +423,42 @@ export function TaskClient({
         onPreviewFileChange={setPreviewFile}
         onResultFileChange={noop}
         decisionOpen={decisionOpen}
-        onDecisionOpenChange={setDecisionOpen}
-        onDialogChange={noop}
+        onDecisionOpenChange={(next) => {
+          setDecisionOpen(next);
+          review.clearError();
+          if (next) review.clearDecidedNow();
+        }}
+        dialog={dialog}
+        onDialogChange={(next) => {
+          setDialog(next);
+          review.clearError();
+          if (next !== null) review.clearDecidedNow();
+        }}
         onShowCommentsChange={noop}
         onStepUpChange={noop}
         onLatest={() => {
-          clearCheckRecovery();
-          selectLatest();
+          review.clearCheckRecovery();
+          review.clearConflict();
+          review.clearDecidedNow();
+          if (
+            staleVersion?.latestVersion &&
+            staleVersion.latestVersion > task.result_version
+          ) {
+            onSelectChoice(`saved:${String(staleVersion.latestVersion)}`);
+          } else {
+            selectLatest();
+          }
           router.refresh();
         }}
-        onVerdict={() => false}
+        onVerdict={review.onVerdict}
         answerRecord={decision.answerRecord}
         requestPager={requestPager}
         onAnswer={decision.onAnswer}
         onApproval={decision.onApproval}
         onUndoAnswer={decision.onUndoAnswer}
         onReview={noop}
-        checkRecovery={checkRecovery}
-        onTest={allowCheck ? onTest : undefined}
+        checkRecovery={review.checkRecovery}
+        onTest={allowCheck ? review.onTest : undefined}
       />
       <FocusedRequestClient
         variant="drawer"

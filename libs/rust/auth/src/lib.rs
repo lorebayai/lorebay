@@ -12,8 +12,8 @@ pub use domain::{
     account_deletion::{AccountDeletionError, delete_account},
     agent_notices::event_kinds,
     agent_session_start::{
-        get_session_start, get_space_session_start, join_space_as_caller, list_agent_arrivals,
-        read_space_session_start,
+        check_session_start, get_session_start, get_space_session_start, join_space_as_caller,
+        list_agent_arrivals, read_space_session_start,
     },
     agents::{audit_agent_names, live_agent_tools},
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},

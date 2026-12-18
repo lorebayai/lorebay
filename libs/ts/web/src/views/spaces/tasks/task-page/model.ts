@@ -91,6 +91,33 @@ export function taskResultFor(
     : undefined;
 }
 
+export type LiveTaskResultBinding = {
+  spaceId: string;
+  taskId: string;
+  version: number;
+  reviewRevision: number;
+};
+
+export function matchesLiveTaskResult(
+  binding: LiveTaskResultBinding | undefined,
+  spaceId: string,
+  taskId: string,
+  version?: number,
+  reviewRevision?: number,
+) {
+  return Boolean(
+    binding &&
+    binding.spaceId === spaceId &&
+    binding.taskId === taskId &&
+    binding.version > 0 &&
+    binding.version === version &&
+    (reviewRevision === undefined ||
+      (Number.isSafeInteger(reviewRevision) &&
+        reviewRevision >= 0 &&
+        binding.reviewRevision === reviewRevision)),
+  );
+}
+
 export function taskDeclineDetails(
   details: DecisionDetails | undefined,
   current: string,
@@ -106,7 +133,7 @@ export function taskDeclineDetails(
     reasonChoice === "duplicate" &&
     reasonText &&
     isOtherTaskKey(reasonText, current) &&
-    otherTasks?.has(reasonText)
+    (!otherTasks || otherTasks.has(reasonText))
   )
     return { reasonChoice, reasonText };
 }
@@ -252,4 +279,11 @@ export interface TaskActor {
   agent?: boolean;
   harness?: string;
   tint?: 1 | 2 | 3;
+}
+
+export function isAskForReader(
+  ask: Pick<Ask, "forReader" | "answerer">,
+  viewer: string,
+) {
+  return ask.forReader ?? Boolean(viewer && ask.answerer === viewer);
 }

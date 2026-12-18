@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
-import { requestWrites, type RequestWriteResult } from "./inbox-decisions";
+import type { RequestWriteResult } from "./inbox-decisions";
 import { getPersonRequest, type PersonRequestDetail } from "./requests";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
@@ -394,21 +394,6 @@ export const getTaskRequest = {
 export type TaskRequestDetail = PersonRequestDetail;
 export type { RequestWriteResult };
 
-export const answerTaskRequest = {
-  ...requestWrites.answer_request.space,
-  surface: "web_api",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-export const approveTaskRequest = {
-  ...requestWrites.approve_request.space,
-  surface: "web_api",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-export const declineTaskRequest = {
-  ...requestWrites.decline_request.space,
-  surface: "web_api",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
 export const cancelTask = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
@@ -450,3 +435,63 @@ export const verifyTask = {
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export type VerifyTaskResult = z.output<typeof verifyTask.answer>;
+
+const verdictTaskResponse = z.object({
+  outcome: z.literal("done"),
+  task_id: z.string(),
+  key: z.string(),
+  title: z.string(),
+  version: z.number().int().positive(),
+  review: z.enum(taskReviewStates),
+  review_words: z.string(),
+  review_revision: z.number().int().nonnegative(),
+  verdict: taskVerdict,
+});
+
+export type VerdictTaskResult = z.output<typeof verdictTaskResponse>;
+
+export const acceptTask = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+  input: taskPath
+    .extend({
+      version: z.number().int().positive(),
+      review_revision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  answer: verdictTaskResponse,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const returnTask = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/return",
+  input: taskPath
+    .extend({
+      version: z.number().int().positive(),
+      reason: z.string(),
+      tag: z.enum(taskReturnTags).optional(),
+      review_revision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  answer: verdictTaskResponse,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const declineTask = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/decline",
+  input: taskPath
+    .extend({
+      version: z.number().int().positive(),
+      reason: z.enum(taskDeclineReasons),
+      of: z.string().optional(),
+      review_revision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  answer: verdictTaskResponse,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

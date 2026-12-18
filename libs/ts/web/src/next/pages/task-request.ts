@@ -26,11 +26,7 @@ export function waitingRequestsForReader(
   );
 }
 
-/**
- * Picks which open hold a waiting task centers on: an explicit key/id focus
- * when present, otherwise the reader's oldest actionable hold, otherwise the
- * overall oldest hold read-only.
- */
+/** Selects the centered waiting hold: explicit focus, else oldest actionable or oldest hold. */
 export function pickWaitingRequest(
   requests: readonly WaitingRequest[],
   reader: string | undefined,

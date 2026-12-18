@@ -1,7 +1,11 @@
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import type { FileRecord } from "../views/spaces/tasks/task-page/files-model";
 import type { HistoryChapter } from "../views/spaces/tasks/task-page/history/history";
-import type { Scene, Tested } from "../views/spaces/tasks/task-page/model";
+import type {
+  LiveTaskResultBinding,
+  Scene,
+  Tested,
+} from "../views/spaces/tasks/task-page/model";
 import type {
   EarlierVerdict,
   ResultChoice,
@@ -152,9 +156,9 @@ const compareV2Scene: Scene = {
   spaceId: "crew",
   kind: "delivered",
   status: "to review",
-  word: "Waiting on you",
+  word: "To review",
   tone: "wait",
-  why: "1 h ago · v2 to review",
+  why: "Waiting on you · 1 h ago · v2 to review",
   key: "T-73",
   title: "Onboarding guide and portal redirect",
   space: "crew",
@@ -232,7 +236,7 @@ const checkErrorScene: Scene = {
   key: "T-75",
   title: "Verify staging portal links",
   viewer: "Elena Ortiz",
-  why: "1 h ago · to review",
+  why: "Waiting on you · 1 h ago · to review",
   headline: "Added staging links across every onboarding note.",
   facts: [
     agentFact("Harbor"),
@@ -245,6 +249,196 @@ const checkErrorScene: Scene = {
       who: "Elena Ortiz",
     },
   ],
+};
+
+const verdictWaitingBase: Omit<
+  Scene,
+  "id" | "key" | "title" | "ask" | "facts"
+> = {
+  spaceId: "crew",
+  kind: "delivered",
+  status: "to review",
+  word: "To review",
+  tone: "wait",
+  why: "Waiting on you · 20 m ago · ready for review",
+  space: "crew",
+  viewer: "Elena Ortiz",
+  agent: "Harbor",
+  sponsor: "Miles Carter",
+  role: "owner",
+  headline: "Updated portal redirect table across every help center route.",
+  comments: 0,
+};
+
+const declineDuplicateScene: Scene = {
+  ...verdictWaitingBase,
+  id: "T-76",
+  key: "T-76",
+  title: "Update help center redirect rules",
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "you",
+      sub: "R-76 · Review · 20 m",
+      keepSub: true,
+      who: "Elena Ortiz",
+    },
+  ],
+  ask: {
+    taskId: "T-76",
+    spaceId: "crew",
+    id: "R-76",
+    kind: "verdict",
+    version: 1,
+    who: "Harbor",
+    verb: "asks",
+    age: "20 m",
+    title: "Confirm redirect entries replace the legacy guide links",
+    short: "Confirm redirect entries replace legacy links",
+    act: "Review",
+    answerer: "Elena Ortiz",
+  },
+};
+
+const alreadyDecidedScene: Scene = {
+  ...verdictWaitingBase,
+  id: "T-77",
+  key: "T-77",
+  title: "Consolidate API token troubleshooting notes",
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "you",
+      sub: "R-77 · Review · 25 m",
+      keepSub: true,
+      who: "Elena Ortiz",
+    },
+  ],
+  ask: {
+    taskId: "T-77",
+    spaceId: "crew",
+    id: "R-77",
+    kind: "verdict",
+    version: 1,
+    who: "Harbor",
+    verb: "asks",
+    age: "25 m",
+    title: "Verify revoked-token steps cover webhook signing keys",
+    short: "Verify revoked-token steps cover signing keys",
+    act: "Review",
+    answerer: "Elena Ortiz",
+  },
+};
+
+const versionChangedSceneV1: Scene = {
+  ...verdictWaitingBase,
+  id: "T-78",
+  key: "T-78",
+  title: "Onboarding sidebar accessibility check",
+  why: "Waiting on you · 1 h ago · ready for review",
+  facts: [
+    agentFact("Lark"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "you",
+      sub: "R-78 · Review · 1 h",
+      keepSub: true,
+      who: "Elena Ortiz",
+    },
+  ],
+  agent: "Lark",
+  headline: "Initial sidebar landmark and heading order check from Lark.",
+  ask: {
+    taskId: "T-78",
+    spaceId: "crew",
+    id: "R-78",
+    kind: "verdict",
+    version: 1,
+    who: "Lark",
+    verb: "asks",
+    age: "1 h",
+    title: "Confirm landmark labels match the navigation audit",
+    short: "Confirm landmark labels match the navigation audit",
+    act: "Review",
+    answerer: "Elena Ortiz",
+  },
+};
+
+export const versionChangedSceneV2: Scene = {
+  ...verdictWaitingBase,
+  id: "T-78",
+  key: "T-78",
+  title: "Onboarding sidebar accessibility check",
+  agent: "Harbor",
+  why: "Waiting on you · 2 m ago · updated contrast ratios and focus order",
+  headline: "Re-ran focus order checks and updated high-contrast tokens.",
+  facts: [
+    agentFact("Harbor"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "you",
+      sub: "R-79 · Review · 2 m",
+      keepSub: true,
+      who: "Elena Ortiz",
+    },
+  ],
+  ask: {
+    taskId: "T-78",
+    spaceId: "crew",
+    id: "R-79",
+    kind: "verdict",
+    version: 2,
+    who: "Harbor",
+    verb: "asks",
+    age: "2 m",
+    title: "Confirm focus order and contrast fixes on Attempt 2",
+    short: "Confirm focus order and contrast fixes",
+    act: "Review",
+    answerer: "Elena Ortiz",
+  },
+};
+
+const ownPartyContributorScene: Scene = {
+  ...verdictWaitingBase,
+  id: "T-79",
+  key: "T-79",
+  title: "Update webhook retry examples",
+  viewer: "Priya Nair",
+  agent: "Lark",
+  sponsor: "Priya Nair",
+  role: "contributor",
+  headline: "Added exponential backoff examples for webhook deliveries.",
+  facts: [
+    agentFact("Lark"),
+    {
+      id: "wait",
+      label: "Waiting on",
+      value: "you",
+      sub: "R-80 · Review · 15 m",
+      keepSub: true,
+      who: "Priya Nair",
+    },
+  ],
+  ask: {
+    taskId: "T-79",
+    spaceId: "crew",
+    id: "R-80",
+    kind: "verdict",
+    version: 1,
+    who: "Lark",
+    verb: "asks",
+    age: "15 m",
+    title: "Verify exponential backoff timing matches API guide",
+    short: "Verify backoff timing matches API guide",
+    act: "Review",
+    answerer: "Priya Nair",
+  },
 };
 
 export const servedReleased: ReadonlySet<string> = new Set(["space_pages"]);
@@ -273,6 +467,10 @@ export const servedScenes: Record<string, Scene> = {
   "served-compare": compareV2Scene,
   "served-rework": reworkCurrentScene,
   "served-check-error": checkErrorScene,
+  "served-decline-duplicate": declineDuplicateScene,
+  "served-already-decided": alreadyDecidedScene,
+  "served-version-changed": versionChangedSceneV1,
+  "served-own-party-contributor": ownPartyContributorScene,
 };
 
 const doneMarkdown = `## What changed
@@ -767,6 +965,12 @@ export const servedContent: Partial<
     },
   },
   "served-check-error": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-decline-duplicate": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-already-decided": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-version-changed": { delivered: { markdown: reviewGuideMarkdown } },
+  "served-own-party-contributor": {
+    delivered: { markdown: reviewGuideMarkdown },
+  },
 };
 
 const viewerMultiTested: readonly Tested[] = [
@@ -1047,6 +1251,23 @@ export function servedChoiceSnapshot(
       content: servedContent["served-rework"] ?? {},
     };
   }
+  if (state === "served-version-changed" && choiceKey === "saved:2") {
+    return {
+      scene: versionChangedSceneV2,
+      version: 2,
+      tested: viewerMultiTested.slice(0, 2),
+      verifiedCount: "1 of 2 checked",
+      details: {
+        next: "Publish updated sidebar accessibility guide.",
+        decisions: ["Re-ran keyboard navigation order check across tabs."],
+        deadEnds: [],
+        notes: [],
+      },
+      taskRecord: { attempt: 2, started: "Nov 25", ended: "Nov 25" },
+      earlierVerdicts: [],
+      content: { delivered: { markdown: reviewGuideMarkdown } },
+    };
+  }
   return undefined;
 }
 
@@ -1076,6 +1297,8 @@ export function servedSample<T extends object>(
   canRequestReview?: boolean;
   canDecideResult?: boolean;
   resultChoices?: readonly ResultChoice[];
+  liveResult?: LiveTaskResultBinding;
+  acceptanceAuthority?: string;
 } {
   if (!Object.hasOwn(servedScenes, state)) return sample;
   const tab: TabId =
@@ -1090,7 +1313,13 @@ export function servedSample<T extends object>(
   const isViewer = state === "served-viewer" || state === "served-viewer-panel";
   const isPanel =
     state === "served-viewer-panel" || state === "served-panel-no-reviewer";
+  const isVerdictStory =
+    state === "served-decline-duplicate" ||
+    state === "served-already-decided" ||
+    state === "served-version-changed" ||
+    state === "served-own-party-contributor";
   const compareV2 = servedChoiceSnapshot("served-compare", "saved:2");
+  const sceneForState = servedScenes[state];
   return {
     ...sample,
     layout: isPanel ? ("panel" as const) : ("page" as const),
@@ -1105,10 +1334,26 @@ export function servedSample<T extends object>(
     canAct:
       state === "served-check-error" ||
       state === "served-rework" ||
-      state === "served-compare",
-    canAccept: false,
+      state === "served-compare" ||
+      isVerdictStory,
+    canAccept: isVerdictStory && state !== "served-own-party-contributor",
+    canAnswer: isVerdictStory,
     canRequestReview: false,
-    canDecideResult: false,
+    canDecideResult: isVerdictStory,
+    nameVerdictVersion: isVerdictStory ? true : undefined,
+    acceptanceAuthority:
+      state === "served-own-party-contributor"
+        ? "An owner or admin of Crew launch may accept it."
+        : undefined,
+    liveResult:
+      isVerdictStory && sceneForState
+        ? {
+            spaceId: sceneForState.spaceId,
+            taskId: sceneForState.id,
+            version: 1,
+            reviewRevision: 0,
+          }
+        : undefined,
     canCancelTask: Boolean(servedCancels[state]),
     mode: servedCancels[state] ? ("cancel" as const) : ("ask" as const),
     chapter: servedOutlines[state]?.open,
@@ -1129,14 +1374,16 @@ export function servedSample<T extends object>(
           ? reworkV1Tested
           : state === "served-check-error"
             ? checkErrorTested
-            : [],
+            : isVerdictStory
+              ? viewerMultiTested.slice(0, 2)
+              : [],
     verifiedCount: isViewer
       ? "1 of 4 checked"
       : state === "served-compare"
         ? compareV2?.verifiedCount
         : state === "served-rework"
           ? "0 of 1 checked"
-          : state === "served-check-error"
+          : state === "served-check-error" || isVerdictStory
             ? "1 of 2 checked"
             : undefined,
     earlierTested: [],
