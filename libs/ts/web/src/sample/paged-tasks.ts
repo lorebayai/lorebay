@@ -32,12 +32,14 @@ export function usePagedTasks(
   tasks: readonly Task[],
   address: TasksListAddress,
   reader: string,
+  readerId?: string,
 ): Pick<TasksListViewProps, "tasks" | "served" | "filterFields"> {
   const { query, sort, filters } = address;
   const matching = orderedTasks(
     tasks,
     { query, sort, filters: { ...filters, group: [] } },
     reader,
+    readerId,
   );
   const totals = JSON.stringify(
     Object.fromEntries(

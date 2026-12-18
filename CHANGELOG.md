@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- A space's Files page now shows its latest results, opens All files
+  (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
+  stored file pages, renders recorded link cards at `.../files/F-<n>`, and
+  serves signed-in file downloads through `/web/downloads/<id>`.
 - Notification settings and signed-out unsubscribe over HTTP:
   `lorebay_notifications::settings_routes()` serves `GET` and `PATCH`
   `/v1/me/notification-settings` across both listeners (checking bearer
@@ -54,6 +58,9 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking (Library):** `lorebay_notifications::consumers` now takes
   `(registry, settings, instances)` and `lorebay_notifications::jobs` now takes
   `(registry, settings, bus, digest_timer)`.
+- The Tasks list shows the `To review` and `Returned` groups from live task
+  summaries, displaying each review request's wait age, longest group wait,
+  returned reasons, and paginated disclosure beyond two rows.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
@@ -94,6 +101,7 @@ that depends on a crate under `libs/rust/` can observe.
   single or bulk agent disconnection, alongside the 4-group status model
   (`Waiting on you`, `Quiet`, `Working`, `Idle`) and the plain `SetupCard`
   empty state.
+
 - **Breaking (Web API, OpenAPI, MCP, Library):**
   `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
   `upload_file` completion responses include `task_id` so `PostToolUse` tracks

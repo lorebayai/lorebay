@@ -483,3 +483,47 @@ export const SelectedTaskPromptCopyRefused: Story = {
     ).toHaveTextContent(/Start a new task linked to/u);
   },
 };
+
+export const ToReviewAndReturned: Story = {
+  name: "To review and Returned",
+  args: { state: "reviews-returned" },
+};
+
+export const ToReviewAndReturnedPhone: Story = {
+  name: "To review and Returned on a phone",
+  args: { state: "reviews-returned", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ToReviewSingleQueue: Story = {
+  name: "To review, single queue",
+  args: { state: "reviews-single" },
+};
+
+export const ToReviewSingleQueuePhone: Story = {
+  name: "To review, single queue on a phone",
+  args: { state: "reviews-single", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LongReturnedReason: Story = {
+  name: "Long returned reason",
+  args: { state: "reviews-long-reason" },
+};
+
+export const LongReturnedReasonPhone: Story = {
+  name: "Long returned reason on a phone",
+  args: { state: "reviews-long-reason", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MoreThanTwentyReviews: Story = {
+  name: "More than twenty reviews",
+  args: { state: "reviews-41" },
+};
+
+export const MoreThanTwentyReviewsPhone: Story = {
+  name: "More than twenty reviews on a phone",
+  args: { state: "reviews-41", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

@@ -26,6 +26,7 @@ import {
   longAge,
   stylesFor,
 } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import { quietWords } from "./tasks-data";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
@@ -279,10 +280,28 @@ function taskStatus(
   }
 }
 
+const emptyDuplicates: ReadonlySet<string> = new Set();
+
+interface TaskFileOptions {
+  duplicateNames?: ReadonlySet<string>;
+  fileHref?: (name: string) => string | undefined;
+  fileThumbnail?: (file: {
+    id: string;
+    key: string;
+    file_name: string;
+  }) => string | undefined;
+  downloadUrl?: (fileId: string) => FileRecord["download"];
+}
+
 function taskFile(
   file: TaskFile,
   task: TaskDetail,
-  downloadUrl?: (fileId: string) => FileRecord["download"],
+  {
+    duplicateNames,
+    fileHref,
+    fileThumbnail,
+    downloadUrl,
+  }: TaskFileOptions = {},
 ): FileRecord {
   const record = {
     id: file.id,
@@ -301,11 +320,18 @@ function taskFile(
       url: address,
     };
   }
+  const targetPath = spaceFileTargetPath(
+    { key: file.key, name: `${task.key}/${file.file_name}` },
+    duplicateNames ?? emptyDuplicates,
+  );
+  const kind = fileNameKind(file.file_name);
   return {
     ...record,
     title: file.file_name,
     filename: file.file_name,
-    kind: fileNameKind(file.file_name),
+    href: fileHref?.(targetPath),
+    thumbnail: kind === "image" ? fileThumbnail?.(file) : undefined,
+    kind,
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
     summary: file.summary,
@@ -612,6 +638,8 @@ export function projectTask(
     clock,
     checkpoints,
     result,
+    fileHref,
+    fileThumbnail,
     waitingRequest,
     taskHref,
     downloadUrl,
@@ -622,6 +650,12 @@ export function projectTask(
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
     result: TaskResult | null;
+    fileHref?: (name: string) => string | undefined;
+    fileThumbnail?: (file: {
+      id: string;
+      key: string;
+      file_name: string;
+    }) => string | undefined;
     waitingRequest?: TaskRequestDetail;
     taskHref?: string;
     downloadUrl?: (fileId: string) => FileRecord["download"];
@@ -666,6 +700,19 @@ export function projectTask(
   const actors: Record<string, TaskActor> = Object.fromEntries(
     agents.map((name) => [name, { agent: true }]),
   );
+  const duplicateNames = duplicateStoredFileNames(
+    task.files.map((file) =>
+      "link" in file
+        ? { name: "", link: file.link }
+        : { name: `${task.key}/${file.file_name}` },
+    ),
+  );
+  const fileOptions: TaskFileOptions = {
+    duplicateNames,
+    fileHref,
+    fileThumbnail,
+    downloadUrl,
+  };
   const historyLocations = projectHistoryLocations(doneResult, checkpoints);
   return {
     scene,
@@ -680,8 +727,8 @@ export function projectTask(
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: doneResult
-      ? deliverableFiles(doneResult.deliverables, task.files, task, downloadUrl)
-      : task.files.map((file) => taskFile(file, task, downloadUrl)),
+      ? deliverableFiles(doneResult.deliverables, task.files, task, fileOptions)
+      : task.files.map((file) => taskFile(file, task, fileOptions)),
     tested: doneResult ? projectTested(doneResult.verified, agent, clock) : [],
     confidence: doneResult?.confidence
       ? {
@@ -766,7 +813,7 @@ function deliverableFiles(
   deliverables: TaskResult["deliverables"],
   taskFiles: readonly TaskFile[],
   task: TaskDetail,
-  downloadUrl?: (fileId: string) => FileRecord["download"],
+  options: TaskFileOptions = {},
 ): FileRecord[] {
   const byId = new Map(taskFiles.map((file) => [file.id, file]));
   return deliverables.map((item) => {
@@ -791,7 +838,7 @@ function deliverableFiles(
       };
     }
     const existing = byId.get(item.id);
-    if (existing) return taskFile(existing, task, downloadUrl);
+    if (existing) return taskFile(existing, task, options);
     if ("link" in item && item.link) {
       const { address, title } = item.link;
       return {
@@ -806,18 +853,32 @@ function deliverableFiles(
         url: address,
       };
     }
+    const kind = fileNameKind(item.title);
+    const targetPath = spaceFileTargetPath(
+      item,
+      options.duplicateNames ?? emptyDuplicates,
+    );
     return {
       id: item.id,
       spaceId: task.space.id,
       taskId: task.task_id,
       title: item.title,
       filename: item.title,
-      kind: fileNameKind(item.title),
+      href: options.fileHref?.(targetPath),
+      thumbnail:
+        kind === "image"
+          ? options.fileThumbnail?.({
+              id: item.id,
+              key: item.key,
+              file_name: item.title,
+            })
+          : undefined,
+      kind,
       group: item.role === "requested" ? "review" : "support",
       size: item.size ?? undefined,
       summary: item.summary ?? "",
       extracted: item.scanned,
-      download: downloadUrl?.(item.id),
+      download: options.downloadUrl?.(item.id),
     };
   });
 }

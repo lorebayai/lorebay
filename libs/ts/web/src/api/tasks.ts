@@ -26,6 +26,13 @@ export const taskStates = [
 
 const taskFlags = z.array(z.object({ kind: z.string(), words: z.string() }));
 
+const taskReviewState = z.enum([
+  "accepted",
+  "changes_requested",
+  "declined",
+  "unreviewed",
+]);
+
 const parentTask = z.object({ task_id: z.string(), key: z.string() });
 const taskWaitingRequest = z.object({
   id: z.string(),
@@ -40,6 +47,12 @@ const taskSummary = z.object({
   key: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
+  attempt: z.number().int().positive(),
+  review: taskReviewState.nullable().optional(),
+  review_words: z.string().nullable(),
+  review_reason: z.string().nullable(),
+  review_revision: z.number().int().nonnegative().nullable(),
+  review_request: taskWaitingRequest.nullable().optional(),
   state_reason: z.string().nullable(),
   state_changed_at: z.string(),
   group: z.enum(taskGroupNames).nullable(),
@@ -52,7 +65,6 @@ const taskSummary = z.object({
   planner_agent_name: z.string().nullable(),
   last_activity_at: z.string(),
   flags: taskFlags,
-  review_request: taskWaitingRequest.nullable().optional(),
   waiting_request: taskWaitingRequest.nullish(),
   latest_checkpoint: z
     .object({ headline: z.string(), at: z.string() })
@@ -268,6 +280,8 @@ const taskDetail = z.object({
   task_id: z.string(),
   title: z.string(),
   state: z.enum(taskStates),
+  review: taskReviewState.nullable().optional(),
+  review_request: taskWaitingRequest.nullable().optional(),
   person: z.string(),
   person_id: z.string(),
   agent_id: z.string().nullable(),

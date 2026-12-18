@@ -38,6 +38,12 @@
     var(--color-agent-tint-1)
   );
 }
+.thumbnail[data-variant="kind"] {
+  --thumbnail-fill: light-dark(
+    var(--color-surface),
+    var(--color-surface-overlay)
+  );
+}
 
 .text {
   display: block;
@@ -600,4 +606,18 @@
   block-size: 100%;
   aspect-ratio: auto;
   border-radius: var(--radius-sm);
+}
+
+.thumbnail[data-fit="wide"] :is(.unavailable, .kind) {
+  padding: clamp(10px, 3.5cqw, 14px) clamp(12px, 4.5cqw, 18px);
+}
+
+.thumbnail[data-fit="wide"] .kind .glyph {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.thumbnail[data-fit="wide"] .kind .extension {
+  font-size: clamp(13px, 5cqw, 18px);
 }

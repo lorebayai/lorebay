@@ -23,7 +23,7 @@
 
 @media (width < 640px), (height <= 640px) and (pointer: coarse) {
   .pageHeader.pageHeader {
-    padding-block-start: var(--space-2xs);
+    padding-block-start: var(--space-sm);
   }
 }
 
@@ -40,7 +40,7 @@
 
 @media (width < 640px), (height <= 640px) and (pointer: coarse) {
   .loadingHeader.loadingHeader {
-    padding-block-start: var(--space-2xs);
+    padding-block-start: var(--space-sm);
   }
 }
 
