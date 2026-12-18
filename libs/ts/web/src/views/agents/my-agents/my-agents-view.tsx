@@ -13,7 +13,6 @@ import {
 } from "@lorebay/ui/connected-tools";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
-import { AgentPromptCopy } from "../join-prompt/join-view";
 import { DialogTitle } from "@lorebay/ui/dialog";
 import { Delayed } from "@lorebay/ui/delayed";
 import { Dock } from "@lorebay/ui/dock";
@@ -24,6 +23,7 @@ import {
 } from "@lorebay/ui/filter-bar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import {
   ReturnedAndFailed,
   type ReturnedAndFailedProps,
@@ -59,6 +59,7 @@ import {
   FrameWebBase,
   type AppFrameProps,
 } from "../../../shell/app-frame";
+import { FrameContext } from "../../../shell/frame-context";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { NoListMatches, OfflineNotice } from "../../../shell/state-view";
 import {
@@ -155,6 +156,7 @@ export interface MyAgentsViewProps {
   empty?: Empty;
   history?: readonly (AgentRecord & { historyLine: string })[];
   historyOpen?: boolean;
+  onOpenHistory?: (record: AgentRecord) => void;
   onDisconnectAll?: () => void;
   disconnect?: DisconnectSelection;
   viewerNote?: string;
@@ -171,6 +173,22 @@ export interface MyAgentsViewProps {
   myAgentsSetupLine?: ReactNode;
   agentRefusalEnd?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
+}
+
+function rowMeta(record: AgentRecord): string | undefined {
+  const parts: string[] = [];
+  if (record.spaces.length) {
+    parts.push(
+      record.spaces.map(({ name, role }) => `${name} (${role})`).join(", "),
+    );
+  }
+  if (record.privateSpaces) {
+    parts.push(
+      `${String(record.privateSpaces)} ${record.privateSpaces === 1 ? "private space" : "private spaces"}`,
+    );
+  }
+  if (record.connectionLabel) parts.push(record.connectionLabel);
+  return parts.length ? parts.join("\u00a0· ") : undefined;
 }
 
 function RosterRow({
@@ -210,6 +228,7 @@ function RosterRow({
         tone: statusTones[record.status],
       }}
       line={line}
+      meta={rowMeta(record)}
       sponsor={record.sponsor}
       activity={!readOnly ? record.activity : undefined}
       phone={phone}
@@ -225,22 +244,26 @@ function RosterRow({
 
 function AgentSetup({
   namespace,
+  setupSpace,
   phone,
   join,
   empty,
   offline,
   hasSpaces,
+  viewerOnly,
   onJoin,
   onNavigate,
   setupLine,
   setupCardLine,
 }: {
   namespace: string;
+  setupSpace?: string;
   phone: boolean;
   join?: MyAgentsViewProps["join"];
   empty?: Empty;
   offline: boolean;
   hasSpaces: boolean;
+  viewerOnly: boolean;
   onJoin: () => void;
   onNavigate: RouteNavigation["onNavigate"];
   setupLine?: ReactNode;
@@ -248,7 +271,7 @@ function AgentSetup({
 }) {
   const sampleHeading = useRef<HTMLHeadingElement>(null);
   const lined = filled(setupLine);
-  if (!lined && !join && hasSpaces)
+  if (!lined && viewerOnly && hasSpaces)
     return <p>Your agents can only read in {namespace}.</p>;
   return (
     <section className={styles.setup} aria-label="Set up your agent">
@@ -283,6 +306,19 @@ function AgentSetup({
           offline={offline}
           primary
         />
+      ) : hasSpaces ? (
+        <div className={styles.setupCardEnd}>
+          <SetupCard
+            plain
+            step="connect"
+            data={{
+              tool: "your tool",
+              space: setupSpace ?? namespace,
+              agent: "Your agent",
+            }}
+            setupCardLine={setupCardLine}
+          />
+        </div>
       ) : (
         <Card className={styles.setupCard}>
           <h2>
@@ -495,6 +531,7 @@ export function MyAgentsView({
   empty,
   history = [],
   historyOpen,
+  onOpenHistory,
   onDisconnectAll,
   disconnect,
   viewerNote,
@@ -513,6 +550,7 @@ export function MyAgentsView({
   setupCardLine,
 }: MyAgentsViewProps) {
   const webBase = useContext(FrameWebBase);
+  const outerFrame = Boolean(useContext(FrameContext));
   const rosterHeading = useId();
   const rosterId = useId();
   const {
@@ -547,6 +585,7 @@ export function MyAgentsView({
   }, [selection]);
 
   function inFrame(content: ReactNode, footer?: ReactNode) {
+    if (outerFrame) return content;
     return (
       <AppFrame
         {...frame}
@@ -636,8 +675,9 @@ export function MyAgentsView({
   );
   const namespaceLinks = !routeIsVisible(navigation, "my_agents")
     ? []
-    : namespaceKind === "org"
-      ? username && personalAgents > 0
+    : otherNamespaces !== undefined
+      ? otherNamespaces.filter(({ count }) => count > 0)
+      : namespaceKind === "org" && username && personalAgents > 0
         ? [
             {
               slug: username,
@@ -645,8 +685,7 @@ export function MyAgentsView({
               count: personalAgents,
             },
           ]
-        : []
-      : (otherNamespaces?.filter(({ count }) => count > 0) ?? []);
+        : [];
   const showGroups = sponsoredCount >= 6;
   const narrowed =
     search.trim() !== "" ||
@@ -751,9 +790,39 @@ export function MyAgentsView({
           count: matchingAgents(records, { [id]: [option.value] }, "").length,
         })),
       }));
-  const statusOptions = (page?.filters ?? blocks).find(
+  const rawStatusOptions = (page?.filters ?? blocks).find(
     ({ id }) => id === "status",
   )?.options;
+  const statusOptions = rawStatusOptions
+    ? (() => {
+        const waitingOn = rawStatusOptions.find(
+          ({ value }) => value === "waiting_on",
+        );
+        if (!waitingOn) {
+          return rawStatusOptions.map((option) => ({
+            ...option,
+            filterValues: [option.value],
+          }));
+        }
+        return rawStatusOptions.flatMap((option) => {
+          if (option.value === "waiting_on") return [];
+          if (option.value === "working") {
+            const count =
+              option.count !== undefined || waitingOn.count !== undefined
+                ? (option.count ?? 0) + (waitingOn.count ?? 0)
+                : undefined;
+            return [
+              {
+                ...option,
+                count,
+                filterValues: ["waiting_on", "working"],
+              },
+            ];
+          }
+          return [{ ...option, filterValues: [option.value] }];
+        });
+      })()
+    : undefined;
 
   function decisionFor(record: AgentRecord) {
     const request = record.request;
@@ -786,42 +855,53 @@ export function MyAgentsView({
         setDetailFocus(trigger ? { trigger, fallbackId: openerId } : undefined);
         onSelection({ kind: "agent", id: record.id });
       };
-      const failedRecovery =
-        !phone && record.status === "Failed"
-          ? actionsFor?.(record.id)?.retryPrompt
-          : undefined;
+      const disconnectAction = actionsFor?.(record.id)?.disconnect;
+      const row = (
+        <RosterRow
+          record={record}
+          phone={phone}
+          expandedRequest={!phone && (current || Boolean(undo))}
+          selected={current || shown?.id === record.id}
+          requestOpen={opensRequest ? current : undefined}
+          openerId={openerId}
+          onDetails={opensRequest && canOpenAgent ? openDetails : undefined}
+          onOpen={
+            opensRequest || canOpenAgent
+              ? () => {
+                  if (current) close();
+                  else if (opensRequest)
+                    onSelection({ kind: "request", id: request.id });
+                  else openDetails();
+                }
+              : undefined
+          }
+        />
+      );
       return (
         <li key={`agent:${record.id}`} data-roster-row>
-          <RosterRow
-            record={record}
-            phone={phone}
-            expandedRequest={!phone && (current || Boolean(undo))}
-            selected={current || shown?.id === record.id}
-            requestOpen={opensRequest ? current : undefined}
-            openerId={openerId}
-            onDetails={opensRequest && canOpenAgent ? openDetails : undefined}
-            onOpen={
-              opensRequest || canOpenAgent
-                ? () => {
-                    if (current) close();
-                    else if (opensRequest)
-                      onSelection({ kind: "request", id: request.id });
-                    else openDetails();
+          {disconnectAction ? (
+            <div className={styles.rowShell}>
+              {row}
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      className={styles.rowMenu}
+                      icon={Ellipsis}
+                      label={`More actions for ${record.name}`}
+                      disabled={offline}
+                    />
                   }
-                : undefined
-            }
-          />
-          {failedRecovery && (
-            <div className={styles.failedRecovery}>
-              <p>{record.outcome ?? record.line}</p>
-              <AgentPromptCopy
-                size={size}
-                variant="ghost"
-                text={failedRecovery}
-                label="Copy a prompt to retry"
-                disabled={offline}
-              />
+                />
+                <MenuContent align="end">
+                  <MenuItem disabled={offline} onSelect={disconnectAction}>
+                    Disconnect {record.name}…
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
             </div>
+          ) : (
+            row
           )}
           {record.refusal && (
             <div className={styles.failedRecovery}>
@@ -994,7 +1074,11 @@ export function MyAgentsView({
   ) : null;
 
   const dock =
-    phone && !noAgents && !selection && (waiting || (join && !offline)) ? (
+    outerFrame ||
+    !phone ||
+    noAgents ||
+    selection ||
+    !(waiting || (join && !offline)) ? null : (
       <div ref={joinDock}>
         <Dock
           variant="compact"
@@ -1026,12 +1110,22 @@ export function MyAgentsView({
           }}
         />
       </div>
-    ) : null;
+    );
+
+  const hasAside = !phone && Boolean(pane || (!noAgents && join));
+  const viewerOnly =
+    Boolean(viewerNote) ||
+    (spaces.length > 0 &&
+      spaces.every(({ role }) => role.toLowerCase() === "viewer"));
+  const setupSpace = spaces.find(
+    ({ role }) => role.toLowerCase() !== "viewer",
+  )?.name;
 
   return inFrame(
     <section
       className={styles.workspace}
       data-empty={(noAgents && !pane) || undefined}
+      data-single={!hasAside || undefined}
       data-phone={phone || undefined}
       data-grouped-roster={showGroups || undefined}
       aria-label="My agents"
@@ -1095,7 +1189,10 @@ export function MyAgentsView({
                 size={size}
                 variant="ghost"
                 disabled={offline}
-                onClick={onDisconnectAll}
+                onClick={() => {
+                  setMore(false);
+                  onDisconnectAll();
+                }}
               >
                 Disconnect all in {namespace}…
               </Button>
@@ -1139,6 +1236,7 @@ export function MyAgentsView({
         {noAgents ? (
           <AgentSetup
             namespace={namespace}
+            setupSpace={setupSpace}
             phone={phone}
             empty={
               empty && {
@@ -1166,6 +1264,7 @@ export function MyAgentsView({
             join={join}
             offline={offline}
             hasSpaces={spaces.length > 0}
+            viewerOnly={viewerOnly}
             onJoin={openJoin}
             onNavigate={frame.onNavigate}
             setupLine={myAgentsSetupLine}
@@ -1200,33 +1299,41 @@ export function MyAgentsView({
                     className={styles.counts}
                     aria-label="Agent counts by status"
                   >
-                    {statusOptions.map(({ value, label = value, count }) => {
-                      const selected = filters.status?.includes(value) ?? false;
-                      return (
-                        <Button
-                          key={value}
-                          className={styles.countButton}
-                          size={size}
-                          aria-pressed={selected}
-                          onClick={() => {
-                            onFilters({
-                              ...filters,
-                              status: selected
-                                ? (filters.status ?? []).filter(
-                                    (key) => key !== value,
-                                  )
-                                : [value],
-                            });
-                          }}
-                        >
-                          <span className={styles.countChip} data-mark={value}>
-                            {count === undefined
-                              ? label
-                              : `${String(count)} ${label.toLocaleLowerCase()}`}
-                          </span>
-                        </Button>
-                      );
-                    })}
+                    {statusOptions.map(
+                      ({ value, label = value, count, filterValues }) => {
+                        const selected = filterValues.some(
+                          (key) => filters.status?.includes(key) ?? false,
+                        );
+                        return (
+                          <Button
+                            key={value}
+                            className={styles.countButton}
+                            size={size}
+                            aria-pressed={selected}
+                            onClick={() => {
+                              const filterSet = new Set(filterValues);
+                              onFilters({
+                                ...filters,
+                                status: selected
+                                  ? (filters.status ?? []).filter(
+                                      (key) => !filterSet.has(key),
+                                    )
+                                  : filterValues,
+                              });
+                            }}
+                          >
+                            <span
+                              className={styles.countChip}
+                              data-mark={value}
+                            >
+                              {count === undefined
+                                ? label
+                                : `${String(count)} ${label.toLocaleLowerCase()}`}
+                            </span>
+                          </Button>
+                        );
+                      },
+                    )}
                   </div>
                 )}
               </div>
@@ -1286,7 +1393,15 @@ export function MyAgentsView({
                       variant="roster"
                       agent={record}
                       line={record.historyLine}
+                      meta={rowMeta(record)}
                       phone={phone}
+                      onOpen={
+                        canOpenAgent && onOpenHistory
+                          ? () => {
+                              onOpenHistory(record);
+                            }
+                          : undefined
+                      }
                       action={
                         record.bringBack && (
                           <Button
@@ -1315,7 +1430,11 @@ export function MyAgentsView({
             onNoMatch={focusControls}
           />
         )}
-        {receipt && <p role="status">{receipt}</p>}
+        {receipt && (
+          <p className={styles.note} role="status">
+            {receipt}
+          </p>
+        )}
       </div>
       {!phone && (pane || (!noAgents && joinCard)) && (
         <aside

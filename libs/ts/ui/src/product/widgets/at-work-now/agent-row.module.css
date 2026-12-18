@@ -161,6 +161,24 @@ button.agentRow {
     fit-content(47%);
 }
 
+.agentRow[data-meta] {
+  grid-template-rows: auto auto auto;
+}
+
+.agentRow[data-meta]
+  :is(.rosterFace, .rosterMark, .todayFigure, .rosterChevron) {
+  grid-row: 1 / -1;
+}
+
+.rosterMeta {
+  grid-column: 2;
+  grid-row: 3;
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
 .rosterFace {
   grid-column: 1;
   grid-row: 1 / 3;
@@ -253,7 +271,8 @@ button.agentRow {
   grid-row: 1;
 }
 
-.agentRow[data-phone]:not([data-plain]) .rosterLine {
+.agentRow[data-phone]:not([data-plain]) .rosterLine,
+.agentRow[data-phone]:not([data-plain]) .rosterMeta {
   grid-column: 2 / 5;
 }
 
@@ -320,7 +339,8 @@ button.agentRow {
     grid-row: 1;
   }
 
-  .agentRow:not([data-plain], [data-history]) .rosterLine {
+  .agentRow:not([data-plain], [data-history]) .rosterLine,
+  .agentRow:not([data-plain], [data-history]) .rosterMeta {
     grid-column: 2 / 5;
   }
 }
@@ -331,7 +351,9 @@ button.agentRow {
   }
 
   .agentRow:not([data-plain], [data-history]) .rosterLine,
-  .agentRow[data-phone]:not([data-plain]) .rosterLine {
+  .agentRow:not([data-plain], [data-history]) .rosterMeta,
+  .agentRow[data-phone]:not([data-plain]) .rosterLine,
+  .agentRow[data-phone]:not([data-plain]) .rosterMeta {
     grid-column: 2 / 4;
   }
 
@@ -367,14 +389,25 @@ button.agentRow {
   }
 
   .agentRow:not([data-plain]) .rosterLine,
-  .agentRow[data-phone]:not([data-plain]) .rosterLine {
+  .agentRow:not([data-plain]) .rosterMeta,
+  .agentRow[data-phone]:not([data-plain]) .rosterLine,
+  .agentRow[data-phone]:not([data-plain]) .rosterMeta {
     grid-column: 2;
+  }
+
+  .agentRow:not([data-plain]) .rosterLine,
+  .agentRow[data-phone]:not([data-plain]) .rosterLine {
     grid-row: 3;
+  }
+
+  .agentRow:not([data-plain]) .rosterMeta,
+  .agentRow[data-phone]:not([data-plain]) .rosterMeta {
+    grid-row: 4;
   }
 
   .agentRow:not([data-plain]) .todayFigure {
     grid-column: 2;
-    grid-row: 4;
+    grid-row: 5;
     inline-size: min(52px, 100%);
   }
 

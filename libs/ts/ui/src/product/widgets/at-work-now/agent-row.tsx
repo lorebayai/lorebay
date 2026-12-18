@@ -91,6 +91,7 @@ type AgentRowProps = {
   | {
       variant: "roster";
       line?: string;
+      meta?: ReactNode;
       sponsor?: string;
       vendor?: string;
       activity?: AgentActivity;
@@ -167,6 +168,7 @@ export function AgentRow(props: AgentRowProps) {
 
   const {
     line,
+    meta,
     sponsor,
     vendor,
     activity,
@@ -190,6 +192,7 @@ export function AgentRow(props: AgentRowProps) {
           {line}
         </span>
       )}
+      {meta && <span className={styles.rosterMeta}>{meta}</span>}
       {activity && <Writes {...activity} />}
       {onOpen && !onDetails && (
         <ChevronRight
@@ -206,6 +209,7 @@ export function AgentRow(props: AgentRowProps) {
     "data-selected": (!onDetails && selected) || undefined,
     "data-split": Boolean(onDetails) || undefined,
     "data-figure": Boolean(activity?.points.length) || undefined,
+    "data-meta": Boolean(meta) || undefined,
     "data-plain": status == null || undefined,
     "data-wrap-line": props.wrapLine || undefined,
     "data-history": action != null || undefined,

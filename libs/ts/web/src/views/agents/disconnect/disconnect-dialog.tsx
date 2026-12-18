@@ -15,7 +15,9 @@ import {
 type Work = {
   goals?: readonly string[];
   working?: readonly string[];
+  workingCount?: number;
   planned?: readonly string[];
+  plannedCount?: number;
   requests?: number;
 };
 
@@ -69,18 +71,30 @@ function targetKey(subject: DisconnectSubject) {
 }
 
 function workSummary(work?: Work): ConfirmDialogSection[] {
-  const future = (labels: readonly string[]) =>
-    `${String(labels.length)}${labels.length <= 4 ? `: ${labels.join(", ")}` : ""}`;
+  const future = (count: number, labels: readonly string[]) => {
+    if (!labels.length || labels.length > 4) return String(count);
+    const shown = labels.join(", ");
+    const hidden = count - labels.length;
+    if (hidden <= 0) return `${String(count)}: ${shown}`;
+    return `${String(count)}: ${shown} (${String(hidden)} in ${hidden === 1 ? "a private space" : "private spaces"})`;
+  };
   const tasks = work?.working ?? [];
+  const workingCount = work?.workingCount ?? tasks.length;
   const planned = work?.planned ?? [];
+  const plannedCount = work?.plannedCount ?? planned.length;
   const goals = work?.goals ?? [];
   const requests = work?.requests ?? 0;
   const effects = [
-    ...(tasks.length
-      ? [["Working tasks canceled", future(tasks)] as const]
+    ...(workingCount
+      ? [["Working tasks canceled", future(workingCount, tasks)] as const]
       : []),
-    ...(planned.length
-      ? [["Planned tasks returned for other agents", future(planned)] as const]
+    ...(plannedCount
+      ? [
+          [
+            "Planned tasks returned for other agents",
+            future(plannedCount, planned),
+          ] as const,
+        ]
       : []),
     ...(requests ? [["Requests withdrawn", String(requests)] as const] : []),
   ];
@@ -143,6 +157,7 @@ function DisconnectConfirmation({
   const [dialog, setDialog] = useState<{
     open: boolean;
     phase: "ready" | "saving" | "refused";
+    error?: string;
   }>({ open, phase: "ready" });
   if (dialog.open !== open) setDialog({ open, phase: "ready" });
 
@@ -161,10 +176,14 @@ function DisconnectConfirmation({
     setDialog({ open, phase: "saving" });
     try {
       await onConfirm();
-    } catch {
+    } catch (error) {
       if (active.current === intent) {
         intent.accepted = false;
-        setDialog({ open, phase: "refused" });
+        const errorMessage =
+          error instanceof Error && error.message.trim()
+            ? error.message.trim()
+            : undefined;
+        setDialog({ open, phase: "refused", error: errorMessage });
       }
       return;
     }
@@ -213,7 +232,9 @@ function DisconnectConfirmation({
       }}
       description={
         dialog.phase === "refused" ? (
-          <span role="alert">Couldn’t disconnect. Try again.</span>
+          <span role="alert">
+            {dialog.error ?? "Couldn’t disconnect. Try again."}
+          </span>
         ) : undefined
       }
       sections={

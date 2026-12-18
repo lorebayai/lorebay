@@ -47,7 +47,6 @@ import styles from "./agent-detail.module.css";
 export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   "Waiting on you": "waiting",
   Working: "working",
-  Failed: "failed",
 };
 
 function AgentWorkLink({
@@ -135,7 +134,6 @@ export type AgentViewRecord = {
   signInHistory?: readonly { id: string; name: string; detail: string }[];
   prompts?: readonly Command[];
   options?: readonly Command[];
-  retryPrompt?: string;
   followUpPrompt?: string;
   workPromptLink?: { label: string; href: string };
   onAddSpace?: () => void;
@@ -255,7 +253,7 @@ function AgentRecordCards({
   const { identity, waiting } = record;
   const request = identity.request;
   const inline = request && inlineAgentRequest(request);
-  const prompt = record.retryPrompt ?? record.followUpPrompt;
+  const prompt = record.followUpPrompt;
   const workPromptHref =
     identity.task &&
     allowedRouteHref(base, navigation, record.workPromptLink?.href, "task", {
@@ -342,11 +340,7 @@ function AgentRecordCards({
               <AgentPromptCopy
                 variant="ghost"
                 text={prompt}
-                label={
-                  record.retryPrompt
-                    ? "Copy a prompt to retry"
-                    : "Copy a follow-up prompt"
-                }
+                label="Copy a follow-up prompt"
               />
               {record.workPromptLink && workPromptHref && (
                 <Button
@@ -590,12 +584,7 @@ function AgentRecordFacts({
   } = record;
   const readOnly = record.connection === "read-only";
   const size = phone ? "touch" : "lg";
-  const followUp =
-    status === "Failed"
-      ? actions.retryPrompt
-      : status === "Quiet"
-        ? actions.followUpPrompt
-        : undefined;
+  const followUp = status === "Quiet" ? actions.followUpPrompt : undefined;
 
   const facts: Fact[] = [];
   if (usage) {
@@ -633,11 +622,7 @@ function AgentRecordFacts({
       value: (
         <AgentPromptCopy
           text={followUp}
-          label={
-            status === "Failed"
-              ? "Copy a prompt to retry"
-              : `Copy a prompt for ${name}`
-          }
+          label={`Copy a prompt for ${name}`}
           size={size}
           variant="ghost"
           disabled={offline}

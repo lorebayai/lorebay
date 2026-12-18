@@ -264,12 +264,12 @@ export const sampleRoster = [
     harness: "codex",
     vendor: "Codex",
     tone: "tint-3",
-    status: "Failed",
+    status: "Waiting on another person",
+    statusLabel: "Waiting on Priya",
     line: "Supplier receipts",
     connection: "live",
     spaces: [ops],
     task: supplierReceipts,
-    outcome: "The receipt won’t open.",
     signsIn: [{ id: "codex", tool: "Codex", used: "3 h ago" }],
     activity: activity([1, 0, 3, 1, 0, 0]),
     spendToday: "Reports stopped 3 h ago",
@@ -457,16 +457,6 @@ export function rosterSample(mode: string): AgentRecord[] {
           }
         : item,
     );
-  if (mode === "closing")
-    return records.map((item) =>
-      item.id === moss.id
-        ? {
-            ...item,
-            status: "Closing",
-            line: "Finishing the launch link check",
-          }
-        : item,
-    );
   if (mode !== "worst-case") return [...records];
 
   const bases = [moss, cedar, tern, briar] as const;
@@ -496,10 +486,6 @@ export function stopPrompt(record?: AgentRecord) {
     : `Finish the work you are on in ${world.org.name}, then stop.`;
 }
 
-export function retryPrompt(record: AgentRecord) {
-  return `Retry ${record.task?.key ?? "the task"} in ${record.spaces[0]?.name ?? world.org.name}. Use the result and failure reason from the previous attempt.`;
-}
-
 export function followUpPrompt(record: AgentRecord) {
   return record.task
     ? `Pick up ${record.task.key} in ${record.spaces[0]?.name ?? world.org.name} and say where you left off.`
@@ -520,13 +506,11 @@ export function agentTask(record: AgentRecord): Task | undefined {
   const waiting = record.status === "Waiting on you" && request;
   const status = waiting
     ? "waiting"
-    : record.status === "Failed"
-      ? "failed"
-      : record.status === "Quiet"
-        ? "quiet"
-        : record.status === "Idle"
-          ? "done"
-          : "working";
+    : record.status === "Quiet"
+      ? "quiet"
+      : record.status === "Idle"
+        ? "done"
+        : "working";
   return {
     id: task.key,
     spaceId: task.spaceId,
@@ -540,7 +524,7 @@ export function agentTask(record: AgentRecord): Task | undefined {
     agent: record.name,
     sponsor: record.sponsor ?? world.me.name,
     reason: record.line,
-    group: status === "failed" || status === "quiet" ? "failed" : status,
+    group: status === "quiet" ? "failed" : status,
     status,
     age: waiting
       ? waiting.age
@@ -575,7 +559,12 @@ export function activeWork(records: readonly AgentRecord[], spaceId?: string) {
   const active = records.filter(
     ({ status, task }) =>
       (!spaceId || task?.spaceId === spaceId) &&
-      ["Waiting on you", "Working", "Quiet", "Closing"].includes(status),
+      [
+        "Waiting on you",
+        "Waiting on another person",
+        "Working",
+        "Quiet",
+      ].includes(status),
   );
   const includesMoss = active.some(({ id }) => id === moss.id);
   const goalRecords = includesMoss ? [launchLinksGoal] : [];
