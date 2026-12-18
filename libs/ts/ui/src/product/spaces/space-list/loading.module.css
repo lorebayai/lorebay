@@ -1,6 +1,9 @@
 .loading {
   min-inline-size: 0;
 }
+.loading[data-page="file-view"] {
+  container: file-loading / inline-size;
+}
 .loading[data-page="knowledge-entry"]:not([data-inline]) {
   inline-size: 100%;
   max-inline-size: 1280px;
@@ -249,4 +252,9 @@
 }
 .loading[data-phone] .knowledge .paper {
   display: none;
+}
+@container file-loading (width < 42rem) {
+  .file {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

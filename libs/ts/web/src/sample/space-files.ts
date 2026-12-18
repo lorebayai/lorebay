@@ -307,7 +307,12 @@ export function addressedSampleFile(
         basis: copy?.basis ?? 1,
         date: copy?.date ?? file.age,
         size: file.size,
-        author: { name: file.by, harness: author?.harness },
+        author: {
+          name: file.by,
+          ...(author
+            ? { agent: true, tint: author.tint, harness: author.harness }
+            : {}),
+        },
         source: undefined,
       },
     ],

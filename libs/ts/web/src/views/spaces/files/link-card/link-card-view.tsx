@@ -96,8 +96,11 @@ export interface LinkCardRecord {
 export interface LinkCardViewProps extends SceneNavigation {
   record: LinkCardRecord;
   phone: boolean;
+  panel?: boolean;
+  headingLevel?: 1 | 2;
   pin?: RecordPinControls;
   hideTitle?: boolean;
+  hideBack?: boolean;
   spaceBanner?: ReactNode;
   fileContext?: {
     metadata: string;
@@ -147,10 +150,15 @@ export function LinkCardView(props: LinkCardViewProps) {
       <AddressStateView
         state="offline"
         phone={props.phone}
+        headingLevel={props.headingLevel}
         onRetry={props.onRetry}
       />
     ) : (
-      <AddressStateView state="unknown" phone={props.phone} />
+      <AddressStateView
+        state="unknown"
+        phone={props.phone}
+        headingLevel={props.headingLevel}
+      />
     );
   return (
     <LinkCard
@@ -169,8 +177,11 @@ function LinkCard({
   submission,
   record,
   phone,
+  panel,
+  headingLevel,
   pin: offeredPin,
   hideTitle,
+  hideBack,
   spaceBanner,
   fileContext,
   offline,
@@ -346,11 +357,18 @@ function LinkCard({
         .filter(Boolean)
         .join(" ")}
       data-phone={phone || undefined}
+      data-panel={panel || undefined}
     >
       {!hideTitle && (
         <Header
           title={record.title}
-          detail={fileContext?.metadata}
+          headingLevel={headingLevel}
+          detail={
+            fileContext?.metadata &&
+            fileContext.metadata.trim() !== record.title.trim()
+              ? fileContext.metadata
+              : undefined
+          }
           actions={!phone && pin ? <PinIconButton {...pin} /> : undefined}
           menu={more}
         />
@@ -360,9 +378,9 @@ function LinkCard({
       {fileContext && hideTitle && (
         <p className={css.panelMeta}>{fileContext.metadata}</p>
       )}
-      {(fileContext || taskHref || (hideTitle && more)) && (
+      {((!hideBack && (fileContext || taskHref)) || (hideTitle && more)) && (
         <div className={css.toolbar}>
-          {(fileContext || taskHref) && (
+          {!hideBack && (fileContext || taskHref) && (
             <Button
               size={size}
               variant="ghost"

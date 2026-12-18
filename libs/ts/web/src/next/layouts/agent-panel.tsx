@@ -2,7 +2,9 @@
 
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { useRouter, useSelectedLayoutSegments } from "next/navigation";
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useRef, type ReactNode } from "react";
+
+import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
 
 /** Extracts the intercepted agent route segment from `@panel` layout segments, if active. */
 export function agentPanelRecord(
@@ -29,6 +31,7 @@ export function AgentPanel({
   panel?: ReactNode;
 }) {
   const router = useRouter();
+  const parentActive = useContext(FileViewActivity);
   const segments = useSelectedLayoutSegments("panel");
   const record = agentPanelRecord(segments);
   const label = record ? decodeAgentName(record) : undefined;
@@ -39,7 +42,9 @@ export function AgentPanel({
 
   return (
     <>
-      {children}
+      <FileViewActivity value={parentActive && record === undefined}>
+        {children}
+      </FileViewActivity>
       <SidePanel
         variant="record"
         open={record !== undefined}

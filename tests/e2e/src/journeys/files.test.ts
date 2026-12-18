@@ -20,6 +20,7 @@ import {
 } from "../flows";
 import { McpAuthenticationChallenge } from "../mcp";
 import { expectLinkNotice } from "../pages/notices";
+import { TaskPage } from "../pages/tasks";
 
 interface Shown extends TaskRecord {
   readonly files: readonly {
@@ -205,13 +206,50 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       await session.page.goto(fileAddress.href);
       await expectLinkNotice(session.page);
     } else {
+      const filePanel = session.page.getByRole("complementary", {
+        name: "File bugs.txt",
+        exact: true,
+      });
       if (filesReleased) {
         await session.page
           .getByRole("button", { name: /^bugs\.txt\b/ })
           .click();
-      } else {
-        await session.page.goto(fileAddress.href);
+        await expect(filePanel).toBeVisible();
+        await expect(
+          filePanel.getByRole("heading", {
+            level: 2,
+            name: "bugs.txt",
+            exact: true,
+          }),
+        ).toBeVisible();
+        await filePanel.press("Escape");
+        await expect(filePanel).toBeHidden();
+        await expect(
+          session.page.getByRole("heading", {
+            level: 1,
+            name: "All files",
+            exact: true,
+          }),
+        ).toBeVisible();
       }
+
+      const taskPage = new TaskPage(session.page, web);
+      await taskPage.open(org.slug, space.slug, key);
+      await taskPage.openFiles();
+      await session.page.getByRole("button", { name: /^bugs\.txt\b/ }).click();
+      await expect(filePanel).toBeVisible();
+      await expect(
+        filePanel.getByRole("heading", {
+          level: 2,
+          name: "bugs.txt",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await filePanel.press("Escape");
+      await expect(filePanel).toBeHidden();
+      await taskPage.expectTitle("Write the bug report");
+
+      await session.page.goto(fileAddress.href);
       await expect(
         session.page.getByRole("heading", {
           level: 1,

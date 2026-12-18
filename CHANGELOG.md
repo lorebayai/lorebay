@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Stored files opened from a space's Files page, All files, or a task's Files
+  tab, and recorded links opened from All files or sibling stepping, open in
+  the space side panel at their file address (with Expand to the full page and
+  Back / ✕ / Escape returning to the underlying page).
 - Claude Code and Codex plugins hold a session `Stop` once per uncheckpointed
   working task every 30 minutes (passing immediately when Lorebay is
   unreachable), and add a per-repository `/lorebay:stop-reminder [on|off]` /

@@ -12,16 +12,55 @@ import {
   type ReactNode,
 } from "react";
 
+import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
+
 const SpacePanelKeptContext = createContext<{
   keptRecord: string | undefined;
   clearKeptRecord: () => void;
+  panelOpen: boolean;
 }>({
   keptRecord: undefined,
   clearKeptRecord: () => undefined,
+  panelOpen: false,
 });
 
 export function useSpacePanelKept() {
   return useContext(SpacePanelKeptContext);
+}
+
+function decodeSegment(segment: string) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function interceptedRecord(segments: readonly string[]) {
+  const index = segments.findIndex((segment) => segment.startsWith("(.)"));
+  if (index < 0) return undefined;
+  const route = segments[index];
+  const rest = segments.slice(index + 1);
+  if (rest.length === 0) return undefined;
+  if (route === "(.)files") {
+    const joined = rest.join("/");
+    const last = joined.split("/").filter(Boolean).at(-1) ?? "";
+    const name = decodeSegment(last);
+    return {
+      key: `file:${joined}`,
+      contentKey: joined,
+      label: name ? `File ${name}` : "File",
+      kept: undefined,
+    };
+  }
+  const key = rest[0];
+  if (!key) return undefined;
+  return {
+    key: `task:${key}`,
+    contentKey: key,
+    label: `Task ${key}`,
+    kept: key,
+  };
 }
 
 /** A space's page, with the record its `@panel` slot intercepts open beside it. */
@@ -33,50 +72,54 @@ export function SpacePanel({
   panel: ReactNode;
 }) {
   const router = useRouter();
+  const parentActive = useContext(FileViewActivity);
   const segments = useSelectedLayoutSegments("panel");
-  const intercepted = segments.findIndex((segment) =>
-    segment.startsWith("(.)"),
-  );
-  const record = intercepted < 0 ? undefined : segments[intercepted + 1];
+  const active = interceptedRecord(segments);
+  const panelOpen = active !== undefined;
   const leaving = useRef(false);
-  const [previousRecord, setPreviousRecord] = useState(record);
+  const [previous, setPrevious] = useState(active);
   const [keptRecord, setKeptRecord] = useState<string>();
-  if (record !== previousRecord) {
-    setPreviousRecord(record);
-    setKeptRecord(record ? undefined : previousRecord);
+  if (active?.key !== previous?.key) {
+    setPrevious(active);
+    setKeptRecord(active ? undefined : previous?.kept);
   }
   useEffect(() => {
     leaving.current = false;
-  }, [record]);
+  }, [active?.key]);
   return (
     <SpacePanelKeptContext.Provider
       value={{
-        keptRecord: record ? undefined : keptRecord,
+        keptRecord: active ? undefined : keptRecord,
         clearKeptRecord: () => {
           setKeptRecord(undefined);
         },
+        panelOpen,
       }}
     >
       <SidePanel
         pinned
-        label={record ? `Task ${record}` : "Task"}
-        open={record !== undefined}
+        label={active?.label ?? "Record"}
+        open={panelOpen}
         onOpenChange={() => {
           // A second press before the panel closes would go back past the page behind it.
           if (leaving.current) return;
           leaving.current = true;
           router.back();
         }}
-        contentKey={record}
+        contentKey={active?.contentKey}
         onExpand={() => {
           // Only a document navigation draws an intercepted address as a full page.
           window.location.assign(
             window.location.pathname + window.location.search,
           );
         }}
-        list={children}
+        list={
+          <FileViewActivity value={parentActive && !panelOpen}>
+            {children}
+          </FileViewActivity>
+        }
       >
-        <Fragment key={record}>{panel}</Fragment>
+        <Fragment key={active?.key}>{panel}</Fragment>
       </SidePanel>
     </SpacePanelKeptContext.Provider>
   );

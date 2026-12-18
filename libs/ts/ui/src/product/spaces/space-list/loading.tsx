@@ -60,11 +60,13 @@ export function SpacePageLoading({
   release,
   phone,
   showTitle = true,
+  headingLevel = 1,
 }: {
   page: string;
   release: 0 | 1;
   phone: boolean;
   showTitle?: boolean;
+  headingLevel?: 1 | 2;
 }) {
   const knownTitle = heading[page];
   return (
@@ -76,7 +78,17 @@ export function SpacePageLoading({
       role="status"
       aria-busy="true"
     >
-      <VisuallyHidden render={showTitle && !knownTitle ? <h1 /> : undefined}>
+      <VisuallyHidden
+        render={
+          showTitle && !knownTitle ? (
+            headingLevel === 2 ? (
+              <h2 />
+            ) : (
+              <h1 />
+            )
+          ) : undefined
+        }
+      >
         {knownTitle
           ? `Loading ${knownTitle.toLowerCase()}…`
           : "Loading the file…"}
@@ -84,6 +96,7 @@ export function SpacePageLoading({
       {!showTitle ? null : knownTitle ? (
         <Header
           title={knownTitle}
+          headingLevel={headingLevel}
           actions={
             page === "org-spaces" && !phone ? (
               <Skeleton shape="block" className={css.create} />

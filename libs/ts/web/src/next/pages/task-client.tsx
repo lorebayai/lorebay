@@ -14,7 +14,8 @@ import {
   TaskPageView,
   type TaskPageViewProps,
 } from "../../views/spaces/tasks/task-page/task-page-view";
-import { spaceFileDownloadHref } from "./files-data";
+import { useSpacePanelKept } from "../layouts/space-panel";
+import { isSameSpacePanelHref, spaceFileDownloadHref } from "./files-data";
 import {
   canActInSpace,
   canCancelTask,
@@ -62,6 +63,7 @@ export function TaskClient({
   clock: TaskClock;
 }) {
   const router = useRouter();
+  const { panelOpen } = useSpacePanelKept();
   const pagePhone = usePhone();
   const panelPhone = useSidePanelPhone();
   const phone = layout === "panel" ? panelPhone : pagePhone;
@@ -227,7 +229,14 @@ export function TaskClient({
       cancelRefused={cancel.refused}
       onCancel={cancel.onCancel}
       navigate={(href) => {
-        router.push(href);
+        if (
+          (layout === "panel" || panelOpen) &&
+          isSameSpacePanelHref(webBase, scene, href)
+        ) {
+          router.replace(href, { scroll: false });
+        } else {
+          router.push(href, { scroll: false });
+        }
       }}
       onRetry={() => {
         router.refresh();
