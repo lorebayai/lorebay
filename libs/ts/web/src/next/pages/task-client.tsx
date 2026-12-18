@@ -95,6 +95,7 @@ export function TaskClient({
     () => {
       router.refresh();
     },
+    clock.now,
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref
@@ -107,6 +108,15 @@ export function TaskClient({
           permissions: new Set([...(permissions ?? []), "write_content"]),
         }
       : scene.navigation;
+  const downloadUrl = (fileId: string) => {
+    const base = webBase.replace(/\/+$/u, "");
+    const params = new URLSearchParams({
+      namespace: scene.namespace,
+      space: scene.spaceSlug,
+      file: fileId,
+    });
+    return { url: `${base}/web/file-content?${params.toString()}` };
+  };
   const projected = projectTask(task, {
     reader,
     clock,
@@ -114,6 +124,7 @@ export function TaskClient({
     result,
     waitingRequest,
     taskHref: fullTaskHref,
+    downloadUrl,
   });
   const activeAskKey = projected.scene.ask
     ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
@@ -175,7 +186,6 @@ export function TaskClient({
       stale={false}
       earlierVerdicts={[]}
       reviewers={[]}
-      tested={[]}
       documents={[]}
       planSheet=""
       previewFile={previewFile}
@@ -193,7 +203,6 @@ export function TaskClient({
       onApproval={decision.onApproval}
       onUndoAnswer={decision.onUndoAnswer}
       onReview={noop}
-      onTest={noop}
     />
   );
 }

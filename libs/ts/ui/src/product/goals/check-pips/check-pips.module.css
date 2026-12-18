@@ -71,8 +71,7 @@
 }
 
 .segments .segment[data-state="says"],
-.swatch[data-state="says"],
-.pip[data-state="says"] .dot {
+.swatch[data-state="says"] {
   background: repeating-linear-gradient(
     135deg,
     var(--color-primary) 0 var(--check-pips-hatch-width),
@@ -193,8 +192,11 @@
 }
 
 .pip[data-state="says"] .dot {
-  --check-pips-hatch-size: var(--space-2xs);
-
+  background: linear-gradient(
+    calc(90deg * var(--inline-direction-sign)),
+    var(--color-primary) 50%,
+    transparent 50%
+  );
   box-shadow: inset 0 0 0 var(--check-pips-hatch-width) var(--color-primary);
 }
 
@@ -288,7 +290,7 @@
 
 .segments[data-size="pips"] .segment[data-state="says"] {
   background: linear-gradient(
-    90deg,
+    calc(90deg * var(--inline-direction-sign)),
     var(--color-dot-success) 50%,
     transparent 50%
   );
@@ -297,7 +299,7 @@
 
 .segments[data-size="compact"] .segment[data-state="says"] {
   background: linear-gradient(
-    90deg,
+    calc(90deg * var(--inline-direction-sign)),
     var(--color-dot-success) 50%,
     var(--color-success-subtle) 50%
   );

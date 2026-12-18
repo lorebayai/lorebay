@@ -243,8 +243,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   details?: {
     next: string;
     decisions: readonly string[];
-    deadEnd: string;
-    note: string;
+    deadEnds: readonly string[];
+    notes: readonly string[];
   };
   content: {
     now?: NowContent;
@@ -267,7 +267,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   onApproval?: TaskRequestAction<[ask: Ask, decision: TaskApproval]>;
   onUndoAnswer: TaskRequestAction<[ask: Ask, answer: AnswerRecord]>;
   onReview: (reviewer: string) => void;
-  onTest: (
+  onTest?: (
     id: string,
     result: "passed" | "failed",
     evidence: string,
@@ -677,7 +677,8 @@ export function useTask(
       base.kind === "delivered" ||
       (base.kind === "result" && !decisionAsk));
   const { tested } = props;
-  const canCheck = canAct && version === latestVersion && !stale;
+  const canCheck =
+    canAct && Boolean(props.onTest) && version === latestVersion && !stale;
   const display = displayScene(props, base, scopedAnswer, held);
   const scene =
     !canAnswer &&
@@ -1000,7 +1001,7 @@ export function useTask(
       const item = tested.find((entry) => entry.id === id);
       const evidence = words.trim() || item?.evidence;
       if (canCheck && item && evidence)
-        props.onTest(id, result, evidence, version);
+        props.onTest?.(id, result, evidence, version);
     },
     headline:
       verdict || base.word === "Returned" || base.word === "Accepted"

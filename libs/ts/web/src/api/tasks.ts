@@ -137,6 +137,8 @@ const resultDeliverableFile = z.object({
 const resultDeliverableTombstone = z.object({
   key: z.string(),
   tombstone: z.string(),
+  name: z.string(),
+  role: z.enum(["requested", "supporting", "link"]),
 });
 
 const resultDecision = z.object({
@@ -334,7 +336,7 @@ export const readTaskOutline = {
 const taskRequestScope = scope.extend({ request: z.string() });
 const requestWriteResult = z.looseObject({
   outcome: z.enum(["done", "waiting", "partly_done"]),
-  hold: requestHold.optional(),
+  hold: requestHold.nullable().optional(),
   detail: z.string().optional(),
 });
 

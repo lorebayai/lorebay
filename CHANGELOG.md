@@ -13,6 +13,32 @@ that depends on a crate under `libs/rust/` can observe.
   private spaces, live and disconnected sign-ins (with unverified mark and
   shared-tool details), on-demand copy prompts (`stop`, `follow_up`, `retry`,
   and `rename`), and single or shared sign-in disconnection.
+- Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
+  `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
+  `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
+  omitted when absent) on `waiting` tasks with an active holding request;
+  OpenAPI `TaskSummaryResponse` and `TaskResponse` expose optional
+  `waiting_request`. **Breaking (Library):** `lorebay_core::Task` and
+  `lorebay_core::TaskSummary` add the public field `waiting_request:
+  Option<TaskWaitingRequest>`.
+- Claude Code and Codex plugins deliver unread session arrivals (`Arrived`) on
+  `UserPromptSubmit` within 3 seconds, advance per-session `seen` watermarks
+  after flush and on MCP `list_arrivals` responses, and back off for 60 seconds
+  after timeouts.
+- **Breaking (Web API, OpenAPI, MCP, CLI, Library):**
+  `lorebay_core::ResultDeliverableTombstone` adds `name: String` and
+  `role: lorebay_core::TombstoneDeliverableRole` (`Link`, `Requested`,
+  `Supporting`) so deleted-file deliverables preserve their display name and
+  role (`"link"`, `"requested"`, or `"supporting"`). Web API/OpenAPI
+  `DeliverableTombstoneResponse` (in task and task-result reads) and MCP
+  `get_task` serialize `name` and `role`, and `lorebay task show` renders
+  deleted deliverables as `<key> <name> — <tombstone>`.
+- **Breaking (schema):** `space_task_result_deliverable` in migration
+  `m20261201_08_create_files` adds nullable `deleted_name` (checked
+  `1..=2048` chars) and `deleted_role` (`"requested"`, `"supporting"`, or
+  `"link"`) columns paired with `file_id` and `tombstone_line` by
+  `space_task_result_deliverable_tombstone_pair_check`. Recreate development
+  databases.
 - Serves `/agents` ("My agents") from the merged web host, listing the signed-in
   person's sponsored agents with server-backed status, space, tool, connection,
   search, and sort controls, cursor paging, multi-namespace agent counts, and

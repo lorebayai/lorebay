@@ -18,9 +18,9 @@ use lorebay_core::{
     TaskIncludeRequest, TaskKeyword, TaskNote, TaskRead, TaskReason, TaskResult, TaskResultDraft,
     TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary,
     TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
-    TaskWrite, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput,
-    VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, accept_task,
-    add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    TaskWrite, TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
+    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
+    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_outline, read_review_outcome, read_task, read_task_by_id,
     read_task_history, read_task_verdict, read_verified_item, renew_task_claim,
@@ -573,10 +573,20 @@ pub(crate) enum ApiTaskState {
     Working,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiTombstoneDeliverableRole {
+    Link,
+    Requested,
+    Supporting,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeliverableTombstoneResponse {
     key: String,
+    name: String,
+    role: ApiTombstoneDeliverableRole,
     tombstone: String,
 }
 
@@ -1405,11 +1415,23 @@ impl From<ResultConfidence> for ResultConfidenceResponse {
     }
 }
 
+impl From<TombstoneDeliverableRole> for ApiTombstoneDeliverableRole {
+    fn from(role: TombstoneDeliverableRole) -> Self {
+        match role {
+            TombstoneDeliverableRole::Link => Self::Link,
+            TombstoneDeliverableRole::Requested => Self::Requested,
+            TombstoneDeliverableRole::Supporting => Self::Supporting,
+        }
+    }
+}
+
 impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
     fn from(tombstone: ResultDeliverableTombstone) -> Self {
         Self::builder()
             .key(tombstone.key)
             .tombstone(tombstone.tombstone)
+            .name(tombstone.name)
+            .role(tombstone.role)
             .build()
     }
 }
@@ -1675,8 +1697,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .review_words(task.review_words)
             .review_reason(task.review_reason)
             .review_revision(task.review_revision)
-            .review_request(task.review_request.map(TryInto::try_into).transpose()?)
-            .waiting_request(task.waiting_request.map(TryInto::try_into).transpose()?)
+            .review_request(task.review_request.map(Into::into))
+            .waiting_request(task.waiting_request.map(Into::into))
             .person(task.person)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
@@ -1775,20 +1797,18 @@ pub(crate) struct TaskWaitingRequestResponse {
     asked_at: ApiTime,
 }
 
-impl TryFrom<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
-    type Error = ApiProblem;
-
-    fn try_from(request: lorebay_core::TaskWaitingRequest) -> Result<Self, Self::Error> {
-        Ok(Self {
+impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
+    fn from(request: lorebay_core::TaskWaitingRequest) -> Self {
+        Self {
             id: request.id,
             key: request.key,
             kind: request.kind,
-            asked_at: api_time(request.asked_at)?,
+            asked_at: request.asked_at,
             waits_on: request.waits_on.map(|person| TaskWaitingPersonResponse {
                 id: person.id,
                 name: person.name,
             }),
-        })
+        }
     }
 }
 
@@ -1808,8 +1828,8 @@ impl TryFrom<TaskRead> for TaskResponse {
             .waiting_requests(
                 read.waiting_requests
                     .into_iter()
-                    .map(TaskWaitingRequestResponse::try_from)
-                    .collect::<Result<Vec<_>, _>>()?,
+                    .map(TaskWaitingRequestResponse::from)
+                    .collect::<Vec<_>>(),
             )
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())

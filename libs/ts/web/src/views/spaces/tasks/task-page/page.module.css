@@ -153,11 +153,6 @@
   align-content: start;
 }
 
-.page[data-delivered] .panel {
-  --task-row-bleed: 0px;
-  --task-row-padding-inline: var(--space-sm);
-}
-
 .page[data-phone][data-reading] {
   gap: var(--space-2xs);
   padding-block-start: var(--space-2xs);
@@ -391,8 +386,13 @@
   background: var(--color-dot-danger);
 }
 
-.historySlot:not([data-replaying]) {
+.historySlot:not([data-replaying]):not(:first-child) {
   margin-block-start: var(--space-lg);
+}
+
+.historySlot:first-child > [data-history-strip] {
+  margin-block-start: 0;
+  border-block-start: 0;
 }
 
 .page[data-verdict-focus] {

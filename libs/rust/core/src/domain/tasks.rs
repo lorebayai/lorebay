@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 use std::collections::HashMap;
 use std::slice::from_ref;
 
+use lorebay_http::ApiTime;
 use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -293,7 +294,7 @@ pub struct TaskWaitingRequest {
     pub key: String,
     pub kind: String,
     pub waits_on: Option<TaskWaitingPerson>,
-    pub asked_at: i64,
+    pub asked_at: ApiTime,
 }
 
 #[derive(Clone, Debug)]
@@ -1394,18 +1395,7 @@ pub(super) fn named_task(
     Ok(result)
 }
 
-// Boxed so the large read future lives on the heap; debug test threads have a 2 MiB stack.
 pub(super) async fn full_task(
-    tenant: &str,
-    handle: OperationHandle<'_>,
-    task: task::Model,
-    checkpoints: Option<Page<Checkpoint>>,
-    timing: (i64, Duration),
-) -> Result<TaskRead, TaskError> {
-    Box::pin(load_full_task(tenant, handle, task, checkpoints, timing)).await
-}
-
-async fn load_full_task(
     tenant: &str,
     handle: OperationHandle<'_>,
     task: task::Model,
@@ -1612,7 +1602,7 @@ pub(super) fn waiting_request_record(
                 Ok::<_, DbErr>(TaskWaitingPerson { id, name })
             })
             .transpose()?,
-        asked_at: wire_time(row.created_at),
+        asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
     })
 }
 
