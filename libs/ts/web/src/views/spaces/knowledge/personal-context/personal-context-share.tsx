@@ -163,7 +163,7 @@ export function ShareStep({
         <Input
           ref={pathField}
           dir="auto"
-          placeholder="e.g. pricing/enterprise-rules"
+          placeholder="e.g. brand/prices-and-names"
           readOnly={previewing}
           value={path}
           onValueChange={(next) => {
