@@ -59,7 +59,10 @@ function LoadingLedger({
           </div>
         ) : (
           <div className={css.loadingOverview} data-solo="" aria-hidden="true">
-            <Skeleton className={css.loadingTakeaway} />
+            <div className={css.loadingLines}>
+              <Skeleton className={css.loadingTakeaway} />
+              <Skeleton className={css.loadingTakeawaySecondLine} />
+            </div>
           </div>
         ))}
       <div className={css.loadingControls} aria-hidden="true">
