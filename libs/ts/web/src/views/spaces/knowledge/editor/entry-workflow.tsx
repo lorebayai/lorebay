@@ -196,15 +196,17 @@ export function EntryHistoryActions({
     </>
   );
   return phone ? (
-    <div
-      className={css.phoneDock}
-      role="group"
-      aria-label="Knowledge history actions"
-    >
-      <Dock>
-        <div className={css.phoneDockActions}>{actions}</div>
-      </Dock>
-    </div>
+    <PhoneWorkspaceFooter>
+      <div
+        className={css.phoneDock}
+        role="group"
+        aria-label="Knowledge history actions"
+      >
+        <Dock>
+          <div className={css.phoneDockActions}>{actions}</div>
+        </Dock>
+      </div>
+    </PhoneWorkspaceFooter>
   ) : (
     actions
   );
@@ -326,7 +328,7 @@ export function EntryHistory({
       <div className={css.history}>
         {phone ? (
           <EntryFold
-            title={`Versions · ${String(versions.length)} · v${String(chosen?.n ?? selected)}`}
+            title={`Version ${String(chosen?.n ?? selected)} of ${String(versions.length)}`}
           >
             {rows}
           </EntryFold>
@@ -450,8 +452,6 @@ export type EntryEditorPageProps = SceneNavigation & {
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;
-  // TODO(#718): Remove once Move lands in Entry editor.
-  canMove?: boolean;
   impact: ReturnType<typeof ruleImpact>;
   today: string;
   removedSecrets?: number;
@@ -475,7 +475,6 @@ export function EntryEditorPage({
   creating,
   canSetReviewDate,
   canMarkRule = true,
-  canMove = true,
   impact,
   today,
   removedSecrets,
@@ -519,7 +518,6 @@ export function EntryEditorPage({
           formId={formId}
           canSetReviewDate={canSetReviewDate}
           canMarkRule={canMarkRule}
-          canMove={canMove}
           removedSecrets={removedSecrets}
           conflict={conflict}
           today={today}

@@ -20,6 +20,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import {
   SegmentedControl,
@@ -134,6 +135,9 @@ export function FocusedReview({
   completedAction,
   paneRef,
   comments: recordComments,
+  editOnApprove = true,
+  approveAll = true,
+  outcome,
 }: {
   proposal: Proposal;
   decisions: Decisions;
@@ -152,6 +156,9 @@ export function FocusedReview({
   completedAction?: ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
+  editOnApprove?: boolean;
+  approveAll?: boolean;
+  outcome?: WriteOutcome;
 }) {
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
@@ -612,6 +619,7 @@ export function FocusedReview({
     folders: context.folders,
     ruleDrafts,
     ruleIds,
+    editOnApprove,
     editTrigger,
     declineTrigger,
     isViewed,
@@ -1114,6 +1122,7 @@ export function FocusedReview({
       {byline}
       <Heading {...headingProps}>{words}</Heading>
       {notices}
+      {outcome && <OutcomeLine outcome={outcome} />}
       {rationale}
       {commentsLauncher}
     </header>
@@ -1242,7 +1251,7 @@ export function FocusedReview({
         </>,
         viewer && pending.length > 0
           ? viewerFoot
-          : !ownParty && pending.length > 0 && (
+          : !ownParty && approveAll && pending.length > 0 && (
               <div className={css.phoneStack}>
                 <Button
                   variant="primary"
@@ -1467,10 +1476,10 @@ export function FocusedReview({
                 settled={settled}
                 nextChange={nextChange}
                 onReviewReady={() => focusReady.current?.focus()}
-                approveRemaining={submitBatch}
+                approveRemaining={approveAll ? submitBatch : undefined}
                 actionSize="lg"
-                canApprove={!hasPendingRule}
-                canReviewMore={hasPendingRule}
+                canApprove={approveAll && !hasPendingRule}
+                canReviewMore={approveAll && hasPendingRule}
                 approvalLabel={approvalLabel}
                 actionRef={focusReady}
               />

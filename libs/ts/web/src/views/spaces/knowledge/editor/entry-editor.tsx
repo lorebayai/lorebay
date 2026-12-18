@@ -64,8 +64,6 @@ export function EntryEditor({
   creating,
   canSetReviewDate,
   canMarkRule = true,
-  // TODO(#718): Remove once Move lands in Entry editor.
-  canMove = true,
 }: {
   draft: Draft;
   spaceName: string;
@@ -86,8 +84,6 @@ export function EntryEditor({
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;
-  // TODO(#718): Remove once Move lands in Entry editor.
-  canMove?: boolean;
 }) {
   const [secrets, setSecrets] = useState(removedSecrets);
   const [acknowledged, setAcknowledged] = useState<typeof changed>();
@@ -305,7 +301,6 @@ export function EntryEditor({
           <div className={css.editorChoice}>
             <Select
               presentation={phone ? "sheet" : "popover"}
-              disabled={!creating && !canMove}
               value={selectedFolderKey}
               onValueChange={(value) => {
                 if (value === "new") setNamingFolder(true);
@@ -513,7 +508,7 @@ export function EntryEditor({
           />
           <div className={css.decisionActions} data-phone={phone || undefined}>
             <Button
-              size={size}
+              size={phone ? "page-action" : size}
               variant="primary"
               onClick={() => {
                 update({ ...draft, body: latest });
@@ -523,8 +518,8 @@ export function EntryEditor({
               Use latest version
             </Button>
             <Button
-              size={size}
-              variant="ghost"
+              size={phone ? "page-action" : size}
+              variant="secondary"
               onClick={() => {
                 setAcknowledged({ ...conflict });
               }}

@@ -89,7 +89,7 @@ export function parseVersionQuery(
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
-async function collectPages<Item>(
+export async function collectPages<Item>(
   readPage: (
     cursor?: string,
   ) => Promise<{ items: Item[]; next_cursor: string | null }>,
@@ -371,7 +371,7 @@ function mapHistoryVersion(
   timeZone: string,
   folderLabel: string,
   reads: ReadonlyMap<number, VersionRead>,
-  deletionDraft?: Draft,
+  deletionFallback?: { draft?: Draft; from?: number },
 ): EntryVersion {
   const fetched = reads.get(item.version);
   if (fetched?.status === "erased") {
@@ -382,20 +382,18 @@ function mapHistoryVersion(
       kind: "erased",
     };
   }
+  const isDeletion = item.kind === "deletion";
   return {
     n: item.version,
-    draft:
-      fetched?.status === "ok"
+    draft: isDeletion
+      ? deletionFallback?.draft
+      : fetched?.status === "ok"
         ? draftFromEntry(fetched.value, folderLabel)
-        : deletionDraft,
+        : undefined,
+    from: isDeletion ? deletionFallback?.from : undefined,
     person: item.applied_by,
     date: noticeDate(item.applied_at, timeZone),
-    kind:
-      item.kind === "deletion"
-        ? "removed"
-        : item.request_key
-          ? "approved"
-          : "written",
+    kind: isDeletion ? "removed" : item.request_key ? "approved" : "written",
   };
 }
 
@@ -494,6 +492,11 @@ export async function resolveKnowledgeAddress({
             : draftFromEntry(current, folderLabel)
           : undefined;
 
+      const deletionFallback =
+        chosenItem?.kind === "deletion"
+          ? { from: priorItem?.version, draft: chosenDeletionDraft }
+          : undefined;
+
       return {
         mode: "history",
         root,
@@ -507,7 +510,7 @@ export async function resolveKnowledgeAddress({
             timeZone,
             folderLabel,
             reads,
-            item === chosenItem ? chosenDeletionDraft : undefined,
+            item === chosenItem ? deletionFallback : undefined,
           ),
         ),
         selected: chosenItem?.version ?? current.version ?? 1,

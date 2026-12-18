@@ -55,6 +55,7 @@ export function ReviewChangeActions({
   onConfirm,
   onDecision,
   onMarkViewed,
+  editOnApprove = true,
 }: {
   change: ReviewChange;
   decisions: Decisions;
@@ -79,6 +80,7 @@ export function ReviewChangeActions({
   onConfirm: (change: ReviewChange, edits?: ReviewEdits) => void;
   onDecision: (change: ReviewChange, decision: Decision) => void;
   onMarkViewed: (id: string) => void;
+  editOnApprove?: boolean;
 }) {
   const { id, kind, stale, staleRevision } = change;
   const decision = decisions[id];
@@ -113,6 +115,7 @@ export function ReviewChangeActions({
   const viewed = isViewed(id);
   const mustView = revised && !viewed;
   const canEdit =
+    editOnApprove &&
     !ownParty &&
     !(rule && change.stepUp) &&
     kind !== "remove" &&
@@ -144,8 +147,8 @@ export function ReviewChangeActions({
               onDraftChange({ ...draft, decline });
             },
           }}
-          send={(reason) => {
-            onDecision(change, { kind: "declined", reason });
+          send={(reason, declineValue) => {
+            onDecision(change, { kind: "declined", reason, declineValue });
           }}
           cancel={onCancelForm}
         />

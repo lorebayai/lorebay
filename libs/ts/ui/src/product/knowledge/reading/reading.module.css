@@ -16,6 +16,7 @@
 
 .reading[data-phone] {
   padding: var(--space-md);
+  padding-block-end: calc(var(--space-2xl) + env(safe-area-inset-bottom, 0px));
 }
 
 .lede {

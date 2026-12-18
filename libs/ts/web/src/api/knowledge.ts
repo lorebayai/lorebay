@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
+import { targetWrites } from "./inbox-decisions";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -142,7 +143,175 @@ export const editKnowledge = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const meta = { surface: "web_api", caller: "web_session" } as const;
+const nullableStr = z.string().nullable();
+const requestStatus = z.enum([
+  "approved",
+  "pending",
+  "rejected",
+  "resolved",
+  "stale",
+  "withdrawn",
+]);
+const declineReason = z.enum([
+  "duplicate",
+  "not_needed",
+  "not_true",
+  "wrong_place",
+]);
+const requestRef = z.object({
+  kind: z.string(),
+  id: z.string(),
+  key: nullableStr,
+  path: z.string().default(""),
+  title: z.string(),
+  version: z.number().int().nullable(),
+});
+const entryVersion = scope.extend({
+  entry: z.string(),
+  version: z.number().int().positive(),
+});
+
+export const moveKnowledge = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry+}/move",
+  input: entryVersion.extend({ to: z.string() }),
+  answer: knowledgeWrite,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+export const restoreKnowledge = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry+}/restore",
+  input: entryVersion.extend({ from: z.number().int().positive() }),
+  answer: knowledgeWrite,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+export const removeKnowledge = {
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry+}",
+  input: entryVersion,
+  answer: knowledgeWrite,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+export const proposeKnowledge = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/propose",
+  input: scope.extend({
+    proposals: z
+      .array(
+        z.object({
+          action: z.enum(["create", "change", "delete"]),
+          version: z.number().int().positive().optional(),
+          rationale: z.string().optional(),
+          target_path: z.string().optional(),
+          target_key: z.string().optional(),
+          path: z.string().optional(),
+          name: nullableStr.optional(),
+          summary: z.string().optional(),
+          content: z.string().optional(),
+          rule: z.boolean().optional(),
+        }),
+      )
+      .min(1),
+  }),
+  answer: submitted,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const opList = z.array(z.object({ operation: z.string() }));
+const knowledgeProposal = z.object({
+  id: z.string(),
+  action: z.enum(["create", "change", "delete"]),
+  status: requestStatus,
+  target: requestRef,
+  revision: z.number().int(),
+  hash: z.string(),
+  requested_by: z.string(),
+  requester_agent_name: nullableStr,
+  revised_at: time.nullable().optional(),
+  new_name: nullableStr,
+  new_path: nullableStr,
+  new_summary: nullableStr,
+  new_content: z.string().optional(),
+  rule_change: z.boolean().optional(),
+  new_rule: z.boolean().nullable().optional(),
+  base_version: z.number().int().nullable(),
+  rationale: nullableStr,
+  base_name: nullableStr,
+  base_path: nullableStr,
+  decided_by: nullableStr,
+  decided_at: time.nullable(),
+  reject_reason: nullableStr.optional(),
+  decline_reason: declineReason.nullable(),
+  decline_duplicate_of: z
+    .object({ id: z.string(), key: z.string(), path: z.string() })
+    .nullable()
+    .optional(),
+  decisions: opList,
+  created_at: time,
+});
+
+const spaceRequest = z.object({
+  id: z.string(),
+  key: nullableStr,
+  kind: z.string(),
+  status: requestStatus,
+  requested_by: z.string(),
+  requester_agent_name: nullableStr,
+  waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
+  target: requestRef.nullable(),
+  proposals: z.array(knowledgeProposal),
+  decisions: opList,
+  created_at: time,
+});
+const spaceRequestDetail = spaceRequest.extend({
+  decided_by: nullableStr,
+  decided_at: time.nullable(),
+});
+
+export const listKnowledgeRequests = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests",
+  input: scope
+    .extend(paging.shape)
+    .extend({ status: z.string().optional(), keyword: z.string().optional() }),
+  answer: page(spaceRequest),
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+export const getKnowledgeRequest = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
+  input: scope.extend({ request: z.string() }),
+  answer: spaceRequestDetail,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const knowledgeDecisionResult = z.looseObject({
+  outcome: z.enum(["done", "waiting"]),
+  waiting_on: z.string().optional(),
+  request_id: z.string().optional(),
+  detail: z.string().optional(),
+});
+export const approveKnowledge = {
+  method: "POST",
+  path: targetWrites.approve_knowledge.path,
+  input: targetWrites.approve_knowledge.input,
+  answer: knowledgeDecisionResult,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+export const declineKnowledge = {
+  method: "POST",
+  path: targetWrites.decline_knowledge.path,
+  input: targetWrites.decline_knowledge.input,
+  answer: knowledgeDecisionResult,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export type KnowledgeListItem = z.output<typeof listItem>;
 export type KnowledgeEntry = z.output<typeof knowledgeEntry>;
 export type KnowledgeVersionItem = z.output<typeof historyVersion>;
 export type KnowledgeWriteResult = z.output<typeof knowledgeWrite>;
+export type SpaceRequest = z.output<typeof spaceRequest>;
+export type SpaceRequestDetail = z.output<typeof spaceRequestDetail>;
+export type KnowledgeProposalItem = z.output<typeof knowledgeProposal>;
+export type KnowledgeDeclineReason = z.output<typeof declineReason>;

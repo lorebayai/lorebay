@@ -1,3 +1,4 @@
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
 
@@ -77,6 +78,7 @@ export interface Decision extends ReviewEdits {
   kind: "approved" | "declined";
   recordedBy?: { reviewer: ReviewContext["reviewer"]; at: string };
   reason?: string;
+  declineValue?: ReasonFieldValue;
   revision?: string;
 }
 
