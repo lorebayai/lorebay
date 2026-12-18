@@ -49,7 +49,7 @@ export function useAccountDestination(
   );
 }
 
-function AccountSkeleton({
+export function AccountSkeleton({
   screen,
   compact,
 }: {

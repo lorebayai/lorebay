@@ -2,8 +2,8 @@
 
 Lorebay's plugin and agent skill (`lorebay/`) teach coding agents to record
 work in a Lorebay space. It targets Claude Code 2.1.347 or Codex 0.177.4 (or
-newer), with Python 3.11+ on `PATH` for the plugin's session-start and
-saved-choice hooks.
+newer), with Python 3.11+ on `PATH` for the plugin's session-start,
+`PreToolUse` session binding, lease-renewal and saved-choice hooks.
 
 ## Usage
 
@@ -42,7 +42,8 @@ default_tools_approval_mode = "approve"
 Verify installation with `claude plugin details lorebay@lorebay` or
 `codex plugin list`. Update Claude Code with `claude plugin marketplace update
 lorebay && claude plugin update lorebay@lorebay`, or Codex with
-`codex plugin marketplace upgrade lorebay`. To move to another release tag,
+`codex plugin marketplace upgrade lorebay` (interactive Codex prompts again to
+trust updated or added hooks on upgrade). To move to another release tag,
 remove the marketplace (`claude plugin marketplace remove lorebay` or
 `codex plugin marketplace remove lorebay`) and install at the new tag. Remove
 older manual skill links (`~/.claude/skills/lorebay`,
@@ -56,7 +57,11 @@ each repository's or folder's last joined/worked/named agent, space and server
 in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 `$CLAUDE_CONFIG_DIR/lorebay-choices.json`) for Claude Code and
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit
-the repository entry unless a more specific folder entry applies.
+the repository entry unless a more specific folder entry applies. While working,
+`PreToolUse` adds the harness `session_id` (and bound `agent_id` when unset)
+to Lorebay tool calls, and `PostToolUse` renews that session's held task
+leases in the background at most once every 5 minutes without blocking tool
+calls.
 
 `lorebay agent list` supplies stable IDs; `agent disconnect <agent-id>` ends a
 named agent and `agent disconnect-sign-in <sign-in-id>` ends a connection. When

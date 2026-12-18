@@ -85,6 +85,7 @@
     "./settings-layout": "./src/patterns/settings-layout/index.ts",
     "./markdown-view": "./src/patterns/markdown-view/index.ts",
     "./diff-view": "./src/patterns/diff-view/index.ts",
+    "./line-picker": "./src/patterns/line-picker/index.ts",
     "./markdown-editor": "./src/patterns/markdown-editor/index.ts",
     "./description-list": "./src/patterns/description-list/index.ts",
     "./banner": "./src/patterns/banner/index.ts",

@@ -57,7 +57,7 @@ export function WriterLine({
   );
 }
 
-export function PlainText({ children }: { children: string }) {
+export function PlainText({ children }: { children: ReactNode }) {
   return (
     <p className={css.text} dir="auto">
       {children}
@@ -66,34 +66,39 @@ export function PlainText({ children }: { children: string }) {
 }
 
 export function SaveDisclosure({
+  lead,
   text,
   agents,
 }: {
+  lead?: string;
   text: string;
   agents: LinkToAgents;
 }) {
   const { href, onNavigate } = agents;
   const name = "My agents";
   const at = href ? text.indexOf(name) : -1;
+  const content =
+    at < 0 || !href ? (
+      text
+    ) : (
+      <>
+        {text.slice(0, at)}
+        <Link
+          variant="prose"
+          href={href}
+          onClick={(event) => {
+            followRouteLink(event, href, onNavigate);
+          }}
+        >
+          {name}
+        </Link>
+        {text.slice(at + name.length)}
+      </>
+    );
   return (
     <p className={css.disclosure}>
-      {at < 0 || !href ? (
-        text
-      ) : (
-        <>
-          {text.slice(0, at)}
-          <Link
-            variant="prose"
-            href={href}
-            onClick={(event) => {
-              followRouteLink(event, href, onNavigate);
-            }}
-          >
-            {name}
-          </Link>
-          {text.slice(at + name.length)}
-        </>
-      )}
+      {lead ? `${lead} ` : null}
+      {content}
     </p>
   );
 }
@@ -119,20 +124,34 @@ export function Removals({
 export function StepOutcome({
   session,
   onRetry,
+  onReadAgain,
+  onReload,
+  hideOutcome,
 }: {
   session: PersonalContextSession;
   onRetry?: () => void;
+  onReadAgain?: () => void;
+  onReload?: () => void;
+  hideOutcome?: boolean;
 }) {
   const line = useRef<HTMLDivElement>(null);
   const { outcome, readFailure, readAgain } = session;
+  const visibleOutcome = hideOutcome ? undefined : outcome;
   useEffect(() => {
-    if (outcome) line.current?.scrollIntoView({ block: "nearest" });
-  }, [outcome]);
+    if (visibleOutcome) line.current?.scrollIntoView({ block: "nearest" });
+  }, [visibleOutcome]);
   return (
     <div ref={line} className={css.outcome}>
       <OutcomeLine
-        outcome={outcome}
-        onRetry={outcome?.retry && (onRetry ?? outcome.retry)}
+        outcome={visibleOutcome}
+        onRetry={visibleOutcome?.retry && (onRetry ?? visibleOutcome.retry)}
+        action={
+          visibleOutcome?.readAgain
+            ? { label: "Read it again", onClick: onReadAgain ?? readAgain }
+            : visibleOutcome?.kind === "unknown" && onReload
+              ? { label: "Reload", onClick: onReload }
+              : undefined
+        }
       />
       <OutcomeLine outcome={readFailure} onRetry={readAgain} />
     </div>

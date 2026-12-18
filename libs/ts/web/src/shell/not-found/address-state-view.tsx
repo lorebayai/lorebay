@@ -162,7 +162,7 @@ export function AddressStateView(props: AddressStateViewProps) {
           <h1>
             {props.state === "offline"
               ? "You’re offline"
-              : "Lorebay couldn't load this page"}
+              : "Lorebay couldn’t load this page"}
           </h1>
         }
         brand={<Logo size={decision ? "lg" : undefined} />}

@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (Web API, OpenAPI, MCP, Library):**
+  `lorebay_core::AgentFileCompleted`, Web API/OpenAPI `FileAnswer`, and MCP
+  `upload_file` completion responses include `task_id` so `PostToolUse` tracks
+  and renews leases across session-completed multipart uploads.
 - **Breaking (configuration):** `server_admins` names an org's Server admins by
   `name` and `username`. `lorebayd` with a `users_file` refuses to start without
   one ("This Lorebay server needs at least one Server admin in its
@@ -107,6 +111,14 @@ that depends on a crate under `libs/rust/` can observe.
   (`person_id IS NULL OR tenant_id IS NOT NULL`), and changes
   `oauth_code.agent_sign_in_id` from `ON DELETE SET NULL` to
   `ON DELETE NO ACTION`. Recreate development databases.
+- Claude Code and Codex plugins ship a `PreToolUse` hook that injects the
+  harness `session_id` (and bound `agent_id` when unset) into Lorebay MCP tool
+  calls while keeping user approval prompts intact (and setting
+  `permissionDecision: "allow"` in Claude Code `auto` mode so modified calls are
+  not rejected), and broaden `PostToolUse` to renew each session's held task
+  leases in the background at most once every 5 minutes without waiting on
+  Lorebay, preserving session isolation, following lease transfers on writes,
+  and backing off for 60 seconds on timeouts.
 - Claude Code and Codex plugins ship `SessionStart` (`startup|resume|compact`)
   and `PostToolUse` hooks that deliver fresh `get_session_start` briefings,
   isolate live sessions by `session_id`, save per-repository, worktree and
@@ -925,6 +937,8 @@ that depends on a crate under `libs/rust/` can observe.
   while the server still holds it. Once the server removes the key, the same
   call writes again. A call that overlaps the first can return the saved answer,
   `idempotency.in_progress` or, on SQLite, `server.timeout`.
+- The web app serves a space's settings to its leads: name, About line, address,
+  agent rules, join code and join prompt.
 
 ### Changed
 

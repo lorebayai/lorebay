@@ -26,7 +26,12 @@ export type EmailChange = {
 
 export type ProfileSave =
   | { field: ProfileField | "photo"; state: "saving" }
-  | { field: ProfileField | "photo"; state: "error"; message: string }
+  | {
+      field: ProfileField | "photo";
+      state: "error";
+      message: string;
+      suggestion?: string;
+    }
   | { field: ProfileField | "photo"; state: "saved"; message: string };
 
 export type DeleteAccount = {
@@ -89,6 +94,7 @@ type ProfileState =
       state: "ready" | "offline-cached";
       account: ProfileAccount;
       emailChange?: EmailChange;
+      editableFields?: readonly ProfileField[];
       confirmBoth?: boolean;
       save?: ProfileSave;
       panel: ProfilePanel | null;
@@ -98,13 +104,13 @@ type ProfileState =
       deviceZoneOffer?: string;
       onDismissZoneOffer: (zone: string) => void;
       onSaveField: (field: ProfileField, value: string) => void;
-      onSavePhoto: (file: File | null) => void;
+      onSavePhoto?: (file: File | null) => void;
       exportHref?: string;
       deletionRefusal?: string;
       deletion?: DeleteAccount;
       deleteError?: string;
       deleting?: boolean;
-      onDelete: (action: DeleteAccount) => void;
+      onDelete?: (action: DeleteAccount) => void;
       reviewPhoneDeletion?: boolean;
       onRetry?: () => void;
     };
@@ -125,5 +131,10 @@ export const profileFields = {
 const letters = new Intl.Segmenter();
 
 export function profileInitial(name: string) {
-  return letters.segment(name.trim()).containing(0)?.segment ?? "?";
+  const parts = name.trim().split(/\s+/u).filter(Boolean).slice(0, 2);
+  const glyphs = parts
+    .map((part) => letters.segment(part).containing(0)?.segment ?? "")
+    .join("")
+    .toLocaleUpperCase();
+  return glyphs || "?";
 }

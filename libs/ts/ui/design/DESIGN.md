@@ -1881,7 +1881,8 @@ here.
   focus inside. Opening either form focuses its first toolbar control. Both
   forms keep their controls above the scrolling content and can pin actions
   in a footer below it. A panel that moves through steps pins each step's own
-  actions there, and a step with none has no footer.
+  actions there, and a step with none has no footer. On a phone, a decision
+  about content that runs below the fold follows that content instead.
 - **Menus.** Row actions use a 248px raised menu with 12px corners, an
   `outline-subtle` border, `shadow-float`, and bare separators. View
   options use a 220px menu with group labels and trailing checks. Checkbox
@@ -2121,7 +2122,15 @@ here.
   column's edge. Fold longer unchanged runs with one neighboring block on each
   side of an edit. Open a Rule in full. Start history at the latest pair of
   revisions. A wide comparison aligns before and after in two columns and uses
-  the inline redline when its content area is 560px wide or less.
+  the inline redline when its content area is 560px wide or less. Two plain
+  texts shown whole, one above the other, mark each changed line in both with
+  a `primary-subtle` tint and the gutter bar. Strike the words taken out of
+  the earlier text and underline the words added to the later one.
+- **LinePicker.** Chooses consecutive lines of a text to share. Each line is
+  one press target with a muted number at its start. The first press sets one
+  end and the next press the other; a third starts over. Chosen lines take the
+  selected-row colors, a bar at the start edge and a check at the end. A line
+  above the list says what to press next.
 - **Markdown editor.** Show Body with Write and Preview tabs, one field at a
   time, in every panel and on phones. Put Heading, Bold, List and Link to an
   entry above the field. The formatting row scrolls on narrow panels.
@@ -2306,6 +2315,9 @@ components:
   diff-view-gutter: {width: 14px}
   diff-view-cell: {padding: 30px}
   diff-view-story-narrow: {width: 310px}
+  line-picker: {typography: "{typography.body-sm}"}
+  line-picker-number: {width: 3ch}
+  line-picker-selected: {backgroundColor: "{colors.primary-subtle}", textColor: "{colors.on-primary-subtle}"}
   markdown-view-story: {width: 1162px}
   markdown-view-story-panel: {width: 350px}
   markdown-view-story-narrow: {width: 310px}
