@@ -134,8 +134,8 @@ class Harness:
         self.prompt_hooks = []
         self.stop_hooks = []
         self._seen_codex_hook_items = set()
-        self._codex_hook_prompts = {}
-        self._codex_hook_prompt_events = {}
+        self._turn_stream_hook_prompts = {}
+        self._turn_stream_hook_prompt_events = {}
 
     def environment(self):
         environment = {key: value for key, value in os.environ.items()
@@ -178,7 +178,7 @@ class Harness:
                     is_hp = event.get("type") == "item.completed" and item.get("type") == "hook_prompt"
                     hook_prompt_id = raw_id if (is_hp and isinstance(raw_id, str) and raw_id) else None
                     event_entry = None
-                    if not (hook_prompt_id and hook_prompt_id in self._seen_codex_hook_items):
+                    if not (hook_prompt_id and hook_prompt_id in self._turn_stream_hook_prompts):
                         event_entry = scrub(event, self.clean)
                         self.events.append(event_entry)
                     self.inspect(event, event_entry=event_entry)
@@ -195,6 +195,8 @@ class Harness:
 
     def turn(self, text):
         self.turn_count += 1
+        self._turn_stream_hook_prompts = {}
+        self._turn_stream_hook_prompt_events = {}
         self.events.append({"person": self.clean(text)})
         installed = Path(self.skill).read_bytes()
         self.digest = hashlib.sha256(installed).hexdigest()
@@ -276,11 +278,12 @@ class Harness:
                         and item.get("type") == "HookPrompt"
                         and isinstance(item.get("fragments"), list)
                     ):
-                        hook_prompt_id = item.get("id") or f"hook_prompt:{rollout_path}:{line_no}"
+                        raw_id = item.get("id")
+                        hook_prompt_id = raw_id if isinstance(raw_id, str) and raw_id else None
                         self._record_codex_hook_prompt(
                             hook_prompt_id,
                             text=self._extract_hook_prompt_text(item),
-                            from_rollout=True,
+                            rollout_key=f"hook_prompt:{rollout_path}:{line_no}",
                         )
                     continue
                 if entry.get("type") != "response_item":
@@ -358,23 +361,23 @@ class Harness:
         ).strip()
 
     def _record_codex_hook_prompt(
-        self, hook_prompt_id, *, text="", raw_item=None, event_entry=None, from_rollout=False,
+        self, hook_prompt_id, *, text="", raw_item=None, event_entry=None, rollout_key=None,
     ):
         scrubbed = self.clean(text) if text else ""
-        if hook_prompt_id and hook_prompt_id in self._seen_codex_hook_items:
-            existing_stop = self._codex_hook_prompts.get(hook_prompt_id)
-            if scrubbed and existing_stop is not None and not existing_stop.get("text"):
+        if rollout_key is not None:
+            if rollout_key in self._seen_codex_hook_items or not scrubbed:
+                return
+            self._seen_codex_hook_items.add(rollout_key)
+        if hook_prompt_id and hook_prompt_id in self._turn_stream_hook_prompts:
+            existing_stop = self._turn_stream_hook_prompts[hook_prompt_id]
+            if scrubbed and not existing_stop.get("text"):
                 existing_stop["type"] = "codex_hook_prompt"
                 existing_stop["text"] = scrubbed
-            existing_ev = self._codex_hook_prompt_events.get(hook_prompt_id)
+            existing_ev = self._turn_stream_hook_prompt_events.get(hook_prompt_id)
             if scrubbed and existing_ev is not None and not existing_ev.get("text"):
                 existing_ev["text"] = scrubbed
             return
-        if hook_prompt_id:
-            self._seen_codex_hook_items.add(hook_prompt_id)
-        if from_rollout:
-            if not scrubbed:
-                return
+        if rollout_key is not None:
             stop_entry = {
                 "turn": self.turn_count,
                 "session_id": self.session,
@@ -403,9 +406,9 @@ class Harness:
             self.stop_hooks.append(stop_entry)
             ev_entry = event_entry
         if hook_prompt_id:
-            self._codex_hook_prompts[hook_prompt_id] = stop_entry
+            self._turn_stream_hook_prompts[hook_prompt_id] = stop_entry
             if ev_entry is not None:
-                self._codex_hook_prompt_events[hook_prompt_id] = ev_entry
+                self._turn_stream_hook_prompt_events[hook_prompt_id] = ev_entry
 
     def inspect(self, event, event_entry=None):
         if event.get("session_id"):
@@ -447,7 +450,6 @@ class Harness:
                 text=self._extract_hook_prompt_text(item),
                 raw_item=item,
                 event_entry=event_entry,
-                from_rollout=False,
             )
         if (event.get("type") == "item.completed" and item.get("type") == "command_execution"
                 and item.get("exit_code") == 0 and self.skill in item.get("command", "")

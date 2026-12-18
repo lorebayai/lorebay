@@ -464,17 +464,37 @@ class _SlowTrickleHandler(BaseHTTPRequestHandler):
         return
 
 
-def _append_turn_transcript(path: Path, harness: str, prompt: str, reply: str) -> str:
+def _append_turn_transcript(
+    path: Path,
+    harness: str,
+    prompt: str,
+    reply: str,
+    *,
+    preamble: str | None = None,
+    tool_name: str | None = None,
+) -> str:
     if harness == "claude":
-        rows = [
-            {"type": "user", "message": {"role": "user", "content": prompt}},
-            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}},
-        ]
+        rows: list[dict[str, Any]] = [{"type": "user", "message": {"role": "user", "content": prompt}}]
+        if preamble or tool_name:
+            first_blocks: list[dict[str, Any]] = []
+            if preamble:
+                first_blocks.append({"type": "text", "text": preamble})
+            if tool_name:
+                first_blocks.append({"type": "tool_use", "id": "t-1", "name": tool_name, "input": {}})
+            rows.append({"type": "assistant", "message": {"role": "assistant", "content": first_blocks}})
+            if tool_name:
+                rows.append({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t-1", "content": "ok"}]}})
+        rows.append({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}})
     else:
-        rows = [
-            {"type": "event_msg", "payload": {"type": "user_message", "message": prompt}},
-            {"type": "event_msg", "payload": {"type": "agent_message", "message": reply}},
-        ]
+        rows = [{"type": "event_msg", "payload": {"type": "user_message", "message": prompt}}]
+        if preamble:
+            rows.append({"type": "event_msg", "payload": {"type": "agent_message", "message": preamble}})
+            rows.append({"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": preamble}]}})
+        if tool_name:
+            rows.append({"type": "event_msg", "payload": {"type": "exec_command_begin", "call_id": "c-1", "command": [tool_name]}})
+            rows.append({"type": "response_item", "payload": {"type": "function_call", "name": tool_name, "call_id": "c-1", "arguments": "{}"}})
+        rows.append({"type": "event_msg", "payload": {"type": "agent_message", "message": reply}})
+        rows.append({"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": reply}]}})
     with path.open("a", encoding="utf-8") as handle:
         for row in rows:
             handle.write(json.dumps(row) + "\n")
@@ -4056,6 +4076,40 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     res_next = _run_hook("stop", {"session_id": "s1", "cwd": str(workdir), "stop_hook_active": False, "last_assistant_message": prose, "transcript_path": t_next}, env)
                     self.assertEqual(json.loads(res_next.stdout)["decision"], "block")
                     self.assertIn("T-1 has no checkpoint since ", json.loads(res_next.stdout)["reason"])
+                    self.assertGreater(json.loads(sessions_path.read_text(encoding="utf-8"))["stop_reminders"][f"{mcp_url}|t-1"], time.time() - 60.0)
+
+    def test_stop_handles_codex_dual_records_and_tool_turns_ending_in_status_text(self):
+        mcp_url = "http://127.0.0.1:8080/mcp/acme"
+        task = {"t-1": {"key": "T-1", "state": "working", "acquired_at": 1700000000.0, "needs_checkpoint": True, "touched_at": 100.0}}
+        with tempfile.TemporaryDirectory() as tmp:
+            for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
+                with self.subTest(harness=harness):
+                    root = Path(tmp) / harness
+                    workdir = _init_git_repo(root / "repo")
+                    env, state_dir = setup_fn(root / "home", mcp_url, token=None)
+                    sessions_path = _seed_session(
+                        harness, state_dir, "s1", mcp_url, start_cwd=str(workdir), agent_id="a1", agent_name="Harbor",
+                        space_id="sp1", space_slug="ops", space_name="Ops", org_name="Acme", tasks=task,
+                    )
+                    doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                    doc["stop_reminders"] = {f"{mcp_url}|t-1": time.time() - 1801.0}
+                    sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                    before_bytes = sessions_path.read_bytes()
+
+                    res_cmd = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": f"{prefix}lorebay:status"}, env)
+                    status_line = json.loads(res_cmd.stdout)["hookSpecificOutput"]["additionalContext"].splitlines()[0].removeprefix("Lorebay status: ")
+                    formatted_reply = f"{status_line}."
+                    transcript = root / "transcript.jsonl"
+                    cmd_prompt = "<command-name>/lorebay:status</command-name>" if harness == "claude" else "$lorebay:status"
+                    t_status = _append_turn_transcript(transcript, harness, cmd_prompt, formatted_reply)
+                    res_status = _run_hook("stop", {"session_id": "s1", "cwd": str(workdir), "stop_hook_active": False, "last_assistant_message": formatted_reply, "transcript_path": t_status}, env)
+                    self.assertEqual((res_status.returncode, res_status.stdout), (0, ""))
+                    self.assertEqual(sessions_path.read_bytes(), before_bytes)
+
+                    _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": "Run pwd and report the status line"}, env)
+                    t_tool = _append_turn_transcript(transcript, harness, "Run pwd and report the status line", status_line, preamble="Running pwd now.", tool_name="Bash")
+                    res_tool = _run_hook("stop", {"session_id": "s1", "cwd": str(workdir), "stop_hook_active": False, "last_assistant_message": status_line, "transcript_path": t_tool}, env)
+                    self.assertEqual(json.loads(res_tool.stdout)["decision"], "block")
                     self.assertGreater(json.loads(sessions_path.read_text(encoding="utf-8"))["stop_reminders"][f"{mcp_url}|t-1"], time.time() - 60.0)
 
 

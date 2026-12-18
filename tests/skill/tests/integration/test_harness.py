@@ -170,6 +170,7 @@ else:
 def _write_fake_circuit_harness(
     path: Path, harness_name: str, mcp_url: str, agent_name: str, skill_path: Path,
 ) -> None:
+    plugin_env = "CLAUDE_PLUGIN_ROOT" if harness_name == "claude" else "PLUGIN_ROOT"
     script = f"""#!/usr/bin/env python3
 import json, os, subprocess, sys, urllib.request
 if sys.argv[1:3] == ["app-server", "--stdio"]:
@@ -185,7 +186,7 @@ prompt = sys.stdin.read()
 hook = subprocess.run(
     [{str(RUN_SH)!r}, "session-start"],
     input=json.dumps({{"session_id": "s-0", "cwd": os.getcwd(), "source": "startup"}}),
-    env=dict(os.environ, CLAUDE_PLUGIN_ROOT={str(REPO_ROOT / "skill")!r}),
+    env=dict(os.environ, {plugin_env}={str(REPO_ROOT / "skill")!r}),
     text=True, capture_output=True, check=True,
 )
 if "Call Lorebay join_space" in prompt and hook.stdout.strip():
@@ -1184,6 +1185,63 @@ if not rollout.exists():
             ]
             self.assertEqual(len(hp_events), 1)
             self.assertIn("T-1 has no checkpoint since 17:36. token=<redacted>", json.dumps(hp_events[0]))
+            self.assertNotIn("secret-tok-123", json.dumps(harness.events))
+
+    def test_codex_resume_turns_keep_reused_stream_hook_prompt_ids(self):
+        session_id = "01a2837f-134c-7960-81a8-15a23f8fa522"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            project.mkdir()
+            codex_dir = root / "codex-home"
+            rollout = (
+                codex_dir / "sessions" / "2026" / "12" / "18"
+                / f"rollout-2026-12-18T17-36-12-{session_id}.jsonl"
+            )
+            fake_codex = root / "fake-codex.py"
+            fake_codex.write_text(
+                f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+prompt = sys.stdin.read()
+rollout = Path({str(rollout)!r})
+rollout.parent.mkdir(parents=True, exist_ok=True)
+print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
+if prompt in ("first", "second"):
+    row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
+        "id": "item_5", "type": "HookPrompt",
+        "fragments": [{{"type": "text", "text": f"{{prompt}}: no checkpoint. token=secret-tok-123"}}],
+    }}}}}}
+    with rollout.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row) + "\\n")
+print(json.dumps({{"type": "item.completed", "item": {{"id": "item_5", "type": "hook_prompt"}}}}))
+""",
+                encoding="utf-8",
+            )
+            fake_codex.chmod(0o700)
+            home = {
+                "harness": "codex",
+                "skill": str(REPO_ROOT / "skill" / "lorebay" / "SKILL.md"),
+                "command": [str(fake_codex)],
+                "environment": {
+                    "HOME": str(root), "CODEX_HOME": str(codex_dir),
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+            }
+            harness = Harness(home, project, timeout=10, clean=lambda text: sanitize(text, ["secret-tok-123"]))
+            for turn_prompt in ("first", "second", "third"):
+                harness.turn(turn_prompt)
+            self.assertEqual([entry["turn"] for entry in harness.stop_hooks], [1, 2, 3])
+            self.assertEqual(harness.stop_hooks[0]["text"], "first: no checkpoint. token=<redacted>")
+            self.assertEqual(harness.stop_hooks[1]["text"], "second: no checkpoint. token=<redacted>")
+            self.assertEqual(harness.stop_hooks[2]["type"], "hook_prompt")
+            self.assertNotIn("text", harness.stop_hooks[2])
+            hp_events = [
+                ev for ev in harness.events
+                if ev.get("type") == "codex_hook_prompt"
+                or (ev.get("type") == "item.completed" and ev.get("item", {}).get("type") == "hook_prompt")
+            ]
+            self.assertEqual(len(hp_events), 3)
             self.assertNotIn("secret-tok-123", json.dumps(harness.events))
 
 

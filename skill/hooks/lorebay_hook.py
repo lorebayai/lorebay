@@ -3360,7 +3360,6 @@ def _matches_status_reply(text: str, mcp_url: str) -> bool:
     if candidate in {
         "Usage: /lorebay:status",
         "Usage: $lorebay:status",
-        "No valid Lorebay MCP server is configured.",
     }:
         return True
     parts = candidate.split(" · ")
@@ -3387,7 +3386,7 @@ def _inspect_transcript_status_turn(transcript_path: str, last_assistant_message
     saw_turn = False
     is_status = False
     has_tool_call = False
-    assistant_texts: list[str] = []
+    assistant_messages: list[str] = []
     for raw_line in lines:
         if not raw_line.strip():
             continue
@@ -3417,18 +3416,22 @@ def _inspect_transcript_status_turn(transcript_path: str, last_assistant_message
             saw_turn = True
             is_status = _is_claude_status_prompt(text)
             has_tool_call = False
-            assistant_texts = []
+            assistant_messages = []
         elif etype == "assistant":
             msg = entry.get("message")
             content = msg.get("content") if isinstance(msg, dict) else None
             if isinstance(content, list):
+                msg_texts: list[str] = []
                 for block in content:
                     if not isinstance(block, dict):
                         continue
                     if block.get("type") == "tool_use":
                         has_tool_call = True
                     elif block.get("type") == "text" and isinstance(block.get("text"), str):
-                        assistant_texts.append(block["text"])
+                        msg_texts.append(block["text"])
+                joined = "\n".join(msg_texts).strip()
+                if joined:
+                    assistant_messages.append(joined)
         elif etype == "event_msg" and isinstance(entry.get("payload"), dict):
             ev = entry["payload"]
             ptype = ev.get("type")
@@ -3438,11 +3441,13 @@ def _inspect_transcript_status_turn(transcript_path: str, last_assistant_message
                     STATUS_CMD_RE.match(ev["message"])
                 )
                 has_tool_call = False
-                assistant_texts = []
+                assistant_messages = []
             elif ptype in _CODEX_TOOL_EVENT_TYPES:
                 has_tool_call = True
             elif ptype == "agent_message" and isinstance(ev.get("message"), str):
-                assistant_texts.append(ev["message"])
+                joined = ev["message"].strip()
+                if joined:
+                    assistant_messages.append(joined)
         elif etype == "response_item" and isinstance(entry.get("payload"), dict):
             rp = entry["payload"]
             rtype = rp.get("type")
@@ -3462,16 +3467,18 @@ def _inspect_transcript_status_turn(transcript_path: str, last_assistant_message
                         if ctx_text.startswith("Lorebay status: "):
                             is_status = True
                 elif role == "assistant":
-                    assistant_texts.extend(
+                    joined = "\n".join(
                         part["text"]
                         for part in rp["content"]
                         if isinstance(part, dict) and isinstance(part.get("text"), str)
-                    )
+                    ).strip()
+                    if joined:
+                        assistant_messages.append(joined)
     if not saw_turn:
         return None
     if isinstance(last_assistant_message, str) and last_assistant_message.strip():
         # Ignore a lagging transcript that has not flushed the turn matching Stop's last_assistant_message.
-        if "\n".join(assistant_texts).strip() != last_assistant_message.strip():
+        if not assistant_messages or assistant_messages[-1] != last_assistant_message.strip():
             return None
     return is_status and not has_tool_call
 
