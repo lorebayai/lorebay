@@ -1,0 +1,114 @@
+"use client";
+
+import {
+  Listbox,
+  ListboxItem,
+  ListboxItemIndicator,
+} from "@ui-sdk/react/listbox";
+import { Check } from "lucide-react";
+import { useId } from "react";
+import { Icon } from "../../icon";
+import { VisuallyHidden } from "../../primitives/visually-hidden";
+import { cx } from "../../styles/cx";
+import styles from "./line-picker.module.css";
+
+/** Line numbers, counted from 1, with both ends included. */
+export type LineRange = { first: number; last: number };
+
+export type LinePickerProps = {
+  label: string;
+  lines: readonly string[];
+  value: LineRange | null;
+  onValueChange: (value: LineRange | null) => void;
+  readOnly?: boolean;
+  className?: string;
+};
+
+function numbersIn(range: LineRange | null) {
+  return range
+    ? Array.from(
+        { length: range.last - range.first + 1 },
+        (_, index) => range.first + index,
+      )
+    : [];
+}
+
+function span(numbers: readonly number[]): LineRange | null {
+  return numbers.length
+    ? { first: Math.min(...numbers), last: Math.max(...numbers) }
+    : null;
+}
+
+function press(range: LineRange | null, line: number): LineRange | null {
+  if (!range || range.first !== range.last) return { first: line, last: line };
+  return range.first === line ? null : span([range.first, line]);
+}
+
+function guidance(range: LineRange | null) {
+  if (!range) return "Choose the first line.";
+  return range.first === range.last
+    ? `Line ${String(range.first)} selected. Choose the last line to add more.`
+    : `Lines ${String(range.first)} to ${String(range.last)} selected.`;
+}
+
+/** Picks consecutive numbered lines by their first and last line. */
+export function LinePicker({
+  label,
+  lines,
+  value,
+  onValueChange,
+  readOnly,
+  className,
+}: LinePickerProps) {
+  const guidanceId = useId();
+  const selected = numbersIn(value);
+
+  return (
+    <div className={cx(styles.picker, className)}>
+      <p id={guidanceId} className={styles.guidance} role="status">
+        {guidance(value)}
+      </p>
+      <Listbox
+        multiple
+        activation="manual"
+        loop={false}
+        readOnly={readOnly}
+        aria-label={label}
+        aria-describedby={guidanceId}
+        className={styles.lines}
+        value={selected}
+        onValueChange={(next, { reason }) => {
+          const changed = [
+            ...next.filter((line) => !selected.includes(line)),
+            ...selected.filter((line) => !next.includes(line)),
+          ];
+          const [line] = changed;
+          onValueChange(
+            reason === "item-press" &&
+              changed.length === 1 &&
+              line !== undefined
+              ? press(value, line)
+              : span(next),
+          );
+        }}
+      >
+        {lines.map((text, index) => (
+          <ListboxItem
+            key={index + 1}
+            value={index + 1}
+            label={text}
+            className={styles.line}
+          >
+            <span className={styles.number}>{index + 1}</span>
+            <span className={styles.text} dir="auto">
+              {text.trim() ? text : <VisuallyHidden>Blank line</VisuallyHidden>}
+            </span>
+            <ListboxItemIndicator className={styles.check} keepMounted>
+              <Icon icon={Check} />
+            </ListboxItemIndicator>
+          </ListboxItem>
+        ))}
+      </Listbox>
+    </div>
+  );
+}

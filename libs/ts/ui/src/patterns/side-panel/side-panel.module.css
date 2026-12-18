@@ -307,6 +307,18 @@
   display: none;
 }
 
+.inlineActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+  padding-block-end: env(safe-area-inset-bottom);
+  --button-touch-height: var(--space-2xl);
+}
+
+.inlineActions:empty {
+  display: none;
+}
+
 .recordTitle {
   flex: 1;
   margin: 0;
