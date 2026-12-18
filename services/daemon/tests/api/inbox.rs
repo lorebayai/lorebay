@@ -1,9 +1,11 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::stream::{self, BoxStream, StreamExt};
 use lorebay_core::{Hint, LiveBus, LiveBusCapabilities, LiveMessage, Presence};
@@ -25,7 +27,7 @@ use uuid::Uuid;
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
     Directory, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, call,
-    create_space, list_page, login, request,
+    create_space, decode_claims, list_page, login, request,
 };
 
 #[tokio::test]
@@ -67,6 +69,9 @@ async fn get_inbox_counts_answers_browser_session() {
     assert_inbox_list_and_show(&server, &alice, access, bob, &second)
         .await
         .unwrap();
+    assert_inbox_mark_read(&server, &alice, access, bob, &second)
+        .await
+        .unwrap();
     assert_inbox_caller_boundaries(&server, access, bob).await;
     assert_inbox_release_gate(server, access).await;
 }
@@ -87,6 +92,7 @@ async fn assert_inbox_openapi(server: &Server) {
     ] {
         assert!(document["paths"][path]["get"].is_object());
     }
+    assert!(document["paths"]["/v1/namespaces/{namespace}/inbox/mark-read"]["post"].is_object());
     let public_doc: Value = server
         .get("/api/v1/openapi.json")
         .await
@@ -95,11 +101,12 @@ async fn assert_inbox_openapi(server: &Server) {
         .unwrap();
     assert!(public_doc["paths"]["/v1/namespaces/{namespace}/inbox"]["get"].is_object());
     assert!(public_doc["paths"]["/v1/namespaces/{namespace}/inbox/{update}"]["get"].is_object());
-    assert!(
-        public_doc["paths"]
-            .get("/v1/namespaces/{namespace}/inbox/counts")
-            .is_none()
-    );
+    for hidden in [
+        "/v1/namespaces/{namespace}/inbox/counts",
+        "/v1/namespaces/{namespace}/inbox/mark-read",
+    ] {
+        assert!(public_doc["paths"].get(hidden).is_none());
+    }
 }
 
 async fn check_inbox_restart_and_erase(
@@ -471,6 +478,19 @@ async fn assert_inbox_caller_boundaries(server: &Server, access: &str, bob: &str
         "not_found.generic",
     )
     .await;
+    assert_problem(
+        server
+            .json(
+                Method::POST,
+                "/api/v1/namespaces/team/inbox/mark-read",
+                json!({"update":"up_7k2m","read":true}),
+                Some(access),
+            )
+            .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     let response = server
         .internal(
             Method::GET,
@@ -482,15 +502,19 @@ async fn assert_inbox_caller_boundaries(server: &Server, access: &str, bob: &str
         .await
         .unwrap();
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    for body in [json!({"update":"up_7k2m","read":true}), json!({})] {
+        let response = post_mark_read(server, bob, TEST_USERNAME, None, &body).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
     assert_inbox_nonbrowser_callers(server).await;
 }
 
 async fn assert_inbox_nonbrowser_callers(server: &Server) {
     let cli = server.tokens().await;
     let agent = server.authorize_agent("counts-agent").await;
-    for (tokens, code) in [
-        (cli, "caller.browser_only"),
-        (agent.tokens, "caller.person_only"),
+    for (tokens, counts_code, mark_code) in [
+        (cli, "caller.browser_only", "caller.browser_only"),
+        (agent.tokens, "caller.person_only", "caller.browser_only"),
     ] {
         let access = tokens["access_token"].as_str().unwrap();
         let response = server
@@ -499,8 +523,8 @@ async fn assert_inbox_nonbrowser_callers(server: &Server) {
             .send()
             .await
             .unwrap();
-        let problem = assert_problem(response, StatusCode::FORBIDDEN, code).await;
-        if code == "caller.browser_only" {
+        let problem = assert_problem(response, StatusCode::FORBIDDEN, counts_code).await;
+        if counts_code == "caller.browser_only" {
             assert_eq!(
                 problem["detail"],
                 format!(
@@ -514,6 +538,24 @@ async fn assert_inbox_nonbrowser_callers(server: &Server) {
                 Method::GET,
                 "/api/v1/namespaces/team/inbox/counts",
                 Value::Null,
+                Some(access),
+            )
+            .await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        let response = post_mark_read(
+            server,
+            access,
+            "team",
+            None,
+            &json!({"update":"up_7k2m","read":true}),
+        )
+        .await;
+        assert_problem(response, StatusCode::FORBIDDEN, mark_code).await;
+        let response = server
+            .json(
+                Method::POST,
+                "/api/v1/namespaces/team/inbox/mark-read",
+                json!({"update":"up_7k2m","read":true}),
                 Some(access),
             )
             .await;
@@ -575,7 +617,499 @@ async fn assert_inbox_release_gate(server: Server, access: &str) {
             .await;
         assert_problem(res, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
+    assert_mark_read_release_gate(&server, access, cli_token).await;
     server.stop().await;
+}
+
+async fn assert_mark_read_release_gate(server: &Server, access: &str, cli_token: &str) {
+    for (bearer, status, code) in [
+        (
+            access,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        ),
+        ("bad", StatusCode::UNAUTHORIZED, "auth.unauthorized"),
+    ] {
+        let response = post_mark_read(
+            server,
+            bearer,
+            "team",
+            None,
+            &json!({"update":"up_7k2m","read":true}),
+        )
+        .await;
+        assert_eq!(response.status(), status);
+        let problem = response.json::<Value>().await.unwrap();
+        assert_eq!(problem["code"], code);
+        if status == StatusCode::NOT_IMPLEMENTED {
+            assert_eq!(problem["exit_code"], 7);
+        }
+    }
+    let pub_mark = server
+        .json(
+            Method::POST,
+            "/api/v1/namespaces/team/inbox/mark-read",
+            json!({"update":"up_7k2m","read":true}),
+            Some(cli_token),
+        )
+        .await;
+    assert_problem(pub_mark, StatusCode::NOT_FOUND, "not_found.generic").await;
+}
+
+async fn assert_inbox_mark_read(
+    server: &Server,
+    alice: &Value,
+    access: &str,
+    bob: &str,
+    second: &Value,
+) -> Result<()> {
+    let account_id = decode_claims(access)["sub"]
+        .as_str()
+        .context("account sub")?
+        .to_owned();
+    let shared_code = shared_account_update(server, access).await?;
+    assert_mark_read_validation_and_scope(server, access, bob, &shared_code).await?;
+    let rev0 = account_display_revision(server, &account_id).await?;
+    let key = Uuid::now_v7().to_string();
+    let personal_before =
+        assert_mark_read_toggle(server, access, &account_id, &shared_code, (rev0, &key)).await?;
+    assert_mark_read_replay_and_noop(server, access, &account_id, &shared_code, (&key, rev0))
+        .await?;
+    assert_mark_read_unread_restore(
+        server,
+        access,
+        &account_id,
+        &shared_code,
+        (&key, rev0 + 1, personal_before),
+    )
+    .await?;
+    let (newest, middle, oldest) = seed_three_task_updates(server, alice, access, second).await?;
+    assert_mark_read_through(
+        server,
+        access,
+        &account_id,
+        (&newest, &middle, &oldest),
+        rev0 + 2,
+    )
+    .await?;
+    assert_mark_read_expired(server, access, &account_id, &newest).await
+}
+
+async fn shared_account_update(server: &Server, access: &str) -> Result<String> {
+    let personal = get_inbox(
+        server,
+        access,
+        &format!("/v1/namespaces/{TEST_USERNAME}/inbox"),
+    )
+    .await?;
+    let team = get_inbox(server, access, "/v1/namespaces/team/inbox").await?;
+    let team_codes: HashSet<&str> = team["items"]
+        .as_array()
+        .context("team items")?
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    personal["items"]
+        .as_array()
+        .context("personal items")?
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .find(|id| team_codes.contains(id))
+        .map(str::to_owned)
+        .context("shared account update across personal and team namespaces")
+}
+
+async fn assert_mark_read_validation_and_scope(
+    server: &Server,
+    access: &str,
+    bob: &str,
+    team_code: &str,
+) -> Result<()> {
+    let key = Uuid::now_v7().to_string();
+    for bad in [
+        json!({}),
+        json!({"update": team_code, "read": true, "extra": 1}),
+        json!({"update": team_code, "through": team_code}),
+        json!({"through": team_code, "read": true}),
+        json!({"update": "bad", "read": true}),
+        json!({"through": "bad"}),
+        json!({"update": team_code, "read": "yes"}),
+    ] {
+        let res = post_mark_read(server, access, "team", Some(&key), &bad).await;
+        assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
+    }
+    let missing = post_mark_read(
+        server,
+        access,
+        "team",
+        Some(&key),
+        &json!({"update": "up_7k2m", "read": true}),
+    )
+    .await;
+    assert_problem(missing, StatusCode::NOT_FOUND, "not_found.generic").await;
+    let foreign_update = post_mark_read(
+        server,
+        bob,
+        "team",
+        None,
+        &json!({"update": team_code, "read": true}),
+    )
+    .await;
+    assert_problem(foreign_update, StatusCode::NOT_FOUND, "not_found.generic").await;
+    // Failed validation and missing-anchor checks above must not have claimed `key`.
+    assert_eq!(
+        mark_read_ok(
+            server,
+            access,
+            "team",
+            Some(&key),
+            &json!({"update": team_code, "read": false}),
+        )
+        .await?,
+        0
+    );
+    Ok(())
+}
+
+async fn assert_mark_read_toggle(
+    server: &Server,
+    access: &str,
+    account_id: &str,
+    shared_code: &str,
+    (rev0, key): (i64, &str),
+) -> Result<u64> {
+    let personal_before = unread_count(server, access, TEST_USERNAME).await?;
+    assert_eq!(
+        mark_read_ok(
+            server,
+            access,
+            "team",
+            Some(key),
+            &json!({"update": shared_code, "read": true}),
+        )
+        .await?,
+        1
+    );
+    assert_eq!(
+        account_display_revision(server, account_id).await?,
+        rev0 + 1
+    );
+    assert_eq!(
+        unread_count(server, access, TEST_USERNAME).await?,
+        personal_before - 1
+    );
+    assert!(inbox_item_read(server, access, TEST_USERNAME, shared_code).await?);
+    Ok(personal_before)
+}
+
+async fn assert_mark_read_replay_and_noop(
+    server: &Server,
+    access: &str,
+    account_id: &str,
+    shared_code: &str,
+    (key, rev0): (&str, i64),
+) -> Result<()> {
+    assert_eq!(
+        mark_read_ok(
+            server,
+            access,
+            "team",
+            Some(key),
+            &json!({"update": shared_code, "read": true}),
+        )
+        .await?,
+        1
+    );
+    assert_eq!(
+        account_display_revision(server, account_id).await?,
+        rev0 + 1
+    );
+    for (ns, body) in [
+        ("team", json!({"update": shared_code, "read": false})),
+        (TEST_USERNAME, json!({"update": shared_code, "read": true})),
+    ] {
+        assert_problem(
+            post_mark_read(server, access, ns, Some(key), &body).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "idempotency.key_reused",
+        )
+        .await;
+    }
+    for body in [json!({"update": shared_code, "read": true}), json!({})] {
+        assert_problem(
+            post_mark_read(server, access, "bob", Some(key), &body).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    assert_eq!(
+        mark_read_ok(
+            server,
+            access,
+            "team",
+            None,
+            &json!({"update": shared_code, "read": true}),
+        )
+        .await?,
+        0
+    );
+    assert_eq!(
+        account_display_revision(server, account_id).await?,
+        rev0 + 1
+    );
+    Ok(())
+}
+
+async fn assert_mark_read_unread_restore(
+    server: &Server,
+    access: &str,
+    account_id: &str,
+    shared_code: &str,
+    (key, rev_before, personal_before): (&str, i64, u64),
+) -> Result<()> {
+    assert_eq!(
+        mark_read_ok(
+            server,
+            access,
+            "team",
+            None,
+            &json!({"update": shared_code, "read": false}),
+        )
+        .await?,
+        1
+    );
+    assert_eq!(
+        account_display_revision(server, account_id).await?,
+        rev_before + 1
+    );
+    assert_eq!(
+        unread_count(server, access, TEST_USERNAME).await?,
+        personal_before
+    );
+    assert_eq!(
+        mark_read_ok(
+            server,
+            access,
+            "team",
+            Some(key),
+            &json!({"update": shared_code, "read": true}),
+        )
+        .await?,
+        1
+    );
+    assert_eq!(
+        account_display_revision(server, account_id).await?,
+        rev_before + 1
+    );
+    assert!(!inbox_item_read(server, access, "team", shared_code).await?);
+    Ok(())
+}
+
+async fn seed_three_task_updates(
+    server: &Server,
+    alice: &Value,
+    access: &str,
+    second: &Value,
+) -> Result<(String, String, String)> {
+    let agent = server.authorize_agent("inbox-mark-agent").await;
+    let slug = second["slug"].as_str().context("slug")?;
+    let prompt = list_page(
+        server,
+        alice,
+        &format!("/v1/namespaces/team/spaces/{slug}/join-prompt"),
+        &[("tool", "other")],
+    )
+    .await;
+    let join = json!({"name": "inbox-mark-agent", "code": prompt["join_code"]});
+    call(server, &agent.tokens, "join_space", join).await;
+    for title in ["Mark middle", "Mark newest"] {
+        sleep(Duration::from_millis(20)).await;
+        let start = json!({"space_id": second["id"], "title": title});
+        let task = call(server, &agent.tokens, "start_task", start).await;
+        let finish =
+            json!({"task_id": task["task_id"], "state": "done", "result": {"headline": title}});
+        call(server, &agent.tokens, "finish_task", finish).await;
+    }
+    let page = timeout(TEST_TIMEOUT, async {
+        loop {
+            let page = get_inbox(
+                server,
+                access,
+                "/v1/namespaces/team/inbox?kind=results_and_tasks&limit=5",
+            )
+            .await?;
+            if page["items"]
+                .as_array()
+                .is_some_and(|items| items.len() >= 3)
+            {
+                return Ok::<_, anyhow::Error>(page);
+            }
+            sleep(POLL).await;
+        }
+    })
+    .await??;
+    let items = page["items"].as_array().context("task items")?;
+    Ok((
+        items[0]["id"].as_str().context("newest")?.to_owned(),
+        items[1]["id"].as_str().context("middle")?.to_owned(),
+        items[2]["id"].as_str().context("oldest")?.to_owned(),
+    ))
+}
+
+async fn assert_mark_read_through(
+    server: &Server,
+    access: &str,
+    account_id: &str,
+    (newest, middle, oldest): (&str, &str, &str),
+    rev_before: i64,
+) -> Result<()> {
+    let key = Uuid::now_v7().to_string();
+    let expected = unread_count(server, access, "team").await? - 1;
+    let body = json!({"through": middle});
+    assert_eq!(
+        mark_read_ok(server, access, "team", Some(&key), &body).await?,
+        expected
+    );
+    assert_eq!(
+        account_display_revision(server, account_id).await?,
+        rev_before + 1
+    );
+    assert_eq!(unread_count(server, access, "team").await?, 1);
+    assert!(!inbox_item_read(server, access, "team", newest).await?);
+    assert!(inbox_item_read(server, access, "team", middle).await?);
+    assert!(inbox_item_read(server, access, "team", oldest).await?);
+    assert_eq!(
+        mark_read_ok(server, access, "team", Some(&key), &body).await?,
+        expected
+    );
+    assert_eq!(
+        account_display_revision(server, account_id).await?,
+        rev_before + 1
+    );
+    assert_eq!(
+        mark_read_ok(
+            server,
+            access,
+            "team",
+            None,
+            &json!({"update": oldest, "read": false})
+        )
+        .await?,
+        1
+    );
+    assert_eq!(mark_read_ok(server, access, "team", None, &body).await?, 1);
+    Ok(())
+}
+
+async fn assert_mark_read_expired(
+    server: &Server,
+    access: &str,
+    account_id: &str,
+    newest: &str,
+) -> Result<()> {
+    expire_notification_row(server, account_id, newest).await?;
+    for body in [
+        json!({"update": newest, "read": true}),
+        json!({"through": newest}),
+    ] {
+        assert_problem(
+            post_mark_read(server, access, "team", None, &body).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    Ok(())
+}
+
+async fn inbox_item_read(server: &Server, access: &str, ns: &str, code: &str) -> Result<bool> {
+    let page = get_inbox(
+        server,
+        access,
+        &format!("/v1/namespaces/{ns}/inbox?limit=20"),
+    )
+    .await?;
+    page["items"]
+        .as_array()
+        .context("items")?
+        .iter()
+        .find(|item| item["id"] == code)
+        .and_then(|item| item["read"].as_bool())
+        .context("read flag on list item")
+}
+
+async fn post_mark_read(
+    server: &Server,
+    bearer: &str,
+    ns: &str,
+    key: Option<&str>,
+    body: &Value,
+) -> reqwest::Response {
+    let mut req = server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/{ns}/inbox/mark-read"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bearer);
+    if let Some(key) = key {
+        req = req.header("Idempotency-Key", key);
+    }
+    req.json(body).send().await.unwrap()
+}
+
+async fn mark_read_ok(
+    server: &Server,
+    bearer: &str,
+    ns: &str,
+    key: Option<&str>,
+    body: &Value,
+) -> Result<u64> {
+    let res = post_mark_read(server, bearer, ns, key, body).await;
+    ensure!(
+        res.status() == StatusCode::OK,
+        "mark-read status {}",
+        res.status()
+    );
+    let payload: Value = res.json().await?;
+    ensure!(payload["outcome"] == "done", "mark-read payload: {payload}");
+    payload["marked"].as_u64().context("marked count")
+}
+
+async fn account_display_revision(server: &Server, account_id: &str) -> Result<i64> {
+    let db = server.open_database().await;
+    let id = Uuid::parse_str(account_id)?;
+    let query = Query::select()
+        .column(Alias::new("display_revision"))
+        .from(Alias::new("account"))
+        .and_where(Expr::col(Alias::new("id")).eq(id))
+        .to_owned();
+    let row = db.query_one(&query).await?.context("account row missing")?;
+    let rev: i64 = row.try_get_by_index(0)?;
+    db.close().await?;
+    Ok(rev)
+}
+
+async fn expire_notification_row(server: &Server, account_id: &str, code: &str) -> Result<()> {
+    let db = server.open_database().await;
+    let id = Uuid::parse_str(account_id)?;
+    let old = (Utc::now() - TimeDelta::days(91)).fixed_offset();
+    let sub = Query::select()
+        .column(Alias::new("notification_id"))
+        .from(Alias::new("notification_code"))
+        .and_where(Expr::col(Alias::new("account_id")).eq(id))
+        .and_where(Expr::col(Alias::new("code")).eq(code))
+        .to_owned();
+    let update = Query::update()
+        .table(Alias::new("notification"))
+        .value(Alias::new("occurred_at"), old)
+        .and_where(Expr::col(Alias::new("account_id")).eq(id))
+        .and_where(Expr::col(Alias::new("id")).in_subquery(sub))
+        .to_owned();
+    db.execute(&update).await?;
+    db.close().await?;
+    Ok(())
 }
 
 const POLL: Duration = Duration::from_millis(25);

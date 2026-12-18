@@ -259,6 +259,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::EndAbandonedStores
             | WriteOperation::FinishTask
             | WriteOperation::LinkFile
+            | WriteOperation::MarkInboxRead
             | WriteOperation::PassPersonRequest
             | WriteOperation::RefuseAgentFile
             | WriteOperation::RegisterAgentFile

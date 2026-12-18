@@ -391,6 +391,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::FinishTask => "FinishTask",
         WriteOperation::JoinSpace => "JoinSpace",
         WriteOperation::LinkFile => "LinkFile",
+        WriteOperation::MarkInboxRead => "MarkInboxRead",
         WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
         WriteOperation::OkAgent => "OkAgent",
         WriteOperation::WithdrawPersonRequest => "WithdrawPersonRequest",
@@ -473,6 +474,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::FinishTask => Some(TASK_FINISHED),
         WriteOperation::JoinSpace => None,
         WriteOperation::LinkFile => Some(FILE_LINKED),
+        WriteOperation::MarkInboxRead => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {

@@ -75,7 +75,7 @@ moon run root:entities-check-server
 
 Default-off surfaces: `account_deletion`, `appearance`, `single_key_shortcuts`, `inbox`,
 `personal_spaces` (`notifications`/`unsubscribe` on; `/v1/me/notification-settings` checks
-auth before email; `/inbox` & `{update}` `web_api`+`inbox`, counts Internal, Public counts/mark-read 404).
+auth before email; `/inbox` & `{update}` `web_api`+`inbox`, counts & mark-read Internal, Public 404).
 Previews stay off discovery (`release.*previews` warn); public paths 501 without `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.

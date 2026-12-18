@@ -6,7 +6,10 @@ use crate::inbox::{
     InboxActionResponse, InboxListItemResponse, InboxNamedResponse, InboxPageResponse,
     InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
 };
-use crate::routes;
+use crate::routes::{
+    self, MarkInboxReadRequest, MarkInboxReadResponse, MarkInboxThroughRequest,
+    MarkInboxUpdateRequest,
+};
 use crate::settings::{
     ChangeDigestSettingsRequest, ChangeNotificationSettingsRequest, DigestSettingsResponse,
     NotificationSettingsResponse, UnsubscribeResponse, UnsubscribeTokenRequest,
@@ -25,6 +28,7 @@ pub fn openapi() -> Document {
     paths(
         routes::counts,
         routes::list,
+        routes::mark_inbox_read,
         routes::show,
         routes::get_notification_settings,
         routes::change_notification_settings,
@@ -43,6 +47,10 @@ pub fn openapi() -> Document {
         InboxRecordResponse,
         InboxSpaceResponse,
         InboxUpdateResponse,
+        MarkInboxReadRequest,
+        MarkInboxReadResponse,
+        MarkInboxThroughRequest,
+        MarkInboxUpdateRequest,
         NotificationSettingsResponse,
         UnsubscribeResponse,
         UnsubscribeTokenRequest,

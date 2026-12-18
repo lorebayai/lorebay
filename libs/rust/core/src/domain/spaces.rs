@@ -1110,6 +1110,10 @@ fn repeat_roles(
             caller.agent()?;
             Ok(WRITE_ROLES)
         }
+        WriteOperation::MarkInboxRead => {
+            caller.person()?;
+            Ok(READ_ROLES)
+        }
         WriteOperation::WithdrawRequest => Ok(READ_ROLES),
         ReviewTask | VerifyTask => Ok(WRITE_ROLES),
         _ => Ok(WRITE_ROLES),

@@ -5,6 +5,7 @@ use anyhow::Result;
 use jiff::tz::TimeZone;
 use lorebay_core::{InboxRecordFact, InboxScope};
 use lorebay_http::ApiTime;
+use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -161,12 +162,31 @@ pub(crate) async fn render_context_for(
     account_id: Uuid,
 ) -> Result<RenderContext> {
     let zones = state.directory.time_zones(&[account_id]).await?;
+    Ok(build_render_context(state, scope, account_id, &zones))
+}
+
+pub(crate) async fn render_context_in(
+    tx: &DatabaseTransaction,
+    state: &NotificationsState,
+    scope: &InboxScope,
+    account_id: Uuid,
+) -> Result<RenderContext> {
+    let zones = state.directory.time_zones_in(tx, &[account_id]).await?;
+    Ok(build_render_context(state, scope, account_id, &zones))
+}
+
+fn build_render_context(
+    state: &NotificationsState,
+    scope: &InboxScope,
+    account_id: Uuid,
+    zones: &HashMap<Uuid, String>,
+) -> RenderContext {
     let zone = zones
         .get(&account_id)
         .and_then(|n| TimeZone::get(n).ok())
         .unwrap_or(TimeZone::UTC);
     let released = state.released.clone();
-    Ok(RenderContext::builder()
+    RenderContext::builder()
         .zone(zone)
         .web_base(state.web_base.clone())
         .released(Arc::new(move |s| released.contains(s)))
@@ -181,7 +201,7 @@ pub(crate) async fn render_context_for(
             scope.tenant_id,
             scope.tenant_slug.clone(),
         )]))
-        .build())
+        .build()
 }
 
 pub(crate) fn render_text(

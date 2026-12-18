@@ -167,6 +167,7 @@ async fn agent_namespace_boundary(
         || path.ends_with("/join")
         || path.ends_with("/sign-ins/current/renewal-token")
         || route.as_str().ends_with("/agents/{agent}/arrivals")
+        || route.as_str().ends_with("/inbox/mark-read")
     {
         return Ok(VerifiedCaller::Agent(connection));
     }
