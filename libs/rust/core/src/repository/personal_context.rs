@@ -1,7 +1,7 @@
 use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    QuerySelect, TryInsertResult,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -125,11 +125,22 @@ impl<C: ConnectionTrait> PersonalContextRepository<'_, C> {
             .await
     }
 
-    pub async fn insert_proposal(&self, model: proposal::ActiveModel) -> Result<(), DbErr> {
-        proposal::Entity::insert(model)
-            .exec_without_returning(self.connection)
+    pub async fn insert_proposal(&self, model: proposal::ActiveModel) -> Result<bool, DbErr> {
+        let result = proposal::Entity::insert(model)
+            .on_conflict(
+                OnConflict::columns([
+                    proposal::Column::TenantId,
+                    proposal::Column::SpaceId,
+                    proposal::Column::PersonId,
+                    proposal::Column::Revision,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .try_insert()
+            .exec(self.connection)
             .await?;
-        Ok(())
+        Ok(matches!(result, TryInsertResult::Inserted(_)))
     }
 
     pub async fn delete_proposals_for_revision(

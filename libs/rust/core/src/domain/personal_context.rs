@@ -30,11 +30,11 @@ use crate::operation::OperationAccess;
 use crate::repository::{
     MemberRepository, PersonRepository, PersonalContextRepository, SpaceRepository,
 };
-use crate::text_safety::normalize_line_endings;
+use crate::text_safety::{append_warnings, normalize_line_endings};
 use crate::{
     CallTarget, Caller, IneligibleReason, LibraryState, OperationHandle, PersonalContextAccess,
-    PersonalContextVendor, PersonalContextWriter, Refusal, RefusalKind, RemovedTextItem, Write,
-    WriteOperation, sanitize_personal_context, space_of_target,
+    PersonalContextVendor, PersonalContextWriter, Refusal, RefusalKind, RemovedTextItem,
+    SanitizedPersonalContext, Write, WriteOperation, sanitize_personal_context, space_of_target,
 };
 
 pub const PERSONAL_CONTEXT_DISCLOSURE: &str = "Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in My agents. Each tool's own data terms apply. Anyone with database access can read the stored text.";
@@ -212,7 +212,6 @@ pub struct ApprovePersonalContextProposalResult {
     pub erasure_entry_id: Uuid,
     pub outcome: &'static str,
     pub revision: String,
-    pub text: String,
     pub updated_at: ApiTime,
     pub writer: PersonalContextWriter,
 }
@@ -549,9 +548,7 @@ async fn prepare_personal_context_write(
     Ok((authorized, revision))
 }
 
-fn parse_sanitized_text(
-    text: &str,
-) -> Result<crate::SanitizedPersonalContext, PersonalContextError> {
+fn parse_sanitized_text(text: &str) -> Result<SanitizedPersonalContext, PersonalContextError> {
     sanitize_personal_context(text).map_err(|error| PersonalContextError::Validation {
         code: error.field_code(),
         detail: error.detail(),
@@ -736,7 +733,7 @@ async fn apply_set_personal_context(
         &str,
         Option<String>,
         String,
-        crate::SanitizedPersonalContext,
+        SanitizedPersonalContext,
     ),
 ) -> Result<SetPersonalContextResult, PersonalContextError> {
     let current_revision = locked
@@ -753,7 +750,7 @@ async fn apply_set_personal_context(
             &locked,
             caller,
             current_revision,
-            (&proposal_id_input, &raw_normalized, &sanitized.text),
+            (&proposal_id_input, &raw_normalized, &sanitized),
         )?;
     }
     let active_doc = locked.doc.as_ref().filter(|row| {
@@ -795,7 +792,7 @@ async fn persist_changed_personal_context(
     caller: &Caller,
     locked: LockedPersonalContext,
     current_revision: Uuid,
-    sanitized: crate::SanitizedPersonalContext,
+    sanitized: SanitizedPersonalContext,
 ) -> Result<SetPersonalContextResult, PersonalContextError> {
     write.commit_agent_write_charge().await??;
     let active_doc_exists = has_active_doc(&locked, current_revision);
@@ -915,7 +912,7 @@ fn verify_chat_agreement(
     locked: &LockedPersonalContext,
     caller: &Caller,
     current_revision: Uuid,
-    (proposal_id_input, raw_normalized, sanitized_text): (&str, &str, &str),
+    (proposal_id_input, raw_normalized, sanitized): (&str, &str, &SanitizedPersonalContext),
 ) -> Result<(), PersonalContextError> {
     let agent_id = caller
         .agent_id()
@@ -931,14 +928,15 @@ fn verify_chat_agreement(
                 && row.writer_agent_id == agent_id
         })
         .ok_or(PersonalContextError::ProposalNotFound)?;
-    if raw_normalized != matched.text || sanitized_text != matched.text {
-        return Err(validation_error(
+    if raw_normalized != matched.text || sanitized.text != matched.text {
+        return Err(validation_error_with_removed(
             "text",
             "invalid",
             format!(
                 "Save the exact suggestion you showed {}.",
                 locked.person.name
             ),
+            sanitized.removed.clone(),
         ));
     }
     Ok(())
@@ -948,7 +946,7 @@ async fn apply_propose_personal_context(
     write: &mut Write<'_>,
     caller: &Caller,
     locked: LockedPersonalContext,
-    (revision_input, sanitized): (&str, crate::SanitizedPersonalContext),
+    (revision_input, sanitized): (&str, SanitizedPersonalContext),
 ) -> Result<ProposePersonalContextResult, PersonalContextError> {
     let current_revision = locked
         .human_member
@@ -967,10 +965,11 @@ async fn apply_propose_personal_context(
     }
     let current_text = active_doc_row(&locked, current_revision).map(|row| row.text.clone());
     if current_text.as_deref() == Some(sanitized.text.as_str()) {
-        return Err(validation_error(
+        return Err(validation_error_with_removed(
             "text",
             "invalid",
             "This proposal would change nothing.".to_owned(),
+            sanitized.removed,
         ));
     }
     let proposal = insert_personal_context_proposal(
@@ -1010,7 +1009,7 @@ async fn insert_personal_context_proposal(
         writer_agent_id,
         created_at: now,
     };
-    PersonalContextRepository::builder()
+    let inserted = PersonalContextRepository::builder()
         .connection(write.transaction())
         .build()
         .insert_proposal(proposal::ActiveModel {
@@ -1025,6 +1024,12 @@ async fn insert_personal_context_proposal(
             created_at: Set(model.created_at),
         })
         .await?;
+    if !inserted {
+        return Err(PersonalContextError::ProposalPending {
+            person: locked.person.name.clone(),
+            space: locked.space.name.clone(),
+        });
+    }
     build_proposal_dto(
         write.state(),
         write.transaction(),
@@ -1086,7 +1091,6 @@ async fn apply_approve_personal_context_proposal(
         erasure_entry_id,
         outcome: "done",
         revision: new_revision.to_string(),
-        text: proposal.text,
         updated_at: ApiTime(now.with_timezone(&Utc)),
         writer,
     })
@@ -1627,10 +1631,19 @@ fn validation_error(
     code: &'static str,
     detail: String,
 ) -> PersonalContextError {
+    validation_error_with_removed(field, code, detail, Vec::new())
+}
+
+fn validation_error_with_removed(
+    field: &'static str,
+    code: &'static str,
+    detail: String,
+    removed: Vec<RemovedTextItem>,
+) -> PersonalContextError {
     PersonalContextError::Validation {
         code,
-        detail,
+        detail: append_warnings(detail, &removed),
         field,
-        removed: Vec::new(),
+        removed,
     }
 }

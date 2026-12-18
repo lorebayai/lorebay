@@ -2467,12 +2467,29 @@ async fn delete_account_journals_org_personal_context_before_saving_progress() -
         let r = h.start_job(db).await?;
         let w2 = || async {
             let done = deleting_accounts_in(c, &[alice]).await?.is_empty();
-            Ok((h.blobs.journal_entries().len() == 3 && done).then_some(()))
+            Ok((h.blobs.journal_entries().len() == 4 && done).then_some(()))
         };
         until(WAKE_WAIT, w2).await?;
         r.stop().await;
-        let org_e: Value = serde_json::from_slice(&h.blobs.journal_entries()[0].bytes)?;
-        assert!(org_e["parts"]["core.personal_context"].is_array());
+        let orgs: Vec<String> = h
+            .blobs
+            .journal_entries()
+            .iter()
+            .filter_map(|e| {
+                let v: Value = serde_json::from_slice(&e.bytes).ok()?;
+                v["parts"]["core.personal_context"][0]["tenant_id"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert!(orgs.contains(&ca.tenant_id));
+        assert!(orgs.contains(&cb.tenant_id));
+        let unj = Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new("erasure_entries"))
+            .and_where(Expr::col(Alias::new("journaled_at")).is_null())
+            .to_owned();
+        assert!(c.query_all(&unj).await?.is_empty());
         assert!(get_personal_context(&sa.library, &ca, &ga).await.is_err());
         assert!(get_personal_context(&sb.library, &cb, &gb).await.is_err());
         Ok(())

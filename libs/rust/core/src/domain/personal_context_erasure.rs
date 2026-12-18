@@ -4,6 +4,7 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, KeyRange, PurgeClass,
     PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, erase,
+    unjournaled_entries_for_tenant,
 };
 use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
@@ -43,6 +44,35 @@ pub enum PersonalContextScope {
 /// Core's reserved purge and replay function for `personal_context` tombstones.
 pub fn personal_context_purge_function() -> Arc<dyn PurgeFunction> {
     Arc::new(PersonalContextPurge)
+}
+
+/// Returns unjournaled Personal context owner erasure records scoped to `person_id` in `tenant_id`.
+pub async fn unjournaled_person_personal_context_erasures<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    person_id: Uuid,
+) -> Result<Vec<ErasureRecord>, StorageError> {
+    let entries = unjournaled_entries_for_tenant(db, tenant_id, ScopeKind::PersonalContext).await?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|(record, parts)| {
+            let part = parts.get(PERSONAL_CONTEXT_FUNCTION)?;
+            let scopes: Vec<PersonalContextScope> = serde_json::from_value(part.clone()).ok()?;
+            scopes
+                .iter()
+                .any(|scope| {
+                    matches!(
+                        *scope,
+                        PersonalContextScope::Owner {
+                            tenant_id: t,
+                            person_id: p,
+                            ..
+                        } if t == tenant_id && p == person_id
+                    )
+                })
+                .then_some(record)
+        })
+        .collect())
 }
 
 pub(crate) async fn erase_personal_context(

@@ -500,6 +500,15 @@ async fn retire_removed_member(
     target: &member::Model,
 ) -> Result<(), SpaceMemberError> {
     let keys = (target.tenant_id, target.space_id, target.account_id);
+    let context_repo = PersonalContextRepository::builder()
+        .connection(write.transaction())
+        .build();
+    context_repo
+        .lock_doc_by_person(keys.0, keys.1, keys.2)
+        .await?;
+    context_repo
+        .lock_proposals_for_person(keys.0, keys.1, keys.2)
+        .await?;
     let retired_revision = target.context_revision;
     let registry = match retired_revision {
         Some(rev) if has_revision_private_rows(write.transaction(), keys, rev).await? => {
@@ -786,12 +795,6 @@ async fn mutation_target(
         .await
         .map_err(SpaceAccessError::from)?;
     let target_person = lock_member_person(transaction, caller, person).await?;
-    if role.is_none()
-        && let Some(account) = &target_person
-        && let Ok((space, _)) = tenant_space(transaction, caller, slug).await
-    {
-        lock_departing_personal_context(transaction, space.tenant_id, space.id, account.id).await?;
-    }
     let (authorized, space_name) = check_locked_space(transaction, caller, slug).await?;
     let account = target_person.ok_or(SpaceMemberError::NotFound)?;
     let target = MemberRepository::builder()
@@ -820,35 +823,6 @@ async fn mutation_target(
         }
     }
     Ok((target, account, space_name))
-}
-
-async fn lock_departing_personal_context(
-    transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
-    space_id: Uuid,
-    person_id: Uuid,
-) -> Result<(), DbErr> {
-    // Match Personal context lock order (`tenant -> person -> member -> doc -> proposal -> space`) before locking other space members.
-    MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_personal_context_members(tenant_id, space_id, person_id, None)
-        .await?;
-    let context_repo = PersonalContextRepository::builder()
-        .connection(transaction)
-        .build();
-    context_repo
-        .lock_doc_by_person(tenant_id, space_id, person_id)
-        .await?;
-    context_repo
-        .lock_proposals_for_person(tenant_id, space_id, person_id)
-        .await?;
-    SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .share_by_id(tenant_id, space_id)
-        .await?;
-    Ok(())
 }
 
 struct AuthorizedSpace {

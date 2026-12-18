@@ -4,7 +4,9 @@ use std::time::{Duration, SystemTime};
 use std::{env, fs};
 
 use chrono::{DateTime, FixedOffset};
-use lorebay_core::{Caller, LibraryState, RemovalConfirmation, get_personal_context};
+use lorebay_core::{
+    Caller, LibraryState, RemovalConfirmation, SpaceRole, add_space_member, get_personal_context,
+};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -174,9 +176,11 @@ async fn scenario_reisolate_and_purge(fix: &Fixture) {
     assert_eq!(g1.text.as_deref(), Some("Live base"));
     assert_eq!(g1.proposals, Some(vec![]));
     pc_err(r1.ok(p, &rev, &p1.proposal.id), "not_found.generic").await;
-    snaps.drain(&rt1).await;
     assert_eq!(rows(&rt1, "space_personal_context_proposal", None).await, 0);
-    r1.prop(a, &rev, "Re-proposed after decline").await.unwrap();
+    let p1_new = r1.prop(a, &rev, "Re-proposed after decline").await.unwrap();
+    snaps.drain(&rt1).await;
+    assert_eq!(rows(&rt1, "space_personal_context_proposal", None).await, 1);
+    assert_eq!(r1.get(p).await.proposals.unwrap()[0].id, p1_new.proposal.id);
 
     let p2 = live.prop(a, &rev, "Approve me").await.unwrap();
     let (rt2, st2) = snaps.take(&fix.database).await;
@@ -220,7 +224,8 @@ async fn scenario_preserve_newer_and_sibling(fix: &Fixture) {
     let (s, p, a) = (&h.state, &h.person, &h.agent);
     let live = Pc(s, SPACE);
     admit(s, a, SPACE).await;
-    let (ben, _) = org_member(s, &h.resolver, p, "ben", &[SPACE]).await;
+    let (ben, bid) = org_member(s, &h.resolver, p, "ben", &[SPACE]).await;
+    let ba = super::admit_bot(fix, &h, &ben, "ben-bot").await;
     let ar = seed(live, p, "Ana old").await;
     let br = seed(live, &ben, "Ben sibling").await;
     live.prop(a, &ar, "Ana old prop").await.unwrap();
@@ -237,6 +242,22 @@ async fn scenario_preserve_newer_and_sibling(fix: &Fixture) {
     let b = r.get(&ben).await;
     assert_eq!(b.text.as_deref(), Some("Ben sibling"));
     assert_eq!(b.revision, br);
+
+    live.prop(&ba, &br, "Ben old prop").await.unwrap();
+    let (rt2, st2) = snaps.take(&fix.database).await;
+    live.rm(p, ("ben", Some(uid(&bid))), RemovalConfirmation::Confirmed)
+        .await
+        .unwrap();
+    assert!(snaps.replay(&rt2).await >= 1);
+    add_space_member(&st2, p, SPACE, "ben", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let r2 = Pc(&st2, SPACE);
+    let rj = r2.get(&ben).await;
+    r2.set(&ben, &rj.revision, "Ben rejoined").await.unwrap();
+    snaps.drain(&rt2).await;
+    assert_eq!(rows(&rt2, "space_personal_context_proposal", None).await, 0);
+    assert_eq!(r2.get(&ben).await.text.as_deref(), Some("Ben rejoined"));
 }
 
 async fn scenario_idempotent_and_account_tombstone(fix: &Fixture) {

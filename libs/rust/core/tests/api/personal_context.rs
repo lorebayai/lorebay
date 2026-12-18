@@ -986,7 +986,7 @@ async fn personal_context_proposals_privacy_and_departures() {
     }
 }
 
-async fn admit_bot(fix: &Fixture, h: &Harness, sp: &Caller, name: &str) -> Caller {
+pub(super) async fn admit_bot(fix: &Fixture, h: &Harness, sp: &Caller, name: &str) -> Caller {
     let mut bot = fix.agent_named(sp, name).await;
     bot.agent_sign_in_id = Some("tool-sign-in".into());
     admit(&h.state, &bot, SPACE).await;
@@ -1023,11 +1023,20 @@ async fn assert_proposal_workflow_and_chat_agreement(fix: &Fixture, h: &Harness)
     let bad_rev = &Uuid::now_v7().to_string();
     pc_err(pc.agree(a, bad_rev, pid, body), "knowledge.context_changed").await;
     pc_err(pc.agree(o, rev, pid, body), "not_found.generic").await;
-    for bad in ["Changed text", "Prefer concise bullets<!-- x -->"] {
+    for (bad, expect_removed) in [
+        ("Changed text", false),
+        ("Prefer concise bullets<!-- x -->", true),
+    ] {
         let err = pc.agree(a, rev, pid, bad).await.unwrap_err();
         assert_eq!(err.code(), "validation.failed");
         let msg = err.to_string();
         assert!(msg.starts_with("Save the exact suggestion you showed "));
+        assert!(matches!(
+            err,
+            PersonalContextError::Validation { ref removed, .. }
+                if !removed.is_empty() == expect_removed
+        ));
+        assert_eq!(msg.contains("hidden character removed"), expect_removed);
     }
     let agreed = pc.agree(a, rev, pid, body).await.unwrap();
     assert!(agreed.changed && agreed.approved_by.is_none() && agreed.revision != *rev);
@@ -1039,12 +1048,26 @@ async fn assert_decline_and_approve_edges(fix: &Fixture, h: &Harness) {
     let read = pc.get(p).await;
     let r = &read.revision;
     let cur = read.text.as_deref().unwrap();
-    pc_err(pc.prop(a, r, cur), "validation.failed").await;
+    let noop_prop = pc
+        .prop(a, r, &format!("{cur}<!-- h -->"))
+        .await
+        .unwrap_err();
+    assert_eq!(noop_prop.code(), "validation.failed");
+    assert!(noop_prop.to_string().contains("hidden character removed"));
+    assert!(matches!(
+        noop_prop,
+        PersonalContextError::Validation { ref removed, .. } if removed.len() == 1
+    ));
     pc_err(pc.prop(p, r, "Note"), "knowledge.agent_only").await;
 
     let id2 = &pc.prop(a, r, "Draft v2").await.unwrap().proposal.id;
     pc_err(pc.ok(a, r, id2), "caller.person_only").await;
     pc_err(pc.no(a, r, id2), "caller.person_only").await;
+    let (stale_r, bad_id) = (&Uuid::now_v7().to_string(), &Uuid::now_v7().to_string());
+    pc_err(pc.ok(p, stale_r, bad_id), "knowledge.context_changed").await;
+    pc_err(pc.no(p, stale_r, bad_id), "knowledge.context_changed").await;
+    pc_err(pc.ok(p, r, bad_id), "not_found.generic").await;
+    pc_err(pc.no(p, r, bad_id), "not_found.generic").await;
 
     let g = Gates {
         caller: Some(h.resolver.clone()),
@@ -1057,12 +1080,16 @@ async fn assert_decline_and_approve_edges(fix: &Fixture, h: &Harness) {
     let dec = pc.no(p, r, id2).await.unwrap();
     assert_eq!(&dec.revision, r);
     assert_eq!(pc.get(p).await.proposals, Some(vec![]));
+    pc_err(pc.ok(p, r, id2), "not_found.generic").await;
+    pc_err(pc.no(p, r, id2), "not_found.generic").await;
 
     let p3 = pc.prop(a, r, "Approved v3").await.unwrap();
     let ok = pc.ok(p, r, &p3.proposal.id).await.unwrap();
-    assert_eq!(ok.text, "Approved v3");
+    assert!(to_value(&ok).unwrap().get("text").is_none());
     assert_eq!(ok.approved_by.id, p.person_id);
     assert_ne!(ok.revision, *r);
+    pc_err(pc.ok(p, r, &p3.proposal.id), "knowledge.context_changed").await;
+    pc_err(pc.ok(p, &ok.revision, &p3.proposal.id), "not_found.generic").await;
     let after = pc.get(p).await;
     assert_eq!(after.text.as_deref(), Some("Approved v3"));
     assert_eq!(after.proposals, Some(vec![]));
@@ -1076,19 +1103,6 @@ async fn assert_viewer_agent_and_privacy(fix: &Fixture, h: &Harness) {
     let aid = h.agent_id.to_string();
     remove_agent(s, p, SPACE, &aid, true).await.unwrap();
     assert_eq!(pc.get(p).await.proposals.unwrap().len(), 1);
-    let ok = pc.ok(p, rev, &keep.proposal.id).await.unwrap();
-    assert!(
-        matches!(ok.writer, PersonalContextWriter::Agent { ref name, .. } if name == "research")
-    );
-
-    let pc_rec = |r: &lorebay_core::OperationWriteRecord| {
-        format!("{:?}", r.operation).contains("PersonalContext")
-    };
-    let has_pc_rec = h.records.lock().unwrap().iter().flatten().any(pc_rec);
-    assert!(!has_pc_rec);
-    let evs_f = read_events(&fix.database, Position::START, 1_000);
-    let evs = evs_f.await.unwrap();
-    assert!(!evs.iter().any(|e| e.operation.contains("PersonalContext")));
     let sp = list_spaces(s, p, page(), None).await.unwrap();
     let f = KnowledgeFilters::new(None, None).unwrap();
     assert_eq!(sp.items[0].counts.knowledge, 0);
@@ -1096,24 +1110,75 @@ async fn assert_viewer_agent_and_privacy(fix: &Fixture, h: &Harness) {
     assert!(kn.items.is_empty());
     let p5 = read_space_knowledge_part5(s, p, SPACE).await.unwrap();
     let j5 = to_value(&p5).unwrap().to_string();
-    assert!(!j5.contains(keep_txt));
+    assert!(!j5.contains(keep_txt) && !j5.contains("Approved v3"));
 
+    let ok = pc.ok(p, rev, &keep.proposal.id).await.unwrap();
+    assert!(
+        matches!(ok.writer, PersonalContextWriter::Agent { ref name, .. } if name == "research")
+    );
+    assert_departure_previews(fix, h, &ok.revision).await;
+}
+
+async fn assert_departure_previews(fix: &Fixture, h: &Harness, rev: &str) {
+    let (s, p, pc) = (&h.state, &h.person, Pc(&h.state, SPACE));
     let bot = admit_bot(fix, h, p, "preview-bot").await;
+    pc.prop(&bot, rev, "Bot private draft").await.unwrap();
     let tx = fix.database.begin().await.unwrap();
     let bid = bot.agent.unwrap().id;
     let b = AgentDepartureInput::builder().agent_id(bid).space_id(None);
     let b = b.cause("agent_removed").reason("check").actor_id(None);
     let inp = b.now(0).membership(AgentMembershipEffect::Remove).build();
-    let prev_f = preview_agent_departure(&tx, &p.tenant_id, &inp);
-    let prev = prev_f.await.unwrap();
+    let prev = preview_agent_departure(&tx, &p.tenant_id, &inp)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    let jp = to_value(&prev).unwrap().to_string();
-    assert!(!jp.contains(keep_txt));
+    assert_eq!(
+        (
+            prev.spaces,
+            prev.working_tasks,
+            prev.planned_assignments,
+            prev.requests
+        ),
+        (1, 0, 0, 0)
+    );
+    assert!(
+        !to_value(&prev)
+            .unwrap()
+            .to_string()
+            .contains("Bot private draft")
+    );
 
-    org_member(s, &h.resolver, p, "prev-u", &[SPACE]).await;
-    let cf = RemovalConfirmation::Preview;
-    let rm_r = pc.rm(p, ("prev-u", None), cf).await;
-    assert!(matches!(rm_r, Err(SpaceMemberError::ConfirmPreview(_))));
+    let (pu, _) = org_member(s, &h.resolver, p, "prev-u", &[SPACE]).await;
+    let pur = pc
+        .set(&pu, &pc.get(&pu).await.revision, "Pu saved")
+        .await
+        .unwrap()
+        .revision;
+    let pu_bot = admit_bot(fix, h, &pu, "pu-bot").await;
+    pc.prop(&pu_bot, &pur, "Pu pending").await.unwrap();
+    let rm_res = pc
+        .rm(p, ("prev-u", None), RemovalConfirmation::Preview)
+        .await;
+    assert!(matches!(
+        rm_res,
+        Err(SpaceMemberError::ConfirmPreview(ref pv))
+            if pv.requests.is_empty()
+                && pv.agents.len() == 1
+                && (
+                    pv.agents[0].tasks_canceled,
+                    pv.agents[0].planned_tasks_returned,
+                    pv.agents[0].requests_withdrawn
+                ) == (0, 0, 0)
+    ));
+
+    let pc_rec = |r: &lorebay_core::OperationWriteRecord| {
+        format!("{:?}", r.operation).contains("PersonalContext")
+    };
+    assert!(!h.records.lock().unwrap().iter().flatten().any(pc_rec));
+    let evs = read_events(&fix.database, Position::START, 1_000)
+        .await
+        .unwrap();
+    assert!(!evs.iter().any(|e| e.operation.contains("PersonalContext")));
 }
 
 async fn assert_space_and_org_departure_erasures(fix: &Fixture, h: &Harness) {

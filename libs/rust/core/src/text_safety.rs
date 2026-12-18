@@ -239,7 +239,7 @@ pub fn find_first_secret(text: &str) -> Option<SecretMatch> {
     Some(SecretMatch { range, line })
 }
 
-fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
+pub(crate) fn append_warnings(mut base: String, removed: &[RemovedTextItem]) -> String {
     for item in removed {
         base.push(' ');
         base.push_str(&item.warning());

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use lorebay_database::begin_read;
-use lorebay_storage::PurgeClass;
+use lorebay_storage::{ErasureRegistry, PurgeClass};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{
@@ -25,6 +25,7 @@ use crate::{
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
 use super::personal_context_erasure::{
     PersonalContextScope, erase_personal_context, has_owner_private_rows,
+    unjournaled_person_personal_context_erasures,
 };
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
@@ -940,11 +941,18 @@ async fn remove_person_in_tenant(
         .lock_by_id(tenant, id)
         .await?
         .ok_or(PersonError::NotFound)?;
+    let tenant_id = require_stored_id(tenant)?;
     if person.removed_at.is_some() {
+        let pending_erasures =
+            unjournaled_person_personal_context_erasures(write.transaction(), tenant_id, person.id)
+                .await
+                .map_err(anyhow::Error::from)?;
+        for record in pending_erasures {
+            write.record_erasure(record);
+        }
         write.finish_without_record();
         return Ok(person.into());
     }
-    let tenant_id = require_stored_id(tenant)?;
     let retired_owner = person.context_owner;
     let registry = prepare_owner_erasure(write, tenant_id, retired_owner).await?;
     let before_grants = person.takes_ownerless.clone();
@@ -985,7 +993,7 @@ async fn prepare_owner_erasure(
     write: &Write<'_>,
     tenant_id: Uuid,
     retired_owner: Uuid,
-) -> Result<Option<lorebay_storage::ErasureRegistry>, PersonError> {
+) -> Result<Option<ErasureRegistry>, PersonError> {
     if !has_owner_private_rows(write.transaction(), tenant_id, retired_owner).await? {
         return Ok(None);
     }
@@ -994,7 +1002,7 @@ async fn prepare_owner_erasure(
 
 async fn record_owner_erasure(
     write: &mut Write<'_>,
-    registry: &lorebay_storage::ErasureRegistry,
+    registry: &ErasureRegistry,
     (tenant_id, person_id, retired_owner): (Uuid, Uuid, Uuid),
 ) -> Result<(), PersonError> {
     let record = erase_personal_context(

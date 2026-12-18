@@ -7,7 +7,7 @@ use futures_util::stream::{self, StreamExt};
 use lorebay_core::{
     PersonDetails, Tenant, TenantError, change_person, lock_tenant_for_person_change,
     lock_tenant_for_rename, person_by_id, release_tenant_slug_reservations, remove_person,
-    tenants_by_id,
+    tenants_by_id, unjournaled_person_personal_context_erasures,
 };
 use lorebay_jobs::JobContext;
 use lorebay_types::now_millis;
@@ -144,15 +144,20 @@ where
         links.retain(|link| link.tenant_id > finished);
     }
     links.sort_by_key(|link| link.tenant_id);
+    let kind = AccountChangeKind::try_from_value(&change.kind)?;
     for link in links {
-        if candidate_active(connection, &link).await? {
+        if candidate_pending(connection, &link, kind).await? {
             return Ok(Some(link));
         }
     }
     Ok(None)
 }
 
-async fn candidate_active<'a, C>(connection: &'a C, link: &account_person::Model) -> Result<bool>
+async fn candidate_pending<'a, C>(
+    connection: &'a C,
+    link: &account_person::Model,
+    kind: AccountChangeKind,
+) -> Result<bool>
 where
     C: ConnectionTrait,
     &'a C: Into<DatabaseExecutor<'a>>,
@@ -161,8 +166,17 @@ where
     let person_id = link.person_id.to_string();
     // Each tenant checks its own live-tenant gate; no bulk read spans tenants.
     match person_by_id(connection, &tenant_id, &person_id).await {
-        Ok(Some(person)) => Ok(person.removed_at.is_none()),
-        Ok(None) | Err(TenantError::NotFound) => Ok(false),
+        Ok(Some(person)) if person.removed_at.is_none() => Ok(true),
+        Ok(Some(_)) if kind == AccountChangeKind::Deletion => {
+            Ok(!unjournaled_person_personal_context_erasures(
+                connection,
+                link.tenant_id,
+                link.person_id,
+            )
+            .await?
+            .is_empty())
+        }
+        Ok(Some(_) | None) | Err(TenantError::NotFound) => Ok(false),
         Err(error) => Err(error.into()),
     }
 }
