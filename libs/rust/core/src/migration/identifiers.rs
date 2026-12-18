@@ -330,6 +330,8 @@ pub(super) enum SpaceTaskResultDecision {
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTaskResultDeliverable {
     CreatedAt,
+    DeletedName,
+    DeletedRole,
     FileId,
     FileNumber,
     Id,

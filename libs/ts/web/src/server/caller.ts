@@ -57,6 +57,7 @@ interface CallOptions {
   channel?: string;
   timeZone?: string;
   token?: string | null;
+  range?: string;
 }
 
 type ReadEndpoint<In extends z.ZodType, Out extends z.ZodType> = Endpoint<
@@ -195,6 +196,7 @@ async function send(
   }
   if (options.timeZone)
     requestHeaders.set("Lorebay-Time-Zone", options.timeZone);
+  if (options.range) requestHeaders.set("Range", options.range);
   if (body !== undefined)
     requestHeaders.set("Content-Type", "application/json");
   if (endpoint.method !== "GET") {
@@ -365,11 +367,12 @@ export function stream<In extends z.ZodType, Out extends z.ZodType>(
   endpoint: ReadEndpoint<In, Out>,
   input: z.input<In>,
   request: Request,
+  options: Pick<CallOptions, "range"> = {},
 ): Promise<Response> {
   return send(
     endpoint,
     input,
-    {},
+    options,
     request.signal,
     endpoint.surface === "live" ? "text/event-stream" : "*/*",
   );
