@@ -10,6 +10,7 @@ import { listSpaces, type ListedSpace } from "../api/spaces";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
+import { routeIsVisible } from "../shell/route-navigation";
 import { slotContext } from "../slots";
 import {
   readInboxDocumentRestriction,
@@ -24,7 +25,9 @@ import {
   readFrameCounts,
 } from "./frame-counts";
 import { pageNamespace } from "./namespace";
+import { readPageRoutes } from "./page-routes";
 import { endSessionOnRefusal } from "./session";
+import { namespaceSettingsStart } from "./settings";
 
 export type FrameData = Pick<
   AppFrameProps,
@@ -36,6 +39,7 @@ export type FrameData = Pick<
   | "released"
   | "restrictedTo"
   | "navItems"
+  | "personalSettingsNavItems"
   | "namespaceMenuEnd"
 > & { hostPages: readonly HostPageRoute[] };
 
@@ -113,6 +117,26 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
   ]);
 
+  const pageRoutes = readPageRoutes();
+  const settingsNavigation = { released, restrictedTo, pageRoutes };
+  const settingsStart =
+    routeIsVisible(settingsNavigation, "namespace_settings") &&
+    namespace.permissions.has("read_tenant")
+      ? namespaceSettingsStart(
+          settingsNavigation,
+          namespace,
+          host.slots.settingsNavItems?.(ctx) ?? [],
+        )
+      : null;
+
+  const personalSettingsNavItems = (
+    host.slots.settingsNavItems?.(slotContext(discovery, null, null)) ?? []
+  ).filter(
+    ({ id }) =>
+      mode == null ||
+      (mode.entries.includes(id) && modeRedirect(mode, id) === undefined),
+  );
+
   const frame: FrameData = {
     hostPages: host.routes.filter(
       (entry): entry is HostPageRoute => !("handler" in entry),
@@ -124,6 +148,14 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
         host.bases,
         routePath("namespace", { namespace: namespace.slug }),
       ).href,
+      ...(settingsStart
+        ? {
+            settingsHref: webAddress(
+              host.bases,
+              routePath("namespace_settings", { namespace: namespace.slug }),
+            ).href,
+          }
+        : {}),
     },
     viewer: {
       name: profile?.name ?? "Account",
@@ -153,6 +185,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
         mode == null ||
         (mode.entries.includes(id) && modeRedirect(mode, id) === undefined),
     ),
+    personalSettingsNavItems,
     namespaceMenuEnd: host.slots.namespaceMenuEnd?.(ctx),
   };
   return { frame, spacesComplete: availability.spaces };

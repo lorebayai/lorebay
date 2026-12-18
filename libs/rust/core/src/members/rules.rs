@@ -304,7 +304,14 @@ pub async fn add_space_member_in(
             .map(|addition| (addition, person_id));
     }
     let space_id = require_stored_id(&authorized.space.id)?;
-    save_person_member(write.transaction(), existing, space_id, person_id, role).await?;
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    save_person_member(
+        write.transaction(),
+        existing,
+        (tenant_id, space_id, person_id),
+        role,
+    )
+    .await?;
     write.record(
         WriteOperation::AddMember,
         &caller.tenant_id,
@@ -500,8 +507,7 @@ const MANAGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 async fn save_person_member(
     transaction: &DatabaseTransaction,
     existing: Option<member::Model>,
-    space: Uuid,
-    person: Uuid,
+    (tenant, space, person): (Uuid, Uuid, Uuid),
     role: SpaceRole,
 ) -> Result<(), SpaceMemberError> {
     let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
@@ -521,6 +527,7 @@ async fn save_person_member(
                 agent_name: Set(None),
                 state: Set("active".to_owned()),
                 id: Set(Uuid::now_v7()),
+                tenant_id: Set(tenant),
                 space_id: Set(space),
                 account_id: Set(person),
                 role: Set(role.as_str().to_owned()),

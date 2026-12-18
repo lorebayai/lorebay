@@ -165,6 +165,22 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn clear_task_references(&self, tenant_id: Uuid, task_id: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::OpenTaskId.eq(task_id))
+            .exec(self.connection)
+            .await?;
+        Entity::update_many()
+            .col_expr(Column::FromTaskId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::FromTaskId.eq(task_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn pending_task(
         &self,
         task: Uuid,

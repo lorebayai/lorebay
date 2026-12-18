@@ -66,15 +66,13 @@
 
 .loadingOverview {
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  min-block-size: calc(var(--space-3xl) + var(--space-lg));
+  min-block-size: 82px;
   padding-block: var(--space-sm);
   border-block-end: var(--space-border) solid var(--color-outline);
 }
 
 .loadingOverview[data-solo] {
   grid-template-columns: minmax(0, 1fr);
-  min-block-size: auto;
-  padding-block: var(--space-xs) var(--space-md);
 }
 
 .loadingLines {
@@ -85,6 +83,12 @@
 
 .loadingTakeaway {
   inline-size: 70%;
+  min-block-size: var(--space-lg);
+}
+
+.loadingTakeawaySecondLine {
+  display: none;
+  inline-size: 48%;
   min-block-size: var(--space-lg);
 }
 
@@ -162,6 +166,15 @@
   .loadingOverview {
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--space-sm);
+  }
+
+  .loadingOverview[data-solo] {
+    font: var(--type-headline-lg);
+    min-block-size: calc(2lh + 2 * var(--space-sm) + var(--space-border));
+  }
+
+  .loadingTakeawaySecondLine {
+    display: block;
   }
 
   .row {

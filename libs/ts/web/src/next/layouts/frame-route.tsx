@@ -96,6 +96,8 @@ const shellHints: ReadonlySet<HintKind> = new Set([
 const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
   inbox: ["requests", "tasks", "goals", "knowledge", "files"],
   namespace: ["spaces", "knowledge", "requests", "members", "agents"],
+  members: ["members", "agents"],
+  member: ["members", "agents"],
   my_agents: ["tasks"],
   agent: ["tasks"],
   agent_registry: ["requests"],
@@ -233,6 +235,7 @@ export default function FrameRoute({
     useState(false);
   const postedNamespace = useRef<string | undefined>(undefined);
   const drawnNamespace = useRef<string | undefined>(undefined);
+  const leavingNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
   const pendingNavigation = useRef<() => void>(undefined);
   useLayoutEffect(() => {
@@ -249,6 +252,8 @@ export default function FrameRoute({
     (id: string) => {
       if (signingOut.current) return;
       drawnNamespace.current = id;
+      if (leavingNamespace.current && leavingNamespace.current !== id)
+        leavingNamespace.current = undefined;
       let active = true;
       if (id !== namespaceId) {
         void pendingPost.current.then(() => {
@@ -351,7 +356,8 @@ export default function FrameRoute({
         return (
           !signingOut.current &&
           (drawnNamespace.current === undefined ||
-            drawnNamespace.current === namespaceId)
+            (drawnNamespace.current === namespaceId &&
+              leavingNamespace.current !== drawnNamespace.current))
         );
       }
       if (!showingNamespace()) return;
@@ -568,6 +574,13 @@ export default function FrameRoute({
       });
     },
   };
+  const leave = useCallback(() => {
+    const id = drawnNamespace.current;
+    leavingNamespace.current = id;
+    return () => {
+      if (leavingNamespace.current === id) leavingNamespace.current = undefined;
+    };
+  }, []);
   const scope = settingsRouteScope(entry);
   const content = (
     <>
@@ -589,6 +602,7 @@ export default function FrameRoute({
             scope,
             lastSpace,
             navigate: follow,
+            leave,
           }}
         >
           <AgentPanel panel={panel}>

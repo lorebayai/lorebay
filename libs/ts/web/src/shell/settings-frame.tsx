@@ -15,7 +15,6 @@ import {
   type SettingsNavExternal,
   type SettingsNavSection,
 } from "@lorebay/ui/settings-nav";
-import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
 import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import {
   createContext,
@@ -37,12 +36,19 @@ import {
 } from "./app-frame";
 import { CachedAccountContext, CachedAccountNotice } from "./cached-account";
 import {
-  allowedRouteHref,
+  clearMeHistoryFlag,
+  hasOpenMeSession,
+  MeSheet,
+  popMeHistoryState,
+  pushMeHistoryState,
+  resolvePersonalLinks,
+  useMeSheetHistory,
+} from "./me-sheet";
+import {
   basedRouteHref,
   isPlainLinkClick,
   routeIsVisible,
 } from "./route-navigation";
-import { SettingsSheet } from "./settings-sheet";
 import { FrameContext } from "./frame-context";
 import { OfflineNotice } from "./state-view";
 import styles from "./settings-frame.module.css";
@@ -80,6 +86,38 @@ type SettingsIndex = "me" | "namespace";
 type SettingsScreen = SettingsNavSection | `host:${string}`;
 let settingsTransition: ViewTransition | undefined;
 
+function startSettingsViewTransition(
+  event: MouseEvent,
+  direction: "settings-open" | "settings-close",
+  update: () => void | Promise<void>,
+) {
+  settingsTransition?.skipTransition();
+  settingsTransition = undefined;
+  if (
+    event.detail === 0 ||
+    !window.matchMedia(settingsCompactViewport).matches ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    document.documentElement.dataset.motion === "reduce" ||
+    !Reflect.has(document, "startViewTransition")
+  ) {
+    void update();
+    return;
+  }
+  const transition = document.startViewTransition({
+    types: [direction],
+    update: async () => {
+      await flushSync(update);
+    },
+  });
+  settingsTransition = transition;
+  void transition.ready.catch(() => {
+    transition.skipTransition();
+  });
+  void transition.finished.catch(console.error).finally(() => {
+    if (settingsTransition === transition) settingsTransition = undefined;
+  });
+}
+
 export const settingsCompactViewport =
   "(width <= 640px), (width < 1024px) and (height <= 500px), (width <= 1024px) and (height <= 480px)";
 
@@ -113,40 +151,11 @@ const personalSections = [
   link: keyof FramePersonalLinks;
 }[];
 
-const personalRoutes: Readonly<Record<keyof FramePersonalLinks, RouteId>> = {
-  settings: "settings",
-  profile: "settings_profile",
-  notifications: "settings_notifications",
-  security: "settings_security",
-  sessions: "settings_security",
-  appearance: "settings_appearance",
-  tokens: "settings_tokens",
-  webhooks: "settings_webhooks",
-  home: "home",
-  feed: "feed",
-  agents: "my_agents",
-  inbox: "inbox",
-};
-
 const namespaceSections = [
   { id: "members", route: "members" },
   { id: "audit-log", route: "audit_log" },
   { id: "agents", route: "agent_registry" },
 ] as const satisfies readonly { id: SettingsNavSection; route: RouteId }[];
-
-const themes = { light: "Light", dark: "Dark", system: "Match my device" };
-const meLabels: UserMenuMeLabels = {
-  navigation: "Your account",
-  agents: "My agents",
-  notifications: "Notifications",
-  appearance: "Appearance",
-  sessions: "Sign-in & security",
-  help: "Help",
-  signOut: "Sign out",
-  computerOnly: "Tokens and account deletion are on a computer.",
-  themes,
-  themeChoices: themes,
-};
 
 export const SettingsAddressVisit = createContext(false);
 
@@ -171,7 +180,9 @@ export function SettingsFrame({
   const webBase = useContext(FrameWebBase);
   const controller = useContext(FrameContext);
   const cachedAccount = useContext(CachedAccountContext);
+  const frameRoot = useRef<HTMLDivElement>(null);
   const origin = useRef<HTMLElement | null>(null);
+  const skipMeFocus = useRef(false);
   const {
     released,
     restrictedTo,
@@ -192,8 +203,13 @@ export function SettingsFrame({
     composition === "organization" ||
     namespaceSections.some(({ id }) => id === screen);
   const namespaceSettingsLabel = `${namespace.name} settings`;
-  const [visit, setVisit] = useState(() => ({
-    index: initialIndex ?? null,
+  const [visit, setVisit] = useState<{
+    index: SettingsIndex | null;
+    scope: string;
+  }>(() => ({
+    index:
+      initialIndex ??
+      (phoneIndex === undefined && hasOpenMeSession() ? "me" : null),
     scope: namespace.href,
   }));
   if (visit.scope !== namespace.href) {
@@ -203,14 +219,24 @@ export function SettingsFrame({
     });
   }
   const index = phoneIndex === undefined ? visit.index : phoneIndex;
+  const routeKey =
+    controller?.path ??
+    (typeof window !== "undefined" ? window.location.pathname : undefined);
+  useMeSheetHistory(
+    phoneIndex === undefined,
+    (shouldOpen) => {
+      if (shouldOpen) skipMeFocus.current = false;
+      setVisit((current) => {
+        if (shouldOpen) return { index: "me", scope: namespace.href };
+        return current.index === "me"
+          ? { index: null, scope: namespace.href }
+          : current;
+      });
+    },
+    routeKey,
+  );
   const allowedRoute = (id: RouteId) => routeIsVisible(navigation, id);
-  const personal: Partial<FramePersonalLinks> = {};
-  for (const link of Object.keys(
-    personalRoutes,
-  ) as (keyof FramePersonalLinks)[]) {
-    const href = personalHref(link);
-    if (href) personal[link] = href;
-  }
+  const personal = resolvePersonalLinks(webBase, navigation, personalLinks);
   const visiblePersonal = personalSections.filter(({ link }) => personal[link]);
   const visibleNamespace =
     activeNamespace?.kind === "org"
@@ -250,13 +276,19 @@ export function SettingsFrame({
   }
 
   function openIndex(next: SettingsIndex, invoker: HTMLElement) {
+    skipMeFocus.current = false;
     origin.current = invoker;
+    if (next === "me" && phoneIndex === undefined) {
+      pushMeHistoryState();
+    }
     setIndex(next);
   }
 
   function follow(event: MouseEvent, href: string) {
     if (!isPlainLinkClick(event)) return;
     event.preventDefault();
+    skipMeFocus.current = true;
+    clearMeHistoryFlag();
     changePage(event, "settings-open", async () => {
       setIndex(null);
       if (controller?.navigate) await controller.navigate(href);
@@ -269,44 +301,7 @@ export function SettingsFrame({
     direction: "settings-open" | "settings-close",
     update: () => void | Promise<void>,
   ) {
-    settingsTransition?.skipTransition();
-    settingsTransition = undefined;
-    if (
-      event.detail === 0 ||
-      !window.matchMedia(settingsCompactViewport).matches ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      document.documentElement.dataset.motion === "reduce" ||
-      !Reflect.has(document, "startViewTransition")
-    ) {
-      void update();
-      return;
-    }
-    const transition = document.startViewTransition({
-      types: [direction],
-      update: async () => {
-        await flushSync(update);
-      },
-    });
-    settingsTransition = transition;
-    void transition.ready.catch(() => {
-      transition.skipTransition();
-    });
-    void transition.finished.catch(console.error).finally(() => {
-      if (settingsTransition === transition) settingsTransition = undefined;
-    });
-  }
-
-  function personalHref(link: keyof FramePersonalLinks) {
-    const route = personalRoutes[link];
-    const supplied =
-      personalLinks[link] ??
-      (link === "sessions" ? personalLinks.security : undefined);
-    return allowedRouteHref(
-      webBase,
-      navigation,
-      supplied ?? basedRouteHref(webBase, route),
-      route,
-    );
+    startSettingsViewTransition(event, direction, update);
   }
 
   const hasSidebar =
@@ -400,7 +395,7 @@ export function SettingsFrame({
     ...(visibleNamespace.some(({ id }) => id === "agents") ? ["Agents"] : []),
   ];
   return (
-    <div className={styles.frame}>
+    <div ref={frameRoot} className={styles.frame}>
       <AppFrame
         {...frame}
         area="settings"
@@ -504,10 +499,8 @@ export function SettingsFrame({
                             ? `Back to ${namespaceSettingsLabel}`
                             : "Back to Settings"
                         }
-                        onBack={() => {
-                          if (document.activeElement instanceof HTMLElement)
-                            origin.current = document.activeElement;
-                          setIndex(backIndex);
+                        onBack={(event) => {
+                          openIndex(backIndex, event.currentTarget);
                         }}
                       />
                     </>
@@ -517,53 +510,60 @@ export function SettingsFrame({
                 </SettingsLayout>
               )}
               {compact && !inlineIndex && (
-                <SettingsSheet
-                  title="Me"
+                <MeSheet
                   open={index === "me"}
+                  fetchSummaries={Boolean(controller)}
                   onOpenChange={(open) => {
-                    if (!open) setIndex(null);
+                    if (!open) {
+                      if (phoneIndex === undefined) {
+                        popMeHistoryState();
+                      }
+                      setIndex(null);
+                    }
                   }}
-                  finalFocus={() => origin.current}
-                >
-                  <UserMenuMe
-                    name={viewer.name}
-                    initials={viewer.initial}
-                    email={viewer.email}
-                    username={viewer.username}
-                    labels={meLabels}
-                    settingsIndex={{
-                      current: unavailable ? undefined : screen,
-                      profileLabel: "Profile",
-                      profileHref: personal.profile ?? "",
-                      appearanceHref: personal.appearance,
-                      showComputerOnly:
-                        allowedRoute("settings_tokens") &&
-                        allowedRoute("settings_profile") &&
-                        isReleased("account_deletion", released),
-                      entries: inNamespace
-                        ? undefined
-                        : settingsNavItems?.map(({ id, label, href }) => ({
-                            id: `host:${id}`,
-                            label,
-                            href,
-                          })),
-                      onNavigate: follow,
-                    }}
-                    summaries={{ notifications: phoneNotificationsSummary }}
-                    actions={{
-                      agents: { href: personal.agents },
-                      notifications: { href: personal.notifications },
-                      sessions: { href: personal.sessions },
-                      help: {
-                        onSelect: () => {
-                          setIndex(null);
-                          openHelp();
-                        },
-                      },
-                      signOut: { onSelect: onSignOut },
-                    }}
-                  />
-                </SettingsSheet>
+                  finalFocus={() => {
+                    if (skipMeFocus.current) {
+                      skipMeFocus.current = false;
+                      return null;
+                    }
+                    if (origin.current?.isConnected) return origin.current;
+                    return (
+                      frameRoot.current?.querySelector<HTMLElement>(
+                        'nav[aria-label="Phone navigation"] [data-area="me"], button[aria-label="Back"]',
+                      ) ?? null
+                    );
+                  }}
+                  base={webBase}
+                  viewer={viewer}
+                  released={released}
+                  personalLinks={personal}
+                  personalSettingsNavItems={
+                    inNamespace
+                      ? frame.personalSettingsNavItems
+                      : (frame.personalSettingsNavItems ?? settingsNavItems)
+                  }
+                  current={unavailable || inNamespace ? undefined : screen}
+                  summaries={
+                    phoneNotificationsSummary
+                      ? { notifications: phoneNotificationsSummary }
+                      : undefined
+                  }
+                  onNavigate={follow}
+                  onHelp={() => {
+                    skipMeFocus.current = true;
+                    if (phoneIndex === undefined) {
+                      popMeHistoryState();
+                    }
+                    setIndex(null);
+                    openHelp();
+                  }}
+                  onSignOut={() => {
+                    skipMeFocus.current = true;
+                    clearMeHistoryFlag();
+                    setIndex(null);
+                    onSignOut();
+                  }}
+                />
               )}
             </>
           );

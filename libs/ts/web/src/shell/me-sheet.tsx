@@ -1,0 +1,414 @@
+"use client";
+
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { z } from "zod";
+import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
+
+import { isReleased } from "../capabilities";
+import type { RouteId } from "../routes";
+import type { NavEntry } from "../slots";
+import type { FramePersonalLinks } from "./app-frame";
+import { allowedRouteHref, basedRouteHref } from "./route-navigation";
+import { SettingsSheet } from "./settings-sheet";
+
+const meTabDataSchema = z.object({
+  name: z.string().optional(),
+  summaries: z
+    .object({
+      notifications: z.string().optional(),
+      sessions: z.string().optional(),
+    })
+    .optional(),
+});
+
+export type MeTabData = z.output<typeof meTabDataSchema>;
+
+const themes = { light: "Light", dark: "Dark", system: "Match my device" };
+
+const meLabels: UserMenuMeLabels = {
+  navigation: "Your account",
+  agents: "My agents",
+  notifications: "Notifications",
+  appearance: "Appearance",
+  sessions: "Sign-in & security",
+  help: "Help",
+  signOut: "Sign out",
+  computerOnly: "Tokens and account deletion are on a computer.",
+  themes,
+  themeChoices: themes,
+};
+
+const personalRoutes: Readonly<Record<keyof FramePersonalLinks, RouteId>> = {
+  settings: "settings",
+  profile: "settings_profile",
+  notifications: "settings_notifications",
+  security: "settings_security",
+  sessions: "settings_security",
+  appearance: "settings_appearance",
+  tokens: "settings_tokens",
+  webhooks: "settings_webhooks",
+  home: "home",
+  feed: "feed",
+  agents: "my_agents",
+  inbox: "inbox",
+};
+
+export function resolvePersonalLinks(
+  webBase: string,
+  navigation: {
+    released: ReadonlySet<string>;
+    restrictedTo?: readonly string[] | null;
+  },
+  suppliedLinks: Partial<FramePersonalLinks> = {},
+): Partial<FramePersonalLinks> {
+  const personal: Partial<FramePersonalLinks> = {};
+  for (const link of Object.keys(
+    personalRoutes,
+  ) as (keyof FramePersonalLinks)[]) {
+    const route = personalRoutes[link];
+    const supplied =
+      suppliedLinks[link] ??
+      (link === "sessions" ? suppliedLinks.security : undefined);
+    const resolvedHref = basedRouteHref(webBase, route);
+    const defaultHref =
+      link === "sessions" && resolvedHref
+        ? `${resolvedHref}#sessions`
+        : resolvedHref;
+    const href = allowedRouteHref(
+      webBase,
+      navigation,
+      supplied ?? defaultHref,
+      route,
+    );
+    if (href) personal[link] = href;
+  }
+  return personal;
+}
+
+const ME_STATE_KEY = "__lorebayMeSheet";
+
+function isStateRecord(state: unknown): state is Record<string, unknown> {
+  return typeof state === "object" && state !== null;
+}
+
+function hasMeState(state: unknown): boolean {
+  return isStateRecord(state) && state[ME_STATE_KEY] === true;
+}
+
+let historyInitialized = false;
+let popBackToMePending = false;
+let pendingProgrammaticPops = 0;
+let repushOnPop = false;
+let activeMeHref: string | null = null;
+let activePopSubscriber: {
+  path: () => string;
+  onChange: (open: boolean) => void;
+} | null = null;
+
+function currentLocationKey(): string {
+  return `${window.location.pathname}${window.location.search}`;
+}
+
+function writeMeHistoryState() {
+  const nextState = isStateRecord(window.history.state)
+    ? { ...window.history.state, [ME_STATE_KEY]: true }
+    : { [ME_STATE_KEY]: true };
+  window.history.pushState(nextState, "", window.location.href);
+}
+
+function ensureMeHistoryListener() {
+  if (typeof window === "undefined" || historyInitialized) return;
+  historyInitialized = true;
+  const navEntry = performance.getEntriesByType("navigation")[0] as
+    PerformanceNavigationTiming | undefined;
+  if (navEntry?.type === "back_forward" && hasMeState(window.history.state)) {
+    popBackToMePending = true;
+  } else if (hasMeState(window.history.state)) {
+    const stateRecord = isStateRecord(window.history.state)
+      ? window.history.state
+      : {};
+    const cleaned = Object.fromEntries(
+      Object.entries(stateRecord).filter(([key]) => key !== ME_STATE_KEY),
+    );
+    window.history.replaceState(cleaned, "", window.location.href);
+  }
+  window.addEventListener("popstate", (event) => {
+    if (pendingProgrammaticPops > 0) {
+      pendingProgrammaticPops -= 1;
+      if (repushOnPop) {
+        repushOnPop = false;
+        if (!hasMeState(window.history.state)) {
+          writeMeHistoryState();
+        }
+        activeMeHref = currentLocationKey();
+      }
+      return;
+    }
+    repushOnPop = false;
+    const isMeEntry = hasMeState(event.state);
+    activeMeHref = isMeEntry ? currentLocationKey() : null;
+    if (
+      activePopSubscriber &&
+      activePopSubscriber.path() === window.location.pathname
+    ) {
+      popBackToMePending = false;
+      activePopSubscriber.onChange(isMeEntry);
+    } else {
+      popBackToMePending = isMeEntry;
+    }
+  });
+}
+
+function consumePendingMePop(): boolean {
+  if (typeof window === "undefined") return false;
+  ensureMeHistoryListener();
+  if (popBackToMePending && hasMeState(window.history.state)) {
+    popBackToMePending = false;
+    activeMeHref = currentLocationKey();
+    return true;
+  }
+  popBackToMePending = false;
+  return false;
+}
+
+/** Whether a Me sheet pushed in this SPA session should stay open across same-route Suspense remounts. */
+export function hasOpenMeSession(): boolean {
+  if (typeof window === "undefined" || !historyInitialized) return false;
+  if (pendingProgrammaticPops > 0 && !repushOnPop) return false;
+  return (
+    activeMeHref === currentLocationKey() &&
+    (repushOnPop || hasMeState(window.history.state))
+  );
+}
+
+export function pushMeHistoryState() {
+  if (typeof window === "undefined") return;
+  ensureMeHistoryListener();
+  popBackToMePending = false;
+  activeMeHref = currentLocationKey();
+  if (pendingProgrammaticPops > 0) {
+    repushOnPop = true;
+    return;
+  }
+  if (hasMeState(window.history.state)) return;
+  writeMeHistoryState();
+}
+
+export function popMeHistoryState() {
+  if (typeof window === "undefined") return;
+  popBackToMePending = false;
+  repushOnPop = false;
+  activeMeHref = null;
+  if (pendingProgrammaticPops > 0) return;
+  if (hasMeState(window.history.state)) {
+    pendingProgrammaticPops += 1;
+    window.history.back();
+  }
+}
+
+export function clearMeHistoryFlag() {
+  popBackToMePending = false;
+  repushOnPop = false;
+  activeMeHref = null;
+}
+
+export function useMeSheetHistory(
+  enabled: boolean,
+  onStateChange: (open: boolean) => void,
+  routeKey?: string,
+) {
+  const onStateChangeRef = useRef(onStateChange);
+  const renderedPathRef = useRef("");
+  const prevRouteKeyRef = useRef(routeKey);
+  useEffect(() => {
+    onStateChangeRef.current = onStateChange;
+  }, [onStateChange]);
+
+  useEffect(() => {
+    if (!enabled) {
+      prevRouteKeyRef.current = routeKey;
+      return;
+    }
+    const routeChanged = prevRouteKeyRef.current !== routeKey;
+    prevRouteKeyRef.current = routeKey;
+    renderedPathRef.current = window.location.pathname;
+    ensureMeHistoryListener();
+    let cancelled = false;
+    if (consumePendingMePop()) {
+      queueMicrotask(() => {
+        if (!cancelled) onStateChangeRef.current(true);
+      });
+    } else if (
+      routeChanged &&
+      !hasMeState(window.history.state) &&
+      !(pendingProgrammaticPops > 0 && repushOnPop)
+    ) {
+      clearMeHistoryFlag();
+      queueMicrotask(() => {
+        if (!cancelled) onStateChangeRef.current(false);
+      });
+    }
+    const subscriber = {
+      path: () => renderedPathRef.current,
+      onChange: (shouldOpen: boolean) => {
+        onStateChangeRef.current(shouldOpen);
+      },
+    };
+    activePopSubscriber = subscriber;
+    return () => {
+      cancelled = true;
+      if (activePopSubscriber === subscriber) {
+        activePopSubscriber = null;
+      }
+    };
+  }, [enabled, routeKey]);
+}
+
+function avatarInitials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/u)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0] ?? "")
+    .join("")
+    .toUpperCase();
+}
+
+export function MeSheet({
+  open,
+  onOpenChange,
+  finalFocus,
+  fetchSummaries = true,
+  base,
+  viewer,
+  released,
+  personalLinks,
+  personalSettingsNavItems,
+  current,
+  summaries,
+  onNavigate,
+  onHelp,
+  onSignOut,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  finalFocus?: () => HTMLElement | null;
+  fetchSummaries?: boolean;
+  base: string;
+  viewer: {
+    name: string;
+    initial: string;
+    email: string;
+    username?: string;
+  };
+  released: ReadonlySet<string>;
+  personalLinks: Partial<FramePersonalLinks>;
+  personalSettingsNavItems?: readonly NavEntry[];
+  current?: string;
+  summaries?: Partial<Record<"agents" | "notifications" | "sessions", string>>;
+  onNavigate: (event: MouseEvent, href: string) => void;
+  onHelp: () => void;
+  onSignOut: () => void;
+}) {
+  const [live, setLive] = useState<MeTabData>();
+  const [prevOpen, setPrevOpen] = useState(open);
+  const cycleRef = useRef(0);
+
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    if (!open && live !== undefined) {
+      setLive(undefined);
+    }
+  }
+
+  useEffect(() => {
+    if (!open || !fetchSummaries || !isReleased("me_tab", released)) return;
+    const cycle = ++cycleRef.current;
+    const controller = new AbortController();
+    const url = `${base.replace(/\/+$/u, "")}/web/me-tab`;
+
+    void fetch(url, {
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok || cycleRef.current !== cycle) return;
+        const body: unknown = await response.json();
+        const parsed = meTabDataSchema.safeParse(body);
+        if (parsed.success && cycleRef.current === cycle) {
+          setLive(parsed.data);
+        }
+      })
+      .catch(() => {
+        // Links remain usable even when live summaries cannot load.
+      });
+
+    return () => {
+      controller.abort();
+      cycleRef.current += 1;
+    };
+  }, [base, fetchSummaries, open, released]);
+
+  const activeLive = open ? live : undefined;
+  const displayName = activeLive?.name ?? viewer.name;
+  const liveInitials = activeLive?.name ? avatarInitials(activeLive.name) : "";
+  const initials = liveInitials || viewer.initial;
+  const showComputerOnly =
+    Boolean(personalLinks.tokens) &&
+    Boolean(personalLinks.profile) &&
+    isReleased("account_deletion", released);
+
+  const sessionsSummary = personalLinks.sessions
+    ? (activeLive?.summaries?.sessions ?? summaries?.sessions)
+    : undefined;
+  const notificationsSummary = personalLinks.notifications
+    ? (activeLive?.summaries?.notifications ?? summaries?.notifications)
+    : undefined;
+  const agentsSummary = personalLinks.agents ? summaries?.agents : undefined;
+  const entries = (personalSettingsNavItems ?? []).map(
+    ({ id, label, href }) => ({
+      id: `host:${id}`,
+      label,
+      href,
+    }),
+  );
+
+  return (
+    <SettingsSheet
+      title="Me"
+      open={open}
+      onOpenChange={onOpenChange}
+      finalFocus={finalFocus}
+    >
+      <UserMenuMe
+        name={displayName}
+        initials={initials}
+        email={viewer.email}
+        username={viewer.username}
+        labels={meLabels}
+        settingsIndex={{
+          current,
+          profileLabel: "Profile",
+          profileHref: personalLinks.profile ?? "",
+          appearanceHref: personalLinks.appearance,
+          showComputerOnly,
+          entries: entries.length > 0 ? entries : undefined,
+          onNavigate,
+        }}
+        summaries={{
+          agents: agentsSummary,
+          sessions: sessionsSummary,
+          notifications: notificationsSummary,
+        }}
+        actions={{
+          agents: { href: personalLinks.agents },
+          notifications: { href: personalLinks.notifications },
+          sessions: { href: personalLinks.sessions },
+          help: { onSelect: onHelp },
+          signOut: { onSelect: onSignOut },
+        }}
+      />
+    </SettingsSheet>
+  );
+}
