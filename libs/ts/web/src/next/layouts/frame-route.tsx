@@ -525,6 +525,7 @@ export default function FrameRoute({
     },
     hideDesktopHeader: true,
     spacePageLayout: section === "knowledge",
+    scrollPhoneWorkspace: section === "knowledge",
     onNavigate: navigate,
     onSignOut: () => {
       if (signingOut.current) return;

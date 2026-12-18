@@ -606,11 +606,10 @@ function KnowledgeWorkspace({
           }
 
           if (result.value.kind === "proposed") {
-            const { requestKey, removed } = result.value;
+            const { removed } = result.value;
             const backHref = editor.creating ? folderHref : entryHref;
-            const title = requestKey
-              ? `Proposal ${requestKey} sent for approval`
-              : "Proposal sent for approval";
+            const title =
+              "Sent for approval. Readers still see the current version.";
             const detail = removed.length > 0 ? removed.join(" ") : undefined;
             setEditor(undefined);
             setDialog(undefined);

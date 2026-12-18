@@ -55,11 +55,10 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   const owners = await signIn(org, owner);
   const members = await test.step("the member signs in on the web", () =>
     signIn(org, member));
+  const spaceName = `Roles ${owner.username}`;
   const { space, reviewer } =
     await test.step("a viewer joins the Space and connects Reviewer", async () => {
-      const space = await spaceWith(owners, `Roles ${owner.username}`, [
-        [member, "viewer"],
-      ]);
+      const space = await spaceWith(owners, spaceName, [[member, "viewer"]]);
       const reviewer = await connect(org, member, "Reviewer");
       await joinSpace(members, reviewer, space, "Reviewer");
       return { space, reviewer };
@@ -342,11 +341,11 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       );
       await expect(
         owners.page.getByText(
-          `Agents read this in full at the start of every session in ${space.name}.`,
+          `Agents read this in full at the start of every session in ${spaceName}.`,
         ),
       ).toHaveCount(1);
       await ownerKnowledge.editBody(
-        ruleEntry.name,
+        "Session rule",
         "# Session rule\n\nCheck space guidelines and confirm formatting before writing.",
         "Publish",
       );
@@ -366,7 +365,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await owners.page.goto(
         ownerKnowledge.address(org.slug, space.slug, "guides", "movable").href,
       );
-      await ownerKnowledge.openEntryAction(movable.name, "Edit entry");
+      await ownerKnowledge.openEntryAction("Movable", "Edit entry");
       await owners.page
         .getByRole("radio", { name: "Write", exact: true })
         .click();

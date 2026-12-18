@@ -122,6 +122,9 @@
 }
 
 .neighbors > button {
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-text-color: var(--color-primary-hover);
+
   padding-inline: 0;
   color: var(--color-primary);
 }

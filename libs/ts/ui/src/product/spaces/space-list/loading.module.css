@@ -143,6 +143,24 @@
 .loading[data-page="knowledge-entry"] .knowledge .paper {
   min-block-size: 35rem;
 }
+.loading[data-page="knowledge-entry"]:not([data-phone]) .knowledge {
+  gap: 0;
+  align-items: stretch;
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
+  overflow: clip;
+}
+.loading[data-page="knowledge-entry"]:not([data-phone])
+  .knowledge
+  > :is(.rows, .paper) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.loading[data-page="knowledge-entry"]:not([data-phone]) .knowledge > .rows {
+  border-inline-end: var(--space-border) solid var(--color-outline-subtle);
+}
 .file {
   grid-template-columns: minmax(0, 1fr) 300px;
 }
@@ -183,6 +201,15 @@
   }
   .loading[data-page="knowledge-entry"] .knowledge {
     grid-template-columns: minmax(0, 1fr);
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .loading[data-page="knowledge-entry"]:not([data-phone]) .knowledge > .rows {
+    border: var(--space-border) solid var(--color-outline-subtle);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-raised);
   }
   .loading[data-page="knowledge-entry"] .knowledge .paper {
     display: none;
