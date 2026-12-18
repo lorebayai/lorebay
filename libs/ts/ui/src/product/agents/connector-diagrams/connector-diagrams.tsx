@@ -1,17 +1,24 @@
+import { Check } from "lucide-react";
+import type { ReactNode } from "react";
+import { Icon } from "../../../icon";
 import { cx } from "../../../styles/cx";
 import styles from "./connector-diagrams.module.css";
 
 export type ConnectorDiagramCopy = {
   app: string;
-  settings: string;
+  settings?: string;
   connectors: string;
   open: string;
   dialog: string;
   nameLabel: string;
   addressLabel: string;
+  dialogAddressLabel?: string;
+  confirm?: string;
   add: string;
-  openCaption: string;
-  addCaption: string;
+  openCaption: ReactNode;
+  addCaption: ReactNode;
+  addWithoutAddressCaption?: ReactNode;
+  note?: ReactNode;
   openAlt: string;
   addAlt: string;
   addWithoutAddressAlt: string;
@@ -35,8 +42,8 @@ function Menu({
   connectors,
 }: Pick<ConnectorDiagramCopy, "settings" | "connectors">) {
   return (
-    <span className={styles.menu}>
-      <b>{settings}</b>
+    <span className={styles.menu} data-compact={!settings || undefined}>
+      {settings && <b>{settings}</b>}
       <span>
         <i />
       </span>
@@ -51,13 +58,19 @@ function Menu({
   );
 }
 
-function Caption({ number, children }: { number: number; children: string }) {
+function Caption({
+  number,
+  children,
+}: {
+  number: number;
+  children: ReactNode;
+}) {
   return (
     <figcaption className={styles.caption}>
       <span className={styles.number} aria-hidden="true">
         {number}
       </span>
-      {children}
+      <span>{children}</span>
     </figcaption>
   );
 }
@@ -129,8 +142,18 @@ function PasteAndAdd({
             <b>{copy.dialog}</b>
             <span className={styles.fieldLabel}>{copy.nameLabel}</span>
             <span className={styles.field}>{connectorName}</span>
-            <span className={styles.fieldLabel}>{copy.addressLabel}</span>
+            <span className={styles.fieldLabel}>
+              {copy.dialogAddressLabel ?? copy.addressLabel}
+            </span>
             <span className={styles.field}>{address}</span>
+            {copy.confirm && (
+              <span className={styles.confirm}>
+                <span className={styles.check} aria-hidden="true">
+                  <Icon icon={Check} />
+                </span>
+                <span>{copy.confirm}</span>
+              </span>
+            )}
             <span className={styles.dialogActions}>
               <span className={styles.quiet}>
                 <i />
@@ -143,7 +166,11 @@ function PasteAndAdd({
           </span>
         </span>
       </div>
-      <Caption number={2}>{copy.addCaption}</Caption>
+      <Caption number={2}>
+        {address === undefined
+          ? (copy.addWithoutAddressCaption ?? copy.addCaption)
+          : copy.addCaption}
+      </Caption>
     </figure>
   );
 }
@@ -169,6 +196,7 @@ export function ConnectorDiagrams({
           address={address}
         />
       </div>
+      {copy.note && <p className={styles.note}>{copy.note}</p>}
     </div>
   );
 }

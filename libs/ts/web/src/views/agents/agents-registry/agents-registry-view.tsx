@@ -11,6 +11,7 @@ import { BulkAction, BulkActionBar } from "@lorebay/ui/bulk-action-bar";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { Delayed } from "@lorebay/ui/delayed";
 import { Link } from "@lorebay/ui/link";
+import { LoadMore } from "@lorebay/ui/load-more";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SettingsHandoff } from "@lorebay/ui/settings-layout";
@@ -93,6 +94,7 @@ export type AgentsRegistryViewProps = {
   asOf: number;
   statusDetails?: Readonly<Record<string, RegistryStatusDetail>>;
   pastRequests?: readonly RegistryPastRequest[];
+  pastRequestsContinuation?: AgentRosterPage["continuation"];
   /** Loading and failed replace the rows, so pass them only while none are at hand. */
   availability?: RegistryAvailability;
   /** Runs Try again after a failed load; without it the page reloads. */
@@ -226,11 +228,14 @@ function RegistrySummary({
   );
 }
 
+const sponsorList = new Intl.ListFormat("en", { type: "conjunction" });
+
 const menus = [
   { id: "sponsor", label: "Sponsor", any: "Anyone", search: "Find a sponsor" },
   { id: "vendor", label: "Vendor", any: "Any", search: undefined },
   { id: "space", label: "Space", any: "Any", search: "Find a space" },
   { id: "status", label: "Status", any: "Any", search: undefined },
+  { id: "connection", label: "Connection", any: "Any", search: undefined },
 ] as const;
 
 function RegistryFiltersBar({
@@ -360,16 +365,20 @@ function RegistryRow({
       tabIndex={-1}
       selected={selected}
       selection={
-        onSelect && !disconnected ? (
-          <Checkbox
-            aria-label={`Select ${called}`}
-            checked={selected}
-            onCheckedChange={(checked) => {
-              onSelect(checked === true);
-            }}
-          >
-            <CheckboxIndicator />
-          </Checkbox>
+        onSelect ? (
+          disconnected ? (
+            <span className={styles.selectionSpacer} aria-hidden="true" />
+          ) : (
+            <Checkbox
+              aria-label={`Select ${called}`}
+              checked={selected}
+              onCheckedChange={(checked) => {
+                onSelect(checked === true);
+              }}
+            >
+              <CheckboxIndicator />
+            </Checkbox>
+          )
         ) : undefined
       }
       end={end}
@@ -464,6 +473,30 @@ function RowsLoading({ selectable }: { selectable: boolean }) {
   );
 }
 
+function PastRequestsMore({
+  continuation,
+  empty,
+}: {
+  continuation: AgentRosterPage["continuation"];
+  empty: boolean;
+}) {
+  const ended = continuation.kind === "end";
+  const [grew, setGrew] = useState(!ended);
+  if (!ended && !grew) setGrew(true);
+  if (ended && (empty || !grew)) return null;
+  return (
+    <LoadMore
+      state={continuation.kind}
+      onLoad={() => {
+        if (!ended) continuation.onLoadMore();
+      }}
+      label="Load more requests"
+      loadingLabel="Loading more requests"
+      failedLabel="Couldn’t load more requests."
+    />
+  );
+}
+
 function RegistryScope({
   namespace,
   viewerId,
@@ -472,6 +505,7 @@ function RegistryScope({
   asOf,
   statusDetails,
   pastRequests,
+  pastRequestsContinuation,
   filters: suppliedFilters,
   query: suppliedQuery,
   onFiltersChange,
@@ -529,6 +563,7 @@ function RegistryScope({
           vendor: listedFilter("vendor"),
           space: listedFilter("space"),
           status: listedFilter("status"),
+          connection: listedFilter("connection"),
         };
   // A page holds only its matches, so an agent picked before a search keeps its own record.
   const selected = picked.flatMap((agent) => {
@@ -550,8 +585,10 @@ function RegistryScope({
   const stale = availability === "stale";
   const narrowed =
     query.trim() !== "" || Object.values(filters).some((value) => value);
-  // Every agent has a sponsor, so a sponsor choice means the org has agents a search may hide.
-  const noAgents = shown && agents.length === 0 && options.sponsor.length === 0;
+  // Unpaged sample lists treat missing sponsors as empty; paged lists trust the query.
+  const noAgents = page
+    ? shown && !narrowed && agents.length === 0
+    : shown && agents.length === 0 && options.sponsor.length === 0;
   const past = pastRequests?.filter(
     ({ kind, state }) => kind === "approval" && state === "resolved",
   );
@@ -825,53 +862,68 @@ function RegistryScope({
           )}
         </>
       )}
-      {shown && !noAgents && past && past.length > 0 && (
-        <section className={styles.history} aria-label="Past requests and OKs">
-          <h2>Past requests and OKs</h2>
-          <ul>
-            {past.map(({ id, title, decision, href, spaceId }) => {
-              const destination = allowedRouteHref(
-                base,
-                navigation,
-                href,
-                [
-                  "inbox",
-                  "request",
-                  "request_link",
-                  "space_settings",
-                  "step_up_link",
-                ],
-                { spaceId },
-              );
-              return (
-                <li key={id}>
-                  <Separated
-                    items={[
-                      destination ? (
-                        <Link
-                          href={destination}
-                          onClick={(event) => {
-                            followRouteLink(
-                              event,
-                              destination,
-                              navigation.onNavigate,
-                            );
-                          }}
-                        >
-                          {title}
-                        </Link>
-                      ) : (
-                        title
-                      ),
-                      decision,
-                    ]}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      {shown &&
+        !noAgents &&
+        ((past && past.length > 0) ||
+          (pastRequestsContinuation &&
+            pastRequestsContinuation.kind !== "end")) && (
+          <section
+            className={styles.history}
+            aria-label="Past requests and OKs"
+          >
+            <h2>Past requests and OKs</h2>
+            {past && past.length > 0 && (
+              <ul>
+                {past.map(({ id, title, decision, href, spaceId }) => {
+                  const destination = allowedRouteHref(
+                    base,
+                    navigation,
+                    href,
+                    [
+                      "inbox",
+                      "request",
+                      "request_link",
+                      "space_settings",
+                      "step_up_link",
+                    ],
+                    { spaceId },
+                  );
+                  return (
+                    <li key={id}>
+                      <Separated
+                        items={[
+                          destination ? (
+                            <Link
+                              href={destination}
+                              onClick={(event) => {
+                                followRouteLink(
+                                  event,
+                                  destination,
+                                  navigation.onNavigate,
+                                );
+                              }}
+                            >
+                              {title}
+                            </Link>
+                          ) : (
+                            title
+                          ),
+                          decision,
+                        ]}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {pastRequestsContinuation && (
+              <PastRequestsMore
+                continuation={pastRequestsContinuation}
+                empty={!past?.length}
+              />
+            )}
+          </section>
+        )}
       {currentReview?.kind === "ready" && (
         <AgentDepartureDialog
           departure={{
@@ -886,7 +938,15 @@ function RegistryScope({
                   ?.stops ?? [],
             })),
             access: currentReview.effects.access,
-            stays: currentReview.effects.stays,
+            stays: currentReview.effects.stays ?? [
+              `Every shared record they wrote, marked with the agent and ${sponsorList.format(
+                Array.from(
+                  new Set(
+                    currentReview.agents.map(({ sponsor }) => sponsor.name),
+                  ),
+                ),
+              )}.`,
+            ],
             stopPrompt: currentReview.effects.stopPrompt,
           }}
           outcome={currentReview.outcome}

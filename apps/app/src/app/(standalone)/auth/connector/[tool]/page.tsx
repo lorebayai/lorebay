@@ -1,1 +1,1 @@
-export { default } from "@lorebay/web/next/pages/link-notice";
+export { default, generateMetadata } from "@lorebay/web/next/pages/connector";

@@ -147,6 +147,32 @@ export const agentCounts = z.object({
 });
 export type AgentCounts = z.output<typeof agentCounts>;
 
+const resolvedAgentRequest = z.object({
+  id: z.string(),
+  key: z.string().nullable(),
+  short_link: z.string().nullable(),
+  kind: z.string(),
+  verb: z.string(),
+  space: z.object({ id: z.string(), slug: z.string() }).nullable(),
+  state: z.string(),
+  target: z.object({
+    kind: z.string(),
+    id: z.string(),
+    key: z.string().nullable(),
+    title: z.string(),
+    version: z.int(),
+  }),
+  resolution: z.object({
+    by: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+    resolved_at: timestamp,
+    channel: z.string(),
+    decision: z.string(),
+    outcome: z.string(),
+    version: z.int(),
+  }),
+});
+export type ResolvedAgentRequest = z.output<typeof resolvedAgentRequest>;
+
 const agentListPage = z.object({
   items: z.array(listedAgent),
   counts: agentCounts.optional(),
@@ -154,7 +180,7 @@ const agentListPage = z.object({
   next_cursor: z.string().nullable(),
   resolved_requests: z
     .object({
-      items: z.array(z.unknown()),
+      items: z.array(resolvedAgentRequest),
       next_cursor: z.string().nullable(),
       private_spaces: count.optional(),
     })

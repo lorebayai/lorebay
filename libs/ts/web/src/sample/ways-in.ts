@@ -1,7 +1,7 @@
 import type { Bases } from "../host";
 import { routePath } from "../routes";
 import { world } from "@lorebay/ui/story-data";
-import type { ConnectorDiagramCopy } from "@lorebay/ui/connector-diagrams";
+import { connectorCopy } from "../tables/connector";
 import type {
   ConsentRequest,
   ConsentTool,
@@ -289,29 +289,10 @@ export const consentFixture = {
 } & Record<string, unknown>;
 
 export const connectorFixture = {
-  title: "Add Lorebay to your Claude workspace",
-  name: "Lorebay",
+  ...connectorCopy["claude-app"],
   address: `${sampleBases.mcp}/${world.org.slug}`,
   shortAddress: `${sampleBases.mcp}/li`,
   longAddress: `${sampleBases.mcp}/northwind-industries-holdings-international-operations-and-customer-success`,
-  diagrams: {
-    app: "Claude",
-    settings: "Admin settings",
-    connectors: "Connectors",
-    open: "Add custom",
-    dialog: "Add custom connector",
-    nameLabel: "Name",
-    addressLabel: "Address",
-    add: "Add",
-    openCaption: "Admin settings › Connectors › Add custom",
-    addCaption: "Paste the name and address, then Add",
-    openAlt:
-      "Claude's Admin settings, open at Connectors. Marker 1 is on Add custom.",
-    addAlt:
-      "Claude's Add custom connector dialog, with the name Lorebay and Lorebay's address typed in. Marker 2 is on Add.",
-    addWithoutAddressAlt:
-      "Claude's Add custom connector dialog, with the name Lorebay typed in and the address field empty. Marker 2 is on Add.",
-  } satisfies ConnectorDiagramCopy,
 };
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

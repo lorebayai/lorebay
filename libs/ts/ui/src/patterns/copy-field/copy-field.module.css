@@ -110,6 +110,7 @@
 }
 
 .well {
+  container-type: inline-size;
   display: grid;
   min-inline-size: 0;
   gap: var(--space-2xs);
@@ -137,14 +138,13 @@
 }
 
 .well dd > .mono {
-  overflow-x: auto;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
 }
 
 @container (width <= 360px) or (width < 18rem) {
   .well dd {
     grid-template-columns: minmax(0, 1fr);
-    padding-block-start: 10px;
+    padding: 10px var(--space-sm) var(--space-xs);
   }
 }
 
