@@ -94,6 +94,17 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
+      {(view.verdictConflict?.kind === "already_decided" ||
+        (view.verdictConflict?.kind === "version_changed" &&
+          !view.decisionAsk &&
+          !view.verdictDialog)) && (
+        <OutcomeLine
+          outcome={{
+            kind: "refused",
+            message: view.verdictConflict.message,
+          }}
+        />
+      )}
       {showReturnContext && (
         <p className={css.returnContext} data-return-context="">
           {view.returnTag && <strong>{view.returnTag}</strong>}

@@ -28,6 +28,7 @@ import { FileText } from "lucide-react";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
 import { Dock } from "@lorebay/ui/dock";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { SidePanelActions } from "@lorebay/ui/side-panel";
 import { WaitingCard } from "@lorebay/ui/waiting-card";
 import {
@@ -342,7 +343,7 @@ function TaskPage({
   ]);
 
   useLayoutEffect(() => {
-    if (!view.decidedNow || !view.verdict) return;
+    if (!view.decidedNow) return;
     const target =
       page.current?.querySelector<HTMLElement>("[data-decision-receipt]") ??
       page.current?.querySelector<HTMLElement>("[data-task-status]");
@@ -519,6 +520,15 @@ function TaskPage({
             {status && <> {status}</>}
           </p>
         )}
+        {scene.kind === "delivered" &&
+          view.verdictConflict?.kind === "already_decided" && (
+            <OutcomeLine
+              outcome={{
+                kind: "refused",
+                message: view.verdictConflict.message,
+              }}
+            />
+          )}
         {scene.kind === "result" &&
           view.content.delivered &&
           scene.headline && (
@@ -678,16 +688,21 @@ function TaskPage({
     <>
       <Header view={view} />
       {props.spaceBanner}
-      {view.stale && !view.decisionAsk && view.latestVersion !== undefined && (
-        <Button
-          className={css.latestVersion}
-          variant="primary"
-          size={view.buttonSize}
-          onClick={view.latest}
-        >
-          Review version {view.latestVersion}
-        </Button>
-      )}
+      {view.stale &&
+        !view.decisionAsk &&
+        (view.latestVersion !== undefined ||
+          view.verdictConflict?.kind === "version_changed") && (
+          <Button
+            className={css.latestVersion}
+            variant="primary"
+            size={view.buttonSize}
+            onClick={view.latest}
+          >
+            {view.latestVersion === undefined
+              ? "Review latest version"
+              : `Review version ${String(view.latestVersion)}`}
+          </Button>
+        )}
       {phoneFactsFirst && !view.historyRequest && phoneFacts}
       <div className={css.main}>
         <TaskBody view={view} compact={view.layout === "panel"} />

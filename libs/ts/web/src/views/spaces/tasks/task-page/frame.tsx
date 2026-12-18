@@ -201,7 +201,7 @@ export function TaskStatus({
   }, []);
 
   return (
-    <div ref={line} data-task-status="" tabIndex={-1}>
+    <div ref={line} className={css.status} data-task-status="" tabIndex={-1}>
       <StatusLine
         phone={phone}
         icon={icons[scene.tone]}

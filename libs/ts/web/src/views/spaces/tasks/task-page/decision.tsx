@@ -54,11 +54,21 @@ export function Verdict({
       {view.stale ? (
         <>
           <p className={css.line} role="status">
-            Nothing was recorded.{" "}
-            {latestVersion === undefined
-              ? "A newer result version is available."
-              : `The result is at version ${String(latestVersion)}.`}{" "}
-            The answer was for version {view.staleFromVersion ?? version}.
+            {view.verdictConflict?.kind === "version_changed" ? (
+              view.verdictConflict.message
+            ) : (
+              <>
+                Nothing was recorded.{" "}
+                {latestVersion === undefined
+                  ? "A newer result version is available."
+                  : `The result is at version ${String(latestVersion)}.`}{" "}
+                The answer was for version{" "}
+                {view.verdictConflict?.fromVersion ??
+                  view.staleFromVersion ??
+                  version}
+                .
+              </>
+            )}
           </p>
           <div className={css.stack} data-phone={view.phone || undefined}>
             <Button
@@ -102,6 +112,7 @@ export function Verdict({
                 asker={scene.agent}
                 currentTaskKey={scene.key}
                 phone={view.phone}
+                disabled={view.pendingVerdict}
                 stacked={!inline}
                 fill={inline}
                 compactTaskKey={view.embedded ? scene.key : undefined}
@@ -113,7 +124,11 @@ export function Verdict({
                   )
                 }
                 confirmation={standalone || view.phone}
-                version={view.nameVerdictVersion ? version : undefined}
+                version={
+                  view.nameVerdictVersion || view.liveResult
+                    ? version
+                    : undefined
+                }
                 canAccept={canAccept && scene.word !== "Accepted"}
                 canRequestChanges={scene.word !== "Returned"}
                 mode={mode}

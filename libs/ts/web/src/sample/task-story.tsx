@@ -97,6 +97,7 @@ import {
   servedChoiceSnapshot,
   servedReleased,
   servedScenes,
+  versionChangedSceneV2,
 } from "./task-served";
 import { useServedCancel, useServedOutline } from "./task-served-session";
 import styles from "./task-story.module.css";
@@ -766,6 +767,15 @@ function TaskState({
     suggestions.length,
   );
   const [outcomes, setOutcomes] = useState<TestHistory>({});
+  const [servedPendingVerdict, setServedPendingVerdict] = useState(false);
+  const [servedVerdictConflict, setServedVerdictConflict] =
+    useState<TaskPageViewProps["verdictConflict"]>();
+  const [servedDecisionError, setServedDecisionError] = useState<string>();
+  const [servedSceneOverride, setServedSceneOverride] =
+    useState<TaskPageViewProps["scene"]>();
+  const [servedLatestVersion, setServedLatestVersion] = useState<number>();
+  const [servedChoicesOverride, setServedChoicesOverride] =
+    useState<TaskPageViewProps["resultChoices"]>();
   const checkErrorFailed = useRef(false);
   const answerKey = `rowanfield-task-story:${state}:${sample.scene.key}`;
   const [localAnswer, setLocalAnswer] = useState(() =>
@@ -809,7 +819,8 @@ function TaskState({
           sub: question.status,
         }))
       : undefined;
-  const baseScene = servedSnapshot?.scene ?? sample.scene;
+  const baseScene =
+    servedSceneOverride ?? servedSnapshot?.scene ?? sample.scene;
   const showing = answerController
     ? {
         ...baseScene,
@@ -1049,24 +1060,26 @@ function TaskState({
         }
       : undefined;
   const duplicateTaskKeys =
-    storySession &&
-    new Set(
-      roomTaskRecords(storySession, scene.spaceId).flatMap((candidate) =>
-        candidate.spaceId === scene.spaceId &&
-        candidate.id &&
-        candidate.key !== scene.key &&
-        allowedRouteHref(webBase, navigation, candidate.href, "task", {
-          spaceId: scene.spaceId,
-          params: {
-            namespace: world.org.slug,
-            space: scene.space,
-            key: candidate.key,
-          },
-        })
-          ? [candidate.key]
-          : [],
-      ),
-    );
+    served && !record
+      ? undefined
+      : storySession &&
+        new Set(
+          roomTaskRecords(storySession, scene.spaceId).flatMap((candidate) =>
+            candidate.spaceId === scene.spaceId &&
+            candidate.id &&
+            candidate.key !== scene.key &&
+            allowedRouteHref(webBase, navigation, candidate.href, "task", {
+              spaceId: scene.spaceId,
+              params: {
+                namespace: world.org.slug,
+                space: scene.space,
+                key: candidate.key,
+              },
+            })
+              ? [candidate.key]
+              : [],
+          ),
+        );
   const gateRequest = stepUpRecords.gate;
   const approvalAsk = scene.ask?.kind === "approval" ? scene.ask : undefined;
   const approvalStepUp: TaskPageViewProps["approvalStepUp"] =
@@ -1157,8 +1170,14 @@ function TaskState({
       }
       nameVerdictVersion={record ? true : undefined}
       canAct={canAct}
-      canAccept={record?.canAccept ?? sample.canAccept}
-      canAnswer={canAnswer}
+      canAccept={
+        servedVerdictConflict?.kind === "already_decided"
+          ? false
+          : (record?.canAccept ?? sample.canAccept)
+      }
+      canAnswer={
+        servedVerdictConflict?.kind === "already_decided" ? false : canAnswer
+      }
       canCancelTask={canCancelTask}
       reviewers={
         record?.workSession
@@ -1171,6 +1190,16 @@ function TaskState({
         scene.viewer === scene.sponsor
       }
       canDecideResult={record?.canReview ?? sample.canAct}
+      liveResult={
+        sample.liveResult &&
+        (servedLatestVersion === undefined ||
+          activeVersion === servedLatestVersion)
+          ? { ...sample.liveResult, version: activeVersion }
+          : sample.liveResult
+      }
+      pendingVerdict={servedPendingVerdict}
+      decisionError={servedDecisionError}
+      verdictConflict={servedVerdictConflict}
       content={{
         ...(servedSnapshot?.content ?? sample.content),
         history: outline?.history ?? sample.content.history,
@@ -1194,12 +1223,15 @@ function TaskState({
         servedSnapshot ? servedSnapshot.confidence : sample.confidence
       }
       taskRecord={servedSnapshot?.taskRecord ?? sample.taskRecord}
+      resultChoices={servedChoicesOverride ?? sample.resultChoices}
       selectedChoice={selectedChoice || undefined}
       onSelectChoice={(choiceKey) => {
+        setServedVerdictConflict(undefined);
+        setServedDecisionError(undefined);
+        setServedSceneOverride(undefined);
         setSelectedChoice(choiceKey);
-        const choice = sample.resultChoices?.find(
-          ({ key }) => key === choiceKey,
-        );
+        const choices = servedChoicesOverride ?? sample.resultChoices;
+        const choice = choices?.find(({ key }) => key === choiceKey);
         if (choice) setVersion(choice.version);
       }}
       onSuggest={
@@ -1298,12 +1330,24 @@ function TaskState({
           ? `${String(outcomes[activeVersion].filter(({ state }) => state === "passed").length)} of ${String(outcomes[activeVersion].length)} checked`
           : (servedSnapshot?.verifiedCount ?? sample.verifiedCount)
       }
-      stale={historical || sample.stale}
+      stale={
+        servedVerdictConflict?.kind === "version_changed" ||
+        historical ||
+        sample.stale
+      }
       latestVersion={
-        record?.task.version ?? (sample.stale ? 2 : sample.version)
+        servedLatestVersion ??
+        record?.task.version ??
+        (sample.stale ? 2 : sample.version)
       }
       staleFromVersion={
-        historical ? record.selectedVersion : sample.stale ? 1 : undefined
+        servedVerdictConflict?.kind === "version_changed"
+          ? servedVerdictConflict.fromVersion
+          : historical
+            ? record.selectedVersion
+            : sample.stale
+              ? 1
+              : undefined
       }
       navigate={navigate}
       onBack={
@@ -1316,13 +1360,134 @@ function TaskState({
         setReconnected(true);
       }}
       onLatest={() => {
+        if (state === "served-version-changed") {
+          setServedVerdictConflict(undefined);
+          setServedDecisionError(undefined);
+          setSelectedChoice("saved:2");
+          setVersion(2);
+          return;
+        }
         if (historical && record.task.version !== undefined) {
           navigate(taskHref + "?view=review&v=" + String(record.task.version));
           return;
         }
         setVersionSeen(true);
       }}
-      onVerdict={(next, openVersion, note, details) => {
+      onVerdict={async (next, openVersion, note, details) => {
+        if (
+          state === "served-decline-duplicate" ||
+          state === "served-already-decided" ||
+          state === "served-version-changed" ||
+          state === "served-own-party-contributor"
+        ) {
+          setServedDecisionError(undefined);
+          setServedPendingVerdict(true);
+          await new Promise((resolve) => window.setTimeout(resolve, 60));
+          setServedPendingVerdict(false);
+          if (state === "served-decline-duplicate") {
+            const targetKey = details?.reasonText?.trim().toUpperCase();
+            if (
+              next === "declined" &&
+              details?.reasonChoice === "duplicate" &&
+              targetKey === "T-999"
+            ) {
+              const message = "T-999 isn’t a task in this space.";
+              setServedDecisionError(message);
+              return { ok: false, error: message };
+            }
+          }
+          if (state === "served-already-decided") {
+            const message =
+              "Nothing new was recorded. R-77 was already returned by Miles Carter.";
+            setServedVerdictConflict({
+              kind: "already_decided",
+              message,
+              fromVersion: openVersion,
+            });
+            setServedSceneOverride({
+              ...baseScene,
+              facts: baseScene.facts.filter(
+                ({ id, label }) => label !== "Waiting on" && id !== "wait",
+              ),
+              status: "returned",
+              word: "Returned",
+              tone: "risk",
+              statusBy: "Miles Carter",
+              verdictChannel: "on the web",
+              verdictWords: true,
+              why: "Miles Carter returned v1 · Incomplete · just now",
+              ask: undefined,
+            });
+            setDecidedNow(true);
+            return {
+              ok: false,
+              error: message,
+              conflict: "already_decided",
+            };
+          }
+          if (state === "served-version-changed") {
+            const message =
+              "Nothing was recorded. T-78’s result is at v2; the answer was for v1.";
+            setServedLatestVersion(2);
+            setServedChoicesOverride([
+              {
+                key: "saved:2",
+                label: "Attempt 2 · Version 2",
+                version: 2,
+                attempt: 2,
+                kind: "saved",
+              },
+              {
+                key: "saved:1",
+                label: "Version 1",
+                version: 1,
+                attempt: 1,
+                kind: "saved",
+              },
+            ]);
+            setSelectedChoice("saved:1");
+            setServedVerdictConflict({
+              kind: "version_changed",
+              message,
+              latestVersion: 2,
+              fromVersion: 1,
+            });
+            return {
+              ok: false,
+              error: message,
+              conflict: "version_changed",
+            };
+          }
+          setLocalVerdict(
+            webTaskVerdict(
+              next,
+              scene.viewer,
+              scene.sponsor,
+              note ?? taskVerdictReason(details),
+              details,
+            ),
+          );
+          if (next === "declined") {
+            setServedSceneOverride({
+              ...baseScene,
+              status: "declined",
+              word: "Declined",
+              tone: "quiet",
+              statusBy: scene.viewer,
+              verdictChannel: "on the web",
+              verdictWords: true,
+              why:
+                details?.reasonChoice === "duplicate" && details.reasonText
+                  ? `declined: duplicate of ${details.reasonText.toUpperCase()} by ${scene.viewer} · just now`
+                  : `declined by ${scene.viewer} · just now`,
+              ask: undefined,
+            });
+          } else if (next === "accepted") {
+            setServedSceneOverride(versionChangedSceneV2);
+          }
+          setDecidedNow(true);
+          return { ok: true };
+        }
         const reason = note ?? taskVerdictReason(details);
         if (historical || sample.stale || openVersion !== version) {
           setVersionSeen(true);

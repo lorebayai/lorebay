@@ -98,6 +98,7 @@ export function AskSponsor({
 export function DeliveredActs({ view }: { view: TaskView }) {
   if (
     view.scene.kind !== "delivered" ||
+    view.scene.word !== "Delivered" ||
     (!view.canAccept && !view.canRequestReview) ||
     view.verdict ||
     view.reviewer

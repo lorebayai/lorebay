@@ -9,10 +9,18 @@ import type {
 } from "../../api/tasks";
 import { noticeDate } from "../../tables/notice-change";
 import { ageText } from "../../views/spaces/requests/request";
-import type { Ask, Scene } from "../../views/spaces/tasks/task-page/model";
+import type {
+  Ask,
+  LiveTaskResultBinding,
+  Scene,
+} from "../../views/spaces/tasks/task-page/model";
 import type { EarlierVerdict } from "../../views/spaces/tasks/task-page/use-task";
 import { longAge } from "../../views/spaces/tasks/tasks-list/task-appearance";
-import type { TaskClock } from "./task-projection";
+import {
+  canActInSpace,
+  type TaskClock,
+  type TaskSpaceAccess,
+} from "./task-projection";
 
 export const RETURN_TAG_LABELS: Record<TaskReturnTag, string> = {
   has_errors: "Has errors",
@@ -163,6 +171,68 @@ export interface CompletedReviewProjection {
   verdictReason?: string;
   ask?: Ask;
   standing?: TaskVerdictResponse;
+  canAccept: boolean;
+  canDecideResult: boolean;
+  canAnswer: boolean;
+  acceptanceAuthority?: string;
+  waitingOnReviewer?: string;
+  liveResult?: LiveTaskResultBinding;
+}
+
+function taskVerdictAuthority(
+  task: TaskDetail,
+  reader: string | undefined,
+  space: TaskSpaceAccess,
+  {
+    selected,
+    review,
+    version,
+  }: {
+    selected: TaskResultVersion | undefined;
+    review: TaskReviewState | null;
+    version: number;
+  },
+) {
+  const effectiveReview = review ?? "unreviewed";
+  const revision = selected
+    ? selected.review_revision
+    : (task.review_revision ?? null);
+  const writableLatest =
+    !selected &&
+    task.state === "done" &&
+    task.result !== null &&
+    version > 0 &&
+    version === task.result_version &&
+    revision !== null &&
+    revision >= 0 &&
+    reader !== undefined &&
+    canActInSpace(space);
+  if (!writableLatest || effectiveReview === "declined") {
+    return {
+      canDecideResult: false,
+      canAccept: false,
+      acceptanceAuthority: undefined,
+      liveResult: undefined,
+    };
+  }
+  const ownPartyContributor =
+    space.role === "contributor" && reader === task.person_id;
+  const canAccept = effectiveReview !== "accepted" && !ownPartyContributor;
+  const acceptanceAuthority =
+    effectiveReview !== "accepted" && ownPartyContributor
+      ? `An owner or admin of ${task.space.name} may accept it.`
+      : undefined;
+  return {
+    canDecideResult: true,
+    canAccept,
+    acceptanceAuthority,
+    liveResult: {
+      spaceId: task.space.id,
+      taskId: task.task_id,
+      version,
+      reviewRevision: revision,
+    },
+  };
 }
 
 export function projectCompletedReview(
@@ -170,12 +240,14 @@ export function projectCompletedReview(
   {
     selected,
     reader,
+    space,
     isSponsor,
     clock,
     taskHref,
   }: {
     selected: TaskResultVersion | undefined;
     reader: string | undefined;
+    space: TaskSpaceAccess;
     isSponsor: boolean;
     clock: TaskClock;
     taskHref?: string;
@@ -197,6 +269,11 @@ export function projectCompletedReview(
     (!selected ? task.review_reason : undefined) ??
     standing?.reason ??
     undefined;
+  const authority = taskVerdictAuthority(task, reader, space, {
+    selected,
+    review,
+    version,
+  });
 
   if (review === "accepted") {
     return {
@@ -206,6 +283,8 @@ export function projectCompletedReview(
       result,
       standing,
       verdictReason: reviewReason,
+      ...authority,
+      canAnswer: false,
       status: {
         kind: "delivered",
         tone: "ok",
@@ -231,6 +310,8 @@ export function projectCompletedReview(
       result,
       standing,
       verdictReason: reviewReason,
+      ...authority,
+      canAnswer: false,
       ask: returnedSponsorAsk(
         task,
         standing,
@@ -266,6 +347,8 @@ export function projectCompletedReview(
       result,
       standing,
       verdictReason: reviewReason,
+      ...authority,
+      canAnswer: false,
       status: {
         kind: "delivered",
         tone: "quiet",
@@ -292,11 +375,33 @@ export function projectCompletedReview(
       : waiter
         ? `Waiting on ${firstName(waiter.name)}`
         : "Waiting for reviewer";
+    const firstOpen = result?.open[0]?.text.trim();
+    const askText = firstOpen || result?.headline?.trim() || task.title;
     return {
       attempt,
       version,
       maker,
       result,
+      ...authority,
+      canAnswer: authority.canDecideResult && waitsOnYou,
+      waitingOnReviewer:
+        authority.canDecideResult && !waitsOnYou && waiter
+          ? `Waiting on ${firstName(waiter.name)}`
+          : undefined,
+      ask: {
+        taskId: task.task_id,
+        spaceId: task.space.id,
+        id: activeRequest.id,
+        kind: "verdict",
+        version,
+        who: maker,
+        verb: "asks",
+        age: waitAge,
+        title: askText,
+        short: askText,
+        act: "Review",
+        answerer: waiter?.name,
+      },
       status: {
         kind: "delivered",
         tone: "wait",
@@ -315,6 +420,8 @@ export function projectCompletedReview(
       version,
       maker,
       result,
+      ...authority,
+      canAnswer: false,
       status: {
         kind: "delivered",
         tone: "wait",
@@ -338,6 +445,8 @@ export function projectCompletedReview(
     version,
     maker,
     result,
+    ...authority,
+    canAnswer: false,
     status: {
       kind: "delivered",
       tone: "ok",

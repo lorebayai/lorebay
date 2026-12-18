@@ -99,6 +99,7 @@ function FocusedReasonFields({
       </FieldLabel>
       <Textarea
         rows={3}
+        maxLength={2_000}
         required={form.variant === "required"}
         disabled={disabled}
         value={value.text}
@@ -192,6 +193,7 @@ export function ReasonForm({
   form,
   size,
   phone,
+  disabled,
   send,
   cancel,
   stacked,
@@ -214,6 +216,7 @@ export function ReasonForm({
   form: DecisionReason;
   size?: "compact";
   phone: boolean;
+  disabled?: boolean;
   send: (reason: string, value: ReasonFieldValue) => void;
   cancel: () => void;
   stacked?: boolean;
@@ -242,6 +245,7 @@ export function ReasonForm({
   const body = useRef<HTMLFormElement>(null);
   const taskChangeHintId = useId();
   const compactChanges = Boolean(compactTaskKey && form.written);
+  const formDisabled = Boolean(disabled || focused?.disabled);
   const duplicate = value.selectedId === "duplicate";
   const text = value.text.trim();
   const { filled, value: resolved } = resolveReasonField(value, form.options);
@@ -256,7 +260,7 @@ export function ReasonForm({
       currentTaskKey ?? focused?.currentTaskKey ?? compactTaskKey,
     );
   const ready =
-    !focused?.disabled &&
+    !formDisabled &&
     validDuplicate &&
     (form.choiceRequired
       ? label !== undefined && (!duplicate || !!text)
@@ -300,6 +304,7 @@ export function ReasonForm({
       size={buttonSize}
       density={actionDensity}
       variant={confirmation ? "secondary" : "ghost"}
+      disabled={formDisabled}
       onClick={cancel}
     >
       {focused ? "Back" : "Cancel"}
@@ -394,7 +399,7 @@ export function ReasonForm({
                   type="button"
                   size={phone ? "touch" : "md"}
                   aria-pressed={pressed}
-                  disabled={focused?.disabled}
+                  disabled={formDisabled}
                   onClick={() => {
                     setValue({ ...value, selectedId: pressed ? null : id });
                   }}
@@ -409,8 +414,9 @@ export function ReasonForm({
             <Textarea
               aria-describedby={form.hint ? taskChangeHintId : undefined}
               rows={1}
+              maxLength={2_000}
               required
-              disabled={focused?.disabled}
+              disabled={formDisabled}
               value={value.text}
               onValueChange={(text) => {
                 setValue({ ...value, text });
@@ -427,7 +433,7 @@ export function ReasonForm({
         <FocusedReasonFields
           form={form}
           phone={phone}
-          disabled={focused?.disabled}
+          disabled={formDisabled}
           value={value}
           setValue={setValue}
           duplicate={duplicate}
@@ -440,6 +446,8 @@ export function ReasonForm({
           size={phone ? "phone" : "default"}
           variant={form.variant}
           options={form.options}
+          maxLength={2_000}
+          disabled={formDisabled}
           placeholder={
             duplicate
               ? (form.duplicatePlaceholder ?? "Which one? Its name or key")

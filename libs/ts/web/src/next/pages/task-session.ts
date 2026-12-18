@@ -658,7 +658,7 @@ export function useResultVersions(
 }
 
 /** The server takes a reason of one line. */
-function oneLine(reason: string) {
+export function oneLine(reason: string) {
   return reason.trim().replaceAll(/\s*[\r\n]\s*/gu, " ");
 }
 

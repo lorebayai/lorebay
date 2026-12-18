@@ -36,13 +36,9 @@ Story: Task page, waiting on a person.
 
 ## Task page, a result waiting for review
 
-T-19 opens Crew FAQ in Changes at Answer 4. The passage notes sit beside it. Waiting on you gives Tested and the verdicts, and earlier verdicts are in Details.
+T-19 opens Crew FAQ in Changes at Answer 4. The passage notes sit beside it. Waiting on you gives Tested (checked count and link to evidence) and the verdicts (`Accept version N`, `Request changes…`, `Decline…`) for an eligible decider, keeping the target version visible and showing acceptance rules when a Contributor's own agent produced the result. Request changes requires a single-line reason up to 2,000 characters and an optional tag; Decline requires a reason choice (or non-self `T-n` task key on duplicate). Earlier verdicts sit in Details.
 
-On a phone the side panel fills the screen, with Back to the list above the
-task. In the side panel and in a narrow window at least 1100px tall, the
-decision is pinned under the task and a review longer than 30% of the window
-scrolls by itself there, between the question and the verdicts. In shorter
-narrow windows, the full review flows after Earlier changes and History.
+On a phone the side panel fills the screen, with Back to the list above the task, the dock opens Review at thumb reach, and closing a verdict restores focus to the updated status or task menu. In the side panel and in a narrow window at least 1100px tall, the decision is pinned under the task and a review longer than 30% of the window scrolls by itself there, between the question and the verdicts. In shorter narrow windows, the full review flows after Earlier changes and History.
 
 Story: Task page, a result waiting for review.
 
@@ -62,13 +58,13 @@ Story: Request changes.
 
 ## Task page, delivered with no review
 
-Lark delivers the launch week summary to Elena. The No review asked card offers Accept result and Ask for review.
+Lark delivers the launch week summary to Elena. For an eligible owner or admin, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review`, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks).
 
 Story: Task page, delivered with no review.
 
 ## Task page, returned
 
-Elena’s reason appears in status. Miles can copy the next-attempt prompt. The task menu gives the verdicts allowed for the current version.
+Elena’s reason appears in status. Miles can copy the next-attempt prompt. The task menu (`More`) gives `Accept result…` (for an eligible owner or admin) and `Decline…` allowed for the current version on page, panel, and phone.
 
 Story: Task page, returned.
 
@@ -119,3 +115,21 @@ Story: A new attempt in progress.
 Submitting Check this locks the form while saving, then keeps typed evidence or note text and focuses the inline error if saving fails so the reader can retry in place.
 
 Story: Check could not be saved.
+
+## Decline a duplicate
+
+Decline lets the reader choose `Duplicate of T-n` and enter another task key in the same space. Invalid or inaccessible task keys keep the input open and show the refusal beside the duplicate field so the key can be corrected in place.
+
+Story: Decline a duplicate.
+
+## Someone else decided
+
+If another reviewer already decided the same result version, submitting a competing verdict closes the losing form and displays the server’s naming sentence beside the task status across page and panel updates.
+
+Story: Someone else decided.
+
+## A newer result arrived
+
+If a newer result version arrived while reading an older version, attempting to decide preserves the server’s version sentence and offers `Review version N` (`Review latest version`) without silently replaying the verdict onto the newer result.
+
+Story: A newer result arrived.
