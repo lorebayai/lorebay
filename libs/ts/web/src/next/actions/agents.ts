@@ -4,8 +4,13 @@ import { z } from "zod";
 
 import {
   disconnectAgent,
+  disconnectSignIn,
+  listAgents,
+  type AgentControlResponse,
   type DisconnectedAgentResponse,
+  type ListedAgent,
 } from "../../api/agents";
+import type { Surface } from "../../api/discovery";
 import { getNamespace } from "../../api/namespaces";
 import { listSpaces } from "../../api/spaces";
 import { readTask } from "../../api/tasks";
@@ -33,13 +38,11 @@ export type DisconnectActionValue = DisconnectedAgentResponse & {
   taskDetails?: Readonly<Record<string, DisconnectTaskDetail>>;
 };
 
-const disconnectSchema = z.strictObject({
-  namespace: liveSlug,
-  agent: z.string().min(1),
-  confirm: z.boolean(),
-  sponsor: z.string().min(1).optional(),
-  idempotencyKey: z.uuidv7(),
-});
+export type DisconnectSignInActionValue = AgentControlResponse & {
+  agentDetails?: Readonly<
+    Record<string, { keepsWorking: boolean; harness?: string }>
+  >;
+};
 
 async function resolvePreviewTaskDetails(
   namespace: string,
@@ -113,58 +116,159 @@ async function resolvePreviewTaskDetails(
     : response;
 }
 
-export async function disconnectAgentAction(
-  input: z.input<typeof disconnectSchema>,
-): Promise<ActionResult<DisconnectActionValue>> {
-  const checked = disconnectSchema.safeParse(input);
-  if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, ...payload } = checked.data;
-  const result = await answerAction(
-    async (): Promise<DisconnectActionValue> => {
-      const address = await requestAddress();
-      await requireViewer(address);
-      try {
-        const discovery = await readDiscovery();
-        const released = new Set(discovery.surfaces);
-        if (!isReleased("my_agents", released)) {
-          throw new WebApiError(
-            403,
-            "access.denied",
-            "problem",
-            "Agents are unavailable here.",
-          );
-        }
-        const record = await call(getNamespace, {
-          namespace: payload.namespace,
-        });
-        const mode = personalFrameMode(discovery, {
-          ...record,
-          permissions: new Set(record.permissions),
-        });
-        const visible = visibleModeEntries(mode);
-        if (visible && !visible.includes("my_agents")) {
-          throw new WebApiError(
-            403,
-            "access.denied",
-            "problem",
-            "Agents are unavailable here.",
-          );
-        }
-      } catch (error) {
-        endSessionOnRefusal(error, address);
-        throw error;
+const disconnectSchema = z.strictObject({
+  namespace: liveSlug,
+  agent: z.string().min(1),
+  confirm: z.boolean(),
+  sponsor: z.string().min(1).optional(),
+  idempotencyKey: z.uuidv7(),
+});
+
+interface AgentEntry {
+  surface: Surface;
+  entryId: string;
+}
+
+async function runGatedAgentAction<T>(
+  namespace: string,
+  entries: readonly AgentEntry[],
+  unavailable: string,
+  action: () => Promise<T>,
+): Promise<ActionResult<T>> {
+  const result = await answerAction(async () => {
+    const address = await requestAddress();
+    await requireViewer(address);
+    try {
+      const discovery = await readDiscovery();
+      const released = new Set(discovery.surfaces);
+      const open = entries.filter(({ surface }) =>
+        isReleased(surface, released),
+      );
+      if (!open.length) {
+        throw new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "Agents are unavailable here.",
+        );
       }
-      const response = await call(disconnectAgent, payload, { idempotencyKey });
-      return payload.confirm
-        ? response
-        : resolvePreviewTaskDetails(payload.namespace, response);
-    },
-    "Couldn’t disconnect. Try again.",
-  );
+      const record = await call(getNamespace, { namespace });
+      const mode = personalFrameMode(discovery, {
+        ...record,
+        permissions: new Set(record.permissions),
+      });
+      const visible = visibleModeEntries(mode);
+      if (visible && !open.some(({ entryId }) => visible.includes(entryId))) {
+        throw new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "Agents are unavailable here.",
+        );
+      }
+    } catch (error) {
+      endSessionOnRefusal(error, address);
+      throw error;
+    }
+    return action();
+  }, unavailable);
   if (result.ok) return result;
   return {
     ok: false,
     code: result.code,
     ...(result.detail ? { detail: result.detail } : {}),
   };
+}
+
+export async function disconnectAgentAction(
+  input: z.input<typeof disconnectSchema>,
+): Promise<ActionResult<DisconnectActionValue>> {
+  const checked = disconnectSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...payload } = checked.data;
+  return runGatedAgentAction(
+    payload.namespace,
+    [
+      { surface: "my_agents", entryId: "my_agents" },
+      { surface: "agent_view", entryId: "agent" },
+    ],
+    "Couldn’t disconnect. Try again.",
+    async () => {
+      const response = await call(disconnectAgent, payload, { idempotencyKey });
+      return payload.confirm
+        ? response
+        : resolvePreviewTaskDetails(payload.namespace, response);
+    },
+  );
+}
+
+const disconnectSignInSchema = z.strictObject({
+  namespace: liveSlug,
+  signIn: z.string().min(1),
+  confirm: z.boolean(),
+  idempotencyKey: z.uuidv7(),
+});
+
+async function resolveSignInAgentDetails(
+  namespace: string,
+  signInId: string,
+  response: AgentControlResponse,
+): Promise<DisconnectSignInActionValue> {
+  if (!response.agents.length) return response;
+  const byId = new Map<string, ListedAgent>();
+  try {
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await call(listAgents, { namespace, limit: 100, cursor });
+      for (const item of page.items) byId.set(item.id, item);
+      cursor = page.next_cursor ?? undefined;
+      pages += 1;
+    } while (cursor !== undefined && pages < 10);
+  } catch {
+    return response;
+  }
+
+  const agentDetails: Record<
+    string,
+    { keepsWorking: boolean; harness?: string }
+  > = {};
+  for (const agent of response.agents) {
+    const listed = byId.get(agent.id);
+    if (!listed) continue;
+    const keepsWorking = listed.sign_ins.some(
+      (s) =>
+        s.id !== signInId && s.state !== "disconnected" && s.ending == null,
+    );
+    const software = listed.sign_ins[0]?.tool.software_id?.trim();
+    const harness =
+      software || listed.vendor.code?.trim() || listed.vendor.name;
+    agentDetails[agent.id] = { keepsWorking, harness };
+  }
+  return Object.keys(agentDetails).length
+    ? { ...response, agentDetails }
+    : response;
+}
+
+export async function disconnectSignInAction(
+  input: z.input<typeof disconnectSignInSchema>,
+): Promise<ActionResult<DisconnectSignInActionValue>> {
+  const checked = disconnectSignInSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, signIn, ...payload } = checked.data;
+  return runGatedAgentAction(
+    payload.namespace,
+    [{ surface: "agent_view", entryId: "agent" }],
+    "Couldn’t disconnect this sign-in. Try again.",
+    async () => {
+      const response = await call(
+        disconnectSignIn,
+        { ...payload, sign_in: signIn },
+        { idempotencyKey },
+      );
+      return payload.confirm
+        ? response
+        : resolveSignInAgentDetails(payload.namespace, signIn, response);
+    },
+  );
 }

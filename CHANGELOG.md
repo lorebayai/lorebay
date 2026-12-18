@@ -12,6 +12,11 @@ that depends on a crate under `libs/rust/` can observe.
   (`?view=all`, `?task=`, and `?name=`) grouped by task with Download on
   stored file pages, renders recorded link cards at `.../files/F-<n>`, and
   serves signed-in file downloads through `/web/downloads/<id>`.
+- Serves `/agents/<name>` both directly as a full page and in an overlay side
+  panel from in-app agent links, showing waiting entries, connected and
+  private spaces, live and disconnected sign-ins (with unverified mark and
+  shared-tool details), on-demand copy prompts (`stop`, `follow_up`, `retry`,
+  and `rename`), and single or shared sign-in disconnection.
 - Notification log consumption and email delivery in `lorebay-server`:
   `Server::builder` now constructs the configured `Notifier` (`NoNotifier`
   or `MailgunNotifier` when `notifier.adapter` is `"mailgun"`, falling back to

@@ -10,12 +10,15 @@ import {
   listAgents,
   type AgentConnectionCode,
   type AgentCounts,
+  type AgentDetail,
+  type AgentSignIn,
   type AgentSortCode,
   type AgentStatusCode,
   type AgentVendorCode,
   type ListedAgent,
 } from "../../api/agents";
 import { basedRouteHref } from "../../shell/route-navigation";
+import type { AgentViewRecord } from "../../views/agents/my-agents/agent-detail";
 import type {
   AgentOrder,
   AgentRecord,
@@ -529,4 +532,229 @@ export function sampleAgentsRow(spaceName?: string): AgentRecord {
       : [],
     signsIn: [],
   };
+}
+
+const waitingKinds: Readonly<Record<string, string>> = {
+  question: "Question",
+  approval: "Approval",
+  proposal: "Knowledge proposal",
+  result: "Task result",
+  goal_confirmation: "Goal confirmation",
+  membership: "Space membership",
+  join: "Space join",
+};
+
+function formatWaitingKind(kind: string): string {
+  if (waitingKinds[kind]) return waitingKinds[kind];
+  const spaced = kind.replaceAll("_", " ").trim();
+  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : "Request";
+}
+
+function formatJoinedDate(
+  iso: string,
+  nowMs: number,
+  timeZone: string,
+): string {
+  const atMs = parseIsoMs(iso);
+  if (atMs === undefined) return "—";
+  const formatYear = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    timeZone,
+  });
+  const sameYear =
+    formatYear.format(new Date(atMs)) === formatYear.format(new Date(nowMs));
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+    timeZone,
+  }).format(new Date(atMs));
+}
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/u).filter(Boolean);
+  const first = parts[0];
+  if (!first) return "?";
+  const last = parts[parts.length - 1];
+  if (parts.length === 1 || !last)
+    return Array.from(first)[0]?.toUpperCase() ?? "?";
+  return (
+    (Array.from(first)[0] ?? "") + (Array.from(last)[0] ?? "")
+  ).toUpperCase();
+}
+
+function formatNameList(names: readonly string[]): string {
+  const first = names[0] ?? "";
+  const second = names[1] ?? "";
+  const last = names[names.length - 1] ?? "";
+  if (names.length <= 1) return first;
+  if (names.length === 2) return `${first} and ${second}`;
+  return `${names.slice(0, -1).join(", ")}, and ${last}`;
+}
+
+function signInPostsLine(signIn: AgentSignIn, sponsor: string | null): string {
+  const owner = sponsor ?? "you";
+  const where = signIn.posts
+    ? "Posts in a shared team channel"
+    : `Posts only to ${owner}`;
+  const source =
+    signIn.posts_set_by === "tool"
+      ? " · set by tool"
+      : signIn.posts_set_by === "person"
+        ? ` · set by ${owner}`
+        : "";
+  return `${where}${source}`;
+}
+
+function harnessForSignIn(
+  signIn: AgentSignIn,
+  fallback: string | undefined,
+): string {
+  return (
+    signIn.tool.software_id?.trim() ||
+    signIn.vendor.code?.trim() ||
+    signIn.vendor.name.trim() ||
+    fallback ||
+    ""
+  );
+}
+
+/** Builds a base `AgentViewRecord` and sponsor flag from a `GET /v1/namespaces/{ns}/agents/{agent}` payload. */
+export function agentDetail(
+  detail: AgentDetail,
+  options: {
+    nowMs: number;
+    timeZone: string | null;
+    viewerId: string;
+    namespaceSlug: string;
+    webBase: string;
+    facts?: AgentPageFacts;
+  },
+): { record: AgentViewRecord; isSponsor: boolean } {
+  const { nowMs, viewerId, facts } = options;
+  const timeZone = options.timeZone ?? "UTC";
+  const isSponsor = detail.sponsor === viewerId;
+  const { record: baseRow } = agentRow(detail, { ...options, timeZone });
+  const disconnected = detail.disconnected !== null;
+  const joined = formatJoinedDate(detail.joined_at, nowMs, timeZone);
+
+  const identity: AgentRecord = {
+    ...baseRow,
+    usage: {
+      verified: detail.vendor.strength === "verified",
+      joined,
+    },
+  };
+
+  const liveSignIns = detail.sign_ins.filter(
+    (s) => s.state !== "disconnected" && s.ending == null,
+  );
+  const endedSignIns = detail.sign_ins
+    .filter((s) => s.state === "disconnected" || s.ending != null)
+    .sort(
+      (a, b) =>
+        (parseIsoMs(b.ending?.at ?? b.created_at) ?? 0) -
+        (parseIsoMs(a.ending?.at ?? a.created_at) ?? 0),
+    );
+
+  const disconnectedWho = detail.disconnected
+    ? disconnectSummary(detail.disconnected, viewerId, facts)
+    : undefined;
+  const disconnectedWhen = detail.disconnected
+    ? sentenceAge(detail.disconnected.at, nowMs, timeZone)
+    : undefined;
+  const disconnectedNote = detail.disconnected
+    ? `Disconnected ${disconnectedWho ?? ""}${disconnectedWhen ? ` · ${disconnectedWhen}` : ""}`
+    : undefined;
+
+  const waitingEntries = detail.waiting.map((entry) => ({
+    id: entry.id,
+    key: entry.key,
+    kind: formatWaitingKind(entry.kind),
+    shortLink: entry.short_link ?? undefined,
+  }));
+
+  const sponsor = detail.sponsor_name?.trim()
+    ? {
+        name: detail.sponsor_name.trim(),
+        initial: initialsOf(detail.sponsor_name),
+      }
+    : undefined;
+
+  const signIns: AgentViewRecord["signIns"] = liveSignIns.map((signIn) => {
+    const used = signIn.last_used_at
+      ? `used ${sentenceAge(signIn.last_used_at, nowMs, timeZone)}`
+      : "never used";
+    const posts = signInPostsLine(
+      signIn,
+      isSponsor ? null : detail.sponsor_name?.trim() || "its sponsor",
+    );
+    const sharedWith = signIn.agents
+      .filter(
+        (carried) => carried.id !== detail.id && carried.ended_at === null,
+      )
+      .map((carried) => carried.name);
+    const sharedList = formatNameList(sharedWith);
+    return {
+      id: signIn.id,
+      name: signIn.tool.name,
+      harness: harnessForSignIn(signIn, identity.harness),
+      summary: used,
+      detail: posts,
+      unverified: signIn.vendor.strength !== "verified",
+      strength: signIn.vendor.strength,
+      ...(sharedWith.length > 0
+        ? {
+            shared: {
+              label: `shared with ${sharedList}`,
+              description: `${detail.name} and ${sharedList} share this connected tool. Telling them apart is a label, not a boundary.`,
+            },
+          }
+        : {}),
+    };
+  });
+
+  const signInHistory = endedSignIns.map((signIn) => {
+    const who = signIn.ending
+      ? disconnectSummary(signIn.ending, viewerId, facts)
+      : "disconnected";
+    const when = signIn.ending
+      ? sentenceAge(signIn.ending.at, nowMs, timeZone)
+      : "";
+    const used = signIn.last_used_at
+      ? `last used ${sentenceAge(signIn.last_used_at, nowMs, timeZone)}`
+      : "never used";
+    return {
+      id: signIn.id,
+      name: signIn.tool.name,
+      detail: [who, when, used].filter(Boolean).join(" · "),
+    };
+  });
+
+  const record: AgentViewRecord = {
+    identity,
+    workWord: disconnected
+      ? "Disconnected"
+      : (baseRow.statusLabel ?? baseRow.status),
+    ...(waitingEntries.length ? { waitingEntries } : {}),
+    disconnected,
+    disconnectedNote,
+    sponsor,
+    vendorStrength: detail.vendor.strength ?? undefined,
+    spaces: baseRow.spaces.map((space) => ({
+      id: space.id,
+      name: space.name,
+      role: space.role,
+      href: space.href,
+    })),
+    ...(detail.private_spaces > 0
+      ? { privateSpacesCount: detail.private_spaces }
+      : {}),
+    spaceCount: String(detail.spaces.length + detail.private_spaces),
+    signIns,
+    signInCount: String(liveSignIns.length),
+    ...(signInHistory.length ? { signInHistory } : {}),
+  };
+
+  return { record, isSponsor };
 }
