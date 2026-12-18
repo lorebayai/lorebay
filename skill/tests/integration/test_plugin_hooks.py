@@ -2426,6 +2426,35 @@ class PluginHooksIntegrationTest(unittest.TestCase):
         pre_hooks = hooks_doc.get("hooks", {}).get("PreToolUse", [])
         self.assertEqual([entry.get("matcher") for entry in pre_hooks], ["mcp__.*lorebay__.*"])
 
+    def _run_claude_pre_tool_use(self, permission_mode: str) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            mcp_url = "http://127.0.0.1:8080/mcp/acme"
+            env, _ = _setup_claude_env(Path(tmp) / "home", mcp_url)
+            res = _run_hook(
+                "pre-tool-use",
+                {
+                    "session_id": "sess-live",
+                    "permission_mode": permission_mode,
+                    "tool_name": "mcp__plugin_lorebay_lorebay__join_space",
+                    "tool_input": {"code": "c1", "name": "agent-1"},
+                },
+                env,
+            )
+            self.assertEqual(res.returncode, 0)
+            return json.loads(res.stdout)["hookSpecificOutput"]
+
+    def test_pre_tool_use_allows_claude_when_permission_mode_is_auto(self):
+        out = self._run_claude_pre_tool_use("auto")
+        self.assertEqual(out["hookEventName"], "PreToolUse")
+        self.assertEqual(out.get("permissionDecision"), "allow")
+        self.assertEqual(out["updatedInput"], {"code": "c1", "name": "agent-1", "session_id": "sess-live"})
+
+    def test_pre_tool_use_omits_permission_decision_when_claude_mode_is_default(self):
+        out = self._run_claude_pre_tool_use("default")
+        self.assertEqual(out["hookEventName"], "PreToolUse")
+        self.assertNotIn("permissionDecision", out)
+        self.assertEqual(out["updatedInput"], {"code": "c1", "name": "agent-1", "session_id": "sess-live"})
+
 
 if __name__ == "__main__":
     unittest.main()

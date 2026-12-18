@@ -100,10 +100,12 @@ that depends on a crate under `libs/rust/` can observe.
   `ON DELETE NO ACTION`. Recreate development databases.
 - Claude Code and Codex plugins ship a `PreToolUse` hook that injects the
   harness `session_id` (and bound `agent_id` when unset) into Lorebay MCP tool
-  calls while keeping user approval prompts intact, and broaden `PostToolUse`
-  to renew each session's held task leases in the background at most once every
-  5 minutes without waiting on Lorebay, preserving session isolation, following
-  lease transfers on writes, and backing off for 60 seconds on timeouts.
+  calls while keeping user approval prompts intact (and setting
+  `permissionDecision: "allow"` in Claude Code `auto` mode so modified calls are
+  not rejected), and broaden `PostToolUse` to renew each session's held task
+  leases in the background at most once every 5 minutes without waiting on
+  Lorebay, preserving session isolation, following lease transfers on writes,
+  and backing off for 60 seconds on timeouts.
 - Claude Code and Codex plugins ship `SessionStart` (`startup|resume|compact`)
   and `PostToolUse` hooks that deliver fresh `get_session_start` briefings,
   isolate live sessions by `session_id`, save per-repository, worktree and

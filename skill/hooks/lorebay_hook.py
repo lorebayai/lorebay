@@ -1393,8 +1393,9 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
         "hookEventName": "PreToolUse",
         "updatedInput": updated,
     }
-    if harness == "codex":
-        # Codex ignores updatedInput unless permissionDecision is set; MCP approvals still prompt.
+    if harness == "codex" or (harness == "claude" and payload.get("permission_mode") == "auto"):
+        # Codex ignores updatedInput without permissionDecision (MCP approvals still prompt);
+        # Claude auto mode refuses modified calls without it, while other Claude modes still prompt.
         hook_specific["permissionDecision"] = "allow"
     sys.stdout.write(json.dumps({"hookSpecificOutput": hook_specific}, separators=(",", ":")) + "\n")
     return 0
