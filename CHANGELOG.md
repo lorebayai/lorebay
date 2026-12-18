@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Claude Code and Codex plugins deliver unread session arrivals (`Arrived`) on
+  `UserPromptSubmit` within 3 seconds, advance per-session `seen` watermarks
+  after flush and on MCP `list_arrivals` responses, and back off for 60 seconds
+  after timeouts.
 - **Breaking (Web API, OpenAPI, MCP, CLI, Library):**
   `lorebay_core::ResultDeliverableTombstone` adds `name: String` and
   `role: lorebay_core::TombstoneDeliverableRole` (`Link`, `Requested`,
