@@ -1,0 +1,542 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+
+import { newIdempotencyKey } from "../../shell/action-result";
+import { FrameContext } from "../../shell/frame-context";
+import type { RouteNavigation } from "../../shell/route-navigation";
+import type {
+  AddPersonCandidate,
+  MemberChange,
+  MemberDialog,
+  RosterAgent,
+  RosterPerson,
+  SpaceRole,
+} from "../../views/spaces/spaces/members/members-model";
+import {
+  MembersAddDock,
+  MembersView,
+  type MembersAddress,
+} from "../../views/spaces/spaces/members/members-view";
+import type { RemovalData } from "../../views/spaces/spaces/remove-someone/remove-someone-view";
+import {
+  addMemberAction,
+  changeMemberAction,
+  previewViewerRoleAction,
+  removeMemberAction,
+} from "../actions/space-members";
+import {
+  apiRole,
+  buildRemovalData,
+  buildViewerRemovalData,
+  memberActionRefusal,
+  membersAddress,
+  membersSearch,
+  queryPatchFromAddress,
+  type MembersQuery,
+} from "./space-members-data";
+import { useAddressQuery } from "./use-address-query";
+import { usePhone } from "./use-phone";
+
+const noop = () => {};
+
+function isRedirect(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "digest" in error &&
+    typeof error.digest === "string" &&
+    error.digest.startsWith("NEXT_REDIRECT")
+  );
+}
+
+export function SpaceMembersClient({
+  namespace,
+  space,
+  reader,
+  navigation,
+  webBase,
+  rows,
+  query,
+  add,
+  spaceBanner,
+  personalSpaceLineEnd,
+}: {
+  namespace: {
+    id: string;
+    slug: string;
+    name: string;
+    kind: "org" | "personal";
+  };
+  space: {
+    id: string;
+    slug: string;
+    name: string;
+  };
+  reader?: string;
+  navigation: RouteNavigation;
+  webBase: string;
+  rows: readonly RosterPerson[];
+  query: MembersQuery;
+  add?: {
+    candidates: readonly AddPersonCandidate[];
+    availableRoles: readonly SpaceRole[];
+    searchLabel: string;
+  };
+  spaceBanner?: ReactNode;
+  personalSpaceLineEnd?: ReactNode;
+}) {
+  const router = useRouter();
+  const phone = usePhone();
+  const frame = useContext(FrameContext);
+  const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
+  const [shownQuery, changeQuery] = useAddressQuery(query, membersSearch);
+  const [record, setRecord] = useState<string>();
+  const [agentOffsets, setAgentOffsets] =
+    useState<Readonly<Record<string, number>>>();
+  const [dialog, setDialog] = useState<MemberDialog>();
+  const [removal, setRemoval] = useState<RemovalData>();
+  const [confirmPending, setConfirmPending] = useState(false);
+  const [confirmError, setConfirmError] = useState<string>();
+  const [receipt, setReceipt] = useState<string>();
+  const [refusal, setRefusal] = useState<string>();
+  const inFlightRef = useRef(false);
+  const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
+    undefined,
+  );
+
+  const showPhoneAddDock = Boolean(
+    setPhoneFooter &&
+    phone &&
+    namespace.kind !== "personal" &&
+    add &&
+    navigation.permissions?.has("write_content") &&
+    rows.length > 0 &&
+    !record,
+  );
+  const openAddDialog = useEffectEvent(() => {
+    handleDialog({ kind: "add" });
+  });
+  useEffect(() => {
+    if (!setPhoneFooter) return;
+    if (!showPhoneAddDock) {
+      setPhoneFooter(undefined);
+      return;
+    }
+    setPhoneFooter(
+      <MembersAddDock
+        onAdd={() => {
+          openAddDialog();
+        }}
+      />,
+    );
+    return () => {
+      setPhoneFooter(undefined);
+    };
+  }, [setPhoneFooter, showPhoneAddDock]);
+
+  function clearConfirmationState() {
+    confirmKeyRef.current = undefined;
+    setConfirmPending(false);
+    setConfirmError(undefined);
+    setRemoval(undefined);
+    setDialog(undefined);
+  }
+
+  function confirmKeyFor(scope: string): string {
+    if (confirmKeyRef.current?.scope === scope) {
+      return confirmKeyRef.current.key;
+    }
+    const key = newIdempotencyKey();
+    confirmKeyRef.current = { scope, key };
+    return key;
+  }
+
+  function handleAddress(next: MembersAddress) {
+    setRecord(next.record);
+    setAgentOffsets(next.agentOffsets);
+    changeQuery(queryPatchFromAddress(next, shownQuery));
+  }
+
+  async function openRemoveDialog(person: RosterPerson) {
+    if (!person.username || inFlightRef.current) return;
+    inFlightRef.current = true;
+    confirmKeyRef.current = undefined;
+    setConfirmPending(false);
+    setConfirmError(undefined);
+    setReceipt(undefined);
+    setRefusal(undefined);
+    try {
+      const answer = await removeMemberAction({
+        namespace: namespace.slug,
+        space: space.slug,
+        member: person.username,
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!answer.ok) {
+        setRemoval({
+          agents: [],
+          goals: [],
+          refusal: memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t load the removal details.",
+            {
+              action: "remove",
+              targetName: person.name,
+              spaceName: space.name,
+            },
+          ),
+        });
+        setDialog({ kind: "remove", id: person.id });
+        return;
+      }
+      if (answer.value.kind === "removed") {
+        clearConfirmationState();
+        setRecord(undefined);
+        setReceipt(`${person.name} was removed from ${space.name}.`);
+        router.refresh();
+        return;
+      }
+      setRemoval(buildRemovalData(answer.value, person, reader));
+      setDialog({ kind: "remove", id: person.id });
+    } catch (error) {
+      if (isRedirect(error)) return;
+      setRemoval({
+        agents: [],
+        goals: [],
+        refusal: "Lorebay couldn’t load the removal details.",
+      });
+      setDialog({ kind: "remove", id: person.id });
+    } finally {
+      inFlightRef.current = false;
+    }
+  }
+
+  async function openViewerDialog(person: RosterPerson) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    confirmKeyRef.current = undefined;
+    setConfirmPending(false);
+    setConfirmError(undefined);
+    setReceipt(undefined);
+    setRefusal(undefined);
+    try {
+      const answer = await previewViewerRoleAction({
+        namespace: namespace.slug,
+        space: space.slug,
+        memberId: person.id,
+        agentIds: person.agents
+          .filter(
+            (agent) => !agent.left && agent.status !== "Waiting for an OK",
+          )
+          .map((agent) => agent.id),
+      });
+      if (!answer.ok) {
+        setRemoval({
+          agents: [],
+          goals: [],
+          refusal: memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t load the change details.",
+            {
+              action: "changeRole",
+              targetName: person.name,
+              spaceName: space.name,
+            },
+          ),
+        });
+        setDialog({ kind: "viewer", id: person.id });
+        return;
+      }
+      setRemoval(buildViewerRemovalData(answer.value, person, rows));
+      setDialog({ kind: "viewer", id: person.id });
+    } catch (error) {
+      if (isRedirect(error)) return;
+      setRemoval({
+        agents: [],
+        goals: [],
+        refusal: "Lorebay couldn’t load the change details.",
+      });
+      setDialog({ kind: "viewer", id: person.id });
+    } finally {
+      inFlightRef.current = false;
+    }
+  }
+
+  function handleDialog(next?: MemberDialog) {
+    if (confirmPending) return;
+    if (!next) {
+      const hadUnansweredConfirm = confirmKeyRef.current !== undefined;
+      clearConfirmationState();
+      if (hadUnansweredConfirm) router.refresh();
+      return;
+    }
+    if (next.kind === "remove") {
+      const person = rows.find((entry) => entry.id === next.id && !entry.left);
+      if (person) void openRemoveDialog(person);
+      return;
+    }
+    confirmKeyRef.current = undefined;
+    setConfirmError(undefined);
+    setRemoval(undefined);
+    setDialog(next);
+  }
+
+  async function handleAdd(person: AddPersonCandidate, role: SpaceRole) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setReceipt(undefined);
+    setRefusal(undefined);
+    try {
+      const answer = await addMemberAction({
+        namespace: namespace.slug,
+        space: space.slug,
+        person: person.email,
+        role: apiRole(role),
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!answer.ok) {
+        setRefusal(
+          memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t add that person.",
+            {
+              action: "add",
+              targetName: person.name,
+              spaceName: space.name,
+            },
+          ),
+        );
+        return;
+      }
+      setReceipt(`${person.name} was added to ${space.name}.`);
+      router.refresh();
+    } catch (error) {
+      if (isRedirect(error)) return;
+      setRefusal("Lorebay couldn’t add that person.");
+    } finally {
+      inFlightRef.current = false;
+    }
+  }
+
+  async function handleRole(
+    target: RosterPerson | RosterAgent,
+    role: SpaceRole,
+  ) {
+    if (!("username" in target) || !target.username) return;
+    if (target.role === role || inFlightRef.current) return;
+    if (role === "Viewer") {
+      void openViewerDialog(target);
+      return;
+    }
+    inFlightRef.current = true;
+    setReceipt(undefined);
+    setRefusal(undefined);
+    try {
+      const answer = await changeMemberAction({
+        namespace: namespace.slug,
+        space: space.slug,
+        member: target.username,
+        role: apiRole(role),
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!answer.ok) {
+        setRefusal(
+          memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t change that role.",
+            {
+              action: "changeRole",
+              targetName: target.name,
+              spaceName: space.name,
+            },
+          ),
+        );
+        return;
+      }
+      setReceipt(`${target.name} is now ${role}.`);
+      router.refresh();
+    } catch (error) {
+      if (isRedirect(error)) return;
+      setRefusal("Lorebay couldn’t change that role.");
+    } finally {
+      inFlightRef.current = false;
+    }
+  }
+
+  async function handleConfirmChange(change: MemberChange) {
+    if (inFlightRef.current || change.kind === "leave") return;
+    const person = rows.find((entry) => entry.id === change.id && !entry.left);
+    if (!person?.username) return;
+
+    const scope = `${change.kind}:${person.id}`;
+    const idempotencyKey = confirmKeyFor(scope);
+    inFlightRef.current = true;
+    setConfirmPending(true);
+    setConfirmError(undefined);
+
+    let redirecting = false;
+    try {
+      if (change.kind === "viewer") {
+        const answer = await changeMemberAction({
+          namespace: namespace.slug,
+          space: space.slug,
+          member: person.username,
+          role: "viewer",
+          idempotencyKey,
+        });
+        if (answer.ok) {
+          clearConfirmationState();
+          setRefusal(undefined);
+          setReceipt(`${person.name} is now a Viewer.`);
+          router.refresh();
+          return;
+        }
+        if (answer.code === "unavailable") {
+          setConfirmError(
+            answer.detail ??
+              "Lorebay couldn’t get the result of this change. Try again.",
+          );
+          return;
+        }
+        confirmKeyRef.current = undefined;
+        setConfirmError(undefined);
+        setRemoval({
+          agents: [],
+          goals: [],
+          refusal: memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t change that role.",
+            {
+              action: "changeRole",
+              targetName: person.name,
+              spaceName: space.name,
+            },
+          ),
+        });
+        return;
+      }
+
+      const answer = await removeMemberAction({
+        namespace: namespace.slug,
+        space: space.slug,
+        member: person.username,
+        confirm: true,
+        idempotencyKey,
+      });
+      if (answer.ok) {
+        clearConfirmationState();
+        setRecord(undefined);
+        setRefusal(undefined);
+        setReceipt(`${person.name} was removed from ${space.name}.`);
+        router.refresh();
+        return;
+      }
+      if (answer.code === "unavailable") {
+        setConfirmError(
+          answer.detail ??
+            "Lorebay couldn’t get the result of this change. Try again.",
+        );
+        return;
+      }
+      confirmKeyRef.current = undefined;
+      setConfirmError(undefined);
+      setRemoval((current) => ({
+        agents: current?.agents ?? [],
+        goals: current?.goals ?? [],
+        ...(current?.requests ? { requests: current.requests } : {}),
+        ...(current?.requestGroups
+          ? { requestGroups: current.requestGroups }
+          : {}),
+        refusal: memberActionRefusal(
+          answer.code,
+          answer.detail,
+          "Lorebay couldn’t remove this person.",
+          {
+            action: "remove",
+            targetName: person.name,
+            spaceName: space.name,
+          },
+        ),
+      }));
+    } catch (error) {
+      if (isRedirect(error)) {
+        redirecting = true;
+        return;
+      }
+      setConfirmError(
+        "Lorebay couldn’t get the result of this change. Try again.",
+      );
+    } finally {
+      inFlightRef.current = false;
+      if (!redirecting) setConfirmPending(false);
+    }
+  }
+
+  const targetGoneRefusal =
+    dialog &&
+    "id" in dialog &&
+    removal?.refusal &&
+    !rows.some((entry) => entry.id === dialog.id && !entry.left)
+      ? removal.refusal
+      : undefined;
+
+  return (
+    <MembersView
+      phone={phone}
+      navigation={navigation}
+      webBase={webBase}
+      namespace={namespace.slug}
+      spaceId={space.id}
+      spaceSlug={space.slug}
+      space={space.name}
+      organization={namespace.name}
+      personal={
+        namespace.kind === "personal" && reader
+          ? { holderId: reader }
+          : undefined
+      }
+      spaceBanner={spaceBanner}
+      personalSpaceLineEnd={personalSpaceLineEnd}
+      workspaceDock={showPhoneAddDock}
+      rows={rows}
+      address={membersAddress(shownQuery, { record, agentOffsets })}
+      dialog={targetGoneRefusal ? undefined : dialog}
+      removal={removal}
+      add={add}
+      receipt={receipt}
+      refusal={refusal ?? targetGoneRefusal}
+      confirmPending={confirmPending}
+      confirmError={confirmError}
+      onAddress={handleAddress}
+      onDialog={handleDialog}
+      onRole={(target, role) => {
+        void handleRole(target, role);
+      }}
+      onAdd={(person, role) => {
+        void handleAdd(person, role);
+      }}
+      onChange={(change) => {
+        void handleConfirmChange(change);
+      }}
+      onDecideJoin={noop}
+      onAnswer={noop}
+      onRetry={() => {
+        router.refresh();
+      }}
+    />
+  );
+}

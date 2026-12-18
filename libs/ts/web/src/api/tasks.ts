@@ -24,6 +24,7 @@ export const taskStates = [
   "canceled",
 ] as const;
 
+const parentTask = z.object({ task_id: z.string(), key: z.string() });
 const taskWaitingRequest = z.object({
   id: z.string(),
   key: z.string(),
@@ -42,7 +43,9 @@ const taskSummary = z.object({
   group: z.enum(taskGroupNames).nullable(),
   person: z.string(),
   agent_id: z.string().nullable(),
+  holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
+  parent: parentTask.nullable().optional(),
   planner: z.string().nullable(),
   planner_agent_name: z.string().nullable(),
   last_activity_at: z.string(),
@@ -89,8 +92,6 @@ const taskPath = scope.extend({ task: z.string() });
 export const taskRef = z
   .string()
   .regex(/^(?:T-[1-9][0-9]*|[0-7][0-9a-hjkmnp-tv-z]{25})$/u);
-
-const parentTask = z.object({ task_id: z.string(), key: z.string() });
 
 const taskCheckpoint = z.object({
   id: z.string(),

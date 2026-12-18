@@ -1,0 +1,478 @@
+import type { Person } from "../../api/people";
+import type {
+  SpaceMemberAgent,
+  SpaceMemberGroup,
+  SpaceMemberRole,
+} from "../../api/space-members";
+import { noticeDate } from "../../tables/notice-change";
+import {
+  roles,
+  type AddPersonCandidate,
+  type RoleChoice,
+  type RosterAgent,
+  type RosterPerson,
+  type SpaceRole,
+} from "../../views/spaces/spaces/members/members-model";
+import type { MembersAddress } from "../../views/spaces/spaces/members/members-view";
+import type { RemovalData } from "../../views/spaces/spaces/remove-someone/remove-someone-view";
+import type { RemovalPreview, ViewerPreview } from "../actions/space-members";
+import { oneOf, pageNumber, words, type Search } from "./query-values";
+
+export interface MembersQuery {
+  q?: string;
+  roles?: SpaceRole[];
+  show?: "people" | "agents";
+  former?: true;
+  sort?: "name";
+  page: number;
+}
+
+const roleToView: Readonly<Record<SpaceMemberRole, SpaceRole>> = {
+  owner: "Owner",
+  admin: "Admin",
+  contributor: "Contributor",
+  viewer: "Viewer",
+};
+
+const roleToApi: Readonly<Record<SpaceRole, SpaceMemberRole>> = {
+  Owner: "owner",
+  Admin: "admin",
+  Contributor: "contributor",
+  Viewer: "viewer",
+};
+
+export function viewRole(role: SpaceMemberRole): SpaceRole {
+  return roleToView[role];
+}
+
+export function apiRole(role: SpaceRole): SpaceMemberRole {
+  return roleToApi[role];
+}
+
+function parseRoles(raw: Search[string]): SpaceRole[] | undefined {
+  if (typeof raw !== "string") return undefined;
+  const matched = new Set<SpaceRole>();
+  for (const part of raw.split(",")) {
+    const normalized = part.trim().toLowerCase();
+    if (normalized in roleToView) {
+      matched.add(roleToView[normalized as SpaceMemberRole]);
+    }
+  }
+  const ordered = roles.filter((role) => matched.has(role));
+  return ordered.length ? ordered : undefined;
+}
+
+function sameRoles(
+  a?: readonly SpaceRole[],
+  b?: readonly SpaceRole[],
+): boolean {
+  if (!a?.length && !b?.length) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((role, index) => role === b[index]);
+}
+
+function canonicalRoles(
+  values: readonly string[] | undefined,
+): SpaceRole[] | undefined {
+  if (!values?.length) return undefined;
+  const selected = new Set<SpaceRole>();
+  for (const value of values) {
+    const match = roles.find((role) => role === value);
+    if (match) selected.add(match);
+  }
+  const ordered = roles.filter((role) => selected.has(role));
+  return ordered.length ? ordered : undefined;
+}
+
+export function membersQuery(search: Search): MembersQuery {
+  return {
+    q: words(search.q),
+    roles: parseRoles(search.role),
+    show: oneOf(search.show, ["people", "agents"]),
+    former:
+      search.former === "1" || search.former === "true" ? true : undefined,
+    sort: oneOf(search.sort, ["name"]),
+    page: pageNumber(search.page),
+  };
+}
+
+export function membersSearch({
+  q,
+  roles: selectedRoles,
+  show,
+  former,
+  sort,
+  page,
+}: MembersQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (q !== undefined) params.set("q", q);
+  if (selectedRoles?.length) {
+    params.set("role", selectedRoles.map((role) => apiRole(role)).join(","));
+  }
+  if (show !== undefined) params.set("show", show);
+  if (former) params.set("former", "1");
+  if (sort !== undefined) params.set("sort", sort);
+  if (page > 1) params.set("page", String(page));
+  return params;
+}
+
+export function membersAddress(
+  query: MembersQuery,
+  local: {
+    record?: string;
+    agentOffsets?: Readonly<Record<string, number>>;
+  },
+): MembersAddress {
+  const filters: MembersAddress["filters"] = {
+    ...(query.roles?.length ? { role: query.roles } : {}),
+    ...(query.show === "people"
+      ? { audience: ["People"] }
+      : query.show === "agents"
+        ? { audience: ["Agents"] }
+        : {}),
+    ...(query.former ? { access: ["Former"] } : {}),
+  };
+  return {
+    query: query.q ?? "",
+    filters,
+    sort: query.sort ?? "role",
+    page: Math.max(0, query.page - 1),
+    record: local.record,
+    agentOffsets: local.agentOffsets,
+  };
+}
+
+export function queryPatchFromAddress(
+  next: MembersAddress,
+  current: MembersQuery,
+): Partial<MembersQuery> {
+  const nextQ = words(next.query);
+  const nextRoles = canonicalRoles(next.filters.role);
+  const audience = next.filters.audience?.at(-1);
+  const nextShow: MembersQuery["show"] =
+    audience === "People"
+      ? "people"
+      : audience === "Agents"
+        ? "agents"
+        : undefined;
+  const nextFormer =
+    next.filters.access?.at(-1) === "Former" ? true : undefined;
+  const nextSort: MembersQuery["sort"] =
+    next.sort === "name" ? "name" : undefined;
+  const filterChanged =
+    nextQ !== current.q ||
+    !sameRoles(nextRoles, current.roles) ||
+    nextShow !== current.show ||
+    nextFormer !== current.former ||
+    nextSort !== current.sort;
+  return {
+    q: nextQ,
+    roles: nextRoles,
+    show: nextShow,
+    former: nextFormer,
+    sort: nextSort,
+    page: filterChanged ? 1 : Math.max(1, next.page + 1),
+  };
+}
+
+export function addRolesFor(
+  readerRole: SpaceMemberRole | null | undefined,
+  options: { personal: boolean },
+): readonly SpaceRole[] | undefined {
+  if (options.personal) return undefined;
+  if (readerRole === "owner") return roles;
+  if (readerRole === "admin") return ["Admin", "Contributor", "Viewer"];
+  return undefined;
+}
+
+function roleChoicesFor(
+  readerRole: SpaceMemberRole | null | undefined,
+  targetRole: SpaceMemberRole,
+  options: { samePerson: boolean; former: boolean },
+): readonly RoleChoice[] | undefined {
+  if (options.samePerson || options.former) return undefined;
+  if (readerRole === "owner") return roles.map((role) => ({ role }));
+  if (readerRole === "admin" && targetRole !== "owner") {
+    return (["Admin", "Contributor", "Viewer"] as const).map((role) => ({
+      role,
+    }));
+  }
+  return undefined;
+}
+
+function mayRemoveMember(
+  readerRole: SpaceMemberRole | null | undefined,
+  targetRole: SpaceMemberRole,
+  options: { samePerson: boolean; former: boolean },
+): boolean {
+  if (options.samePerson || options.former) return false;
+  if (readerRole === "owner") return true;
+  return readerRole === "admin" && targetRole !== "owner";
+}
+
+function projectAgent(
+  entry: SpaceMemberAgent,
+  sponsorRole: SpaceMemberRole,
+  timeZone: string,
+  clock: number,
+): RosterAgent {
+  const effectiveRole: SpaceMemberRole =
+    sponsorRole === "viewer" ? "viewer" : entry.role;
+  const role = viewRole(effectiveRole);
+  const status = entry.former
+    ? "Former"
+    : entry.state === "pending"
+      ? "Waiting for an OK"
+      : effectiveRole === "viewer"
+        ? "Reads only"
+        : "Active";
+  const tone = entry.former
+    ? undefined
+    : entry.state === "pending"
+      ? ("attention" as const)
+      : effectiveRole === "viewer"
+        ? undefined
+        : ("good" as const);
+  const joinedIso = entry.former?.joined_at ?? entry.joined_at ?? undefined;
+  const leftIso = entry.former?.left_at ?? undefined;
+  return {
+    id: entry.agent.id,
+    name: entry.agent.name,
+    role,
+    status,
+    ...(tone ? { tone } : {}),
+    reason: "",
+    ...(joinedIso ? { joined: noticeDate(joinedIso, timeZone, clock) } : {}),
+    ...(leftIso ? { left: noticeDate(leftIso, timeZone, clock) } : {}),
+  };
+}
+
+export function rosterRows(
+  current: readonly SpaceMemberGroup[],
+  former: readonly SpaceMemberGroup[],
+  options: {
+    reader?: string;
+    role?: SpaceMemberRole | null;
+    timeZone: string;
+    clock: number;
+  },
+): RosterPerson[] {
+  const { reader, role, timeZone, clock } = options;
+
+  // The `former: true` query also returns active people who have removed agents without `item.former`.
+  const formerAgentsBySponsor = new Map<string, RosterAgent[]>();
+  const formerRows = former.flatMap((item): RosterPerson[] => {
+    if (!item.former) {
+      if (item.agents.length > 0) {
+        const list = formerAgentsBySponsor.get(item.person.id) ?? [];
+        for (const agent of item.agents) {
+          list.push(projectAgent(agent, item.role, timeZone, clock));
+        }
+        formerAgentsBySponsor.set(item.person.id, list);
+      }
+      return [];
+    }
+    return [
+      {
+        id: item.person.id,
+        username: item.person.username,
+        name: item.person.name,
+        role: viewRole(item.role),
+        joined: noticeDate(item.former.joined_at, timeZone, clock),
+        left: noticeDate(item.former.left_at, timeZone, clock),
+        agents: item.agents.map((agent) =>
+          projectAgent(agent, item.role, timeZone, clock),
+        ),
+        mayRemove: false,
+      },
+    ];
+  });
+
+  const activeRows = current.map((item): RosterPerson => {
+    const samePerson = reader !== undefined && item.person.id === reader;
+    const formerAgents = formerAgentsBySponsor.get(item.person.id);
+    return {
+      id: item.person.id,
+      username: item.person.username,
+      name: item.person.name,
+      role: viewRole(item.role),
+      joined: noticeDate(item.joined_at, timeZone, clock),
+      agents: item.agents.map((agent) =>
+        projectAgent(agent, item.role, timeZone, clock),
+      ),
+      ...(formerAgents?.length ? { formerAgents } : {}),
+      roleChoices: roleChoicesFor(role, item.role, {
+        samePerson,
+        former: false,
+      }),
+      mayRemove: mayRemoveMember(role, item.role, {
+        samePerson,
+        former: false,
+      }),
+    };
+  });
+
+  return [...activeRows, ...formerRows];
+}
+
+export function candidates(people: readonly Person[]): AddPersonCandidate[] {
+  return people
+    .filter((person) => person.removed_at === null)
+    .map((person) => ({
+      id: person.id,
+      name: person.name,
+      email: person.username,
+    }));
+}
+
+function pluralCount(value: number, singular: string, plural: string): string {
+  return `${String(value)} ${value === 1 ? singular : plural}`;
+}
+
+function agentEffects(item: {
+  tasks_canceled: number;
+  planned_tasks_returned: number;
+  requests_withdrawn: number;
+}): { label: string }[] {
+  const effects: { label: string }[] = [];
+  if (item.tasks_canceled > 0) {
+    effects.push({
+      label: `${pluralCount(item.tasks_canceled, "task", "tasks")} canceled`,
+    });
+  }
+  if (item.planned_tasks_returned > 0) {
+    effects.push({
+      label: `${pluralCount(item.planned_tasks_returned, "planned task", "planned tasks")} returned to Planned`,
+    });
+  }
+  if (item.requests_withdrawn > 0) {
+    effects.push({
+      label: `${pluralCount(item.requests_withdrawn, "request", "requests")} withdrawn`,
+    });
+  }
+  return effects;
+}
+
+export function buildRemovalData(
+  preview: RemovalPreview,
+  person: RosterPerson,
+  reader?: string,
+): RemovalData {
+  const agents = preview.agents.map((item) => {
+    const known = person.agents.find((agent) => agent.id === item.agent_id);
+    const agent: RosterAgent = known ?? {
+      id: item.agent_id,
+      name: item.agent_name,
+      role: person.role,
+      status: "Active",
+      reason: "",
+    };
+    return { agent, effects: agentEffects(item) };
+  });
+
+  const requestGroups = preview.requests
+    .filter((group) => group.count > 0)
+    .map((group) => {
+      const countWord = pluralCount(
+        group.count,
+        "open request",
+        "open requests",
+      );
+      const verb = group.count === 1 ? "passes" : "pass";
+      return {
+        id: `requests:${group.recipient.id}`,
+        label: `${countWord} ${verb} to ${group.recipient.name}`,
+        defaultName: group.recipient.name,
+      };
+    });
+
+  const singleRequest =
+    requestGroups.length === 1 &&
+    reader &&
+    preview.requests[0]?.recipient.id === reader
+      ? requestGroups[0]
+      : requestGroups.length === 1
+        ? requestGroups[0]
+        : undefined;
+
+  return {
+    agents,
+    goals: [],
+    ...(singleRequest ? { requests: singleRequest } : {}),
+    ...(requestGroups.length > 0 ? { requestGroups } : {}),
+  };
+}
+
+export function buildViewerRemovalData(
+  preview: ViewerPreview,
+  person: RosterPerson,
+  rows: readonly RosterPerson[],
+): RemovalData {
+  const countsByAgent = new Map(
+    preview.agents.map((item) => [item.agent_id, item]),
+  );
+  const agents = person.agents.map((agent) => {
+    const counts = countsByAgent.get(agent.id);
+    return {
+      agent,
+      effects: counts ? agentEffects(counts) : [],
+    };
+  });
+
+  const requestGroups =
+    preview.passingRequests > 0
+      ? (() => {
+          const owners = rows.filter(
+            (row) => !row.left && row.id !== person.id && row.role === "Owner",
+          );
+          const targetName =
+            owners.length === 1 && owners[0] ? owners[0].name : "an Owner";
+          const countWord = pluralCount(
+            preview.passingRequests,
+            "open request",
+            "open requests",
+          );
+          const verb = preview.passingRequests === 1 ? "passes" : "pass";
+          return [
+            {
+              id: "requests",
+              label: `${countWord} ${verb} to ${targetName}`,
+            },
+          ];
+        })()
+      : [];
+
+  return {
+    agents,
+    goals: [],
+    ...(requestGroups.length > 0 ? { requestGroups } : {}),
+  };
+}
+
+export function memberActionRefusal(
+  code: string,
+  detail: string | undefined,
+  fallback: string,
+  context: {
+    action: "remove" | "changeRole" | "add";
+    targetName?: string;
+    spaceName: string;
+  },
+): string {
+  if (code === "access.role_not_allowed") {
+    if (context.action === "remove") {
+      return `Your role doesn’t allow removing ${context.targetName ?? "this person"} from ${context.spaceName}. Ask a space Owner to do it.`;
+    }
+    if (context.action === "changeRole") {
+      return `Your role doesn’t allow changing ${context.targetName ?? "this person"}’s role in ${context.spaceName}. Ask a space Owner to do it.`;
+    }
+    return `Your role doesn’t allow adding people to ${context.spaceName}. Ask a space Owner to do it.`;
+  }
+  if (code === "space.last_owner") {
+    return `Make someone else Owner in ${context.spaceName} first.`;
+  }
+  if (code === "unavailable") {
+    return "Lorebay couldn’t get the result of this change. Try again.";
+  }
+  return detail ?? fallback;
+}

@@ -101,7 +101,7 @@ export interface MembersViewProps {
   shortcuts?: boolean;
   space: string;
   organization: string;
-  visibility: "Open" | "Private";
+  visibility?: "Open" | "Private";
   personal?: { holderId: string };
   state?:
     | "ready"
@@ -123,11 +123,18 @@ export interface MembersViewProps {
   removal?: RemovalData;
   add?: Pick<
     ComponentProps<typeof AddPeople>,
-    "candidates" | "availableRoles" | "initialId" | "initialName"
+    | "candidates"
+    | "availableRoles"
+    | "initialId"
+    | "initialName"
+    | "searchLabel"
   >;
   leaveId?: string;
   joinPrompt?: string;
   receipt?: string;
+  refusal?: string;
+  confirmPending?: boolean;
+  confirmError?: string;
   answer?: {
     requestId: string;
     submittedVersion?: number;
@@ -207,7 +214,11 @@ function RoleControl({
           <SelectValue>{role}</SelectValue>
         </SelectTrigger>
       </span>
-      <SelectContent sheetTitle={`Role for ${name}`}>
+      <SelectContent
+        align="end"
+        collisionPadding={16}
+        sheetTitle={`Role for ${name}`}
+      >
         <SelectList>
           {choices.map(({ role, disabled }) => (
             <SelectItem
@@ -346,6 +357,9 @@ function Roster({
   leaveId,
   joinPrompt,
   receipt,
+  refusal,
+  confirmPending,
+  confirmError,
   answer,
   personal,
   onAddress,
@@ -421,17 +435,23 @@ function Roster({
   const filters = personal && access ? personalFilters : address.filters;
   const current = rows.filter(({ left }) => !left);
   const currentAgents = current.flatMap(({ agents }) =>
-    agents.filter(({ join }) => !join),
+    agents.filter(({ join, left }) => !join && !left),
   );
   const roleCounts = roles.flatMap((role) => {
     const total = current.filter((person) => person.role === role).length;
     return total ? [count(total, role)] : [];
   });
+  const allAgentsOf = (person: RosterPerson) =>
+    person.formerAgents
+      ? [...person.agents, ...person.formerAgents]
+      : person.agents;
   const selectedPerson = rows.find(({ id }) => id === address.record);
-  const sponsor = rows.find(({ agents }) =>
-    agents.some(({ id }) => id === address.record),
+  const sponsor = rows.find((person) =>
+    allAgentsOf(person).some(({ id }) => id === address.record),
   );
-  const selectedAgent = sponsor?.agents.find(({ id }) => id === address.record);
+  const selectedAgent = sponsor
+    ? allAgentsOf(sponsor).find(({ id }) => id === address.record)
+    : undefined;
   const changingPerson =
     dialog && "id" in dialog
       ? rows.find(({ id }) => id === dialog.id)
@@ -448,19 +468,28 @@ function Roster({
     const matchesRole = (role: SpaceRole) =>
       !selectedRoles.length || selectedRoles.includes(role);
     return rows.flatMap((person) => {
-      if (Boolean(person.left) !== former) return [];
+      const personFormer = Boolean(person.left);
+      if (!former && personFormer) return [];
+      const groupAgents = former
+        ? personFormer
+          ? person.agents
+          : (person.formerAgents ?? [])
+        : person.agents;
+      if (former && !personFormer && !groupAgents.length) return [];
       const includePerson =
+        (!former || personFormer) &&
         audience !== "Agents" &&
         matchesRole(person.role) &&
         isMatch(person.name);
       const agents =
         audience !== "People"
-          ? person.agents.filter(
+          ? groupAgents.filter(
               (agent) =>
                 matchesRole(agent.role) &&
                 (isMatch(agent.name) || isMatch(person.name)),
             )
           : [];
+      if (former && !personFormer && !agents.length) return [];
       return includePerson || agents.length
         ? [
             {
@@ -533,11 +562,14 @@ function Roster({
     };
   }
   const ownedGoals =
-    selectedPerson?.tasks.filter(({ id }) => id.startsWith("G-")) ?? [];
+    selectedPerson?.tasks?.filter(({ id }) => id.startsWith("G-")) ?? [];
   const personWork = ownedGoals.length
     ? ownedGoals
     : (selectedPerson?.tasks ?? []);
-  function workLinks(items: RosterPerson["tasks"], plainTitle = false) {
+  function workLinks(
+    items: NonNullable<RosterPerson["tasks"]>,
+    plainTitle = false,
+  ) {
     return (
       <ul className={plainTitle ? css.goalEntries : css.workLinks}>
         {items.map((task) => {
@@ -579,12 +611,16 @@ function Roster({
         ...(selectedPerson.left
           ? [{ label: "Left", value: keepTogether(selectedPerson.left) }]
           : []),
-        {
-          label: ownedGoals.length ? "Owns" : "Work",
-          value: personWork.length
-            ? workLinks(personWork, Boolean(ownedGoals.length))
-            : "No current work",
-        },
+        ...(selectedPerson.tasks !== undefined
+          ? [
+              {
+                label: ownedGoals.length ? "Owns" : "Work",
+                value: personWork.length
+                  ? workLinks(personWork, Boolean(ownedGoals.length))
+                  : "No current work",
+              },
+            ]
+          : []),
         ...(selectedPerson.passedRequests?.length
           ? [
               {
@@ -657,6 +693,9 @@ function Roster({
           roleFact(selectedAgent),
           ...(selectedAgent.joined
             ? [{ label: "Joined", value: keepTogether(selectedAgent.joined) }]
+            : []),
+          ...(selectedAgent.left
+            ? [{ label: "Left", value: keepTogether(selectedAgent.left) }]
             : []),
         ]
       : [];
@@ -744,7 +783,10 @@ function Roster({
               });
             }
             return (
-              <div className={css.personGroup} key={person.id}>
+              <div
+                className={css.personGroup}
+                key={person.left ? `${person.id}:${person.left}` : person.id}
+              >
                 {includePerson && (
                   <Row
                     title={person.name}
@@ -773,7 +815,9 @@ function Roster({
                   <div className={css.agentRows}>
                     {shown.map((agent) => (
                       <Row
-                        key={agent.id}
+                        key={
+                          agent.left ? `${agent.id}:${agent.left}` : agent.id
+                        }
                         title={agent.name}
                         reason={agent.reason}
                         role={
@@ -987,7 +1031,7 @@ function Roster({
                   count(currentAgents.length, "agent"),
               )}
             </span>
-            {!personal && <span>{visibility}</span>}
+            {!personal && visibility && <span>{visibility}</span>}
             <span>{roleCounts.map(keepTogether).join(", ")}</span>
           </span>
         }
@@ -1008,8 +1052,13 @@ function Roster({
       )}
       {offline && <OfflineNotice onRetry={onRetry} />}
       {receipt && (
-        <Notice role="status" tone="success">
+        <Notice role="status" tone="success" className={css.notice}>
           {receipt}
+        </Notice>
+      )}
+      {refusal && (
+        <Notice role="alert" tone="warning" className={css.notice}>
+          {refusal}
         </Notice>
       )}
       {rows.length > 0 && (
@@ -1290,8 +1339,8 @@ function Roster({
           dialog &&
           "id" in dialog &&
           changingPerson &&
-          permittedChange &&
           removal &&
+          (permittedChange || Boolean(removal.refusal)) &&
           (!held || dialog.kind === "leave")
             ? {
                 dialog,
@@ -1311,6 +1360,8 @@ function Roster({
             person={person}
             data={data}
             presence={presence}
+            confirmPending={confirmPending}
+            confirmError={confirmError}
             onClose={() => {
               onDialog();
             }}
