@@ -194,7 +194,7 @@ const compareV2Scene: Scene = {
     kind: "verdict",
     who: "Harbor",
     verb: "asks",
-    age: "1 h ago",
+    age: "1 h",
     title: "Accept the updated onboarding links and portal redirect?",
     short: "Review v2",
     act: "Review",
