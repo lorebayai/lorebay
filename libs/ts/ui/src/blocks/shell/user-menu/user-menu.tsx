@@ -3,6 +3,7 @@
 import { renderElement } from "@ui-sdk/react/primitive";
 import {
   Bell,
+  Bot,
   SlidersHorizontal,
   Check,
   ChevronRight,
@@ -140,7 +141,7 @@ type UserMenuMePropsBase = UserIdentity & {
   className?: string;
   labels: UserMenuMeLabels;
   actions?: Partial<Record<PhoneRowName | "help" | "signOut", UserMenuAction>>;
-  summaries?: Partial<Record<"agents" | "notifications", string>>;
+  summaries?: Partial<Record<PhoneRowName, string>>;
 };
 
 export type UserMenuMeProps = UserMenuMePropsBase &
@@ -579,7 +580,7 @@ export function UserMenuMe({
   summaries,
   ...identity
 }: UserMenuMeProps) {
-  const summaryId = useId();
+  const baseSummaryId = useId();
   if (settingsIndex) {
     const rows: {
       id?: string;
@@ -596,11 +597,20 @@ export function UserMenuMe({
         href: settingsIndex.profileHref,
       },
       {
+        id: "agents",
+        label: labels.agents,
+        icon: Bot,
+        href: actions?.agents?.href,
+        disabled: actions?.agents?.disabled,
+        summary: summaries?.agents,
+      },
+      {
         id: "sign-in-and-security",
         label: labels.sessions,
         icon: ShieldCheck,
         href: actions?.sessions?.href,
         disabled: actions?.sessions?.disabled,
+        summary: summaries?.sessions,
       },
       {
         id: "notifications",
@@ -635,8 +645,10 @@ export function UserMenuMe({
               aria-label={labels.navigation}
             >
               {rows.map(
-                ({ id, label, icon, href, summary, disabled }) =>
-                  href && (
+                ({ id, label, icon, href, summary, disabled }, index) => {
+                  if (!href) return null;
+                  const rowSummaryId = `${baseSummaryId}-${id ?? String(index)}`;
+                  return (
                     <SidebarItem
                       current={id !== undefined && id === settingsIndex.current}
                       key={id ?? href}
@@ -647,7 +659,7 @@ export function UserMenuMe({
                           (props) =>
                             renderElement(
                               "a",
-                              { ...props, "aria-labelledby": summaryId },
+                              { ...props, "aria-labelledby": rowSummaryId },
                               disabled ? <button type="button" /> : undefined,
                             )
                         ) : disabled ? (
@@ -660,7 +672,7 @@ export function UserMenuMe({
                         summary && (
                           <span className={styles.indexSummary}>
                             {` ${summary}`}
-                            <span id={summaryId} hidden>
+                            <span id={rowSummaryId} hidden>
                               {label} {summary}
                             </span>
                           </span>
@@ -673,7 +685,8 @@ export function UserMenuMe({
                     >
                       {label}
                     </SidebarItem>
-                  ),
+                  );
+                },
               )}
             </Sidebar>
           </Card>
@@ -738,7 +751,11 @@ export function UserMenuMe({
           action={actions?.notifications}
         />
         <PhoneAppearance {...appearance} labels={labels} />
-        <PhoneRow label={labels.sessions} action={actions?.sessions} />
+        <PhoneRow
+          label={labels.sessions}
+          summary={summaries?.sessions}
+          action={actions?.sessions}
+        />
         <PhoneRow label={labels.help} action={actions?.help} />
       </Card>
       <p className={styles.note}>{labels.computerOnly}</p>
