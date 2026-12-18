@@ -101,10 +101,15 @@ let historyInitialized = false;
 let popBackToMePending = false;
 let pendingProgrammaticPops = 0;
 let repushOnPop = false;
+let activeMeHref: string | null = null;
 let activePopSubscriber: {
   path: () => string;
   onChange: (open: boolean) => void;
 } | null = null;
+
+function currentLocationKey(): string {
+  return `${window.location.pathname}${window.location.search}`;
+}
 
 function writeMeHistoryState() {
   const nextState = isStateRecord(window.history.state)
@@ -137,11 +142,13 @@ export function ensureMeHistoryListener() {
         if (!hasMeState(window.history.state)) {
           writeMeHistoryState();
         }
+        activeMeHref = currentLocationKey();
       }
       return;
     }
     repushOnPop = false;
     const isMeEntry = hasMeState(event.state);
+    activeMeHref = isMeEntry ? currentLocationKey() : null;
     if (
       activePopSubscriber &&
       activePopSubscriber.path() === window.location.pathname
@@ -159,16 +166,28 @@ export function consumePendingMePop(): boolean {
   ensureMeHistoryListener();
   if (popBackToMePending && hasMeState(window.history.state)) {
     popBackToMePending = false;
+    activeMeHref = currentLocationKey();
     return true;
   }
   popBackToMePending = false;
   return false;
 }
 
+/** Whether a Me sheet pushed in this SPA session should stay open across same-route Suspense remounts. */
+export function hasOpenMeSession(): boolean {
+  if (typeof window === "undefined" || !historyInitialized) return false;
+  if (pendingProgrammaticPops > 0 && !repushOnPop) return false;
+  return (
+    activeMeHref === currentLocationKey() &&
+    (repushOnPop || hasMeState(window.history.state))
+  );
+}
+
 export function pushMeHistoryState() {
   if (typeof window === "undefined") return;
   ensureMeHistoryListener();
   popBackToMePending = false;
+  activeMeHref = currentLocationKey();
   if (pendingProgrammaticPops > 0) {
     repushOnPop = true;
     return;
@@ -181,6 +200,7 @@ export function popMeHistoryState() {
   if (typeof window === "undefined") return;
   popBackToMePending = false;
   repushOnPop = false;
+  activeMeHref = null;
   if (hasMeState(window.history.state)) {
     pendingProgrammaticPops += 1;
     window.history.back();
@@ -190,6 +210,7 @@ export function popMeHistoryState() {
 export function clearMeHistoryFlag() {
   popBackToMePending = false;
   repushOnPop = false;
+  activeMeHref = null;
 }
 
 export function useMeSheetHistory(

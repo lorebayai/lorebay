@@ -37,6 +37,7 @@ import {
 import { CachedAccountContext, CachedAccountNotice } from "./cached-account";
 import {
   clearMeHistoryFlag,
+  hasOpenMeSession,
   MeSheet,
   popMeHistoryState,
   pushMeHistoryState,
@@ -202,8 +203,13 @@ export function SettingsFrame({
     composition === "organization" ||
     namespaceSections.some(({ id }) => id === screen);
   const namespaceSettingsLabel = `${namespace.name} settings`;
-  const [visit, setVisit] = useState(() => ({
-    index: initialIndex ?? null,
+  const [visit, setVisit] = useState<{
+    index: SettingsIndex | null;
+    scope: string;
+  }>(() => ({
+    index:
+      initialIndex ??
+      (phoneIndex === undefined && hasOpenMeSession() ? "me" : null),
     scope: namespace.href,
   }));
   if (visit.scope !== namespace.href) {
