@@ -5,6 +5,7 @@ import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { DialogFooter } from "@lorebay/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   ReasonField,
   resolveReasonField,
@@ -78,6 +79,7 @@ function FocusedReasonFields({
   setValue,
   duplicate,
   invalidDuplicate,
+  duplicateError,
   choiceLabel,
 }: {
   form: DecisionReason;
@@ -87,6 +89,7 @@ function FocusedReasonFields({
   setValue: (value: ReasonFieldValue) => void;
   duplicate: boolean;
   invalidDuplicate: boolean;
+  duplicateError?: string;
   choiceLabel?: string;
 }) {
   const optionalChoice = form.written || form.variant === "optional";
@@ -99,6 +102,7 @@ function FocusedReasonFields({
       </FieldLabel>
       <Textarea
         rows={3}
+        maxLength={2_000}
         required={form.variant === "required"}
         disabled={disabled}
         value={value.text}
@@ -159,7 +163,10 @@ function FocusedReasonFields({
         </div>
       )}
       {duplicate ? (
-        <Field className={css.focusedField} invalid={invalidDuplicate}>
+        <Field
+          className={css.focusedField}
+          invalid={invalidDuplicate || Boolean(duplicateError)}
+        >
           <FieldLabel>
             {form.duplicateKind === "task"
               ? "Duplicate task key"
@@ -174,8 +181,12 @@ function FocusedReasonFields({
               setValue({ ...value, text: event.target.value });
             }}
           />
-          {invalidDuplicate && (
-            <FieldError>Enter another task’s key, such as T-41.</FieldError>
+          {(invalidDuplicate || duplicateError) && (
+            <FieldError>
+              {invalidDuplicate
+                ? "Enter another task’s key, such as T-41."
+                : duplicateError}
+            </FieldError>
           )}
         </Field>
       ) : (
@@ -192,6 +203,7 @@ export function ReasonForm({
   form,
   size,
   phone,
+  disabled,
   send,
   cancel,
   stacked,
@@ -209,11 +221,14 @@ export function ReasonForm({
   compactTaskKey,
   currentTaskKey,
   draft,
+  error,
+  onClearError,
   children,
 }: {
   form: DecisionReason;
   size?: "compact";
   phone: boolean;
+  disabled?: boolean;
   send: (reason: string, value: ReasonFieldValue) => void;
   cancel: () => void;
   stacked?: boolean;
@@ -232,6 +247,8 @@ export function ReasonForm({
   currentTaskKey?: string;
   /** Holds the reason above the form, so it outlives a remount; the form takes focus only when `focus` is set. */
   draft?: ReasonDraft;
+  error?: string;
+  onClearError?: () => void;
   /** Splits the form fields into the body container while keeping actions in the footer. */
   children?: SplitDecisionLayout;
 }) {
@@ -239,9 +256,14 @@ export function ReasonForm({
   const [ownValue, setOwnValue] = useState<ReasonFieldValue>(emptyReason);
   const value = draft?.value ?? ownValue;
   const setValue = draft?.onValueChange ?? setOwnValue;
+  const updateValue = (next: ReasonFieldValue) => {
+    if (error) onClearError?.();
+    setValue(next);
+  };
   const body = useRef<HTMLFormElement>(null);
   const taskChangeHintId = useId();
   const compactChanges = Boolean(compactTaskKey && form.written);
+  const formDisabled = Boolean(disabled || focused?.disabled);
   const duplicate = value.selectedId === "duplicate";
   const text = value.text.trim();
   const { filled, value: resolved } = resolveReasonField(value, form.options);
@@ -255,8 +277,7 @@ export function ReasonForm({
       text,
       currentTaskKey ?? focused?.currentTaskKey ?? compactTaskKey,
     );
-  const ready =
-    !focused?.disabled &&
+  const inputsValid =
     validDuplicate &&
     (form.choiceRequired
       ? label !== undefined && (!duplicate || !!text)
@@ -265,6 +286,7 @@ export function ReasonForm({
         : form.written || duplicate || form.options.length === 0
           ? !!text
           : filled);
+  const ready = !formDisabled && inputsValid;
   const focusOnOpen = draft?.focus ?? focused?.focusOnOpen ?? true;
   useEffect(() => {
     if (!focusOnOpen) return;
@@ -275,7 +297,7 @@ export function ReasonForm({
   }, [focusOnOpen]);
   const buttonSize = actionSize ?? (stacked ? (phone ? "touch" : "lg") : "md");
   const submitLabel =
-    !ready && confirmation
+    !inputsValid && confirmation
       ? duplicate && form.duplicateKind === "task"
         ? "Enter a task key"
         : confirmation.blockedLabel
@@ -300,6 +322,7 @@ export function ReasonForm({
       size={buttonSize}
       density={actionDensity}
       variant={confirmation ? "secondary" : "ghost"}
+      disabled={formDisabled}
       onClick={cancel}
     >
       {focused ? "Back" : "Cancel"}
@@ -343,6 +366,7 @@ export function ReasonForm({
       ref={body}
       data-decision-reason=""
       data-focused={focused ? "" : undefined}
+      data-phone={phone || undefined}
       data-task-change={compactChanges || undefined}
       className={css.editor}
       data-size={size}
@@ -379,6 +403,9 @@ export function ReasonForm({
         cancel();
       }}
     >
+      {!duplicate && error && (
+        <OutcomeLine outcome={{ kind: "refused", message: error }} />
+      )}
       {compactChanges ? (
         <>
           <div
@@ -394,9 +421,9 @@ export function ReasonForm({
                   type="button"
                   size={phone ? "touch" : "md"}
                   aria-pressed={pressed}
-                  disabled={focused?.disabled}
+                  disabled={formDisabled}
                   onClick={() => {
-                    setValue({ ...value, selectedId: pressed ? null : id });
+                    updateValue({ ...value, selectedId: pressed ? null : id });
                   }}
                 >
                   <span className={css.taskChangeTag}>{label}</span>
@@ -409,11 +436,12 @@ export function ReasonForm({
             <Textarea
               aria-describedby={form.hint ? taskChangeHintId : undefined}
               rows={1}
+              maxLength={2_000}
               required
-              disabled={focused?.disabled}
+              disabled={formDisabled}
               value={value.text}
               onValueChange={(text) => {
-                setValue({ ...value, text });
+                updateValue({ ...value, text });
               }}
             />
           </Field>
@@ -427,11 +455,12 @@ export function ReasonForm({
         <FocusedReasonFields
           form={form}
           phone={phone}
-          disabled={focused?.disabled}
+          disabled={formDisabled}
           value={value}
-          setValue={setValue}
+          setValue={updateValue}
           duplicate={duplicate}
           invalidDuplicate={duplicate && !!text && !validDuplicate}
+          duplicateError={error}
           choiceLabel={compactTaskKey && !form.written ? form.label : undefined}
         />
       ) : (
@@ -440,6 +469,8 @@ export function ReasonForm({
           size={phone ? "phone" : "default"}
           variant={form.variant}
           options={form.options}
+          maxLength={2_000}
+          disabled={formDisabled}
           placeholder={
             duplicate
               ? (form.duplicatePlaceholder ?? "Which one? Its name or key")
@@ -447,7 +478,7 @@ export function ReasonForm({
           }
           hint={form.hint}
           value={value}
-          onValueChange={setValue}
+          onValueChange={updateValue}
         />
       )}
       {!children && actions}

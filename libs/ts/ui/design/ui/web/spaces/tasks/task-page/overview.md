@@ -23,3 +23,6 @@ Its states, in [the wireframes](wireframes.md):
 - [Compare attempts](wireframes.md#compare-attempts)
 - [A new attempt in progress](wireframes.md#a-new-attempt-in-progress)
 - [Check could not be saved](wireframes.md#check-could-not-be-saved)
+- [Decline a duplicate](wireframes.md#decline-a-duplicate)
+- [Someone else decided](wireframes.md#someone-else-decided)
+- [A newer result arrived](wireframes.md#a-newer-result-arrived)
