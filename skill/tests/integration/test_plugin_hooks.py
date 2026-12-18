@@ -464,6 +464,23 @@ class _SlowTrickleHandler(BaseHTTPRequestHandler):
         return
 
 
+def _append_turn_transcript(path: Path, harness: str, prompt: str, reply: str) -> str:
+    if harness == "claude":
+        rows = [
+            {"type": "user", "message": {"role": "user", "content": prompt}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}},
+        ]
+    else:
+        rows = [
+            {"type": "event_msg", "payload": {"type": "user_message", "message": prompt}},
+            {"type": "event_msg", "payload": {"type": "agent_message", "message": reply}},
+        ]
+    with path.open("a", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row) + "\n")
+    return str(path)
+
+
 class PluginHooksIntegrationTest(unittest.TestCase):
     def test_plugin_check_accepts_hooks_and_rejects_embedded_address(self):
         proc = subprocess.run(["bash", str(CHECK_SCRIPT)], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
@@ -3998,6 +4015,48 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 self.assertGreater(after_401, prior_ts)
                 _run_hook("post-tool-use", _post_tool("s1", repo, "mcp__lorebay__start_task", {}, {"task_id": "t1", "key": "T-1", "state": "working"}), env)
                 self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["last_reached"][mcp_url], after_401)
+
+    def test_stop_allows_status_turn_without_writing_reminder_and_holds_next_turn(self):
+        mcp_url = "http://127.0.0.1:8080/mcp/acme"
+        task = {"t-1": {"key": "T-1", "state": "working", "acquired_at": 1700000000.0, "needs_checkpoint": True, "touched_at": 100.0}}
+        cases = (
+            ("claude", _setup_claude_env, "/", True),
+            ("codex", _setup_codex_env, "$", True),
+            ("codex", _setup_codex_env, "$", False),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for idx, (harness, setup_fn, prefix, with_transcript) in enumerate(cases):
+                with self.subTest(harness=harness, with_transcript=with_transcript):
+                    root = Path(tmp) / f"{harness}-{idx}"
+                    workdir = _init_git_repo(root / "repo")
+                    env, state_dir = setup_fn(root / "home", mcp_url, token=None)
+                    sessions_path = _seed_session(
+                        harness, state_dir, "s1", mcp_url, start_cwd=str(workdir), agent_id="a1", agent_name="Harbor",
+                        space_id="sp1", space_slug="ops", space_name="Ops", org_name="Acme", tasks=task,
+                    )
+                    doc = json.loads(sessions_path.read_text(encoding="utf-8"))
+                    doc["stop_reminders"] = {f"{mcp_url}|t-1": time.time() - 1801.0}
+                    sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+                    before_bytes = sessions_path.read_bytes()
+
+                    res_cmd = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": f"{prefix}lorebay:status"}, env)
+                    status_line = json.loads(res_cmd.stdout)["hookSpecificOutput"]["additionalContext"].splitlines()[0].removeprefix("Lorebay status: ")
+                    self.assertEqual(sessions_path.read_bytes(), before_bytes)
+
+                    transcript = root / "transcript.jsonl"
+                    cmd_prompt = "<command-name>/lorebay:status</command-name>" if harness == "claude" else "$lorebay:status"
+                    t_path = _append_turn_transcript(transcript, harness, cmd_prompt, status_line) if with_transcript else None
+                    res_stop = _run_hook("stop", {"session_id": "s1", "cwd": str(workdir), "stop_hook_active": False, "last_assistant_message": status_line, "transcript_path": t_path}, env)
+                    self.assertEqual((res_stop.returncode, res_stop.stdout), (0, ""))
+                    self.assertEqual(sessions_path.read_bytes(), before_bytes)
+
+                    prose = "Checked the status of T-1 and updated tests."
+                    _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(workdir), "prompt": "Check the status of T-1"}, env)
+                    t_next = _append_turn_transcript(transcript, harness, "Check the status of T-1", prose) if with_transcript else None
+                    res_next = _run_hook("stop", {"session_id": "s1", "cwd": str(workdir), "stop_hook_active": False, "last_assistant_message": prose, "transcript_path": t_next}, env)
+                    self.assertEqual(json.loads(res_next.stdout)["decision"], "block")
+                    self.assertIn("T-1 has no checkpoint since ", json.loads(res_next.stdout)["reason"])
+                    self.assertGreater(json.loads(sessions_path.read_text(encoding="utf-8"))["stop_reminders"][f"{mcp_url}|t-1"], time.time() - 60.0)
 
 
 if __name__ == "__main__":

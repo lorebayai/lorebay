@@ -3339,6 +3339,156 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     return 0
 
 
+_STATUS_REACHED_RE = re.compile(
+    r"has not reached Lorebay yet|reached Lorebay (?:at \d{2}:\d{2}|\d{4}-\d{2}-\d{2} \d{2}:\d{2})"
+)
+_CLAUDE_COMMAND_NAME_RE = re.compile(r"<command-name>\s*([^<\s]+)\s*</command-name>", re.IGNORECASE)
+_CODEX_TOOL_RESPONSE_TYPES = frozenset(
+    {"function_call", "custom_tool_call", "mcp_tool_call", "web_search_call", "local_shell_call"}
+)
+_CODEX_TOOL_EVENT_TYPES = frozenset({"exec_command_begin", "mcp_tool_call_begin"})
+
+
+def _matches_status_reply(text: str, mcp_url: str) -> bool:
+    candidate = text.strip()
+    if len(candidate) >= 2 and candidate.startswith("`") and candidate.endswith("`"):
+        candidate = candidate[1:-1].strip()
+    if candidate.startswith("Lorebay status: "):
+        candidate = candidate[len("Lorebay status: "):].strip()
+    if not candidate or "\n" in candidate or "\r" in candidate:
+        return False
+    if candidate in {
+        "Usage: /lorebay:status",
+        "Usage: $lorebay:status",
+        "No valid Lorebay MCP server is configured.",
+    }:
+        return True
+    parts = candidate.split(" · ")
+    if len(parts) != 6 or any(not part.strip() for part in parts):
+        return False
+    if parts[3] != _server_display(mcp_url):
+        return False
+    saved_ok = parts[4] == "no saved choice" or parts[4].startswith("saved for ")
+    return saved_ok and bool(_STATUS_REACHED_RE.fullmatch(parts[5]))
+
+
+def _is_claude_status_prompt(text: str) -> bool:
+    if STATUS_CMD_RE.match(text):
+        return True
+    match = _CLAUDE_COMMAND_NAME_RE.search(text)
+    return bool(match and match.group(1).lower() in {"/lorebay:status", "lorebay:status"})
+
+
+def _inspect_transcript_status_turn(transcript_path: str, last_assistant_message: str | None) -> bool | None:
+    try:
+        lines = Path(transcript_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    saw_turn = False
+    is_status = False
+    has_tool_call = False
+    assistant_texts: list[str] = []
+    for raw_line in lines:
+        if not raw_line.strip():
+            continue
+        try:
+            entry = json.loads(raw_line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        etype = entry.get("type")
+        if etype == "user" and not entry.get("isMeta"):
+            msg = entry.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list) and any(
+                isinstance(block, dict) and block.get("type") == "tool_result" for block in content
+            ):
+                continue
+            text = content if isinstance(content, str) else (
+                "\n".join(
+                    block["text"]
+                    for block in content
+                    if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+                )
+                if isinstance(content, list)
+                else ""
+            )
+            saw_turn = True
+            is_status = _is_claude_status_prompt(text)
+            has_tool_call = False
+            assistant_texts = []
+        elif etype == "assistant":
+            msg = entry.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list):
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "tool_use":
+                        has_tool_call = True
+                    elif block.get("type") == "text" and isinstance(block.get("text"), str):
+                        assistant_texts.append(block["text"])
+        elif etype == "event_msg" and isinstance(entry.get("payload"), dict):
+            ev = entry["payload"]
+            ptype = ev.get("type")
+            if ptype in {"turn_started", "task_started", "user_message"}:
+                saw_turn = True
+                is_status = ptype == "user_message" and isinstance(ev.get("message"), str) and bool(
+                    STATUS_CMD_RE.match(ev["message"])
+                )
+                has_tool_call = False
+                assistant_texts = []
+            elif ptype in _CODEX_TOOL_EVENT_TYPES:
+                has_tool_call = True
+            elif ptype == "agent_message" and isinstance(ev.get("message"), str):
+                assistant_texts.append(ev["message"])
+        elif etype == "response_item" and isinstance(entry.get("payload"), dict):
+            rp = entry["payload"]
+            rtype = rp.get("type")
+            if rtype in _CODEX_TOOL_RESPONSE_TYPES:
+                has_tool_call = True
+            elif rtype == "message" and isinstance(rp.get("content"), list):
+                role = rp.get("role")
+                if role == "developer":
+                    meta = rp.get("internal_chat_message_metadata_passthrough")
+                    kinds = meta.get("content_item_kinds") if isinstance(meta, dict) else None
+                    if isinstance(kinds, list) and "hooks.additional_context" in kinds:
+                        ctx_text = "\n".join(
+                            part["text"]
+                            for part in rp["content"]
+                            if isinstance(part, dict) and isinstance(part.get("text"), str)
+                        )
+                        if ctx_text.startswith("Lorebay status: "):
+                            is_status = True
+                elif role == "assistant":
+                    assistant_texts.extend(
+                        part["text"]
+                        for part in rp["content"]
+                        if isinstance(part, dict) and isinstance(part.get("text"), str)
+                    )
+    if not saw_turn:
+        return None
+    if isinstance(last_assistant_message, str) and last_assistant_message.strip():
+        # Ignore a lagging transcript that has not flushed the turn matching Stop's last_assistant_message.
+        if "\n".join(assistant_texts).strip() != last_assistant_message.strip():
+            return None
+    return is_status and not has_tool_call
+
+
+def _is_status_only_turn(payload: dict[str, Any], mcp_url: str) -> bool:
+    last_msg = payload.get("last_assistant_message")
+    last_text = last_msg if isinstance(last_msg, str) else None
+    raw_transcript = payload.get("transcript_path")
+    if isinstance(raw_transcript, str) and raw_transcript.strip():
+        verdict = _inspect_transcript_status_turn(raw_transcript.strip(), last_text)
+        if verdict is not None:
+            return verdict
+    if last_text is not None:
+        return _matches_status_reply(last_text, mcp_url)
+    return False
+
+
 def handle_stop(payload: dict[str, Any]) -> int:
     if payload.get("stop_hook_active") is True:
         return 0
@@ -3365,6 +3515,8 @@ def handle_stop(payload: dict[str, Any]) -> int:
         raw_cwd = payload.get("cwd")
     cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd.strip() else os.getcwd()
     if not _stop_reminder_enabled(read_json(paths["choices"]), cwd, deadline=deadline):
+        return 0
+    if _is_status_only_turn(payload, mcp_url):
         return 0
 
     raw_reminders = sessions_doc.get("stop_reminders")
