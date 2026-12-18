@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{InboxRecordRef, InboxScope, read_inbox_record};
+use lorebay_database::cursor_timestamp;
 use lorebay_types::{
     CursorBinding, CursorError, KeysetPosition, SortKey, decode_keyset_cursor,
     encode_keyset_cursor, sha256_hex,
@@ -659,7 +660,7 @@ fn filter_hash(opts: &InboxListOptions, scope: &InboxScope) -> String {
 
 fn position(position: KeysetPosition) -> Option<(DateTime<Utc>, Uuid)> {
     match position.sort_key {
-        SortKey::Time(at) => Some((at.into(), position.id)),
+        SortKey::Time(at) => Some((cursor_timestamp(at)?, position.id)),
         _ => None,
     }
 }
