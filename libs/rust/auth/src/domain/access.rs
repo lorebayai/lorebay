@@ -92,6 +92,13 @@ pub(crate) struct ActiveNamespace {
     pub joined_at: DateTime<FixedOffset>,
 }
 
+#[derive(Clone, Copy, TypedBuilder)]
+pub(crate) struct AgentVerifyContext<'a> {
+    pub clock: &'a dyn Clock,
+    pub timers: &'a AgentSignInTimers,
+    pub words: &'a ServerWords,
+}
+
 pub(crate) async fn active_account_namespaces(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
@@ -186,30 +193,68 @@ pub(crate) async fn verify_agent(
     words: &ServerWords,
 ) -> Result<AgentCaller, AccessError> {
     let (account_id, sign_in_id) = agent_token_ids(&claims)?;
-    let transaction = database.begin_write().await?;
     let discovered = AgentSignInRepository::builder()
-        .connection(&transaction)
+        .connection(database.connection())
         .build()
         .read_by_id(sign_in_id)
         .await?
         .filter(|sign_in| sign_in.account_id == account_id)
         .ok_or(AccessError::Unauthorized)?;
+    let ctx = AgentVerifyContext::builder()
+        .clock(clock)
+        .timers(timers)
+        .words(words)
+        .build();
+    verify_agent_sign_in_locked(database, &discovered, None, &ctx).await
+}
+
+pub(crate) async fn verify_renewal_token(
+    database: &lorebay_database::Database,
+    hash: &str,
+    ctx: &AgentVerifyContext<'_>,
+) -> Result<AgentCaller, AccessError> {
+    let discovered = AgentSignInRepository::builder()
+        .connection(database.connection())
+        .build()
+        .read_by_renewal_hash(hash)
+        .await?
+        .ok_or(AccessError::Unauthorized)?;
+    let mut caller = verify_agent_sign_in_locked(database, &discovered, Some(hash), ctx).await?;
+    caller.channel = Some(lorebay_core::ActorChannel::WebApi);
+    Ok(caller)
+}
+
+async fn verify_agent_sign_in_locked(
+    database: &lorebay_database::Database,
+    discovered: &agent_sign_in::Model,
+    expected_renewal_hash: Option<&str>,
+    ctx: &AgentVerifyContext<'_>,
+) -> Result<AgentCaller, AccessError> {
+    let transaction = database.begin_write().await?;
     if discovered.end_reason.is_none()
-        && !account_has_active_person(&transaction, account_id, discovered.tenant_id).await?
+        && !account_has_active_person(&transaction, discovered.account_id, discovered.tenant_id)
+            .await?
     {
-        return Err(departed_sponsor(&transaction, &discovered, "removed", words).await?);
+        return Err(departed_sponsor(&transaction, discovered, "removed", ctx.words).await?);
     }
     let tenant_id = discovered.tenant_id.to_string();
-    lock_account_link(&transaction, account_id, &tenant_id).await?;
+    lock_account_link(&transaction, discovered.account_id, &tenant_id).await?;
     let sign_in = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .lock_for_update(sign_in_id)
+        .lock_for_update(discovered.id)
         .await?
         .ok_or(AccessError::Unauthorized)?;
-    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
+    if let Some(expected_hash) = expected_renewal_hash
+        && sign_in.renewal_token_hash.as_deref() != Some(expected_hash)
+    {
+        return Err(AccessError::Unauthorized);
+    }
+    let now = unix_millis(ctx.clock.now()).map_err(anyhow::Error::from)?;
     if sign_in.ended_at.is_some() || sign_in.end_reason.is_some() {
-        return Err(ended_sign_in_error(&transaction, &sign_in, timers, words, clock).await?);
+        return Err(
+            ended_sign_in_error(&transaction, &sign_in, ctx.timers, ctx.words, ctx.clock).await?,
+        );
     }
     if wire_time(sign_in.refresh_expires_at) <= now {
         return Err(AccessError::Unauthorized);
@@ -217,11 +262,11 @@ pub(crate) async fn verify_agent(
     AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .touch(&sign_in, now, timers.deadline(now)?)
+        .touch(&sign_in, now, ctx.timers.deadline(now)?)
         .await?;
     refuse_deleted_account(&transaction, sign_in.account_id).await?;
     if !account_has_active_person(&transaction, sign_in.account_id, sign_in.tenant_id).await? {
-        return Err(departed_sponsor(&transaction, &sign_in, "removed", words).await?);
+        return Err(departed_sponsor(&transaction, &sign_in, "removed", ctx.words).await?);
     }
     let kind = tenant_kind(&transaction, &tenant_id).await?;
     let (person, org_role) =
@@ -616,7 +661,7 @@ pub(crate) async fn ended_sign_in_error(
     }
 }
 
-async fn departed_sponsor(
+pub(super) async fn departed_sponsor(
     transaction: &DatabaseTransaction,
     sign_in: &agent_sign_in::Model,
     reason: &str,

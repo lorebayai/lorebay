@@ -34,6 +34,7 @@ export interface ReasonFieldProps {
   options: readonly ReasonFieldOption[];
   placeholder?: string;
   hint?: string;
+  maxLength?: number;
   disabled?: boolean;
   value: ReasonFieldValue;
   onValueChange: (
@@ -64,6 +65,7 @@ export function ReasonField({
   options,
   placeholder,
   hint,
+  maxLength,
   disabled,
   value,
   onValueChange,
@@ -120,6 +122,7 @@ export function ReasonField({
         className={styles.textarea}
         ref={textarea}
         rows={3}
+        maxLength={maxLength}
         disabled={disabled}
         placeholder={placeholder}
         aria-labelledby={labelId}

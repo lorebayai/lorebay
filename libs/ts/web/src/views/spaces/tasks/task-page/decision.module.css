@@ -111,6 +111,12 @@
   --answer-options-active-height: var(--space-control-lg);
 }
 
+.verdictActions {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
 .options[data-phone],
 .verdictActions[data-phone] {
   --answer-options-active-height: var(--space-2xl);

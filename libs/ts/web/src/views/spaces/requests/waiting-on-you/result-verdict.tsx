@@ -30,6 +30,7 @@ interface ResultVerdictProps extends DialogPlacement {
   compactTaskKey?: string;
   currentTaskKey?: string;
   alternate?: boolean;
+  disabled?: boolean;
   focused?: FocusedReason;
   canAccept?: boolean;
   /** Takes Accept’s place when accepting needs a fresh sign-in. */
@@ -43,6 +44,8 @@ interface ResultVerdictProps extends DialogPlacement {
   initialMode?: ResultVerdictForm;
   overlayReasons?: boolean;
   onCancel?: () => void;
+  error?: string;
+  onClearError?: () => void;
   children?: SplitDecisionLayout;
   onDecide: (
     verdict: ResultVerdict,
@@ -64,6 +67,7 @@ export function ResultVerdictActions({
   compactTaskKey,
   currentTaskKey,
   alternate,
+  disabled,
   focused,
   canAccept = true,
   handoff,
@@ -79,6 +83,8 @@ export function ResultVerdictActions({
   dialogCancel,
   overlayReasons,
   onCancel,
+  error,
+  onClearError,
   children,
   onDecide,
 }: ResultVerdictProps) {
@@ -89,6 +95,7 @@ export function ResultVerdictActions({
   const setMode = onModeChange ?? setDraft;
   const actions = useRef<HTMLElement>(null);
   const size = actionSize ?? (phone ? "touch" : "lg");
+  const actionsDisabled = Boolean(disabled || focused?.disabled);
   const boundDecline = editorKeys?.decline !== undefined;
 
   function cancel(form: ResultVerdictForm) {
@@ -122,6 +129,7 @@ export function ResultVerdictActions({
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
         fill={fill}
+        disabled={disabled}
         focused={focused}
         compactTaskKey={compactTaskKey}
         actionSize={size}
@@ -135,6 +143,8 @@ export function ResultVerdictActions({
         dialog={dialog}
         dialogShell={dialogShell}
         overlay={overlayReasons}
+        error={error}
+        onClearError={onClearError}
         send={(reason, choice) => {
           onDecide("changes", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -168,6 +178,7 @@ export function ResultVerdictActions({
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
         fill={fill}
+        disabled={disabled}
         focused={focused}
         compactTaskKey={compactTaskKey}
         currentTaskKey={currentTaskKey}
@@ -182,6 +193,8 @@ export function ResultVerdictActions({
         dialog={dialog}
         dialogShell={dialogShell}
         overlay={overlayReasons}
+        error={error}
+        onClearError={onClearError}
         send={(reason, choice) => {
           onDecide("declined", reason, undefined, {
             reasonChoice: choice.selectedId,
@@ -214,7 +227,7 @@ export function ResultVerdictActions({
           variant={alternate ? "secondary" : "primary"}
           size={size}
           density={actionDensity}
-          disabled={focused?.disabled}
+          disabled={actionsDisabled}
           onClick={(event) => {
             onDecide("accepted", undefined, event.detail > 0);
           }}
@@ -228,7 +241,7 @@ export function ResultVerdictActions({
           size={size}
           density={actionDensity}
           variant={focused ? "ghost" : undefined}
-          disabled={focused?.disabled}
+          disabled={actionsDisabled}
           onClick={() => {
             setMode("changes");
           }}
@@ -242,7 +255,7 @@ export function ResultVerdictActions({
           size={size}
           density={actionDensity}
           variant={focused ? "ghost" : undefined}
-          disabled={focused?.disabled}
+          disabled={actionsDisabled}
           onClick={() => {
             setMode("decline");
           }}

@@ -1404,7 +1404,9 @@ async fn verify_account_deletion_refuses_personal_sign_ins(
         StatusCode::OK,
     )
     .await?;
+    let renewal_bearer = mint_personal_renewal_token(auth, agent_bearer).await?;
     delete_account(auth, account_id).await?;
+    verify_deleted_account_refuses_renewal(auth, &renewal_bearer).await?;
     let refused = credential_body(
         credential_request(
             auth,
@@ -1427,5 +1429,51 @@ async fn verify_account_deletion_refuses_personal_sign_ins(
     )
     .await?;
     assert_eq!(refresh_refused["error"], "invalid_grant");
+    Ok(())
+}
+
+async fn mint_personal_renewal_token(auth: &AuthState, agent_bearer: &str) -> Result<String> {
+    let minted = credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                "/namespaces/alice/sign-ins/current/renewal-token",
+                json!({}),
+                Some(agent_bearer),
+            ),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(minted["renewal_token"]
+        .as_str()
+        .context("personal renewal bearer")?
+        .to_owned())
+}
+
+async fn verify_deleted_account_refuses_renewal(
+    auth: &AuthState,
+    renewal_bearer: &str,
+) -> Result<()> {
+    let refused = credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                "/namespaces/alice/sign-ins/current/claim-renewals",
+                json!({
+                    "task_id": lorebay_core::encode_task_id(Uuid::now_v7()),
+                    "session_id": "deleted-account-session",
+                }),
+                Some(renewal_bearer),
+            ),
+        )
+        .await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(refused["code"], "caller.account_deleted");
     Ok(())
 }

@@ -69,26 +69,40 @@ for field in shared_fields:
     if field in claude and field in codex and claude[field] != codex[field]:
         errors.append(f"{claude_path} and {codex_path} differ on {field}")
 
+required_skills = {"./lorebay", "./stop-reminder", "./choose", "./clear-choice"}
 for path, manifest in ((claude_path, claude), (codex_path, codex)):
-    if manifest.get("name") != "lorebay" or manifest.get("skills") != ["./lorebay", "./stop-reminder"]:
-        errors.append(f"{path}: is not the plugin lorebay with skills ./lorebay and ./stop-reminder")
+    skills = manifest.get("skills")
+    if (
+        manifest.get("name") != "lorebay"
+        or not isinstance(skills, list)
+        or not skills
+        or skills[0] != "./lorebay"
+        or not required_skills.issubset(skills)
+        or any(not isinstance(s, str) or not s.startswith("./") for s in skills)
+    ):
+        errors.append(f"{path}: is not the plugin lorebay with ./lorebay first and required command skills")
     if manifest.get("hooks") != "./hooks/hooks.json":
         errors.append(f"{path}: hooks is not ./hooks/hooks.json")
     if "version" in manifest:
         errors.append(f"{path}: has version")
 
-for skill_rel in ("./lorebay", "./stop-reminder"):
-    skill_md = Path("skill") / skill_rel.removeprefix("./") / "SKILL.md"
+listed_skills = claude.get("skills") if isinstance(claude.get("skills"), list) else []
+for skill_rel in listed_skills:
+    if not isinstance(skill_rel, str) or not skill_rel.startswith("./"):
+        continue
+    skill_dir = Path("skill") / skill_rel.removeprefix("./")
+    skill_md = skill_dir / "SKILL.md"
     if not skill_md.is_file():
         errors.append(f"{skill_md}: missing")
-
-openai_yaml = Path("skill/stop-reminder/agents/openai.yaml")
-if not openai_yaml.is_file():
-    errors.append(f"{openai_yaml}: missing")
-else:
-    yaml_text = openai_yaml.read_text(encoding="utf-8")
-    if not re.search(r"(?m)^\s*allow_implicit_invocation:\s*false\s*$", yaml_text):
-        errors.append(f"{openai_yaml}: does not set allow_implicit_invocation: false")
+    if skill_rel == "./lorebay":
+        continue
+    openai_yaml = skill_dir / "agents" / "openai.yaml"
+    if not openai_yaml.is_file():
+        errors.append(f"{openai_yaml}: missing")
+    else:
+        yaml_text = openai_yaml.read_text(encoding="utf-8")
+        if not re.search(r"(?m)^\s*allow_implicit_invocation:\s*false\s*$", yaml_text):
+            errors.append(f"{openai_yaml}: does not set allow_implicit_invocation: false")
 
 for key in ("mcpServers", "userConfig"):
     if key in codex:

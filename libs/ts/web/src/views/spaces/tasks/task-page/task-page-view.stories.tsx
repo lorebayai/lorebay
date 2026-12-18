@@ -497,6 +497,11 @@ async function submitCancel({
   const reason = await page.findByRole("textbox", {
     name: "Reason (required)",
   });
+  await waitFor(async () => {
+    await expect(
+      page.getByRole("button", { name: "Keep the task" }),
+    ).toHaveFocus();
+  });
   await userEvent.type(reason, cancelReason);
   await userEvent.click(page.getByRole("button", { name: "Cancel task" }));
   await expect(reason).toHaveValue(cancelReason);
@@ -1231,9 +1236,9 @@ export const TaskDeclineDuplicate: Story = {
     await expect(
       await decisions.findByText(
         "Choose a reason and enter another task in this space for a duplicate.",
-        { selector: "[data-outcome='refused'] *" },
       ),
     ).toBeVisible();
+    await expect(duplicate).toBeInvalid();
     await expect(receipt).toHaveTextContent("No Task review recorded");
     await userEvent.clear(duplicate);
     await userEvent.type(duplicate, "T-22");
@@ -2569,7 +2574,8 @@ export const CompareAttempts: Story = {
       await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
         1,
       );
-      await expect(view.getByText("Waiting on you")).toBeVisible();
+      await expect(view.getByText("To review")).toBeVisible();
+      await expect(view.getByText(/Waiting on you/u)).toBeVisible();
     });
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
@@ -2679,7 +2685,8 @@ export const CheckCouldNotBeSaved: Story = {
   args: { state: "served-check-error" },
   async play(context) {
     const { view } = await submitFailedCheck(context);
-    await expect(view.getByText("Waiting on you")).toBeVisible();
+    await expect(view.getByText("To review")).toBeVisible();
+    await expect(view.getByText(/Waiting on you/u)).toBeVisible();
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
       view.queryByRole("region", { name: "No review asked" }),
@@ -2708,5 +2715,168 @@ export const CheckSavedAfterRetry: Story = {
         view.getByText(/Staging link returned 404 after redirect\./u),
       ).toBeVisible();
     });
+  },
+};
+
+export const DeclineDuplicate: Story = {
+  name: "Decline a duplicate",
+  args: { state: "served-decline-duplicate" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await view.findByRole("button", { name: "Decline…" }),
+    );
+    const reasonTrigger = await view.findByRole("combobox", { name: "Reason" });
+    await userEvent.click(reasonTrigger);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Duplicate of T-n" }),
+    );
+    const keyInput = await view.findByRole("textbox", {
+      name: "Duplicate task key",
+    });
+    await userEvent.type(keyInput, "T-999");
+    await userEvent.click(view.getByRole("button", { name: "Decline result" }));
+    await expect(
+      await view.findByText("T-999 isn’t a task in this space."),
+    ).toBeVisible();
+    await expect(keyInput).toHaveValue("T-999");
+    await userEvent.clear(keyInput);
+    await userEvent.type(keyInput, "T-71");
+    await userEvent.click(view.getByRole("button", { name: "Decline result" }));
+    await waitFor(async () => {
+      await expect(view.getByText("Declined")).toBeVisible();
+      await expect(view.getByText(/duplicate of T-71/iu)).toBeVisible();
+    });
+  },
+};
+
+export const DeclineDuplicatePhone: Story = {
+  name: "Decline a duplicate on a phone",
+  args: { state: "served-decline-duplicate", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline…" }),
+    );
+    const reasonTrigger = await page.findByRole("combobox", { name: "Reason" });
+    await userEvent.click(reasonTrigger);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Duplicate of T-n" }),
+    );
+    const keyInput = await page.findByRole("textbox", {
+      name: "Duplicate task key",
+    });
+    await userEvent.type(keyInput, "T-999");
+    await userEvent.click(page.getByRole("button", { name: "Decline result" }));
+    await expect(
+      await page.findByText("T-999 isn’t a task in this space."),
+    ).toBeVisible();
+    await expect(keyInput).toHaveValue("T-999");
+  },
+};
+
+export const SomeoneElseDecided: Story = {
+  name: "Someone else decided",
+  args: { state: "served-already-decided" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const accept = await view.findByRole("button", {
+      name: "Accept version 1",
+    });
+    await userEvent.click(accept);
+    await waitFor(async () => {
+      await expect(
+        view.getByText(
+          "Nothing new was recorded. R-77 was already returned by Miles Carter.",
+        ),
+      ).toBeVisible();
+      await expect(view.getByText("Returned")).toBeVisible();
+    });
+  },
+};
+
+export const SomeoneElseDecidedPhone: Story = {
+  name: "Someone else decided on a phone",
+  args: { state: "served-already-decided", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Accept version 1" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        page.getByText(
+          "Nothing new was recorded. R-77 was already returned by Miles Carter.",
+        ),
+      ).toBeVisible();
+      await expect(page.getByText("Returned")).toBeVisible();
+    });
+  },
+};
+
+export const NewerResultArrived: Story = {
+  name: "A newer result arrived",
+  args: { state: "served-version-changed" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(
+      await view.findByRole("button", { name: "Accept version 1" }),
+    );
+    await expect(
+      await view.findByText(
+        "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
+      ),
+    ).toBeVisible();
+    await userEvent.click(
+      await view.findByRole("button", { name: "Review version 2" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        view.getByRole("button", { name: "Accept version 2" }),
+      ).toBeVisible();
+    });
+  },
+};
+
+export const NewerResultArrivedPhone: Story = {
+  name: "A newer result arrived on a phone",
+  args: { state: "served-version-changed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Accept version 1" }),
+    );
+    await expect(
+      await page.findByText(
+        "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const OwnAgentContributor: Story = {
+  name: "Own agent result · Contributor",
+  args: { state: "served-own-party-contributor" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    await expect(
+      await view.findByText(
+        /Version 1\. An owner or admin of Crew launch may accept it\./u,
+      ),
+    ).toBeVisible();
+    await expect(
+      view.queryByRole("button", { name: /^Accept version/u }),
+    ).not.toBeInTheDocument();
+    await expect(
+      view.getByRole("button", { name: "Request changes…" }),
+    ).toBeEnabled();
+    await expect(view.getByRole("button", { name: "Decline…" })).toBeEnabled();
   },
 };

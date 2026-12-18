@@ -673,6 +673,8 @@ export function projectTask(
   task: TaskDetail,
   {
     reader,
+    space,
+    writable,
     clock,
     checkpoints,
     result,
@@ -686,6 +688,8 @@ export function projectTask(
   }: {
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
+    space: TaskSpaceAccess;
+    writable: boolean;
     clock: TaskClock;
     checkpoints: readonly TaskCheckpoint[];
     /** The result of the version on screen, or null before the first write. */
@@ -724,6 +728,8 @@ export function projectTask(
     const review = projectCompletedReview(task, {
       selected: selectedRow,
       reader,
+      space,
+      writable,
       isSponsor,
       clock,
       taskHref,
@@ -779,8 +785,7 @@ export function projectTask(
             ? "returned"
             : review.status.word === "Declined"
               ? "declined"
-              : review.status.word === "To review" ||
-                  review.status.word === "Waiting on you"
+              : review.status.word === "To review"
                 ? "to review"
                 : "delivered",
       ...review.status,
@@ -796,6 +801,13 @@ export function projectTask(
     return {
       scene,
       isSponsor,
+      canAccept: review.canAccept,
+      canDecideResult: review.canDecideResult,
+      canAnswer: review.canAnswer,
+      acceptanceAuthority: review.acceptanceAuthority,
+      waitingOnReviewer: review.waitingOnReviewer,
+      liveResult: review.liveResult,
+      nameVerdictVersion: review.liveResult !== undefined,
       actors,
       verdictReason: review.verdictReason,
       earlierVerdicts,
@@ -875,6 +887,13 @@ export function projectTask(
   return {
     scene,
     isSponsor,
+    canAccept: false,
+    canDecideResult: false,
+    canAnswer: canActInSpace(space),
+    acceptanceAuthority: undefined,
+    waitingOnReviewer: undefined,
+    liveResult: undefined,
+    nameVerdictVersion: undefined,
     actors,
     verdictReason: undefined,
     earlierVerdicts: mergeEarlierVerdicts(
