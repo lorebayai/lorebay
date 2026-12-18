@@ -207,7 +207,7 @@ function TasksListScenario({
   const space = addressedSpace ?? (state === "ops-working" ? "ops" : "crew");
   const viewerFixture = state === "viewer" || state === "empty-viewer";
   const board = story.includes("board");
-  const paged = story === "worst-case";
+  const paged = story === "worst-case" || story === "reviews-41";
   const map =
     state === "map"
       ? goalMapSample("G-1")
@@ -293,7 +293,7 @@ function TasksListScenario({
     const initial = scopeTasks(
       roomTasks ??
         listTaskFixtures(
-          paged ? "worst-case-paged" : state,
+          story === "worst-case" ? "worst-case-paged" : state,
           authority,
           addressedSpace,
         ),
@@ -379,7 +379,7 @@ function TasksListScenario({
       return { ...next, record: opened[state] ?? first?.key };
     },
   );
-  const pagedTasks = usePagedTasks(tasks, address, reader);
+  const pagedTasks = usePagedTasks(tasks, address, reader, access.id);
   const [folds, setFolds] = useState<FoldPreference>(
     restoredAddress?.folds ?? {},
   );
@@ -910,6 +910,7 @@ function TasksListScenario({
             workspaceDock={compact && Boolean(phonePrompt)}
 
             reader={reader}
+            readerId={access.id}
             state={status}
             blockedReason={
               access.availability === "read-only"
@@ -943,7 +944,7 @@ function TasksListScenario({
             }
             settled={settled}
             canUseVerdicts={canAct}
-            initialReviewExpanded={state === "fold"}
+            initialReviewExpanded={state === "fold" || state === "reviews-41"}
             dataChanges={queued ? 1 : undefined}
             unseen={
               queued && !viewed.has(queuedKey)

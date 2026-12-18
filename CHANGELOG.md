@@ -58,6 +58,9 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking (Library):** `lorebay_notifications::consumers` now takes
   `(registry, settings, instances)` and `lorebay_notifications::jobs` now takes
   `(registry, settings, bus, digest_timer)`.
+- The Tasks list shows the `To review` and `Returned` groups from live task
+  summaries, displaying each review request's wait age, longest group wait,
+  returned reasons, and paginated disclosure beyond two rows.
 - Task lists (`GET /v1/namespaces/{namespace}/spaces/{space}/tasks`,
   `GET /v1/namespaces/{namespace}/tasks`, and MCP `list_tasks`) include
   `waiting_request` (`TaskWaitingRequest` / `TaskWaitingRequestResponse`,
