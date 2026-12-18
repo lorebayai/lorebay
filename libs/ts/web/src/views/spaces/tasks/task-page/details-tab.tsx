@@ -2,7 +2,7 @@ import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
 import { Who } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
-import { Row, Says, WhenAppeared } from "./tabs";
+import { Row, Says, StaticRow, WhenAppeared } from "./tabs";
 import { ResultRecord } from "./task-record";
 import type { EarlierVerdict, TaskView, VoidedVerdict } from "./use-task";
 import css from "./tabs.module.css";
@@ -39,7 +39,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "next",
           name: "Next step",
-          meta: details.next ? <q>{details.next}</q> : "None stated",
+          meta: details.next ? "Stated" : "None stated",
           body: details.next && (
             <Says words={details.next} about="" agent={view.scene.agent} />
           ),
@@ -47,11 +47,9 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "decisions",
           name: "Decisions",
-          meta: details.decisions.length ? (
-            <span className={css.detailCount}>{details.decisions.length}</span>
-          ) : (
-            "None stated"
-          ),
+          meta: details.decisions.length
+            ? String(details.decisions.length)
+            : "None stated",
           body: details.decisions.length ? (
             <ul>
               {details.decisions.map((words, index) => (
@@ -66,11 +64,9 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "dead-end",
           name: "Didn’t work",
-          meta: details.deadEnds.length ? (
-            <span className={css.detailCount}>{details.deadEnds.length}</span>
-          ) : (
-            "None stated"
-          ),
+          meta: details.deadEnds.length
+            ? String(details.deadEnds.length)
+            : "None stated",
           body:
             details.deadEnds.length > 0 &&
             details.deadEnds.map((entry, index) => (
@@ -85,9 +81,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "notes",
           name: "Reviewer notes",
-          meta: noteCount
-            ? `${String(noteCount)} in the handoff`
-            : "None stated",
+          meta: noteCount ? String(noteCount) : "None stated",
           body: noteCount ? (
             <>
               {reviewerQuestion && (
@@ -166,19 +160,23 @@ export function DetailsTab({ view }: { view: TaskView }) {
     <>
       {items.length > 0 && (
         <ul className={css.list}>
-          {items.map(({ id, name, meta, body }) => (
-            <Row
-              key={id}
-              name={name}
-              meta={id === "next" && open === id ? undefined : meta}
-              open={open === id}
-              onOpen={() => {
-                setOpen(open === id ? null : id);
-              }}
-            >
-              {body || "None stated"}
-            </Row>
-          ))}
+          {items.map(({ id, name, meta, body }) =>
+            body ? (
+              <Row
+                key={id}
+                name={name}
+                meta={meta}
+                open={open === id}
+                onOpen={() => {
+                  setOpen(open === id ? null : id);
+                }}
+              >
+                {body}
+              </Row>
+            ) : (
+              <StaticRow key={id} name={name} meta={meta} />
+            ),
+          )}
         </ul>
       )}
       <ResultRecord view={view} />

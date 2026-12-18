@@ -4,10 +4,10 @@ import { Textarea } from "@lorebay/ui/textarea";
 import { Check, FileText, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { FileRecord } from "./files-model";
-import { Disc, Named, Who } from "./frame";
+import { Disc, Named, Pips, Who } from "./frame";
 import type { Tested } from "./model";
-import { Row, Says, WhenAppeared } from "./tabs";
-import type { TaskView } from "./use-task";
+import { Row, WhenAppeared } from "./tabs";
+import { checkedWords, type TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
 function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
@@ -255,19 +255,19 @@ export function TestedRows({
 }
 
 export function TestedTab({ view }: { view: TaskView }) {
-  if (!view.tested.length && !view.confidence?.words) {
+  if (!view.tested.length) {
     return <p className={css.empty}>None stated</p>;
   }
   return (
     <>
+      <p className={css.testedSummary}>
+        <span className={css.testedLabel}>Tested</span>
+        <span className={css.testedFigure}>
+          <Pips items={view.tested} />
+          <bdi>{checkedWords(view.tested)}</bdi>
+        </span>
+      </p>
       <TestedRows view={view} />
-      {view.confidence?.words && (
-        <Says
-          words={view.confidence.words}
-          about={`, ${view.confidence.level.toLowerCase()}`}
-          agent={view.scene.agent}
-        />
-      )}
     </>
   );
 }

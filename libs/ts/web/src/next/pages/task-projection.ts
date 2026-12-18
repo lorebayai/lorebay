@@ -537,11 +537,11 @@ function projectDetails(result: TaskResult | null) {
     return { next: "", decisions: [], deadEnds: [], notes: [] };
   }
   return {
-    next: result.next ?? "",
+    next: result.next?.trim() ?? "",
     decisions: result.decisions.map(formatDecisionDetail),
     deadEnds: result.decisions
-      .map((decision) => decision.dead_ends)
-      .filter((value): value is string => Boolean(value)),
+      .map((decision) => decision.dead_ends?.trim() ?? "")
+      .filter(Boolean),
     notes: result.open.map(formatOpenNoteDetail),
   };
 }
@@ -636,13 +636,28 @@ function deliverableFiles(
   });
 }
 
+function decidingOutcome(item: TaskResult["verified"][number]) {
+  switch (item.state) {
+    case "failed":
+      return item.outcomes.findLast((entry) => !entry.pass);
+    case "checked":
+      return item.outcomes.findLast((entry) => entry.independent && entry.pass);
+    case "claimed_pass":
+      return item.outcomes.findLast(
+        (entry) => !entry.independent && entry.pass,
+      );
+    case "not_run":
+      return undefined;
+  }
+}
+
 function projectTested(
   verified: TaskResult["verified"],
   fallbackAgent: string,
   clock: TaskClock,
 ) {
   return verified.map((item) => {
-    const latest = item.outcomes.at(-1);
+    const outcome = decidingOutcome(item);
     const state =
       item.state === "checked"
         ? ("passed" as const)
@@ -656,11 +671,11 @@ function projectTested(
       title: item.what,
       state,
       who:
-        latest?.by.name ??
+        outcome?.by.name ??
         (item.state === "not_run" ? undefined : fallbackAgent),
-      evidence: latest?.evidence ?? item.evidence ?? undefined,
-      words: latest?.note ?? undefined,
-      when: latest?.at ? day(latest.at, clock) : undefined,
+      evidence: outcome?.evidence ?? item.evidence ?? undefined,
+      words: outcome?.note ?? undefined,
+      when: outcome?.at ? day(outcome.at, clock) : undefined,
     };
   });
 }

@@ -5,7 +5,7 @@ const order: readonly TabId[] = ["result", "files", "tested", "details"];
 export function resultTabs(
   props: Pick<
     TaskPageViewProps,
-    "content" | "documents" | "tested" | "confidence" | "details"
+    "content" | "documents" | "tested" | "details"
   >,
   kind: "result" | "delivered",
   hasReview: boolean,
@@ -16,10 +16,7 @@ export function resultTabs(
     Boolean(delivered?.document || delivered?.markdown) ||
     hasReview ||
     Boolean(history?.length);
-  const hasTested =
-    Boolean(props.details) ||
-    props.tested.length > 0 ||
-    Boolean(props.confidence?.words);
+  const hasTested = Boolean(props.details) || props.tested.length > 0;
   return order.filter(
     (id) => (id !== "result" || hasResult) && (id !== "tested" || hasTested),
   );
