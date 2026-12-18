@@ -1283,6 +1283,16 @@ def _remove_task_from_other_sessions(
         current[sid] = next_other
 
 
+def _claim_has_newer_checkpoint(prev: dict[str, Any], prev_cp: float | None, cp_at: float | None) -> bool:
+    if cp_at is None:
+        return False
+    if prev_cp is not None and cp_at <= prev_cp:
+        return False
+    dirty_at = _parse_timestamp(prev.get("dirty_at"))
+    baseline = dirty_at if dirty_at is not None else _parse_timestamp(prev.get("touched_at"))
+    return baseline is None or cp_at >= baseline
+
+
 def _apply_task_lease_change(
     updated: dict[str, Any],
     lease_change: tuple[str, str],
@@ -1353,20 +1363,28 @@ def _apply_task_lease_change(
                 acq = _parse_timestamp(result.get("started_at")) or _parse_timestamp(result.get("created_at"))
             task_rec["acquired_at"] = acq if acq is not None else now
 
+        prev_cp = _parse_timestamp(prev.get("checkpoint_at"))
+        cp_at: float | None = None
         if bare_name == "add_checkpoint" and result:
             cp_obj = result.get("checkpoint") if isinstance(result.get("checkpoint"), dict) else {}
             cp_at = _parse_timestamp(cp_obj.get("at")) or now
-            prev_cp = _parse_timestamp(task_rec.get("checkpoint_at"))
             task_rec["checkpoint_at"] = max(prev_cp, cp_at) if prev_cp is not None else cp_at
         elif bare_name in {"claim_task", "update_task"} and result:
             lcp = result.get("latest_checkpoint") if isinstance(result.get("latest_checkpoint"), dict) else {}
             cp_at = _parse_timestamp(lcp.get("at"))
             if cp_at is not None:
-                prev_cp = _parse_timestamp(task_rec.get("checkpoint_at"))
                 task_rec["checkpoint_at"] = max(prev_cp, cp_at) if prev_cp is not None else cp_at
 
-        if bare_name in {"create_task", "claim_task", "add_checkpoint"} or "needs_checkpoint" not in task_rec:
+        if (
+            bare_name in {"create_task", "add_checkpoint"}
+            or "needs_checkpoint" not in task_rec
+            or (
+                bare_name == "claim_task"
+                and (prev.get("needs_checkpoint") is not True or _claim_has_newer_checkpoint(prev, prev_cp, cp_at))
+            )
+        ):
             task_rec["needs_checkpoint"] = False
+            task_rec.pop("dirty_at", None)
 
     tasks[tid] = task_rec
     updated["tasks"] = tasks
@@ -1854,8 +1872,13 @@ def _record_non_lorebay_tool_use(paths: dict[str, Path], session_id: str, mcp_ur
             return doc
         if all(isinstance(rec, dict) and rec.get("needs_checkpoint") is True for rec in sess_tasks.values()):
             return doc
+        now = time.time()
         next_tasks = {
-            tid: ({**rec, "needs_checkpoint": True} if isinstance(rec, dict) else {"needs_checkpoint": True})
+            tid: (
+                {**rec, "needs_checkpoint": True, "dirty_at": now}
+                if isinstance(rec, dict)
+                else {"needs_checkpoint": True, "dirty_at": now}
+            )
             for tid, rec in sess_tasks.items()
         }
         updated = dict(sess)
