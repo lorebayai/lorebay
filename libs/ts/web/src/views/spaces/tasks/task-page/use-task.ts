@@ -274,6 +274,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   };
   /** Opens with the details drawer showing. */
   initialDetails?: boolean;
+  /** Called when the details drawer opens or closes. */
+  onDetailsOpenChange?: (open: boolean) => void;
   /** Opens with the Tested items showing. */
   initialTested?: boolean;
   verdict?: Verdict | null;
@@ -848,6 +850,7 @@ export function useTask(
   function openHistory(chapter: number) {
     setTab("result");
     setDetailsOpen(false);
+    setReviewOpen(false);
     openDecision(false);
     setChapterToken((token) => token + 1);
     props.onChapterChange(chapter);
@@ -1090,16 +1093,21 @@ export function useTask(
     );
   }
 
+  function showDetails(open: boolean) {
+    setDetailsShown(open);
+    props.onDetailsOpenChange?.(open);
+  }
+
   function setDetailsOpen(open: boolean) {
     if (!open && previewFile && !onResultPage(previewFile))
       props.onPreviewFileChange(null);
-    setDetailsShown(open);
+    showDetails(open);
   }
 
   function openFilePreview(id: string) {
     props.onPreviewFileChange(id);
     if (base.kind !== "result" && base.kind !== "delivered") setTab("files");
-    else if (!props.embedded) setDetailsShown(!onResultPage(id));
+    else if (!props.embedded) showDetails(!onResultPage(id));
   }
 
   function openResultFile({ id, place }: FileRecord) {
