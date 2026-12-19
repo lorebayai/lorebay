@@ -1,21 +1,29 @@
+use std::collections::BTreeSet;
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 use jiff::{Timestamp, tz::TimeZone};
 use sea_orm::{
     ConnectionTrait,
     sea_query::{Alias, Expr, ExprTrait, Query},
 };
+use tokio::time::sleep;
 use uuid::Uuid;
 
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, create_space, list_page, login, namespace_path,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
+    create_password_session_ok, create_space, list_page, list_response, login, namespace_path,
     namespace_space_path, request, two_people,
 };
+use crate::idempotency::replay;
 use crate::knowledge::helpers::create as create_knowledge;
 use crate::tasks::helpers::{create as create_task, space_member};
 
+use super::actions::person_id;
 use super::helpers::*;
 
 #[tokio::test]
@@ -27,11 +35,17 @@ async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_
     let bob = login(&server, "bob").await;
     let request1 = submit(&server, &alice, creation("team-entry")).await;
     let path = namespace_path("/requests");
+    assert_problem(
+        list_response(&path, &server, &alice, &[("view", "inbox")]).await,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await;
     assert_eq!(
         list_page(&server, &alice, &format!("{path}/R-1"), &[]).await,
         request1
     );
-    assert_eq!(request1["target"]["version"], Value::Null);
+    assert_eq!(request1["target"]["version"], 1);
     assert!(request1["target"]["id"].is_string());
     create_space(&server, &alice, "Private").await;
     body(
@@ -286,6 +300,205 @@ async fn assert_demoted_rule_handoff(
         )
         .await;
     }
+}
+
+async fn web_inbox_response(
+    server: &Server,
+    web: &Value,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Response {
+    let mut url = Url::parse(&format!("http://{}{path}", server.internal_listen_address)).unwrap();
+    url.query_pairs_mut().extend_pairs(query.iter().copied());
+    server
+        .client
+        .get(url)
+        .bearer_auth(web["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn web_inbox_page(server: &Server, web: &Value, path: &str, query: &[(&str, &str)]) -> Value {
+    let response = web_inbox_response(server, web, path, query).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one inbox read journey covers paging across a resolution, ordering and refusals"
+)]
+async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server = Server::configured_with_users(&users, |c| {
+        c["release"]["inbox"] = json!(true);
+    })
+    .await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let path = requests_path();
+    let inbox_path = namespace_path("/requests");
+    let mut asked = Vec::new();
+    for index in 0..3 {
+        let question = body(
+            request(
+                &server,
+                &agent,
+                Method::POST,
+                &format!("{path}/ask"),
+                json!({"to":to,"question":format!("Question {index}"),"options":[{"label":"Yes"}]}),
+            )
+            .await,
+            StatusCode::CREATED,
+        )
+        .await;
+        asked.push(question);
+    }
+    sleep(Duration::from_millis(5)).await;
+    let first_option = asked[1]["words"]["options"][0]["id"].clone();
+    let answered = replay(
+        &server,
+        &alice,
+        (
+            Method::POST,
+            &format!("{path}/{}/answer", asked[1]["id"].as_str().unwrap()),
+        ),
+        (json!({"option": first_option}), None),
+        StatusCode::OK,
+    )
+    .await
+    .0;
+    let inbox = web_inbox_page(
+        &server,
+        &web,
+        &inbox_path,
+        &[("view", "inbox"), ("limit", "2")],
+    )
+    .await;
+    assert!(inbox["as_of"].is_string());
+    let items = inbox["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["id"], answered["id"]);
+    assert_eq!(items[0]["state"], "resolved");
+    assert_eq!(items[1]["id"], asked[2]["id"]);
+    assert_eq!(items[1]["state"], "open");
+    for item in items {
+        assert!(item["position"].is_string());
+        assert_eq!(item["asker"]["kind"], "agent");
+        assert!(item["asker"]["id"].is_string());
+        assert_eq!(item["asker"]["sponsor"], to);
+        assert!(item["asked_at"].is_string());
+        assert!(item["receipts"].is_object());
+    }
+    let cursor = inbox["next_cursor"].as_str().unwrap().to_owned();
+    let as_of = inbox["as_of"].as_str().unwrap().to_owned();
+    sleep(Duration::from_millis(5)).await;
+    let second_option = asked[0]["words"]["options"][0]["id"].clone();
+    replay(
+        &server,
+        &alice,
+        (
+            Method::POST,
+            &format!("{path}/{}/answer", asked[0]["id"].as_str().unwrap()),
+        ),
+        (json!({"option": second_option}), None),
+        StatusCode::OK,
+    )
+    .await;
+    let next = web_inbox_page(
+        &server,
+        &web,
+        &inbox_path,
+        &[
+            ("view", "inbox"),
+            ("limit", "2"),
+            ("after", &cursor),
+            ("as_of", &as_of),
+        ],
+    )
+    .await;
+    let next_items = next["items"].as_array().unwrap();
+    assert_eq!(next_items.len(), 1);
+    assert_eq!(next_items[0]["id"], asked[0]["id"]);
+    assert_eq!(next_items[0]["state"], "resolved");
+    let mut seen = BTreeSet::new();
+    for item in items.iter().chain(next_items.iter()) {
+        seen.insert(item["id"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(seen.len(), 3);
+    for question in &asked {
+        assert!(seen.contains(question["id"].as_str().unwrap()));
+    }
+    let newest = web_inbox_page(
+        &server,
+        &web,
+        &inbox_path,
+        &[("view", "inbox"), ("limit", "10")],
+    )
+    .await;
+    let oldest = web_inbox_page(
+        &server,
+        &web,
+        &inbox_path,
+        &[("view", "inbox"), ("order", "oldest"), ("limit", "10")],
+    )
+    .await;
+    let newest_ids: Vec<&str> = newest["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    let oldest_ids: Vec<&str> = oldest["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        oldest_ids,
+        newest_ids.iter().rev().copied().collect::<Vec<_>>()
+    );
+    assert_problem(
+        web_inbox_response(
+            &server,
+            &web,
+            &inbox_path,
+            &[
+                ("view", "inbox"),
+                ("after", &cursor),
+                ("as_of", "2000-01-01T00:00:00.000Z"),
+            ],
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_problem(
+        list_response(&inbox_path, &server, &alice, &[("view", "inbox")]).await,
+        StatusCode::FORBIDDEN,
+        "caller.browser_only",
+    )
+    .await;
+    assert_problem(
+        web_inbox_response(
+            &server,
+            &web,
+            "/v1/namespaces/other/requests",
+            &[("view", "inbox")],
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    server.stop().await;
 }
 
 #[tokio::test]

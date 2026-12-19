@@ -241,6 +241,29 @@ pub struct KnowledgeProposal {
     pub created_at: i64,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestState {
+    Open,
+    Resolved,
+    Stale,
+    Withdrawn,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RequestAsker {
+    Agent {
+        id: String,
+        name: String,
+        sponsor: String,
+    },
+    Person {
+        id: String,
+        name: String,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestListItem {
@@ -262,6 +285,9 @@ pub struct PersonRequestListItem {
     pub id: String,
     pub key: Option<String>,
     pub status: PersonRequestStatus,
+    pub state: RequestState,
+    pub asker: RequestAsker,
+    pub asked_at: i64,
     pub requested_by: String,
     pub requester_agent_id: Option<String>,
     pub requester_agent_name: Option<String>,
@@ -517,15 +543,20 @@ impl RequestProjection<'_> {
                 !caller.is_agent() && join.waiting_on.iter().any(|id| id == caller.person_id())
             })
         });
+        let state = request_state(row)?;
+        let asker = self.asker(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
             reason: row.reason.clone(),
             agent_join: admission,
-            decisions: self.parent_decisions(row, may_decide),
+            decisions: self.parent_decisions(row, may_decide, &proposals),
             words: request_words(row)?,
             resolution: self.resolution(row)?,
-            receipts: row.requester_agent_id.map(|_| RequestReceipts {
-                picked_up_at: row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))),
+            receipts: Some(RequestReceipts {
+                picked_up_at: row
+                    .requester_agent_id
+                    .and(row.picked_up_at)
+                    .map(|at| ApiTime(at.with_timezone(&Utc))),
                 addressed: None,
             }),
             hold: self.hold(row)?,
@@ -540,6 +571,9 @@ impl RequestProjection<'_> {
                 .number
                 .map(|number| format_key(KeyKind::Request, number)),
             status: PersonRequestStatus::try_from(row.status.as_str())?,
+            state,
+            asker,
+            asked_at: wire_time(row.created_at),
             requested_by: person_name(self.names, row.requested_by)?,
             requester_agent_id: row.requester_agent_id.map(|id| id.to_string()),
             requester_agent_name: row
@@ -550,6 +584,20 @@ impl RequestProjection<'_> {
             proposals,
             assignments: history,
             created_at: wire_time(row.created_at),
+        })
+    }
+
+    fn asker(&self, row: &space_person_request::Model) -> Result<RequestAsker, PersonRequestError> {
+        Ok(match row.requester_agent_id {
+            Some(id) => RequestAsker::Agent {
+                id: id.to_string(),
+                name: self.agents.get(&id).cloned().unwrap_or_default(),
+                sponsor: row.requested_by.to_string(),
+            },
+            None => RequestAsker::Person {
+                id: row.requested_by.to_string(),
+                name: person_name(self.names, row.requested_by)?,
+            },
         })
     }
 
@@ -580,11 +628,18 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
         may_decide: bool,
+        proposals: &[KnowledgeProposal],
     ) -> Vec<RequestDecision> {
         if row.status != "pending" {
             Vec::new()
         } else if row.kind == "result" {
             self.result_decisions(row)
+        } else if row.kind == "knowledge" {
+            proposals
+                .iter()
+                .filter(|proposal| proposal.status == PersonRequestStatus::Pending)
+                .flat_map(|proposal| proposal.decisions.clone())
+                .collect()
         } else if may_decide {
             [
                 agent_join_decision(row, "ok_agent", "Approve"),
@@ -655,6 +710,16 @@ impl RequestProjection<'_> {
                     title: target.title,
                     version: Some(1),
                 });
+        }
+        if row.kind == "agent_join" {
+            return row.requester_agent_id.map(|id| PersonRequestEntry {
+                kind: "agent".into(),
+                id: id.to_string(),
+                key: None,
+                path: String::new(),
+                title: self.agents.get(&id).cloned().unwrap_or_default(),
+                version: Some(1),
+            });
         }
         if matches!(row.kind.as_str(), "question" | "approval" | "result") {
             row.from_task_id
@@ -1064,6 +1129,17 @@ impl RequestProjection<'_> {
     }
 }
 
+fn request_state(row: &space_person_request::Model) -> Result<RequestState, PersonRequestError> {
+    Ok(match PersonRequestStatus::try_from(row.status.as_str())? {
+        PersonRequestStatus::Pending => RequestState::Open,
+        PersonRequestStatus::Approved
+        | PersonRequestStatus::Rejected
+        | PersonRequestStatus::Resolved => RequestState::Resolved,
+        PersonRequestStatus::Withdrawn => RequestState::Withdrawn,
+        PersonRequestStatus::Stale => RequestState::Stale,
+    })
+}
+
 fn person_name(names: &HashMap<String, String>, id: Uuid) -> Result<String, PersonRequestError> {
     names
         .get(&id.to_string())
@@ -1457,7 +1533,7 @@ fn proposal_target(entry: &entry::Model) -> PersonRequestEntry {
         key: Some(format_key(KeyKind::Knowledge, entry.number)),
         path: entry.path.clone(),
         title: super::knowledge::resolved_display_name(entry),
-        version: entry.latest_version,
+        version: entry.latest_version.or(Some(1)),
     }
 }
 

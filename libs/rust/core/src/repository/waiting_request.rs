@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::serde::ts_milliseconds;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, NullOrdering, Order, Query, SimpleExpr};
 use sea_orm::{
@@ -20,7 +20,7 @@ use crate::entity::{
     space_knowledge_proposal as proposal, space_request_assignment as assignment,
     space_request_hold as hold, space_slug,
 };
-use crate::{WaitingRequestOrder, WaitingRequestView};
+use crate::{InboxOrder, WaitingRequestOrder, WaitingRequestView};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -53,6 +53,13 @@ pub(crate) struct WaitingAfter {
     // Agent positions need database precision; serialized person cursors use milliseconds.
     #[serde(with = "ts_milliseconds")]
     pub created_at: DateTime<Utc>,
+    pub id: Uuid,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct InboxAfter {
+    pub as_of: i64,
+    pub at: DateTime<Utc>,
     pub id: Uuid,
 }
 
@@ -446,25 +453,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .add(Condition::all().add(same).add(position)))
     }
 
-    pub async fn resolved(
-        &self,
-        selection: &WaitingSelection<'_>,
-        cutoff: i64,
-        limit: Option<u64>,
-    ) -> Result<Vec<Model>, DbErr> {
-        let mut deadline = expired_holds(self.now);
-        deadline
-            .clear_selects()
-            .column(hold::Column::DeadlineAt)
-            .and_where(
-                Expr::col((hold::Entity, hold::Column::RequestId)).equals((Entity, Column::Id)),
-            );
-        let decided_at: SimpleExpr = Expr::case(
-            Column::Status.eq("pending"),
-            SimpleExpr::SubQuery(None, Box::new(deadline.into())),
-        )
-        .finally(Expr::col((Entity, Column::DecidedAt)))
-        .into();
+    fn waited_on_person(&self) -> Condition {
         let history = Query::select()
             .expr(Expr::val(1))
             .from(assignment::Entity)
@@ -478,20 +467,133 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                     .add(assignment::Column::ToPersonId.eq(stored_id(self.person))),
             )
             .to_owned();
+        Condition::any()
+            .add(Column::WaitsOn.eq(stored_id(self.person)))
+            .add(Expr::exists(history))
+            .add(self.approval(false))
+    }
+
+    pub async fn resolved(
+        &self,
+        selection: &WaitingSelection<'_>,
+        cutoff: i64,
+        limit: Option<u64>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let decided_at = effective_decided_at(self.now);
         self.selected(selection)
             .filter(Expr::expr(effective_request_status(self.now)).eq("resolved"))
             .filter(Expr::expr(decided_at.clone()).gte(stored_time(cutoff)?))
-            .filter(
-                Condition::any()
-                    .add(Column::WaitsOn.eq(stored_id(self.person)))
-                    .add(Expr::exists(history))
-                    .add(self.approval(false)),
-            )
+            .filter(self.waited_on_person())
             .order_by_desc(decided_at)
             .order_by_desc(Column::Id)
             .limit(limit)
             .all(self.connection)
             .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "one page query keeps its as-of place and order explicit"
+    )]
+    pub async fn inbox_page(
+        &self,
+        selection: &WaitingSelection<'_>,
+        order: InboxOrder,
+        as_of: DateTime<Utc>,
+        after: Option<&InboxAfter>,
+        limit: u64,
+    ) -> Result<Vec<(Model, DateTimeWithTimeZone)>, DbErr> {
+        let status = effective_request_status(self.now);
+        let decided = effective_decided_at(self.now);
+        let shown_at: SimpleExpr = Expr::case(
+            Expr::expr(status.clone())
+                .eq("resolved")
+                .and(Expr::expr(decided.clone()).lte(as_of)),
+            Expr::expr(decided.clone()),
+        )
+        .finally(Expr::col((Entity, Column::CreatedAt)))
+        .into();
+        let cutoff = as_of - Duration::days(90);
+        let mut query = self
+            .selected(selection)
+            .filter(Column::CreatedAt.lte(as_of))
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(Expr::expr(status.clone()).eq("pending"))
+                            .add(self.waiting()),
+                    )
+                    .add(
+                        Condition::all()
+                            .add(Expr::expr(status).eq("resolved"))
+                            .add(Expr::expr(decided).gte(cutoff))
+                            .add(self.waited_on_person()),
+                    ),
+            );
+        if let Some(after) = after {
+            query = query.filter(inbox_after(order, shown_at.clone(), after));
+        }
+        query = match order {
+            InboxOrder::Newest => query
+                .order_by(shown_at.clone(), Order::Desc)
+                .order_by(Column::Id, Order::Desc),
+            InboxOrder::Oldest => query
+                .order_by(shown_at.clone(), Order::Asc)
+                .order_by(Column::Id, Order::Asc),
+        };
+        let ids = query
+            .select_only()
+            .column(Column::Id)
+            .expr_as(shown_at, "shown_at")
+            .limit(limit)
+            .into_tuple::<(Uuid, DateTimeWithTimeZone)>()
+            .all(self.connection)
+            .await?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted: Vec<Uuid> = ids.iter().map(|(id, _)| *id).collect();
+        let models = Entity::find()
+            .filter(Column::Id.is_in(wanted))
+            .all(self.connection)
+            .await?;
+        let mut by_id: HashMap<Uuid, Model> =
+            models.into_iter().map(|model| (model.id, model)).collect();
+        let mut page = Vec::with_capacity(ids.len());
+        for (id, shown_at) in ids {
+            if let Some(model) = by_id.remove(&id) {
+                page.push((model, shown_at));
+            }
+        }
+        Ok(page)
+    }
+}
+
+fn effective_decided_at(now: DateTime<Utc>) -> SimpleExpr {
+    let mut deadline = expired_holds(now);
+    deadline
+        .clear_selects()
+        .column(hold::Column::DeadlineAt)
+        .and_where(Expr::col((hold::Entity, hold::Column::RequestId)).equals((Entity, Column::Id)));
+    Expr::case(
+        Column::Status.eq("pending"),
+        SimpleExpr::SubQuery(None, Box::new(deadline.into())),
+    )
+    .finally(Expr::col((Entity, Column::DecidedAt)))
+    .into()
+}
+
+fn inbox_after(order: InboxOrder, shown_at: SimpleExpr, after: &InboxAfter) -> Condition {
+    let same_time = Condition::all().add(Expr::expr(shown_at.clone()).eq(after.at));
+    match order {
+        InboxOrder::Newest => Condition::any()
+            .add(Expr::expr(shown_at).lt(after.at))
+            .add(same_time.add(Column::Id.lt(after.id))),
+        InboxOrder::Oldest => Condition::any()
+            .add(Expr::expr(shown_at).gt(after.at))
+            .add(same_time.add(Column::Id.gt(after.id))),
     }
 }
 
