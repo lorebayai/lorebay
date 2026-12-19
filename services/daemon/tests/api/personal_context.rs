@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, create_space,
-    namespace_space_path,
+    exchange_client_with, list_page, named_agent_id, namespace_space_path,
 };
 
 fn pc_path() -> String {
@@ -114,6 +114,36 @@ async fn setup() -> (Server, Value, Value) {
     (server, owner, agent)
 }
 
+async fn pending_agent(server: &Server, owner: &Value) -> Value {
+    let patched = server
+        .internal(Method::PATCH, &namespace_space_path("team"), "127.0.0.1")
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .json(&json!({"agent_ok": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(patched.status(), StatusCode::OK);
+    let client = server.register_client("Pending agent").await;
+    let tokens = exchange_client_with(server, &client, owner, REDIRECT_URI, Some(false)).await;
+    let prompt = list_page(
+        server,
+        owner,
+        &format!("{}/join-prompt?tool=other", namespace_space_path("team")),
+        &[],
+    )
+    .await;
+    let joined = server
+        .json(
+            Method::POST,
+            &format!("{}/join", namespace_space_path("team")),
+            json!({"name": "Pending agent", "code": prompt["join_code"]}),
+            Some(tokens["access_token"].as_str().unwrap()),
+        )
+        .await;
+    assert_eq!(joined.status(), StatusCode::ACCEPTED);
+    tokens
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -155,6 +185,17 @@ async fn personal_context_routes_serve_a_person_and_their_agent() {
     assert_eq!(proposed.status(), StatusCode::CREATED);
     let proposed: Value = proposed.json().await.unwrap();
     let proposal = proposed["proposal"]["id"].as_str().unwrap().to_owned();
+    let second_agent = authorize_for(&server, &owner, "Second agent").await;
+    let seen = agent_call(&server, &second_agent, Method::GET, &pc, Value::Null).await;
+    assert_eq!(seen.status(), StatusCode::OK);
+    let seen: Value = seen.json().await.unwrap();
+    let text = seen["text"].as_str().unwrap();
+    assert!(
+        text.contains("line one"),
+        "second agent sees saved lines: {seen}"
+    );
+    assert!(!seen.to_string().contains("agent suggestion one"));
+    assert!(seen.get("proposals").is_none());
     let approved = person(
         &server,
         &owner,
@@ -287,6 +328,94 @@ async fn personal_context_routes_serve_a_person_and_their_agent() {
     let (body, _) = problem_body(item, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
     assert_eq!(body["errors"][0]["field"], "Idempotency-Item");
     assert_eq!(body["errors"][0]["code"], "not_allowed");
+    assert_problem(
+        send_person(&server, &owner, Method::PATCH, &pc, &[], json!({})).await,
+        StatusCode::METHOD_NOT_ALLOWED,
+        "validation.method_not_allowed",
+    )
+    .await;
+    let unsupported = assert_private(
+        server
+            .internal(Method::POST, &pc, "127.0.0.1")
+            .bearer_auth(owner["access_token"].as_str().unwrap())
+            .body("{}")
+            .send()
+            .await
+            .unwrap(),
+    );
+    assert_problem(
+        unsupported,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "validation.unsupported_media_type",
+    )
+    .await;
+    let pending = pending_agent(&server, &owner).await;
+    assert_problem(
+        agent_call(&server, &pending, Method::GET, &pc, Value::Null).await,
+        StatusCode::FORBIDDEN,
+        "agent.join_waiting",
+    )
+    .await;
+    let reset = server
+        .internal(Method::PATCH, &namespace_space_path("team"), "127.0.0.1")
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .json(&json!({"agent_ok": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reset.status(), StatusCode::OK);
+    let second_id = named_agent_id(&server, &second_agent).await;
+    let removed = server
+        .internal(
+            Method::DELETE,
+            &format!("{}/agents/{second_id}", namespace_space_path("team")),
+            "127.0.0.1",
+        )
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .json(&json!({"confirm": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert_problem(
+        agent_call(&server, &second_agent, Method::GET, &pc, Value::Null).await,
+        StatusCode::FORBIDDEN,
+        "agent.disconnected",
+    )
+    .await;
+    let limited = authorize_for(&server, &owner, "Limited agent").await;
+    let current = agent_call(&server, &limited, Method::GET, &pc, Value::Null).await;
+    let current: Value = current.json().await.unwrap();
+    let mut revision = current["revision"].as_str().unwrap().to_owned();
+    let mut limited_response = None;
+    for index in 0..=lorebay_core::AGENT_WRITE_LIMIT {
+        let response = agent_call(
+            &server,
+            &limited,
+            Method::POST,
+            &pc,
+            json!({"revision": revision, "text": format!("limit-{index}")}),
+        )
+        .await;
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            limited_response = Some(response);
+            break;
+        }
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = response.json().await.unwrap();
+        revision = body["revision"].as_str().unwrap().to_owned();
+    }
+    let limited_response = limited_response.expect("agent write limit reached");
+    assert!(
+        limited_response.headers().get("retry-after").is_some(),
+        "429 carries Retry-After"
+    );
+    assert_problem(
+        limited_response,
+        StatusCode::TOO_MANY_REQUESTS,
+        "agent.too_many_writes",
+    )
+    .await;
     server.stop().await;
 }
 
