@@ -113,6 +113,7 @@ type SentenceProps = {
     activeRevision: string;
     activeGoalVersion: number;
     onApprove: (approval: ProposalApproval) => void;
+    onEdit?: () => void;
     onDecline: () => void;
   };
 };
@@ -223,6 +224,17 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
             {approvalLabel(approval.version)}
           </Button>
         </span>
+        {variant === "phone" && (
+          <span inert={!actions}>
+            <Button
+              variant="ghost"
+              disabled={!active}
+              onClick={actions?.onEdit}
+            >
+              Edit, then approve
+            </Button>
+          </span>
+        )}
         <span inert={!actions}>
           <Button
             variant="ghost"
@@ -233,7 +245,6 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
           </Button>
         </span>
       </div>
-      {variant === "phone" && <p className={styles.meta}>Edit on a computer</p>}
     </Card>
   );
 }

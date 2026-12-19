@@ -8,14 +8,16 @@ Review opens the change card from Waiting on you. The word-level
 redline marks removed and added text. The effect line shows which
 findings clear, and Preview as approved shows the resulting goal status
 and check pips. A reworded check takes approval on the web. An open card
-flags a revision. On a phone, Edit, then approve gives “Edit on a
-computer”.
+flags a revision. On a phone, the card fills the screen, and Edit, then
+approve opens the deadline and wording in place, with Approve with your edits
+and Cancel stacked at the foot.
 
 Stories in Storybook
 
 - A change waiting for the owner
 - Revised change
 - A change waiting for the owner, on a phone
+- A change in its edit, on a phone
 
 ## A stale change
 

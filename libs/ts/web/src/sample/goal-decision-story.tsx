@@ -8,7 +8,6 @@ import { everySurface } from "./frame";
 import { copyText } from "../shell/copy-text";
 
 import { AgentMark } from "@lorebay/ui/agent-mark";
-import { Button } from "@lorebay/ui/button";
 import { agent, world } from "@lorebay/ui/story-data";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { ChangeCardView } from "../views/spaces/goals/change-card/change-card-view";
@@ -195,22 +194,6 @@ export function GoalDecisionStory({
   ];
 
   if (create || dialog?.kind === "edit") {
-    if (phone && dialog?.kind === "edit")
-      return (
-        <DecisionShell
-          title="Edit on a computer"
-          context={context}
-          phone
-          onClose={onClose}
-          actions={
-            <Button size="touch" onClick={onClose}>
-              Done
-            </Button>
-          }
-        >
-          <p>Open this goal on a computer to edit its terms.</p>
-        </DecisionShell>
-      );
     const close = () => {
       onClose();
     };

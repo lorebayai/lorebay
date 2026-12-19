@@ -319,6 +319,39 @@ export const ProposedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ProposedDecisionPhone: Story = {
+  name: "A proposed goal · decision on a phone",
+  args: { state: "proposed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Review" }));
+    await expect(
+      await page.findByRole("button", { name: "Approve" }),
+    ).toBeInTheDocument();
+    await expect(
+      await page.findByRole("button", { name: "Edit" }),
+    ).toBeInTheDocument();
+    await expect(
+      await page.findByRole("button", { name: "Decline…" }),
+    ).toBeInTheDocument();
+  },
+};
+
+export const ProposedEditPhone: Story = {
+  name: "A proposed goal · Edit on a phone",
+  args: { state: "proposed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Review" }));
+    await userEvent.click(await page.findByRole("button", { name: "Edit" }));
+    await expect(
+      await page.findByRole("dialog", { name: "Edit goal" }),
+    ).toBeInTheDocument();
+  },
+};
+
 export const ProposedOther: Story = {
   name: "Another reader",
   args: { state: "proposed-other" },
@@ -540,7 +573,7 @@ export const EditDialog: Story = {
   args: { state: "edit-dialog" },
 };
 
-export const EditDialogPhone: Story = {
+export const EditGoalPhone: Story = {
   name: "Edit goal on a phone",
   args: { state: "edit-dialog", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },

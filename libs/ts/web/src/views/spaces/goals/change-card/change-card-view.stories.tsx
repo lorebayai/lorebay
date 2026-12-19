@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, within } from "storybook/test";
 import { GoalStory } from "../../../../sample/goal-story";
 
 const meta = {
@@ -19,6 +20,21 @@ export const ChangeFreshPhone: Story = {
   name: "A change waiting for the owner, on a phone",
   args: { state: "change-fresh", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ChangeEditPhone: Story = {
+  name: "A change in its edit, on a phone",
+  args: { state: "change-fresh", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Edit, then approve" }),
+    );
+    await expect(
+      await page.findByRole("textbox", { name: "New wording" }),
+    ).toBeInTheDocument();
+  },
 };
 
 export const ChangeStale: Story = {

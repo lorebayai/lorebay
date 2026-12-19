@@ -920,11 +920,7 @@ function GoalRecordStory({
           >
             Approve
           </Button>
-          {!phone ? (
-            <Button onClick={show("edit")}>Edit</Button>
-          ) : (
-            <small>Edit on a computer</small>
-          )}
+          <Button onClick={show("edit")}>Edit</Button>
           <Button
             data-decline-proposal=""
             onClick={() => {
@@ -1189,10 +1185,10 @@ function GoalRecordStory({
           },
         ]
       : []),
-    ...(canEditTerms && (!phone || (record && proposed))
+    ...(canEditTerms
       ? [
           {
-            label: phone ? "Edit on a computer" : "Edit goal",
+            label: "Edit goal",
             run: show("edit"),
           },
         ]
@@ -1293,7 +1289,7 @@ function GoalRecordStory({
       }}
       onSave={(next) => {
         if (record) {
-          if (!canEditTerms || phone) return;
+          if (!canEditTerms) return;
           termsOwner?.save(record.href, next);
         } else
           setDraft((previous) => ({
