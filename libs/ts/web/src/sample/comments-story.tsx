@@ -109,7 +109,6 @@ function StoryPage({
   const [resultFile, setResultFile] = useState<string>();
   const [preview, setPreview] = useState<string | null>(null);
   const [chapter, setChapter] = useState<number>();
-  const [fileCommentsOpen, setFileCommentsOpen] = useState(false);
   const [shortcuts, setShortcuts] = useState(true);
   const readingLocation =
     (state === "unavailable" || state === "hidden-link") && wentBack;
@@ -311,7 +310,6 @@ function StoryPage({
           reading={earlier.reading}
           content={{ ...task.content, history: undefined }}
           fileComments={state === "passage-notes" ? task.fileComments : []}
-          showComments={fileCommentsOpen}
           tab={tab}
           onTabChange={setTab}
           resultFile={resultFile}
@@ -327,7 +325,6 @@ function StoryPage({
           onStepUpChange={noop}
           onDecisionOpenChange={noop}
           onDialogChange={noop}
-          onShowCommentsChange={setFileCommentsOpen}
           onTest={noop}
           onReview={noop}
           onCancel={noop}

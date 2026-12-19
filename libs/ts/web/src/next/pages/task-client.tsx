@@ -418,6 +418,7 @@ export function TaskClient({
         stale={Boolean(staleVersion)}
         staleFromVersion={staleVersion?.fromVersion}
         reviewers={[]}
+        // TODO(#1081): serve the result's text and each note's passage
         documents={[]}
         planSheet=""
         previewFile={previewFile}
@@ -435,7 +436,6 @@ export function TaskClient({
           review.clearError();
           if (next !== null) review.clearDecidedNow();
         }}
-        onShowCommentsChange={noop}
         onStepUpChange={noop}
         onLatest={() => {
           review.clearCheckRecovery();

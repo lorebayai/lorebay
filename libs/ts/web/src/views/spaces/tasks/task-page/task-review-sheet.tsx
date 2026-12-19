@@ -44,7 +44,7 @@ export function TaskReviewSheet({ onClose, ...task }: TaskReviewSheetProps) {
           </DrawerTitle>
           <IconButton icon={X} label="Close" onClick={onClose} />
         </header>
-        <TaskPageView {...task} layout={phone ? "sheet" : "page"} />
+        <TaskPageView {...task} layout="sheet" />
       </DrawerContent>
     </Drawer>
   );

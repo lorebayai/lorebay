@@ -1,0 +1,105 @@
+.result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.result[data-phone] {
+  gap: var(--space-xs);
+}
+
+.filesRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-xs) var(--space-md);
+  align-items: end;
+  min-inline-size: 0;
+}
+
+.filesRow > :not(:first-child) {
+  margin-block-end: var(--space-2xs);
+}
+
+.panel {
+  min-inline-size: 0;
+}
+
+.chip {
+  min-block-size: var(--space-target-touch);
+}
+
+.asks {
+  min-block-size: var(--space-control-md);
+  padding-inline: var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+.asks:hover {
+  background: var(--color-surface-hover);
+}
+
+.asks:active {
+  background: var(--color-surface-sunken);
+}
+
+.asks[data-phone] {
+  min-block-size: var(--space-target-touch);
+}
+
+.modeLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.modeLine button {
+  min-block-size: var(--space-target-touch);
+  transition: color var(--duration-fast) var(--easing-out);
+  padding-inline: var(--space-3xs);
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.modeLine button[aria-pressed="true"] {
+  color: var(--color-on-surface);
+  text-decoration: none;
+  cursor: default;
+}
+
+.agentLine {
+  min-inline-size: 0;
+}
+
+.thread {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding-block-start: var(--space-sm);
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+
+.thread h2 {
+  margin: 0;
+  font: var(--type-label-button);
+}
+
+.modeLine span {
+  margin-inline: var(--space-3xs);
+}

@@ -38,9 +38,9 @@ Story: Task page, waiting on a person.
 
 ## Task page, a result waiting for review
 
-T-19 opens Crew FAQ in Changes at Answer 4. The passage notes sit beside it. Waiting on you gives Tested (checked count and link to evidence) and the verdicts (`Accept version N`, `Request changes…`, `Decline…`) for an eligible decider, keeping the target version visible and showing acceptance rules when a Contributor's own agent produced the result. Request changes requires a single-line reason up to 2,000 characters and an optional tag; Decline requires a reason choice (or non-self `T-n` task key on duplicate). Earlier verdicts sit in Details.
+The result is the page. T-19 opens Crew FAQ in Changes, with one row of files above it: each file is a tab with its count of asks, and Changes | Whole file sits at the row's end. Harbor's asks sit in a 300px margin beside the passages they are about, each with the same number as the mark on its passage; where the column is narrower than 964px, they sit under their passage. Under the title, one review bar holds Harbor's line and how long ago it asked, the asks count, the checks summary and `Review`. The asks count brings the next ask into view and focuses it. `Review` opens one dialog with Tested and the verdicts (`Accept version N`, `Request changes…`, `Decline…`) for an eligible decider, keeping the target version visible and showing acceptance rules when a Contributor's own agent produced the result. Request changes requires a single-line reason up to 2,000 characters and an optional tag; Decline requires a reason choice (or non-self `T-n` task key on duplicate). Details and History sit at the end of the title row; Details opens a drawer with the record, reviewer notes, earlier verdicts and every file, and History opens How it got here.
 
-On a phone the side panel fills the screen, with Back to the list above the task, the dock opens Review at thumb reach, and closing a verdict restores focus to the updated status or task menu. In the side panel and in a narrow window at least 1100px tall, the decision is pinned under the task and a review longer than 30% of the window scrolls by itself there, between the question and the verdicts. In shorter narrow windows, the full review flows after Earlier changes and History.
+On a phone the page scrolls under the title, with the agent and the version above the files as chips. The notes sit under their passage, and the dock opens Review at thumb reach. Closing a verdict restores focus to the updated status or task menu. In the side panel the result reads in one narrow column and the decision is pinned under the task.
 
 Story: Task page, a result waiting for review.
 
@@ -48,9 +48,15 @@ Story: Task page, a result waiting for review.
 
 ## Check a Verified item
 
-Tested shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and None stated when empty. Check this opens from the row with its V-key shown on focus. Pass can reuse the item’s own usable evidence link or send a new link or note; Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and item so V-1 never carries across attempts.
+The checks summary (the pips and how many items were checked) opens Tested under it: a popover on a computer, a tall sheet on a phone. Tested shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and None stated when empty. Check this opens from the row with its V-key shown on focus, on the latest version only. Pass can reuse the item’s own usable evidence link or send a new link or note; Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and item so V-1 never carries across attempts.
 
 Story: Check a Verified item.
+
+## Tested from the review bar
+
+The checks summary in the review bar opens Tested in place, with the reader still in view behind it. A long list scrolls inside the popover.
+
+Story: Tested open · an item open.
 
 ## Request changes
 
@@ -60,7 +66,7 @@ Story: Request changes.
 
 ## Task page, delivered with no review
 
-Lark delivers the launch week summary to Elena. For a reader who may accept, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review`, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks).
+Lark delivers the launch week summary to Elena, and the summary is the page. Under the title, in place of the review bar, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review` to a reader who may accept, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks). The checks summary sits under the status line.
 
 Story: Task page, delivered with no review.
 
@@ -90,9 +96,15 @@ Story: Cancel a task.
 
 ## Phone, a result waiting for review
 
-Crew FAQ opens at the requested passage with the notes beneath it. The dock opens Review with Tested and the verdicts stacked at thumb reach.
+Crew FAQ opens with the agent, the version and the files as chips above the text. The ask sits under its passage and the checks summary sits in the line of facts. The dock opens Review with Tested and the verdicts stacked at thumb reach.
 
 Story: Phone, a result waiting for review.
+
+## Phone, a wide table
+
+A table wider than the screen scrolls inside its own frame and fades at the edge where more of it follows.
+
+Story: A done task with a Markdown result on a phone.
 
 ## Review as a Viewer
 

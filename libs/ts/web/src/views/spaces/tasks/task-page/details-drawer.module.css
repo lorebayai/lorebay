@@ -1,0 +1,42 @@
+.drawer {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  inline-size: min(480px, 100vw);
+  padding: var(--space-lg) var(--space-lg) 0;
+}
+
+.title {
+  margin: 0;
+  padding-inline-end: var(--space-2xl);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
+.context {
+  margin: var(--space-3xs) 0 var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.scroll {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block-end: var(--space-lg);
+}
+
+.body {
+  display: grid;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.body[data-phone] {
+  padding-block-end: var(--space-md);
+  overflow: auto;
+}
+
+.files {
+  min-inline-size: 0;
+}

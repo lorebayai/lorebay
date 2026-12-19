@@ -975,6 +975,7 @@ function projectDetails(result: TaskResult | null) {
     deadEnds: result.decisions
       .map((decision) => decision.dead_ends?.trim() ?? "")
       .filter(Boolean),
+    // TODO(#1081): serve the result's text and each note's passage
     notes: result.open.map(formatOpenNoteDetail),
   };
 }

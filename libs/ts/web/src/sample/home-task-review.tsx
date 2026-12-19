@@ -50,7 +50,6 @@ export function HomeTaskReview({
   const [resultFile, setResultFile] = useState<string>();
   const [chapter, setChapter] = useState<number>();
   const [dialog, setDialog] = useState<Verdict | null>(null);
-  const [showComments, setShowComments] = useState(false);
   const [tested, setTested] = useState(sample.tested);
   const { id: requestId, namespace, target, subject } = stepUpRecords.result;
   const { id: taskId, key: taskKey, spaceId } = sample.scene;
@@ -124,8 +123,6 @@ export function HomeTaskReview({
       onChapterChange={setChapter}
       dialog={dialog}
       onDialogChange={setDialog}
-      showComments={showComments}
-      onShowCommentsChange={setShowComments}
       onStepUpChange={() => undefined}
       navigate={onNavigate}
       onBack={onClose}

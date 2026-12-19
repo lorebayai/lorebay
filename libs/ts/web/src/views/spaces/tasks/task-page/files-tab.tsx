@@ -1,19 +1,20 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import { FileListRow, FileStatus } from "@lorebay/ui/file-list-row";
-import { FilePreview } from "@lorebay/ui/file-preview";
+import { FileListRow } from "@lorebay/ui/file-list-row";
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { fileDownload } from "./file-download";
 import {
-  fileKindName,
   fileWarning,
   sizeText,
   versionText,
   type FileRecord,
 } from "./files-model";
+import { FileCard } from "./file-card";
 import { HostText } from "./host-text";
+
+export { FileWarning } from "./file-card";
 import css from "./files-tab.module.css";
 
 function fileAction(file: FileRecord) {
@@ -36,30 +37,6 @@ const groups = [
   { id: "support", label: "Supporting" },
   { id: "links", label: "Links" },
 ] as const;
-
-export function FileWarning({ file }: { file?: FileRecord }) {
-  if (!file) return null;
-  const warning = fileWarning(file);
-  if (!warning) return null;
-  return file.hiddenRun ? (
-    <details>
-      <summary>
-        <FileStatus warning>{warning}</FileStatus>
-      </summary>
-      <p>
-        <q>{file.hiddenRun.words}</q>
-      </p>
-    </details>
-  ) : (
-    <FileStatus warning>{warning}</FileStatus>
-  );
-}
-
-function deletedText(version: number | undefined) {
-  return version === undefined
-    ? "File deleted"
-    : `File v${String(version)} deleted`;
-}
 
 function fileLine(file: FileRecord, groupVersion: number | undefined) {
   return [
@@ -266,55 +243,16 @@ export function FilesTab({
       data-phone={phone || undefined}
     >
       {file && (
-        <FilePreview
-          presentation="task"
-          id={file.id}
-          title={file.title}
-          metadata={
-            <>
-              {[fileKindName(file.kind), versionText(file), file.filename]
-                .filter(Boolean)
-                .join(" · ")}
-              {file.host && (
-                <>
-                  {" · "}
-                  <HostText host={file.host} />
-                </>
-              )}
-            </>
-          }
-          summary={file.summary}
-          notice={
-            <>
-              {file.mark && <FileStatus>{file.mark}</FileStatus>}
-              <FileWarning file={file} />
-            </>
-          }
-          sourceHref={file.url}
-          media={
-            file.asset && (file.kind === "image" || file.kind === "video")
-              ? { kind: file.kind, ...file.asset }
-              : undefined
-          }
-          document={file.document}
-          version={file.version}
-          unavailable={
-            file.tombstone
-              ? deletedText(file.version ?? version)
-              : file.preview === "scanning"
-                ? "Preparing preview"
-                : file.preview === "none"
-                  ? "No preview for this archive."
-                  : undefined
-          }
-          onDownload={fileDownload(file)}
+        <FileCard
+          file={file}
+          version={version}
+          phone={phone}
           onPrevious={() => {
             shift(-1);
           }}
           onNext={() => {
             shift(1);
           }}
-          phone={phone}
           onClose={() => {
             origin.current ??= file.id;
             onCloseFile();

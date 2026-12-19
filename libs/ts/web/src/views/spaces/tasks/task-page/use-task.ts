@@ -10,7 +10,11 @@ import {
   type RecordComments,
 } from "../../comments/comments-panel";
 import type { ResultVerdict as Verdict } from "../../requests/waiting-on-you/result-verdict";
-import type { Doc } from "@lorebay/ui/result-reader";
+import type {
+  Doc,
+  FileComment,
+  ReviewReading,
+} from "@lorebay/ui/result-reader";
 import {
   useEffect,
   useId,
@@ -29,7 +33,6 @@ import type { Ask, RequestPager, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
-import { resultTabs, shownTab } from "./result-tabs";
 import { requiresInboxHandoff } from "../../../../api/requests";
 import type { StepUpDecision } from "../../requests/step-up/model";
 import type {
@@ -55,10 +58,10 @@ import type {
   NowContent,
   PlannedContent,
 } from "./views";
-import type { FileComment, ReviewReading } from "./work";
 
 export type { ResultVerdict as Verdict } from "../../requests/waiting-on-you/result-verdict";
-export type TabId = "result" | "files" | "tested" | "details";
+/** The sections of a task that has no result yet. */
+export type TabId = "result" | "files" | "details";
 export type Mode = "ask" | "changes" | "decline" | "cancel" | "reviewers";
 export type SponsorQuestionTopic = "stop" | "quiet" | "retry" | "suggestion";
 export type SponsorQuestion = {
@@ -269,8 +272,10 @@ export interface TaskPageViewProps extends SceneNavigation {
     version: number;
     message: string;
   };
-  showComments?: boolean;
-  onShowCommentsChange: (open: boolean) => void;
+  /** Opens with the details drawer showing. */
+  initialDetails?: boolean;
+  /** Opens with the Tested items showing. */
+  initialTested?: boolean;
   verdict?: Verdict | null;
   verdictReason?: string;
   decidedNow?: boolean;
@@ -413,7 +418,6 @@ export function useTask(
     decidedNow = false,
     answerRecord: answer = null,
     stepUp = false,
-    showComments = false,
     decisionOpen = false,
   } = props;
   const [tight, setTight] = useState(false);
@@ -442,12 +446,10 @@ export function useTask(
     props.taskId,
     version,
   );
-  const tabs =
-    base.kind === "result" || base.kind === "delivered"
-      ? resultTabs(props, base.kind, Boolean(result))
-      : [];
+  const [detailsOpen, setDetailsOpen] = useState(props.initialDetails ?? false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const tab =
-    props.embedded || !tabs.length ? props.tab : shownTab(tabs, props.tab);
+    base.kind === "result" || base.kind === "delivered" ? "result" : props.tab;
   const writable = !!props.navigation.permissions?.has("write_content");
   const commentsReleased = isReleased("comments", props.navigation.released);
   const sourceComments =
@@ -571,7 +573,6 @@ export function useTask(
     if (next !== decisionOpen) clearVerdictError();
     props.onDecisionOpenChange(next);
   };
-  const setShowComments = props.onShowCommentsChange;
   const setTab = props.onTabChange;
   const canRequestReview =
     canAct &&
@@ -844,7 +845,6 @@ export function useTask(
 
   function openHistory(chapter: number) {
     setTab("result");
-    setShowComments(false);
     openDecision(false);
     setChapterToken((token) => token + 1);
     props.onChapterChange(chapter);
@@ -852,6 +852,7 @@ export function useTask(
 
   function latest() {
     props.onDialogChange(null);
+    setReviewOpen(false);
     setMode("ask");
     if (latestVersion !== undefined) props.onVersionChange(latestVersion);
     props.onLatest();
@@ -904,6 +905,7 @@ export function useTask(
     if (verdictDialog !== null && (changed || dialogBlocked)) {
       onDialogChange(null);
     }
+    if (reviewOpen && (changed || !canDecideResult)) setReviewOpen(false);
     const modeBlocked =
       !canDecideResult || (props.mode === "changes" && !canRequestChanges);
     if (
@@ -918,6 +920,7 @@ export function useTask(
     canAccept,
     canRequestChanges,
     verdictDialog,
+    reviewOpen,
     props.mode,
     onClearDecisionError,
     onDialogChange,
@@ -959,6 +962,7 @@ export function useTask(
       setMode("ask");
       openDecision(false);
       props.onDialogChange(null);
+      setReviewOpen(false);
     };
     const outcome = props.onVerdict(
       next,
@@ -1065,6 +1069,7 @@ export function useTask(
 
   function selectReadingFile(id: string, place?: string) {
     if (!hasResultDocument(id)) return;
+    props.onPreviewFileChange(null);
     props.onResultFileChange(id);
     setReadingRequest((prior) => ({
       id,
@@ -1075,13 +1080,13 @@ export function useTask(
 
   function openFilePreview(id: string) {
     props.onPreviewFileChange(id);
-    setTab("files");
+    if (base.kind !== "result" && base.kind !== "delivered") setTab("files");
   }
 
   function openResultFile({ id, place }: FileRecord) {
     props.onChapterChange(undefined);
     openDecision(false);
-    setShowComments(false);
+    setDetailsOpen(false);
     if (!hasResultDocument(id)) {
       openFilePreview(id);
       return;
@@ -1206,6 +1211,7 @@ export function useTask(
     },
     closeVerdictDialog: () => {
       props.onDialogChange(null);
+      setReviewOpen(false);
       setMode("ask");
     },
     decidedNow,
@@ -1285,8 +1291,15 @@ export function useTask(
     },
     undoable: held,
     tab,
-    tabs,
     setTab,
+    detailsOpen,
+    setDetailsOpen,
+    reviewOpen: reviewOpen && canDecideResult,
+    openReview: () => {
+      if (!canDecideResult) return;
+      setMode("ask");
+      setReviewOpen(true);
+    },
     previewFile,
     resultFile,
     hasResultDocument,
@@ -1326,8 +1339,6 @@ export function useTask(
       props.onTabChange("result");
       setCommentJump((current) => current + 1);
     },
-    showComments,
-    setShowComments,
     historyRequest,
     openHistory,
     closeHistory: () => {

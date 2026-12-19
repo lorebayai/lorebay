@@ -1332,6 +1332,7 @@ export function servedSample<T extends object>(
   returnReason?: string;
   returnTag?: string;
   initialCheck?: string;
+  initialTested?: boolean;
   initialTestedRow?: string;
   verifiedCount?: string;
   canRequestReview?: boolean;
@@ -1341,15 +1342,12 @@ export function servedSample<T extends object>(
   acceptanceAuthority?: string;
 } {
   if (!Object.hasOwn(servedScenes, state)) return sample;
-  const tab: TabId =
-    state === "served-links"
-      ? "files"
-      : state === "served-viewer" ||
-          state === "served-viewer-panel" ||
-          state === "served-empty-tested" ||
-          state === "served-check-error"
-        ? "tested"
-        : "result";
+  const tab: TabId = state === "served-links" ? "files" : "result";
+  const testedOpen =
+    state === "served-viewer" ||
+    state === "served-viewer-panel" ||
+    state === "served-empty-tested" ||
+    state === "served-check-error";
   const isViewer = state === "served-viewer" || state === "served-viewer-panel";
   const isPanel =
     state === "served-viewer-panel" || state === "served-panel-no-reviewer";
@@ -1371,6 +1369,7 @@ export function servedSample<T extends object>(
     returnTag: state === "served-rework" ? "Needs evidence" : undefined,
     tab,
     initialCheck: state === "served-check-error" ? "V-2" : undefined,
+    initialTested: testedOpen || undefined,
     initialTestedRow: state === "served-check-error" ? "V-2" : undefined,
     canAct:
       state === "served-check-error" ||

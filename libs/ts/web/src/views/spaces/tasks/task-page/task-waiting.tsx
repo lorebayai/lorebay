@@ -18,6 +18,9 @@ import { Mark, Name, useTaskActor } from "./frame";
 import { isAskForReader, isUnrequestedDelivery } from "./model";
 import { QuestionDetails } from "./request-details";
 import { Facts } from "./task-facts";
+import { AsksCount } from "./result-page";
+import { showsReviewBar } from "./review-bar";
+import { ChecksSummary } from "./tested-popover";
 import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
 import css from "./page.module.css";
@@ -416,6 +419,88 @@ export function currentAction(view: TaskView): WaitingAction | undefined {
       />
     ),
   };
+}
+
+function reviewBarAction(view: TaskView): WaitingAction | undefined {
+  const ask = view.decisionAsk;
+  if (!ask || ask.kind !== "verdict") return undefined;
+  return {
+    id: ask.id,
+    actor: <Mark name={ask.who} size="md" />,
+    title: ask.title,
+    heading: "Waiting on you",
+    short: ask.title,
+    subtitle: (
+      <>
+        <Name name={ask.who} label={ask.name} /> {ask.verb}
+        {ask.age ? ` · ${ask.age} ago` : null}
+      </>
+    ),
+    openLabel: "Review",
+    actions: (
+      <>
+        <AsksCount view={view} />
+        <ChecksSummary view={view} />
+        <Button
+          variant="primary"
+          size={view.buttonSize}
+          data-review-open=""
+          onClick={view.openReview}
+        >
+          Review
+        </Button>
+      </>
+    ),
+  };
+}
+
+/** What waits on the reader, in one row under the title, where a result is the page. */
+export function ReviewStrip({
+  view,
+  action,
+  receipt,
+  pager,
+  retry,
+}: {
+  view: TaskView;
+  action?: WaitingAction;
+  receipt?: DecisionReceipt;
+  pager?: ReactNode;
+  retry?: ReactNode;
+}) {
+  if (view.historyRequest) return null;
+  const bar = showsReviewBar(view) ? reviewBarAction(view) : undefined;
+  return (
+    <section className={css.strip} aria-label="Task decisions">
+      {view.taskConflictNotice && (
+        <WaitingNotice
+          heading={
+            view.requestOutcomeKind === "pending"
+              ? "Still waiting"
+              : "Already updated"
+          }
+        >
+          <OutcomeLine
+            outcome={{
+              kind: view.requestOutcomeKind ?? "refused",
+              message: view.taskConflictNotice,
+            }}
+          />
+        </WaitingNotice>
+      )}
+      <WaitingCard
+        action={bar ?? action}
+        receipt={receipt}
+        pager={pager}
+        animate={view.animateVerdict}
+        variant={bar ? "bar" : "card"}
+      />
+      {retry}
+      <NoReviewerCard view={view} />
+      <DeliveredActs view={view} />
+      <AcceptanceAuthorityNotice view={view} />
+    </section>
+  );
 }
 
 export function Side({

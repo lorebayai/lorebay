@@ -18,7 +18,7 @@ import { ArrowUpRight, ChevronRight, EyeOff } from "lucide-react";
 import type { FileRecord } from "./files-model";
 import { Pips, TaskLink } from "./frame";
 import { PinnedReview } from "./pinned-review";
-import { TestedRows } from "./tested-tab";
+import { TestedRows } from "./tested-popover";
 import { checkedWords, type TaskView } from "./use-task";
 import decisionCss from "./decision.module.css";
 import tabsCss from "./tabs.module.css";
@@ -251,25 +251,11 @@ function ReviewBody({
 function ReviewChecks(props: ReviewTested) {
   if ("summary" in props)
     return <ResultCard name="Tested" presentation="pips" {...props.summary} />;
-  const { view, compact, onLeave } = props;
+  const { view } = props;
   return (
     <>
       {view.tested.length ? (
-        compact ? (
-          <CompactTested view={view} />
-        ) : (
-          <button
-            type="button"
-            className={decisionCss.evidenceRow}
-            onClick={() => {
-              view.setTab("tested");
-              onLeave?.();
-            }}
-          >
-            <TestedLabel view={view} />
-            <Icon icon={ChevronRight} />
-          </button>
-        )
+        <CompactTested view={view} />
       ) : view.embedded ? (
         <p className={decisionCss.evidenceEmpty}>Tested · None stated</p>
       ) : (

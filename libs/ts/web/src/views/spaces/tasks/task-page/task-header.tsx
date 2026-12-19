@@ -3,9 +3,11 @@ import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { X } from "lucide-react";
 import { useRef } from "react";
 import { TaskAvailability } from "./edges";
-import { Named, TaskStatus } from "./frame";
+import { Mark, Name, Named, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
-import { TitleTools } from "./title-tools";
+import { isResultPage, showsReviewBar } from "./review-bar";
+import { ChecksSummary } from "./tested-popover";
+import { TitleTools, VersionSelect } from "./title-tools";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -85,6 +87,16 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         {!phone && <TitleTools view={view} />}
       </div>
       {closeFocusVerdicts && <TitleTools view={view} />}
+      {phone && isResultPage(view) && (
+        <div className={css.phoneFactsLine}>
+          <span className={css.phoneAgent}>
+            <Mark name={scene.agent} />
+            <Name name={scene.agent} />
+          </span>
+          <VersionSelect view={view} />
+          <ChecksSummary view={view} />
+        </div>
+      )}
       <TaskStatus
         scopeKey={view.selectedChoice ?? String(view.version)}
         scene={
@@ -95,6 +107,14 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
+      {!phone &&
+        isResultPage(view) &&
+        !view.historyRequest &&
+        !showsReviewBar(view) && (
+          <div className={css.checksLine}>
+            <ChecksSummary view={view} />
+          </div>
+        )}
       {(view.verdictConflict?.kind === "already_decided" ||
         (view.verdictConflict?.kind === "version_changed" &&
           !view.verdictDialog &&

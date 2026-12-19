@@ -2,6 +2,13 @@ import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@lorebay/ui/popover";
 import { Textarea } from "@lorebay/ui/textarea";
 import { Check, FileText, X } from "lucide-react";
 import {
@@ -30,6 +37,7 @@ import {
 import type { Tested, TestedOutcome } from "./model";
 import { Row, StaticRow, WhenAppeared } from "./tabs";
 import { checkedWords, type TaskView } from "./use-task";
+import tested from "./tested-popover.module.css";
 import css from "./tabs.module.css";
 
 const LINK_MAX_BYTES = 2048;
@@ -588,7 +596,7 @@ export function TestedRows({
   );
 }
 
-export function TestedTab({ view }: { view: TaskView }) {
+export function TestedContent({ view }: { view: TaskView }) {
   const recovery =
     view.checkRecovery &&
     (!view.canCheck || view.version !== view.checkRecovery.version)
@@ -620,14 +628,96 @@ export function TestedTab({ view }: { view: TaskView }) {
   return (
     <>
       {recoveryLine}
-      <p className={css.testedSummary}>
-        <span className={css.testedLabel}>Tested</span>
-        <span className={css.testedFigure}>
-          <Pips items={view.tested} />
-          <bdi>{view.verifiedCount ?? checkedWords(view.tested)}</bdi>
-        </span>
-      </p>
       <TestedRows key={`${view.taskId}:${String(view.version)}`} view={view} />
     </>
+  );
+}
+
+function checksWords(view: TaskView) {
+  return view.tested.length
+    ? (view.verifiedCount ?? checkedWords(view.tested))
+    : "None stated";
+}
+
+/** What Tested says in one line: the pips and how many items were checked. */
+export function ChecksSummary({
+  view,
+  className,
+}: {
+  view: TaskView;
+  className?: string;
+}) {
+  const words = checksWords(view);
+  const [open, setOpen] = useState(
+    Boolean(view.initialTested || view.initialCheck || view.initialTestedRow),
+  );
+  const summary = (
+    <span className={tested.body}>
+      {view.tested.length > 0 && <Pips items={view.tested} />}
+      <bdi>{words}</bdi>
+    </span>
+  );
+  const title = (
+    <span className={tested.title}>
+      <span>Tested</span>
+      <span className={tested.figure}>
+        {view.tested.length > 0 && <Pips items={view.tested} />}
+        {view.tested.length > 0 && <bdi>{words}</bdi>}
+      </span>
+    </span>
+  );
+  if (view.phone) {
+    return (
+      <>
+        <Button
+          variant="ghost"
+          size="touch"
+          className={[tested.summary, className].filter(Boolean).join(" ")}
+          aria-label={`Tested, ${words}`}
+          aria-haspopup="dialog"
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
+          {summary}
+        </Button>
+        <PhoneSheet open={open} onOpenChange={setOpen}>
+          <PhoneSheetContent
+            variant="question"
+            size="tall"
+            title="Tested"
+            context={view.tested.length > 0 ? words : undefined}
+            detail={
+              <div className={tested.sheet}>
+                <TestedContent view={view} />
+              </div>
+            }
+          >
+            {null}
+          </PhoneSheetContent>
+        </PhoneSheet>
+      </>
+    );
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen} presentation="popover">
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            className={[tested.summary, className].filter(Boolean).join(" ")}
+            aria-label={`Tested, ${words}`}
+          />
+        }
+      >
+        {summary}
+      </PopoverTrigger>
+      <PopoverContent align="end" className={tested.popover}>
+        <PopoverTitle className={tested.heading}>{title}</PopoverTitle>
+        <div className={tested.rows}>
+          <TestedContent view={view} />
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
