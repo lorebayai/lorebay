@@ -726,6 +726,112 @@ const servedFilesProps = projectTask(servedFilesTask, {
   placedNotes: servedFilesReading.placed,
 });
 
+const servedCodeText =
+  "export function uniqueUsers(rows: string[]): number {\n" +
+  "  const seen = new Set<string>();\n" +
+  "\n" +
+  "  for (const row of rows) seen.add(row);\n" +
+  "  return seen.size;\n" +
+  "}\n";
+const servedCsvText =
+  "id,name,note\n" +
+  '1,Ada,"first line\n' +
+  "\n" +
+  'second line"\n' +
+  '2,Ben,"plain note"\n';
+const servedPreResult = {
+  headline: "Wrote the import helper and its row sheet for review.",
+  deliverables: [
+    {
+      id: "code",
+      key: "F-1",
+      name: "T-83/unique-users.ts",
+      title: "Unique users helper",
+      kind: "code",
+      summary: "Counts each person once",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedCodeText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:20:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+    {
+      id: "rows",
+      key: "F-2",
+      name: "T-83/rows.csv",
+      title: "Import rows",
+      kind: "csv",
+      summary: "Rows for the import check",
+      role: "requested",
+      agent_id: "harbor",
+      agent_name: "Harbor",
+      size: servedCsvText.length,
+      version: 1,
+      scanned: true,
+      created_at: "2026-11-25T09:21:00Z",
+      completed_at: "2026-11-25T09:58:00Z",
+    },
+  ],
+  decisions: [],
+  verified: [],
+  open: [
+    {
+      kind: "note",
+      text: "Confirm the rows loop counts each person once.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "code", key: "F-1", name: "T-83/unique-users.ts" },
+        version: 1,
+        lines: { start: 4, end: 4 },
+        quote: "for (const row of rows) seen.add(row);",
+      },
+    },
+    {
+      kind: "note",
+      text: "Confirm the quoted note keeps both lines.",
+      if_happens: null,
+      checkpoint: null,
+      passage: {
+        file: { id: "rows", key: "F-2", name: "T-83/rows.csv" },
+        version: 1,
+        lines: { start: 2, end: 4 },
+        quote: "first line",
+      },
+    },
+  ],
+  next: null,
+  confidence: null,
+  empty_sections: [],
+} satisfies TaskResult;
+const servedPreTask = {
+  ...servedPassagesTask,
+  task_id: "0195e8c2-7a31-7b4e-9a55-6b7c2f3a4d14",
+  key: "T-83",
+  title: "Unique users helper and import rows for the launch",
+  result: servedPreResult,
+} satisfies TaskDetail;
+const servedPreReading = projectReading({
+  result: servedPreResult,
+  texts: new Map([
+    ["code:1", servedCodeText],
+    ["rows:1", servedCsvText],
+  ]),
+  agent: "Harbor",
+});
+const servedPreProps = projectTask(servedPreTask, {
+  reader: "elena",
+  space: { role: "owner" },
+  writable: true,
+  clock: { now: Date.parse("2026-11-25T10:15:00Z"), timeZone: "UTC" },
+  checkpoints: [],
+  result: servedPreResult,
+  placedNotes: servedPreReading.placed,
+});
+
 export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
   "served-links": doneScene,
@@ -756,6 +862,7 @@ export const servedScenes: Record<string, Scene> = {
   "served-own-party-contributor": ownPartyContributorScene,
   "served-passages": servedPassagesProps.scene,
   "served-passages-two-files": servedFilesProps.scene,
+  "served-passages-pre": servedPreProps.scene,
 };
 
 const doneMarkdown = `## What changed
@@ -1604,11 +1711,23 @@ export function servedSample<T extends object>(
   acceptanceAuthority?: string;
 } {
   if (!Object.hasOwn(servedScenes, state)) return sample;
-  if (state === "served-passages" || state === "served-passages-two-files") {
+  if (
+    state === "served-passages" ||
+    state === "served-passages-two-files" ||
+    state === "served-passages-pre"
+  ) {
     const props =
-      state === "served-passages" ? servedPassagesProps : servedFilesProps;
+      state === "served-passages"
+        ? servedPassagesProps
+        : state === "served-passages-two-files"
+          ? servedFilesProps
+          : servedPreProps;
     const reading =
-      state === "served-passages" ? servedPassagesReading : servedFilesReading;
+      state === "served-passages"
+        ? servedPassagesReading
+        : state === "served-passages-two-files"
+          ? servedFilesReading
+          : servedPreReading;
     return {
       ...sample,
       ...props,

@@ -318,6 +318,41 @@ export const ServedPassagesSecondFilePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ServedPreformatted: Story = {
+  name: "A result with a code file and a CSV file, served",
+  args: { state: "served-passages-pre" },
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const preBlocks = () => [
+      ...canvasElement.querySelectorAll<HTMLElement>("[data-block] pre"),
+    ];
+    await waitFor(async () => {
+      const blocks = preBlocks();
+      await expect(blocks).toHaveLength(1);
+      await expect(blocks[0]?.textContent).toContain(
+        "const seen = new Set<string>();\n\n  for (const row of rows) seen.add(row);",
+      );
+    });
+    await userEvent.click(canvas.getByRole("tab", { name: /Import rows/u }));
+    await waitFor(async () => {
+      await expect(
+        canvas.getByRole("region", { name: "Import rows" }),
+      ).toBeVisible();
+      const blocks = preBlocks();
+      await expect(blocks).toHaveLength(1);
+      await expect(blocks[0]?.textContent).toContain(
+        '1,Ada,"first line\n\nsecond line"',
+      );
+    });
+  },
+};
+
+export const ServedPreformattedPhone: Story = {
+  name: "A result with a code file and a CSV file, served on a phone",
+  args: { state: "served-passages-pre", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const DoneWithMarkdownResult: Story = {
   name: "A done task with a Markdown result",
   args: { state: "served-done" },

@@ -91,12 +91,26 @@ function markdownBlocks(text: string) {
 }
 
 function plainBlocks(file: DeliverableFile, text: string) {
-  const blocks: Block[] = [];
-  const starts: number[] = [];
   const lines = text
     .split("\n")
     .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
-  const pre = preformattedKinds.has(file.kind);
+  const content = lines.join("\n");
+  if (!content.trim()) return { blocks: [], starts: [] };
+  if (preformattedKinds.has(file.kind)) {
+    return {
+      blocks: [
+        {
+          id: "L1",
+          kind: "text" as const,
+          text: content,
+          pre: true,
+        },
+      ],
+      starts: [1],
+    };
+  }
+  const blocks: Block[] = [];
+  const starts: number[] = [];
   const literal = file.kind === "plain_text";
   let index = 0;
   while (index < lines.length) {
@@ -115,7 +129,7 @@ function plainBlocks(file: DeliverableFile, text: string) {
       id: `L${String(start)}`,
       kind: "text",
       text: run.join("\n"),
-      ...(pre ? { pre: true } : literal ? { literal: true } : {}),
+      ...(literal ? { literal: true } : {}),
     });
   }
   return { blocks, starts };
