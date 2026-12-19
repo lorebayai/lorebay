@@ -167,7 +167,12 @@ const refundChange = {
     title: refundPolicy.title,
   },
   proposals: [
-    { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+    {
+      decisions: [
+        { operation: "approve_knowledge" },
+        { operation: "decline_knowledge" },
+      ],
+    },
   ],
   decisions: [],
 } satisfies RequestRead;
@@ -201,9 +206,24 @@ export const knowledgeBatch = proposalNotice(
     waits_on: { id: "019ba8d1-c480-7c12-82c9-00197099da0a", name: dana.name },
     target: null,
     proposals: [
-      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
-      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
-      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+      {
+        decisions: [
+          { operation: "approve_knowledge" },
+          { operation: "decline_knowledge" },
+        ],
+      },
+      {
+        decisions: [
+          { operation: "approve_knowledge" },
+          { operation: "decline_knowledge" },
+        ],
+      },
+      {
+        decisions: [
+          { operation: "approve_knowledge" },
+          { operation: "decline_knowledge" },
+        ],
+      },
     ],
     decisions: [],
   },
@@ -224,8 +244,18 @@ export const unassignedKnowledgeBatch = proposalNotice(
     waits_on: null,
     target: null,
     proposals: [
-      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
-      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+      {
+        decisions: [
+          { operation: "approve_knowledge" },
+          { operation: "decline_knowledge" },
+        ],
+      },
+      {
+        decisions: [
+          { operation: "approve_knowledge" },
+          { operation: "decline_knowledge" },
+        ],
+      },
     ],
     decisions: [],
   },
@@ -254,7 +284,12 @@ export const longKnowledgeChange = proposalNotice(
       path: "policies/refunds/partner-orders-shipped-outside-the-eu-before-the-holiday-cutoff",
     },
     proposals: [
-      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+      {
+        decisions: [
+          { operation: "approve_knowledge" },
+          { operation: "decline_knowledge" },
+        ],
+      },
     ],
     decisions: [],
   },

@@ -40,6 +40,7 @@ cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
 cargo run -p lorebay-cli -- knowledge rule 'acme/team#K-1' --version 1 --rule true
 cargo run -p lorebay-cli -- knowledge rules --space acme/team --json
+cargo run -p lorebay-cli -- knowledge proposals --space acme/team --by folder
 cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
 cargo run -p lorebay-cli -- knowledge edit K-1 --space acme/team --content-file - --version 2 < guide.md
 cargo run -p lorebay-cli -- knowledge move K-1 --space acme/team --to deploy/production.md
@@ -82,13 +83,12 @@ live tool or prompts in a terminal (exit 2 otherwise). `--prompt-only` prints
 only the text to paste. Nothing is remembered. Agents join through HTTP/MCP,
 consent and approvals. `space rotate-join-code` leaves members connected;
 `space change --agent-ok` and `--agent-role` set future joins.
-Downloads save in `--to` (current dir); `--replace` overwrites. No file
-upload/delete/trash CLI. Knowledge targets take path/key/ID/ref; `--name`
-sets display name; `move --to` sets path; move/restore read current version.
-Edit/remove/Rule take `--version`; restore takes prior; `--rule false` unmarks.
-Contributors propose; Owners/Admins write directly; Rule approvals step up.
-`context` writes require `--revision`; prefer `--body-file -` (stdin) over
-`--text`, and `.lorebay` keeps only space/proposal IDs for private retries.
+Downloads save in `--to`; `--replace` overwrites; no file upload/delete/trash.
+Knowledge targets take path/key/ID/ref; `--name` sets name; `move --to` sets
+path; move/restore read current; Edit/remove/Rule use `--version`; restore
+takes prior; `--rule false` unmarks. Contributors propose; leads write;
+`proposals` lists open proposals; Rule approvals step up. `context` takes
+`--revision`; prefer `--body-file -`; `.lorebay` stores only IDs for retries.
 
 ## Configuration
 

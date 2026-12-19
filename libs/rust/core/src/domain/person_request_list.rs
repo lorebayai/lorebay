@@ -1248,7 +1248,7 @@ impl RequestProjection<'_> {
         let mut decisions = Vec::new();
         if child.status == "pending" && can_approve {
             decisions.push(proposal_decision(
-                "approve",
+                "approve_knowledge",
                 "Approve",
                 child,
                 hash,
@@ -1256,7 +1256,13 @@ impl RequestProjection<'_> {
             ));
         }
         if child.status == "pending" && can_decide {
-            decisions.push(proposal_decision("decline", "Decline", child, hash, false));
+            decisions.push(proposal_decision(
+                "decline_knowledge",
+                "Decline",
+                child,
+                hash,
+                false,
+            ));
         }
         decisions
     }
@@ -1826,14 +1832,14 @@ fn proposal_target(entry: &entry::Model) -> PersonRequestEntry {
     }
 }
 
-fn proposal_outdated(child: &proposal::Model, entry: &entry::Model) -> bool {
+pub(super) fn proposal_outdated(child: &proposal::Model, entry: &entry::Model) -> bool {
     child.action != "create"
         && (entry.latest_version != child.base_version
             || Some(&entry.path) != child.base_path.as_ref()
             || entry.display_name != child.base_display_name)
 }
 
-fn proposal_decision(
+pub(super) fn proposal_decision(
     operation: &str,
     label: &str,
     child: &proposal::Model,

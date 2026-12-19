@@ -600,7 +600,7 @@ async fn assert_request_decisions(server: &Server, alice: &Value, bob: &Value, r
     let own = submit(server, bob, creation("Bob-own")).await;
     assert_eq!(
         own["proposals"][0]["decisions"],
-        json!([{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"proposal":own["proposals"][0]["id"],"hash":own["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }])
+        json!([{ "operation":"decline_knowledge", "label":"Decline", "required_parts":[], "bound":{"proposal":own["proposals"][0]["id"],"hash":own["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }])
     );
     let agent = authorize_for(server, bob, "Reader").await;
     assert_eq!(

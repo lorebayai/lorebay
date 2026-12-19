@@ -6,16 +6,18 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_cancelled, assert_changed_history, assert_content_file_limits,
-    assert_foreign_knowledge_id, assert_history_pages, assert_key_deletion, assert_key_history,
-    assert_knowledge_error, assert_knowledge_prefix_pages, assert_other_content_sources,
-    assert_prior_knowledge_version, assert_rollback_content, assert_rollback_refusals,
-    assert_single_knowledge_entry, assert_success, assert_usage, assert_version_usage,
-    assert_viewer_reads_history, assert_viewer_reads_knowledge, body, confirm_deletion,
-    content_input, create, create_entry, knowledge_context, knowledge_json, knowledge_key,
-    list_items, output_args, pages, piped_yes, read_entry_version, rollback_second_version,
-    show_entry,
+    assert_foreign_knowledge_id, assert_history_pages, assert_json_error, assert_key_deletion,
+    assert_key_history, assert_knowledge_error, assert_knowledge_prefix_pages,
+    assert_other_content_sources, assert_prior_knowledge_version, assert_rollback_content,
+    assert_rollback_refusals, assert_single_knowledge_entry, assert_success, assert_usage,
+    assert_version_usage, assert_viewer_reads_history, assert_viewer_reads_knowledge, body,
+    confirm_deletion, content_input, create, create_entry, knowledge_context, knowledge_json,
+    knowledge_key, list_items, next_command, output_args, pages, piped_yes, read_entry_version,
+    request_key, rollback_second_version, run_in_home, run_list_hint, save_agent_credentials,
+    show_entry, space_path,
 };
 use crate::network::{Proxy, assert_rule_continuation};
+use reqwest::Method;
 
 #[tokio::test]
 async fn knowledge_write_then_show_prints_content() {
@@ -1052,4 +1054,116 @@ async fn assert_reserved_knowledge_target(server: &Server, space: &str) {
             }
         }
     }
+}
+
+async fn seed_cli_proposals(server: &Server, space: &str, count: usize) {
+    let creds = server.credentials();
+    let token = creds["access_token"].as_str();
+    let url = format!("{}/knowledge/propose", space_path(space));
+    for idx in 0..count {
+        let path = if idx == 0 {
+            "guides/deploy.md".to_owned()
+        } else {
+            format!("notes/item-{idx:02}.md")
+        };
+        let summary = if idx == 0 {
+            "Deploy\n\t\u{1b}[31m"
+        } else {
+            "Summary"
+        };
+        let _ = server
+            .json(
+                Method::POST,
+                &url,
+                json!({"proposals": [{"action": "create", "path": path, "summary": summary, "content": "Body"}]}),
+                token,
+            )
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
+    let (server, space) = knowledge_context().await;
+    seed_cli_proposals(&server, &space, 26).await;
+    let first = server
+        .run(&["knowledge", "proposals", "--space", &space, "--json"])
+        .await;
+    assert_success(&first);
+    assert_eq!(list_items(&first).len(), 26);
+    let hint = next_command(&first).unwrap();
+    let second = run_list_hint(&server, &hint).await;
+    assert_success(&second);
+    assert_eq!(list_items(&second).len(), 2);
+    assert!(next_command(&second).is_none());
+    let folder = server
+        .run(&[
+            "knowledge",
+            "proposals",
+            "--space",
+            &space,
+            "--by",
+            "folder",
+            "--folder",
+            "guides",
+        ])
+        .await;
+    assert_success(&folder);
+    let human = String::from_utf8(folder.stdout).unwrap();
+    assert!(human.contains("Guides (guides)") && human.contains("\\u{1b}[31m"));
+    assert!(!human.contains('\u{1b}'));
+    let batch = server
+        .run(&[
+            "knowledge",
+            "proposals",
+            "--space",
+            &space,
+            "--batch",
+            &request_key(1),
+            "--json",
+        ])
+        .await;
+    assert_success(&batch);
+    let proposal = &list_items(&batch)[0]["proposals"][0];
+    let id = proposal["id"].as_str().unwrap();
+    let hash = proposal["change"]["hash"].as_str().unwrap();
+    assert_success(
+        &server
+            .run(&[
+                "knowledge",
+                "approve",
+                id,
+                "--space",
+                &space,
+                "--hash",
+                hash,
+            ])
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn knowledge_proposals_refuses_outsider_and_agent() {
+    let (server, space) = knowledge_context().await;
+    server.login_as(SECOND_USERNAME).await;
+    let outsider = server
+        .run_as(
+            SECOND_USERNAME,
+            &["knowledge", "proposals", "--space", &space, "--json"],
+        )
+        .await;
+    assert_json_error(&outsider, 4, "not_found.generic");
+    let agent_home = save_agent_credentials(
+        &server,
+        "proposal-agent-home",
+        &server.agent("ProposalReader").await,
+    );
+    let agent = run_in_home(
+        &server,
+        &agent_home,
+        &["knowledge", "proposals", "--space", &space, "--json"],
+        None,
+    )
+    .await;
+    assert_json_error(&agent, 1, "caller.person_only");
 }

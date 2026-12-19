@@ -6,14 +6,14 @@ use crate::addressing::Space;
 use crate::args::{
     ContentOptions, DeclineReason, KnowledgeCommand as Command, KnowledgeEdits, Page,
 };
-use crate::constants::KNOWLEDGE_GROUP;
+use crate::constants::{CLI_USAGE, KNOWLEDGE_GROUP};
 use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 
-use super::{Listing, content, display_field, knowledge_rules, list_page};
+use super::{Listing, content, display_field, knowledge_proposals, knowledge_rules, list_page};
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
     match command {
@@ -30,7 +30,13 @@ pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
             text,
             hash,
         } => decline_proposal(store, (space, proposal), hash, (reason, duplicate_of, text)).await,
+        Command::Proposals(options) => knowledge_proposals::list(store, options).await,
+        command => run_entry_command(command, store).await,
+    }
+}
 
+async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
+    match command {
         Command::Edit {
             space,
             entry,
@@ -74,6 +80,9 @@ pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
             entry,
             version,
         } => show(store, space.as_deref(), &entry, version).await,
+        Command::Approve { .. } | Command::Decline { .. } | Command::Proposals(_) => {
+            Err(Failure::local(CLI_USAGE, "Unexpected knowledge command."))
+        }
     }
 }
 

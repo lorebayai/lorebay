@@ -450,10 +450,16 @@ export function TaskLiveView(props: TaskLiveViewProps) {
   const candidate = scene.proposal;
   const knowledge = candidate?.knowledge;
   const reviewedProposal = knowledge && matchedKnowledgeProposal(knowledge);
-  const knowledgeHref = (href?: string) =>
-    allowedRouteHref(base, navigation, href, ["knowledge", "knowledge_link"], {
-      spaceId,
-    });
+  const knowledgeHref = (href?: string | null) =>
+    allowedRouteHref(
+      base,
+      navigation,
+      href ?? undefined,
+      ["knowledge", "knowledge_link"],
+      {
+        spaceId,
+      },
+    );
   const proposalHref =
     knowledgeHref(reviewedProposal?.entry.short_link) ??
     knowledgeHref(candidate?.targetHref);

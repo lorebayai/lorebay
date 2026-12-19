@@ -35,6 +35,7 @@ use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 use crate::times::{api_time, optional_time};
 
+pub(crate) use proposals::{__path_list_proposals, list_proposals};
 pub(crate) use rules::{__path_list_rules, __path_rule, list_rules, rule};
 
 // Requests also name a target entry; the envelope allowance covers field names and metadata.
@@ -833,6 +834,12 @@ pub(crate) async fn move_entry<S: WebApiState>(
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals",
+            get(list_proposals::<S>).fallback(async |request: Request| {
+                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+            }),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/rules",
             get(list_rules::<S>).fallback(async |request: Request| {
                 method_refusal(request.uri().path(), request.method(), "GET, HEAD")
@@ -1308,4 +1315,5 @@ const ENTRY_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{
 const RESTORE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore";
 const MOVE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move";
 
+mod proposals;
 mod rules;

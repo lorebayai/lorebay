@@ -124,7 +124,7 @@ pub(crate) fn display_value(value: &Value) -> String {
 
 const API_ROOT: &str = "http://localhost/v1/";
 
-fn next_page(command: &str, cursor: &str) -> String {
+pub(crate) fn next_page(command: &str, cursor: &str) -> String {
     format!("lorebay {command} --after {}", output::shell_word(cursor))
 }
 

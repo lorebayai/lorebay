@@ -236,7 +236,7 @@ async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
                 .iter()
                 .map(|decision| decision["operation"].clone())
                 .collect::<Vec<_>>(),
-            vec![json!("approve"), json!("decline")]
+            vec![json!("approve_knowledge"), json!("decline_knowledge")]
         );
     }
     assert_mcp_withdrawal(&server, &agent, (&first, &other), &ids, &revised).await;

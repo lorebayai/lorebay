@@ -1,6 +1,7 @@
 use uuid::Uuid;
 
 use super::knowledge::display_name_or_derived;
+use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::knowledge_rebase::{matching_lines, myers_trace};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
@@ -10,6 +11,8 @@ use crate::entity::{
 const CONTEXT_WORDS: usize = 4;
 const MIN_FOLD_WORDS: usize = 8;
 const UNFOLD_CHANGED_WORD_LIMIT: usize = 200;
+
+pub(super) const KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS: usize = KNOWLEDGE_CONTENT_MAX_CHARACTERS * 2;
 
 enum DiffOp<'a> {
     Delete(&'a [&'a str]),
@@ -30,6 +33,34 @@ pub(super) fn proposal_difference(
     entry: &entry::Model,
     versions: &[version::Model],
 ) -> Vec<String> {
+    let (mut rows, body_diff) = build_difference(child, entry, versions);
+    if let Some((old, new, rule_change)) = body_diff {
+        rows.push(diff_body_measured(old, new, rule_change).0);
+    }
+    rows
+}
+
+pub(super) fn proposal_difference_within_budget(
+    child: &proposal::Model,
+    entry: &entry::Model,
+    versions: &[version::Model],
+) -> Result<Vec<String>, (usize, usize)> {
+    let (mut rows, body_diff) = build_difference(child, entry, versions);
+    if let Some((old, new, rule_change)) = body_diff {
+        let (row, body_chars) = diff_body_measured(old, new, rule_change);
+        if body_chars > KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS {
+            return Err((body_chars, KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS));
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+fn build_difference<'a>(
+    child: &'a proposal::Model,
+    entry: &'a entry::Model,
+    versions: &'a [version::Model],
+) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
     match child.action.as_str() {
         "create" => create_difference(child, entry),
         "delete" => delete_difference(child, entry, versions),
@@ -37,7 +68,10 @@ pub(super) fn proposal_difference(
     }
 }
 
-fn create_difference(child: &proposal::Model, entry: &entry::Model) -> Vec<String> {
+fn create_difference<'a>(
+    child: &'a proposal::Model,
+    entry: &'a entry::Model,
+) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
     let new_path = child.new_path.as_deref().unwrap_or(&entry.path);
     let new_rule = child
         .new_rule
@@ -55,26 +89,22 @@ fn create_difference(child: &proposal::Model, entry: &entry::Model) -> Vec<Strin
     if !summary.is_empty() {
         rows.push(format!("Summary: {}", escape_marks(summary)));
     }
-    if !body.is_empty() {
-        rows.push(diff_body("", body, new_rule));
-    }
-    rows
+    let body_diff = (!body.is_empty()).then_some(("", body, new_rule));
+    (rows, body_diff)
 }
 
-fn delete_difference(
-    child: &proposal::Model,
-    entry: &entry::Model,
-    versions: &[version::Model],
-) -> Vec<String> {
+fn delete_difference<'a>(
+    child: &'a proposal::Model,
+    entry: &'a entry::Model,
+    versions: &'a [version::Model],
+) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
     let old = change_baseline(child, entry, versions);
     let mut rows = vec![format!("Removes {}", escape_marks(old.path))];
     if old.rule {
         rows.push("Takes off Rule".to_owned());
     }
-    if !old.body.is_empty() {
-        rows.push(diff_body(old.body, "", old.rule));
-    }
-    rows
+    let body_diff = (!old.body.is_empty()).then_some((old.body, "", old.rule));
+    (rows, body_diff)
 }
 
 struct ChangeBaseline<'a> {
@@ -125,11 +155,11 @@ fn change_baseline<'a>(
     }
 }
 
-fn change_difference(
-    child: &proposal::Model,
-    entry: &entry::Model,
-    versions: &[version::Model],
-) -> Vec<String> {
+fn change_difference<'a>(
+    child: &'a proposal::Model,
+    entry: &'a entry::Model,
+    versions: &'a [version::Model],
+) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
     let old = change_baseline(child, entry, versions);
     let new_path = child.new_path.as_deref().unwrap_or(old.path);
     let new_display_name = if child.clear_display_name {
@@ -171,13 +201,11 @@ fn change_difference(
             rows.push(format!("Summary: {}", escape_marks(new_summary)));
         }
     }
-    if new_body != old.body {
-        rows.push(diff_body(old.body, new_body, rule_change));
-    }
-    rows
+    let body_diff = (new_body != old.body).then_some((old.body, new_body, rule_change));
+    (rows, body_diff)
 }
 
-fn find_content_version(
+pub(super) fn find_content_version(
     versions: &[version::Model],
     knowledge_id: Uuid,
     max_version: Option<i64>,
@@ -193,7 +221,7 @@ fn find_content_version(
         .max_by_key(|version| version.version)
 }
 
-fn diff_body(old: &str, new: &str, rule_change: bool) -> String {
+fn diff_body_measured(old: &str, new: &str, rule_change: bool) -> (String, usize) {
     let old_tokens = tokenize(old);
     let new_tokens = tokenize(new);
     let ops = diff_ops(&old_tokens, &new_tokens);
@@ -204,56 +232,67 @@ fn diff_body(old: &str, new: &str, rule_change: bool) -> String {
         .sum();
     let fold = !rule_change && changed_words <= UNFOLD_CHANGED_WORD_LIMIT;
     let mut out = String::new();
+    let mut body_chars = 0;
     for (index, op) in ops.iter().enumerate() {
         match op {
             DiffOp::Delete(tokens) => {
+                let text = tokens.concat();
+                body_chars += text.chars().count();
                 out.push_str("[-");
-                push_escaped(&mut out, &tokens.concat());
+                push_escaped(&mut out, &text);
                 out.push_str("-]");
             }
             DiffOp::Insert(tokens) => {
+                let text = tokens.concat();
+                body_chars += text.chars().count();
                 out.push_str("{+");
-                push_escaped(&mut out, &tokens.concat());
+                push_escaped(&mut out, &text);
                 out.push_str("+}");
             }
             DiffOp::Equal(tokens) => {
-                format_equal(&mut out, tokens, (fold, index == 0, index + 1 == ops.len()));
+                body_chars +=
+                    format_equal(&mut out, tokens, (fold, index == 0, index + 1 == ops.len()));
             }
         }
     }
-    out
+    (out, body_chars)
 }
 
-fn format_equal(out: &mut String, tokens: &[&str], (fold, leading, trailing): (bool, bool, bool)) {
-    if !fold {
-        push_escaped(out, &tokens.concat());
-        return;
+fn format_equal(
+    out: &mut String,
+    tokens: &[&str],
+    (fold, leading, trailing): (bool, bool, bool),
+) -> usize {
+    if !fold || (leading && trailing) {
+        return push_measured(out, &tokens.concat());
     }
     let words = count_words(tokens);
-    if leading && trailing {
-        push_escaped(out, &tokens.concat());
-        return;
-    }
     if leading && words >= CONTEXT_WORDS + MIN_FOLD_WORDS {
         let split = nth_word_from_end(tokens, CONTEXT_WORDS);
         let folded = words - CONTEXT_WORDS;
         out.push_str(&format!("({folded} words unchanged) "));
-        push_escaped(out, &tokens[split..].concat());
+        push_measured(out, &tokens[split..].concat())
     } else if trailing && words >= CONTEXT_WORDS + MIN_FOLD_WORDS {
         let split = nth_word_end(tokens, CONTEXT_WORDS);
         let folded = words - CONTEXT_WORDS;
-        push_escaped(out, &tokens[..split].concat());
+        let count = push_measured(out, &tokens[..split].concat());
         out.push_str(&format!(" ({folded} words unchanged)"));
+        count
     } else if !leading && !trailing && words >= 2 * CONTEXT_WORDS + MIN_FOLD_WORDS {
         let head_end = nth_word_end(tokens, CONTEXT_WORDS);
         let tail_start = nth_word_from_end(tokens, CONTEXT_WORDS);
         let folded = words - 2 * CONTEXT_WORDS;
-        push_escaped(out, &tokens[..head_end].concat());
+        let head = push_measured(out, &tokens[..head_end].concat());
         out.push_str(&format!(" ({folded} words unchanged) "));
-        push_escaped(out, &tokens[tail_start..].concat());
+        head + push_measured(out, &tokens[tail_start..].concat())
     } else {
-        push_escaped(out, &tokens.concat());
+        push_measured(out, &tokens.concat())
     }
+}
+
+fn push_measured(out: &mut String, text: &str) -> usize {
+    push_escaped(out, text);
+    text.chars().count()
 }
 
 fn tokenize(text: &str) -> Vec<&str> {
