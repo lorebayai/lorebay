@@ -3,6 +3,7 @@ mod backup_restore;
 use std::env;
 use std::error::Error;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use lorebay_core::{
     AGENT_WRITE_LIMIT, AgentDepartureInput, AgentMembershipEffect, CallTarget, Caller,
@@ -12,13 +13,17 @@ use lorebay_core::{
     PersonalContextAgentWriter, PersonalContextError, PersonalContextTextError,
     PersonalContextVendor, PersonalContextWriter, Position, RemovalConfirmation, RemovedTextItem,
     RemovedTextKind, SetPersonalContextInput, SpaceMemberError, SpaceRole, TenantDetails,
-    TenantKind, WriteOperation, add_person, add_space_member, authorize_repeat, create_tenant,
-    delete_personal_context, delete_personal_namespace, get_personal_context,
+    TenantKind, WriteCall, WriteOperation, Written, add_person, add_space_member, authorize_repeat,
+    create_tenant, delete_personal_context, delete_personal_namespace, get_personal_context,
     get_personal_context_with_selectors, list_knowledge, list_spaces, preview_agent_departure,
     read_events, read_space_knowledge_part5, remove_agent, set_personal_context,
-    validate_personal_context_selectors,
+    validate_personal_context_selectors, write_once,
 };
-use lorebay_http::DatabaseRateLimitStore;
+use lorebay_http::{
+    DatabaseRateLimitStore, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
+    RequestDigest, RouteCall,
+};
+use lorebay_storage::BlobStore;
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -26,8 +31,8 @@ use serde_json::{Value, to_value};
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pc, Records, SPACE, TestCallerResolver, admit, admit_agent, mk_space,
-    org_member, page, pc_err, rm_person, uid, with_postgres, with_sqlite,
+    Fixture, Gates, JournalingBlobStore, Pc, Records, SPACE, TestCallerResolver, admit,
+    admit_agent, mk_space, org_member, page, pc_err, rm_person, uid, with_postgres, with_sqlite,
 };
 
 pub(super) struct Harness {
@@ -1244,4 +1249,90 @@ async fn assert_personal_namespace_erasure(fix: &Fixture, h: &Harness) {
         .to_owned();
     q.and_where(Expr::col(Alias::new("tenant_id")).eq(uid(&pt)));
     assert!(fix.database.query_one(&q).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn write_once_replay_journals_missed_personal_context_erasure() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("postgres") {
+        with_sqlite(async |f, _| replay_journals_missed_erasure(f).await).await;
+    }
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
+        with_postgres(replay_journals_missed_erasure).await;
+    }
+}
+
+async fn replay_journals_missed_erasure(fixture: &Fixture) {
+    fixture.space().await;
+    let h = Harness::from(fixture, false);
+    let space_id = list_spaces(&h.state, &h.agent, page(), None)
+        .await
+        .unwrap()
+        .items[0]
+        .id
+        .clone();
+    let blobs = Arc::new(JournalingBlobStore::default());
+    let sink = fixture.personal_context_erasure.clone();
+    sink.attach_journal(fixture.runtime.clone(), blobs.clone());
+    let r0 = h.read(&h.agent).await.unwrap().revision;
+    let r1 = Pc(&h.state, SPACE)
+        .set(&h.agent, &r0, "v1")
+        .await
+        .unwrap()
+        .revision;
+    let route = RouteCall::builder()
+        .method("tools/call")
+        .route("set_personal_context")
+        .tenant_id(uid(&fixture.person.tenant_id))
+        .object_ids(vec![uid(&space_id)])
+        .build();
+    let keyed = KeyedWrite::builder()
+        .caller(IdempotencyCaller::Agent(h.agent_id))
+        .key(IdempotencyKey::parse_any(&Uuid::now_v7().to_string()).unwrap())
+        .call(route.clone())
+        .digest(RequestDigest::route_only(&route).unwrap())
+        .received_at(SystemTime::now())
+        .build();
+    blobs.set_fail_append(true);
+    let input = SetPersonalContextInput::builder()
+        .revision(r1)
+        .text("v2")
+        .build();
+    let call = WriteCall::builder()
+        .caller(&h.agent)
+        .keyed(Some(&keyed))
+        .operation(WriteOperation::SetPersonalContext)
+        .target(CallTarget::Space(SPACE))
+        .build();
+    assert!(keyed_set(&h, call.clone(), input.clone()).await.is_err());
+    assert!(
+        blobs
+            .list_journal("", None)
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    blobs.set_fail_append(false);
+    assert!(matches!(
+        keyed_set(&h, call, input).await.unwrap(),
+        Written::Repeated(outcome) if outcome.erasure_entry_id.is_some()
+    ));
+    assert_eq!(blobs.list_journal("", None).await.unwrap().entries.len(), 1);
+}
+
+async fn keyed_set(
+    h: &Harness,
+    call: WriteCall<'_>,
+    input: SetPersonalContextInput,
+) -> anyhow::Result<Written<lorebay_core::SetPersonalContextResult>> {
+    write_once(&h.state, call, async |write| {
+        let res = set_personal_context(write, &h.agent, SPACE, input).await?;
+        let out = RecordedOutcome {
+            status: 200,
+            result_ids: Vec::new(),
+            erasure_entry_id: res.erasure_entry_id,
+        };
+        Ok::<_, anyhow::Error>((res, out))
+    })
+    .await
 }

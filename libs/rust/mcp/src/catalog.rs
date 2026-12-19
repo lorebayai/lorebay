@@ -31,6 +31,7 @@ pub(crate) enum ToolName {
     GetFile,
     GetKnowledge,
     GetPersonRequest,
+    GetPersonalContext,
     GetSpace,
     GetTask,
     GetTaskHistory,
@@ -44,9 +45,11 @@ pub(crate) enum ToolName {
     ListSpaces,
     ListTasks,
     ProposeKnowledge,
+    ProposePersonalContext,
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
+    SetPersonalContext,
     StartTask,
     UploadAgentFile,
     VerifyTask,
@@ -70,6 +73,7 @@ impl ToolName {
             Self::GetFile => "get_file",
             Self::GetKnowledge => "get_knowledge",
             Self::GetPersonRequest => "get_request",
+            Self::GetPersonalContext => "get_personal_context",
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
             Self::GetTaskHistory => "get_task_history",
@@ -83,9 +87,11 @@ impl ToolName {
             Self::ListSpaces => "list_spaces",
             Self::ListTasks => "list_tasks",
             Self::ProposeKnowledge => "propose_knowledge",
+            Self::ProposePersonalContext => "propose_personal_context",
             Self::ReturnTask => "return_task",
             Self::ReviewTask => "review_task",
             Self::RevisePersonRequest => "revise_request",
+            Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
@@ -126,12 +132,15 @@ pub(crate) fn tool_target(
         ToolName::AskApproval
         | ToolName::AskQuestion
         | ToolName::CreateTask
+        | ToolName::GetPersonalContext
         | ToolName::GetSpace
         | ToolName::ListFiles
         | ToolName::ListKnowledge
         | ToolName::ListMembers
         | ToolName::ListPersonRequests
         | ToolName::ListTasks
+        | ToolName::ProposePersonalContext
+        | ToolName::SetPersonalContext
         | ToolName::StartTask => arg("space_id").map(OwnedCallTarget::Space),
         ToolName::GetKnowledge => arg("entry_id")
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
@@ -216,6 +225,9 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::get_person_request(),
         knowledge::revise_person_request(),
         knowledge::withdraw_request(),
+        knowledge::get_personal_context(),
+        knowledge::set_personal_context(),
+        knowledge::propose_personal_context(),
         list_arrivals(),
     ]
 }

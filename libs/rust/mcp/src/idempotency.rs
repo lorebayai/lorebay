@@ -7,6 +7,7 @@ use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
 };
 use rmcp::model::{JsonObject, Tool};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::ToolError;
@@ -20,6 +21,26 @@ pub(crate) fn keyed_write(
     key: IdempotencyKey,
     values: &JsonObject,
 ) -> Result<KeyedWrite, ToolError> {
+    let (call, digest) = if is_secret_body_tool(tool.name.as_ref()) {
+        secret_body_call(caller, tool, values)?
+    } else {
+        normal_call(caller, tool, values)?
+    };
+    let agent = caller.agent().map_err(TaskError::from)?;
+    Ok(KeyedWrite::builder()
+        .caller(IdempotencyCaller::Agent(record_id(agent)?))
+        .key(key)
+        .call(call)
+        .digest(digest)
+        .received_at(SystemTime::now())
+        .build())
+}
+
+fn normal_call(
+    caller: &Caller,
+    tool: &Tool,
+    values: &JsonObject,
+) -> Result<(RouteCall, RequestDigest), ToolError> {
     let properties = &tool.input_schema["properties"];
     let request: BTreeMap<_, _> = values
         .iter()
@@ -40,14 +61,47 @@ pub(crate) fn keyed_write(
         RequestDigest::of(&call, &request)
     }
     .map_err(anyhow::Error::from)?;
-    let agent = caller.agent().map_err(TaskError::from)?;
-    Ok(KeyedWrite::builder()
-        .caller(IdempotencyCaller::Agent(record_id(agent)?))
-        .key(key)
-        .call(call)
-        .digest(digest)
-        .received_at(SystemTime::now())
-        .build())
+    Ok((call, digest))
+}
+
+fn is_secret_body_tool(name: &str) -> bool {
+    matches!(name, "set_personal_context" | "propose_personal_context")
+}
+
+fn secret_body_call(
+    caller: &Caller,
+    tool: &Tool,
+    values: &JsonObject,
+) -> Result<(RouteCall, RequestDigest), ToolError> {
+    let mut object_ids = vec![parse_or_nil(values.get("space_id").and_then(Value::as_str))];
+    if tool.name.as_ref() == "set_personal_context"
+        && let Some(proposal_id) = values.get("proposal_id").and_then(Value::as_str)
+    {
+        object_ids.push(parse_or_nil(Some(proposal_id)));
+    }
+    let call = RouteCall::builder()
+        .method(CALL_METHOD)
+        .route(tool.name.as_ref())
+        .tenant_id(record_id(&caller.tenant_id)?)
+        .object_ids(object_ids)
+        .build();
+    let digest = RequestDigest::route_only(&call).map_err(anyhow::Error::from)?;
+    Ok((call, digest))
+}
+
+fn parse_or_nil(raw: Option<&str>) -> Uuid {
+    let Some(raw) = raw else {
+        return Uuid::nil();
+    };
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|_| {
+            raw.len() == 36
+                && raw.bytes().all(|byte| {
+                    (byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) || byte == b'-'
+                })
+        })
+        .unwrap_or_else(Uuid::nil)
 }
 
 pub(crate) fn take_key(
@@ -81,6 +135,14 @@ pub(crate) fn recorded_ids(result_ids: Vec<Uuid>) -> RecordedOutcome {
         status: DONE,
         result_ids,
         erasure_entry_id: None,
+    }
+}
+
+pub(crate) fn recorded_private(erasure_entry_id: Option<Uuid>) -> RecordedOutcome {
+    RecordedOutcome {
+        status: DONE,
+        result_ids: Vec::new(),
+        erasure_entry_id,
     }
 }
 
