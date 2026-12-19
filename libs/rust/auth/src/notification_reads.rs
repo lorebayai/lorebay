@@ -293,6 +293,20 @@ pub async fn agent_names_in(
     Ok(names)
 }
 
+/// Reads vendor names by ID for agents across all tenants.
+pub async fn agent_vendor_names_in(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, String>, DbErr> {
+    let ids = unique_ids(ids);
+    let agents = AgentRepository::builder().connection(connection).build();
+    let mut names = BTreeMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        names.extend(agents.vendors_by_ids(batch).await?);
+    }
+    Ok(names)
+}
+
 /// Reads sign-in display names (agent tool names and person sign-in device names) by ID.
 pub async fn sign_in_names_in(
     connection: &impl ConnectionTrait,

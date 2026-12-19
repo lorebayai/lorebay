@@ -1,37 +1,41 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountEmailLookup as AuthEmailLookup, AccountEmailRead as AuthEmailRead,
     AccountEmailState as AuthEmailState, account_email_states_in, account_time_zones_in,
-    agent_names_in, deleting_accounts_in, notification_accounts_in, notification_tenant_links_in,
-    personal_namespaces_in, previous_account_addresses_in, sign_in_names_in,
+    agent_names_in, agent_vendor_names_in, deleting_accounts_in, notification_accounts_in,
+    notification_tenant_links_in, personal_namespaces_in, previous_account_addresses_in,
+    sign_in_names_in,
 };
 use lorebay_core::{
-    FactsReader, NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision,
-    active_tenant_links_in, moment_facts, namespace_slugs_in, notification_names_in,
-    read_notifications_in,
+    FactsReader, IdenticalQuestionAsk, NotificationObjectKind, NotificationReadCandidate,
+    NotificationReadDecision, RequestNotificationFacts, RequestNotificationRead,
+    active_tenant_links_in, identical_questions_in, moment_facts, namespace_slugs_in,
+    notification_names_in, read_notifications_in, request_notifications_in,
 };
 use lorebay_database::Database;
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, CurrentNotification, EmailLookup, IdenticalAsk,
     NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, RecipientDirectory, RelayDecision, RenderedText,
+    NotificationSource, RecipientDirectory, RelayDecision, RenderedText, RequestFacts,
 };
 use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
+use url::Url;
 use uuid::Uuid;
 
 /// Core and Auth backed `RecipientDirectory` over the server's database.
 #[derive(Clone, Debug)]
 pub(crate) struct ServerNotificationDirectory {
     database: Database,
+    web_base: Url,
 }
 
 impl ServerNotificationDirectory {
-    pub(crate) fn new(database: Database) -> Self {
-        Self { database }
+    pub(crate) fn new(database: Database, web_base: Url) -> Self {
+        Self { database, web_base }
     }
 
     fn db(&self) -> &DatabaseConnection {
@@ -93,7 +97,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
         r: &'a NotificationReader,
         cands: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
-        Box::pin(async move { read_notifications_on(self.db(), r, cands).await })
+        Box::pin(async move { read_notifications_on(self.db(), &self.web_base, r, cands).await })
     }
 
     fn read_notifications_in<'a>(
@@ -102,7 +106,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
         r: &'a NotificationReader,
         cands: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
-        Box::pin(async move { read_notifications_on(tx, r, cands).await })
+        Box::pin(async move { read_notifications_on(tx, &self.web_base, r, cands).await })
     }
 
     fn previous_address(&self, id: Uuid) -> BoxFuture<'_, Result<Option<String>>> {
@@ -170,10 +174,23 @@ impl RecipientDirectory for ServerNotificationDirectory {
 
     fn identical_questions<'a>(
         &'a self,
-        _: &'a [IdenticalAsk],
+        asks: &'a [IdenticalAsk],
     ) -> BoxFuture<'a, Result<HashSet<(Uuid, Uuid)>>> {
-        // TODO(#472): compare against Core's open questions once #472 adds the read.
-        Box::pin(async { Err(anyhow!("identical-question check is not implemented yet")) })
+        Box::pin(async move {
+            if asks.is_empty() {
+                return Ok(HashSet::new());
+            }
+            let asks: Vec<_> = asks
+                .iter()
+                .map(|ask| IdenticalQuestionAsk {
+                    request_id: ask.request_id,
+                    person_id: ask.person_id,
+                    tenant_id: ask.tenant_id,
+                    earlier: ask.earlier.clone(),
+                })
+                .collect();
+            Ok(identical_questions_in(self.db(), &asks).await?)
+        })
     }
 
     fn moment_facts<'a>(
@@ -196,36 +213,193 @@ impl RecipientDirectory for ServerNotificationDirectory {
 
 async fn read_notifications_on<C: ConnectionTrait + Sync>(
     conn: &C,
+    web_base: &Url,
     r: &NotificationReader,
     cands: &[NotificationCandidate],
 ) -> Result<HashMap<Uuid, CurrentNotification>> {
     if cands.is_empty() {
         return Ok(HashMap::new());
     }
-    // TODO(#472): stop filtering request candidates once Core request reads land.
-    let supported: Vec<_> = cands
-        .iter()
-        .filter(|c| !matches!(c.kind, NotificationReadKind::Request))
-        .collect();
-    if supported.is_empty() {
-        // TODO(#472): return request read decisions once #472 adds request reads.
-        bail!("request notifications are not supported yet");
-    }
     if !account_is_readable(conn, r).await? {
-        let deny = |c: &&NotificationCandidate| (c.id, CurrentNotification::Denied);
-        return Ok(supported.iter().map(deny).collect());
+        let deny = |c: &NotificationCandidate| (c.id, CurrentNotification::Denied);
+        return Ok(cands.iter().map(deny).collect());
     }
-    let core: Vec<_> = supported.iter().map(|c| core_candidate(c)).collect();
-    let dec = read_notifications_in(conn, r.tenant_id, r.person_id, &core).await?;
-    let mut missing = BTreeSet::new();
-    for d in dec.values() {
-        if let NotificationReadDecision::Ready { unresolved_ids, .. } = d {
-            missing.extend(unresolved_ids.iter().copied());
+    let core: Vec<_> = cands.iter().map(core_candidate).collect();
+    let mut dec = read_notifications_in(conn, r.tenant_id, r.person_id, &core).await?;
+    let (open, mut out) = prepare_requests_on(conn, web_base, r, cands, &mut dec).await?;
+    for (id, facts) in &open {
+        if let Some(NotificationReadDecision::Ready { unresolved_ids, .. }) = dec.get_mut(id) {
+            unresolved_ids.insert(facts.asker_person_id);
+            unresolved_ids.extend(facts.asker_agent_id);
+            unresolved_ids.extend(facts.passed_from);
         }
     }
-    let ids: Vec<_> = missing.into_iter().collect();
-    let extra = resolve_auth_names(conn, &ids).await?;
-    Ok(map_decisions(dec, &extra))
+    let ids = unresolved_names(&dec);
+    let extra = resolve_names(conn, &ids).await?;
+    if !open.is_empty()
+        && let Some(person_id) = r.person_id
+    {
+        let agent_ids: Vec<_> = open
+            .values()
+            .filter_map(|facts| facts.asker_agent_id)
+            .collect();
+        let vendors = agent_vendor_names_in(conn, &agent_ids).await?;
+        for (candidate_id, facts) in open {
+            let Some(decision) = dec.remove(&candidate_id) else {
+                continue;
+            };
+            if let Some(current) = map_request_current(facts, decision, &extra, &vendors, person_id)
+            {
+                out.insert(candidate_id, current);
+            }
+        }
+    }
+    out.extend(map_decisions(dec, &extra));
+    Ok(out)
+}
+
+async fn prepare_requests_on<C: ConnectionTrait + Sync>(
+    conn: &C,
+    web_base: &Url,
+    r: &NotificationReader,
+    cands: &[NotificationCandidate],
+    dec: &mut HashMap<Uuid, NotificationReadDecision>,
+) -> Result<(
+    HashMap<Uuid, RequestNotificationFacts>,
+    HashMap<Uuid, CurrentNotification>,
+)> {
+    let (Some(tenant_id), Some(person_id)) = (r.tenant_id, r.person_id) else {
+        for c in cands
+            .iter()
+            .filter(|c| matches!(c.kind, NotificationReadKind::Request))
+        {
+            if matches!(dec.get(&c.id), Some(NotificationReadDecision::Ready { .. })) {
+                dec.remove(&c.id);
+            }
+        }
+        return Ok((HashMap::new(), HashMap::new()));
+    };
+    let mut eligible = Vec::new();
+    for c in cands
+        .iter()
+        .filter(|c| matches!(c.kind, NotificationReadKind::Request))
+    {
+        if !matches!(dec.get(&c.id), Some(NotificationReadDecision::Ready { .. })) {
+            continue;
+        }
+        let Some(request_id) = c
+            .refs
+            .record
+            .as_ref()
+            .filter(|record| record.kind == "request")
+            .map(|record| record.id)
+        else {
+            dec.remove(&c.id);
+            continue;
+        };
+        eligible.push((c.id, request_id));
+    }
+    if eligible.is_empty() {
+        return Ok((HashMap::new(), HashMap::new()));
+    }
+    let request_ids: Vec<Uuid> = eligible.iter().map(|(_, id)| *id).collect();
+    let reads =
+        request_notifications_in(conn, web_base.as_str(), tenant_id, person_id, &request_ids)
+            .await?;
+    let mut open = HashMap::new();
+    let mut out = HashMap::new();
+    for (candidate_id, request_id) in eligible {
+        match reads.get(&request_id) {
+            Some(RequestNotificationRead::Open(facts)) => {
+                open.insert(candidate_id, facts.as_ref().clone());
+            }
+            Some(RequestNotificationRead::Closed) => {
+                dec.remove(&candidate_id);
+                out.insert(candidate_id, CurrentNotification::Resolved);
+            }
+            None => {
+                dec.remove(&candidate_id);
+            }
+        }
+    }
+    Ok((open, out))
+}
+
+fn unresolved_names(dec: &HashMap<Uuid, NotificationReadDecision>) -> Vec<Uuid> {
+    let mut ids = BTreeSet::new();
+    for decision in dec.values() {
+        if let NotificationReadDecision::Ready { unresolved_ids, .. } = decision {
+            ids.extend(unresolved_ids.iter().copied());
+        }
+    }
+    ids.into_iter().collect()
+}
+
+fn map_request_current(
+    facts: RequestNotificationFacts,
+    decision: NotificationReadDecision,
+    extra: &BTreeMap<Uuid, String>,
+    vendors: &BTreeMap<Uuid, String>,
+    reader_person_id: Uuid,
+) -> Option<CurrentNotification> {
+    let NotificationReadDecision::Ready {
+        mut names,
+        unresolved_ids,
+        ..
+    } = decision
+    else {
+        return None;
+    };
+    for id in unresolved_ids {
+        if let Some(name) = extra.get(&id) {
+            names.insert(id, name.clone());
+        }
+    }
+    let asker_id = facts.asker_agent_id.unwrap_or(facts.asker_person_id);
+    let provenance = request_provenance(&facts, &names, vendors, reader_person_id)?;
+    let link = Url::parse(&facts.link).ok()?;
+    let request = RequestFacts {
+        asker_id,
+        provenance,
+        target_key: facts.target_key,
+        target_title: facts.target_title,
+        words: facts.words,
+        options: facts.options,
+        blocking_since: None,
+        waiting_since: facts.waiting_since,
+        link,
+        has_chat: false, // TODO(#600): set has_chat once the reader's agent can relay
+        passed_from: facts.passed_from,
+    };
+    Some(CurrentNotification::Ready(
+        NotificationFacts::builder()
+            .names(names)
+            .identical_open_requests(facts.identical_open)
+            .request(Some(Box::new(request)))
+            .build(),
+    ))
+}
+
+fn request_provenance(
+    facts: &RequestNotificationFacts,
+    names: &BTreeMap<Uuid, String>,
+    vendors: &BTreeMap<Uuid, String>,
+    reader_person_id: Uuid,
+) -> Option<String> {
+    let Some(agent_id) = facts.asker_agent_id else {
+        return names.get(&facts.asker_person_id).cloned();
+    };
+    let agent = names.get(&agent_id)?;
+    let sponsor = if facts.asker_person_id == reader_person_id {
+        "you".to_owned()
+    } else {
+        names.get(&facts.asker_person_id)?.clone()
+    };
+    let asker = match vendors.get(&agent_id) {
+        Some(vendor) => format!("{agent} ({vendor})"),
+        None => agent.clone(),
+    };
+    Some(format!("{asker} for {sponsor}"))
 }
 
 async fn moment_facts_on<C: ConnectionTrait + Sync>(
@@ -321,6 +495,25 @@ fn core_candidate(c: &NotificationCandidate) -> NotificationReadCandidate {
         .space_id(c.space_id)
         .type_key(c.type_key.clone())
         .build()
+}
+
+async fn resolve_names<C: ConnectionTrait + Sync>(
+    c: &C,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, String>> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut found = notification_names_in(c, ids).await?;
+    let miss: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| !found.contains_key(id))
+        .collect();
+    if !miss.is_empty() {
+        found.extend(resolve_auth_names(c, &miss).await?);
+    }
+    Ok(found)
 }
 
 async fn resolve_auth_names<C: ConnectionTrait + Sync>(

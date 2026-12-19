@@ -1149,7 +1149,7 @@ async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_set
 {
     let (issuer, stub) = (TestIssuer::start().await?, MailStub::start().await?);
     let (stub_url, iss) = (stub.base_url()?, issuer.settings());
-    let server = Server::configured(|c| mailgun_cfg(c, &iss, &stub_url, Some("2s"))).await;
+    let server = Server::configured(|c| email_cfg(c, &iss, &stub_url, Some("2s"))).await;
     let disc: Value = server.get("/v1/discovery").await.json().await?;
     assert_eq!(disc["capabilities"]["notifier_channels"], json!(["email"]));
 
@@ -1178,7 +1178,7 @@ async fn mailgun_delivers_updates_security_notice_digest_cadence_and_deleted_set
     let dir = server.stop().await;
     delete_digest_setting(&dir, bob_id).await?;
     let server =
-        Server::restart_configured(dir, |c| mailgun_cfg(c, &iss, &stub_url, Some("2s"))).await;
+        Server::restart_configured(dir, |c| email_cfg(c, &iss, &stub_url, Some("2s"))).await;
     send_digest_period(
         &server,
         &alice,
@@ -1263,7 +1263,7 @@ async fn send_digest_period(
     Ok(())
 }
 
-fn mail_contains(mail: &RecordedMail, needle: &str) -> bool {
+pub(crate) fn mail_contains(mail: &RecordedMail, needle: &str) -> bool {
     mail.text.as_deref().is_some_and(|t| t.contains(needle))
         && mail.html.as_deref().is_some_and(|h| h.contains(needle))
 }
@@ -1288,7 +1288,7 @@ fn assert_digest_mail(mail: &RecordedMail, expected: &str) {
     );
 }
 
-fn mailgun_cfg(c: &mut Value, iss: &Value, stub_url: &Url, digest: Option<&str>) {
+pub(crate) fn email_cfg(c: &mut Value, iss: &Value, stub_url: &Url, digest: Option<&str>) {
     c["release"]["web_api"] = json!(true);
     c["release"]["profile"] = json!(true);
     c["identity"]["sign_up"] = json!("open");
@@ -1401,7 +1401,7 @@ async fn wait_for_unread(server: &Server, bearer: &str, ns: &str, expected: u64)
     .with_context(|| format!("unread timeout waiting ns={ns} expected={expected}"))?
 }
 
-async fn wait_for_mail(
+pub(crate) async fn wait_for_mail(
     stub: &MailStub,
     start: usize,
     domain: &str,
