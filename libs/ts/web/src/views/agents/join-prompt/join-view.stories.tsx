@@ -141,6 +141,26 @@ export const ConnectCodexPhone: Story = {
   play: ConnectCodex.play,
 };
 
+export const ConnectCursor: Story = {
+  ...story("connect-cursor"),
+  name: "Connect Cursor",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByText(/Add Lorebay's MCP address/u),
+    ).toBeVisible();
+  },
+};
+
+export const ConnectCursorPhone: Story = {
+  ...story("connect-cursor", true),
+  name: "Connect Cursor on a phone",
+  play: ConnectCursor.play,
+};
+
 export const PickATool: Story = { ...story("pick-tool"), name: "Pick a tool" };
 
 export const PickAToolPhone: Story = {

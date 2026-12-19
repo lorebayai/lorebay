@@ -154,6 +154,7 @@ function startingSelection(
       "admin-waiting",
       "join-prompt-ready",
       "connect-codex",
+      "connect-cursor",
     ].includes(mode)
   )
     return { kind: "join" };
@@ -496,6 +497,7 @@ export function PeopleAgentsStory({
   const [toolId, setToolId] = useState<string | undefined>(() => {
     if (mode === "join-prompt" || mode === "admin-waiting") return "claude-app";
     if (mode === "connect-codex") return "codex";
+    if (mode === "connect-cursor") return "cursor";
     if (
       [
         "connect-tool",
@@ -521,6 +523,7 @@ export function PeopleAgentsStory({
       "join-ready",
       "join-prompt-ready",
       "connect-codex",
+      "connect-cursor",
     ].includes(mode),
   );
   const [connectedToolId, setConnectedToolId] = useState(
@@ -576,7 +579,7 @@ export function PeopleAgentsStory({
   const tools = joinTools(
     server,
     personalOnly ? personalSpaceNamespace : undefined,
-    { serverSteps: mode === "connect-codex" },
+    { serverSteps: mode === "connect-codex" || mode === "connect-cursor" },
   );
   const targets = personalOnly
     ? personalSpaces.map(({ id, name }) => ({

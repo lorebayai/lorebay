@@ -855,20 +855,25 @@ export function JoinToolConnection({
   return (
     <>
       {tool && connection === "ready" && (
-        <JoinToolInstructions
-          key={tool.id}
-          tool={tool}
-          phone={phone}
-          offline={offline}
-          released={released}
-          navigation={navigation}
-          adminAddress={adminAddress}
-          adminHref={adminHref}
-          connectView={connectView}
-          onConnectStart={onConnectStart}
-          onAdmin={onAdmin}
-          summary={summary}
-        />
+        <>
+          <JoinToolInstructions
+            key={tool.id}
+            tool={tool}
+            phone={phone}
+            offline={offline}
+            released={released}
+            navigation={navigation}
+            adminAddress={adminAddress}
+            adminHref={adminHref}
+            connectView={connectView}
+            onConnectStart={onConnectStart}
+            onAdmin={onAdmin}
+            summary={summary}
+          />
+          <Button size={size} disabled={offline} onClick={onCheck}>
+            Check connection
+          </Button>
+        </>
       )}
       {isReleased("admin_links", released) &&
         tool?.kind === "chat" &&

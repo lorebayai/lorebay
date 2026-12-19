@@ -136,12 +136,19 @@ export function joinTools(
       ...chat,
       adminHref: adminHref("chatgpt"),
     },
-    {
-      id: "cursor",
-      label: "Cursor",
-      kind: "coding",
-      command: `lorebay connect --tool cursor --server ${commandAddress}`,
-    },
+    serverSteps
+      ? {
+          id: "cursor",
+          label: "Cursor",
+          kind: "coding",
+          steps: serverConnectStep("cursor", address),
+        }
+      : {
+          id: "cursor",
+          label: "Cursor",
+          kind: "coding",
+          command: `lorebay connect --tool cursor --server ${commandAddress}`,
+        },
     {
       id: "copilot-cli",
       label: "Copilot CLI",
