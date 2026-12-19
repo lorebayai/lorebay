@@ -281,7 +281,7 @@ export function LargestFiles({
           </li>
         ))}
       </ul>
-      {frameSize === "L" && shown.length > 0 && (
+      {shown.length > 0 && (
         <p className={css.reclaimable}>Reclaimable: {reclaimable}</p>
       )}
     </>

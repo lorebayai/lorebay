@@ -38,8 +38,8 @@ Stories: Added widgets, and on a phone.
 The Largest files widget lists stored files by size, versions included.
 Each row has the thumbnail, the title, a size bar scaled to the largest
 file, a Kept chip for a check or result and the version count. S shows 3
-files, M 5 and L 8, with "Reclaimable: <size>" at L, formatted with the
-storage amount formatter. Its orders are largest first, most versions and
+files, M 5 and L 8, with "Reclaimable: <size>" in the foot, formatted
+with the storage amount formatter. Its orders are largest first, most versions and
 oldest of the large files. With none it says "No stored files". On a
 phone it stays rows. It has no See all, because the library has no largest
 order.
