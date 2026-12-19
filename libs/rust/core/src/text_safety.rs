@@ -233,6 +233,74 @@ pub fn sanitize_personal_context(
     })
 }
 
+/// Returns line-scoped removal warnings for a valid Knowledge proposal summary, or empty when clean or invalid.
+pub fn personal_context_summary_warnings(summary: &str) -> Vec<String> {
+    sanitize_personal_context_summary(summary)
+        .map(|(_, items)| summary_removal_warnings(&items))
+        .unwrap_or_default()
+}
+
+pub(crate) const SUMMARY_RANGE_MESSAGE: &str = "Give a one-line summary of 1 to 120 characters.";
+
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub(crate) enum PersonalContextSelectionError {
+    #[error(
+        "{}",
+        append_detection_warnings(
+            "These lines need editing before you can share them.".to_owned(),
+            removed,
+        )
+    )]
+    NeedsEditing { removed: Vec<RemovedTextItem> },
+}
+
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub(crate) enum SummarySanitizeError {
+    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    Blank { removed: Vec<RemovedTextItem> },
+    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    MultiLine { removed: Vec<RemovedTextItem> },
+    #[error("Remove the null character.")]
+    NulByte,
+    #[error("{}", append_warnings(SUMMARY_RANGE_MESSAGE.to_owned(), removed))]
+    TooLong { removed: Vec<RemovedTextItem> },
+}
+
+impl PersonalContextSelectionError {
+    pub(crate) fn detail(&self) -> String {
+        self.to_string()
+    }
+
+    pub(crate) fn removed(&self) -> &[RemovedTextItem] {
+        match self {
+            Self::NeedsEditing { removed } => removed,
+        }
+    }
+}
+
+impl SummarySanitizeError {
+    pub(crate) fn detail(&self) -> String {
+        self.to_string()
+    }
+
+    pub(crate) const fn field_code(&self) -> &'static str {
+        match self {
+            Self::Blank { .. } => "required",
+            Self::MultiLine { .. } | Self::NulByte => "invalid",
+            Self::TooLong { .. } => "too_long",
+        }
+    }
+
+    pub(crate) fn removed(&self) -> &[RemovedTextItem] {
+        match self {
+            Self::Blank { removed } | Self::MultiLine { removed } | Self::TooLong { removed } => {
+                removed
+            }
+            Self::NulByte => &[],
+        }
+    }
+}
+
 pub(crate) fn split_lines_lf(text: &str) -> Vec<&str> {
     text.strip_suffix('\n')
         .unwrap_or(text)
@@ -243,58 +311,38 @@ pub(crate) fn split_lines_lf(text: &str) -> Vec<&str> {
 pub(crate) fn check_personal_context_selection(
     selected: &str,
     first_line: usize,
-) -> Result<(), (String, Vec<RemovedTextItem>)> {
+) -> Result<(), PersonalContextSelectionError> {
     let norm = normalize_line_endings(selected);
-    let (cleaned, items) = scan_text_removals(norm, "body", None, first_line.saturating_sub(1));
-    if selected.contains('\0') || !items.is_empty() || cleaned != selected {
-        return Err((
-            append_detection_warnings(
-                "These lines need editing before you can share them.".to_owned(),
-                &items,
-            ),
-            items,
-        ));
+    let (cleaned, removed) = scan_text_removals(norm, "body", None, first_line.saturating_sub(1));
+    if selected.contains('\0') || !removed.is_empty() || cleaned != selected {
+        return Err(PersonalContextSelectionError::NeedsEditing { removed });
     }
     Ok(())
 }
 
-pub type SummarySanitizeError = (&'static str, String, Vec<RemovedTextItem>);
-
-/// Strips hidden text and secrets from a Knowledge proposal summary and enforces its length limit.
-pub fn sanitize_personal_context_summary(
+pub(crate) fn sanitize_personal_context_summary(
     raw: &str,
 ) -> Result<(String, Vec<RemovedTextItem>), SummarySanitizeError> {
     if raw.contains('\0') {
-        return Err((
-            "invalid",
-            "Remove the null character.".to_owned(),
-            Vec::new(),
-        ));
+        return Err(SummarySanitizeError::NulByte);
     }
     let norm = normalize_line_endings(raw);
     let (cleaned, removed) = scan_text_removals(norm, "summary", Some(1), 0);
     let chars = cleaned.chars().count();
-    if cleaned.contains('\n')
-        || cleaned.trim().is_empty()
-        || chars > KNOWLEDGE_SUMMARY_MAX_CHARACTERS
-    {
-        let code = if !cleaned.contains('\n') && chars > KNOWLEDGE_SUMMARY_MAX_CHARACTERS {
-            "too_long"
-        } else if cleaned.trim().is_empty() {
-            "required"
-        } else {
-            "invalid"
-        };
-        return Err((
-            code,
-            append_warnings(
-                "Give a one-line summary of 1 to 120 characters.".to_owned(),
-                &removed,
-            ),
-            removed,
-        ));
+    if !cleaned.contains('\n') && chars > KNOWLEDGE_SUMMARY_MAX_CHARACTERS {
+        return Err(SummarySanitizeError::TooLong { removed });
+    }
+    if cleaned.trim().is_empty() {
+        return Err(SummarySanitizeError::Blank { removed });
+    }
+    if cleaned.contains('\n') {
+        return Err(SummarySanitizeError::MultiLine { removed });
     }
     Ok((cleaned, removed))
+}
+
+pub(crate) fn summary_removal_warnings(items: &[RemovedTextItem]) -> Vec<String> {
+    items.iter().map(RemovedTextItem::warning).collect()
 }
 
 fn scan_text_removals(

@@ -39,8 +39,9 @@ use crate::repository::{
     SpaceRepository,
 };
 use crate::text_safety::{
-    append_warnings, check_personal_context_selection, normalize_line_endings,
-    sanitize_personal_context_summary, split_lines_lf,
+    SUMMARY_RANGE_MESSAGE, append_warnings, check_personal_context_selection,
+    normalize_line_endings, sanitize_personal_context_summary, split_lines_lf,
+    summary_removal_warnings,
 };
 use crate::{
     CallTarget, Caller, IneligibleReason, LibraryState, OperationHandle, PersonalContextAccess,
@@ -2046,12 +2047,12 @@ async fn apply_propose_knowledge_from_personal_context(
         })?;
     let (selected, first_line) =
         select_personal_context_lines(&doc_row.text, input.first_line, input.last_line)?;
-    if let Err((detail, removed)) = check_personal_context_selection(&selected, first_line) {
+    if let Err(error) = check_personal_context_selection(&selected, first_line) {
         return Err(PersonalContextError::Validation {
             code: "invalid",
-            detail,
+            detail: error.detail(),
             field: "body",
-            removed,
+            removed: error.removed().to_vec(),
         });
     }
     let path = validate_share_path(input.path)?;
@@ -2116,10 +2117,7 @@ async fn commit_personal_context_promotion(
         PersonalContextAction::ProposeKnowledge,
     )?;
     if !summary_removed.is_empty() {
-        submitted.removed = summary_removed
-            .iter()
-            .map(RemovedTextItem::warning)
-            .collect();
+        submitted.removed = summary_removal_warnings(&summary_removed);
     }
     Ok(submitted)
 }
@@ -2170,16 +2168,14 @@ fn validate_share_summary(
         return Err(validation_error(
             "summary",
             "required",
-            "Give a one-line summary of 1 to 120 characters.".to_owned(),
+            SUMMARY_RANGE_MESSAGE.to_owned(),
         ));
     };
-    sanitize_personal_context_summary(&raw).map_err(|(code, detail, removed)| {
-        PersonalContextError::Validation {
-            code,
-            detail,
-            field: "summary",
-            removed,
-        }
+    sanitize_personal_context_summary(&raw).map_err(|error| PersonalContextError::Validation {
+        code: error.field_code(),
+        detail: error.detail(),
+        field: "summary",
+        removed: error.removed().to_vec(),
     })
 }
 

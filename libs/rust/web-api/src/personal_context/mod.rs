@@ -10,14 +10,13 @@ use lorebay_core::{
     ApprovePersonalContextProposalResult, DecidePersonalContextProposalInput,
     DeclinePersonalContextProposalResult, DeletePersonalContextInput, DeletePersonalContextResult,
     ProposeKnowledgeFromPersonalContextInput, ProposePersonalContextInput,
-    ProposePersonalContextResult, RemovedTextItem, SetPersonalContextInput,
-    SetPersonalContextResult, WriteCall, WriteOperation, Written,
-    approve_personal_context_proposal, authorize_personal_context_propose_repeat,
-    decline_personal_context_proposal, delete_personal_context,
-    get_personal_context_with_selectors, propose_knowledge_from_personal_context,
-    propose_personal_context, read_space, read_submitted_person_requests,
-    sanitize_personal_context_summary, set_personal_context, validate_propose_knowledge_selectors,
-    write_once,
+    ProposePersonalContextResult, SetPersonalContextInput, SetPersonalContextResult, WriteCall,
+    WriteOperation, Written, approve_personal_context_proposal,
+    authorize_personal_context_propose_repeat, decline_personal_context_proposal,
+    delete_personal_context, get_personal_context_with_selectors,
+    personal_context_summary_warnings, propose_knowledge_from_personal_context,
+    propose_personal_context, read_space, read_submitted_person_requests, set_personal_context,
+    validate_propose_knowledge_selectors, write_once,
 };
 use lorebay_http::{
     IdempotencyItem, IdempotencyKey, RecordedOutcome, WriteOutcome, idempotency_layer, malformed,
@@ -788,8 +787,7 @@ async fn propose_knowledge_write<S: WebApiState>(
                     .await?;
             let warnings = summary
                 .as_deref()
-                .and_then(|raw| sanitize_personal_context_summary(raw).ok())
-                .map(|(_, items)| items.iter().map(RemovedTextItem::warning).collect())
+                .map(personal_context_summary_warnings)
                 .unwrap_or_default();
             if let Some(first) = submitted.first_mut() {
                 first.removed = warnings;
