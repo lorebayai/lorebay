@@ -32,7 +32,6 @@ cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' 
 cargo run -p lorebay-cli -- task show T-1 --space acme/team
 cargo run -p lorebay-cli -- task outline T-1 --space acme/team
 cargo run -p lorebay-cli -- task history T-1 --space acme/team
-cargo run -p lorebay-cli -- task list --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file download 'acme/team#F-1' --replace
@@ -57,6 +56,8 @@ cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team 
 cargo run -p lorebay-cli -- request decline R-2 --space acme/team --reason 'Not now'
 cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team
 cargo run -p lorebay-cli -- request answer '<request-id>' --option '<option-id>'
+cargo run -p lorebay-cli -- context show --space acme/team
+cargo run -p lorebay-cli -- context set --space acme/team --revision <rev> --body-file - < notes.md
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
@@ -73,22 +74,21 @@ version, prints receipt; revision names parent and `--proposal-id`. Task,
 Knowledge, request and file targets take `acme/team#T-1`; keys, IDs and `#T-1`
 need `--space` unless answering/approving/withdrawing by UUID in the namespace.
 `open` reads targets (requests first), refusing other servers; `remove` prompts.
-
 Agent IDs survive renames/connections; `agent show` keeps history. `agent ok`
 `[--space] [--no-wait]` opens browser for a lead OK. Removal prompts unless
 `--yes`; last usable link is protected; `disconnect`/`--sponsor` need manage.
-
 `space join-prompt --tool <tool>` gives connection steps; omission selects a
 live tool or prompts in a terminal (exit 2 otherwise). `--prompt-only` prints
 only the text to paste. Nothing is remembered. Agents join through HTTP/MCP,
 consent and approvals. `space rotate-join-code` leaves members connected;
 `space change --agent-ok` and `--agent-role` set future joins.
-
 Downloads save in `--to` (current dir); `--replace` overwrites. No file
 upload/delete/trash CLI. Knowledge targets take path/key/ID/ref; `--name`
 sets display name; `move --to` sets path; move/restore read current version.
 Edit/remove/Rule take `--version`; restore takes prior; `--rule false` unmarks.
 Contributors propose; Owners/Admins write directly; Rule approvals step up.
+`context` writes require `--revision`; prefer `--body-file -` (stdin) over
+`--text`, and `.lorebay` keeps only space/proposal IDs for private retries.
 
 ## Configuration
 

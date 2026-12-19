@@ -49,7 +49,7 @@ use crate::{
     SanitizedPersonalContext, Write, WriteOperation, sanitize_personal_context, space_of_target,
 };
 
-pub const PERSONAL_CONTEXT_DISCLOSURE: &str = "Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in My agents. Each tool's own data terms apply. Anyone with database access can read the stored text.";
+pub use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
 
 pub const FORBIDDEN_PERSONAL_CONTEXT_SELECTORS: [&str; 10] = [
     "person",

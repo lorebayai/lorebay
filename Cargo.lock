@@ -2983,6 +2983,7 @@ dependencies = [
 name = "lorebay-cli"
 version = "0.1.4"
 dependencies = [
+ "chrono",
  "clap",
  "httpdate",
  "lorebay-testkit",

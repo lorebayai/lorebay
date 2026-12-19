@@ -23,6 +23,7 @@ use url::{Url, form_urlencoded};
 const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 mod addresses;
+mod context;
 mod device;
 mod knowledge;
 mod knowledge_history;
@@ -34,6 +35,7 @@ mod task_filters;
 mod tasks;
 mod team;
 pub use addresses::*;
+pub use context::*;
 pub use device::*;
 pub use knowledge::*;
 pub use knowledge_history::*;

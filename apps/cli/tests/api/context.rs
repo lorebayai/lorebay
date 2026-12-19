@@ -1,0 +1,456 @@
+use std::fs;
+use std::sync::atomic::Ordering;
+
+use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
+
+use crate::helpers::{
+    SECOND_USERNAME, Server, assert_agent_person_only_refusals, assert_approve_and_agreed_set,
+    assert_json_error, assert_other_person_isolated, assert_set_exit_8_replay,
+    assert_set_stdin_and_file, assert_success, assert_tz_display, clear_cached_spaces,
+    context_revision, create, propose_context, run_in_home, save_agent_credentials, set_context,
+    show_context, team,
+};
+use crate::network::{FAIL_CONTEXT_WRITE_KEYED, LOSE_CONTEXT_DELETE, LOSE_CONTEXT_WRITE, Proxy};
+
+#[tokio::test]
+async fn context_show_prints_empty_disclosure_and_caches_space_ids() {
+    let server = Server::start().await;
+    server.login().await;
+    let space = create(&server, "Annual plans").await;
+    clear_cached_spaces(&server);
+    let plain = server.run(&["context", "show", "--space", &space]).await;
+    assert_success(&plain);
+    assert!(plain.stderr.is_empty());
+    let stdout = String::from_utf8(plain.stdout).unwrap();
+    assert!(stdout.contains("Personal context · Annual plans\nRevision "));
+    assert!(stdout.contains("No Personal context in this space."));
+    assert!(stdout.contains(PERSONAL_CONTEXT_DISCLOSURE));
+    assert_eq!(server.credentials()["spaces"][0]["space_slug"], space);
+    assert_eq!(
+        server.credentials()["spaces"][0]["space_name"],
+        "Annual plans"
+    );
+    clear_cached_spaces(&server);
+    assert_success(&server.run(&["space", "show", &space]).await);
+    assert_eq!(server.credentials()["spaces"][0]["space_slug"], space);
+    clear_cached_spaces(&server);
+    assert_success(&server.run(&["space", "list"]).await);
+    assert_eq!(server.credentials()["spaces"][0]["space_slug"], space);
+}
+
+#[tokio::test]
+async fn context_set_saves_from_text_stdin_and_file_with_disclosure_and_local_time() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Annual plans").await;
+    let rev0 = context_revision(&proxy.server, &space).await;
+    clear_cached_spaces(&proxy.server);
+    proxy.record_space_gets.store(true, Ordering::SeqCst);
+    proxy.requests.lock().await.clear();
+    let args = [
+        "context",
+        "set",
+        "--space",
+        &space,
+        "--revision",
+        &rev0,
+        "--text",
+        "Line 1",
+    ];
+    let saved = proxy.server.run(&args).await;
+    assert_success(&saved);
+    assert!(String::from_utf8_lossy(&saved.stderr).contains(PERSONAL_CONTEXT_DISCLOSURE));
+    let out = String::from_utf8_lossy(&saved.stdout);
+    assert!(out.contains("Personal context saved in Annual plans.\nRevision "));
+    let reqs = proxy.requests.lock().await.clone();
+    assert!(reqs[0]["path"].as_str().unwrap().starts_with("GET "));
+    assert!(reqs[1]["path"].as_str().unwrap().starts_with("POST "));
+    let rev1 = context_revision(&proxy.server, &space).await;
+    assert_set_stdin_and_file(&proxy.server, &space, &rev1).await;
+    assert_tz_display(&proxy.server, &space).await;
+}
+
+#[tokio::test]
+async fn context_set_prints_removal_warning_and_refuses_stale_revision() {
+    let server = Server::start().await;
+    server.login().await;
+    let space = create(&server, "Annual plans").await;
+    let rev0 = context_revision(&server, &space).await;
+    let output = server
+        .run(&[
+            "context",
+            "set",
+            "--space",
+            &space,
+            "--revision",
+            &rev0,
+            "--text",
+            "Key sk-proj-0123456789abcdef\u{200B}",
+        ])
+        .await;
+    assert_success(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr
+            .matches("1 secret removed from Personal context on line 1. Rotate it.")
+            .count(),
+        1
+    );
+    assert_eq!(
+        stderr
+            .matches("1 hidden character removed on line 1.")
+            .count(),
+        1
+    );
+    let stale = server
+        .run(&[
+            "context",
+            "set",
+            "--space",
+            &space,
+            "--revision",
+            &rev0,
+            "--text",
+            "Stale write",
+            "--json",
+        ])
+        .await;
+    assert_json_error(&stale, 1, "knowledge.context_changed");
+    assert_eq!(
+        show_context(&server, &space).await["text"],
+        "Key [secret removed by Lorebay]"
+    );
+}
+
+#[tokio::test]
+async fn context_delete_previews_cancels_without_tty_and_confirms() {
+    let server = Server::start().await;
+    server.login().await;
+    let space = create(&server, "Annual plans").await;
+    let rev0 = context_revision(&server, &space).await;
+    let rev1 = set_context(&server, &space, &rev0, "Delete me").await["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cancelled = server
+        .run(&[
+            "context",
+            "delete",
+            "--space",
+            &space,
+            "--revision",
+            &rev1,
+            "--json",
+        ])
+        .await;
+    let error = assert_json_error(&cancelled, 2, "cli.cancelled");
+    assert_eq!(error["preview"][0]["space"], "Annual plans");
+    assert_eq!(show_context(&server, &space).await["text"], "Delete me");
+    let deleted = server
+        .run(&[
+            "context",
+            "delete",
+            "--space",
+            &space,
+            "--revision",
+            &rev1,
+            "--yes",
+        ])
+        .await;
+    assert_success(&deleted);
+    assert!(String::from_utf8_lossy(&deleted.stderr).contains("Space: Annual plans"));
+    assert_eq!(deleted.stdout, b"Personal context deleted.\n");
+    assert!(show_context(&server, &space).await["text"].is_null());
+}
+
+#[tokio::test]
+async fn context_propose_approve_and_decline_manage_private_proposals() {
+    let server = Server::start().await;
+    server.login().await;
+    let space = create(&server, "Annual plans").await;
+    let rev0 = context_revision(&server, &space).await;
+    let p_args = [
+        "context",
+        "propose",
+        "--space",
+        &space,
+        "--revision",
+        &rev0,
+        "--text",
+        "No",
+        "--json",
+    ];
+    assert_json_error(&server.run(&p_args).await, 1, "knowledge.agent_only");
+    let agent_home = save_agent_credentials(&server, "agent-home", &server.agent("Planner").await);
+    let prop_args = [
+        "context",
+        "propose",
+        "--space",
+        &space,
+        "--revision",
+        &rev0,
+        "--body-file",
+        "-",
+    ];
+    let proposed = run_in_home(
+        &server,
+        &agent_home,
+        &prop_args,
+        Some(b"Note sk-proj-0123456789abcdef"),
+    )
+    .await;
+    assert_success(&proposed);
+    assert!(String::from_utf8_lossy(&proposed.stderr).contains("1 secret removed"));
+    let prop_out = String::from_utf8_lossy(&proposed.stdout);
+    let prop_id = prop_out
+        .lines()
+        .find_map(|l| l.strip_prefix("Proposal "))
+        .unwrap();
+    let show = server.run(&["context", "show", "--space", &space]).await;
+    assert!(
+        String::from_utf8_lossy(&show.stdout).contains(&format!("Proposed by Planner · {prop_id}"))
+    );
+    let dec_args = [
+        "context",
+        "decline",
+        prop_id,
+        "--space",
+        &space,
+        "--revision",
+        &rev0,
+    ];
+    assert_eq!(
+        server.run(&dec_args).await.stdout,
+        b"Private proposal declined. Personal context unchanged.\n"
+    );
+    assert_approve_and_agreed_set(&server, &agent_home, &space, &rev0).await;
+}
+
+#[tokio::test]
+async fn context_propose_knowledge_previews_cancels_and_shares_lines() {
+    let server = Server::start().await;
+    server.login().await;
+    let space = create(&server, "Annual plans").await;
+    let rev0 = context_revision(&server, &space).await;
+    let rev1 = set_context(&server, &space, &rev0, "Alpha\nBeta\nGamma").await["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cancel_args = [
+        "context",
+        "propose-knowledge",
+        "--lines",
+        "2",
+        "--path",
+        "notes/beta.md",
+        "--summary",
+        "Beta summary",
+        "--space",
+        &space,
+        "--revision",
+        &rev1,
+    ];
+    assert_eq!(server.run(&cancel_args).await.status.code(), Some(2));
+    let share_args = [
+        "context",
+        "propose-knowledge",
+        "--lines",
+        "1-2",
+        "--path",
+        "notes/team.md",
+        "--summary",
+        "Team sk-proj-0123456789abcdef",
+        "--space",
+        &space,
+        "--revision",
+        &rev1,
+        "--yes",
+    ];
+    let shared = server.run(&share_args).await;
+    assert_success(&shared);
+    let stderr = String::from_utf8_lossy(&shared.stderr);
+    assert!(stderr.contains("Path: notes/team.md"));
+    assert!(stderr.contains("Body:\nAlpha\nBeta"));
+    assert!(stderr.contains("1 secret removed from the summary. Rotate it."));
+    let stdout = String::from_utf8_lossy(&shared.stdout);
+    assert!(stdout.contains("Key: R-1"));
+    assert!(stdout.contains("Your Personal context is unchanged."));
+    assert_eq!(
+        show_context(&server, &space).await["text"],
+        "Alpha\nBeta\nGamma"
+    );
+}
+
+#[tokio::test]
+async fn context_json_error_includes_removed_and_never_echoes_secret() {
+    let server = Server::start().await;
+    server.login().await;
+    let space = create(&server, "Annual plans").await;
+    let rev0 = context_revision(&server, &space).await;
+    let rev1 = set_context(&server, &space, &rev0, "Line one").await["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let secret = "sk-proj-neversecretvalue0123456789";
+    let too_long = format!("{} {secret}", "a".repeat(2005));
+    let set_args = [
+        "context",
+        "set",
+        "--space",
+        &space,
+        "--revision",
+        &rev1,
+        "--text",
+        &too_long,
+        "--json",
+    ];
+    let set_err = server.run(&set_args).await;
+    assert!(!String::from_utf8_lossy(&set_err.stderr).contains(secret));
+    let set_json = assert_json_error(&set_err, 2, "validation.failed");
+    assert_eq!(set_json["removed"][0]["kind"], "secret");
+    let sum_secret = "sk-proj-summarysecret0123456789";
+    let long_sum = format!("{} {sum_secret}", "b".repeat(120));
+    let share_args = [
+        "context",
+        "propose-knowledge",
+        "--lines",
+        "1",
+        "--path",
+        "notes/one.md",
+        "--summary",
+        &long_sum,
+        "--space",
+        &space,
+        "--revision",
+        &rev1,
+        "--yes",
+        "--json",
+    ];
+    let share_err = server.run(&share_args).await;
+    assert!(!String::from_utf8_lossy(&share_err.stderr).contains(sum_secret));
+    let share_json = assert_json_error(&share_err, 2, "validation.failed");
+    assert_eq!(share_json["removed"][0]["field"], "summary");
+}
+
+#[tokio::test]
+async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Annual plans").await;
+    let mut rev = context_revision(&proxy.server, &space).await;
+    let secret_text = "Private secret-marker-xyz";
+    let file_path = proxy.server.directory.path().join("secret-path.txt");
+    fs::write(&file_path, secret_text).unwrap();
+    let file_str = file_path.to_str().unwrap().to_owned();
+    clear_cached_spaces(&proxy.server);
+    proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
+    rev = assert_set_exit_8_replay(
+        &proxy.server,
+        &space,
+        &rev,
+        &["--text", secret_text],
+        (None, secret_text),
+    )
+    .await;
+    assert_eq!(proxy.server.credentials()["spaces"][0]["space_slug"], space);
+    proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
+    rev = assert_set_exit_8_replay(
+        &proxy.server,
+        &space,
+        &rev,
+        &["--body-file", "-"],
+        (Some(secret_text.as_bytes()), secret_text),
+    )
+    .await;
+    proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
+    assert_set_exit_8_replay(
+        &proxy.server,
+        &space,
+        &rev,
+        &["--body-file", &file_str],
+        (None, secret_text),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn context_delete_exit_8_rerun_replays_and_clears_key() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Annual plans").await;
+    let rev0 = context_revision(&proxy.server, &space).await;
+    let rev1 = set_context(&proxy.server, &space, &rev0, "First delete").await["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let del1 = [
+        "context",
+        "delete",
+        "--space",
+        &space,
+        "--revision",
+        &rev1,
+        "--yes",
+        "--json",
+    ];
+    proxy
+        .fault
+        .store(FAIL_CONTEXT_WRITE_KEYED, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&del1).await.status.code(), Some(8));
+    let preview_again = proxy.server.run(&del1).await;
+    assert_success(&preview_again);
+    assert!(String::from_utf8_lossy(&preview_again.stderr).contains("\"preview\""));
+    let rev2 = context_revision(&proxy.server, &space).await;
+    let rev3 = set_context(&proxy.server, &space, &rev2, "Committed delete").await["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let del2 = [
+        "context",
+        "delete",
+        "--space",
+        &space,
+        "--revision",
+        &rev3,
+        "--yes",
+    ];
+    proxy.fault.store(LOSE_CONTEXT_DELETE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&del2).await.status.code(), Some(8));
+    assert_eq!(
+        proxy.server.credentials()["private_pending"][0]["subcommand"],
+        "delete"
+    );
+    let replayed = proxy.server.run(&del2).await;
+    assert_success(&replayed);
+    assert!(replayed.stderr.is_empty());
+    assert_eq!(
+        replayed.stdout,
+        b"Already recorded. Read Personal context again.\n"
+    );
+    assert!(
+        proxy.server.credentials()["private_pending"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+}
+
+#[tokio::test]
+async fn context_refuses_other_person_proposal_and_agent_person_only_calls() {
+    let server = team().await;
+    let space = create(&server, "Annual plans").await;
+    let add_args = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--space",
+        &space,
+        "--role",
+        "contributor",
+    ];
+    assert_success(&server.run(&add_args).await);
+    let rev0 = context_revision(&server, &space).await;
+    let agent_home = save_agent_credentials(&server, "agent-home", &server.agent("Planner").await);
+    let prop_id = propose_context(&server, &agent_home, &space, &rev0, "Owner").await;
+    assert_other_person_isolated(&server, &space, &prop_id).await;
+    assert_agent_person_only_refusals(&server, &agent_home, &space, &rev0, &prop_id).await;
+}

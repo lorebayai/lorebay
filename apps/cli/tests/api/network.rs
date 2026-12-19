@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use httpdate::fmt_http_date;
@@ -542,6 +542,9 @@ const WRITE_REFUSED: u8 = 53;
 const STALE_REQUEST_READ: u8 = 54;
 const LOSE_REQUEST_WRITE: u8 = 55;
 const LOSE_MEMBER_REMOVE: u8 = 56;
+pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
+pub(super) const LOSE_CONTEXT_DELETE: u8 = 58;
+pub(super) const FAIL_CONTEXT_WRITE_KEYED: u8 = 59;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -551,7 +554,8 @@ pub(super) struct Proxy {
     pub(super) fault: Arc<AtomicU8>,
     pub(super) calls: Arc<AtomicUsize>,
     refreshes: Arc<AtomicUsize>,
-    requests: Arc<Mutex<Vec<Value>>>,
+    pub(super) requests: Arc<Mutex<Vec<Value>>>,
+    pub(super) record_space_gets: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
@@ -563,6 +567,7 @@ struct ProxyState {
     calls: Arc<AtomicUsize>,
     refreshes: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<Value>>>,
+    record_space_gets: Arc<AtomicBool>,
     redirect_path: PathBuf,
     last_poll: Arc<Mutex<Option<Instant>>>,
 }
@@ -591,12 +596,14 @@ impl Proxy {
         let calls = Arc::new(AtomicUsize::new(0));
         let refreshes = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let record_space_gets = Arc::new(AtomicBool::new(false));
         let state = ProxyState::builder()
             .upstream(server.url.clone())
             .fault(fault.clone())
             .calls(calls.clone())
             .refreshes(refreshes.clone())
             .requests(requests.clone())
+            .record_space_gets(record_space_gets.clone())
             .redirect_path(server.directory.path().join("redirect"))
             .last_poll(Arc::new(Mutex::new(None)))
             .build();
@@ -619,6 +626,7 @@ impl Proxy {
             calls,
             refreshes,
             requests,
+            record_space_gets,
             task,
         }
     }
@@ -630,7 +638,14 @@ impl Proxy {
     async fn device_login(&self) -> DeviceSigningIn {
         let child = self
             .server
-            .cli(&["login", "--server", &self.url, "--device", "--json"])
+            .cli(&[
+                "login",
+                "--server",
+                &self.url,
+                "--device",
+                "--json",
+                "--no-browser",
+            ])
             .spawn()
             .unwrap();
         DeviceSigningIn::start(child).await
@@ -711,7 +726,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
         .or_else(|| write_outcome_response(&state, &headers))
         .or_else(|| request_fault_response(&state, &headers, refresh))
     {
-        record_request(&state.requests, &headers, &body, &response).await;
+        record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
     }
     let response = upstream(&state.upstream, &request, &body).await?;
@@ -723,7 +738,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     } else {
         change_response(&state, &headers, response)?
     };
-    record_request(&state.requests, &headers, &body, &response).await;
+    record_request(&state, &headers, &body, &response).await;
     if device {
         let mut last = state.last_poll.lock().await;
         let elapsed = last.map(|last| started.duration_since(last).as_millis());
@@ -751,16 +766,19 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
 
 fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
     (headers.starts_with("DELETE ")
-        && headers.contains("/members/")
         && headers.contains("idempotency-key:")
-        && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
-        || headers.starts_with("POST ")
+        && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
+            || (headers.contains("/personal-context")
+                && take_fault(&state.fault, LOSE_CONTEXT_DELETE))))
+        || (headers.starts_with("POST ")
+            && headers.contains("idempotency-key:")
             && [
                 ("/knowledge/", LOSE_KNOWLEDGE_WRITE),
                 ("/requests/", LOSE_REQUEST_WRITE),
+                ("/personal-context", LOSE_CONTEXT_WRITE),
             ]
             .into_iter()
-            .any(|(path, fault)| headers.contains(path) && take_fault(&state.fault, fault))
+            .any(|(path, fault)| headers.contains(path) && take_fault(&state.fault, fault)))
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
@@ -830,7 +848,22 @@ fn csv_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
     None
 }
 
+fn context_fault_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !headers.contains("idempotency-key:")
+        || !headers.contains("/personal-context")
+        || !take_fault(&state.fault, FAIL_CONTEXT_WRITE_KEYED)
+    {
+        return None;
+    }
+    let problem =
+        json!({"code":"server.timeout","detail":"Try this write again.","exit_code":8}).to_string();
+    Some(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes())
+}
+
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
+    if let Some(response) = context_fault_response(state, headers) {
+        return Some(response);
+    }
     if refresh && take_fault(&state.fault, REFRESH_ENDED) {
         let problem = json!({"code":"cli_sign_in.ended", "exit_code":3,
             "detail":"This CLI's sign-in ended: Terminal was signed out. Run lorebay login --server 127.0.0.1."}).to_string();
@@ -1114,8 +1147,11 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
         .is_ok()
 }
 
-async fn record_request(requests: &Mutex<Vec<Value>>, headers: &str, body: &[u8], response: &[u8]) {
-    if headers.starts_with(&format!("POST /api{}/", agents_path("team")))
+async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response: &[u8]) {
+    let record_get = state.record_space_gets.load(Ordering::SeqCst)
+        && headers.starts_with(&format!("GET /api{}", api("/namespaces/team/spaces")));
+    if record_get
+        || headers.starts_with(&format!("POST /api{}/", agents_path("team")))
         || ["POST", "PATCH", "DELETE"].iter().any(|method| {
             headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
         })
@@ -1129,7 +1165,8 @@ async fn record_request(requests: &Mutex<Vec<Value>>, headers: &str, body: &[u8]
             .lines()
             .find_map(|line| line.strip_prefix("content-type: "))
             .unwrap_or_default();
-        requests
+        state
+            .requests
             .lock()
             .await
             .push(json!({"body": String::from_utf8_lossy(body),

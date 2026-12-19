@@ -11,6 +11,7 @@ mod agent_files;
 mod agents;
 mod audit;
 mod content;
+mod context;
 mod knowledge;
 mod knowledge_rules;
 mod open;
@@ -35,6 +36,18 @@ pub(crate) async fn run(
     match command {
         Command::Audit { command } => audit::run(command, &store, json).await,
         Command::AgentFile { command } => agent_files::run(command, &store).await,
+        Command::Context { command } => {
+            context::run(
+                command,
+                &store,
+                if json {
+                    OutputMode::Json
+                } else {
+                    OutputMode::Human
+                },
+            )
+            .await
+        }
         Command::Knowledge { command } => knowledge::run(command, &store).await,
         Command::Login {
             server,

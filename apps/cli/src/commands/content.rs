@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
@@ -12,21 +12,29 @@ pub(super) fn read(options: ContentOptions) -> Result<(Option<String>, Option<St
     let Some(path) = options.content_file else {
         return Ok((options.content, None));
     };
+    let text = read_source(&path)?;
+    let digest = Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok((Some(text), Some(digest)))
+}
+
+pub(super) fn read_private(text: Option<String>, body_file: Option<PathBuf>) -> Result<String> {
+    if let Some(path) = body_file {
+        return read_source(&path);
+    }
+    text.ok_or_else(|| Failure::local(CLI_USAGE, "Supply --text or --body-file."))
+}
+
+fn read_source(path: &Path) -> Result<String> {
     let result = if path == Path::new("-") {
         let mut content = String::new();
         io::stdin().read_to_string(&mut content).map(|_| content)
     } else {
         fs::read_to_string(path)
     };
-    result
-        .map(|text| {
-            let digest = Sha256::digest(text.as_bytes())
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            (Some(text), Some(digest))
-        })
-        .map_err(|error| {
-            Failure::local(CLI_USAGE, format!("Could not read UTF-8 content: {error}"))
-        })
+    result.map_err(|error| {
+        Failure::local(CLI_USAGE, format!("Could not read UTF-8 content: {error}"))
+    })
 }

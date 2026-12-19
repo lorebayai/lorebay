@@ -8,6 +8,7 @@ mod helpers;
 mod agents;
 mod audit;
 mod cli_sign_in;
+mod context;
 mod device;
 mod login;
 mod network;

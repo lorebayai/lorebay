@@ -1,0 +1,378 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+
+use chrono::{DateTime, FixedOffset};
+use lorebay_types::sha256_hex;
+use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
+use tokio::time::timeout;
+
+use super::{
+    CREDENTIALS_FILE, SECOND_USERNAME, Server, WAIT, assert_private_credentials, assert_success,
+    body, content_input, list_items,
+};
+
+pub async fn run_with_tz(server: &Server, tz: &str, arguments: &[&str]) -> Output {
+    timeout(WAIT, server.cli(arguments).env("TZ", tz).output())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+pub async fn run_in_home(
+    server: &Server,
+    home: &Path,
+    arguments: &[&str],
+    stdin_bytes: Option<&[u8]>,
+) -> Output {
+    let mut command = server.cli(arguments);
+    command.env("LOREBAY_HOME", home);
+    if stdin_bytes.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    let mut child = command.spawn().unwrap();
+    if let Some(bytes) = stdin_bytes {
+        child.stdin.take().unwrap().write_all(bytes).await.unwrap();
+    }
+    timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+pub async fn show_context(server: &Server, space: &str) -> Value {
+    let output = server
+        .run(&["context", "show", "--space", space, "--json"])
+        .await;
+    assert_success(&output);
+    body(&output)
+}
+
+pub async fn context_revision(server: &Server, space: &str) -> String {
+    show_context(server, space).await["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+pub async fn set_context(server: &Server, space: &str, revision: &str, text: &str) -> Value {
+    let output = server
+        .run(&[
+            "context",
+            "set",
+            "--space",
+            space,
+            "--revision",
+            revision,
+            "--text",
+            text,
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    body(&output)
+}
+
+pub async fn propose_context(
+    server: &Server,
+    agent_home: &Path,
+    space: &str,
+    revision: &str,
+    text: &str,
+) -> String {
+    let args = [
+        "context",
+        "propose",
+        "--space",
+        space,
+        "--revision",
+        revision,
+        "--text",
+        text,
+        "--json",
+    ];
+    let out = run_in_home(server, agent_home, &args, None).await;
+    assert_success(&out);
+    body(&out)["proposal"]["id"].as_str().unwrap().to_owned()
+}
+
+pub async fn assert_approve_and_agreed_set(
+    server: &Server,
+    agent_home: &Path,
+    space: &str,
+    rev0: &str,
+) {
+    let prop2 = propose_context(server, agent_home, space, rev0, "Agreed").await;
+    let approved = server
+        .run(&[
+            "context",
+            "approve",
+            &prop2,
+            "--space",
+            space,
+            "--revision",
+            rev0,
+        ])
+        .await;
+    assert_success(&approved);
+    assert!(
+        String::from_utf8_lossy(&approved.stderr)
+            .contains(lorebay_types::PERSONAL_CONTEXT_DISCLOSURE)
+    );
+    assert!(
+        String::from_utf8_lossy(&approved.stdout)
+            .contains("approved Planner's Personal context in Annual plans.")
+    );
+    let after = server.run(&["context", "show", "--space", space]).await;
+    assert!(
+        String::from_utf8_lossy(&after.stdout)
+            .contains(&format!("approved by {}", server.username))
+    );
+    let rev1 = context_revision(server, space).await;
+    let prop3 = propose_context(server, agent_home, space, &rev1, "Agreed 2").await;
+    let set_p = [
+        "context",
+        "set",
+        "--space",
+        space,
+        "--revision",
+        &rev1,
+        "--text",
+        "Agreed 2",
+        "--proposal",
+        &prop3,
+    ];
+    assert_success(&run_in_home(server, agent_home, &set_p, None).await);
+}
+
+pub fn clear_cached_spaces(server: &Server) {
+    let mut saved = server.credentials();
+    saved["spaces"] = json!([]);
+    server.save_credentials(&saved);
+}
+
+pub fn save_agent_credentials(server: &Server, dir_name: &str, agent_tokens: &Value) -> PathBuf {
+    let home = server.directory.path().join(dir_name);
+    fs::create_dir_all(&home).unwrap();
+    let mut entry = server.credentials();
+    entry["access_token"] = agent_tokens["access_token"].clone();
+    entry["expires_at"] = json!(u64::MAX);
+    let saved = json!({
+        "current_server": entry["bases"]["api"],
+        "sign_ins": [entry],
+    });
+    fs::write(home.join(CREDENTIALS_FILE), saved.to_string()).unwrap();
+    home
+}
+
+pub fn assert_json_error(output: &Output, exit_code: i32, code: &str) -> Value {
+    assert_eq!(output.status.code(), Some(exit_code));
+    assert!(output.stdout.is_empty());
+    let parsed: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(parsed["code"], code);
+    assert_eq!(parsed["exit_code"], exit_code);
+    parsed
+}
+
+pub async fn assert_set_stdin_and_file(server: &Server, space: &str, rev: &str) {
+    let stdin_args = [
+        "context",
+        "set",
+        "--space",
+        space,
+        "--revision",
+        rev,
+        "--body-file",
+        "-",
+    ];
+    assert_success(&content_input(server, &stdin_args, b"Line 1\nLine 2").await);
+    let rev2 = context_revision(server, space).await;
+    let file = server.directory.path().join("note.txt");
+    fs::write(&file, "Line 1\nLine 2").unwrap();
+    let file_args = [
+        "context",
+        "set",
+        "--space",
+        space,
+        "--revision",
+        &rev2,
+        "--body-file",
+        file.to_str().unwrap(),
+    ];
+    let unchanged = server.run(&file_args).await;
+    assert_success(&unchanged);
+    assert!(
+        String::from_utf8_lossy(&unchanged.stdout)
+            .contains("Personal context unchanged in Annual plans.")
+    );
+}
+
+pub async fn assert_tz_display(server: &Server, space: &str) {
+    let updated_at = show_context(server, space).await["updated_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let utc = run_with_tz(server, "UTC", &["context", "show", "--space", space]).await;
+    let plus2 = run_with_tz(server, "UTC-2", &["context", "show", "--space", space]).await;
+    assert!(String::from_utf8_lossy(&utc.stdout).contains(&format_offset_time(&updated_at, 0)));
+    assert!(
+        String::from_utf8_lossy(&plus2.stdout).contains(&format_offset_time(&updated_at, 7200))
+    );
+}
+
+pub async fn assert_other_person_isolated(server: &Server, space: &str, prop_id: &str) {
+    let u2_show = server
+        .run_as(
+            SECOND_USERNAME,
+            &["context", "show", "--space", space, "--json"],
+        )
+        .await;
+    assert_success(&u2_show);
+    assert!(body(&u2_show)["text"].is_null());
+    let u2_rev = body(&u2_show)["revision"].as_str().unwrap().to_owned();
+    for verb in ["approve", "decline"] {
+        let args = [
+            "context",
+            verb,
+            prop_id,
+            "--space",
+            space,
+            "--revision",
+            &u2_rev,
+            "--json",
+        ];
+        assert_json_error(
+            &server.run_as(SECOND_USERNAME, &args).await,
+            4,
+            "not_found.generic",
+        );
+    }
+}
+
+pub async fn assert_agent_person_only_refusals(
+    server: &Server,
+    agent_home: &Path,
+    space: &str,
+    rev: &str,
+    prop_id: &str,
+) {
+    let cases = [
+        vec![
+            "context",
+            "delete",
+            "--space",
+            space,
+            "--revision",
+            rev,
+            "--yes",
+            "--json",
+        ],
+        vec![
+            "context",
+            "approve",
+            prop_id,
+            "--space",
+            space,
+            "--revision",
+            rev,
+            "--json",
+        ],
+        vec![
+            "context",
+            "decline",
+            prop_id,
+            "--space",
+            space,
+            "--revision",
+            rev,
+            "--json",
+        ],
+        vec![
+            "context",
+            "propose-knowledge",
+            "--lines",
+            "1",
+            "--path",
+            "a.md",
+            "--summary",
+            "s",
+            "--space",
+            space,
+            "--revision",
+            rev,
+            "--yes",
+            "--json",
+        ],
+    ];
+    for args in cases {
+        let out = run_in_home(server, agent_home, &args, None).await;
+        assert_json_error(&out, 1, "caller.person_only");
+    }
+    let reqs = server
+        .run(&["request", "list", "--space", space, "--json"])
+        .await;
+    assert!(list_items(&reqs).is_empty());
+}
+
+pub async fn assert_set_exit_8_replay(
+    server: &Server,
+    space: &str,
+    rev: &str,
+    extra: &[&str],
+    (stdin, secret_text): (Option<&[u8]>, &str),
+) -> String {
+    let mut args = vec!["context", "set", "--space", space, "--revision", rev];
+    args.extend_from_slice(extra);
+    let lost = match stdin {
+        Some(bytes) => content_input(server, &args, bytes).await,
+        None => server.run(&args).await,
+    };
+    assert_eq!(lost.status.code(), Some(8));
+    assert_private_credentials(server);
+    let raw = fs::read_to_string(server.home().join(CREDENTIALS_FILE)).unwrap();
+    assert!(!raw.contains(secret_text));
+    assert!(!raw.contains(&sha256_hex(secret_text)));
+    assert!(!raw.contains("secret-path.txt"));
+    assert!(!raw.contains("--text"));
+    assert!(!raw.contains("--body-file"));
+    assert_eq!(
+        server.credentials()["private_pending"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let rerun = server
+        .run(&[
+            "context",
+            "set",
+            "--space",
+            space,
+            "--revision",
+            rev,
+            "--text",
+            "Changed rerun",
+        ])
+        .await;
+    assert_success(&rerun);
+    assert_eq!(
+        rerun.stdout,
+        b"Already recorded. Read Personal context again.\n"
+    );
+    assert!(
+        server.credentials()["private_pending"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+    context_revision(server, space).await
+}
+
+pub fn format_offset_time(rfc3339: &str, east_seconds: i32) -> String {
+    let parsed = DateTime::parse_from_rfc3339(rfc3339).unwrap();
+    let offset = FixedOffset::east_opt(east_seconds).unwrap();
+    parsed
+        .with_timezone(&offset)
+        .format("%b %-d, %H:%M")
+        .to_string()
+}

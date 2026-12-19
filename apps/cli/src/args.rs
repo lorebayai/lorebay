@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "claude-app",
@@ -137,6 +138,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: AuditCommand,
     },
+    /// Read, change and share Personal context in a space.
+    Context {
+        #[command(subcommand)]
+        command: ContextCommand,
+    },
     /// Read and change a space's Knowledge.
     Knowledge {
         #[command(subcommand)]
@@ -196,6 +202,121 @@ pub(crate) enum Command {
     },
     #[command(external_subcommand)]
     Unsupported(Vec<String>),
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum ContextCommand {
+    /// Approve an agent's pending Personal context suggestion.
+    Approve {
+        #[arg(value_name = "UUID", help = "Proposal UUID to approve")]
+        proposal: Uuid,
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: String,
+        #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
+        revision: Uuid,
+    },
+    /// Decline an agent's pending Personal context suggestion.
+    Decline {
+        #[arg(value_name = "UUID", help = "Proposal UUID to decline")]
+        proposal: Uuid,
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: String,
+        #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
+        revision: Uuid,
+    },
+    /// Delete your Personal context in a space after preview and confirmation.
+    Delete {
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: String,
+        #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
+        revision: Uuid,
+        #[arg(long, help = "Confirm deletion without prompting")]
+        yes: bool,
+    },
+    /// Suggest a replacement Personal context for the person you serve.
+    Propose {
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: String,
+        #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
+        revision: Uuid,
+        #[command(flatten)]
+        input: ContextTextOptions,
+    },
+    /// Propose sharing consecutive Personal context lines into Knowledge review.
+    ProposeKnowledge {
+        #[arg(long, value_name = "M-N|N", value_parser = parse_line_range, help = "Line number N or inclusive range M-N")]
+        lines: (i64, i64),
+        #[arg(long, help = "New Knowledge entry path")]
+        path: String,
+        #[arg(long, help = "One-line summary of the entry")]
+        summary: String,
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: String,
+        #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
+        revision: Uuid,
+        #[arg(long, help = "Confirm sharing without prompting")]
+        yes: bool,
+    },
+    /// Save Personal context text in a space.
+    Set {
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: String,
+        #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
+        revision: Uuid,
+        #[command(flatten)]
+        input: ContextTextOptions,
+        #[arg(
+            long,
+            value_name = "UUID",
+            help = "Pending suggestion UUID being agreed"
+        )]
+        proposal: Option<Uuid>,
+    },
+    /// Read Personal context and any pending suggestion in a space.
+    Show {
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: String,
+    },
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[group(required = true, multiple = false)]
+pub(crate) struct ContextTextOptions {
+    #[arg(
+        long,
+        conflicts_with = "body_file",
+        help = "Personal context UTF-8 text; prefer `--body-file -` (stdin) to avoid shell history"
+    )]
+    pub text: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "Read Personal context UTF-8 text from a file, or '-' for standard input"
+    )]
+    pub body_file: Option<PathBuf>,
+}
+
+fn parse_line_range(raw: &str) -> Result<(i64, i64), String> {
+    let message = "Line range must be a positive integer N or M-N.";
+    let (first, last) = match raw.split_once('-') {
+        Some((first, last)) => {
+            if last.contains('-') {
+                return Err(message.to_owned());
+            }
+            let first = first.parse::<i64>().map_err(|_| message.to_owned())?;
+            let last = last.parse::<i64>().map_err(|_| message.to_owned())?;
+            (first, last)
+        }
+        None => {
+            let line = raw.parse::<i64>().map_err(|_| message.to_owned())?;
+            (line, line)
+        }
+    };
+    if first < 1 || last < 1 || last < first {
+        return Err(message.to_owned());
+    }
+    Ok((first, last))
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
