@@ -397,8 +397,10 @@ export function AuditLogView({
             title="Filter the audit log"
             finalFocus={() => filterButton.current}
           >
-            <div className={styles.sheetFilters}>{filterFields(true)}</div>
-            <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+            <div className={styles.sheetBody}>
+              <div className={styles.sheetFilters}>{filterFields(true)}</div>
+              <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+            </div>
           </PhoneSheetContent>
         </PhoneSheet>
       )}

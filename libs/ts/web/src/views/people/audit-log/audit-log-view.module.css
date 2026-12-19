@@ -32,6 +32,12 @@
   min-block-size: var(--button-touch-height);
 }
 
+.sheetBody {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
 .sheetFilters {
   display: grid;
   gap: var(--space-sm);
