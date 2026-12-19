@@ -259,6 +259,41 @@ export const DoneWithMarkdownResultPhone: Story = {
   },
 };
 
+function summaryAfterFile(phone: boolean): NonNullable<Story["play"]> {
+  return async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const role = phone ? "button" : "tab";
+    const summary = await canvas.findByRole(role, { name: "Summary" });
+    await expect(summary).toHaveAttribute(
+      phone ? "aria-pressed" : "aria-selected",
+      "true",
+    );
+    await userEvent.click(canvas.getByRole(role, { name: "plans.json" }));
+    await waitFor(async () => {
+      await expect(
+        canvas.queryByRole("region", { name: "Code block" }),
+      ).not.toBeInTheDocument();
+    });
+    await userEvent.click(summary);
+    await expect(
+      await canvas.findByRole("region", { name: "Code block" }),
+    ).toBeVisible();
+  };
+}
+
+export const SummaryAfterFile: Story = {
+  name: "A delivered summary comes back after a file",
+  args: { state: "served-done" },
+  play: summaryAfterFile(false),
+};
+
+export const SummaryAfterFilePhone: Story = {
+  name: "A delivered summary comes back after a file on a phone",
+  args: { state: "served-done", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: summaryAfterFile(true),
+};
+
 export const DoneWithLinks: Story = {
   name: "A task with links",
   args: { state: "served-links" },

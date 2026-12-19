@@ -72,7 +72,7 @@ Story: Decline.
 
 ## Task page, delivered with no review
 
-Lark delivers the launch week summary to Elena, and the summary is the page. Under the title, in place of the review bar, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review` to a reader who may accept, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks). The checks summary sits under the status line.
+Lark delivers the launch week summary to Elena, and the summary is the page. When the result also brings files, Summary leads the files row and is chosen at first, so the summary comes back after any file. Under the title, in place of the review bar, the No review asked card offers `Accept result` (`Accept version N` for live versioned results) and `Ask for review` to a reader who may accept, while `More` retains allowed verdict actions (including `Accept result…` on `No reviewer yet` and unassigned `To review` tasks). The checks summary sits under the status line.
 
 Story: Task page, delivered with no review.
 
