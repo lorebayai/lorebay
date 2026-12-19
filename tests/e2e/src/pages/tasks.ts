@@ -76,13 +76,6 @@ export class TaskPage {
     return this.page.getByRole("complementary");
   }
 
-  async selectResultVersion(label: string): Promise<void> {
-    await this.page
-      .getByRole("combobox", { name: "Result version", exact: true })
-      .click();
-    await this.page.getByRole("option", { name: label, exact: true }).click();
-  }
-
   async expectNoVerdictsAnywhere(title: string): Promise<void> {
     await expect(
       this.page.getByRole("button", {

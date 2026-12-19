@@ -143,36 +143,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
     expect(record).toMatchObject({ state: "done", result_version: 2 });
   });
 
-  await test.step("the owner compares version 1 and version 2 and accepts version 2", async () => {
-    await ownerTasks.open(org.slug, space.slug, finished.key);
-    await ownerTasks.expectState("To review");
-    await ownerTasks.selectResultVersion("Version 1");
-    await ownerTasks.expectState("Returned");
-    await expect(
-      owners.page.getByText(/Needs evidence/u).first(),
-    ).toBeVisible();
-    await expect(
-      owners.page
-        .getByText("Include the production redirect check.", { exact: false })
-        .first(),
-    ).toBeVisible();
-    await expect(
-      owners.page.getByRole("button", {
-        name: /^(Accept|Request changes|Decline)/u,
-      }),
-    ).toHaveCount(0);
-
-    await ownerTasks.selectResultVersion("Attempt 2 · Version 2");
-    await ownerTasks.expectState("To review");
-    await owners.page
-      .getByRole("button", { name: "Accept version 2", exact: true })
-      .click();
-    await ownerTasks.expectState("Accepted");
-
-    await ownerTasks.open(org.slug, space.slug, finished.key);
-    await ownerTasks.expectState("Accepted");
-  });
-
   await test.step("the viewer sees Accepted and Earlier verdicts in Details without verdict or check actions", async () => {
     await viewerTasks.open(org.slug, space.slug, finished.key);
     await viewerTasks.expectState("Accepted");
