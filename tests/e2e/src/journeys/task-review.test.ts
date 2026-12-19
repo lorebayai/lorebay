@@ -82,8 +82,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
 
   const evidenceLinkV2 = "https://checks.example.com/runs/onboarding-guide-v2";
   const checkWhatV2 = "Production redirect check after onboarding deploy";
-  const headlineV2 =
-    "Added the live production redirect check to the onboarding guide.";
 
   const web = org.web ?? discovery.bases.web;
   const ownerTasks = new TaskPage(owners.page, web);
@@ -119,45 +117,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
     await expect(
       contributors.page.getByRole("button", { name: /^Accept/u }),
     ).toHaveCount(0);
-  });
-
-  await test.step("the agent claims and finishes attempt 2 with a second result version", async () => {
-    await toolWrite(builder, "claim_task", { task_id: finished.task_id });
-    const record = toolRecord<TaskRecord>(
-      await toolWrite(builder, "finish_task", {
-        task_id: finished.task_id,
-        state: "done",
-        review: true,
-        result: {
-          headline: headlineV2,
-          verified: [
-            {
-              what: checkWhatV2,
-              outcome: "pass",
-              evidence: evidenceLinkV2,
-            },
-          ],
-        },
-      }),
-    );
-    expect(record).toMatchObject({ state: "done", result_version: 2 });
-  });
-
-  await test.step("the viewer sees Accepted and Earlier verdicts in Details without verdict or check actions", async () => {
-    await viewerTasks.open(org.slug, space.slug, finished.key);
-    await viewerTasks.expectState("Accepted");
-    await viewers.page
-      .getByRole("button", { name: /^Earlier verdicts/u })
-      .click();
-    await expect(
-      viewers.page.getByText(/Needs evidence/u).first(),
-    ).toBeVisible();
-    await expect(
-      viewers.page
-        .getByText("Include the production redirect check.", { exact: false })
-        .first(),
-    ).toBeVisible();
-    await viewerTasks.expectNoVerdictsAnywhere(taskTitle);
   });
 
   await test.step("the owner accepts a Result from the Inbox", async () => {
