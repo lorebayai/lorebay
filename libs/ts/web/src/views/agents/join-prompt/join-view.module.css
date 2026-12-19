@@ -178,6 +178,7 @@
 .command {
   display: grid;
   gap: var(--space-xs);
+  inline-size: 100%;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }

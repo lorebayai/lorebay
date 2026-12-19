@@ -12,6 +12,11 @@ import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Input } from "@lorebay/ui/input";
 import { SetupIllustration } from "@lorebay/ui/setup-picture";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Steps } from "@lorebay/ui/steps";
@@ -560,7 +565,6 @@ function JoinToolInstructions({
   onAdmin: () => void;
   summary?: boolean;
 }) {
-  const [commandsOpen, setCommandsOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const size = phone ? "touch" : "lg";
   const copyConnection = (value: string, label: string) => (
@@ -692,44 +696,43 @@ function JoinToolInstructions({
       {tool.command && (
         <>
           {connectView ? (
-            tool.steps ? null : (
-              <p>{instruction}</p>
-            )
+            <>
+              {tool.steps ? null : <p>{instruction}</p>}
+              <div className={styles.command}>
+                <code>{tool.command}</code>
+                {copyConnection(
+                  tool.command,
+                  summary ? "Copy command" : "Copy the command",
+                )}
+              </div>
+            </>
           ) : (
-            <div className={styles.picture}>
-              <SquareTerminal size={24} aria-hidden="true" />
-              <p>{instruction}</p>
-              <code>{tool.command}</code>
-            </div>
+            <>
+              <div className={styles.picture}>
+                <SquareTerminal size={24} aria-hidden="true" />
+                <p>{instruction}</p>
+                <code>{tool.command}</code>
+              </div>
+              {copyConnection(
+                tool.command,
+                summary ? "Copy command" : "Copy the command",
+              )}
+            </>
           )}
-          {!connectView &&
-            copyConnection(
-              tool.command,
-              summary ? "Copy command" : "Copy the command",
-            )}
         </>
       )}
       {tool.command && (
-        <>
-          <Button
-            size={size}
-            variant="ghost"
-            aria-expanded={commandsOpen}
-            onClick={() => {
-              setCommandsOpen(!commandsOpen);
-            }}
-          >
-            Plugin commands
-          </Button>
-          {commandsOpen && (
+        <Disclosure>
+          <DisclosureTrigger variant="line">Plugin commands</DisclosureTrigger>
+          <DisclosurePanel>
             <ul>
               <li>Show the agent, space and organization for this folder.</li>
               <li>Change or clear the saved agent or space.</li>
               <li>Set or clear the server for this repository.</li>
               <li>Turn the stop reminder on or off.</li>
             </ul>
-          )}
-        </>
+          </DisclosurePanel>
+        </Disclosure>
       )}
     </section>
   );
@@ -968,22 +971,6 @@ export function JoinFlow(props: JoinFlowProps) {
   const connectedPrompt =
     !connectView && (props.connected || connection === "connected");
   const connectedDone = connectedPrompt || connection === "connected";
-  const footer = connectView &&
-    connection === "ready" &&
-    tool?.kind === "coding" &&
-    tool.command && (
-      <div className={styles.command}>
-        <code>{tool.command}</code>
-        <ConnectionCopy
-          key={`${tool.id}:${tool.command}`}
-          value={tool.command}
-          label="Copy the command"
-          size={phone ? "touch" : "lg"}
-          offline={offline}
-          onCopied={onConnectStart}
-        />
-      </div>
-    );
   return (
     <AgentPane
       title={
@@ -992,7 +979,6 @@ export function JoinFlow(props: JoinFlowProps) {
       variant={connectView ? "connect" : "join"}
       phone={phone}
       onClose={onClose}
-      actions={footer}
       {...lifecycle}
     >
       <div className={styles.stack} data-phone={phone || undefined}>
