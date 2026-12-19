@@ -124,34 +124,46 @@ export function useJoinControl({
   const [adoptedJoin, setAdoptedJoin] = useState<InitialJoin | undefined>(
     initialJoin,
   );
+  const seedJoin =
+    initialJoin && memberSpaces.some(({ id }) => id === initialJoin.spaceId)
+      ? initialJoin
+      : undefined;
+  if (seedJoin) {
+    const cached = prompts[seedJoin.spaceId];
+    if (
+      !cached ||
+      cached.prompt !== seedJoin.prompt ||
+      cached.mcpAddress !== seedJoin.mcpAddress
+    ) {
+      setPrompts((current) => {
+        const existing = current[seedJoin.spaceId];
+        if (
+          existing &&
+          existing.prompt === seedJoin.prompt &&
+          existing.mcpAddress === seedJoin.mcpAddress
+        )
+          return current;
+        return {
+          ...current,
+          [seedJoin.spaceId]: {
+            prompt: seedJoin.prompt,
+            mcpAddress: seedJoin.mcpAddress,
+          },
+        };
+      });
+    }
+  }
   if (!flowOpen && initialJoin !== adoptedJoin) {
     setAdoptedJoin(initialJoin);
     if (initialJoin) {
-      const {
-        spaceId: seedSpaceId,
-        prompt: seedPrompt,
-        mcpAddress: seedAddress,
-        connectedTool: seedConnected,
-      } = initialJoin;
+      const { spaceId: seedSpaceId, connectedTool: seedConnected } =
+        initialJoin;
       setSpaceId((current) =>
         current && memberSpaces.some(({ id }) => id === current)
           ? current
           : seedSpaceId,
       );
       setConnectedTool(seedConnected);
-      setPrompts((current) => {
-        const existing = current[seedSpaceId];
-        if (
-          existing &&
-          existing.prompt === seedPrompt &&
-          existing.mcpAddress === seedAddress
-        )
-          return current;
-        return {
-          ...current,
-          [seedSpaceId]: { prompt: seedPrompt, mcpAddress: seedAddress },
-        };
-      });
     }
   }
 
@@ -312,6 +324,13 @@ export function useJoinControl({
         return;
       }
       const answer = result.answer;
+      setPrompts((current) => ({
+        ...current,
+        [space.id]: {
+          prompt: answer.prompt,
+          mcpAddress: answer.mcp_address,
+        },
+      }));
       const step = answer.connect_step;
       if (step) {
         setSteps((current) => ({ ...current, [parsed.data]: step }));
