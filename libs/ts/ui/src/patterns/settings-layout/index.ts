@@ -11,7 +11,6 @@ export {
   type SettingsPhonePage,
   type SettingsPhoneRowProps,
 } from "./settings-phone-layout";
-export { SettingsHandoff, type SettingsHandoffProps } from "./settings-handoff";
 export {
   type SettingsIndexSection,
   SettingsOrganizationIndex,

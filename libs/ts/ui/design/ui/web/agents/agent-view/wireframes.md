@@ -38,3 +38,9 @@ The same agent record in one column. The dock holds Answer
 while a question waits on the reader, otherwise Copy a prompt. Disconnect
 opens from the record menu. Sign-ins and space removal use the same
 consequence confirmations as the desktop record.
+
+Each sign-in’s chevron sits at the end of its row’s title line while the
+detail below keeps its column, and every chevron and ⓘ target is 44px.
+A row with a text action keeps that action on its own line. The record
+menu, space menu and sign-in menu targets are 44×44 on the panel and the
+page alike.

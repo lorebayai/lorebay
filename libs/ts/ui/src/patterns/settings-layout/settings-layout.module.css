@@ -602,19 +602,6 @@
   margin-inline-end: 0;
 }
 
-.shell:has([data-slot="settings-handoff"]) .shellBody {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-}
-
-.shell:has([data-slot="settings-handoff"]) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  padding-block-end: var(--space-lg);
-}
-
 .indexCard {
   padding: var(--space-xs) var(--space-sm);
 }
@@ -629,67 +616,6 @@
 
 .indexChevron {
   scale: var(--inline-direction-sign) 1;
-}
-
-.handoff {
-  container: settings-handoff / inline-size;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  inline-size: min(100%, var(--organization-settings-handoff-width));
-  min-block-size: 16rem;
-  margin-inline: auto;
-  text-align: center;
-}
-
-.handoffMessage {
-  display: grid;
-  flex: 1;
-  align-content: center;
-  justify-items: center;
-  gap: var(--space-md);
-  padding-block: var(--space-xl);
-  font: var(--type-body-lg);
-}
-
-.handoffMessage p {
-  min-inline-size: 0;
-  max-inline-size: min(100%, 28ch);
-  margin: 0;
-  overflow-x: auto;
-  text-wrap: balance;
-  overflow-wrap: normal;
-  word-break: keep-all;
-}
-
-.handoffLabel {
-  overflow-wrap: normal;
-  word-break: keep-all;
-  display: block;
-}
-
-@container settings-handoff (width <= 6rem) {
-  .handoffButton {
-    overflow-x: auto;
-  }
-
-  .handoffLabel,
-  .handoffMessage p[data-overflowing] {
-    text-align: start;
-  }
-}
-
-.handoffMark.handoffMark {
-  inline-size: var(--space-control-lg);
-  block-size: var(--space-control-lg);
-  color: var(--color-primary);
-}
-
-.handoffActions {
-  --button-touch-height: var(--space-2xl);
-
-  display: grid;
-  gap: var(--space-xs);
 }
 
 .organizationLogo {
@@ -742,30 +668,5 @@
 @media (hover: hover) and (pointer: fine) {
   .indexRow.indexRow:hover {
     background: var(--color-surface-hover);
-  }
-}
-
-@media (height <= 500px) and (orientation: landscape) {
-  .shell:has([data-slot="settings-handoff"]) {
-    padding-block-end: var(--space-xs);
-  }
-
-  .shell:has([data-slot="settings-handoff"]) .shellBody {
-    gap: var(--space-xs);
-  }
-
-  .handoff {
-    min-block-size: 0;
-  }
-
-  .handoffMessage {
-    gap: var(--space-2xs);
-    padding-block: var(--space-3xs);
-    font: var(--type-body-md);
-  }
-
-  .handoffMark.handoffMark {
-    inline-size: var(--space-lg);
-    block-size: var(--space-lg);
   }
 }

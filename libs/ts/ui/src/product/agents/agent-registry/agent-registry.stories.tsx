@@ -1,10 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Bot, Monitor } from "lucide-react";
+import { Bot } from "lucide-react";
 import { useRef, useState } from "react";
 import { within } from "storybook/test";
 import { BulkAction, BulkActionBar } from "../../../patterns/bulk-action-bar";
 import {
-  SettingsHandoff,
   SettingsLayout,
   SettingsOrganizationIndex,
 } from "../../../patterns/settings-layout";
@@ -259,35 +258,25 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
 }
 
 function RegistryPhoneExample() {
-  const [index, setIndex] = useState(false);
+  const [index, setIndex] = useState(true);
+  if (!index) return <RegistryExample />;
   return (
     <SettingsLayout
       className={css.phoneStage}
       composition="organization"
       compact
-      title={index ? settingsTitle : "Agents"}
+      title={settingsTitle}
     >
-      {index ? (
-        <SettingsOrganizationIndex
-          label={settingsTitle}
-          sections={[
-            { id: "agents", label: "Agents", icon: Bot, href: "#agents" },
-          ]}
-          onFollow={(event) => {
-            event.preventDefault();
-            setIndex(false);
-          }}
-        />
-      ) : (
-        <SettingsHandoff
-          icon={Monitor}
-          message="Manage agents on a computer."
-          backLabel={`Back to ${settingsTitle}`}
-          onBack={() => {
-            setIndex(true);
-          }}
-        />
-      )}
+      <SettingsOrganizationIndex
+        label={settingsTitle}
+        sections={[
+          { id: "agents", label: "Agents", icon: Bot, href: "#agents" },
+        ]}
+        onFollow={(event) => {
+          event.preventDefault();
+          setIndex(false);
+        }}
+      />
     </SettingsLayout>
   );
 }

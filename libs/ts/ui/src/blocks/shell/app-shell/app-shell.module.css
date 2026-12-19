@@ -417,10 +417,6 @@ a:is(.area, .tab, .section) {
     padding-block: var(--shell-inset-top) var(--shell-inset-bottom);
   }
 
-  .content:has([data-slot="settings-handoff"]) {
-    flex: 1;
-  }
-
   .bleed {
     margin-left: calc(-1 * var(--shell-inset-left));
     margin-right: calc(-1 * var(--shell-inset-right));
@@ -652,11 +648,5 @@ a:is(.area, .tab, .section) {
   .frame[data-scroll-phone-workspace] .workspace[data-footer] > .content {
     flex: none;
     overflow: visible;
-  }
-}
-
-@media (height <= 500px) and (orientation: landscape) {
-  .content:has([data-slot="settings-handoff"]) {
-    padding-block-end: var(--space-xs);
   }
 }

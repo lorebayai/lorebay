@@ -109,3 +109,41 @@
   display: grid;
   gap: var(--space-2xs);
 }
+
+.touchCheckbox.touchCheckbox::before {
+  width: var(--space-target-touch);
+  height: var(--space-target-touch);
+}
+
+.filterButton {
+  min-block-size: var(--button-touch-height);
+}
+
+.sheetBody {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.sheetFields {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.sheetField {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.sheetField > button {
+  inline-size: 100%;
+}
+
+.workspaceDock {
+  padding-inline: max(
+      calc(var(--space-sm) + var(--space-3xs)),
+      env(safe-area-inset-left)
+    )
+    max(calc(var(--space-sm) + var(--space-3xs)), env(safe-area-inset-right));
+}

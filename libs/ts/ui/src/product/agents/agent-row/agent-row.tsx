@@ -363,6 +363,7 @@ function RosterRow(
               <IconButton
                 icon={ChevronRight}
                 label={openLabel ?? `Open ${name}`}
+                size="touch"
                 className={styles.open}
                 onClick={onOpen}
                 disabled={!onOpen}

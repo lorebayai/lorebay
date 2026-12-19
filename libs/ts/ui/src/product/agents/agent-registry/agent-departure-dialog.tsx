@@ -72,6 +72,7 @@ export function AgentDepartureDialog({
   onClose,
   onConfirm,
   finalFocus,
+  presentation = "dialog",
 }: {
   open?: boolean;
   departure: AgentDeparture;
@@ -82,6 +83,7 @@ export function AgentDepartureDialog({
   /** Resolves with whether every agent was disconnected; the dialog stays open until then, and the caller closes it on `true`. */
   onConfirm: () => Promise<boolean>;
   finalFocus: () => HTMLElement | null;
+  presentation?: "dialog" | "full";
 }) {
   const { organization, access = [], stopPrompt } = departure;
   const agents = departure.agents.map(({ sponsor, ...agent }) => ({
@@ -110,7 +112,7 @@ export function AgentDepartureDialog({
       open={open}
       variant="counted-effects"
       layout="sectioned"
-      presentation="dialog"
+      presentation={presentation}
       tone="danger"
       title={`Disconnect ${names} from ${organization}?`}
       cancelLabel={`Keep ${names}`}

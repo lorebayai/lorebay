@@ -65,6 +65,7 @@ import {
 import {
   AppFrame,
   FrameWebBase,
+  PhoneWorkspaceFooter,
   type AppFrameProps,
 } from "../../../shell/app-frame";
 import { FrameContext } from "../../../shell/frame-context";
@@ -612,15 +613,20 @@ export function MyAgentsView({
   }, [selection]);
 
   function inFrame(content: ReactNode, footer?: ReactNode) {
-    if (outerFrame) return content;
+    const dock = footer ? (
+      <PhoneWorkspaceFooter>{footer}</PhoneWorkspaceFooter>
+    ) : undefined;
+    if (outerFrame)
+      return (
+        <>
+          {content}
+          {dock}
+        </>
+      );
     return (
-      <AppFrame
-        {...frame}
-        area="agents"
-        hideDesktopHeader
-        phoneWorkspaceFooter={footer}
-      >
+      <AppFrame {...frame} area="agents" hideDesktopHeader>
         {content}
+        {dock}
       </AppFrame>
     );
   }

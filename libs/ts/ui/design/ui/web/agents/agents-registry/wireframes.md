@@ -52,23 +52,89 @@ agent matches, "No match" and Clear do. Each leaves the filters in place.
 
 ## Agents registry on a phone
 
-On a phone, Agents is one of the org's settings that are on a computer:
-the org's settings index names it below the sheet, and opening it shows
-one centered line-icon and sentence, then a full-width way back to the
-org's settings, as [DESIGN.md](../../../../DESIGN.md#components) draws a
-computer-only page.
+Story: Agents registry on a phone.
+
+On a phone the registry keeps the counts above a Filters button and the
+same rows in one column. Each row keeps its selection box, vendor mark,
+sponsor, status word, last seen, spaces and `agentRegistryRowEnd` place.
+A connected row and a disconnected row start their tiles at the same
+line: the disconnected row keeps an empty cell the selection box's
+width instead of a box. Nothing says to use a computer.
 
 ```text
-┌ Agents ─────────────────────────────────┐
-│                                         │
-│                                         │
-│              (line-icon)                │
-│      Manage agents on a computer.       │
-│                                         │
-│                                         │
-│ [        Back to Acme settings        ] │
-└─────────────────────────────────────────┘
+┌ Agents ────────────────────────────────┐
+│ 5 agents run by 3 people · Claude 2 ...│
+│ 2 working · 1 waiting on Dana · ...    │
+│ [ Filters ]                            │
+│ ────────────────────────────────────── │
+│ ☐ ◆ Harbor · Claude   Sam Ortiz        │
+│     Working · seen now                 │
+│     Annual plans · Ops                 │
+│ ☐ ◆ Quill · Codex     Sam Ortiz        │
+│     Working · seen 2 min ago           │
+│   ◆ Briar · Cursor    Priya Shah       │
+│     disconnected by Lorebay · Nov 12   │
+└────────────────────────────────────────┘
 ```
+
+## Agents registry narrowed on a phone
+
+Story: Agents registry narrowed on a phone.
+
+With a sponsor filter set, the button reads `Filters · 1` and the list
+shows only that sponsor's rows, live and disconnected alike. Search text
+counts as one more filter in the same count.
+
+## Agents registry filters on a phone
+
+Story: Agents registry filters on a phone.
+
+Filters opens a sheet titled "Search and filter agents" holding the
+Search agents field and the Sponsor, Vendor, Space, Status and Connection
+menus, full width in the computer's order, then Done. Choosing a value
+returns to the sheet; Done closes it and returns focus to the Filters
+button. When no agent matches, Clear also returns focus to that button.
+
+```text
+┌ Agents ────────────────────────────────┐
+│ 5 agents run by 3 people · Claude 2 ...│
+│ 2 working · 1 waiting on Dana · ...    │
+│ [ Filters · 1 ]                        │
+│ ────────────────────────────────────── │
+│ ☐ ◆ Harbor · Claude   Sam Ortiz        │
+│     Annual plans · Ops                 │
+└────────────────────────────────────────┘
+```
+
+## Selected agents on a phone
+
+Stories: Selected agents on a phone; Long names on a phone.
+
+Selecting rows keeps the selection bar in the workspace footer, outside
+the scrolling list, so it never covers a row. It reads
+`2 selected · Cancel · Disconnect` with the same Cancel, Disconnect,
+loading and outcome line as the computer. Cancel clears the selection.
+The last row scrolls fully above the bar. Long names wrap between words.
+
+```text
+┌ Agents ────────────────────────────────┐
+│ 5 agents run by 3 people · Claude 2 ...│
+│ [ Filters ]                            │
+│ ────────────────────────────────────── │
+│ ☑ ◆ Quill · Codex     Sam Ortiz        │
+│ ────────────────────────────────────── │
+│ 2 selected          [ Cancel ][Disconnect]│
+└────────────────────────────────────────┘
+```
+
+## Disconnect selected agents on a phone
+
+Story: Disconnect selected agents on a phone.
+
+Disconnect opens the same confirmation full screen, with Back instead of
+a close button, the same access, what stops and what stays groups, and
+the main action first above Keep. Confirming marks the rows
+"disconnected by you", as on the computer.
 
 ## No agents yet
 
