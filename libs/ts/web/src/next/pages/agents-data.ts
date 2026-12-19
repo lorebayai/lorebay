@@ -21,6 +21,7 @@ import {
 import type { Person } from "../../api/people";
 import { requestDetail } from "../../api/requests";
 import { basedRouteHref } from "../../shell/route-navigation";
+import { spaceOnlyTarget } from "../../views/spaces/requests/request";
 import type { AgentViewRecord } from "../../views/agents/my-agents/agent-detail";
 import type {
   AgentOrder,
@@ -572,11 +573,14 @@ export function pastRequest(item: ResolvedAgentRequest): RegistryPastRequest {
   const verb =
     operationVerb(resolution.decision) ??
     (resolution.outcome.trim() || "Resolved");
+  const title =
+    item.target?.title ??
+    spaceOnlyTarget(item.space?.id ?? "", item.asker.name, "Approval").title;
   return {
     id: item.id,
     kind: item.kind,
     state: resolvedRequestStates.has(item.state) ? "resolved" : item.state,
-    title: item.target.title,
+    title,
     decision: resolution.by?.name ? `${verb} by ${resolution.by.name}` : verb,
     ...(item.space ? { spaceId: item.space.id } : {}),
     ...(item.short_link ? { href: item.short_link } : {}),

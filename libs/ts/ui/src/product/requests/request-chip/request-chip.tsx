@@ -18,6 +18,10 @@ const kinds = {
 
 export type RequestKind = keyof typeof kinds;
 
+export function requestPhrase(kind: RequestKind) {
+  return kinds[kind].phrase;
+}
+
 export type RequestChipProps = Omit<PartProps<"span">, "children"> & {
   kind: RequestKind;
   variant?: "meta" | "kind";

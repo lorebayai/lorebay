@@ -16,7 +16,7 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
-import { needsStepUp, requestHref } from "../request";
+import { needsStepUp, requestHref, shownTarget } from "../request";
 import { requestTargetHref } from "../request-target";
 import type { RequestReviewDecisions } from "./request-review";
 import { RequestRowHeld } from "@lorebay/ui/request-row";
@@ -484,6 +484,7 @@ export function RequestReference({
 }) {
   const base = useContext(FrameWebBase);
   const { target } = request;
+  const shown = shownTarget(target);
   const targetHref = requestTargetHref(base, navigation, target);
   const href =
     targetHref &&
@@ -494,6 +495,19 @@ export function RequestReference({
   const spaceHref = allowedRouteHref(base, navigation, space?.href, "space", {
     spaceId: target.spaceId,
   });
+  if (spaceHref && space && !shown)
+    return (
+      <RequestRef
+        space={{ ...space, href: spaceHref }}
+        onClick={(event) => {
+          const node = event.target;
+          const clicked =
+            node instanceof Element && node.closest("a")?.getAttribute("href");
+          if (clicked === spaceHref)
+            followRouteLink(event, clicked, navigation.onNavigate);
+        }}
+      />
+    );
   if (spaceHref && space && href)
     return (
       <RequestRef
@@ -508,7 +522,7 @@ export function RequestReference({
         }}
       />
     );
-  const hasTarget = Boolean(target.objectKey || target.title);
+  const hasTarget = Boolean(shown && (shown.objectKey || shown.title));
   if (!space && !hasTarget) return null;
   return (
     <div className={css.reference}>

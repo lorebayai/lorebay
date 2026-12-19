@@ -1,9 +1,10 @@
 import type { ActivityKind, KindActor } from "@lorebay/ui/kind-mark";
 import type { InboxUpdate } from "../../../../api/notifications";
-import type {
-  Request,
-  Outcome,
-  ResultEvidence,
+import {
+  shownTarget,
+  type Request,
+  type Outcome,
+  type ResultEvidence,
 } from "../../../spaces/requests/request";
 
 type UpdateKind =
@@ -100,7 +101,7 @@ export function requestActivity(
       ? request.question
       : kind === "Question"
         ? outcome
-          ? target.title
+          ? (shownTarget(target)?.title ?? `“${request.question}”`)
           : `“${request.question}”`
         : request.amount
           ? [request.amount, request.payee && `to ${request.payee}`]
@@ -108,7 +109,9 @@ export function requestActivity(
               .join(" ")
           : request.changes
             ? `${String(request.changes.length)} changes to ${target.title}`
-            : (request.result?.name ?? target.title),
+            : (request.result?.name ??
+              shownTarget(target)?.title ??
+              `“${request.question}”`),
     kind: kind,
     group: "Requests",
     space: target.spaceId,

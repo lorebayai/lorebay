@@ -16,6 +16,7 @@ import { agent, world } from "@lorebay/ui/story-data";
 import { knowledgeLinks } from "../views/spaces/knowledge/library/model";
 import {
   ageText,
+  spaceOnlyTarget,
   type Outcome,
   type Request,
   type ResultEvidence,
@@ -618,6 +619,15 @@ export function stateRequests(
         state !== "lost-space" || request.target.spaceId !== "research",
     )
     .map((request) => {
+      if (state === "no-target" && request.id === "R-31")
+        return {
+          ...request,
+          target: spaceOnlyTarget(
+            request.target.spaceId,
+            request.asker,
+            request.kind,
+          ),
+        };
       if (request.id !== "R-33") return request;
       if (state === "refused") return { ...request, amount: "$1,310" };
       if (state === "step-up")
@@ -1261,6 +1271,7 @@ export function inboxPreset(state: string) {
     "hand-off",
     "answer-later",
     "read-only",
+    "no-target",
   ].includes(state);
 
   return { all, target, receipt, hasPane };
@@ -1393,6 +1404,7 @@ type BaseInboxState =
   | "waiting-on-people-empty"
   | "asked-by-you-empty"
   | "read-only"
+  | "no-target"
   | "search-names";
 type DecisionStory = {
   base: BaseInboxState;

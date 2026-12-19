@@ -13,6 +13,7 @@ import {
 } from "../../../spaces/requests/hand-off/hand-off-view";
 import {
   needsStepUp,
+  requestByline,
   type DecisionDetails,
   type Receipt,
   type Request,
@@ -359,7 +360,7 @@ export function InboxRecord({
                   error ??
                   (outcome
                     ? `${outcome.verb} ${outcome.answer}`
-                    : `${child.asker} · ${child.target.title}`)
+                    : requestByline(child))
                 }
                 detailError={!!error}
                 detailSuffix={outcome || error ? undefined : child.note}

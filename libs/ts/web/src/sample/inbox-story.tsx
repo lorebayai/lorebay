@@ -656,7 +656,7 @@ export function InboxStory({
     };
   }, [state, takenBack]);
 
-  const also = alsoQuestion
+  const also: Request = alsoQuestion
     ? { ...requests[5], id: alsoRequest.id, note: alsoRequest.note }
     : alsoRequest;
   const canonical: readonly InboxSampleRequest[] =

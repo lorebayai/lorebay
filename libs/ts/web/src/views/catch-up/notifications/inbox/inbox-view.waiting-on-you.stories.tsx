@@ -294,6 +294,16 @@ export const AskBefore = {
   name: "Approval · Ask before",
 };
 
+export const NoTarget = {
+  ...scenario("no-target"),
+  name: "Question · no target",
+};
+
+export const NoTargetPhone = {
+  ...scenario("no-target", true),
+  name: "Question · no target · phone",
+};
+
 export const AskBeforePhone = {
   ...scenario("ask-before", true),
   name: "Approval · Ask before · phone",

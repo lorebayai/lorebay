@@ -3,7 +3,7 @@ import {
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import type { OverlayLifecycle } from "../../../shell/overlay-presence";
-import type { Request } from "../../spaces/requests/request";
+import { shownTarget, type Request } from "../../spaces/requests/request";
 import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-decision";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
@@ -600,6 +600,7 @@ export function QuestionContext({
   href?: string;
   onNavigate?: (href: string) => void;
 }) {
+  const target = shownTarget(request.target);
   return (
     <div className={css.questionContext}>
       <span className={css.requestMeta}>
@@ -608,9 +609,14 @@ export function QuestionContext({
       </span>
       <RequestChip kind={request.kind} blocking={request.blocking} />
       <RequestLink href={href} onNavigate={onNavigate}>
-        {space?.name ?? request.target.spaceId} ·{" "}
-        {request.target.objectKey ? `${request.target.objectKey} · ` : ""}
-        {request.target.title}
+        {space?.name ?? request.target.spaceId}
+        {target && (
+          <>
+            {" · "}
+            {target.objectKey ? `${target.objectKey} · ` : ""}
+            {target.title}
+          </>
+        )}
       </RequestLink>
       {request.meanwhile && (
         <p>

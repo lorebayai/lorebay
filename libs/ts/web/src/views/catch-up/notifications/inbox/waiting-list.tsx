@@ -9,7 +9,11 @@ import {
 } from "@lorebay/ui/accordion";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { QueueRow } from "@lorebay/ui/queue-row";
-import type { Receipt, Request } from "../../../spaces/requests/request";
+import {
+  requestByline,
+  type Receipt,
+  type Request,
+} from "../../../spaces/requests/request";
 import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
 import {
@@ -148,11 +152,7 @@ export function WaitingList({
                   {group.map((row) =>
                     queueRow(
                       row,
-                      [
-                        row.who ?? row.asker,
-                        row.target.title,
-                        notes?.[row.id] ?? row.note,
-                      ]
+                      [requestByline(row), notes?.[row.id] ?? row.note]
                         .filter(Boolean)
                         .join(" · "),
                     ),

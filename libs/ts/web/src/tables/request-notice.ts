@@ -5,6 +5,7 @@ import type { LinkNoticeViewProps } from "../shell/link-notice/link-notice-view"
 import { requestCommands } from "./request-commands";
 import {
   agentJoinName,
+  askedName,
   isAgentJoinRequest,
   knowledgeProposalName,
 } from "./request-name";
@@ -25,13 +26,7 @@ function requestTitle(read: RequestRead): string {
   if (isKnowledgeProposal(read)) return knowledgeProposalName(read);
   if (isAgentJoinRequest(read))
     return read.words?.action ?? agentJoinName(read);
-  return (
-    read.target?.title ??
-    read.words?.question ??
-    read.words?.action ??
-    read.key ??
-    "Request"
-  );
+  return read.target?.title ?? askedName(read) ?? read.key ?? "Request";
 }
 
 /** A single Knowledge proposal offers its own decisions, a batch none, and every other request its own. */

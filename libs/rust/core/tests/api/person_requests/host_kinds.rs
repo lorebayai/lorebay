@@ -451,7 +451,13 @@ async fn assert_resolved_agent_target_filtering(
         .ok_or_else(|| anyhow::anyhow!("missing resolved requests"))?;
     assert_eq!(resolved.items.len(), 1);
     assert_eq!(resolved.items[0].id, agent_request_id);
-    assert_eq!(resolved.items[0].target.kind, "agent");
+    assert_eq!(
+        resolved.items[0]
+            .target
+            .as_ref()
+            .map(|target| target.kind.as_str()),
+        Some("agent")
+    );
     assert_eq!(resolved.private_spaces, Some(0));
     Ok(())
 }

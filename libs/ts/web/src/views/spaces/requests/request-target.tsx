@@ -8,14 +8,16 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
-import type { Target } from "./request";
+import { shownTarget, type Target } from "./request";
 
 export function requestTargetHref(
   base: string,
   navigation: RouteNavigation,
   target: Target,
 ) {
-  const { section, objectKey, spaceId, href } = target;
+  const shown = shownTarget(target);
+  if (!shown) return undefined;
+  const { section, objectKey, spaceId, href } = shown;
   if (section === "knowledge")
     return allowedRouteHref(base, navigation, href, ["knowledge", "request"], {
       spaceId,
@@ -38,6 +40,7 @@ export function RequestTarget({
   navigation: RouteNavigation;
 }) {
   const base = useContext(FrameWebBase);
+  if (!shownTarget(target)) return null;
   const href = requestTargetHref(base, navigation, target);
   return href ? (
     <ObjectRef
