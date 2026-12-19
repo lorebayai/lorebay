@@ -135,10 +135,13 @@ function AuditStory({
     number: page,
     count: Math.max(1, Math.ceil(visible.length / size)),
   };
+  const pageEvents = visible.slice((page - 1) * size, page * size);
   const ready =
     availability === undefined ||
     availability === "ready" ||
     availability === "stale";
+  const pagerVisible = ready && pageState.count > 1;
+  const showExport = !ready || pageEvents.length > 0;
   function handleExport(selected: AuditFilters) {
     const csvRecords = newestAuditEvents(
       records.filter((event) => matches(event, selected)),
@@ -167,17 +170,19 @@ function AuditStory({
       screen="audit-log"
       title={settings ? "Rowanfield settings" : "Audit log"}
       phoneWorkspaceFooter={
-        phone ? (
+        phone && (pagerVisible || showExport) ? (
           <div className={styles.workspaceDock}>
             <Dock variant="workspace" label="Audit log actions">
-              {ready && (
+              {pagerVisible && (
                 <AuditLogPager page={pageState} onPageChange={setPage} />
               )}
-              <AuditLogExport
-                filters={filters}
-                initialOutcome={exportOutcome}
-                onExport={handleExport}
-              />
+              {showExport && (
+                <AuditLogExport
+                  filters={filters}
+                  initialOutcome={exportOutcome}
+                  onExport={handleExport}
+                />
+              )}
             </Dock>
           </div>
         ) : undefined
@@ -202,7 +207,7 @@ function AuditStory({
           permissions={new Set(["read_tenant", "read_content"])}
           spaces={frame.spaces}
           phone={phone}
-          events={visible.slice((page - 1) * size, page * size)}
+          events={pageEvents}
           hidden={hidden ? { events: hidden, private_spaces: 1 } : undefined}
           filters={filters}
           onFiltersChange={(next) => {

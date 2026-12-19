@@ -74,8 +74,9 @@ On a phone the audit log title and a Filters button lead the page. Each row
 keeps its time on its own line, then the actor, action and target wrap beneath
 it with nothing cut off. A dock at the foot holds the pager, Previous, the
 page count and Next, above a full-width Export CSV button; on a single page
-Export CSV stands alone. When the log is narrowed the Filters button shows how
-many filters are active, as Filters · 2.
+with events Export CSV stands alone, and an empty log hides the dock. When the
+log is narrowed the Filters button shows how many filters are active, as
+Filters · 2.
 
 Storybook: Audit log on a phone · The audit log narrowed on a phone · No events
 yet on a phone · The audit log can’t load on a phone · Long names and targets

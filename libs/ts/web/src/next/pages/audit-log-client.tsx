@@ -89,6 +89,7 @@ export function AuditLogClient({
     availability === undefined ||
     availability === "ready" ||
     availability === "stale";
+  const hasEvents = events.length > 0;
   const releasedSet = new Set(released);
   const permissionsSet = new Set(permissions);
 
@@ -136,14 +137,16 @@ export function AuditLogClient({
 
   useEffect(() => {
     if (!setPhoneFooter) return;
-    if (!phone) {
+    const showPager = ready && (shown.page > 1 || hasNext);
+    const showExport = !ready || hasEvents;
+    if (!phone || (!showPager && !showExport)) {
       setPhoneFooter(undefined);
       return;
     }
     setPhoneFooter(
       <div className={styles.workspaceDock}>
         <Dock variant="workspace" label="Audit log actions">
-          {ready && (
+          {showPager && (
             <AuditLogPager
               page={{ number: shown.page, hasNext }}
               onPageChange={(nextPage) => {
@@ -151,14 +154,16 @@ export function AuditLogClient({
               }}
             />
           )}
-          <AuditLogExport
-            filters={filters}
-            onExport={(selected) => exportAudit(selected)}
-          />
+          {showExport && (
+            <AuditLogExport
+              filters={filters}
+              onExport={(selected) => exportAudit(selected)}
+            />
+          )}
         </Dock>
       </div>,
     );
-  }, [setPhoneFooter, phone, ready, shown.page, hasNext, filters]);
+  }, [setPhoneFooter, phone, ready, shown.page, hasNext, hasEvents, filters]);
 
   // Keep the dock mounted across page and filter changes so its controls keep focus.
   useEffect(() => {
