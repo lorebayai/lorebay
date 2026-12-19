@@ -97,20 +97,6 @@ export class FocusedRequestPage {
     await expect(surface.getByText(/Approved/i)).toBeVisible();
   }
 
-  async decline(reason = "", inDrawer = true): Promise<void> {
-    const surface = this.scope(inDrawer);
-    await surface
-      .getByRole("button", { name: "Decline…", exact: true })
-      .click();
-    if (reason.length > 0) {
-      await surface.getByRole("textbox", { name: "Why decline?" }).fill(reason);
-    }
-    await surface
-      .getByRole("button", { name: /Decline approval|Decline payment/i })
-      .click();
-    await expect(surface.getByText(/Declined/i)).toBeVisible();
-  }
-
   async expectReadOnly(
     expectedQuestion: string,
     inDrawer = true,
