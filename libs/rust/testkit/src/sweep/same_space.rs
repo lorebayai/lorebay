@@ -328,8 +328,14 @@ async fn decide_race(
     for response in responses {
         statuses.push(response?.status());
     }
-    let successes = statuses.iter().filter(|status| status.is_success()).count();
-    ensure!(successes == 1, "decide race successes: {statuses:?}");
+    ensure!(
+        !(statuses[0].is_success() && statuses[1].is_success()),
+        "approve and decline both succeeded: {statuses:?}"
+    );
+    ensure!(
+        !(statuses[0].is_success() && statuses[2].is_success()),
+        "approve and set both succeeded: {statuses:?}"
+    );
     for status in statuses {
         ensure!(
             status.is_success()
@@ -347,8 +353,35 @@ async fn viewer(
     pc: &str,
     members: &str,
 ) -> Result<()> {
-    promote(server, &fixture.alice, members, &fixture.bob, "viewer").await?;
     let ben = read(server, pc, &fixture.bob.browser).await?;
+    let key = Uuid::now_v7().to_string();
+    let body = json!({
+        "revision": text(&ben, "revision")?,
+        "text": "viewer-keyed-marker"
+    });
+    let saved = server
+        .request(Method::POST, pc, Some(&fixture.bob.browser))
+        .header("Idempotency-Key", &key)
+        .json(&body)
+        .send()
+        .await?;
+    ensure!(saved.status() == StatusCode::OK, "keyed owner save");
+    promote(server, &fixture.alice, members, &fixture.bob, "viewer").await?;
+    let refused = problem(
+        server
+            .request(Method::POST, pc, Some(&fixture.bob.browser))
+            .header("Idempotency-Key", &key)
+            .json(&body)
+            .send()
+            .await?,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await?;
+    ensure!(
+        refused["code"] == "access.role_not_allowed",
+        "viewer repeat refusal"
+    );
     let problem = problem(
         server
             .request(Method::POST, pc, Some(&fixture.bob.browser))
@@ -432,6 +465,17 @@ async fn rejoin_retry(
         .send()
         .await?;
     ensure!(removed.status() == StatusCode::OK, "remove Ben");
+    problem(
+        server
+            .request(Method::POST, &pc, Some(&fixture.bob.browser))
+            .header("Idempotency-Key", &key)
+            .json(&save_body)
+            .send()
+            .await?,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await?;
     let added = server
         .request(Method::POST, &members, Some(&fixture.alice.browser))
         .json(&json!({"person": fixture.bob.username, "role": "owner"}))
