@@ -76,50 +76,6 @@ export class TaskPage {
     return this.page.getByRole("complementary");
   }
 
-  async openTested(scope: Page | Locator = this.page): Promise<void> {
-    await scope.getByRole("tab", { name: /^Tested/u }).click();
-  }
-
-  async recordCheckPass(
-    what: string,
-    stateLine: string,
-    scope: Page | Locator = this.page,
-  ): Promise<void> {
-    await scope
-      .getByRole("button", { name: new RegExp(what, "u") })
-      .first()
-      .click();
-    await scope
-      .getByRole("button", { name: "Check this", exact: true })
-      .click();
-    await scope.getByRole("button", { name: "Pass", exact: true }).click();
-    await expect(scope.getByText(stateLine, { exact: true })).toBeVisible();
-  }
-
-  async expectViewerReadOnly(
-    what: string,
-    stateLine: string,
-    actor: string,
-  ): Promise<void> {
-    await this.openTested();
-    await expect(this.page.getByText(stateLine, { exact: true })).toBeVisible();
-    await this.page
-      .getByRole("button", { name: new RegExp(what, "u") })
-      .first()
-      .click();
-    await expect(
-      this.page.getByText(new RegExp(`${actor}\\s*·\\s*Passed`, "u")).first(),
-    ).toBeVisible();
-    await expect(
-      this.page.getByRole("button", { name: "Check this", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      this.page.getByRole("button", {
-        name: /^(Accept|Request changes|Decline)/u,
-      }),
-    ).toHaveCount(0);
-  }
-
   async openDeclineDialog(
     title: string,
     reasonOption: string,

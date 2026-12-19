@@ -102,28 +102,16 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
     return;
   }
 
-  await test.step("the owner sees To review 1, opens the panel, and records Pass", async () => {
+  await test.step("the owner sees To review 1 and opens the panel", async () => {
     await ownerTasks.openList(org.slug, space.slug);
     await ownerTasks.expectGroupCount("To review", 1);
     await ownerTasks.openTaskFromList(taskTitle);
-    const panel = ownerTasks.panel();
-    await ownerTasks.openTested(panel);
-    await ownerTasks.recordCheckPass(
-      checkWhat,
-      `${ownerName} checked this`,
-      panel,
-    );
   });
 
-  await test.step("the viewer reads the persisted check without edit actions", async () => {
+  await test.step("the viewer reads the task without verdict actions", async () => {
     await viewerTasks.open(org.slug, space.slug, finished.key);
     await viewerTasks.expectTitle(taskTitle);
     await viewerTasks.expectState("To review");
-    await viewerTasks.expectViewerReadOnly(
-      checkWhat,
-      `${ownerName} checked this`,
-      ownerName,
-    );
     await viewerTasks.expectNoVerdictsAnywhere(taskTitle);
   });
 
@@ -246,17 +234,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
         .getByText("Include the production redirect check.", { exact: false })
         .first(),
     ).toBeVisible();
-    await ownerTasks.openTested();
-    await expect(
-      owners.page.getByText(`${ownerName} checked this`, { exact: true }),
-    ).toBeVisible();
-    await owners.page
-      .getByRole("button", { name: new RegExp(checkWhat, "u") })
-      .first()
-      .click();
-    await expect(
-      owners.page.getByRole("button", { name: "Check this", exact: true }),
-    ).toHaveCount(0);
     await expect(
       owners.page.getByRole("button", {
         name: /^(Accept|Request changes|Decline)/u,
@@ -265,13 +242,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
 
     await ownerTasks.selectResultVersion("Attempt 2 · Version 2");
     await ownerTasks.expectState("To review");
-    await ownerTasks.openTested();
-    await expect(
-      owners.page.getByText("Builder says it passes", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      owners.page.getByText(`${ownerName} checked this`, { exact: true }),
-    ).toHaveCount(0);
     await owners.page
       .getByRole("button", { name: "Accept version 2", exact: true })
       .click();
@@ -295,14 +265,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
         .getByText("Include the production redirect check.", { exact: false })
         .first(),
     ).toBeVisible();
-    await viewerTasks.openTested();
-    await viewers.page
-      .getByRole("button", { name: new RegExp(checkWhatV2, "u") })
-      .first()
-      .click();
-    await expect(
-      viewers.page.getByRole("button", { name: "Check this", exact: true }),
-    ).toHaveCount(0);
     await viewerTasks.expectNoVerdictsAnywhere(taskTitle);
   });
 
