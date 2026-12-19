@@ -87,7 +87,7 @@ async fn route_and_batch(fixture: &Fixture) -> anyhow::Result<()> {
     assert_request_event_kinds(
         fixture,
         &first.person_request.details.id,
-        &["request.created", "request.resolved"],
+        &["knowledge.proposed", "request.created", "request.resolved"],
         (&fixture.person, &fixture.person.person_id, false),
     )
     .await?;
@@ -308,6 +308,7 @@ async fn assert_finished_batch(
         fixture,
         &final_request.details.id,
         &[
+            "knowledge.proposed",
             "request.created",
             "knowledge.proposed",
             "knowledge.approved",
@@ -455,7 +456,12 @@ async fn resolve_batch_and_check_isolation(
     assert_request_event_kinds(
         fixture,
         &parent.person_request.details.id,
-        &["request.created", "knowledge.declined", "request.resolved"],
+        &[
+            "knowledge.proposed",
+            "request.created",
+            "knowledge.declined",
+            "request.resolved",
+        ],
         (
             &fixture.agent,
             &parent.person_request.details.waits_on.as_ref().unwrap().id,
@@ -2157,6 +2163,7 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
             fixture,
             &parent,
             &[
+                "knowledge.proposed",
                 "request.created",
                 "knowledge.proposed",
                 "knowledge.proposed",
@@ -2697,7 +2704,7 @@ async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()>
         assert_request_event_kinds(
             fixture,
             &request.person_request.details.id,
-            &["request.created"],
+            &["knowledge.proposed", "request.created"],
             (&bob, &fixture.person.person_id, false),
         )
         .await?;

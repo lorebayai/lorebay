@@ -4,7 +4,8 @@ use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
 use serde_json::json;
 
 use crate::{
-    AgentMembershipError, CallerError, PersonalContextError, RefusalKind, SpaceAccessError,
+    AgentMembershipError, CallerError, KnowledgeError, PersonalContextError,
+    PersonalContextSharePreview, RefusalKind, SpaceAccessError,
 };
 
 impl CallerError {
@@ -153,7 +154,15 @@ impl PersonalContextError {
             }
             Self::Database(_) | Self::Internal(_) => return None,
             Self::Held { .. } => (self.code(), 409, "Conflict", 1),
+            Self::Knowledge(error) => {
+                return match error {
+                    KnowledgeError::Access(error) => error.problem(),
+                    KnowledgeError::Caller(error) => Some(error.problem()),
+                    _ => None,
+                };
+            }
             Self::NotFound => ("not_found.generic", 404, "Not found", 4),
+            Self::PathTaken { .. } => (self.code(), 409, "Conflict", 1),
             Self::ProposalNotFound => {
                 return Some(
                     Problem::builder()
@@ -170,6 +179,9 @@ impl PersonalContextError {
             Self::ProposalPending { .. } | Self::RevisionChanged => {
                 (self.code(), 409, "Conflict", 1)
             }
+            Self::ShareConfirmRequired(preview) => {
+                return Some(share_confirm_preview_problem(preview, self.to_string()));
+            }
             Self::Validation {
                 code,
                 detail,
@@ -185,6 +197,19 @@ impl PersonalContextError {
         };
         Some(refusal(code, status, title, exit_code, self.to_string()))
     }
+}
+
+fn share_confirm_preview_problem(preview: &PersonalContextSharePreview, detail: String) -> Problem {
+    let mut problem = join_validation("confirm", "required", detail);
+    problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
+        ("path".to_owned(), json!(preview.path)),
+        ("name".to_owned(), json!(preview.name)),
+        ("summary".to_owned(), json!(preview.summary)),
+        ("body".to_owned(), json!(preview.body)),
+        ("audience".to_owned(), json!(preview.audience)),
+        ("removed".to_owned(), json!(preview.removed)),
+    ]))]);
+    problem
 }
 
 fn join_validation(field: &'static str, code: &'static str, detail: String) -> Problem {

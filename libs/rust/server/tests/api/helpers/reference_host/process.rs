@@ -62,6 +62,7 @@ impl Process {
             &config,
             serde_json::to_vec(&json!({"listen_address":"127.0.0.1:0",
             "internal_listen_address":"127.0.0.1:0", "render_listen_address":"127.0.0.1:0",
+            "audit":true,
             "bases":{"web":public}, "data_directory":directory.path().join("data"),
             "database_url":database_url, "org":{"bootstrap":false},
             "identity":{"hash_key":TEST_HASH_KEY, "sign_up":"open", "issuers":[issuer],

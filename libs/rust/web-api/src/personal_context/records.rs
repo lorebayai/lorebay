@@ -12,6 +12,9 @@ use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
 
+use crate::knowledge::present_string;
+use crate::person_requests::{present_bool, present_i64};
+
 #[derive(Deserialize, ToSchema)]
 pub(crate) struct SetRequest {
     pub(super) revision: Option<String>,
@@ -47,6 +50,27 @@ pub(crate) struct DecideRequest {
     #[serde(flatten)]
     #[schema(ignore)]
     pub(super) other: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub(crate) struct ProposeKnowledgeRequest {
+    #[serde(default)]
+    pub(super) revision: Option<String>,
+    #[serde(default, deserialize_with = "present_i64")]
+    #[schema(nullable = false)]
+    pub(super) first_line: Option<i64>,
+    #[serde(default, deserialize_with = "present_i64")]
+    #[schema(nullable = false)]
+    pub(super) last_line: Option<i64>,
+    #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
+    pub(super) path: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
+    pub(super) summary: Option<String>,
+    #[serde(default, deserialize_with = "present_bool")]
+    #[schema(nullable = false)]
+    pub(super) confirm: Option<bool>,
 }
 
 #[derive(Serialize, ToSchema)]

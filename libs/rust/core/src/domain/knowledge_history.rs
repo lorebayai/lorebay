@@ -14,6 +14,7 @@ use super::key::{KeyKind, format_key};
 use super::knowledge::{entry_visible_to, named_entry};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
+use super::person_request_list::own_party_approval_mark;
 use super::space_access::{READ_ROLES, check_space};
 use super::{
     KnowledgeEntry, KnowledgeError, KnowledgeTarget, KnowledgeVersionKind, Page, PageOptions,
@@ -28,6 +29,9 @@ pub struct KnowledgeVersion {
     pub applied_by: String,
     pub applied_at: i64,
     pub request_key: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_mark: Option<String>,
 }
 
 /// Agents list versions only for live, decided entries.
@@ -187,16 +191,21 @@ fn named_version(
     names: &HashMap<String, String>,
     audience: RequestAudience,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
+    let applied_by = person_name(names, &row.applied_by.to_string())?;
+    let approval_mark = (row.person_request_requested_by == Some(row.applied_by)).then(|| {
+        own_party_approval_mark(&applied_by, row.person_request_requester_agent_id.is_some())
+    });
     Ok(KnowledgeVersion {
         rule: row.rule,
         version: row.version,
         kind: KnowledgeVersionKind::try_from(row.kind.as_str())?,
-        applied_by: person_name(names, &row.applied_by.to_string())?,
+        applied_by,
         applied_at: wire_time(row.created_at),
         request_key: row
             .person_request_number
             .filter(|_| audience == RequestAudience::Direct)
             .map(|number| format_key(KeyKind::Request, number)),
+        approval_mark,
     })
 }
 

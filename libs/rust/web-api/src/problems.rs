@@ -515,7 +515,9 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::Outdated { .. } => {
                 Self::new(KNOWLEDGE_PROPOSAL_OUT_OF_DATE, error.to_string())
             }
-            PersonRequestError::OwnParty => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
+            PersonRequestError::OwnParty { .. } => {
+                Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
+            }
             PersonRequestError::ProposalChanged { proposal } => proposal_changed(*proposal),
             PersonRequestError::ProposalStale => {
                 Self::new(KNOWLEDGE_PROPOSAL_STALE, error.to_string())

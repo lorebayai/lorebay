@@ -430,6 +430,12 @@ async fn submit_batches(
             .map(|proposal| proposal.id.to_string())
             .collect();
         let refs = vec![object_refs("request", parent.id, parent.space_id)];
+        write.record_kind(
+            operation,
+            KNOWLEDGE_PROPOSED,
+            &caller.tenant_id,
+            refs.clone(),
+        );
         if batch.opened {
             let metadata = request_event_metadata(&parent, REQUEST_CREATED, false);
             write.record_kind_metadata(
@@ -438,8 +444,6 @@ async fn submit_batches(
                 &caller.tenant_id,
                 (refs, metadata),
             );
-        } else {
-            write.record_kind(operation, KNOWLEDGE_PROPOSED, &caller.tenant_id, refs);
         }
         rows.push(parent);
         selected.push(ids);

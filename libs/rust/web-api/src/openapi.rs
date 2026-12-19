@@ -67,6 +67,7 @@ use crate::{
     personal_context::read,
     personal_context::set,
     personal_context::delete,
+    personal_context::propose_knowledge,
     personal_context::propose,
     personal_context::approve,
     personal_context::decline,

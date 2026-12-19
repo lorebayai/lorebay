@@ -9,6 +9,7 @@ use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::people::people_names;
+use super::person_request_list::own_party_approval_mark;
 use super::person_requests::submit_in_space;
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
@@ -22,7 +23,7 @@ use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, MemberRepository,
-    SpaceRepository, TenantRepository,
+    PersonRequestRepository, SpaceRepository, TenantRepository,
 };
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
@@ -53,6 +54,9 @@ pub struct KnowledgeEntry {
     pub content: Option<String>,
     pub applied_by: Option<String>,
     pub applied_at: Option<i64>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_mark: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -463,6 +467,17 @@ pub(super) async fn named_entry(
     } else {
         None
     };
+    let approval_mark = if let Some(req_id) = version.person_request_id {
+        let req = PersonRequestRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .by_id(&req_id.to_string())
+            .await?;
+        req.filter(|row| row.requested_by == version.applied_by)
+            .map(|row| own_party_approval_mark(&applied_by, row.requester_agent_id.is_some()))
+    } else {
+        None
+    };
     Ok(KnowledgeEntry {
         rule: version.rule,
         rule_notice,
@@ -477,6 +492,7 @@ pub(super) async fn named_entry(
         content: version.content,
         applied_by: Some(applied_by),
         applied_at: Some(wire_time(version.created_at)),
+        approval_mark,
     })
 }
 
@@ -891,6 +907,7 @@ async fn entry_in_space(
             content: None,
             applied_by: None,
             applied_at: None,
+            approval_mark: None,
         });
     }
     let version = latest(handle.transaction(), &entry).await?;

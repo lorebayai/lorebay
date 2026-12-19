@@ -1,7 +1,10 @@
+use std::time::Duration;
+
 use anyhow::{Result, ensure};
 use futures_util::future::join_all;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::{OrgHandle, PersonHandle, RunningServer, TokenHandle, TwoTenants};
@@ -33,6 +36,8 @@ pub async fn run(
     record(ledger, "identical_refusals");
     decide_race(server, fixture, target, &pc).await?;
     record(ledger, "decide_race");
+    share_line((server, fixture, org, target), &pc, &ben_agent).await?;
+    record(ledger, "share_line");
     viewer(server, fixture, &pc, &members).await?;
     record(ledger, "viewer");
     rejoin_retry(server, fixture, org, target).await?;
@@ -342,6 +347,192 @@ async fn decide_race(
                 || status == StatusCode::NOT_FOUND
                 || status == StatusCode::CONFLICT,
             "decide race status: {status}"
+        );
+    }
+    Ok(())
+}
+
+async fn share_line(
+    (server, fixture, org, target): (&RunningServer, &TwoTenants, &OrgHandle, &Target),
+    pc: &str,
+    ben_agent: &TokenHandle,
+) -> Result<()> {
+    let initial = read(server, pc, &fixture.alice.browser).await?;
+    let saved = server
+        .request(Method::POST, pc, Some(&fixture.alice.browser))
+        .json(&json!({
+            "revision": text(&initial, "revision")?,
+            "text": "ana-shared-line\nana-still-private-marker"
+        }))
+        .send()
+        .await?;
+    ensure!(saved.status() == StatusCode::OK, "Ana save before share");
+    let saved: Value = saved.json().await?;
+    let ana_rev = text(&saved, "revision")?;
+    share_line_refusals((server, fixture, target), pc, ben_agent, ana_rev).await?;
+    let propose_url = format!("{pc}/propose");
+    let body = json!({
+        "revision": ana_rev, "first_line": 1, "last_line": 1,
+        "path": "notes/ana-shared", "summary": "Shared note", "confirm": false
+    });
+    let preview = problem(
+        server
+            .request(Method::POST, &propose_url, Some(&fixture.alice.browser))
+            .json(&body)
+            .send()
+            .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    ensure!(
+        preview["preview"][0]["body"] == "ana-shared-line"
+            && !preview.to_string().contains("ana-still-private-marker"),
+        "share preview body: {preview}"
+    );
+    let mut commit_body = body;
+    commit_body["confirm"] = json!(true);
+    let created = server
+        .request(Method::POST, &propose_url, Some(&fixture.alice.browser))
+        .json(&commit_body)
+        .send()
+        .await?;
+    ensure!(created.status() == StatusCode::CREATED, "share commit");
+    let created: Value = created.json().await?;
+    let req_id = text(&created["requests"][0], "id")?;
+    let req_key = text(&created["requests"][0], "key")?;
+    verify_shared_request((server, fixture, pc), req_key, ana_rev).await?;
+    verify_shared_events((server, fixture, org), req_id, req_key).await
+}
+
+async fn share_line_refusals(
+    (server, fixture, target): (&RunningServer, &TwoTenants, &Target),
+    pc: &str,
+    ben_agent: &TokenHandle,
+    ana_rev: &str,
+) -> Result<()> {
+    let propose_url = format!("{pc}/propose");
+    let ben = read(server, pc, &fixture.bob.browser).await?;
+    let ben_rev = text(&ben, "revision")?;
+    let mut rev_results = Vec::new();
+    for rev in [ana_rev, "0"] {
+        let resp = server.request(Method::POST, &propose_url, Some(&fixture.bob.browser)).json(&json!({
+            "revision": rev, "first_line": 1, "last_line": 1, "path": "notes/ben-probe", "summary": "Probe"
+        })).send().await?;
+        rev_results.push(problem(resp, StatusCode::CONFLICT, "knowledge.context_changed").await?);
+    }
+    ensure!(
+        rev_results[0] == rev_results[1],
+        "share stale revision refusals differ"
+    );
+    let mut sel_results = Vec::new();
+    for pid in [target.person_id.clone(), Uuid::now_v7().to_string()] {
+        let resp = server.request(Method::POST, &propose_url, Some(&fixture.bob.browser)).json(&json!({
+            "revision": ben_rev, "first_line": 1, "last_line": 1, "path": "notes/ben-probe", "summary": "Probe", "person_id": pid
+        })).send().await?;
+        sel_results
+            .push(problem(resp, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await?);
+    }
+    ensure!(
+        sel_results[0] == sel_results[1],
+        "share selector refusals differ"
+    );
+    let agent_resp = server
+        .request(Method::POST, &propose_url, Some(ben_agent))
+        .json(&json!({"first_line": 1}))
+        .send()
+        .await?;
+    problem(agent_resp, StatusCode::FORBIDDEN, "caller.person_only").await?;
+    Ok(())
+}
+
+async fn verify_shared_request(
+    (server, fixture, pc): (&RunningServer, &TwoTenants, &str),
+    req_key: &str,
+    ana_rev: &str,
+) -> Result<()> {
+    let base = pc.trim_end_matches("/personal-context");
+    let shared_req = read(
+        server,
+        &format!("{base}/requests/{req_key}"),
+        &fixture.bob.browser,
+    )
+    .await?;
+    ensure!(
+        shared_req["proposals"][0]["new_content"] == "ana-shared-line",
+        "shared proposal content mismatch: {shared_req}"
+    );
+    let rendered = shared_req.to_string();
+    for forbidden in [
+        "ana-still-private-marker",
+        "personal-context",
+        "personal_context",
+    ] {
+        ensure!(
+            !rendered.contains(forbidden),
+            "shared request leaked {forbidden}"
+        );
+    }
+    let after = read(server, pc, &fixture.alice.browser).await?;
+    ensure!(
+        after["revision"] == ana_rev
+            && after["text"] == "ana-shared-line\nana-still-private-marker",
+        "Ana's Personal context changed on share: {after}"
+    );
+    Ok(())
+}
+
+async fn verify_shared_events(
+    (server, fixture, org): (&RunningServer, &TwoTenants, &OrgHandle),
+    req_id: &str,
+    req_key: &str,
+) -> Result<()> {
+    let audit_path = format!(
+        "/v1/namespaces/{}/audit-events?kind=knowledge.proposed&kind=request.created&limit=100",
+        org.slug
+    );
+    let mut last_page = Value::Null;
+    let matched = timeout(Duration::from_secs(10), async {
+        loop {
+            let page = read(server, &audit_path, &fixture.alice.browser).await?;
+            let items: Vec<Value> = page["items"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|item| item["target"]["id"] == req_id)
+                .collect();
+            if items.len() >= 2 {
+                break Ok::<Vec<Value>, anyhow::Error>(items);
+            }
+            last_page = page;
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .map_err(|err| {
+        anyhow::anyhow!(
+            "audit-events poll timed out for {req_id} ({req_key}): {err}; last={last_page}"
+        )
+    })??;
+    let mut kinds: Vec<&str> = matched
+        .iter()
+        .filter_map(|item| item["kind"].as_str())
+        .collect();
+    kinds.sort_unstable();
+    ensure!(
+        kinds == ["knowledge.proposed", "request.created"],
+        "unexpected audit events: {matched:?}"
+    );
+    let events_text = Value::Array(matched).to_string();
+    for forbidden in [
+        "ana-still-private-marker",
+        "personal-context",
+        "personal_context",
+    ] {
+        ensure!(
+            !events_text.contains(forbidden),
+            "audit events leaked {forbidden}"
         );
     }
     Ok(())

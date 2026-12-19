@@ -15,6 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SpaceError;
+use super::knowledge_input::{derive_knowledge_display_name, validate_knowledge_path};
 use super::personal_context_erasure::{
     PersonalContextScope, delete_proposal_row, erase_personal_context,
 };
@@ -24,16 +25,23 @@ use super::space_access::{
 };
 use super::stored::{stored_id, stored_time};
 use super::tenants::{TenantError, lock_tenant_for_write};
-use super::{CallerError, validate_agent_session_key};
+use super::{
+    CallerError, KnowledgeError, KnowledgeInputError, NewKnowledgeEntry, PersonRequestContent,
+    SubmittedPersonRequest, validate_agent_session_key,
+};
 use crate::entity::{
     member, space, space_person, space_personal_context as doc,
     space_personal_context_proposal as proposal,
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    MemberRepository, PersonRepository, PersonalContextRepository, SpaceRepository,
+    KnowledgeRepository, MemberRepository, PersonRepository, PersonalContextRepository,
+    SpaceRepository,
 };
-use crate::text_safety::{append_warnings, normalize_line_endings};
+use crate::text_safety::{
+    append_warnings, check_personal_context_selection, normalize_line_endings,
+    sanitize_personal_context_summary, split_lines_lf,
+};
 use crate::{
     CallTarget, Caller, IneligibleReason, LibraryState, OperationHandle, PersonalContextAccess,
     PersonalContextVendor, PersonalContextWriter, Refusal, RefusalKind, RemovedTextItem,
@@ -55,6 +63,22 @@ pub const FORBIDDEN_PERSONAL_CONTEXT_SELECTORS: [&str; 10] = [
     "destination_space_id",
 ];
 
+const DISALLOWED_SHARE_PROPOSAL_FIELDS: [&str; 13] = [
+    "body",
+    "content",
+    "attachments",
+    "files",
+    "rationale",
+    "task",
+    "task_id",
+    "rule",
+    "name",
+    "entry",
+    "entry_id",
+    "target_path",
+    "target_key",
+];
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum PersonalContextError {
@@ -72,8 +96,12 @@ pub enum PersonalContextError {
     Held { detail: String, reason: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error(transparent)]
+    Knowledge(#[from] KnowledgeError),
     #[error("It doesn't exist or you don't have access.")]
     NotFound,
+    #[error("An entry already holds {path}. Choose another path.")]
+    PathTaken { path: String },
     #[error("This private proposal doesn't exist or you don't have access.")]
     ProposalNotFound,
     #[error(
@@ -82,6 +110,8 @@ pub enum PersonalContextError {
     ProposalPending { person: String, space: String },
     #[error("Your Personal context changed. Read it again before continuing.")]
     RevisionChanged,
+    #[error("Review who will see these lines before sending.")]
+    ShareConfirmRequired(Box<PersonalContextSharePreview>),
     #[error("{detail}")]
     Validation {
         code: &'static str,
@@ -125,6 +155,36 @@ pub struct PersonalContextProposal {
 pub struct PersonalContextDeletePreview {
     pub effect: String,
     pub space: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProposeKnowledgeFromPersonalContextInput {
+    #[builder(default = false)]
+    pub confirm: bool,
+    #[builder(default = None)]
+    pub first_line: Option<i64>,
+    #[builder(default = None)]
+    pub last_line: Option<i64>,
+    #[builder(default = None)]
+    pub path: Option<String>,
+    #[builder(default = None)]
+    pub revision: Option<String>,
+    #[builder(default = Vec::new())]
+    pub selectors: Vec<String>,
+    #[builder(default = None)]
+    pub summary: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonalContextSharePreview {
+    pub audience: String,
+    pub body: String,
+    pub name: String,
+    pub path: String,
+    pub removed: Vec<RemovedTextItem>,
+    pub summary: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -255,10 +315,14 @@ impl PersonalContextError {
             Self::Access(error) => error.code(),
             Self::Archived(_) => ARCHIVED_CODE,
             Self::Caller(error) => error.code(),
-            Self::ConfirmRequired(_) | Self::Validation { .. } => VALIDATION_FAILED_CODE,
+            Self::ConfirmRequired(_) | Self::ShareConfirmRequired(_) | Self::Validation { .. } => {
+                VALIDATION_FAILED_CODE
+            }
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Held { .. } => HELD_CODE,
+            Self::Knowledge(error) => error.code(),
             Self::NotFound | Self::ProposalNotFound => NOT_FOUND_CODE,
+            Self::PathTaken { .. } => PATH_TAKEN_CODE,
             Self::ProposalPending { .. } => PROPOSAL_PENDING_CODE,
             Self::RevisionChanged => CONTEXT_CHANGED_CODE,
         }
@@ -509,6 +573,64 @@ pub async fn decline_personal_context_proposal(
     apply_decline_personal_context_proposal(write, locked, (&revision, &input.proposal_id)).await
 }
 
+/// Verifies Personal context access for sharing lines to Knowledge before request parsing or replay.
+pub async fn authorize_personal_context_propose_repeat(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), PersonalContextError> {
+    validate_agent_session_key(caller.agent_session_key.as_deref())?;
+    state
+        .run_read(
+            caller,
+            WriteOperation::SubmitPersonRequest,
+            CallTarget::Space(space),
+            async |handle| {
+                check_personal_context_access(
+                    state,
+                    OperationAccess::Read(handle),
+                    caller,
+                    space,
+                    PersonalContextAction::ProposeKnowledge,
+                )
+                .await
+                .map(|_| ())
+            },
+        )
+        .await
+}
+
+/// Previews or opens an ordinary Knowledge Proposal request from selected lines of the caller's Personal context.
+pub async fn propose_knowledge_from_personal_context(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: ProposeKnowledgeFromPersonalContextInput,
+) -> Result<SubmittedPersonRequest, PersonalContextError> {
+    let authorized = begin_personal_context_mutation(
+        write,
+        caller,
+        (
+            space,
+            WriteOperation::SubmitPersonRequest,
+            PersonalContextAction::ProposeKnowledge,
+        ),
+        &input.selectors,
+    )
+    .await?;
+    validate_propose_knowledge_selectors(&input.selectors)?;
+    let revision = require_revision(input.revision.as_deref())?;
+    check_personal_context_space_state(
+        &authorized.space,
+        caller,
+        PersonalContextAction::ProposeKnowledge,
+    )?;
+    let locked =
+        lock_personal_context_promotion_state(write, caller, authorized.space.id, input.confirm)
+            .await?;
+    apply_propose_knowledge_from_personal_context(write, caller, locked, &revision, input).await
+}
+
 /// Deletes the caller's saved Personal context in a space and discards any pending proposal.
 pub async fn delete_personal_context(
     write: &mut Write<'_>,
@@ -586,6 +708,7 @@ const AGENT_AUDIENCE_CODE: &str = "agent_sign_in.audience_not_allowed";
 const PERSON_ONLY_CODE: &str = "caller.person_only";
 const AGENT_ONLY_CODE: &str = "knowledge.agent_only";
 const CONTEXT_CHANGED_CODE: &str = "knowledge.context_changed";
+const PATH_TAKEN_CODE: &str = "knowledge.path_taken";
 const PROPOSAL_PENDING_CODE: &str = "knowledge.context_proposal_pending";
 const NOT_FOUND_CODE: &str = "not_found.generic";
 const ARCHIVED_CODE: &str = "space.archived";
@@ -599,6 +722,7 @@ pub(super) enum PersonalContextAction {
     DeclineProposal,
     Delete,
     Propose,
+    ProposeKnowledge,
     Read,
     Set,
 }
@@ -613,6 +737,7 @@ impl PersonalContextAction {
             Self::ApproveProposal => Some("approve this private proposal"),
             Self::DeclineProposal => Some("decline this private proposal"),
             Self::Delete => Some("delete Personal context"),
+            Self::ProposeKnowledge => Some("send lines to Knowledge"),
             Self::Propose | Self::Read | Self::Set => None,
         }
     }
@@ -1798,4 +1923,287 @@ fn validation_error_with_removed(
         field,
         removed,
     }
+}
+
+struct LockedPromotionState {
+    doc: Option<doc::Model>,
+    human_member: member::Model,
+    person: space_person::Model,
+    space: space::Model,
+}
+
+fn validate_propose_knowledge_selectors(selectors: &[String]) -> Result<(), PersonalContextError> {
+    for key in selectors {
+        if let Some(&field) = ["space", "space_id"].iter().find(|&&field| field == key) {
+            return Err(validation_error(
+                field,
+                "invalid",
+                "Choose a space. Personal context always belongs to you.".to_owned(),
+            ));
+        }
+        if let Some(&field) = DISALLOWED_SHARE_PROPOSAL_FIELDS
+            .iter()
+            .find(|&&field| field == key)
+        {
+            return Err(validation_error(
+                field,
+                "invalid",
+                KnowledgeInputError::NotAccepted(field).to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn lock_personal_context_promotion_state(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space_id: Uuid,
+    confirm: bool,
+) -> Result<LockedPromotionState, PersonalContextError> {
+    let tx = write.transaction();
+    let tenant_id = parse_id(&caller.tenant_id)?;
+    let person_id = parse_id(caller.person_id())?;
+    lock_tenant_for_write(tx, &caller.tenant_id).await?;
+    let person = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .share_by_id(tenant_id, person_id)
+        .await?
+        .filter(|row| row.removed_at.is_none())
+        .ok_or(PersonalContextError::NotFound)?;
+    let members = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_space_for_personal_context_promotion(tenant_id, space_id, person_id)
+        .await?;
+    let (human_member, _) = verify_locked_members(tx, caller, person_id, None, members).await?;
+    let doc = PersonalContextRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_doc_by_person(tenant_id, space_id, person_id)
+        .await?;
+    // Confirming delegates space locking to `submit_in_space`; avoid taking `FOR SHARE` first.
+    let space = if confirm {
+        SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(&space_id.to_string())
+            .await?
+    } else {
+        SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .share_by_id(tenant_id, space_id)
+            .await?
+    }
+    .ok_or(PersonalContextError::NotFound)?;
+    recheck_locked_state(
+        write.state(),
+        tx,
+        caller,
+        PersonalContextAction::ProposeKnowledge,
+        (&human_member, None, &person, &space),
+    )
+    .await?;
+    Ok(LockedPromotionState {
+        doc,
+        human_member,
+        person,
+        space,
+    })
+}
+
+async fn apply_propose_knowledge_from_personal_context(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    locked: LockedPromotionState,
+    revision_input: &str,
+    input: ProposeKnowledgeFromPersonalContextInput,
+) -> Result<SubmittedPersonRequest, PersonalContextError> {
+    let current_revision = locked
+        .human_member
+        .context_revision
+        .ok_or(PersonalContextError::NotFound)?;
+    if stored_id(revision_input) != Some(current_revision) {
+        return Err(PersonalContextError::RevisionChanged);
+    }
+    let doc_row = locked
+        .doc
+        .filter(|row| {
+            row.context_owner == locked.person.context_owner && row.revision == current_revision
+        })
+        .ok_or_else(|| {
+            validation_error(
+                "text",
+                "invalid",
+                "There is no saved Personal context.".to_owned(),
+            )
+        })?;
+    let (selected, first_line) =
+        select_personal_context_lines(&doc_row.text, input.first_line, input.last_line)?;
+    if let Err((detail, removed)) = check_personal_context_selection(&selected, first_line) {
+        return Err(PersonalContextError::Validation {
+            code: "invalid",
+            detail,
+            field: "body",
+            removed,
+        });
+    }
+    let path = validate_share_path(input.path)?;
+    let (summary, summary_removed) = validate_share_summary(input.summary)?;
+    let space_id_str = locked.space.id.to_string();
+    if !input.confirm {
+        classify_path_conflict(write.transaction(), &space_id_str, &path).await?;
+        return Err(PersonalContextError::ShareConfirmRequired(Box::new(
+            PersonalContextSharePreview {
+                audience: format!(
+                    "Your party and people who can decide the change can review it when you send it. Everyone in {} can read it after approval.",
+                    locked.space.name
+                ),
+                body: selected,
+                name: derive_knowledge_display_name(&path),
+                path,
+                removed: summary_removed,
+                summary,
+            },
+        )));
+    }
+    let entry = NewKnowledgeEntry::new(path.clone(), None, summary, selected)
+        .map_err(KnowledgeError::from)?;
+    commit_personal_context_promotion(write, caller, &space_id_str, (path, entry, summary_removed))
+        .await
+}
+
+async fn commit_personal_context_promotion(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space_id_str: &str,
+    (path, entry, summary_removed): (String, NewKnowledgeEntry, Vec<RemovedTextItem>),
+) -> Result<SubmittedPersonRequest, PersonalContextError> {
+    let mut submitted = match super::person_requests::submit_in_space(
+        write,
+        caller,
+        WriteOperation::SubmitPersonRequest,
+        space_id_str,
+        PersonRequestContent::Create {
+            entry,
+            rationale: None,
+        },
+    )
+    .await
+    {
+        Ok(submitted) => submitted,
+        Err(KnowledgeError::NameTaken { .. }) => {
+            classify_path_conflict(write.transaction(), space_id_str, &path).await?;
+            return Err(PersonalContextError::PathTaken { path });
+        }
+        Err(error) => return Err(PersonalContextError::Knowledge(error)),
+    };
+    let locked_space = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(space_id_str)
+        .await?
+        .ok_or(PersonalContextError::NotFound)?;
+    check_personal_context_space_state(
+        &locked_space,
+        caller,
+        PersonalContextAction::ProposeKnowledge,
+    )?;
+    if !summary_removed.is_empty() {
+        submitted.removed = summary_removed
+            .iter()
+            .map(RemovedTextItem::warning)
+            .collect();
+    }
+    Ok(submitted)
+}
+
+fn select_personal_context_lines(
+    text: &str,
+    first_line: Option<i64>,
+    last_line: Option<i64>,
+) -> Result<(String, usize), PersonalContextError> {
+    let lines = split_lines_lf(text);
+    let line_count = lines.len() as i64;
+    let range_msg = || format!("Choose consecutive lines from 1 to {line_count}.");
+    let first =
+        first_line.ok_or_else(|| validation_error("first_line", "required", range_msg()))?;
+    if first < 1 || first > line_count {
+        return Err(validation_error("first_line", "invalid", range_msg()));
+    }
+    let last = last_line.ok_or_else(|| validation_error("last_line", "required", range_msg()))?;
+    if last < first || last > line_count {
+        return Err(validation_error("last_line", "invalid", range_msg()));
+    }
+    let selected = lines[(first - 1) as usize..last as usize].join("\n");
+    if selected.trim().is_empty() {
+        return Err(validation_error(
+            "first_line",
+            "invalid",
+            "Choose at least one line with text.".to_owned(),
+        ));
+    }
+    Ok((selected, first as usize))
+}
+
+fn validate_share_path(path: Option<String>) -> Result<String, PersonalContextError> {
+    let msg = "Choose a valid new entry path outside existing entries.";
+    let Some(path) = path else {
+        return Err(validation_error("path", "required", msg.to_owned()));
+    };
+    if validate_knowledge_path(&path).is_err() {
+        return Err(validation_error("path", "invalid", msg.to_owned()));
+    }
+    Ok(path)
+}
+
+fn validate_share_summary(
+    summary: Option<String>,
+) -> Result<(String, Vec<RemovedTextItem>), PersonalContextError> {
+    let Some(raw) = summary else {
+        return Err(validation_error(
+            "summary",
+            "required",
+            "Give a one-line summary of 1 to 120 characters.".to_owned(),
+        ));
+    };
+    sanitize_personal_context_summary(&raw).map_err(|(code, detail, removed)| {
+        PersonalContextError::Validation {
+            code,
+            detail,
+            field: "summary",
+            removed,
+        }
+    })
+}
+
+async fn classify_path_conflict(
+    tx: &DatabaseTransaction,
+    space_id: &str,
+    path: &str,
+) -> Result<(), PersonalContextError> {
+    let lowered = path.to_lowercase();
+    let holders = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .path_conflicts(space_id, &lowered)
+        .await?;
+    if holders.is_empty() {
+        return Ok(());
+    }
+    if holders
+        .iter()
+        .any(|holder| holder.path_key.as_deref() == Some(lowered.as_str()))
+    {
+        return Err(PersonalContextError::PathTaken {
+            path: path.to_owned(),
+        });
+    }
+    Err(validation_error(
+        "path",
+        "invalid",
+        "Choose a valid new entry path outside existing entries.".to_owned(),
+    ))
 }

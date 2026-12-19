@@ -293,6 +293,9 @@ pub(crate) struct KnowledgeProposalResponse {
     decided_by: Option<String>,
     #[schema(required = true)]
     decided_at: Option<ApiTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    approval_mark: Option<String>,
     #[schema(required = true)]
     reject_reason: Option<String>,
     #[schema(required = true)]
@@ -689,6 +692,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             base_path: proposal.base_path,
             decided_by: proposal.decided_by,
             decided_at: optional_time(proposal.decided_at)?,
+            approval_mark: proposal.approval_mark,
             reject_reason: proposal.reject_reason,
             decline_reason: proposal.decline_reason,
             decline_duplicate_of: proposal.decline_duplicate_of,
@@ -1887,11 +1891,15 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
 }
 
-fn present_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
+pub(super) fn present_bool<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
     bool::deserialize(deserializer).map(Some)
 }
 
-fn present_i64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+pub(super) fn present_i64<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i64>, D::Error> {
     i64::deserialize(deserializer).map(Some)
 }
 

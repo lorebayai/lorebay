@@ -349,7 +349,9 @@ async fn check_parent_child_state(
         && space.role == SpaceRole::Contributor
         && Some(child.requested_by) == stored_id(&caller.person_id)
     {
-        return Err(PersonRequestError::OwnParty);
+        return Err(PersonRequestError::OwnParty {
+            agent_proposed: child.requester_agent_id.is_some(),
+        });
     }
     if child.status == "stale" {
         return Err(PersonRequestError::ProposalStale);

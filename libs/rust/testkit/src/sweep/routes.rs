@@ -222,6 +222,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/personal-context/propose",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals",
     ),
     (
