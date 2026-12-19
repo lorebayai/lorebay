@@ -251,17 +251,6 @@ fn line_hunks<'a>(base: &[&str], changed: &[&'a str]) -> Option<Vec<Hunk<'a>>> {
         .count();
     let old = &base[prefix..base.len() - suffix];
     let new = &changed[prefix..changed.len() - suffix];
-    if old.is_empty() || new.is_empty() {
-        return Some(if old.is_empty() && new.is_empty() {
-            Vec::new()
-        } else {
-            vec![Hunk {
-                start: prefix,
-                end: prefix + old.len(),
-                lines: new.to_vec(),
-            }]
-        });
-    }
     let trace = myers_trace(old, new)?;
     let matches = matching_lines(old.len(), new.len(), &trace);
     let mut hunks = Vec::new();

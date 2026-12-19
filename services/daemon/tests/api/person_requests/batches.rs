@@ -1078,7 +1078,7 @@ async fn closed_knowledge_proposals_keep_historical_difference_after_entry_chang
 }
 
 #[tokio::test]
-async fn large_pure_insert_and_delete_proposals_diff_within_write_bound() {
+async fn large_pure_proposals_give_whole_insert_and_delete_differences() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Large writer").await;
     let large = (0..1600)
