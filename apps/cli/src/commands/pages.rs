@@ -98,6 +98,7 @@ pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
             .multiline_columns(listing.multiline_columns.clone())
             .build(),
     );
+    outcome.delivery = output::extract_delivery(body);
     outcome.next = next;
     if matches!(listing.paging, Paging::Grouped) {
         let grouped_next = group_pages(body, &listing.command);

@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { Page } from "@playwright/test";
 
 import { at } from "./address";
-import { ConsentPage } from "./pages/consent";
+import { ConsentPage, type PostingChoice } from "./pages/consent";
 
 const protocolVersion = "2026-07-28";
 
@@ -160,6 +160,7 @@ export async function connectTool(
   bases: { readonly api: string; readonly mcp: string },
   namespace: string,
   tool: string,
+  posting: PostingChoice = "only_to_you",
 ): Promise<Agent> {
   const metadata = (await readJson(
     await fetch(metadataAddress(bases.api)),
@@ -174,7 +175,6 @@ export async function connectTool(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           client_name: tool,
-          posts: false,
           redirect_uris: [callback.redirect],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],
@@ -199,7 +199,7 @@ export async function connectTool(
     }).toString();
 
     await page.goto(authorize.href);
-    await new ConsentPage(page).connect(tool);
+    await new ConsentPage(page).connect(tool, posting);
     const answer = await callback.answer;
     const code = answer.get("code");
     if (answer.get("state") !== state || code === null) {
