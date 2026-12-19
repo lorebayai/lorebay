@@ -421,6 +421,16 @@ export function useJoinControl({
     [server],
   );
 
+  const onConnectStart = useCallback(() => {
+    requestSeq.current += 1;
+    setConnection("waiting");
+  }, []);
+
+  const onAdmin = useCallback(() => {
+    requestSeq.current += 1;
+    setConnection("admin");
+  }, []);
+
   const target =
     currentSpace && currentPrompt
       ? {
@@ -462,12 +472,8 @@ export function useJoinControl({
             connection,
             ownServer,
             onToolChange,
-            onConnectStart: () => {
-              setConnection("waiting");
-            },
-            onAdmin: () => {
-              setConnection("admin");
-            },
+            onConnectStart,
+            onAdmin,
             onCheck,
             onViewChange: setView,
             server,
