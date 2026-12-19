@@ -109,6 +109,17 @@ async function pollDigestLinks(
   throw new Error(`Timed out waiting for digest email to ${recipientEmail}`);
 }
 
+function forgeRequestToken(signedToken: string): string {
+  const decoded = Buffer.from(signedToken, "base64url");
+  const badTag = Buffer.from(decoded.subarray(-32));
+  badTag[0] = (badTag[0] ?? 0) ^ 0xff;
+  return Buffer.concat([
+    decoded.subarray(0, 18),
+    Buffer.from("waiting_on_you"),
+    badTag,
+  ]).toString("base64url");
+}
+
 test("web/catch-up/notifications: Open an unsubscribe link signed out, outside the shell", async ({
   target,
   discovery,
@@ -145,6 +156,22 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
     const unsubscribe = new UnsubscribePage(page, web);
     await unsubscribe.open(randomUUID());
     await unsubscribe.expectInvalid();
+    await new Shell(page, web).expectNone();
+  });
+
+  await test.step("opening without a token says the link doesn't work and offers no turn-off button", async () => {
+    const unsubscribe = new UnsubscribePage(page, web);
+    await unsubscribe.open();
+    await unsubscribe.expectInvalid();
+    await new Shell(page, web).expectNone();
+  });
+
+  await test.step("GET on the one-click address redirects to confirmation for the same token", async () => {
+    const unsubscribe = new UnsubscribePage(page, web);
+    await unsubscribe.openOneClick(
+      at(web, `web/email-unsubscribes?${new URLSearchParams({ token })}`).href,
+    );
+    await unsubscribe.expectConfirm("digest");
     await new Shell(page, web).expectNone();
   });
 
@@ -225,6 +252,16 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
   if (!footerToken) throw new Error("footer unsubscribe link missed token");
   const unsubscribe = new UnsubscribePage(page, web);
 
+  await test.step("a forged request-email token opens confirmation, refuses on submit, and changes no setting", async () => {
+    const before = await readSettings(discovery, recipient);
+    await unsubscribe.open(forgeRequestToken(footerToken));
+    await unsubscribe.expectConfirm("waiting-on-you");
+    await new Shell(page, web).expectNone();
+    await unsubscribe.turnOff("waiting-on-you");
+    await unsubscribe.expectInvalid();
+    expect(await readSettings(discovery, recipient)).toEqual(before);
+  });
+
   await test.step("opening and declining keep digest enabled", async () => {
     await unsubscribe.open(footerToken);
     await unsubscribe.expectConfirm("digest");
@@ -247,6 +284,25 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
         digest: { frequency: "off" },
       });
     }
+  });
+
+  await test.step("GET on the one-click address lands on confirmation for the same token and waits for confirmation", async () => {
+    await patchSettings(discovery, recipient, {
+      waiting_on_you: "on",
+      digest: { frequency: "daily" },
+    });
+    const before = await readSettings(discovery, recipient);
+    await unsubscribe.openOneClick(oneClickUrl);
+    await unsubscribe.expectConfirm("digest");
+    await new Shell(page, web).expectNone();
+    expect(await readSettings(discovery, recipient)).toEqual(before);
+
+    await unsubscribe.turnOff("digest");
+    await unsubscribe.expectOff("digest");
+    expect(await readSettings(discovery, recipient)).toMatchObject({
+      waiting_on_you: "on",
+      digest: { frequency: "off" },
+    });
   });
 
   await test.step("one-click POST verifies missing, forged, and signed unsubscribe", async () => {

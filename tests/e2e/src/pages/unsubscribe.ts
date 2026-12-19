@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import { at } from "../address";
+import { at, sameAddress } from "../address";
 
 export type UnsubscribeCategory = "waiting-on-you" | "digest";
 
@@ -29,15 +29,33 @@ export class UnsubscribePage {
     private readonly web: string,
   ) {}
 
-  async open(token: string): Promise<void> {
+  async open(token?: string): Promise<void> {
+    const path =
+      token === undefined
+        ? "notifications/unsubscribe"
+        : `notifications/unsubscribe?${new URLSearchParams({ token }).toString()}`;
+    await this.page.goto(at(this.web, path).href);
+  }
+
+  async openOneClick(address: string): Promise<void> {
+    const token = new URL(address).searchParams.get("token");
+    if (!token) {
+      throw new Error("one-click unsubscribe address missed token");
+    }
     const query = new URLSearchParams({ token }).toString();
-    await this.page.goto(
-      at(this.web, `notifications/unsubscribe?${query}`).href,
+    await this.page.goto(address);
+    await this.page.waitForURL((url) =>
+      sameAddress(url, at(this.web, `notifications/unsubscribe?${query}`)),
     );
   }
 
   async expectInvalid(): Promise<void> {
     await this.expectHeading("This unsubscribe link doesn't work.");
+    for (const { action } of Object.values(copy)) {
+      await expect(
+        this.page.getByRole("button", { name: action, exact: true }),
+      ).toHaveCount(0);
+    }
   }
 
   async expectConfirm(category: UnsubscribeCategory): Promise<void> {
