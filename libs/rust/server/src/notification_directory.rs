@@ -365,7 +365,7 @@ fn map_request_current(
         target_title: facts.target_title,
         words: facts.words,
         options: facts.options,
-        blocking_since: None,
+        blocking_since: facts.blocking_since,
         waiting_since: facts.waiting_since,
         link,
         has_chat: false, // TODO(#600): set has_chat once the reader's agent can relay

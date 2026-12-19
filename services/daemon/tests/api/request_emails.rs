@@ -210,6 +210,8 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
     let slug = space["slug"].as_str().context("space slug")?.to_owned();
     add_member(&server, &ana, &slug, "bob", "contributor").await?;
     let agent = authorized_agent(&server, &ana, "Harbor").await;
+    let task = create_task(&server, &agent, &slug, "Refund batch").await;
+    let task_id = task["task_id"].as_str().context("task id")?;
     let bob_id = person_id(&server, &ana, "bob").await?;
     let space_id = space["id"].as_str().context("space id")?;
     let asked = ask_question(
@@ -217,7 +219,7 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
         &agent,
         space_id,
         &bob_id,
-        json!({"question":"Which plan?","options":[]}),
+        json!({"task_id":task_id,"question":"Which plan?","options":[],"wait":true}),
     )
     .await?;
     let request_id = Uuid::parse_str(asked["id"].as_str().context("request id")?)?;
@@ -236,11 +238,21 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
     .await?;
     assert_eq!(
         passed.subject.as_deref(),
-        Some("Harbor's question on Annual plans passed to you from bob")
+        Some("Harbor's question on Refund batch passed to you from bob · Annual plans")
     );
     assert!(
-        mail_contains(&passed, "Harbor (Claude) for you · Annual plans"),
-        "the body names the reader as sponsor and omits an absent target"
+        mail_contains(
+            &passed,
+            "Harbor (Claude) for you · Annual plans · T-1 Refund batch"
+        ),
+        "the body names the reader as sponsor and targets the task"
+    );
+    assert!(
+        passed
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("\nBlocking since ")),
+        "the passed-on email says when the request began blocking"
     );
     assert!(
         passed
@@ -270,12 +282,22 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
     let subject = reminder.subject.as_deref().unwrap_or_default();
     assert!(
         subject.starts_with("Still waiting on you since ")
-            && subject.ends_with(": Harbor's question on Annual plans"),
-        "the reminder names the question and its space once: {subject}"
+            && subject.ends_with(": Harbor's question on Refund batch · Annual plans"),
+        "the reminder names the question and its target once: {subject}"
     );
     assert!(
-        mail_contains(&reminder, "Harbor (Claude) for you · Annual plans"),
-        "the reminder body omits an absent target"
+        mail_contains(
+            &reminder,
+            "Harbor (Claude) for you · Annual plans · T-1 Refund batch"
+        ),
+        "the reminder body names the target"
+    );
+    assert!(
+        reminder
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("\nBlocking since ")),
+        "the reminder says when the request began blocking"
     );
     sleep(Duration::from_secs(16)).await;
     let reminders: Vec<_> = stub
@@ -505,7 +527,9 @@ async fn ask_question(
     let mut arguments = arguments;
     arguments["space_id"] = json!(space_id);
     arguments["to"] = json!(to);
-    arguments["wait"] = json!(false);
+    if arguments.get("wait").is_none() {
+        arguments["wait"] = json!(false);
+    }
     Ok(call(server, agent, "ask_question", arguments).await)
 }
 
