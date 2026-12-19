@@ -13,7 +13,8 @@ use crate::idempotency;
 use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::helpers::{
-    body, by_key, creation, knowledge_path, read, requests_path, setup, submit_path,
+    body, by_key, change_entry, creation, knowledge_path, read, reject, requests_path, seed, setup,
+    submit, submit_path,
 };
 
 #[tokio::test]
@@ -1025,4 +1026,110 @@ async fn assert_proposal_list_words(
         format!("{prefix} new {suffix}")
     );
     assert_eq!(single["words"]["proposals"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn closed_knowledge_proposals_keep_historical_difference_after_entry_changes() {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Diff writer").await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let key = entry["key"].as_str().unwrap();
+    let change = submit(&server, &agent, json!({"action":"change","target_key":key,"version":1,"content":"Updated","rationale":"Update"})).await;
+    let delete = submit(
+        &server,
+        &agent,
+        json!({"action":"delete","target_key":key,"version":1,"rationale":"Retire"}),
+    )
+    .await;
+    let withdrawn = submit(&server, &agent, json!({"action":"change","target_key":key,"version":1,"content":"Withdrawn body","rationale":"Withdraw"})).await;
+    for req in [&change, &delete] {
+        reject(&server, &owner, req["key"].as_str().unwrap()).await;
+    }
+    let withdraw_path = format!("{}/withdraw", by_key(withdrawn["key"].as_str().unwrap()));
+    body(
+        request(&server, &agent, Method::POST, &withdraw_path, json!({})).await,
+        StatusCode::OK,
+    )
+    .await;
+    change_entry(
+        &server,
+        &owner,
+        key,
+        json!({"path":"Moved","content":"Updated"}),
+    )
+    .await;
+    let listed = list(&server, &owner, &requests_path()).await;
+    for (req, expected) in [
+        (&change, json!(["[-Content-]{+Updated+}"])),
+        (&delete, json!(["Removes Guide", "[-Content-]"])),
+        (&withdrawn, json!(["[-Content-]{+Withdrawn body+}"])),
+    ] {
+        let single = read(&server, &owner, req["key"].as_str().unwrap()).await;
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == req["id"])
+            .unwrap();
+        assert_eq!(single["words"]["proposals"][0]["difference"], expected);
+        assert_eq!(row["words"]["proposals"][0]["difference"], expected);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn large_pure_insert_and_delete_proposals_diff_within_write_bound() {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Large writer").await;
+    let large = (0..1600)
+        .map(|i| format!("word{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let created = submit(
+        &server,
+        &agent,
+        json!({"action":"create","path":"Large","summary":"Summary","content":large,"rationale":"Add large"}),
+    )
+    .await;
+    assert_eq!(
+        created["words"]["proposals"][0]["difference"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap(),
+        &json!(format!("{{+{large}+}}"))
+    );
+    let entry = body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &knowledge_path(),
+            json!({"path":"Seeded large","summary":"Summary","content":large}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let appended = submit(
+        &server,
+        &agent,
+        json!({"action":"change","target_key":entry["key"],"version":1,"content":format!("{large} tail1 tail2"),"rationale":"Append"}),
+    )
+    .await;
+    assert_eq!(
+        appended["words"]["proposals"][0]["difference"],
+        json!(["(1596 words unchanged) word1596 word1597 word1598 word1599{+ tail1 tail2+}"])
+    );
+    let deleted = submit(
+        &server,
+        &agent,
+        json!({"action":"delete","target_key":entry["key"],"version":1,"rationale":"Remove"}),
+    )
+    .await;
+    assert_eq!(
+        deleted["words"]["proposals"][0]["difference"],
+        json!(["Removes Seeded large", format!("[-{large}-]")])
+    );
+    server.stop().await;
 }

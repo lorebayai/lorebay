@@ -39,7 +39,9 @@ pub(super) fn proposal_difference(
 
 fn create_difference(child: &proposal::Model, entry: &entry::Model) -> Vec<String> {
     let new_path = child.new_path.as_deref().unwrap_or(&entry.path);
-    let new_rule = child.new_rule.unwrap_or(entry.rule);
+    let new_rule = child
+        .new_rule
+        .unwrap_or(child.status == "pending" && entry.rule);
     let summary = child.new_summary.as_deref().unwrap_or_default();
     let body = child.new_content.as_deref().unwrap_or_default();
     let mut rows = vec![format!("Creates {}", escape_marks(new_path))];
@@ -64,34 +66,13 @@ fn delete_difference(
     entry: &entry::Model,
     versions: &[version::Model],
 ) -> Vec<String> {
-    let baseline = find_content_version(
-        versions,
-        child.knowledge_id,
-        if child.status == "approved" {
-            child.base_version
-        } else {
-            entry.latest_version.or(child.base_version)
-        },
-    );
-    let old_path = if child.status == "approved" {
-        child.base_path.as_deref().unwrap_or(&entry.path)
-    } else {
-        &entry.path
-    };
-    let old_rule = if child.status == "approved" {
-        baseline.is_some_and(|version| version.rule)
-    } else {
-        entry.rule
-    };
-    let old_body = baseline
-        .and_then(|version| version.content.as_deref())
-        .unwrap_or_default();
-    let mut rows = vec![format!("Removes {}", escape_marks(old_path))];
-    if old_rule {
+    let old = change_baseline(child, entry, versions);
+    let mut rows = vec![format!("Removes {}", escape_marks(old.path))];
+    if old.rule {
         rows.push("Takes off Rule".to_owned());
     }
-    if !old_body.is_empty() {
-        rows.push(diff_body(old_body, "", old_rule));
+    if !old.body.is_empty() {
+        rows.push(diff_body(old.body, "", old.rule));
     }
     rows
 }
@@ -109,31 +90,31 @@ fn change_baseline<'a>(
     entry: &'a entry::Model,
     versions: &'a [version::Model],
 ) -> ChangeBaseline<'a> {
-    let approved = child.status == "approved";
+    let pending = child.status == "pending";
     let baseline = find_content_version(
         versions,
         child.knowledge_id,
-        if approved {
-            child.base_version
-        } else {
+        if pending {
             entry.latest_version.or(child.base_version)
+        } else {
+            child.base_version
         },
     );
     ChangeBaseline {
-        path: if approved {
-            child.base_path.as_deref().unwrap_or(&entry.path)
-        } else {
+        path: if pending {
             &entry.path
-        },
-        display_name: if approved {
-            child.base_display_name.as_deref()
         } else {
+            child.base_path.as_deref().unwrap_or(&entry.path)
+        },
+        display_name: if pending {
             entry.display_name.as_deref()
-        },
-        rule: if approved {
-            baseline.map_or(entry.rule, |version| version.rule)
         } else {
+            child.base_display_name.as_deref()
+        },
+        rule: if pending {
             entry.rule
+        } else {
+            baseline.map_or(entry.rule, |version| version.rule)
         },
         summary: baseline
             .and_then(|version| version.summary.as_deref())
@@ -316,16 +297,13 @@ fn diff_ops<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> Vec<DiffOp<'a>> {
     if prefix > 0 {
         ops.push(DiffOp::Equal(&old[..prefix]));
     }
-    if let Some(trace) = myers_trace(old_mid, new_mid) {
+    if old_mid.is_empty() || new_mid.is_empty() {
+        push_change(&mut ops, old_mid, new_mid);
+    } else if let Some(trace) = myers_trace(old_mid, new_mid) {
         let matches = matching_lines(old_mid.len(), new_mid.len(), &trace);
         push_mid_matches(&mut ops, old_mid, new_mid, &matches);
     } else {
-        if !old_mid.is_empty() {
-            ops.push(DiffOp::Delete(old_mid));
-        }
-        if !new_mid.is_empty() {
-            ops.push(DiffOp::Insert(new_mid));
-        }
+        push_change(&mut ops, old_mid, new_mid);
     }
     if suffix > 0 {
         ops.push(DiffOp::Equal(&old[old.len() - suffix..]));
