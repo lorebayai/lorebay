@@ -264,6 +264,15 @@
   transform: none;
 }
 
+.group[data-variant="cards"] .optionCard > .option:has(.radio[data-checked]) {
+  border-color: transparent;
+  outline: none;
+}
+
+.group[data-variant="cards"] .optionCard > .option:has(.radio:focus-visible) {
+  outline: none;
+}
+
 .group[data-variant="cards"] .optionCard:has(.radio[data-checked]) {
   border-color: var(--color-primary);
   outline: var(--space-border) solid var(--color-primary);
@@ -283,21 +292,25 @@
   padding-inline: var(--space-sm);
 }
 
-.group[data-variant="cards"][data-size="phone"] .option {
+.group[data-variant="cards"][data-size="phone"] .option,
+.group[data-variant="cards"][data-layout="inline"] .option {
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "icon copy radio" ". meta meta";
   grid-template-rows: auto auto;
 }
 
-.group[data-variant="cards"][data-size="phone"] .copy {
+.group[data-variant="cards"][data-size="phone"] .copy,
+.group[data-variant="cards"][data-layout="inline"] .copy {
   grid-column-end: -1;
 }
 
-.group[data-variant="cards"][data-size="phone"] .label {
+.group[data-variant="cards"][data-size="phone"] .label,
+.group[data-variant="cards"][data-layout="inline"] .label {
   padding-inline-end: calc(var(--radio-size) + var(--space-sm));
 }
 
-.group[data-variant="cards"][data-size="phone"] .icon {
+.group[data-variant="cards"][data-size="phone"] .icon,
+.group[data-variant="cards"][data-layout="inline"] .icon {
   margin-block-end: 0;
 }
 

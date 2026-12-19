@@ -50,8 +50,8 @@
 .scroll {
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 2px var(--space-2xs) var(--space-2xs);
-  margin: -2px calc(-1 * var(--space-2xs)) calc(-1 * var(--space-2xs));
+  padding: 4px;
+  margin: -4px;
 }
 
 .form[data-phone] .scroll {
@@ -71,20 +71,26 @@
   gap: var(--space-xs);
   inline-size: 100%;
   min-block-size: var(--space-control-lg);
-  padding: 0 var(--space-xs);
-  margin-inline: calc(-1 * var(--space-xs));
+  padding: var(--space-sm) 14px;
   color: var(--color-on-surface);
   font: var(--type-label-button);
   text-align: start;
-  background: none;
-  border: 0;
-  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radio-card-rounded);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--easing-out);
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    border-color var(--duration-fast) var(--easing-button-hover);
 }
 
 .checksButton:hover:not(:disabled) {
-  background: var(--color-surface-hover);
+  border-color: var(--color-outline-strong);
+}
+
+.checksButton:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
 }
 
 .checksButton:disabled {
@@ -93,7 +99,6 @@
 
 .form[data-phone] .checksButton {
   min-block-size: var(--space-target-touch);
-  padding-inline: var(--space-xs);
 }
 
 .checksLine {

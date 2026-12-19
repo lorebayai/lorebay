@@ -25,12 +25,15 @@ export type RadioGroupProps = Omit<
   className?: string;
   variant?: "rows" | "cards";
   size?: "default" | "phone";
+  /** Puts a card's icon beside its copy instead of above it. */
+  layout?: "inline";
 };
 
 export function RadioGroup({
   className,
   variant = "rows",
   size = "default",
+  layout,
   ...props
 }: RadioGroupProps) {
   return (
@@ -39,6 +42,7 @@ export function RadioGroup({
       className={cx(styles.group, className)}
       data-variant={variant}
       data-size={size}
+      data-layout={layout}
     />
   );
 }

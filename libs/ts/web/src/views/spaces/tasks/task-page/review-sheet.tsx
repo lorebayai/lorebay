@@ -265,6 +265,7 @@ export function ReviewSheetBody({
           aria-label="Verdict"
           variant="cards"
           size={phone ? "phone" : "default"}
+          layout="inline"
           value={picked}
           onValueChange={(value) => {
             setPicked(verdictValue(value));
