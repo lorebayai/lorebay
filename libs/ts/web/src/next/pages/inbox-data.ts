@@ -281,7 +281,10 @@ export async function readAuthorizedSpace(
 }
 
 export async function readInboxTarget(namespace: string, row: InboxRequest) {
-  if (!row.space || !row.target) return;
+  if (!row.space) return;
+  if (row.kind === "proposal" && row.state === "open" && row.key)
+    return { kind: "request" as const, key: row.key };
+  if (!row.target) return;
   const { target } = row;
   const scope = { namespace, space: row.space.slug };
   if (target.kind === "task" || target.kind === "result") {
@@ -297,8 +300,6 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     return { kind: "goal" as const, key: record.key, title: record.title };
   }
   if (target.kind === "entry") {
-    if (row.kind === "proposal" && row.state === "open" && row.key)
-      return { kind: "request" as const, key: row.key };
     if (row.words && "proposals" in row.words) return;
     const record = await call(getKnowledge, { ...scope, entry: target.id });
     if (
