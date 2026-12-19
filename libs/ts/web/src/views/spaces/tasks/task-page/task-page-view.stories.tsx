@@ -53,23 +53,58 @@ export const ReviewV1Phone: Story = {
 };
 
 export const FileTested: Story = {
-  name: "File open · a Tested item open",
+  name: "Tested open · an item open",
   args: { state: "file-tested" },
 };
 
 export const FileTestedPhone: Story = {
-  name: "File open · a Tested item open on a phone",
+  name: "Tested open · an item open on a phone",
   args: { state: "file-tested", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const TestedEvidenceFile: Story = {
+  name: "Tested evidence opens its file in Details",
+  args: { state: "file-tested" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /plan-sheet-check\.csv/u }),
+    );
+    await expect(
+      await page.findByRole("region", { name: "File view · Plan sheet check" }),
+    ).toBeVisible();
+  },
+};
+
+export const TestedEvidenceFilePhone: Story = {
+  ...TestedEvidenceFile,
+  name: "Tested evidence opens its file in Details on a phone",
+  args: { state: "file-tested", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FileCommentsStayWithFile: Story = {
+  name: "File comments stay with their file",
+  args: { state: "review" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    const thread = { name: "Comments on this file" };
+    await expect(await view.findByRole("region", thread)).toBeVisible();
+    await userEvent.click(view.getByRole("tab", { name: /^Launch email/u }));
+    await waitFor(async () => {
+      await expect(view.queryByRole("region", thread)).not.toBeInTheDocument();
+    });
+  },
+};
+
 export const FileOpen: Story = {
-  name: "File reader open",
+  name: "Details open · files",
   args: { state: "file-open" },
 };
 
 export const FileOpenPhone: Story = {
-  name: "File reader open on a phone",
+  name: "Details open · files on a phone",
   args: { state: "file-open", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
@@ -1223,18 +1258,18 @@ export const TaskDeclineDuplicate: Story = {
     const duplicate = await page.findByRole("textbox", {
       name: "Duplicate task key",
     });
-    const commit = page.getByRole("button", { name: "Decline result" });
+    const commit = () =>
+      page.getByRole("button", {
+        name: /^(Decline result|Enter a task key)$/u,
+      });
     const receipt = page.getByLabelText("Recorded Task review");
     await userEvent.type(duplicate, "T-19");
-    await expect(commit).toBeDisabled();
+    await expect(commit()).toBeDisabled();
     await userEvent.clear(duplicate);
     await userEvent.type(duplicate, "T-47");
-    await userEvent.click(commit);
-    const decisions = within(
-      page.getByRole("complementary", { name: "Task facts and decisions" }),
-    );
+    await userEvent.click(commit());
     await expect(
-      await decisions.findByText(
+      await page.findByText(
         "Choose a reason and enter another task in this space for a duplicate.",
       ),
     ).toBeVisible();
@@ -1242,7 +1277,7 @@ export const TaskDeclineDuplicate: Story = {
     await expect(receipt).toHaveTextContent("No Task review recorded");
     await userEvent.clear(duplicate);
     await userEvent.type(duplicate, "T-22");
-    await userEvent.click(commit);
+    await userEvent.click(commit());
     await expect(receipt).toHaveTextContent(
       crewTask +
         " · version 2 · Elena Ortiz · declined · duplicate · T-22 · Duplicate of T-22",
@@ -1575,8 +1610,6 @@ function DecisionHarness({
         onDecisionOpenChange={setDecisionOpen}
         dialog={null}
         onDialogChange={noop}
-        showComments={false}
-        onShowCommentsChange={noop}
         onStepUpChange={noop}
         navigate={noop}
         onRetry={noop}
@@ -1983,8 +2016,6 @@ function MultiHoldHarness({
         onDecisionOpenChange={setDecisionOpen}
         dialog={null}
         onDialogChange={noop}
-        showComments={false}
-        onShowCommentsChange={noop}
         onStepUpChange={noop}
         navigate={noop}
         onRetry={noop}
@@ -2574,7 +2605,7 @@ export const TestedNoneStated: Story = {
   args: { state: "served-empty-tested" },
   async play({ canvasElement }) {
     const view = within(canvasElement);
-    await expect(await view.findByText("None stated")).toBeVisible();
+    await expect((await view.findAllByText("None stated"))[0]).toBeVisible();
   },
 };
 
@@ -2590,8 +2621,8 @@ export const CompareAttempts: Story = {
       );
       await expect(view.getByText("To review")).toBeVisible();
       await expect(
-        view.getAllByText(/Waiting on you/u).length,
-      ).toBeGreaterThanOrEqual(2);
+        view.getAllByRole("button", { name: /^Review$/u })[0],
+      ).toBeVisible();
     });
     await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
     await expect(
@@ -2606,7 +2637,7 @@ export const CompareAttempts: Story = {
       await page.findByRole("option", { name: "Version 1" }),
     );
     await waitFor(async () => {
-      await expect(view.getAllByText("Lark").length).toBeGreaterThanOrEqual(1);
+      await expect(versionSelect).toHaveTextContent("Version 1");
       await expect(view.getByText("Returned")).toBeVisible();
       await expect(
         view.getByText(/Needs the live staging link/u),
@@ -2623,9 +2654,6 @@ export const CompareAttempts: Story = {
       await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
         1,
       );
-      await expect(
-        view.getAllByText(/Waiting on you/u).length,
-      ).toBeGreaterThanOrEqual(2);
       await expect(view.getByText(/v2 to review/u)).toBeVisible();
       await expect(
         view.getAllByRole("button", { name: /Accept version 2|^Review$/u })[0],
@@ -2658,19 +2686,21 @@ export const NewAttemptInProgress: Story = {
       await page.findByRole("option", { name: "Version 1" }),
     );
     await waitFor(async () => {
-      await expect(view.getAllByText("Lark").length).toBeGreaterThanOrEqual(1);
+      await expect(
+        view.getByRole("combobox", { name: "Result version" }),
+      ).toHaveTextContent("Version 1");
       await expect(
         view.queryByText(/Re-running staging redirect smoke tests/u),
       ).not.toBeInTheDocument();
     });
-    await userEvent.click(view.getByRole("tab", { name: /Tested/u }));
+    await userEvent.click(view.getByRole("button", { name: /^Tested/u }));
     await userEvent.click(
-      await view.findByRole("button", {
+      await page.findByRole("button", {
         name: /Portal staging link resolves for signed-in support agents/u,
       }),
     );
     await expect(
-      await view.findByRole("button", { name: "Check this" }),
+      await page.findByRole("button", { name: "Check this" }),
     ).toBeEnabled();
     await expect(
       view.queryByRole("region", { name: "No review asked" }),
@@ -2749,25 +2779,28 @@ export const DeclineDuplicate: Story = {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await view.findByRole("button", { name: "Decline…" }),
+      await view.findByRole("button", { name: /^Review$/u }),
     );
-    const reasonTrigger = await view.findByRole("combobox", { name: "Reason" });
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline…" }),
+    );
+    const reasonTrigger = await page.findByRole("combobox", { name: "Reason" });
     await userEvent.click(reasonTrigger);
     await userEvent.click(
       await page.findByRole("option", { name: "Duplicate of T-n" }),
     );
-    const keyInput = await view.findByRole("textbox", {
+    const keyInput = await page.findByRole("textbox", {
       name: "Duplicate task key",
     });
     await userEvent.type(keyInput, "T-999");
-    await userEvent.click(view.getByRole("button", { name: "Decline result" }));
+    await userEvent.click(page.getByRole("button", { name: "Decline result" }));
     await expect(
-      await view.findByText("T-999 isn’t a task in this space."),
+      await page.findByText("T-999 isn’t a task in this space."),
     ).toBeVisible();
     await expect(keyInput).toHaveValue("T-999");
     await userEvent.clear(keyInput);
     await userEvent.type(keyInput, "T-71");
-    await userEvent.click(view.getByRole("button", { name: "Decline result" }));
+    await userEvent.click(page.getByRole("button", { name: "Decline result" }));
     await waitFor(async () => {
       await expect(view.getByText("Declined")).toBeVisible();
       await expect(view.getByText(/duplicate of T-71/iu)).toBeVisible();
@@ -2807,7 +2840,11 @@ export const SomeoneElseDecided: Story = {
   args: { state: "served-already-decided" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
-    const accept = await view.findByRole("button", {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await view.findByRole("button", { name: /^Review$/u }),
+    );
+    const accept = await page.findByRole("button", {
       name: "Accept version 1",
     });
     await userEvent.click(accept);
@@ -2890,6 +2927,9 @@ export const NewerResultArrivedSwitch: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Review version 2" }),
     );
+    await userEvent.click(
+      await view.findByRole("button", { name: /^Review$/u }),
+    );
     await waitFor(async () => {
       await expect(
         page.getByRole("button", { name: "Accept version 2" }),
@@ -2919,19 +2959,25 @@ export const NewerResultArrivedPhone: Story = {
 export const OwnAgentContributor: Story = {
   name: "Own agent result · Contributor",
   args: { state: "served-own-party-contributor" },
-  async play({ canvasElement }) {
+  async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await view.findByRole("button", { name: /^Review$/u }),
+    );
+    await waitFor(async () => {
+      await expect(
+        page.getByText(
+          /Version 1\. An owner or admin of Crew launch may accept it\./u,
+        ),
+      ).toBeVisible();
+    });
     await expect(
-      await view.findByText(
-        /Version 1\. An owner or admin of Crew launch may accept it\./u,
-      ),
-    ).toBeVisible();
-    await expect(
-      view.queryByRole("button", { name: /^Accept version/u }),
+      page.queryByRole("button", { name: /^Accept version/u }),
     ).not.toBeInTheDocument();
     await expect(
-      view.getByRole("button", { name: "Request changes…" }),
+      page.getByRole("button", { name: "Request changes…" }),
     ).toBeEnabled();
-    await expect(view.getByRole("button", { name: "Decline…" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Decline…" })).toBeEnabled();
   },
 };

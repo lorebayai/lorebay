@@ -1045,18 +1045,21 @@ function baseTaskSample(
               ? "reviewers"
               : "ask",
     tab:
+      state === "file-open" || fileState
+        ? "files"
+        : empty || state === "delivered-details" || state === "details-record"
+          ? "details"
+          : "result",
+    initialDetails:
+      state === "file-open" ||
+      Boolean(fileState) ||
+      state === "delivered-details" ||
+      state === "details-record",
+    initialTested:
       state === "check" ||
       state === "file-tested" ||
-      state === "delivered-tested"
-        ? "tested"
-        : state === "file-open" || fileState
-          ? "files"
-          : empty || state === "delivered-details" || state === "details-record"
-            ? "details"
-            : "result",
+      state === "delivered-tested",
     initialCheck: state === "check" ? "V-2" : undefined,
-    previewFile:
-      state === "file-tested" || state === "file-open" ? "faq" : undefined,
     verdict:
       state === "accepted" || fileState === "accepted" ? "accepted" : undefined,
     dialog:
@@ -1065,7 +1068,6 @@ function baseTaskSample(
         : state === "delivered-verdict" || state === "returned-actions"
           ? "accepted"
           : undefined,
-    showComments: state === "file-comments",
     decisionOpen: [
       "changes",
       "decline",
@@ -1159,59 +1161,69 @@ function baseTaskSample(
         : returned
           ? {
               fileId: "faq",
-              first: {
-                blockId: "a9",
-                notes: [
-                  {
-                    author: secondReturn.who,
-                    label: "Elena Ortiz asked for changes",
-                    words: secondReturn.words,
-                    date: "Version 2, today",
-                  },
-                  {
-                    author: "Harbor",
-                    label: "Harbor asks you:",
-                    words: review.title,
-                  },
-                ],
-              },
+              places: [
+                {
+                  fileId: "faq",
+                  blockId: "a9",
+                  notes: [
+                    {
+                      author: secondReturn.who,
+                      label: "Elena Ortiz asked for changes",
+                      words: secondReturn.words,
+                      date: "Version 2, today",
+                    },
+                    {
+                      author: "Harbor",
+                      label: "Harbor asks you:",
+                      words: review.title,
+                    },
+                  ],
+                },
+              ],
             }
           : {
               fileId: "faq",
-              first: {
-                blockId: "a4",
-                notes: [
-                  {
-                    author: "Harbor",
-                    label: "Harbor asks",
-                    reviewLine: firstVersion
-                      ? "Check the user limit in answer 4 before support uses it."
-                      : review.title,
-                  },
-                  {
-                    author: firstReturn.who,
-                    words: firstReturn.words,
-                    date: "Version 1, Nov 20",
-                    sinceVersion: 2,
-                  },
-                ],
-              },
-              next: !firstVersion
-                ? {
-                    blockId: "a9",
-                    label: "Go to answer 9",
-                    shortLabel: "Answer 9",
-                    notes: [
+              places: [
+                {
+                  fileId: "faq",
+                  blockId: "a4",
+                  notes: [
+                    {
+                      author: "Harbor",
+                      label: "Harbor asks",
+                      reviewLine: firstVersion
+                        ? "Check the user limit in answer 4 before support uses it."
+                        : review.title,
+                      words:
+                        "Is 25 the right user limit? I took it from the plan sheet.",
+                      age: "1 day ago",
+                    },
+                    {
+                      author: firstReturn.who,
+                      words: firstReturn.words,
+                      date: "Version 1, Nov 20",
+                      sinceVersion: 2,
+                    },
+                  ],
+                },
+                ...(!firstVersion
+                  ? [
                       {
-                        author: "Harbor",
-                        label: "Harbor asks",
-                        reviewLine: review.title,
-                        words: confidence.words,
-                        date: confidence.level,
+                        fileId: "faq",
+                        blockId: "a9",
+                        notes: [
+                          {
+                            author: "Harbor",
+                            label: "Harbor asks",
+                            words: confidence.words,
+                            date: confidence.level,
+                            age: "1 day ago",
+                          },
+                        ],
                       },
-                    ],
-                  }
-                : undefined,
+                    ]
+                  : []),
+              ],
             },
     details: delivered
       ? {

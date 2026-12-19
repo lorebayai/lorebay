@@ -1,11 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
 import { agent, person, world } from "../../story-data/world";
 import { type Doc } from "./document";
 import { ResultReader, type ResultReaderProps } from "./result-reader";
+import styles from "./result-reader.stories.module.css";
 
 const harbor = agent("Harbor");
 const priya = person("Priya Nair");
@@ -59,15 +59,51 @@ const email: Doc = {
   ],
 };
 
+const plans: Doc = {
+  id: "plans",
+  name: "crew-plans.md",
+  title: "Plans and limits",
+  pages: [
+    [
+      { id: "title", kind: "title", text: "Plans and limits" },
+      {
+        id: "limits",
+        kind: "table",
+        head: ["Feature", "Crew", "Fleet", "Fleet Plus", "Notes"],
+        rows: [
+          [
+            "Users",
+            ["Up to ", { was: "20", now: "25" }],
+            "Up to 250",
+            "Unlimited",
+            "Contractors count as users on every plan",
+          ],
+          [
+            "Support",
+            "Email",
+            "Email and phone",
+            "Email, phone and a named contact",
+            "Phone hours follow the account's time zone",
+          ],
+          [
+            "Best for",
+            "One team, one area",
+            "Several teams",
+            "A whole company",
+            "Larger teams move up when they pass their limit",
+          ],
+        ],
+      },
+    ],
+  ],
+};
+
 const letter = (name: string) => Array.from(name)[0] ?? "";
 function ReaderExample({
   initialFileId,
   ...props
-}: Omit<ResultReaderProps, "onFileChange" | "fileId"> & {
-  initialFileId?: string;
-}) {
-  const [fileId, setFile] = useState(initialFileId);
-  return <ResultReader {...props} fileId={fileId} onFileChange={setFile} />;
+}: Omit<ResultReaderProps, "fileId"> & { initialFileId?: string }) {
+  return <ResultReader {...props} fileId={initialFileId} />;
 }
 
 const meta = {
@@ -102,29 +138,41 @@ const meta = {
       ),
     reading: {
       fileId: faq.id,
-      first: {
-        blockId: "answer4",
-        notes: [
-          {
-            author: harbor.name,
-            label: `${harbor.name} asks`,
-            words: "Check the user limit before support uses it.",
-          },
-          {
-            author: priya.name,
-            label: priya.name,
-            words: "Answer 4 still says 20 users.",
-            date: "Version 1, Nov 20",
-            sinceVersion: 2,
-          },
-        ],
-      },
-      next: {
-        blockId: "answer9",
-        label: "Go to answer 9",
-        shortLabel: "Answer 9",
-        notes: [],
-      },
+      places: [
+        {
+          fileId: faq.id,
+          blockId: "answer4",
+          notes: [
+            {
+              author: harbor.name,
+              label: `${harbor.name} asks`,
+              words:
+                "Is 25 the right user limit? I took it from the plan sheet.",
+              age: "1 day ago",
+            },
+            {
+              author: priya.name,
+              label: priya.name,
+              words: "Answer 4 still says 20 users.",
+              date: "Version 1, Nov 20",
+              sinceVersion: 2,
+            },
+          ],
+        },
+        {
+          fileId: faq.id,
+          blockId: "answer9",
+          notes: [
+            {
+              author: harbor.name,
+              label: `${harbor.name} asks`,
+              words:
+                "Answer 9 depends on the phone-support change. Is that change final?",
+              age: "1 day ago",
+            },
+          ],
+        },
+      ],
     },
   },
 } satisfies Meta<typeof ReaderExample>;
@@ -135,21 +183,32 @@ type Story = StoryObj<typeof meta>;
 export const Changes: Story = {};
 export const FirstVersion: Story = { args: { version: 1 } };
 export const LaterVersion: Story = { args: { version: 3 } };
-export const WithComments: Story = {
+export const ReadingWithTwoAsks: Story = {
+  name: "Reading with two asks",
+  args: { lineInBar: true },
+  parameters: { layout: "padded" },
+};
+export const NarrowColumn: Story = {
+  name: "Narrow column",
+  args: { lineInBar: true },
+  render: (args) => (
+    <div className={styles.narrow}>
+      <ReaderExample {...args} />
+    </div>
+  ),
+};
+export const WideTable: Story = {
+  name: "Wide table",
   args: {
-    showComments: true,
-    fileComments: [
-      {
-        author: priya.name,
-        date: "Nov 24",
-        words: "The user limit matches the plan sheet.",
-      },
-    ],
+    documents: [plans],
+    reading: undefined,
+    phone: true,
   },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const NoFiles: Story = { args: { documents: [] } };
 export const UnknownFile: Story = {
-  args: { initialFileId: "image", showComments: true },
+  args: { initialFileId: "image" },
 };
 export const Phone: Story = {
   args: { phone: true },
@@ -161,17 +220,20 @@ export const LongNameOnPhone: Story = {
     ...Phone.args,
     reading: {
       fileId: faq.id,
-      first: {
-        blockId: "answer4",
-        notes: [
-          {
-            author: world.worstCase.longNonLatinName,
-            label: world.worstCase.longNonLatinName,
-            words:
-              "Confirm the user limit before publishing the Crew answer in the Help Center.",
-          },
-        ],
-      },
+      places: [
+        {
+          fileId: faq.id,
+          blockId: "answer4",
+          notes: [
+            {
+              author: world.worstCase.longNonLatinName,
+              label: world.worstCase.longNonLatinName,
+              words:
+                "Confirm the user limit before publishing the Crew answer in the Help Center.",
+            },
+          ],
+        },
+      ],
     },
   },
 };

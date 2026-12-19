@@ -1,0 +1,80 @@
+.summary {
+  gap: var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.body {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
+.summary bdi {
+  color: var(--color-on-surface-muted);
+}
+
+.popover {
+  inline-size: min(420px, calc(100vw - 2 * var(--space-md)));
+  max-block-size: min(70vh, 560px);
+  padding: var(--space-md);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.heading {
+  margin: 0 0 var(--space-xs);
+}
+
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  align-items: center;
+  justify-content: space-between;
+  font: var(--type-label-button);
+}
+
+.figure {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.rows,
+.sheet {
+  --task-row-bleed: var(--space-xs);
+  --task-row-padding-inline: var(--space-xs);
+
+  min-inline-size: 0;
+}
+
+.sheet {
+  padding-block-end: var(--space-md);
+  overflow: auto;
+}
+
+.rows [data-disc],
+.sheet [data-disc] {
+  grid-template-columns: auto minmax(0, 1fr) 16px;
+  row-gap: var(--space-3xs);
+}
+
+.rows [data-disc] > :nth-child(3),
+.sheet [data-disc] > :nth-child(3) {
+  grid-row: 2;
+  grid-column: 2;
+  justify-self: start;
+  text-align: start;
+}
+
+.rows [data-disc] > :last-child,
+.sheet [data-disc] > :last-child {
+  grid-row: 1;
+  grid-column: 3;
+}

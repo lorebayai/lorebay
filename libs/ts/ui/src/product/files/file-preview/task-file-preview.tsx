@@ -26,7 +26,8 @@ export interface TaskFilePreviewProps {
   };
   unavailable?: string;
   phone?: boolean;
-  onClose: () => void;
+  /** Without it, the file sits where it is and there is nothing to go back to. */
+  onClose?: () => void;
   onDownload?: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
@@ -61,10 +62,11 @@ export function TaskFilePreview({
   );
 
   useLayoutEffect(() => {
+    if (!onClose) return;
     heading.current?.focus({ preventScroll: true });
     if (phone) surface.current?.scrollIntoView({ block: "start" });
     else heading.current?.scrollIntoView({ block: "nearest" });
-  }, [id, phone]);
+  }, [id, phone, onClose]);
 
   return (
     <section
@@ -73,7 +75,7 @@ export function TaskFilePreview({
       aria-label={`File view · ${title}`}
       data-phone={phone || undefined}
       onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
+        if (event.key === "Escape") onClose?.();
         if (event.target !== heading.current) return;
         const step =
           event.key === "ArrowDown"
@@ -87,14 +89,16 @@ export function TaskFilePreview({
         }
       }}
     >
-      <Button
-        variant="ghost"
-        size={buttonSize}
-        leadingIcon={ArrowLeft}
-        onClick={onClose}
-      >
-        All files
-      </Button>
+      {onClose && (
+        <Button
+          variant="ghost"
+          size={buttonSize}
+          leadingIcon={ArrowLeft}
+          onClick={onClose}
+        >
+          All files
+        </Button>
+      )}
       <header className={styles.header}>
         <h2 ref={heading} tabIndex={-1}>
           {title}

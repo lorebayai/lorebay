@@ -70,7 +70,8 @@
   min-inline-size: 105px;
 }
 
-.tools[data-phone] :is(.comments, .commentLauncher, .version) {
+.tools[data-phone] :is(.comments, .commentLauncher, .version),
+.version[data-phone] {
   min-block-size: var(--space-target-touch);
 }
 
@@ -96,4 +97,8 @@
 .comments svg {
   inline-size: 16px;
   block-size: 16px;
+}
+
+.count {
+  margin-inline-start: var(--space-2xs);
 }

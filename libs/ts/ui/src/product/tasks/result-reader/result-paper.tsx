@@ -7,7 +7,14 @@ import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { ChevronDown } from "lucide-react";
 import { DiffMark } from "../../../patterns/diff-view/diff-body";
 import { renderMarkdownInline } from "../../../patterns/markdown-view/markdown-body";
-import { Fragment, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { showScrollEdges } from "../../../styles/scroll-edges";
 import { blockChanged, type Block, type Doc, type Text } from "./document";
 import css from "./result-paper.module.css";
 
@@ -75,6 +82,38 @@ export function Words({
   );
 }
 
+/** A table that scrolls sideways, fading the edge where more of it follows. */
+function TableFrame({ children }: { children: ReactNode }) {
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    const update = () => {
+      showScrollEdges(element);
+    };
+    update();
+    element.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    return () => {
+      element.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  }, []);
+  return (
+    <div
+      ref={frame}
+      className={css.tableScroll}
+      tabIndex={0}
+      role="region"
+      aria-label="Table, scrolls sideways"
+    >
+      {children}
+    </div>
+  );
+}
+
 export function BlockView({
   block,
   changes,
@@ -102,12 +141,7 @@ export function BlockView({
       return <h3 className={css.heading}>{block.text}</h3>;
     case "table":
       return (
-        <div
-          className={css.tableScroll}
-          tabIndex={0}
-          role="region"
-          aria-label="Table, scrolls sideways"
-        >
+        <TableFrame>
           <table className={css.table}>
             <thead>
               <tr>
@@ -148,7 +182,7 @@ export function BlockView({
               ))}
             </tbody>
           </table>
-        </div>
+        </TableFrame>
       );
     case "answer":
       return (
@@ -259,7 +293,9 @@ export function Redline({
 export function Paper({
   doc,
   folded,
+  continuous,
   marked,
+  askNumber,
   aside,
   from,
   after,
@@ -271,7 +307,11 @@ export function Paper({
 }: {
   doc: Doc;
   folded?: boolean;
+  /** The pages run on as one, with no folio between them. */
+  continuous?: boolean;
   marked?: (block: Block) => boolean;
+  /** The number of the ask on a block, drawn beside it where notes sit in the margin. */
+  askNumber?: (block: Block) => number | undefined;
   aside?: (block: Block) => ReactNode;
   /** The block the reading starts at; everything before it is left out. */
   from?: string;
@@ -319,21 +359,25 @@ export function Paper({
   }
   const draw = (block: Block, changed = false) => {
     const note = aside?.(block);
+    const ask = (note && askNumber?.(block)) || undefined;
     return (
       <div
         key={block.id}
         className={css.block}
         data-kind={block.kind}
         data-block={block.id}
+        data-ask={ask}
         tabIndex={note || block.id === focusId ? -1 : undefined}
       >
-        <BlockView
-          block={block}
-          changes={changed}
-          marked={marked?.(block)}
-          version={version}
-          answerLevel={sectionAnswers.has(block.id) ? 4 : 3}
-        />
+        <div className={css.passage} data-ask={ask}>
+          <BlockView
+            block={block}
+            changes={changed}
+            marked={marked?.(block)}
+            version={version}
+            answerLevel={sectionAnswers.has(block.id) ? 4 : 3}
+          />
+        </div>
         {note && <div className={css.note}>{note}</div>}
       </div>
     );
@@ -342,6 +386,7 @@ export function Paper({
     <div
       className={cx(css.paper, css.ink, className)}
       data-notes={aside ? "" : undefined}
+      data-continuous={continuous || undefined}
       data-passage={Boolean(from) || undefined}
       data-phone-passage={(phonePassage && Boolean(from)) || undefined}
       tabIndex={0}
@@ -356,6 +401,11 @@ export function Paper({
             draw={draw}
             keep={keep}
           />
+          {after}
+        </div>
+      ) : continuous ? (
+        <div className={css.page}>
+          {pages.flatMap(({ blocks }) => blocks.map((block) => draw(block)))}
           {after}
         </div>
       ) : (

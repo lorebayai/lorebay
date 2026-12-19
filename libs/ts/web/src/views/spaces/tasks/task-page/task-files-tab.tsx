@@ -8,11 +8,12 @@ export function TaskFilesTab({
   view: TaskView;
   active: boolean;
 }) {
+  const open = view.previewFile;
   return (
     <FilesTab
       active={active}
       files={view.files}
-      openFileId={view.previewFile}
+      openFileId={open && !view.onResultPage(open) ? open : null}
       hasResultDocument={view.hasResultDocument}
       onOpenFile={view.openFilePreview}
       onOpenResult={view.openResultFile}

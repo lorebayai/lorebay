@@ -710,9 +710,7 @@ function TaskState({
       ? "result"
       : sample.tab,
   );
-  const [previewFile, setPreviewFile] = useState<string | null>(
-    sample.previewFile ?? null,
-  );
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
   const served = Object.hasOwn(servedScenes, state);
   const [resultFile, setResultFile] = useState<string>();
   const [version, setVersion] = useState<number>(sample.version);
@@ -730,7 +728,6 @@ function TaskState({
     record?.reviewOpen ?? sample.decisionOpen,
   );
   const [stepUp, setStepUp] = useState(sample.stepUp);
-  const [showComments, setShowComments] = useState(sample.showComments);
   const [panelOpen, setPanelOpen] = useState(true);
   const [expand, setExpand] = useState(false);
   const [localVerdict, setLocalVerdict] =
@@ -1341,8 +1338,6 @@ function TaskState({
       stepUp={stepUp}
       approvalStepUp={approvalStepUp}
       onStepUpChange={setStepUp}
-      showComments={showComments}
-      onShowCommentsChange={setShowComments}
       verdict={verdict}
       verdictReason={
         servedSnapshot?.verdictReason ??

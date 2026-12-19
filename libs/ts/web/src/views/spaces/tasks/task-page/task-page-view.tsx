@@ -23,7 +23,7 @@ import { TaskFold } from "../tasks-list/task-fold";
 import { FactList } from "@lorebay/ui/fact-list";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Icon } from "@lorebay/ui/icon";
-import { Group, Row } from "@lorebay/ui/space-list";
+import { Group, Modal, Row } from "@lorebay/ui/space-list";
 import { FileText } from "lucide-react";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { StatusLine } from "@lorebay/ui/status-line";
@@ -68,8 +68,12 @@ import {
   DeliveredActs,
   NoReviewerCard,
   readOnlyRequest,
+  ReviewStrip,
   Side,
 } from "./task-waiting";
+import { DetailsDrawer } from "./details-drawer";
+import { FileCard } from "./file-card";
+import { hasDetails, isResultPage } from "./review-bar";
 import { useTask, type TaskPageViewProps, type TaskView } from "./use-task";
 import { failureReporter } from "./views";
 import dialogCss from "./decision-dialogs.module.css";
@@ -207,9 +211,12 @@ function ExtraVerdict({
   view: TaskView;
   focusRoot: RefObject<HTMLElement | null>;
 }) {
-  if (!view.verdictDialog || !view.supplementVerdicts) return null;
-  const title =
-    view.verdictDialog === "changes"
+  const reviewing = view.reviewOpen;
+  if (!reviewing && (!view.verdictDialog || !view.supplementVerdicts))
+    return null;
+  const title = reviewing
+    ? `Review version ${String(view.version)}`
+    : view.verdictDialog === "changes"
       ? "Request changes"
       : view.verdictDialog === "declined"
         ? "Decline result"
@@ -233,7 +240,7 @@ function ExtraVerdict({
             return root?.querySelector<HTMLElement>("[data-task-status]");
           if (
             view.scene.kind === "delivered" &&
-            view.verdictDialog === "accepted"
+            (view.verdictDialog === "accepted" || reviewing)
           ) {
             const accept = root?.querySelector<HTMLElement>(
               "[data-delivered-accept]",
@@ -414,13 +421,15 @@ function TaskPage({
     );
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
+  const resultPage = isResultPage(view);
+  const detailed = hasDetails(view);
   const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
   const phoneFacts = phone && (
     <div className={css.phoneFacts}>
       <NoReviewerCard view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
-      <Facts view={view} />
+      {!resultPage && <Facts view={view} />}
     </div>
   );
   const cancel = (
@@ -465,6 +474,7 @@ function TaskPage({
     );
     const returned = scene.word === "Returned";
     const recordedReason = view.verdict ? undefined : view.verdictReason;
+    const previewed = view.files.find(({ id }) => id === view.previewFile);
     const reporter =
       scene.kind === "failed" ? failureReporter(scene, failed) : null;
     const status =
@@ -549,9 +559,7 @@ function TaskPage({
           scene.headline && (
             <div className={css.deliveredSummary}>
               <p className={css.deliveredHeadline}>{scene.headline}</p>
-              {!waiting && !returned && view.tab === "result" && (
-                <ReviewEvidence view={view} />
-              )}
+              {!waiting && !returned && <ReviewEvidence view={view} />}
             </div>
           )}
         <WaitingCard
@@ -604,16 +612,11 @@ function TaskPage({
                 </>
               )}
             </div>
-            {view.tab === "result" && (
-              <div>
-                <ReviewEvidence view={view} inline />
-                {view.canDecideResult && <CompactVerdictEffect scene={scene} />}
-              </div>
-            )}
+            <div>
+              <ReviewEvidence view={view} inline />
+              {view.canDecideResult && <CompactVerdictEffect scene={scene} />}
+            </div>
           </div>
-        )}
-        {(result || delivered) && view.tab !== "result" && (
-          <TaskBody view={view} compact />
         )}
         {earlier.length > 0 && (
           <TaskFold label="Earlier verdicts" count={earlier.length}>
@@ -670,6 +673,16 @@ function TaskPage({
             )}
           </div>
         )}
+        {previewed && (
+          <Modal
+            phone={phone}
+            title={previewed.filename ?? previewed.title}
+            scrollBody
+            onClose={view.closeFilePreview}
+          >
+            <FileCard file={previewed} phone={phone} />
+          </Modal>
+        )}
         {cancel}
         {extraVerdict}
       </article>
@@ -712,12 +725,13 @@ function TaskPage({
             <NoReviewerCard view={view} />
             <DeliveredActs view={view} />
             <AcceptanceAuthorityNotice view={view} />
-            <Facts view={view} />
+            {!resultPage && <Facts view={view} />}
           </>
         )}
         {pinnedActions && <SidePanelActions main={pinnedActions} />}
         {cancel}
         {extraVerdict}
+        {detailed && <DetailsDrawer view={view} />}
       </article>
     );
   }
@@ -746,12 +760,21 @@ function TaskPage({
           </Button>
         )}
       {phoneFactsFirst && !view.historyRequest && phoneFacts}
+      {!phone && resultPage && (
+        <ReviewStrip
+          view={view}
+          action={waiting}
+          receipt={receipt}
+          pager={pager}
+          retry={retry}
+        />
+      )}
       <div className={css.main}>
         <TaskBody view={view} compact={view.layout === "panel"} />
       </div>
       {phone ? (
         !phoneFactsFirst && !view.historyRequest && phoneFacts
-      ) : (
+      ) : resultPage ? null : (
         <Side
           view={view}
           action={waiting}
@@ -800,6 +823,7 @@ function TaskPage({
         </div>
       )}
       {view.tight &&
+        !resultPage &&
         (action ||
           receipt ||
           view.taskConflictNotice ||
@@ -820,10 +844,8 @@ function TaskPage({
       data-phone={phone || undefined}
       data-sheet={phoneSheet || undefined}
       data-delivered={delivered || undefined}
-      data-reading={
-        (result && view.tab === "result" && !view.historyRequest) || undefined
-      }
-      data-fill={(result && !phone && view.tab === "result") || undefined}
+      data-reading={(result && !view.historyRequest) || undefined}
+      data-single={(resultPage && !phone) || undefined}
       data-wide={result || undefined}
       data-verdict-focus={Boolean(view.onCloseFocus) || undefined}
     >
@@ -844,6 +866,7 @@ function TaskPage({
       )}
       {cancel}
       {extraVerdict}
+      {detailed && <DetailsDrawer view={view} />}
     </article>
   );
 }

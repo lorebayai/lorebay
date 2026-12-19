@@ -111,9 +111,9 @@ export function DetailsTab({ view }: { view: TaskView }) {
       Boolean(voidedVerdict) ||
       sameVersionHistory);
   const { details } = view;
-  const reviewerQuestion = view.reading?.first.notes.find(
-    ({ label }) => label === `${view.scene.agent} asks you:`,
-  )?.words;
+  const reviewerQuestion = view.reading?.places
+    .flatMap(({ notes }) => notes)
+    .find(({ label }) => label === `${view.scene.agent} asks you:`)?.words;
   const noteCount =
     Number(Boolean(reviewerQuestion)) + (details?.notes.length ?? 0);
   const recorded = details

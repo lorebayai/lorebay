@@ -119,6 +119,7 @@ export function TaskClient({
   const [selectedRequestId, setSelectedRequestId] = useState<string>();
   const [verdictOverride, setVerdictOverride] = useState<VerdictTaskResult>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [chapter, setChapter] = useState<number>();
   const [mode, setMode] = useState<Mode>("ask");
@@ -154,7 +155,7 @@ export function TaskClient({
     selectLatest,
     pinVersion,
     applyVerifiedItem,
-  } = useResultVersions(source, task, tab);
+  } = useResultVersions(source, task, detailsOpen ? "details" : tab);
   const permissions = scene.navigation.permissions;
   const writable = permissions?.has("write_content") ?? false;
   const canAct = writable && canActInSpace(space);
@@ -379,6 +380,7 @@ export function TaskClient({
         }}
         tab={tab}
         onTabChange={setTab}
+        onDetailsOpenChange={setDetailsOpen}
         chapter={chapter}
         onChapterChange={setChapter}
         historyPage={historyPage}
@@ -418,6 +420,7 @@ export function TaskClient({
         stale={Boolean(staleVersion)}
         staleFromVersion={staleVersion?.fromVersion}
         reviewers={[]}
+        // TODO(#1081): serve the result's text and each note's passage
         documents={[]}
         planSheet=""
         previewFile={previewFile}
@@ -435,7 +438,6 @@ export function TaskClient({
           review.clearError();
           if (next !== null) review.clearDecidedNow();
         }}
-        onShowCommentsChange={noop}
         onStepUpChange={noop}
         onLatest={() => {
           review.clearCheckRecovery();

@@ -22,6 +22,10 @@
   padding: clamp(20px, 6cqi, 48px) clamp(20px, 7cqi, 64px) var(--space-lg);
 }
 
+.paper[data-continuous] .page {
+  padding: var(--space-xs) 14px var(--space-lg);
+}
+
 .page + .page {
   padding-block-start: var(--space-xl);
   border-block-start: 8px solid var(--color-surface);
@@ -122,9 +126,40 @@
 }
 
 .tableScroll {
+  --fade-start: 0px;
+  --fade-end: 0px;
+
   max-inline-size: 100%;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
+}
+
+.tableScroll:is([data-fade-start], [data-fade-end]) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--color-on-surface) var(--fade-start),
+    var(--color-on-surface) calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
+.tableScroll[data-fade-start] {
+  --fade-start: var(--space-lg);
+}
+
+.tableScroll[data-fade-end] {
+  --fade-end: var(--space-xl);
+}
+
+[dir="rtl"] .tableScroll:is([data-fade-start], [data-fade-end]) {
+  mask-image: linear-gradient(
+    to left,
+    transparent,
+    var(--color-on-surface) var(--fade-start),
+    var(--color-on-surface) calc(100% - var(--fade-end)),
+    transparent
+  );
 }
 
 .table {
@@ -232,25 +267,45 @@
   }
 }
 
-@container paper (width >= 640px) {
-  .paper[data-notes] .page {
-    --margin: clamp(200px, 26cqi, 232px);
+.passage {
+  position: relative;
+  min-inline-size: 0;
+}
 
-    padding-inline: clamp(24px, 5cqi, 64px)
-      calc(var(--margin) + 28px + clamp(12px, 3cqi, 32px));
-  }
+.paper[data-notes] .block {
+  max-inline-size: 40rem;
+}
 
-  .block:has(> .note) {
+/* A numbered mark ties the passage to its ask once the notes sit in the margin. */
+@container reader (width >= 992px) {
+  .paper[data-notes] .block:has(> .note) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--margin);
-    gap: 28px;
+    grid-template-columns: minmax(0, 40rem) 300px;
+    gap: 24px;
     align-items: start;
-    max-inline-size: calc(34rem + var(--margin) + 28px);
-    margin-inline-end: calc(-1 * (var(--margin) + 28px));
+    max-inline-size: none;
   }
 
   .block > .note {
     margin: 0;
+  }
+
+  .block[data-ask] > .passage::after {
+    position: absolute;
+    inset-block-start: -2px;
+    inset-inline-end: -10px;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    inline-size: 20px;
+    block-size: 20px;
+    color: var(--color-on-surface);
+    font: var(--type-label-md);
+    font-variant-numeric: tabular-nums;
+    content: attr(data-ask);
+    background: var(--color-surface-raised);
+    border: 1px solid var(--color-outline);
+    border-radius: var(--radius-full);
   }
 }
 

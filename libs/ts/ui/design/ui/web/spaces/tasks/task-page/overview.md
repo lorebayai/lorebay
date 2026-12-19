@@ -1,8 +1,8 @@
 # Task page
 
-One task’s brief, current work and result. The full page and side panel
-share status, the reader’s decision, facts and tabs. A review opens the
-requested file at the asked passage.
+One task’s plan, current work and result. A result is the page: the full page
+and side panel share status, the reader’s decision and the files row, and a
+review opens the requested file with the asks beside their passages.
 
 Its states, in [the wireframes](wireframes.md):
 
@@ -12,6 +12,7 @@ Its states, in [the wireframes](wireframes.md):
 - [Task page, waiting on a person](wireframes.md#task-page-waiting-on-a-person)
 - [Task page, a result waiting for review](wireframes.md#task-page-a-result-waiting-for-review)
 - [Check a Verified item](wireframes.md#check-a-verified-item)
+- [Tested from the review bar](wireframes.md#tested-from-the-review-bar)
 - [Request changes](wireframes.md#request-changes)
 - [Task page, delivered with no review](wireframes.md#task-page-delivered-with-no-review)
 - [Task page, returned](wireframes.md#task-page-returned)
@@ -19,6 +20,7 @@ Its states, in [the wireframes](wireframes.md):
 - [Task page, canceled](wireframes.md#task-page-canceled)
 - [Cancel a task](wireframes.md#cancel-a-task)
 - [Phone, a result waiting for review](wireframes.md#phone-a-result-waiting-for-review)
+- [Phone, a wide table](wireframes.md#phone-a-wide-table)
 - [Review as a Viewer](wireframes.md#review-as-a-viewer)
 - [Compare attempts](wireframes.md#compare-attempts)
 - [A new attempt in progress](wireframes.md#a-new-attempt-in-progress)

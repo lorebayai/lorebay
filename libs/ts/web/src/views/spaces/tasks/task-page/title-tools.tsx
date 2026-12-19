@@ -3,6 +3,7 @@ import { copyText } from "../../../../shell/copy-text";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { commentLauncher } from "../../comments/comments-panel";
+import { Badge } from "@lorebay/ui/badge";
 import {
   Select,
   SelectContent,
@@ -11,30 +12,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { Ellipsis, MessageSquare, Quote } from "lucide-react";
+import { Ellipsis, History, Info, MessageSquare } from "lucide-react";
 import { useRef, useState } from "react";
 import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
+import { hasDetails, isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
 import css from "./frame.module.css";
 
-export function TitleTools({ view }: { view: TaskView }) {
-  const { scene } = view;
-  const verdictOnly = view.phone && Boolean(view.onCloseFocus);
-  const [action, setAction] = useState<{ task: string; sponsor: boolean }>();
-  const [sent, setSent] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [manual, setManual] = useState<{ link: string; value: string }>();
-  const [manualAttempt, setManualAttempt] = useState(0);
-  const menu = useRef<HTMLButtonElement>(null);
-  const sponsorName = scene.sponsor.split(" ")[0] ?? scene.sponsor;
-  const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
-  const comments = verdictOnly ? 0 : view.comments;
-  const canCancelTask = !verdictOnly && view.canCancelTask;
-  const loadingVersion = view.versionPage?.loading;
+function useChoices(view: TaskView) {
   const choices =
     view.resultChoices ??
     view.resultVersions?.map((version) => ({
@@ -52,11 +40,82 @@ export function TitleTools({ view }: { view: TaskView }) {
       : (choices[0]?.key ?? ""));
   const activeChoice =
     choices.find(({ key }) => key === activeChoiceKey) ?? choices[0];
+  return { choices, activeChoice };
+}
+
+/** Switches between a result's versions. */
+export function VersionSelect({ view }: { view: TaskView }) {
+  const { choices, activeChoice } = useChoices(view);
+  const loadingVersion = view.versionPage?.loading;
+  if (choices.length < 2) return null;
+  return (
+    <>
+      <Select
+        value={activeChoice?.key ?? ""}
+        readOnly={loadingVersion !== undefined}
+        onValueChange={(value) => {
+          if (!value) return;
+          const picked = choices.find(({ key }) => key === value);
+          if (!picked) return;
+          if (view.onSelectChoice) {
+            view.onSelectChoice(picked.key);
+          } else {
+            view.onVersionChange(picked.version);
+          }
+        }}
+      >
+        <SelectTrigger
+          className={css.version}
+          data-phone={view.phone || undefined}
+          aria-label="Result version"
+          data-result-version=""
+        >
+          <SelectValue>
+            {activeChoice?.label ?? `Version ${String(view.version)}`}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectList>
+            {choices.map((choice) => (
+              <SelectItem key={choice.key} value={choice.key}>
+                {choice.label}
+              </SelectItem>
+            ))}
+          </SelectList>
+        </SelectContent>
+      </Select>
+      <VisuallyHidden role="status">
+        {loadingVersion !== undefined &&
+          `Loading version ${String(loadingVersion)}`}
+      </VisuallyHidden>
+    </>
+  );
+}
+
+export function TitleTools({ view }: { view: TaskView }) {
+  const { scene } = view;
+  const verdictOnly = view.phone && Boolean(view.onCloseFocus);
+  const [action, setAction] = useState<{ task: string; sponsor: boolean }>();
+  const [sent, setSent] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [manual, setManual] = useState<{ link: string; value: string }>();
+  const [manualAttempt, setManualAttempt] = useState(0);
+  const menu = useRef<HTMLButtonElement>(null);
+  const sponsorName = scene.sponsor.split(" ")[0] ?? scene.sponsor;
+  const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
+  const canCancelTask = !verdictOnly && view.canCancelTask;
+  const { choices } = useChoices(view);
+  const resultPage = hasDetails(view);
+  const history = view.content.history;
+  const lastCheckpoint = history?.at(-1);
+  const phoneHistory =
+    view.phone && resultPage && !verdictOnly ? lastCheckpoint : undefined;
+  const versionHere = choices.length > 1 && !(view.phone && isResultPage(view));
   const showTools =
     !view.historyRequest &&
     Boolean(
-      (!verdictOnly && (view.resultComments || choices.length > 1)) ||
-      comments > 0 ||
+      (!verdictOnly && (view.resultComments || versionHere)) ||
+      resultPage ||
       link ||
       canCancelTask ||
       view.supplementVerdicts,
@@ -87,51 +146,10 @@ export function TitleTools({ view }: { view: TaskView }) {
       data-phone={view.phone || undefined}
       data-result-comments={Boolean(view.resultComments) || undefined}
       data-extra-result-actions={
-        Boolean(view.resultComments && (comments || choices.length > 1)) ||
-        undefined
+        Boolean(view.resultComments && versionHere) || undefined
       }
     >
-      {!verdictOnly && choices.length > 1 && (
-        <>
-          <Select
-            value={activeChoice?.key ?? ""}
-            readOnly={loadingVersion !== undefined}
-            onValueChange={(value) => {
-              if (!value) return;
-              const picked = choices.find(({ key }) => key === value);
-              if (!picked) return;
-              if (view.onSelectChoice) {
-                view.onSelectChoice(picked.key);
-              } else {
-                view.onVersionChange(picked.version);
-              }
-            }}
-          >
-            <SelectTrigger
-              className={css.version}
-              aria-label="Result version"
-              data-result-version=""
-            >
-              <SelectValue>
-                {activeChoice?.label ?? `Version ${String(view.version)}`}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectList>
-                {choices.map((choice) => (
-                  <SelectItem key={choice.key} value={choice.key}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectList>
-            </SelectContent>
-          </Select>
-          <VisuallyHidden role="status">
-            {loadingVersion !== undefined &&
-              `Loading version ${String(loadingVersion)}`}
-          </VisuallyHidden>
-        </>
-      )}
+      {!verdictOnly && versionHere && <VersionSelect view={view} />}
       {view.resultComments && !verdictOnly && (
         <Button
           variant="ghost"
@@ -146,26 +164,44 @@ export function TitleTools({ view }: { view: TaskView }) {
           {commentLauncher(view.resultComments, " ")}
         </Button>
       )}
-      {comments > 0 && (
-        <button
-          type="button"
-          className={css.comments}
-          aria-label={
-            view.resultComments
-              ? undefined
-              : `${view.showComments ? "Close" : "Open"} ${String(comments)} ${comments === 1 ? "comment" : "comments"}`
-          }
-          aria-expanded={view.showComments}
-          onClick={() => {
-            view.setTab("result");
-            view.setShowComments(!view.showComments);
-          }}
-        >
-          <Icon icon={view.resultComments ? Quote : MessageSquare} />
-          {view.resultComments ? `Passage notes ${String(comments)}` : comments}
-        </button>
+      {resultPage && !verdictOnly && (
+        <>
+          {view.phone ? (
+            <IconButton
+              icon={Info}
+              label="Details"
+              onClick={() => {
+                view.setDetailsOpen(true);
+              }}
+            />
+          ) : (
+            <Button
+              variant="ghost"
+              leadingIcon={Info}
+              onClick={() => {
+                view.setDetailsOpen(true);
+              }}
+            >
+              Details
+            </Button>
+          )}
+          {!view.phone && lastCheckpoint && (
+            <Button
+              variant="ghost"
+              leadingIcon={History}
+              onClick={() => {
+                view.openHistory(lastCheckpoint.number);
+              }}
+            >
+              History
+              <Badge variant="total" size="sm" className={css.count}>
+                {history?.length}
+              </Badge>
+            </Button>
+          )}
+        </>
       )}
-      {(link || canCancelTask || view.supplementVerdicts) && (
+      {(link || canCancelTask || view.supplementVerdicts || phoneHistory) && (
         <Menu presentation={view.phone ? "sheet" : "popover"}>
           <MenuTrigger
             render={
@@ -179,6 +215,15 @@ export function TitleTools({ view }: { view: TaskView }) {
             }
           />
           <MenuContent aria-label="Task actions">
+            {phoneHistory && (
+              <MenuItem
+                onSelect={() => {
+                  view.openHistory(phoneHistory.number);
+                }}
+              >
+                History
+              </MenuItem>
+            )}
             {view.supplementVerdicts && (
               <>
                 {view.canAccept &&

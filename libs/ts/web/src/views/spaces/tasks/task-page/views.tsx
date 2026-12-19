@@ -926,9 +926,8 @@ export function DeliveredWork({
   if (!content) return null;
   if (content.markdown)
     return (
-      <div className={css.sheet}>
+      <div className={css.delivered}>
         <TaskMarkdown
-          className={css.markdownSheet}
           markdown={content.markdown}
           headingLevel={underTitle(view)}
           topDepth="first"
@@ -937,8 +936,8 @@ export function DeliveredWork({
     );
   if (!content.document) return null;
   return (
-    <div className={css.sheet}>
-      <Paper doc={content.document} />
+    <div className={css.delivered}>
+      <Paper doc={content.document} continuous />
     </div>
   );
 }
