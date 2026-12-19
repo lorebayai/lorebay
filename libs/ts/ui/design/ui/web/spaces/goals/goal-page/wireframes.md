@@ -92,8 +92,9 @@ A goal Harbor proposed for Elena opens on Details. “What the agent
 recorded” gives the owner, budget with the owner's quoted words, ask-first
 gates, checks and evidence, deadline and cadence, outcome and constraints.
 Inferred parts are marked. Proposed gives the agent, recipient and time. Waiting
-on you offers Elena Approve, Edit and Decline…. On a phone, it gives
-“Edit on a computer” in place of Edit.
+on you offers Elena Approve, Edit and Decline…. On a phone, the dock's sheet
+offers Approve, Edit and Decline…, and Edit opens the full-screen Edit goal
+form.
 
 Stories in Storybook
 
@@ -179,3 +180,16 @@ Stories in Storybook
 
 - Offer a goal to a new owner
 - Offer a goal to a new owner on a phone
+
+## Edit goal
+
+Edit goal opens the goal's terms with the fields of New goal, filled. The
+owner's words and inferred marks stay on every field the owner leaves alone,
+and More goal settings starts closed. On a phone it fills the screen, with
+Save changes full width at the foot.
+
+Stories in Storybook
+
+- Edit goal
+- Edit goal on a phone
+- A proposed goal · Edit on a phone

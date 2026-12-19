@@ -398,7 +398,7 @@ function ScopedChangeCard({
                 Continue to approval
               </Button>
             )}
-            {mayEdit && !phone && !editing && (
+            {mayEdit && !editing && (
               <Button
                 size={buttonSize}
                 onClick={() => {
@@ -549,7 +549,6 @@ function ScopedChangeCard({
               void showPreview();
             }}
           />
-          {phone && <p>Edit on a computer</p>}
           {readOnly ? (
             <CapabilityLine cause="read-only">
               This request is read-only.
