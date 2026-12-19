@@ -88,6 +88,16 @@ export const CopyTheJoinPromptPhone: Story = {
   name: "Copy the join prompt on a phone",
 };
 
+export const CopyTheJoinPromptNoConnection: Story = {
+  ...story("join-prompt-ready"),
+  name: "Copy the join prompt, no connected tool",
+};
+
+export const CopyTheJoinPromptNoConnectionPhone: Story = {
+  ...story("join-prompt-ready", true),
+  name: "Copy the join prompt, no connected tool on a phone",
+};
+
 export const ConnectAnotherChatTool: Story = {
   ...story("join-prompt"),
   play: completeSkillForAnotherTool,
@@ -108,6 +118,49 @@ export const ConnectAToolPhone: Story = {
   name: "Connect a tool on a phone",
 };
 
+export const ConnectCodex: Story = {
+  ...story("connect-codex"),
+  name: "Connect Codex",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Copy the command" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Copy all" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByText(/sandbox_mode = "workspace-write"/u),
+    ).toBeVisible();
+  },
+};
+
+export const ConnectCodexPhone: Story = {
+  ...story("connect-codex", true),
+  name: "Connect Codex on a phone",
+  play: ConnectCodex.play,
+};
+
+export const ConnectCursor: Story = {
+  ...story("connect-cursor"),
+  name: "Connect Cursor",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByText(/Add Lorebay's MCP address/u),
+    ).toBeVisible();
+  },
+};
+
+export const ConnectCursorPhone: Story = {
+  ...story("connect-cursor", true),
+  name: "Connect Cursor on a phone",
+  play: ConnectCursor.play,
+};
+
 export const PickATool: Story = { ...story("pick-tool"), name: "Pick a tool" };
 
 export const PickAToolPhone: Story = {
@@ -125,6 +178,30 @@ export const WaitingForClaudeCodePhone: Story = {
   name: "Waiting for Claude Code on a phone",
 };
 
+export const WaitingForCodex: Story = {
+  ...story("connect-codex-waiting"),
+  name: "Waiting for Codex",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Copy the command" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Copy all" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+    await expect(page.getByText(/Waiting for Codex…/u)).toBeVisible();
+  },
+};
+
+export const WaitingForCodexPhone: Story = {
+  ...story("connect-codex-waiting", true),
+  name: "Waiting for Codex on a phone",
+  play: WaitingForCodex.play,
+};
+
 export const ToolConnected: Story = {
   ...story("connected"),
   name: "Tool connected",
@@ -138,21 +215,38 @@ export const ToolConnectedPhone: Story = {
 export const ConnectionExpired: Story = {
   ...story("connect-expired"),
   name: "Connection expired",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+  },
 };
 
 export const ConnectionExpiredPhone: Story = {
   ...story("connect-expired", true),
   name: "Connection expired on a phone",
+  play: ConnectionExpired.play,
 };
 
 export const WaitingForAdmin: Story = {
   ...story("admin-waiting"),
   name: "Waiting for Admin",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Copy link again" }),
+    ).toBeVisible();
+  },
 };
 
 export const WaitingForAdminPhone: Story = {
   ...story("admin-waiting", true),
   name: "Waiting for Admin on a phone",
+  play: WaitingForAdmin.play,
 };
 
 export const PromptCopyRefused: Story = {
@@ -472,7 +566,7 @@ export const CodingCommandCopyRefused: Story = {
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
-    if (tool?.kind !== "coding")
+    if (tool?.kind !== "coding" || !tool.command)
       throw new Error("Missing the Claude Code command.");
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
@@ -496,7 +590,8 @@ export const OtherToolAddressCopyRefused: Story = {
   beforeEach: otherCopy.beforeEach,
   play: async ({ canvasElement, userEvent }) => {
     const tool = joinTools(agentServer).find(({ id }) => id === "other");
-    if (tool?.kind !== "other") throw new Error("Missing the other tool.");
+    if (tool?.kind !== "other" || !tool.address)
+      throw new Error("Missing the other tool.");
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
       await page.findByRole("button", { name: tool.label }),
@@ -523,7 +618,7 @@ export const CodingInstructionCopyRefused: Story = {
   beforeEach: instructionCopy.beforeEach,
   play: async ({ canvasElement, userEvent }) => {
     const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
-    if (tool?.kind !== "coding")
+    if (tool?.kind !== "coding" || !tool.command)
       throw new Error("Missing the Claude Code command.");
     const page = within(canvasElement.ownerDocument.body);
     await expect(

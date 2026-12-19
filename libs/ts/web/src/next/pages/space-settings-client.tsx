@@ -1,6 +1,5 @@
 "use client";
 
-import { CodeBlock } from "@lorebay/ui/code-block";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
   Disclosure,
@@ -11,7 +10,6 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { useRouter } from "next/navigation";
 import {
-  Fragment,
   useEffect,
   useRef,
   useState,
@@ -26,6 +24,10 @@ import {
 } from "../../api/space-settings";
 import { routePath } from "../../routes";
 import { newIdempotencyKey } from "../../shell/action-result";
+import {
+  ConnectSteps,
+  TextLines,
+} from "../../views/agents/join-prompt/connect-steps";
 import css from "./space-settings-client.module.css";
 import { ActionDialog } from "../../shell/dialog-parts";
 import type { RouteNavigation } from "../../shell/route-navigation";
@@ -102,10 +104,6 @@ type ConfirmationState =
       readonly error?: string;
     };
 
-type StepBlock =
-  | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "code"; readonly lang: string; readonly text: string };
-
 function toolLabelFor(code: string): string {
   return toolChoices.find((choice) => choice.code === code)?.label ?? code;
 }
@@ -153,125 +151,6 @@ function joinPromptEndpoint(
   url.searchParams.set("space", spaceSlug);
   url.searchParams.set("tool", tool);
   return url.toString();
-}
-
-function parseConnectStep(step: string): readonly StepBlock[] {
-  const blocks: StepBlock[] = [];
-  const textLines: string[] = [];
-  const codeLines: string[] = [];
-  let inFence = false;
-  let fenceLang = "";
-
-  const flushText = () => {
-    const raw = textLines.join("\n").trim();
-    textLines.length = 0;
-    if (!raw) return;
-    for (const paragraph of raw.split(/\n[ \t]*\n/u)) {
-      const cleaned = paragraph.trim();
-      if (cleaned) blocks.push({ kind: "text", text: cleaned });
-    }
-  };
-
-  for (const line of step.split(/\r?\n/u)) {
-    const trimmed = line.trimStart();
-    if (!inFence && trimmed.startsWith("```")) {
-      flushText();
-      fenceLang = trimmed.slice(3).trim().toLowerCase();
-      inFence = true;
-      continue;
-    }
-    if (inFence && line.trim() === "```") {
-      blocks.push({
-        kind: "code",
-        lang: fenceLang,
-        text: codeLines.join("\n"),
-      });
-      codeLines.length = 0;
-      fenceLang = "";
-      inFence = false;
-      continue;
-    }
-    (inFence ? codeLines : textLines).push(line);
-  }
-
-  if (inFence) {
-    blocks.push({ kind: "code", lang: fenceLang, text: codeLines.join("\n") });
-  } else {
-    flushText();
-  }
-  return blocks;
-}
-
-function blockLabel(lang: string): string {
-  switch (lang) {
-    case "toml":
-      return "TOML";
-    case "yaml":
-    case "yml":
-      return "YAML";
-    case "bash":
-    case "sh":
-    case "shell":
-      return "Commands";
-    default:
-      return lang ? lang.toUpperCase() : "Snippet";
-  }
-}
-
-function TextLines({ text }: { text: string }) {
-  const lines = text.split("\n");
-  return (
-    <>
-      {lines.map((line, index) => (
-        <Fragment key={index}>
-          {index > 0 && <br />}
-          {line}
-        </Fragment>
-      ))}
-    </>
-  );
-}
-
-function ConnectSteps({ step }: { step: string }) {
-  return (
-    <div className={css.steps}>
-      {parseConnectStep(step).map((block, index) => {
-        if (block.kind === "text") {
-          return (
-            <p key={index}>
-              <TextLines text={block.text} />
-            </p>
-          );
-        }
-        if (
-          (block.lang === "bash" ||
-            block.lang === "sh" ||
-            block.lang === "shell") &&
-          !block.text.includes("\n")
-        ) {
-          return <CodeBlock key={index} variant="command" text={block.text} />;
-        }
-        if (block.lang === "json") {
-          return (
-            <CodeBlock
-              key={index}
-              variant="json"
-              label="JSON"
-              text={block.text}
-            />
-          );
-        }
-        return (
-          <CodeBlock
-            key={index}
-            variant="prompt"
-            label={blockLabel(block.lang)}
-            text={block.text}
-          />
-        );
-      })}
-    </div>
-  );
 }
 
 async function fetchJoinPrompt(

@@ -187,9 +187,17 @@ export const MyAgentsWithNoAgentsYetPhone: Story = {
   ...story("no-agents", true),
   name: "No agents yet on a phone",
 };
+export const NoAgentsJoinCard: Story = {
+  ...story("no-agents"),
+  name: "No agents yet, join card",
+};
 export const FirstAgentJoined: Story = {
   ...story("first-agent"),
   name: "First agent joined",
+};
+export const JoinCardReady: Story = {
+  ...story("join-ready"),
+  name: "Join card, no connected tool",
 };
 export const FirstAgentJoinedPhone: Story = {
   ...story("first-agent", true),

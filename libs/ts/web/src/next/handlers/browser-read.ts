@@ -11,7 +11,7 @@ export async function browserRead<Schema extends z.ZodObject>(
   request: Request,
   schema: Schema,
   read: (query: z.output<Schema>) => Promise<unknown>,
-  surface: Surface = "space_pages",
+  surface: Surface | readonly Surface[] = "space_pages",
 ): Promise<Response> {
   try {
     if (!(await getViewer())) return emptyResponse(401);
@@ -22,8 +22,12 @@ export async function browserRead<Schema extends z.ZodObject>(
       return emptyResponse(400);
     const query = schema.safeParse(Object.fromEntries(search));
     if (!query.success) return emptyResponse(400);
-    if (!isReleased(surface, await readReleasedSurfaces()))
-      return emptyResponse(404);
+    const released = await readReleasedSurfaces();
+    const available =
+      typeof surface === "string"
+        ? isReleased(surface, released)
+        : surface.some((entry) => isReleased(entry, released));
+    if (!available) return emptyResponse(404);
     return Response.json(await read(query.data), { headers: privateHeaders });
   } catch (error) {
     return readFailure(error);

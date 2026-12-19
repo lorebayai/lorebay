@@ -1,0 +1,15 @@
+.steps {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.inlineCode {
+  padding: var(--code-inline-padding) var(--space-2xs);
+  border-radius: var(--code-inline-rounded);
+  background: var(--code-inline-background-color);
+  color: var(--code-inline-text-color);
+  font: var(--code-inline-typography);
+  overflow-wrap: anywhere;
+}
