@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     AllowAll, Allowance, AskQuestion, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
@@ -1216,14 +1216,7 @@ async fn assert_multiple_agents(
             id
         );
     }
-    assert_binding_limits(
-        auth,
-        &harness.clock,
-        &caller,
-        (alpha, beta),
-        &space_times[0].0,
-    )
-    .await?;
+    assert_binding_limits(auth, &harness.clock, &caller, (alpha, beta)).await?;
     let foreign = uuid::Uuid::now_v7().to_string();
     assert_eq!(
         problem_code(
@@ -1244,7 +1237,6 @@ async fn assert_binding_limits(
     clock: &super::helpers::SettableClock,
     caller: &lorebay_core::Caller,
     (alpha, beta): (&str, &str),
-    space_id: &str,
 ) -> Result<()> {
     let at = SystemTime::now() + Duration::from_millis(10);
     for number in 0..128 {
@@ -1287,122 +1279,7 @@ async fn assert_binding_limits(
         "oldest binding evicted, recently updated and new choices retained, oversized key refused"
     );
     lorebay_auth::get_session_start(auth, caller, Some(beta), None, None).await?;
-    assert_session_space_limits(auth, clock, caller, (alpha, space_id), at).await?;
     clock.reset();
-    Ok(())
-}
-
-async fn assert_session_space_limits(
-    auth: &lorebay_auth::AuthState,
-    clock: &super::helpers::SettableClock,
-    caller: &lorebay_core::Caller,
-    (alpha, space_id): (&str, &str),
-    at: SystemTime,
-) -> Result<()> {
-    let mut alpha_caller = caller.clone();
-    alpha_caller.agent = Some(lorebay_core::AgentIdentity {
-        id: alpha.to_owned(),
-        name: "Alpha".to_owned(),
-    });
-    let admitted_at =
-        lorebay_core::read_space_knowledge_part5(&auth.library, &alpha_caller, space_id)
-            .await?
-            .admitted_at
-            .context("alpha admitted_at")?;
-    let tie = at + Duration::from_millis(200);
-    clock.set(tie);
-    for number in 1..=128 {
-        lorebay_auth::get_session_start(
-            auth,
-            caller,
-            Some(alpha),
-            Some(&format!("s-{number:03}")),
-            Some(space_id),
-        )
-        .await?;
-    }
-    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("a-000"), Some(space_id))
-        .await?;
-    assert!(
-        auth.library
-            .has_session_space_received(&alpha_caller, Some("a-000"), space_id, admitted_at)
-            .await?,
-        "just-inserted session must survive a same-millisecond tie"
-    );
-    assert_eq!(
-        (
-            auth.library
-                .has_session_space_received(&alpha_caller, Some("s-001"), space_id, admitted_at)
-                .await?,
-            auth.library
-                .has_session_space_received(&alpha_caller, Some("s-002"), space_id, admitted_at)
-                .await?,
-            auth.library
-                .has_session_space_received(&alpha_caller, Some("s-128"), space_id, admitted_at)
-                .await?,
-        ),
-        (false, true, true)
-    );
-    assert_session_space_oldest_and_skew(
-        auth,
-        clock,
-        caller,
-        (&alpha_caller, alpha, space_id),
-        (tie, admitted_at),
-    )
-    .await
-}
-
-async fn assert_session_space_oldest_and_skew(
-    auth: &lorebay_auth::AuthState,
-    clock: &super::helpers::SettableClock,
-    caller: &lorebay_core::Caller,
-    (alpha_caller, alpha, space_id): (&lorebay_core::Caller, &str, &str),
-    (tie, admitted_at): (SystemTime, chrono::DateTime<chrono::FixedOffset>),
-) -> Result<()> {
-    clock.set(tie + Duration::from_millis(10));
-    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("z-001"), Some(space_id))
-        .await?;
-    clock.set(tie + Duration::from_millis(20));
-    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("z-002"), Some(space_id))
-        .await?;
-    assert_eq!(
-        (
-            auth.library
-                .has_session_space_received(alpha_caller, Some("a-000"), space_id, admitted_at)
-                .await?,
-            auth.library
-                .has_session_space_received(alpha_caller, Some("s-002"), space_id, admitted_at)
-                .await?,
-            auth.library
-                .has_session_space_received(alpha_caller, Some("s-003"), space_id, admitted_at)
-                .await?,
-            auth.library
-                .has_session_space_received(alpha_caller, Some("z-001"), space_id, admitted_at)
-                .await?,
-            auth.library
-                .has_session_space_received(alpha_caller, Some("z-002"), space_id, admitted_at)
-                .await?,
-        ),
-        (false, false, true, true, true)
-    );
-    clock.set(tie - Duration::from_secs(5));
-    lorebay_auth::get_session_start(auth, caller, Some(alpha), Some("a-001"), Some(space_id))
-        .await?;
-    assert_eq!(
-        (
-            auth.library
-                .has_session_space_received(alpha_caller, Some("a-001"), space_id, admitted_at)
-                .await?,
-            auth.library
-                .has_session_space_received(alpha_caller, Some("s-003"), space_id, admitted_at)
-                .await?,
-            auth.library
-                .has_session_space_received(alpha_caller, Some("z-002"), space_id, admitted_at)
-                .await?,
-        ),
-        (true, false, true)
-    );
     Ok(())
 }
 
@@ -2243,7 +2120,7 @@ async fn assert_agent_space_creation_and_locks(
             .iter()
             .flatten()
             .count(),
-        before_records
+        before_records + 1
     );
     let after_first_commits = harness
         .records
@@ -7273,8 +7150,8 @@ async fn verify_short_sign_in_keeps_thirty_day_agent(
     )
     .await?;
     assert!(
-        matches!(delivered, Some(lorebay_core::SessionDelivery::Context(_))),
-        "first delivery records a row before retention runs"
+        delivered.is_none(),
+        "join already delivered the default session"
     );
     assert_eq!(
         count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
@@ -8048,7 +7925,8 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
         );
         assert_eq!(
             count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
-            1
+            2,
+            "join default session and delivery-budget session each hold one row"
         );
         lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
         assert_eq!(
@@ -8119,6 +7997,7 @@ async fn record_space_context_delivery_refuses_revoked_access() -> Result<()> {
             .await?
             .context("resolved agent caller")?;
         read_space(&auth.library, &agent_caller, "team").await?;
+        let before = count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?;
         let (entered, resume) = harness.hold.pause_next_write();
         let library = auth.library.clone();
         let delivery = tokio::spawn(async move {
@@ -8129,6 +8008,7 @@ async fn record_space_context_delivery_refuses_revoked_access() -> Result<()> {
                 lorebay_core::DeliveryRequest::builder()
                     .mode(lorebay_core::DeliveryMode::Ordinary)
                     .selection(lorebay_core::DeliveryAgentSource::Implicit)
+                    .session(Some("revoked-check".to_owned()))
                     .build(),
             )
             .await
@@ -8143,7 +8023,7 @@ async fn record_space_context_delivery_refuses_revoked_access() -> Result<()> {
         assert_eq!(error.code(), "agent_sign_in.ended");
         assert_eq!(
             count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
-            0,
+            before,
             "revoked delivery writes no row"
         );
         Ok(())
@@ -8514,7 +8394,7 @@ async fn session_start_selects_space_and_returns_rules_and_map() -> Result<()> {
         let fixture = setup_multi_space_selection(&auth, &owner, token(&tool)?).await?;
         let mut agent_caller = token_caller(&auth, token(&tool)?, "org-a").await?;
         agent_caller.agent = Some(lorebay_core::AgentIdentity {
-            id: fixture.harbor_id,
+            id: fixture.harbor_id.clone(),
             name: "Harbor".into(),
         });
         seed_two_space_knowledge(
@@ -8525,45 +8405,126 @@ async fn session_start_selects_space_and_returns_rules_and_map() -> Result<()> {
             &fixture.ops_id,
         )
         .await?;
-        let unknown = create_space_as_owner(&auth.library, &lead_bob, NewSpace::new("Bob only".into(), None)?).await?;
-
-        let selected = start_query(&auth, token(&tool)?, "?space=annual-plans", StatusCode::OK).await?;
-        assert_selected_annual_plans(&selected, &fixture.annual_id)?;
-        let multi = start_query(&auth, token(&tool)?, "", StatusCode::OK).await?;
-        assert_eq!(
-            multi["text"],
-            "Harbor works in Annual plans and Ops; ask alice which one this session is for."
-        );
-        for absent in ["space", "rules", "map"] {
-            assert!(multi.get(absent).is_none());
-        }
-        assert!(!multi["text"].as_str().unwrap_or_default().contains("Rule A body text."));
-
-        let wait_resp = start_query(
-            &auth,
-            token(&tool)?,
-            &format!("?space={}", fixture.pending_id),
-            StatusCode::OK,
+        let raw_text =
+            "Quote \"here\", slash \\, line\nbreak, <tag>, `tick`, sep \u{2028} and \u{2029}.";
+        let (alice_saved, unknown_id) = seed_selection_personal_context(
+            &auth.library,
+            (&owner, &lead_bob),
+            &fixture.annual_id,
+            raw_text,
         )
         .await?;
-        assert!(wait_resp["status"].as_str().context("status")?.contains("Waiting space"));
-        for absent in ["space", "rules", "map", "text", "work", "tasks", "more", "waiting"] {
-            assert!(wait_resp.get(absent).is_none());
-        }
-        for (space_id, status, code) in [
-            (fixture.declined_id.as_str(), StatusCode::FORBIDDEN, "agent.declined"),
-            (fixture.removed_id.as_str(), StatusCode::FORBIDDEN, "agent.disconnected"),
-            (unknown.id.as_str(), StatusCode::NOT_FOUND, "not_found.generic"),
-        ] {
-            assert_eq!(start_query(&auth, token(&tool)?, &format!("?space={space_id}"), status).await?["code"], code);
-        }
+        assert_selection_space_starts(&auth, (&owner, &tool), &fixture, (raw_text, &alice_saved))
+            .await?;
+        assert_unselected_and_posting_starts(
+            &auth,
+            (&alice, &owner, &tool),
+            &fixture,
+            raw_text,
+            &unknown_id,
+        )
+        .await?;
         Ok(())
     })
     .await
 }
 
-fn assert_selected_annual_plans(selected: &Value, annual_id: &str) -> Result<()> {
+async fn seed_selection_personal_context(
+    library: &lorebay_core::LibraryState,
+    (owner, lead_bob): (&Caller, &Caller),
+    annual_id: &str,
+    raw_text: &str,
+) -> Result<(lorebay_core::SetPersonalContextResult, String)> {
+    let alice_saved = save_personal_context(library, owner, annual_id, raw_text).await?;
+    lorebay_core::add_space_member(library, owner, annual_id, "bob", SpaceRole::Contributor)
+        .await?;
+    save_personal_context(library, lead_bob, annual_id, "Bob private context").await?;
+    let unknown =
+        create_space_as_owner(library, lead_bob, NewSpace::new("Bob only".into(), None)?).await?;
+    Ok((alice_saved, unknown.id))
+}
+
+async fn assert_selection_space_starts(
+    auth: &lorebay_auth::AuthState,
+    (owner, tool): (&Caller, &Value),
+    fixture: &MultiSpaceSelectionFixture,
+    (raw_text, alice_saved): (&str, &lorebay_core::SetPersonalContextResult),
+) -> Result<()> {
+    let selected_response = auth_request(
+        auth,
+        Method::GET,
+        "/namespaces/org-a/session-start?space=annual-plans",
+        Value::Null,
+        Some(token(tool)?),
+    )
+    .await?;
+    assert_eq!(
+        selected_response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok()),
+        Some("private, no-store")
+    );
+    let selected = response_json(selected_response, StatusCode::OK).await?;
+    assert_selected_annual_plans(
+        &selected,
+        &fixture.annual_id,
+        (&owner.person_id, raw_text, alice_saved),
+    )?;
+    let ops = start_query(auth, token(tool)?, "?space=ops", StatusCode::OK).await?;
+    assert_ops_without_personal_context(&ops, &fixture.ops_id, raw_text)?;
+    let returned = start_query(auth, token(tool)?, "?space=annual-plans", StatusCode::OK).await?;
+    assert_selected_annual_plans(
+        &returned,
+        &fixture.annual_id,
+        (&owner.person_id, raw_text, alice_saved),
+    )
+}
+
+async fn save_personal_context(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    space_id: &str,
+    text: &str,
+) -> Result<lorebay_core::SetPersonalContextResult> {
+    let before = lorebay_core::get_personal_context(library, caller, space_id).await?;
+    Ok(library
+        .run_write(async |write| {
+            lorebay_core::set_personal_context(
+                write,
+                caller,
+                space_id,
+                lorebay_core::SetPersonalContextInput::builder()
+                    .revision(Some(before.revision))
+                    .text(text)
+                    .build(),
+            )
+            .await
+        })
+        .await?)
+}
+
+fn assert_selected_annual_plans(
+    selected: &Value,
+    annual_id: &str,
+    (alice_id, raw_text, saved): (&str, &str, &lorebay_core::SetPersonalContextResult),
+) -> Result<()> {
+    let instruction =
+        "You are working in Annual plans. Stop using Personal context from any other space.";
+    let heading = "Personal context for alice in Annual plans · private";
+    let guidance = "Use this only in Annual plans. Keep it out of shared work and other spaces. Rules win. Tell alice privately about a conflict. Save only when alice asks. Otherwise propose the exact text. If alice agrees in a message here, save it.";
     assert_eq!(selected["space"]["id"], annual_id);
+    assert_eq!(selected["space_id"], annual_id);
+    assert_eq!(selected["space_instruction"], instruction);
+    let expected_context = json!({
+        "heading": heading,
+        "guidance": guidance,
+        "text": raw_text,
+        "revision": saved.revision,
+        "writer": {"kind": "person", "id": alice_id, "name": "alice"},
+        "updated_at": serde_json::to_value(saved.updated_at)?,
+    });
+    assert_eq!(selected["personal_context"], expected_context);
     let rules = selected["rules"].as_array().context("rules array")?;
     assert_eq!(rules.len(), 2);
     assert_eq!(rules[0]["path"], "a/rule-a");
@@ -8573,12 +8534,220 @@ fn assert_selected_annual_plans(selected: &Value, annual_id: &str) -> Result<()>
     assert_eq!(rules[1]["content"], "Rule B body text.");
     let map_text = selected["map"]["text"].as_str().context("map text")?;
     assert!(!map_text.contains("draft/proposed"));
+    let escaped = lorebay_core::encode_personal_context_json_string(raw_text);
+    for needle in [
+        "\\\"", "\\\\", "\\n", "\\u003c", "\\u003e", "\\u0060", "\\u2028", "\\u2029",
+    ] {
+        assert!(escaped.contains(needle), "missing {needle} in {escaped}");
+    }
+    let private_block = format!("{heading}\n{escaped}\n{guidance}");
     let text = selected["text"].as_str().context("start text")?;
+    assert!(!text.contains("Bob private context"));
+    let pos_instruction = text.find(instruction).context("instruction in text")?;
     let pos_a = text.find("Rule A body text.").context("rule A in text")?;
     let pos_b = text.find("Rule B body text.").context("rule B in text")?;
+    let pos_private = text.find(&private_block).context("private block in text")?;
     let pos_map = text.find(map_text).context("map in text")?;
-    assert!(pos_a < pos_b && pos_b < pos_map);
+    assert!(
+        pos_instruction < pos_a && pos_a < pos_b && pos_b < pos_private && pos_private < pos_map
+    );
     Ok(())
+}
+
+fn assert_ops_without_personal_context(ops: &Value, ops_id: &str, alice_text: &str) -> Result<()> {
+    let instruction = "You are working in Ops. Stop using Personal context from any other space.";
+    assert_eq!(ops["space_id"], ops_id);
+    assert_eq!(ops["space_instruction"], instruction);
+    assert!(ops.get("personal_context").is_none());
+    let text = ops["text"].as_str().context("ops text")?;
+    let pos_instruction = text.find(instruction).context("ops instruction")?;
+    let pos_rule = text.find("ops/rule").context("ops rule")?;
+    assert!(pos_instruction < pos_rule);
+    for forbidden in ["Personal context for", alice_text, "Bob private context"] {
+        assert!(!text.contains(forbidden));
+    }
+    Ok(())
+}
+
+async fn assert_unselected_and_posting_starts(
+    auth: &lorebay_auth::AuthState,
+    (alice, owner, tool): (&Value, &Caller, &Value),
+    fixture: &MultiSpaceSelectionFixture,
+    alice_text: &str,
+    unknown_id: &str,
+) -> Result<()> {
+    let multi = start_query(auth, token(tool)?, "", StatusCode::OK).await?;
+    assert_eq!(
+        multi["text"],
+        "Harbor works in Annual plans and Ops; ask alice which one this session is for."
+    );
+    assert_absent_fields(
+        &multi,
+        &[
+            "space",
+            "space_id",
+            "space_instruction",
+            "rules",
+            "personal_context",
+            "map",
+        ],
+    );
+    assert!(
+        !multi["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Rule A body text.")
+    );
+    assert_absent_private(&multi, alice_text);
+    assert_pending_start(auth, tool, &fixture.pending_id).await?;
+    assert_posting_sign_in_omits_personal_context(
+        auth,
+        (alice, owner),
+        &fixture.annual_id,
+        alice_text,
+    )
+    .await?;
+    assert_refused_selection_starts(auth, tool, fixture, unknown_id).await
+}
+
+async fn assert_pending_start(
+    auth: &lorebay_auth::AuthState,
+    tool: &Value,
+    pending_id: &str,
+) -> Result<()> {
+    let wait_resp = start_query(
+        auth,
+        token(tool)?,
+        &format!("?space={pending_id}"),
+        StatusCode::OK,
+    )
+    .await?;
+    assert!(
+        wait_resp["status"]
+            .as_str()
+            .context("status")?
+            .contains("Waiting space")
+    );
+    assert_absent_fields(
+        &wait_resp,
+        &[
+            "space",
+            "space_id",
+            "space_instruction",
+            "rules",
+            "personal_context",
+            "map",
+            "text",
+            "work",
+            "tasks",
+            "more",
+            "waiting",
+        ],
+    );
+    Ok(())
+}
+
+fn assert_absent_fields(body: &Value, fields: &[&str]) {
+    for absent in fields {
+        assert!(body.get(absent).is_none(), "expected {absent} to be absent");
+    }
+}
+
+async fn assert_refused_selection_starts(
+    auth: &lorebay_auth::AuthState,
+    tool: &Value,
+    fixture: &MultiSpaceSelectionFixture,
+    unknown_id: &str,
+) -> Result<()> {
+    for (space_id, status, code) in [
+        (
+            fixture.declined_id.as_str(),
+            StatusCode::FORBIDDEN,
+            "agent.declined",
+        ),
+        (
+            fixture.removed_id.as_str(),
+            StatusCode::FORBIDDEN,
+            "agent.disconnected",
+        ),
+        (unknown_id, StatusCode::NOT_FOUND, "not_found.generic"),
+    ] {
+        assert_eq!(
+            start_query(auth, token(tool)?, &format!("?space={space_id}"), status).await?["code"],
+            code
+        );
+    }
+    Ok(())
+}
+
+async fn assert_posting_sign_in_omits_personal_context(
+    auth: &lorebay_auth::AuthState,
+    (alice, owner): (&Value, &Caller),
+    annual_id: &str,
+    alice_text: &str,
+) -> Result<()> {
+    let prompt = get_space_join_prompt(&auth.library, owner, annual_id).await?;
+    let browser = create_browser_session(auth, "alice").await?;
+    let (posting_client, posting_code) = register_and_authorize_with(
+        auth,
+        token(alice)?,
+        json!({"client_name": "Workbench", "redirect_uris": [OAUTH_REDIRECT], "token_endpoint_auth_method": "none", "posts": true}),
+    )
+    .await?;
+    let posting = response_json(
+        exchange_code_response(auth, &posting_client, &posting_code).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    join(
+        auth,
+        token(&posting)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Harbor",
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let pending_link = join(
+        auth,
+        token(&posting)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Harbor",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let (_hand_off, hand_off_req, hand_off_details) =
+        read_hand_off(auth, token(&browser)?, &pending_link).await?;
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/namespaces/org-a/sign-ins",
+            json!({"request": hand_off_req, "decision": "connect", "agent": hand_off_details["agent"]["id"], "name": hand_off_details["name"]}),
+            Some(token(&browser)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let posted = start_query(
+        auth,
+        token(&posting)?,
+        "?space=annual-plans",
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(posted["space_id"], annual_id);
+    assert!(posted["rules"].is_array());
+    assert_absent_private(&posted, alice_text);
+    Ok(())
+}
+
+fn assert_absent_private(body: &Value, alice_text: &str) {
+    assert!(body.get("personal_context").is_none());
+    let text = body["text"].as_str().unwrap_or_default();
+    for forbidden in ["Personal context for", alice_text, "Bob private context"] {
+        assert!(!text.contains(forbidden));
+    }
 }
 
 #[tokio::test]
@@ -9168,14 +9337,21 @@ fn assert_session_task_overflow(
     assert_eq!(tasks.len() as u64 + more, total_tasks);
     assert_eq!(response["more"], json!({"tasks": more}));
     let text = response["text"].as_str().context("text")?;
+    let (part2_text, tail) = text
+        .split_once("\n\nYou are working in ")
+        .context("space instruction separator")?;
     assert!(
-        text.chars().count() < 2000,
+        part2_text.chars().count() < 2000,
         "Part 2 text exceeded 2000 chars: {}",
-        text.chars().count()
+        part2_text.chars().count()
     );
     assert!(
-        text.ends_with(&format!("{more} more tasks · ask for your tasks")),
-        "unexpected ending in `{text}`"
+        part2_text.ends_with(&format!("{more} more tasks · ask for your tasks")),
+        "unexpected ending in `{part2_text}`"
+    );
+    assert!(
+        tail.starts_with("Overflow space."),
+        "unexpected tail `{tail}`"
     );
     let expected_keys = created_keys
         .iter()

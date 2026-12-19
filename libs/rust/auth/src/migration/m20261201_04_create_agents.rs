@@ -18,7 +18,6 @@ impl MigrationTrait for Migration {
         manager.create_table(agent_sign_in()).await?;
         manager.create_table(agent_sign_in_agent()).await?;
         manager.create_table(agent_session()).await?;
-        manager.create_table(agent_session_space()).await?;
         manager.create_table(space_agent_delivery()).await?;
         manager.create_table(consent_hand_off()).await?;
         manager.create_table(oauth_code()).await?;
@@ -38,18 +37,8 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn agent_indexes() -> [IndexCreateStatement; 9] {
+fn agent_indexes() -> [IndexCreateStatement; 8] {
     [
-        index(
-            "agent_session_space_tenant_id_agent_sign_in_id_updated_at_idx",
-            AgentSessionSpace::Table,
-            [
-                AgentSessionSpace::TenantId,
-                AgentSessionSpace::AgentSignInId,
-                AgentSessionSpace::UpdatedAt,
-                AgentSessionSpace::Id,
-            ],
-        ),
         index(
             "agent_sign_in_account_tenant_id_idx",
             AgentSignIn::Table,
@@ -551,76 +540,6 @@ fn agent_session() -> TableCreateStatement {
                 .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
-}
-
-fn agent_session_space() -> TableCreateStatement {
-    let mut table = Table::create();
-    table
-        .table(AgentSessionSpace::Table)
-        .col(uuid(AgentSessionSpace::Id).primary_key())
-        .col(uuid(AgentSessionSpace::TenantId))
-        .col(uuid(AgentSessionSpace::AgentSignInId))
-        .col(text(AgentSessionSpace::SessionKey))
-        .check((
-            "agent_session_space_session_key_check",
-            length(AgentSessionSpace::SessionKey).lte(256),
-        ))
-        .col(uuid(AgentSessionSpace::AgentId))
-        .col(uuid(AgentSessionSpace::SpaceId))
-        .col(timestamp_with_time_zone(
-            AgentSessionSpace::DeliveredForAdmittedAt,
-        ))
-        .col(timestamp_with_time_zone(AgentSessionSpace::CreatedAt))
-        .col(timestamp_with_time_zone(AgentSessionSpace::UpdatedAt))
-        .index(
-            Index::create()
-                .name("agent_session_space_tenant_sign_in_session_agent_space_key")
-                .unique()
-                .col(AgentSessionSpace::TenantId)
-                .col(AgentSessionSpace::AgentSignInId)
-                .col(AgentSessionSpace::SessionKey)
-                .col(AgentSessionSpace::AgentId)
-                .col(AgentSessionSpace::SpaceId),
-        );
-    add_agent_session_space_foreign_keys(&mut table);
-    table.to_owned()
-}
-
-fn add_agent_session_space_foreign_keys(table: &mut TableCreateStatement) {
-    table
-        .foreign_key(
-            ForeignKey::create()
-                .name("agent_session_space_tenant_id_agent_sign_in_id_fkey")
-                .from(
-                    AgentSessionSpace::Table,
-                    (
-                        AgentSessionSpace::TenantId,
-                        AgentSessionSpace::AgentSignInId,
-                    ),
-                )
-                .to(AgentSignIn::Table, (AgentSignIn::TenantId, AgentSignIn::Id))
-                .on_delete(ForeignKeyAction::NoAction),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("agent_session_space_tenant_id_agent_id_fkey")
-                .from(
-                    AgentSessionSpace::Table,
-                    (AgentSessionSpace::TenantId, AgentSessionSpace::AgentId),
-                )
-                .to(Agent::Table, (Agent::TenantId, Agent::Id))
-                .on_delete(ForeignKeyAction::NoAction),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("agent_session_space_tenant_id_space_id_fkey")
-                .from(
-                    AgentSessionSpace::Table,
-                    (AgentSessionSpace::TenantId, AgentSessionSpace::SpaceId),
-                )
-                .to(Space::Table, (Space::TenantId, Space::Id))
-                .on_delete(ForeignKeyAction::NoAction),
-        );
 }
 
 fn space_agent_delivery() -> TableCreateStatement {

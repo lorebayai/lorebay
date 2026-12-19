@@ -1,6 +1,6 @@
 use axum::extract::{FromRef, Request, State};
-use axum::http::header::{ACCEPT, VARY};
-use axum::http::{Method, request::Parts};
+use axum::http::header::{ACCEPT, CACHE_CONTROL, VARY};
+use axum::http::{HeaderValue, Method, request::Parts};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
@@ -46,7 +46,11 @@ async fn handle(State(state): State<McpState>, request: Request) -> Response {
         Err(response) => return response,
     };
     parts.extensions.insert(caller);
-    serve(&state, Request::from_parts(parts, body)).await
+    let mut response = serve(&state, Request::from_parts(parts, body)).await;
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    response
 }
 
 async fn metadata(State(state): State<McpState>, mut parts: Parts) -> Response {

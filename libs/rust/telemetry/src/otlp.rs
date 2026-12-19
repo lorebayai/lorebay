@@ -13,9 +13,9 @@ use opentelemetry_sdk::error::OTelSdkError;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::trace::{BatchConfigBuilder, BatchSpanProcessor, SdkTracerProvider};
 use thiserror::Error;
-use tracing::{Subscriber, warn};
+use tracing::{Metadata, Subscriber, warn};
 use tracing_opentelemetry::OpenTelemetryLayer;
-use tracing_subscriber::filter::ParseError;
+use tracing_subscriber::filter::{ParseError, filter_fn};
 use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt, registry};
@@ -83,11 +83,12 @@ impl Telemetry {
         let logs = match self.log_format {
             LogFormat::Json => logs.json().boxed(),
             LogFormat::Text => logs.boxed(),
-        };
-        let spans = self
-            .tracer_provider
-            .as_ref()
-            .map(|provider| OpenTelemetryLayer::new(provider.tracer(TRACER_SCOPE)));
+        }
+        .with_filter(filter_fn(allow_telemetry_metadata));
+        let spans = self.tracer_provider.as_ref().map(|provider| {
+            OpenTelemetryLayer::new(provider.tracer(TRACER_SCOPE))
+                .with_filter(filter_fn(allow_telemetry_metadata))
+        });
         registry().with(filter).with(logs).with(spans)
     }
 
@@ -141,6 +142,18 @@ pub fn init(service: &ServiceInfo, config: &Config) -> Result<TelemetryGuard, Te
 const TRACER_SCOPE: &str = env!("CARGO_PKG_NAME");
 const TRACES_PATH: &str = "/v1/traces";
 const METRICS_PATH: &str = "/v1/metrics";
+
+// rmcp 3.12.1 logs full RPC payloads (including `?result` and `?message`) at trace/debug/info.
+fn allow_telemetry_metadata(metadata: &Metadata<'_>) -> bool {
+    !(metadata.is_event()
+        && metadata.target().starts_with("rmcp")
+        && metadata.fields().iter().any(|field| {
+            matches!(
+                field.name(),
+                "result" | "request" | "message" | "notification" | "evt"
+            )
+        }))
+}
 
 fn providers(
     service: &ServiceInfo,

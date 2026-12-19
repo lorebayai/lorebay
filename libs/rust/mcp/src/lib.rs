@@ -19,13 +19,14 @@ use rmcp::transport::streamable_http_server::session::never::NeverSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde::Serialize;
-use serde_json::{Value, json, to_value};
+use serde_json::{Value, to_value};
 use typed_builder::TypedBuilder;
 use url::Url;
 
 use lorebay_core::{
-    ArrivalItem, CallTarget, Caller, FileStreams, INLINE_STORE_LIMIT, LibraryState,
-    check_unreceived_agent_target_space, deliver_ordinary_arrivals, read_space_knowledge_part5,
+    ArrivalItem, CallTarget, Caller, DeliveryAgentSource, DeliveryMode, DeliveryRequest,
+    FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery, deliver_ordinary_arrivals,
+    deliver_session,
 };
 use lorebay_problem::InvalidField;
 use lorebay_types::Released;
@@ -139,6 +140,16 @@ impl ServerHandler for McpServer {
         } else {
             catalog::tool_target(tool, request.arguments.as_ref())
         };
+        let explicit_agent = if skip_part5 {
+            None
+        } else {
+            request
+                .arguments
+                .as_ref()
+                .and_then(|args| args.get("agent_id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
         let result = match self
             .run_with_timeout(tool, &mut caller, request, &context)
             .await
@@ -149,7 +160,7 @@ impl ServerHandler for McpServer {
         let result = self
             .attach_tool_extras(
                 (tool, &caller, &context),
-                (target.as_ref(), skip_arrivals),
+                (target.as_ref(), explicit_agent.as_deref(), skip_arrivals),
                 result,
             )
             .await?;
@@ -204,14 +215,20 @@ impl McpServer {
     async fn attach_tool_extras(
         &self,
         (tool, caller, context): (&RegisteredTool, &Caller, &RequestContext<RoleServer>),
-        (target, skip_arrivals): (Option<&catalog::OwnedCallTarget>, bool),
+        (target, explicit_agent, skip_arrivals): (
+            Option<&catalog::OwnedCallTarget>,
+            Option<&str>,
+            bool,
+        ),
         mut result: CallToolResult,
     ) -> Result<CallToolResult, ErrorData> {
         if caller.agent.is_some()
             && result.is_error != Some(true)
             && let Some(target) = target
         {
-            result = self.with_space_part5(caller, target.as_ref(), result).await;
+            result = self
+                .with_session_delivery(caller, context, (target.as_ref(), explicit_agent), result)
+                .await;
         }
         if caller.agent.is_some() && result.is_error != Some(true) && !skip_arrivals {
             result = self.with_arrivals(caller, result).await?;
@@ -261,56 +278,65 @@ impl McpServer {
         }
     }
 
-    async fn with_space_part5(
+    async fn with_session_delivery(
         &self,
         caller: &Caller,
-        target: CallTarget<'_>,
+        context: &RequestContext<RoleServer>,
+        (target, explicit_agent): (CallTarget<'_>, Option<&str>),
         mut result: CallToolResult,
     ) -> CallToolResult {
-        let session = caller.agent_session_key.as_deref();
-        let found =
-            match check_unreceived_agent_target_space(&self.state, caller, session, target).await {
-                Ok(found) => found,
-                Err(error) => {
-                    tracing::warn!(%error, "Could not check session space delivery");
-                    return result;
-                }
-            };
-        let Some((space_id, admitted_at)) = found else {
-            return result;
-        };
-        let part5 = match read_space_knowledge_part5(&self.state, caller, &space_id).await {
-            Ok(part5) => part5,
-            Err(error) => {
-                tracing::warn!(%error, space_id = %space_id, "Could not read space part 5");
-                return result;
-            }
-        };
-        let marked = match self
-            .state
-            .mark_session_space_received(
-                caller,
-                session,
-                &space_id,
-                part5.admitted_at.unwrap_or(admitted_at),
-            )
-            .await
-        {
-            Ok(marked) => marked,
-            Err(error) => {
-                tracing::warn!(%error, space_id = %space_id, "Could not record session space receipt");
-                return result;
-            }
-        };
-        if !marked {
+        if !delivery_eligible(&result) {
             return result;
         }
-        attach_field(&mut result, "rules", json!(part5.rules));
-        attach_field(&mut result, "map", json!(part5.map));
-        if !part5.text.expose().is_empty() {
-            result
-                .content
-                .push(ContentBlock::text(part5.text.expose().clone()));
+        let selection = explicit_agent
+            .and(caller.agent.as_ref().map(|agent| agent.id.as_str()))
+            .map_or(DeliveryAgentSource::Implicit, |agent| {
+                DeliveryAgentSource::Explicit(agent.to_owned())
+            });
+        let request = DeliveryRequest::builder()
+            .mode(DeliveryMode::Ordinary)
+            .selection(selection)
+            .session(caller.agent_session_key.clone())
+            .build();
+        let delivered = match deliver_session(&self.state, caller, target, request).await {
+            Ok(Some(delivered)) => delivered,
+            Ok(None) => return result,
+            Err(error) => {
+                let error = ToolError::from(error);
+                if error.is_timeout() {
+                    mark_pool_timeout(context, error.timeout_notice());
+                }
+                return error.into_result();
+            }
+        };
+        let (field, payload, text) = match delivered {
+            SessionDelivery::Context(part5) => (
+                "space_context",
+                to_value(&*part5),
+                part5.text.expose().clone(),
+            ),
+            SessionDelivery::Start(start) => (
+                "session_start",
+                to_value(&*start),
+                start.text.expose().clone(),
+            ),
+        };
+        let payload = match payload {
+            Ok(payload) => payload,
+            Err(error) => {
+                tracing::error!(%error, "MCP delivery serialization failed");
+                return ToolError::internal().into_result();
+            }
+        };
+        if let Some(content) = result
+            .structured_content
+            .as_mut()
+            .and_then(Value::as_object_mut)
+        {
+            content.insert(field.into(), payload);
+        }
+        if !text.is_empty() {
+            result.content.push(ContentBlock::text(text));
         }
         result
     }
@@ -448,6 +474,42 @@ impl McpServer {
                     .map_err(|error| ToolError::from_host(&host.name, &error))
             }
         }
+    }
+}
+
+fn delivery_eligible(result: &CallToolResult) -> bool {
+    if result.is_error == Some(true) {
+        return false;
+    }
+    let Some(object) = result
+        .structured_content
+        .as_ref()
+        .and_then(Value::as_object)
+    else {
+        return false;
+    };
+    if object.is_empty() || object.get("replayed").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    object.get("outcome").and_then(Value::as_str) != Some("waiting")
+        && object
+            .get("join")
+            .is_none_or(|join| join.as_str() == Some("joined"))
+        && object
+            .get("agent_join")
+            .is_none_or(|join| join.get("state").and_then(Value::as_str) == Some("active"))
+}
+
+fn mark_pool_timeout(context: &RequestContext<RoleServer>, notice: Option<&str>) {
+    if let Some(timeout) = context
+        .extensions
+        .get::<Parts>()
+        .and_then(|parts| parts.extensions.get::<PoolTimeout>())
+    {
+        if let Some(notice) = notice {
+            *timeout.1.lock().unwrap_or_else(PoisonError::into_inner) = Some(notice.to_owned());
+        }
+        timeout.0.store(true, Ordering::Relaxed);
     }
 }
 

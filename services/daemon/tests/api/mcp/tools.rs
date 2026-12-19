@@ -1,5 +1,5 @@
 use crate::helpers::Server;
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, StatusCode, header};
 use serde_json::{Value, json};
 
 use crate::helpers::join_agent_in_space;
@@ -86,16 +86,20 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
             (&page["items"], &page["next_cursor"]),
             (&with_millis(web["items"].clone()), &web["next_cursor"])
         );
-        assert_eq!(
-            call(
-                &server,
-                &agent,
-                "get_space",
-                json!({"space_id":page["items"][0]["id"]})
-            )
-            .await,
-            page["items"][0]
-        );
+        let mut space = call(
+            &server,
+            &agent,
+            "get_space",
+            json!({"space_id":page["items"][0]["id"]}),
+        )
+        .await;
+        let context = space
+            .as_object_mut()
+            .unwrap()
+            .remove("space_context")
+            .unwrap();
+        assert_eq!(context["space_id"], page["items"][0]["id"]);
+        assert_eq!(space, page["items"][0]);
         assert_eq!(page["items"][0]["role"], "contributor");
         assert_eq!(page["items"][0]["caller_person"], "alice");
         rows.push(page["items"][0]["slug"].clone());
@@ -1936,6 +1940,11 @@ async fn assert_session_space_delivery(server: &Server, agent: &Value, annual: &
     )
     .await;
     assert_eq!(selected["space"]["id"], annual["id"]);
+    assert_eq!(selected["space_id"], annual["id"]);
+    assert_eq!(
+        selected["space_instruction"],
+        "You are working in Annual plans. Stop using Personal context from any other space."
+    );
     assert_no_part5(
         &call(
             server,
@@ -1958,7 +1967,11 @@ async fn assert_second_space_part5(server: &Server, agent: &Value, ops: &Value, 
         NEWEST_VERSION,
     )
     .await;
-    assert_attached_part5(&first_ops, "ops/rule", "Ops body.");
+    assert_attached_part5(
+        &first_ops,
+        "space_context",
+        ("Ops", "ops/rule", "Ops body."),
+    );
     assert_no_part5(
         &call(
             server,
@@ -1976,7 +1989,11 @@ async fn assert_second_space_part5(server: &Server, agent: &Value, ops: &Value, 
         NEWEST_VERSION,
     )
     .await;
-    assert_attached_part5(&first_task, "ops/rule", "Ops body.");
+    assert_attached_part5(
+        &first_task,
+        "space_context",
+        ("Ops", "ops/rule", "Ops body."),
+    );
     assert_no_part5(
         &call(
             server,
@@ -2002,8 +2019,20 @@ async fn assert_http_hook_session_part5(server: &Server, agent: &Value, annual: 
     )
     .await;
     assert_eq!(hook_res.status(), StatusCode::OK);
+    assert_eq!(
+        hook_res
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok()),
+        Some("private, no-store")
+    );
     let hook_body: Value = hook_res.json().await.unwrap();
     assert_eq!(hook_body["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(hook_body["space_id"], annual["id"]);
+    assert_eq!(
+        hook_body["space_instruction"],
+        "You are working in Annual plans. Stop using Personal context from any other space."
+    );
     assert_no_part5(
         &call(
             server,
@@ -2016,23 +2045,51 @@ async fn assert_http_hook_session_part5(server: &Server, agent: &Value, annual: 
 }
 
 fn assert_no_part5(structured: &Value) {
-    assert!(structured.get("rules").is_none(), "{structured}");
-    assert!(structured.get("map").is_none(), "{structured}");
+    for field in ["rules", "map", "space_context", "session_start"] {
+        assert!(structured.get(field).is_none(), "{structured}");
+    }
 }
 
-fn assert_attached_part5(result: &Value, expected_path: &str, expected_body: &str) {
+fn assert_attached_part5(
+    result: &Value,
+    field: &str,
+    (space_name, expected_path, expected_body): (&str, &str, &str),
+) {
     assert_eq!(result["isError"], false, "{result}");
     let structured = &result["structuredContent"];
-    let rules = structured["rules"].as_array().unwrap();
+    assert!(structured.get("rules").is_none(), "{result}");
+    assert!(structured.get("map").is_none(), "{result}");
+    let other = if field == "space_context" {
+        "session_start"
+    } else {
+        "space_context"
+    };
+    assert!(structured.get(other).is_none(), "{result}");
+    let delivery = &structured[field];
+    let instruction = format!(
+        "You are working in {space_name}. Stop using Personal context from any other space."
+    );
+    assert_eq!(delivery["space_instruction"], instruction, "{result}");
+    assert_eq!(delivery["space_id"], delivery["space"]["id"], "{result}");
+    let rules = delivery["rules"].as_array().unwrap();
     assert_eq!(rules.len(), 1, "{result}");
     assert_eq!(rules[0]["path"], expected_path, "{result}");
     assert_eq!(rules[0]["ending"], RULE_AGENT_ENDING, "{result}");
-    assert!(!structured["map"]["items"].as_array().unwrap().is_empty());
+    assert!(!delivery["map"]["items"].as_array().unwrap().is_empty());
+    let rendered = delivery["text"].as_str().unwrap();
+    let pos_instruction = rendered.find(&instruction).unwrap();
+    let pos_body = rendered.find(expected_body).unwrap();
+    let pos_map = rendered
+        .find(delivery["map"]["text"].as_str().unwrap())
+        .unwrap();
+    assert!(pos_instruction < pos_body && pos_body < pos_map, "{result}");
     let content = result["content"].as_array().unwrap();
-    assert!(
-        content.iter().any(|block| block["text"]
-            .as_str()
-            .is_some_and(|text| text.contains(expected_body))),
+    assert_eq!(
+        content
+            .iter()
+            .filter(|block| block["text"].as_str() == Some(rendered))
+            .count(),
+        1,
         "{result}"
     );
 }
@@ -2282,7 +2339,7 @@ async fn call_join_space_returns_rules_and_map_only_when_admitted() {
         assert!(pending_start.get(absent).is_none());
     }
     assert_admitted_join_replay(&server, &person, &agent, &open_space).await;
-    assert_post_ok_and_readmit_part5(&server, &person, &agent, &pending_space).await;
+    assert_post_ok_and_readmit_part5(&server, &person, &agent, &open_space, &pending_space).await;
     server.stop().await;
 }
 
@@ -2290,6 +2347,7 @@ async fn assert_post_ok_and_readmit_part5(
     server: &Server,
     person: &Value,
     agent: &Value,
+    open_space: &Value,
     pending_space: &Value,
 ) {
     seed_space_rule(
@@ -2301,6 +2359,48 @@ async fn assert_post_ok_and_readmit_part5(
     .await;
     let harbor_id = named_agent_id(server, agent).await;
     let web = create_password_session_ok(server, DEVICE_A).await;
+    approve_pending_space(server, &web, &harbor_id, &pending_space["id"]).await;
+    let other_first = invoke(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id": open_space["id"], "session_id": "s-post-ok"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(
+        &other_first,
+        "space_context",
+        ("Open", "policies/one", "Open rule body."),
+    );
+    let gated_s1 = json!({"space_id": pending_space["id"], "session_id": "s-post-ok"});
+    let first_after_ok = invoke(
+        server,
+        agent,
+        "list_tasks",
+        gated_s1.clone(),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(
+        &first_after_ok,
+        "session_start",
+        ("Gated", "gated/rule", "Gated rule body."),
+    );
+    assert_no_part5(&call(server, agent, "list_tasks", gated_s1).await);
+    let gated_s2 = json!({"space_id": pending_space["id"], "session_id": "s2"});
+    let other_session = invoke(server, agent, "list_tasks", gated_s2, NEWEST_VERSION).await;
+    assert_attached_part5(
+        &other_session,
+        "space_context",
+        ("Gated", "gated/rule", "Gated rule body."),
+    );
+    assert_join_session_part5(server, person, agent).await;
+    assert_readmit_across_sessions_part5(server, (person, &web), agent, pending_space, &harbor_id)
+        .await;
+}
+
+async fn approve_pending_space(server: &Server, web: &Value, harbor_id: &str, space_id: &Value) {
     let ok = server
         .internal(
             Method::POST,
@@ -2308,41 +2408,11 @@ async fn assert_post_ok_and_readmit_part5(
             "127.0.0.1",
         )
         .bearer_auth(web["access_token"].as_str().unwrap())
-        .json(&json!({"space": pending_space["id"]}))
+        .json(&json!({"space": space_id}))
         .send()
         .await
         .unwrap();
     assert_eq!(ok.status(), StatusCode::OK);
-    let first_after_ok = invoke(
-        server,
-        agent,
-        "list_tasks",
-        json!({"space_id": pending_space["id"], "session_id": "s-post-ok"}),
-        NEWEST_VERSION,
-    )
-    .await;
-    assert_attached_part5(&first_after_ok, "gated/rule", "Gated rule body.");
-    assert_no_part5(
-        &call(
-            server,
-            agent,
-            "list_tasks",
-            json!({"space_id": pending_space["id"], "session_id": "s-post-ok"}),
-        )
-        .await,
-    );
-    let other_session = invoke(
-        server,
-        agent,
-        "list_tasks",
-        json!({"space_id": pending_space["id"], "session_id": "s2"}),
-        NEWEST_VERSION,
-    )
-    .await;
-    assert_attached_part5(&other_session, "gated/rule", "Gated rule body.");
-    assert_join_session_part5(server, person, agent).await;
-    assert_readmit_across_sessions_part5(server, (person, &web), agent, pending_space, &harbor_id)
-        .await;
 }
 
 async fn assert_join_session_part5(server: &Server, person: &Value, agent: &Value) {
@@ -2415,18 +2485,7 @@ async fn assert_readmit_across_sessions_part5(
     )
     .await;
     assert_eq!(rejoined["join"], "pending");
-    let re_ok = server
-        .internal(
-            Method::POST,
-            &namespace_path(&format!("/agents/{harbor_id}/ok")),
-            "127.0.0.1",
-        )
-        .bearer_auth(web["access_token"].as_str().unwrap())
-        .json(&json!({"space": pending_space["id"]}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(re_ok.status(), StatusCode::OK);
+    approve_pending_space(server, web, harbor_id, &pending_space["id"]).await;
     let readmitted_s2 = invoke(
         server,
         agent,
@@ -2435,7 +2494,24 @@ async fn assert_readmit_across_sessions_part5(
         NEWEST_VERSION,
     )
     .await;
-    assert_attached_part5(&readmitted_s2, "gated/rule", "Gated rule body.");
+    assert_attached_part5(
+        &readmitted_s2,
+        "session_start",
+        ("Gated", "gated/rule", "Gated rule body."),
+    );
+    let invalidated_first = invoke(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id": pending_space["id"], "session_id": "s-post-ok"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_attached_part5(
+        &invalidated_first,
+        "space_context",
+        ("Gated", "gated/rule", "Gated rule body."),
+    );
 }
 
 async fn assert_admitted_join_replay(

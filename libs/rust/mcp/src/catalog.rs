@@ -96,6 +96,7 @@ impl ToolName {
 
 #[derive(Clone, Debug)]
 pub(crate) enum OwnedCallTarget {
+    None,
     Object(TargetKind, String),
     Space(String),
 }
@@ -103,6 +104,7 @@ pub(crate) enum OwnedCallTarget {
 impl OwnedCallTarget {
     pub(crate) fn as_ref(&self) -> CallTarget<'_> {
         match self {
+            Self::None => CallTarget::None,
             Self::Object(kind, id) => CallTarget::Object(*kind, id),
             Self::Space(id) => CallTarget::Space(id),
         }
@@ -161,7 +163,9 @@ pub(crate) fn tool_target(
         ToolName::GetPersonRequest | ToolName::RevisePersonRequest | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
         }
-        ToolName::ListPeople | ToolName::ListSpaces | ToolName::ListArrivals => None,
+        ToolName::ListPeople | ToolName::ListSpaces | ToolName::ListArrivals => {
+            Some(OwnedCallTarget::None)
+        }
     }
 }
 

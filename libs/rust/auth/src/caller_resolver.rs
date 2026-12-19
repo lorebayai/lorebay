@@ -15,7 +15,7 @@ use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::{Bases, Clock, Parts, Surface};
 use sea_orm::sea_query::SelectStatement;
-use sea_orm::{DatabaseConnection, DatabaseTransaction, prelude::DateTimeWithTimeZone};
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -533,50 +533,8 @@ impl CallerResolver for SignInResolver {
                 crate::NamedAgentError::Caller(error) => error.into(),
                 error => error.into(),
             })?;
-            selected.agent_session_key = Some(session.unwrap_or(id).to_owned());
+            selected.agent_session_key = session.map(str::to_owned);
             Ok(selected)
-        })
-    }
-    fn has_session_space_received_in_transaction<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        caller: &'a Caller,
-        session: Option<&'a str>,
-        space_admission: (&'a str, DateTimeWithTimeZone),
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move {
-            named_agents::has_session_space_received_in_transaction(
-                transaction,
-                caller,
-                session,
-                space_admission,
-            )
-            .await
-            .map_err(map_receipt_error)
-        })
-    }
-    fn record_session_space_received_in_transaction<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        caller: &'a Caller,
-        session: Option<&'a str>,
-        space_admission: (&'a str, DateTimeWithTimeZone),
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move {
-            let context = named_agents::SignInLockContext::builder()
-                .agent_timers(&self.agent_timers)
-                .server_words(&self.server_words)
-                .clock(self.clock.as_ref())
-                .build();
-            named_agents::record_session_space_received_in_transaction(
-                context,
-                transaction,
-                caller,
-                session,
-                space_admission,
-            )
-            .await
-            .map_err(map_receipt_error)
         })
     }
 }

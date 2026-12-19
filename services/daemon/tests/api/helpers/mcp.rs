@@ -137,17 +137,23 @@ pub async fn invoke_at(
     let body: Value = serde_json::from_str(&text).unwrap();
     assert!(body.get("error").is_none(), "{body}");
     let result = &body["result"];
-    let text_record = result["content"]
-        .as_array()
-        .unwrap()
+    let content = result["content"].as_array().unwrap();
+    let (json_index, mut text_record) = content
         .iter()
-        .find_map(|block| {
+        .enumerate()
+        .find_map(|(index, block)| {
             block["text"]
                 .as_str()
                 .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                .map(|record| (index, record))
         })
         .unwrap();
-    let structured_record = result["structuredContent"].clone();
+    let mut structured_record = result["structuredContent"].clone();
+    assert_attached_delivery(
+        result,
+        (content, json_index),
+        (&mut text_record, &mut structured_record),
+    );
     if result["isError"] == false
         && matches!(name, "propose_knowledge" | "get_request" | "revise_request")
     {
@@ -167,6 +173,40 @@ pub async fn invoke_at(
         assert!(result.get("resultType").is_none());
     }
     result.clone()
+}
+
+fn assert_attached_delivery(
+    result: &Value,
+    (content, json_index): (&[Value], usize),
+    (text_record, structured_record): (&mut Value, &mut Value),
+) {
+    let attached = ["session_start", "space_context"]
+        .into_iter()
+        .find_map(|field| {
+            let from_text = text_record.as_object_mut()?.remove(field);
+            let from_structured = structured_record.as_object_mut()?.remove(field);
+            (from_text.is_none() && from_structured.is_some()).then_some(from_structured)?
+        });
+    let Some(delivery) = attached else {
+        return;
+    };
+    let expected_text = delivery["text"].as_str().unwrap();
+    let arrived_index = content.iter().position(|block| {
+        block["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Arrived\n"))
+    });
+    let matches: Vec<_> = content
+        .iter()
+        .enumerate()
+        .filter(|(_, block)| block["text"].as_str() == Some(expected_text))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(matches.len(), 1, "{result}");
+    assert!(matches[0] > json_index, "{result}");
+    if let Some(arrived_index) = arrived_index {
+        assert!(matches[0] < arrived_index, "{result}");
+    }
 }
 
 pub async fn initialize(server: &Server, tokens: &Value, version: &str) {

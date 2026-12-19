@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
@@ -236,8 +235,6 @@ pub(crate) struct AuthorizedSpace {
     pub space: Model,
     pub slug: String,
     pub role: SpaceRole,
-    #[builder(default = None)]
-    pub admitted_at: Option<DateTimeWithTimeZone>,
 }
 
 /// The caller's space by its ID, else by a current or retained slug, with its current slug.
@@ -315,19 +312,13 @@ async fn check_space_in(
     if lock_agent {
         share_agent_membership(handle, caller, space.id).await?;
     }
-    let (role, admitted_at) =
-        role_and_admission_in_space(handle.transaction(), caller, &space.id.to_string())
-            .await?
-            .ok_or(SpaceAccessError::NotFound)?;
+    let role = role_in_space(handle.transaction(), caller, &space.id.to_string())
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
     if !allowed_roles.contains(&role) {
         return Err(SpaceAccessError::PermissionRequired);
     }
-    Ok(AuthorizedSpace {
-        space,
-        slug,
-        role,
-        admitted_at,
-    })
+    Ok(AuthorizedSpace { space, slug, role })
 }
 
 pub(super) async fn share_agent_membership(
@@ -352,20 +343,8 @@ pub(crate) async fn role_in_space(
     caller: &Caller,
     space_id: &str,
 ) -> Result<Option<SpaceRole>, SpaceAccessError> {
-    Ok(role_and_admission_in_space(transaction, caller, space_id)
-        .await?
-        .map(|(role, _)| role))
-}
-
-async fn role_and_admission_in_space(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    space_id: &str,
-) -> Result<Option<(SpaceRole, Option<DateTimeWithTimeZone>)>, SpaceAccessError> {
     if !caller.is_agent() {
-        return Ok(read_role(transaction, caller.person_id(), space_id)
-            .await?
-            .map(|role| (role, None)));
+        return read_role(transaction, caller.person_id(), space_id).await;
     }
     let agent = require_stored_id(caller.agent()?)?;
     let Some(space) = stored_id(space_id) else {
@@ -387,12 +366,11 @@ async fn role_and_admission_in_space(
         return Ok(None);
     };
     let role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
-    let effective = if sponsor == SpaceRole::Viewer {
+    Ok(Some(if sponsor == SpaceRole::Viewer {
         SpaceRole::Viewer
     } else {
         role.for_agent()
-    };
-    Ok(Some((effective, member.admitted_at)))
+    }))
 }
 
 pub(crate) async fn roles_in_spaces(
