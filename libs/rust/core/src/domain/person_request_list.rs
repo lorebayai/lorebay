@@ -1313,7 +1313,7 @@ impl RequestProjection<'_> {
             });
         }
         Ok(RequestWords::Approval(ApprovalWords {
-            action: format!("{agent_name}'s request to work in {space_name}"),
+            action: join_approval_action(&agent_name, space_name),
             values,
             meanwhile: None,
         }))
@@ -1348,6 +1348,10 @@ impl RequestProjection<'_> {
             .collect::<Result<Vec<_>, PersonRequestError>>()?;
         Ok(RequestWords::Proposal(ProposalWords { proposals }))
     }
+}
+
+pub(super) fn join_approval_action(agent_name: &str, space_name: &str) -> String {
+    format!("{agent_name}'s request to work in {space_name}")
 }
 
 fn format_vendor_mark(mark: &AgentVendorMark) -> String {

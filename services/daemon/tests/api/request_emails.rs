@@ -16,17 +16,18 @@ use uuid::Uuid;
 use crate::helpers::server::TestIssuer;
 use crate::helpers::{
     REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for_client, call, decode_claims,
-    login, namespace_path, namespace_space_path, observe_postgres_event_log,
+    exchange_client_with, login, namespace_path, namespace_space_path, observe_postgres_event_log,
 };
 use crate::inbox::{email_cfg, mail_contains, wait_for_mail};
 use crate::tasks::helpers::create as create_task;
 
 const ACT_DOMAIN: &str = "act.example.com";
 const WEB_BASE: &str = "https://lorebay.example.com";
-const USERS: [(&str, &str); 3] = [
+const USERS: [(&str, &str); 4] = [
     (TEST_USERNAME, TEST_PASSWORD),
     ("bob", TEST_PASSWORD),
     ("ana", TEST_PASSWORD),
+    ("cam", TEST_PASSWORD),
 ];
 
 #[tokio::test]
@@ -206,9 +207,11 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
     let server = blocked_server(&issuer).await;
     person_with_email(&server, "bob", "bob@example.com").await?;
     let (_, ana) = person_with_email(&server, "ana", "ana@example.com").await?;
+    let (_, cam) = person_with_email(&server, "cam", "cam@example.com").await?;
     let space = create_space_as(&server, &ana, "Annual plans").await?;
     let slug = space["slug"].as_str().context("space slug")?.to_owned();
     add_member(&server, &ana, &slug, "bob", "contributor").await?;
+    add_member(&server, &ana, &slug, "cam", "contributor").await?;
     let agent = authorized_agent(&server, &ana, "Harbor").await;
     let task = create_task(&server, &agent, &slug, "Refund batch").await;
     let task_id = task["task_id"].as_str().context("task id")?;
@@ -227,6 +230,49 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
 
     remove_member(&server, &ana, &slug, "bob").await?;
     backdate_request(&server, request_id, 5).await?;
+    let space_path = namespace_space_path(&slug);
+    let patched = send_person(
+        &server,
+        &ana,
+        Method::PATCH,
+        &space_path,
+        json!({"agent_ok": true}),
+    )
+    .await;
+    ensure!(
+        patched.status() == StatusCode::OK,
+        "space patch failed: {}",
+        patched.text().await?
+    );
+    let prompt = list_page_as(
+        &server,
+        &cam,
+        &format!("{space_path}/join-prompt?tool=other"),
+    )
+    .await?;
+    let client = server
+        .register_client_with(json!({
+            "client_name": "Scout",
+            "software_id": "claude-code",
+            "redirect_uris": [REDIRECT_URI],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"]
+        }))
+        .await;
+    let scout = exchange_client_with(&server, &client, &cam, REDIRECT_URI, Some(false)).await;
+    let joined = send_person(
+        &server,
+        &scout,
+        Method::POST,
+        &format!("{space_path}/join"),
+        json!({"name": "Scout", "code": prompt["join_code"]}),
+    )
+    .await;
+    ensure!(
+        joined.status() == StatusCode::ACCEPTED,
+        "agent join failed: {}",
+        joined.text().await?
+    );
     let server = restart_delivering(server, &issuer, &stub_url).await?;
     let event_log_visibility = observe_postgres_event_log().await;
 
@@ -275,6 +321,35 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
             .as_deref()
             .is_some_and(|text| text.contains(&format!("Answer in Lorebay: {link}"))),
         "the passed-on email opens the request"
+    );
+
+    let approval = wait_for_mail(&stub, 0, ACT_DOMAIN, "ana@example.com", |mail| {
+        mail.subject
+            .as_deref()
+            .is_some_and(|subject| subject.starts_with("Scout asks you to approve:"))
+    })
+    .await?;
+    assert_eq!(
+        approval.subject.as_deref(),
+        Some("Scout asks you to approve: Scout's request to work in Annual plans · Annual plans")
+    );
+    assert!(
+        mail_contains(&approval, "Scout (Claude) for cam · Annual plans"),
+        "the agent admission approval names its sponsor and space"
+    );
+    assert!(
+        approval
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("\"Scout's request to work in Annual plans\"")),
+        "the admission approval says what the approval grants"
+    );
+    assert!(
+        approval
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("\nBlocking since ")),
+        "the admission approval says when it began blocking"
     );
 
     let reminder = wait_for_reminder(&stub, "ana@example.com").await?;

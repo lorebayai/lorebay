@@ -10,12 +10,13 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::notification_reads::namespace_slugs_in;
+use super::person_request_list::join_approval_action;
 use super::request_ask::inbox_destination;
 use super::spaces::space_address;
 use crate::HostTarget;
 use crate::entity::{
-    space_person_request as spr, space_request_assignment as sra, space_slug as spslug,
-    space_task as stask,
+    space as sspace, space_person_request as spr, space_request_assignment as sra,
+    space_slug as spslug, space_task as stask,
 };
 
 const READ_BATCH: usize = 500;
@@ -67,6 +68,8 @@ struct OpenContext<'a> {
     tasks: HashMap<Uuid, (i64, String)>,
     assignments: HashMap<Uuid, (DateTime<Utc>, Option<Uuid>)>,
     space_slugs: HashMap<Uuid, String>,
+    space_names: HashMap<Uuid, String>,
+    agent_names: HashMap<Uuid, String>,
     identical_counts: HashMap<QuestionKey, u32>,
 }
 
@@ -166,6 +169,7 @@ async fn load_open_context<'a>(
     let tasks = load_task_targets(c, tenant_id, open).await?;
     let assignments = load_assignments(c, tenant_id, person_id, open).await?;
     let space_slugs = load_space_slugs(c, tenant_id, open).await?;
+    let (space_names, agent_names) = load_join_names(c, tenant_id, open).await?;
     let identical_counts = load_identical_counts(c, tenant_id, person_id, open).await?;
     Ok(OpenContext {
         web_base,
@@ -173,6 +177,8 @@ async fn load_open_context<'a>(
         tasks,
         assignments,
         space_slugs,
+        space_names,
+        agent_names,
         identical_counts,
     })
 }
@@ -264,6 +270,33 @@ async fn load_space_slugs(
     Ok(slugs)
 }
 
+async fn load_join_names(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    open: &[spr::Model],
+) -> Result<(HashMap<Uuid, String>, HashMap<Uuid, String>), DbErr> {
+    let space_ids: Vec<Uuid> = open
+        .iter()
+        .filter(|row| row.kind == "agent_join")
+        .filter_map(|row| row.space_id)
+        .collect();
+    let mut spaces = HashMap::new();
+    let mut agents = HashMap::new();
+    for chunk in unique_ids(&space_ids).chunks(READ_BATCH) {
+        let rows: Vec<(Uuid, String)> = sspace::Entity::find()
+            .select_only()
+            .columns([sspace::Column::Id, sspace::Column::Name])
+            .filter(sspace::Column::TenantId.eq(tenant_id))
+            .filter(sspace::Column::Id.is_in(chunk.iter().copied()))
+            .into_tuple()
+            .all(c)
+            .await?;
+        spaces.extend(rows);
+        agents.extend(super::agent_names::agent_names(c, chunk).await?);
+    }
+    Ok((spaces, agents))
+}
+
 async fn load_identical_counts(
     c: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -316,6 +349,17 @@ fn build_open_facts(
         .map_or((row.created_at.with_timezone(&Utc), None), |(at, from)| {
             (*at, *from)
         });
+    let words = match row.kind.as_str() {
+        "agent_join" => {
+            let space_id = row.space_id?;
+            let agent_id = row.requester_agent_id?;
+            join_approval_action(
+                context.agent_names.get(&agent_id)?,
+                context.space_names.get(&space_id)?,
+            )
+        }
+        _ => row.prompt.clone().unwrap_or_default(),
+    };
     let identical_open = if row.kind == "question" {
         context
             .identical_counts
@@ -329,7 +373,7 @@ fn build_open_facts(
         asker_agent_id: row.requester_agent_id,
         asker_person_id: row.requested_by,
         kind: row.kind.clone(),
-        words: row.prompt.clone().unwrap_or_default(),
+        words,
         options: option_labels(row),
         target_key,
         target_title,
