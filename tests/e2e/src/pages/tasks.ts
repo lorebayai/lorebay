@@ -257,12 +257,10 @@ export class TaskPage {
     );
   }
 
-  /** Expects the folded history to give the task's whole checkpoint count. */
+  /** Expects the History button to count every checkpoint of the task. */
   async expectCheckpointCount(count: number): Promise<void> {
     await expect(
-      this.page.getByRole("button", {
-        name: `History ${String(count)} checkpoints`,
-      }),
+      this.page.getByRole("button", { name: `History ${String(count)}` }),
     ).toBeVisible();
   }
 
