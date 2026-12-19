@@ -7,9 +7,9 @@ use anyhow::{Context, Result, ensure};
 use axum::http::{Extensions, HeaderMap};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, Caller, CallerError, CallerResolver, DeliveryAgentCheck, PersonalContextAccess,
-    PersonalContextAgentWriter, PersonalContextVendor, RequestAudience, ServerWords,
-    VerifiedDeliveryCaller,
+    ActorChannel, AgentIdentity, Caller, CallerError, CallerResolver, DeliveryAgentCheck,
+    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor, RequestAudience,
+    ServerWords, VerifiedDeliveryCaller,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -492,6 +492,19 @@ impl CallerResolver for SignInResolver {
             )
             .await
             .map_err(map_receipt_error)
+        })
+    }
+    fn verify_delivery_agent_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+        session: Option<&'a str>,
+        selection: DeliveryAgentCheck<'a>,
+    ) -> BoxFuture<'a, Result<AgentIdentity>> {
+        Box::pin(async move {
+            named_agents::verify_delivery_agent(transaction, caller, session, selection)
+                .await
+                .map_err(map_receipt_error)
         })
     }
     fn select_agent<'a>(

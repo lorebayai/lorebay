@@ -290,6 +290,16 @@ pub trait CallerResolver: Send + Sync {
     ) -> BoxFuture<'a, InterfaceResult<VerifiedDeliveryCaller>> {
         Box::pin(async { Err(CallerError::AgentNotFound.into()) })
     }
+    /// Checks the session's selected agent on an open transaction without locking the sign-in graph.
+    fn verify_delivery_agent_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _session: Option<&'a str>,
+        _selection: DeliveryAgentCheck<'a>,
+    ) -> BoxFuture<'a, InterfaceResult<AgentIdentity>> {
+        Box::pin(async { Err(CallerError::AgentNotFound.into()) })
+    }
     /// Checks whether the session has received the space's current admission Part 5 inside an open transaction.
     fn has_session_space_received_in_transaction<'a>(
         &'a self,
@@ -554,6 +564,18 @@ impl LibraryState {
     ) -> InterfaceResult<VerifiedDeliveryCaller> {
         self.caller
             .verify_delivery_caller_in_transaction(transaction, caller, session, selection)
+            .await
+    }
+
+    pub(crate) async fn verify_delivery_agent(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+        session: Option<&str>,
+        selection: DeliveryAgentCheck<'_>,
+    ) -> InterfaceResult<AgentIdentity> {
+        self.caller
+            .verify_delivery_agent_in_transaction(transaction, caller, session, selection)
             .await
     }
 

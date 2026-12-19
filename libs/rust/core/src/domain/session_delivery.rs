@@ -263,6 +263,13 @@ fn start_page() -> PageOptions {
     }
 }
 
+fn map_delivery_caller_error(error: anyhow::Error) -> DeliveryError {
+    match error.downcast::<CallerError>() {
+        Ok(caller_error) => DeliveryError::Caller(caller_error),
+        Err(error) => DeliveryError::Internal(error),
+    }
+}
+
 fn map_space_access_error(error: SpaceAccessError) -> DeliveryError {
     match error {
         SpaceAccessError::NotFound | SpaceAccessError::Tenant(TenantError::NotFound) => {
@@ -328,7 +335,9 @@ async fn read_delivery_snapshot(
                 if request.mode == DeliveryMode::Ordinary {
                     return Ok(Some(SnapshotOutcome::FastPath(None)));
                 }
-                let start = build_fast_path_start(state, handle, caller, ids, authorized).await?;
+                let start =
+                    build_fast_path_start(state, handle, caller, (request, ids), authorized)
+                        .await?;
                 return Ok(Some(SnapshotOutcome::FastPath(Some(
                     SessionDelivery::Start(Box::new(start)),
                 ))));
@@ -393,11 +402,19 @@ async fn build_fast_path_start(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    ids: DeliveryIds,
+    (request, ids): (&DeliveryRequest, DeliveryIds),
     authorized: super::space_access::AuthorizedSpace,
 ) -> Result<SessionStart, DeliveryError> {
     let tx = handle.transaction();
-    let agent = caller.agent.clone().ok_or(DeliveryError::NotFound)?;
+    let agent = state
+        .verify_delivery_agent(
+            tx,
+            caller,
+            request.session.as_deref(),
+            request.selection.as_check(),
+        )
+        .await
+        .map_err(map_delivery_caller_error)?;
     let person = PersonRepository::builder()
         .connection(tx)
         .build()
@@ -455,10 +472,7 @@ async fn run_delivery_write(
                     request.selection.as_check(),
                 )
                 .await
-                .map_err(|error| match error.downcast::<CallerError>() {
-                    Ok(caller_error) => DeliveryError::Caller(caller_error),
-                    Err(error) => DeliveryError::Internal(error),
-                })?;
+                .map_err(map_delivery_caller_error)?;
             verified_caller.agent = Some(verified.agent.clone());
             let Some(locked) =
                 lock_and_revalidate(state, write.transaction(), &verified_caller, ids, &plan)

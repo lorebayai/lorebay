@@ -8151,6 +8151,60 @@ async fn record_space_context_delivery_refuses_revoked_access() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn direct_delivery_refuses_agent_after_session_rebind() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+        let conn = connection(&auth, token(&person)?, "Workbench").await?;
+        let harbor = join_agent_id(&auth, &prompt, &conn, "Harbor").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let waiting =
+            join_new_agent(&auth, token(&conn)?, target, "Tern", StatusCode::ACCEPTED).await?;
+        let confirmed = confirm(&auth, token(&browser)?, &waiting, "connect").await?;
+        let tern = confirmed["join"]["agent"]["id"]
+            .as_str()
+            .context("tern ID")?;
+        let connected = agent_caller(&auth, token(&conn)?).await?;
+        lorebay_auth::bind_agent_session(&auth, &connected, &harbor, None).await?;
+        let harbor_caller = super::helpers::resolve_agent(&parts, token(&conn)?)
+            .await?
+            .context("resolved Harbor caller")?;
+        let deliver = || {
+            lorebay_core::deliver_session(
+                &auth.library,
+                &harbor_caller,
+                CallTarget::Space("team"),
+                lorebay_core::DeliveryRequest::builder()
+                    .mode(lorebay_core::DeliveryMode::Direct)
+                    .selection(lorebay_core::DeliveryAgentSource::Bound(harbor.clone()))
+                    .build(),
+            )
+        };
+        assert!(matches!(
+            deliver().await?,
+            Some(lorebay_core::SessionDelivery::Start(_))
+        ));
+        lorebay_auth::bind_agent_session(&auth, &connected, tern, None).await?;
+        let error = deliver()
+            .await
+            .expect_err("a session rebound to Tern must refuse Harbor's delivery");
+        assert!(matches!(
+            error,
+            lorebay_core::DeliveryError::Caller(lorebay_core::CallerError::AgentNotFound)
+        ));
+        Ok(())
+    })
+    .await
+}
+
 async fn link_second_sign_in(
     auth: &lorebay_auth::AuthState,
     person: &Value,

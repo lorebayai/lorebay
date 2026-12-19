@@ -326,7 +326,6 @@ pub(crate) async fn verify_delivery_caller_in_transaction(
         .agent_sign_in_id
         .as_deref()
         .ok_or(CallerError::AgentRequired)?;
-    let tenant = require_stored_id(&caller.tenant_id)?;
     let conn_id = require_stored_id(sign_in_id).map_err(|_| NamedAgentError::NotFound)?;
     let agent_caller = AgentCaller::builder()
         .tenant_id(caller.tenant_id.clone())
@@ -351,21 +350,25 @@ pub(crate) async fn verify_delivery_caller_in_transaction(
     {
         return Err(NamedAgentError::NotFound);
     }
-    let agent =
-        verify_delivery_agent(transaction, (tenant, conn_id), session, caller, selection).await?;
+    let agent = verify_delivery_agent(transaction, caller, session, selection).await?;
     Ok(VerifiedDeliveryCaller {
         agent,
         posts: sign_in.posts,
     })
 }
 
-async fn verify_delivery_agent(
+pub(crate) async fn verify_delivery_agent(
     transaction: &DatabaseTransaction,
-    (tenant, conn_id): (Uuid, Uuid),
-    session: Option<&str>,
     caller: &Caller,
+    session: Option<&str>,
     selection: DeliveryAgentCheck<'_>,
 ) -> Result<AgentIdentity, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let sign_in_id = caller
+        .agent_sign_in_id
+        .as_deref()
+        .ok_or(CallerError::AgentRequired)?;
+    let conn_id = require_stored_id(sign_in_id).map_err(|_| NamedAgentError::NotFound)?;
     let expected_id = caller
         .agent
         .as_ref()
