@@ -9,12 +9,25 @@ import {
   ink,
   type Block,
   type Doc,
+  type Text,
 } from "@lorebay/ui/result-reader";
 import { ArrowLeftRight, Check, ChevronDown } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import type { TaskView } from "./use-task";
 import { resultChoices } from "./version-switcher";
 import css from "./compare-view.module.css";
+
+type Pair = readonly [number, number];
+
+interface AvailableDoc {
+  doc: Doc;
+  pair: Pair;
+}
+
+interface PickerVersion {
+  version: number;
+  reason?: string;
+}
 
 function foldWords(blocks: readonly Block[]) {
   const numbers = blocks.flatMap((block) =>
@@ -27,6 +40,46 @@ function foldWords(blocks: readonly Block[]) {
   return `Answers ${String(first)} to ${String(last)}, same as before`;
 }
 
+function normalPair(pair: Pair): Pair {
+  return pair[0] <= pair[1] ? pair : [pair[1], pair[0]];
+}
+
+function reverseDoc(doc: Doc): Doc {
+  const flip = (text: Text): Text =>
+    typeof text === "string"
+      ? text
+      : text.map((run) =>
+          typeof run === "string" ? run : { was: run.now, now: run.was },
+        );
+  const reverseBlock = (block: Block): Block => {
+    switch (block.kind) {
+      case "table":
+        return { ...block, rows: block.rows.map((row) => row.map(flip)) };
+      case "list":
+        return { ...block, items: block.items.map(flip) };
+      case "title":
+      case "heading":
+      case "button":
+        return block;
+      default:
+        return { ...block, text: flip(block.text) };
+    }
+  };
+  return { ...doc, pages: doc.pages.map((page) => page.map(reverseBlock)) };
+}
+
+function initialPair(available: readonly AvailableDoc[], latest: number): Pair {
+  const wanted: Pair = [Math.max(1, latest - 1), latest];
+  const exact = available.find(
+    ({ pair }) => pair[0] === wanted[0] && pair[1] === wanted[1],
+  );
+  if (exact) return exact.pair;
+  const newest = [...available].sort(
+    (a, b) => b.pair[1] - a.pair[1] || b.pair[0] - a.pair[0],
+  )[0];
+  return newest?.pair ?? wanted;
+}
+
 function VersionPicker({
   label,
   value,
@@ -35,7 +88,7 @@ function VersionPicker({
 }: {
   label: string;
   value: number;
-  versions: readonly number[];
+  versions: readonly PickerVersion[];
   onPick: (version: number) => void;
 }) {
   return (
@@ -52,15 +105,19 @@ function VersionPicker({
         }
       />
       <MenuContent aria-label={label} variant="view">
-        {versions.map((version) => (
+        {versions.map(({ version, reason }) => (
           <MenuItem
             key={version}
+            disabled={Boolean(reason)}
             onSelect={() => {
               onPick(version);
             }}
           >
             <span className={css.pickerItem}>
-              <span>Version {String(version)}</span>
+              <span className={css.pickerWords}>
+                <span>Version {String(version)}</span>
+                {reason && <span className={css.pickerReason}>{reason}</span>}
+              </span>
               {version === value && <Icon icon={Check} />}
             </span>
           </MenuItem>
@@ -169,26 +226,82 @@ function UnchangedRun({
 /** Two result versions side by side on a wide area, and as one inline difference on a narrow one. */
 export function CompareView({
   view,
-  doc,
+  docs,
   onDone,
 }: {
   view: TaskView;
-  doc: Doc;
+  docs: readonly Doc[];
   onDone: () => void;
 }) {
   const latest = view.latestVersion ?? view.version;
-  const [older, setOlder] = useState(Math.max(1, latest - 1));
-  const [newer, setNewer] = useState(latest);
+  const fallbackPair: Pair =
+    view.version > 1 ? [view.version - 1, view.version] : [1, 2];
+  const available = docs.map((doc) => ({
+    doc,
+    pair: normalPair(doc.pair ?? fallbackPair),
+  }));
+  const [pair, setPair] = useState<Pair>(() => initialPair(available, latest));
+  const [older, newer] = pair;
   const root = useRef<HTMLDivElement>(null);
   const choices = resultChoices(view);
   const versions = [
-    ...new Set(
-      choices.length
-        ? choices.map(({ version }) => version).filter((v) => v > 0)
-        : Array.from({ length: Math.max(1, latest) }, (_, index) => index + 1),
-    ),
+    ...new Set([
+      ...(choices.length
+        ? choices.map(({ version }) => version).filter((version) => version > 0)
+        : Array.from({ length: Math.max(1, latest) }, (_, index) => index + 1)),
+      ...available.flatMap(({ pair: [from, to] }) => [from, to]),
+    ]),
   ].sort((a, b) => b - a);
-  const blocks = doc.pages.flat();
+  const pairVersions = new Set(
+    available.flatMap(({ pair: [from, to] }) => [from, to]),
+  );
+  const pickerVersions = versions.map((version) => ({
+    version,
+    reason: pairVersions.has(version) ? undefined : "No text to compare",
+  }));
+
+  function findMatch(olderVersion: number, newerVersion: number) {
+    for (const entry of available) {
+      const [from, to] = entry.pair;
+      if (from === olderVersion && to === newerVersion)
+        return { ...entry, reversed: false };
+      if (from === newerVersion && to === olderVersion)
+        return { ...entry, reversed: true };
+    }
+    return undefined;
+  }
+
+  function otherInPair(version: number, near: number) {
+    return available
+      .filter(({ pair: [from, to] }) => from === version || to === version)
+      .map(({ pair: [from, to] }) => (from === version ? to : from))
+      .sort((a, b) => Math.abs(a - near) - Math.abs(b - near))[0];
+  }
+
+  function pickVersion(side: "older" | "newer", version: number) {
+    const counterpart = side === "older" ? newer : older;
+    if (version === counterpart) {
+      setPair([newer, older]);
+      return;
+    }
+    const direct =
+      side === "older" ? findMatch(version, newer) : findMatch(older, version);
+    if (direct) {
+      setPair(side === "older" ? [version, newer] : [older, version]);
+      return;
+    }
+    const other = otherInPair(version, counterpart);
+    if (other === undefined) return;
+    setPair(side === "older" ? [version, other] : [other, version]);
+  }
+
+  const active = findMatch(older, newer);
+  const activeDoc = active
+    ? active.reversed
+      ? reverseDoc(active.doc)
+      : active.doc
+    : undefined;
+  const blocks = activeDoc?.pages.flat() ?? [];
   const changes = blocks.filter(blockChanged).length;
   const rows: (
     { kind: "changed"; block: Block } | { kind: "same"; blocks: Block[] }
@@ -205,24 +318,6 @@ export function CompareView({
     } else same.push(block);
   }
   flush();
-
-  function pickOlder(version: number) {
-    if (version === newer) {
-      setOlder(newer);
-      setNewer(older);
-      return;
-    }
-    setOlder(version);
-  }
-
-  function pickNewer(version: number) {
-    if (version === older) {
-      setNewer(older);
-      setOlder(newer);
-      return;
-    }
-    setNewer(version);
-  }
 
   function go(direction: -1 | 1) {
     const rows = Array.from(
@@ -252,23 +347,26 @@ export function CompareView({
           <VersionPicker
             label="Older version"
             value={older}
-            versions={versions}
-            onPick={pickOlder}
+            versions={pickerVersions}
+            onPick={(version) => {
+              pickVersion("older", version);
+            }}
           />
           <IconButton
             label="Swap versions"
             icon={ArrowLeftRight}
             size={view.phone ? "touch" : "md"}
             onClick={() => {
-              setOlder(newer);
-              setNewer(older);
+              setPair([newer, older]);
             }}
           />
           <VersionPicker
             label="Newer version"
             value={newer}
-            versions={versions}
-            onPick={pickNewer}
+            versions={pickerVersions}
+            onPick={(version) => {
+              pickVersion("newer", version);
+            }}
           />
         </div>
         <span className={css.count} aria-live="polite">
@@ -304,26 +402,32 @@ export function CompareView({
           </Button>
         </div>
       </div>
-      <div className={[ink, css.rows].filter(Boolean).join(" ")}>
-        {rows.map((row, index) =>
-          row.kind === "changed" ? (
-            <BlockCells
-              key={row.block.id}
-              block={row.block}
-              older={older}
-              newer={newer}
-              changes
-            />
-          ) : (
-            <UnchangedRun
-              key={`${row.blocks[0]?.id ?? "same"}-${String(index)}`}
-              blocks={row.blocks}
-              older={older}
-              newer={newer}
-            />
-          ),
-        )}
-      </div>
+      {activeDoc ? (
+        <div className={[ink, css.rows].filter(Boolean).join(" ")}>
+          {rows.map((row, index) =>
+            row.kind === "changed" ? (
+              <BlockCells
+                key={row.block.id}
+                block={row.block}
+                older={older}
+                newer={newer}
+                changes
+              />
+            ) : (
+              <UnchangedRun
+                key={`${row.blocks[0]?.id ?? "same"}-${String(index)}`}
+                blocks={row.blocks}
+                older={older}
+                newer={newer}
+              />
+            ),
+          )}
+        </div>
+      ) : (
+        <p className={css.empty}>
+          This version pair has no rendered comparison.
+        </p>
+      )}
     </section>
   );
 }

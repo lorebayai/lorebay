@@ -43,6 +43,23 @@
   inline-size: 100%;
 }
 
+.pickerWords {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.pickerReason {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.empty {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
 .rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

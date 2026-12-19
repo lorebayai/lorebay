@@ -274,6 +274,9 @@ export function ResultPage({ view }: { view: TaskView }) {
   const earlier = view.version < latest;
   const compareDoc =
     item?.doc ?? view.documents.find((doc) => !doc.singleVersion);
+  const compareDocs = compareDoc
+    ? view.documents.filter(({ id }) => id === compareDoc.id)
+    : [];
   const choices = resultChoices(view);
   const hasSwitcher = choices.length > 1;
   const canCompare =
@@ -365,7 +368,7 @@ export function ResultPage({ view }: { view: TaskView }) {
     view.compareOpen && compareDoc ? (
       <CompareView
         view={view}
-        doc={compareDoc}
+        docs={compareDocs.length ? compareDocs : [compareDoc]}
         onDone={() => {
           view.closeCompare();
         }}

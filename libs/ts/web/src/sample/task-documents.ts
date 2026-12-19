@@ -4,6 +4,7 @@ export const faq: Doc = {
   id: "faq",
   name: "crew-faq.md",
   title: "Crew FAQ",
+  pair: [1, 2],
   pages: [
     [
       { id: "title", kind: "title", text: "Crew FAQ" },
@@ -126,6 +127,7 @@ export const launchEmail: Doc = {
   id: "launch",
   name: "launch-email.md",
   title: "Launch email",
+  pair: [1, 2],
   pages: [
     [
       { id: "to", kind: "field", label: "To", text: "Teams on Starter" },
@@ -169,6 +171,7 @@ export const fleetEmail: Doc = {
   id: "fleet",
   name: "fleet-email.md",
   title: "Fleet email",
+  pair: [1, 2],
   pages: [
     [
       {

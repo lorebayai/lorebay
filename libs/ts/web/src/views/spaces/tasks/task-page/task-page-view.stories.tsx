@@ -91,6 +91,38 @@ export const CompareTwoVersions: Story = {
     await expect(
       view.getByRole("button", { name: "Newer version: Version 2" }),
     ).toBeVisible();
+    const olderColumn = await view.findByRole("region", {
+      name: "Older version table, scrolls sideways",
+    });
+    const newerColumn = await view.findByRole("region", {
+      name: "Newer version table, scrolls sideways",
+    });
+    await waitFor(async () => {
+      await expect(olderColumn.querySelector("del")?.textContent).toContain(
+        "20",
+      );
+      await expect(newerColumn.querySelector("ins")?.textContent).toContain(
+        "25",
+      );
+    });
+    await userEvent.click(view.getByRole("button", { name: "Swap versions" }));
+    await expect(
+      view.getByRole("button", { name: "Older version: Version 2" }),
+    ).toBeVisible();
+    await expect(
+      view.getByRole("button", { name: "Newer version: Version 1" }),
+    ).toBeVisible();
+    await expect(view.getByText("3 changes")).toBeVisible();
+    await waitFor(async () => {
+      await expect(olderColumn.querySelector("del")?.textContent).toContain(
+        "25",
+      );
+      await expect(olderColumn.querySelector("ins")).toBeNull();
+      await expect(newerColumn.querySelector("ins")?.textContent).toContain(
+        "20",
+      );
+      await expect(newerColumn.querySelector("del")).toBeNull();
+    });
   },
 };
 
