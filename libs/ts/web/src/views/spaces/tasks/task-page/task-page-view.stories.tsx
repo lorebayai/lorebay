@@ -169,7 +169,9 @@ export const CompareAsksCounter: Story = {
       const reader = await view.findByRole("region", {
         name: "crew-faq.md",
       });
-      const ask = reader.querySelector<HTMLElement>('[data-block="a4"]');
+      const ask = reader.querySelector<HTMLElement>(
+        '[data-block="a4"] [data-block-passage]',
+      );
       await expect(
         view.queryByRole("region", { name: "Compare versions" }),
       ).not.toBeInTheDocument();
