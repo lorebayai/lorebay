@@ -350,13 +350,15 @@ export function MyAgentsClient({
       reader: viewerId,
     });
     modelsByAgent.set(agentId, model);
-    modelsById.set(model.request.id, model);
+    modelsById.set(model.id, model);
   }
   const liveRecords = roster.liveItems.map((item) => {
     const record = agentRow(item, formatOptions).record;
     if (item.status !== "waiting_on_you") return record;
     const model = modelsByAgent.get(item.id);
-    return model ? { ...record, request: model.request } : record;
+    return model
+      ? { ...record, request: { ...model.request, id: model.id } }
+      : record;
   });
   const effectiveSelection =
     selection?.kind === "request" && !modelsById.has(selection.id)
