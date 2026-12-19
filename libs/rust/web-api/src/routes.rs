@@ -8,6 +8,11 @@ use crate::{
 
 /// Exports API paths relative to the host's API prefix, without a fallback.
 pub fn routes<S: WebApiState>() -> Router<S> {
+    gated_routes().merge(personal_context_routes())
+}
+
+/// Exports the surface-gated Web API paths relative to the host's API prefix.
+pub fn gated_routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .merge(namespaces::routes())
         .merge(spaces::routes())
@@ -16,5 +21,9 @@ pub fn routes<S: WebApiState>() -> Router<S> {
         .merge(knowledge::routes())
         .merge(person_requests::routes())
         .layer(idempotency_layer())
-        .merge(personal_context::routes())
+}
+
+/// Exports the ungated Personal context paths relative to the host's API prefix.
+pub fn personal_context_routes<S: WebApiState>() -> Router<S> {
+    personal_context::routes()
 }

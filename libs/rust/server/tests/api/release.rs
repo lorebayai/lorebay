@@ -1664,6 +1664,12 @@ get /v1/namespaces/{namespace}/spaces/{space}/members web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/members web_api public
 delete /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
 patch /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/personal-context - public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context - public
+delete /v1/namespaces/{namespace}/spaces/{space}/personal-context - public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals - public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve - public
+post /v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline - public
 get /v1/namespaces/{namespace}/spaces/{space}/requests web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/ask web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval web_api public

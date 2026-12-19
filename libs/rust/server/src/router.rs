@@ -4,9 +4,10 @@ use std::sync::atomic::AtomicBool;
 
 use axum::Router;
 use axum::extract::Request;
-use axum::http::{StatusCode, Uri};
-use axum::middleware::map_response;
-use axum::response::IntoResponse;
+use axum::http::header::{CACHE_CONTROL, ETAG};
+use axum::http::{HeaderValue, StatusCode, Uri};
+use axum::middleware::{Next, from_fn, map_response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
 use lorebay_http::{
@@ -16,7 +17,7 @@ use lorebay_http::{
 use lorebay_jobs::ProcessRole;
 use lorebay_problem::{ExitCodes, Problem};
 use lorebay_types::Surface;
-use lorebay_web_api::{WebApiState, file_routes};
+use lorebay_web_api::{WebApiState, file_routes, gated_routes, personal_context_routes};
 use tower::{ServiceExt, service_fn};
 use url::Url;
 
@@ -54,8 +55,8 @@ impl Routers {
             )
             .with_state(state.clone());
         Self {
-            public: finish(problems(public, &state), ready.clone()),
-            internal: finish(
+            public: private_headers(finish(problems(public, &state), ready.clone())),
+            internal: private_headers(finish(
                 problems(
                     listener(
                         application(if roles.contains(&ProcessRole::Serve) {
@@ -70,7 +71,7 @@ impl Routers {
                     &state,
                 ),
                 ready,
-            ),
+            )),
             render: problems(
                 listener(
                     application(
@@ -314,6 +315,7 @@ fn branches(
 
 fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut v1 = web_api_routes(state, listener)
+        .merge(personal_context_routes())
         .merge(discovery::routes())
         .merge(gate(
             Router::new().route(
@@ -344,7 +346,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut routes = lorebay_auth::routes()
-        .merge(lorebay_web_api::routes())
+        .merge(gated_routes())
         .merge(file_routes())
         .merge(previews::operation_routes(state))
         .merge(gate(
@@ -428,6 +430,26 @@ fn transport(state: &AppState) -> Router<AppState> {
         MCP_SURFACE,
         Some(MCP_SURFACE),
     )
+}
+
+fn private_headers(router: Router) -> Router {
+    router.layer(from_fn(private_headers_on_personal_context))
+}
+
+async fn private_headers_on_personal_context(request: Request, next: Next) -> Response {
+    let private = request
+        .uri()
+        .path()
+        .split('/')
+        .any(|segment| segment == "personal-context");
+    let mut response = next.run(request).await;
+    if private {
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        response.headers_mut().remove(ETAG);
+    }
+    response
 }
 
 fn listener(router: Router, kind: ListenerKind, http: &Config, proxy: Option<WebProxy>) -> Router {
