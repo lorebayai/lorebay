@@ -15,7 +15,8 @@ import {
 } from "./review-bar";
 import { TaskLink } from "./frame";
 import { ChecksSummary } from "./tested-popover";
-import { TitleTools, VersionSelect } from "./title-tools";
+import { TitleTools } from "./title-tools";
+import { VersionSwitcher } from "./version-switcher";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -137,7 +138,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
               <Name name={scene.agent} />
             </span>
           )}
-          <VersionSelect view={view} />
+          <VersionSwitcher view={view} />
           {isResultPage(view) && !showsReviewDock(view) && (
             <ChecksSummary view={view} />
           )}

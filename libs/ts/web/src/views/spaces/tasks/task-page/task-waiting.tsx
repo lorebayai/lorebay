@@ -576,6 +576,27 @@ export function Side({
   );
 }
 
+/** The review bar's content, shared by the phone dock and the side panel's foot. */
+export function ReviewDockBody({ view }: { view: TaskView }) {
+  return (
+    <div className={css.reviewDockBody}>
+      <p className={css.reviewDockLabel}>Waiting on you</p>
+      <div className={css.reviewDockActions}>
+        <AsksCount view={view} />
+        <ChecksSummary view={view} />
+        <Button
+          variant="primary"
+          size={view.phone ? "touch" : "md"}
+          data-review-open=""
+          onClick={view.openReview}
+        >
+          Review
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** The phone dock while a result's review waits on the reader. */
 export function ReviewDock({ view }: { view: TaskView }) {
   if (!showsReviewDock(view)) return null;
@@ -586,21 +607,7 @@ export function ReviewDock({ view }: { view: TaskView }) {
       label="Waiting on you"
       className={css.reviewDock}
     >
-      <div className={css.reviewDockBody}>
-        <p className={css.reviewDockLabel}>Waiting on you</p>
-        <div className={css.reviewDockActions}>
-          <AsksCount view={view} />
-          <ChecksSummary view={view} />
-          <Button
-            variant="primary"
-            size="touch"
-            data-review-open=""
-            onClick={view.openReview}
-          >
-            Review
-          </Button>
-        </div>
-      </div>
+      <ReviewDockBody view={view} />
     </Dock>
   );
 }

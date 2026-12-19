@@ -188,12 +188,26 @@ function mergeResultRows(
   return [...byVersion.values()].sort((a, b) => b.version - a.version);
 }
 
-export function resultChoices(task: TaskDetail): ResultChoice[] {
+function choiceDate(at: string): string | undefined {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+export function resultChoices(
+  task: TaskDetail,
+  rows: readonly TaskResultVersion[] = [],
+): ResultChoice[] {
   if (task.state === "planned" || task.result_version === 0) return [];
   const saved: ResultChoice[] = Array.from(
     { length: task.result_version },
     (_, index) => {
       const version = task.result_version - index;
+      const row = rows.find(({ version: loaded }) => loaded === version);
       return {
         key: `saved:${String(version)}`,
         label:
@@ -203,6 +217,9 @@ export function resultChoices(task: TaskDetail): ResultChoice[] {
         version,
         attempt: version,
         kind: "saved",
+        ...(row?.review_words
+          ? { review: row.review_words, date: choiceDate(row.created_at) }
+          : {}),
       };
     },
   );
@@ -228,7 +245,6 @@ export function useResultVersions(
 ) {
   const newest = task.result_version;
   const scope = `${task.task_id}:${String(newest)}`;
-  const choices = resultChoices(task);
   const [chosen, setChosen] = useState<number>();
   const [read, setRead] = useState<ResultsRead>({
     scope: task.task_id,
@@ -236,6 +252,7 @@ export function useResultVersions(
     firstLoaded: false,
     stale: false,
   });
+  const choices = resultChoices(task, read.rows);
   const [loading, setLoading] = useState<number>();
   const [failure, setFailure] = useState<{ version: number; words: string }>();
   const [moreStatus, setMoreStatus] = useState<"idle" | "loading" | "failed">(

@@ -1,0 +1,134 @@
+.compare {
+  container: compare / inline-size;
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  align-items: center;
+  min-inline-size: 0;
+  padding-block-end: var(--space-sm);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.pair {
+  display: inline-flex;
+  gap: var(--space-3xs);
+  align-items: center;
+}
+
+.count {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.actions {
+  display: inline-flex;
+  gap: var(--space-3xs);
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.pickerItem {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+}
+
+.pickerWords {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.pickerReason {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.empty {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.context,
+.row {
+  min-inline-size: 0;
+  scroll-margin-block-start: 16px;
+}
+
+.context {
+  grid-column: 1 / -1;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.older,
+.newer,
+.inline {
+  min-inline-size: 0;
+}
+
+.older,
+.newer {
+  display: none;
+}
+
+.inline {
+  display: block;
+}
+
+.foldRow {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
+.foldRow > :global(button) {
+  inline-size: 100%;
+}
+
+@container compare (width > 560px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: var(--space-lg);
+  }
+
+  .older,
+  .newer {
+    display: block;
+  }
+
+  .inline {
+    display: none;
+  }
+
+  .rows {
+    gap: var(--space-lg);
+  }
+}
+
+@container compare (width <= 560px) {
+  .actions {
+    margin-inline-start: 0;
+  }
+}

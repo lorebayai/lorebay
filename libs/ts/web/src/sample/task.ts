@@ -166,6 +166,13 @@ const baseVariants = {
     why: "Harbor says “The draft FAQ and both launch emails are ready for a first review.”",
     ask: { ...review, id: "review-v1" },
   },
+  "earlier-version": {
+    ...scenes.review,
+    headline:
+      "The draft FAQ and both launch emails are ready for a first review.",
+    why: "Harbor says “The draft FAQ and both launch emails are ready for a first review.”",
+    ask: { ...review, id: "review-earlier" },
+  },
   "files-first": {
     ...scenes.review,
     headline: "The FAQ covers plan limits and support for the help center.",
@@ -913,8 +920,10 @@ function baseTaskSample(
     filesKey !== state && Object.hasOwn(fileStates, filesKey)
       ? (filesKey as FileState)
       : undefined;
+  const earlier = state === "earlier-version";
   const firstVersion =
     state === "review-v1" ||
+    earlier ||
     fileState === "first" ||
     (state === "stale" && !versionSeen);
   const returned = state.startsWith("returned") || fileState === "returned";
@@ -981,6 +990,30 @@ function baseTaskSample(
     };
   }
   const delivered = scene.kind === "delivered";
+  const resultChoices =
+    earlier ||
+    (!firstVersion && !noFiles && !delivered && scene.kind === "result")
+      ? [
+          {
+            key: "saved:2",
+            label: "Version 2",
+            version: 2,
+            attempt: 2,
+            kind: "saved" as const,
+            review: "to review",
+            date: "Nov 24",
+          },
+          {
+            key: "saved:1",
+            label: "Version 1",
+            version: 1,
+            attempt: 1,
+            kind: "saved" as const,
+            review: "returned",
+            date: "Nov 20",
+          },
+        ]
+      : undefined;
   const availability =
     (
       ["loading", "no-access", "not-found", "read-only", "offline"] as const
@@ -993,6 +1026,8 @@ function baseTaskSample(
     scene,
     device: phone ? "phone" : "desktop",
     version: firstVersion || delivered || fileState === "none" ? 1 : 2,
+    latestVersion: earlier ? 2 : undefined,
+    resultChoices,
     availability,
     long,
     taskRecord: taskRecordFor(scene),

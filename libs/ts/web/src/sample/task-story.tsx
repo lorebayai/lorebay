@@ -714,9 +714,13 @@ function TaskState({
   const served = Object.hasOwn(servedScenes, state);
   const [resultFile, setResultFile] = useState<string>();
   const [version, setVersion] = useState<number>(sample.version);
-  const [selectedChoice, setSelectedChoice] = useState<string>(
-    sample.resultChoices?.[0]?.key ?? "",
-  );
+  const [selectedChoice, setSelectedChoice] = useState<string>(() => {
+    const choices = sample.resultChoices ?? [];
+    return (
+      (choices.find(({ version }) => version === sample.version) ?? choices[0])
+        ?.key ?? ""
+    );
+  });
   const servedSnapshot = served
     ? servedChoiceSnapshot(state, selectedChoice)
     : undefined;
@@ -1305,6 +1309,9 @@ function TaskState({
         setServedSceneOverride(undefined);
         setDecidedNow(false);
         setVersion(next);
+        const choices = servedChoicesOverride ?? sample.resultChoices;
+        const match = choices?.find(({ version }) => version === next);
+        if (match) setSelectedChoice(match.key);
       }}
       chapter={chapter}
       onChapterChange={setChapter}
@@ -1380,6 +1387,7 @@ function TaskState({
       latestVersion={
         servedLatestVersion ??
         record?.task.version ??
+        sample.latestVersion ??
         (sample.stale ? 2 : sample.version)
       }
       staleFromVersion={
@@ -1478,6 +1486,8 @@ function TaskState({
                 version: 2,
                 attempt: 2,
                 kind: "saved",
+                review: "to review",
+                date: "Nov 25",
               },
               {
                 key: "saved:1",
@@ -1485,6 +1495,8 @@ function TaskState({
                 version: 1,
                 attempt: 1,
                 kind: "saved",
+                review: "returned",
+                date: "Nov 24",
               },
             ]);
             setSelectedChoice("saved:1");

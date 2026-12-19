@@ -224,3 +224,68 @@
     gap: var(--space-xs);
   }
 }
+
+.asked {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  background: var(--color-surface-raised);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.askedTitle {
+  margin: 0;
+  font: var(--type-label-button);
+}
+
+.askedList {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.askedItem {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.askedPassage {
+  font: var(--type-label-button);
+}
+
+.askCard {
+  display: grid;
+  gap: var(--space-3xs);
+  padding: var(--space-xs) var(--space-sm);
+  font: var(--type-body-sm);
+  background: var(--color-surface);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-control);
+}
+
+.askCard strong {
+  font: var(--type-label-button);
+}
+
+.askCard q {
+  display: block;
+}
+
+.askedChecks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.askedChecks > :first-child {
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+}

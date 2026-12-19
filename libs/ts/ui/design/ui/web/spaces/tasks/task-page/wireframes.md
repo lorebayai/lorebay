@@ -124,6 +124,24 @@ The task menu opens as a phone sheet holding History, copy link, cancel and ever
 
 Story: Phone · the task menu.
 
+## Versions
+
+The version switcher sits at the end of the files row on a computer, after Changes | Whole file and before Compare. It is named `Version N` and opens a popover of version rows newest first. Each row is bold `Version N` over `attempt N · review state · date`, with a check on the row on screen. Moving to an earlier version shows a neutral notice above the result, `Reading version 1 · version 2 is the latest`, with a ghost `Back to version 2`; Check this stays available only on the latest version.
+
+Story: Versions.
+
+## Phone, versions
+
+On a phone the version switcher sits in the facts line beside the agent and checks summary. It opens a sheet of the same version rows, ending with the `Show changes` switch (bound to the Changes mode) and a full-width `Compare version 1 and 2` action.
+
+Story: Phone · versions.
+
+## Compare two versions
+
+Compare opens in place of the result with a toolbar in flow above the text: `[Version 1 ▾] ⇄ [Version 2 ▾]` · `3 changes` · Previous · Next · Done. Previous and Next move to the next changed row, both columns at once. At more than 560px the comparison runs in two aligned columns, older beside newer, with unchanged runs folded across both columns; at 560px or less it falls back to one inline difference. Done returns to the result.
+
+Story: Compare two versions.
+
 ## Phone, a wide table
 
 A table wider than the screen scrolls inside its own frame and fades at the edge where more of it follows.
@@ -132,19 +150,19 @@ Story: A done task with a Markdown result on a phone.
 
 ## Review as a Viewer
 
-A Viewer sees the full result, attempt context, standing review state, and every saved check outcome with links and notes across page, panel, and phone without Check this or verdict controls.
+A Viewer sees the full result, attempt context, standing review state, and every saved check outcome with links and notes across page, panel, and phone without Check this or verdict controls. The version switcher remains available, and an earlier version carries the reading notice with a way back to the latest.
 
 Story: Review as a Viewer.
 
 ## Compare attempts
 
-Switching between saved versions updates the selected attempt, maker, time, deliverables, Details, Tested outcomes, standing review state, and earlier verdicts together, and lets two agents on separate attempts be compared cleanly.
+The version switcher lists saved versions newest first with each attempt’s review state and date. Switching between saved versions updates the selected attempt, maker, time, deliverables, Details, Tested outcomes, standing review state, and earlier verdicts together, and lets two agents on separate attempts be compared cleanly. On an earlier version the notice names the latest version and offers `Back to version N`.
 
 Story: Compare attempts.
 
 ## A new attempt in progress
 
-When rework is underway, Attempt 2 shows the return reason and tag beside the active workspace while the selector lets readers inspect Version 1 and record checks on the latest saved result without replacing it with the live draft.
+When rework is underway, Attempt 2 shows the return reason and tag beside the active workspace while the version switcher names the current attempt and lists Version 1 so readers can inspect it and record checks on the latest saved result without replacing it with the live draft.
 
 Story: A new attempt in progress.
 
@@ -168,6 +186,6 @@ Story: Someone else decided.
 
 ## A newer result arrived
 
-If a newer result version arrived while reading an older version, attempting to decide preserves the server’s version sentence and offers `Review version N` (`Review latest version`) without silently replaying the verdict onto the newer result.
+If a newer result version arrived while reading an older version, the reading notice names the latest version and offers a way back, and attempting to decide preserves the server’s version sentence and offers `Review version N` (`Review latest version`) without silently replaying the verdict onto the newer result. Opening the review sheet returns to the latest version.
 
 Story: A newer result arrived.

@@ -1625,6 +1625,8 @@ export function servedResultChoices(state: string) {
         version: 2,
         attempt: 2,
         kind: "saved" as const,
+        review: "to review",
+        date: "Nov 25",
       },
       {
         key: "saved:1",
@@ -1632,6 +1634,8 @@ export function servedResultChoices(state: string) {
         version: 1,
         attempt: 1,
         kind: "saved" as const,
+        review: "returned",
+        date: "Nov 24",
       },
     ];
   }
@@ -1650,6 +1654,8 @@ export function servedResultChoices(state: string) {
         version: 1,
         attempt: 1,
         kind: "saved" as const,
+        review: "returned",
+        date: "Nov 24",
       },
     ];
   }

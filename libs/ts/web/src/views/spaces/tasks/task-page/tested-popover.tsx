@@ -455,10 +455,12 @@ function OutcomeEntry({
 function Evidence({
   item,
   view,
+  latest,
   onOpenEvidence,
 }: {
   item: Tested;
   view: TaskView;
+  latest: boolean;
   onOpenEvidence?: (file: FileRecord) => void;
 }) {
   const scope = useContext(TaskNavigation);
@@ -485,7 +487,7 @@ function Evidence({
         className={css.evidence}
         onClick={() => {
           if (onOpenEvidence) onOpenEvidence(file);
-          else view.openFilePreview(file.id);
+          else view.openResultFile(file);
         }}
       >
         <Icon icon={FileText} /> {evidence}
@@ -547,7 +549,7 @@ function Evidence({
         </ul>
       )}
       <WhenAppeared view={view} id={item.id} />
-      {view.canCheck && (
+      {view.canCheck && latest && (
         <CheckThis
           key={`${view.taskId}:${String(view.version)}:${item.id}`}
           item={item}
@@ -565,6 +567,7 @@ export function TestedRows({
   view: TaskView;
   onOpenEvidence?: (file: FileRecord) => void;
 }) {
+  const latest = view.version === view.latestVersion;
   const [open, setOpen] = useState<string | null>(() =>
     view.initialTestedRow
       ? `${view.taskId}:${String(view.version)}:${view.initialTestedRow}`
@@ -592,7 +595,12 @@ export function TestedRows({
               setOpen(open === rowKey ? null : rowKey);
             }}
           >
-            <Evidence item={item} view={view} onOpenEvidence={onOpenEvidence} />
+            <Evidence
+              item={item}
+              view={view}
+              latest={latest}
+              onOpenEvidence={onOpenEvidence}
+            />
           </Row>
         );
       })}
@@ -673,7 +681,7 @@ export function ChecksSummary({
   }
   const openEvidence = (file: FileRecord) => {
     setOpen(false);
-    view.openFilePreview(file.id);
+    view.openResultFile(file);
   };
   const summary = (
     <span className={tested.body}>

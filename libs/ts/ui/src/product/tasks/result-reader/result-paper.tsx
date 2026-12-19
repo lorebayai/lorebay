@@ -46,10 +46,12 @@ export function Words({
   text,
   changes,
   version = 2,
+  side,
 }: {
   text: Text;
   changes?: boolean;
   version?: number;
+  side?: "older" | "newer";
 }) {
   if (typeof text === "string") return inlineWords(text);
   return (
@@ -57,12 +59,28 @@ export function Words({
       {text.map((run, index) => {
         if (typeof run === "string")
           return <Fragment key={index}>{inlineWords(run)}</Fragment>;
-        if (!changes)
+        if (!changes) {
+          const earlier = side === undefined ? version === 1 : side === "older";
           return (
             <Fragment key={index}>
-              {inlineWords((version === 1 ? run.was : run.now) ?? "")}
+              {inlineWords((earlier ? run.was : run.now) ?? "")}
             </Fragment>
           );
+        }
+        if (side) {
+          const words = side === "older" ? run.was : run.now;
+          if (!words) return null;
+          return (
+            <Fragment key={index}>
+              <DiffMark
+                kind={side === "older" ? "removal" : "addition"}
+                variant="passage"
+              >
+                {words}
+              </DiffMark>
+            </Fragment>
+          );
+        }
         return (
           <Fragment key={index}>
             {run.was && (
@@ -84,7 +102,13 @@ export function Words({
 }
 
 /** A table that scrolls sideways, fading the edge where more of it follows. */
-function TableFrame({ children }: { children: ReactNode }) {
+function TableFrame({
+  children,
+  label = "Table, scrolls sideways",
+}: {
+  children: ReactNode;
+  label?: string;
+}) {
   const frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = frame.current;
@@ -108,7 +132,7 @@ function TableFrame({ children }: { children: ReactNode }) {
       className={css.tableScroll}
       tabIndex={0}
       role="region"
-      aria-label="Table, scrolls sideways"
+      aria-label={label}
     >
       {children}
     </div>
@@ -120,12 +144,14 @@ export function BlockView({
   changes,
   marked,
   version,
+  side,
   answerLevel = 4,
 }: {
   block: Block;
   changes?: boolean;
   marked?: boolean;
   version?: number;
+  side?: "older" | "newer";
   answerLevel?: 3 | 4;
 }) {
   const AnswerHeading = answerLevel === 4 ? "h4" : "h3";
@@ -135,14 +161,27 @@ export function BlockView({
     case "lead":
       return (
         <p className={css.lead}>
-          <Words text={block.text} changes={changes} version={version} />
+          <Words
+            text={block.text}
+            changes={changes}
+            version={version}
+            side={side}
+          />
         </p>
       );
     case "heading":
       return <h3 className={css.heading}>{block.text}</h3>;
     case "table":
       return (
-        <TableFrame>
+        <TableFrame
+          label={
+            side === "older"
+              ? "Older version table, scrolls sideways"
+              : side === "newer"
+                ? "Newer version table, scrolls sideways"
+                : undefined
+          }
+        >
           <table className={css.table}>
             <thead>
               <tr>
@@ -167,6 +206,7 @@ export function BlockView({
                           text={cell}
                           changes={changes}
                           version={version}
+                          side={side}
                         />
                       </th>
                     ) : (
@@ -175,6 +215,7 @@ export function BlockView({
                           text={cell}
                           changes={changes}
                           version={version}
+                          side={side}
                         />
                       </td>
                     ),
@@ -193,7 +234,12 @@ export function BlockView({
             {block.ask}
           </AnswerHeading>
           <p>
-            <Words text={block.text} changes={changes} version={version} />
+            <Words
+              text={block.text}
+              changes={changes}
+              version={version}
+              side={side}
+            />
           </p>
         </section>
       );
@@ -202,7 +248,12 @@ export function BlockView({
         <p className={css.field}>
           <span>{block.label}</span>
           <span>
-            <Words text={block.text} changes={changes} version={version} />
+            <Words
+              text={block.text}
+              changes={changes}
+              version={version}
+              side={side}
+            />
           </span>
         </p>
       );
@@ -217,13 +268,18 @@ export function BlockView({
         return <p className={css.literal}>{block.text}</p>;
       return (
         <p className={css.text}>
-          <Words text={block.text} changes={changes} version={version} />
+          <Words
+            text={block.text}
+            changes={changes}
+            version={version}
+            side={side}
+          />
         </p>
       );
     case "list": {
       const items = block.items.map((item, index) => (
         <li key={index}>
-          <Words text={item} changes={changes} version={version} />
+          <Words text={item} changes={changes} version={version} side={side} />
         </li>
       ));
       return block.ordered ? (

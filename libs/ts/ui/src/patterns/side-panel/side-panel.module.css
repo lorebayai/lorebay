@@ -493,7 +493,10 @@
   align-self: start;
   block-size: max(
     30rem,
-    calc(100dvh - 2 * var(--space-xs) - 2 * var(--space-border))
+    calc(
+      100dvh - 2 * var(--space-xs) - 2 * var(--space-border) -
+        var(--shell-pinned-offset, 0px)
+    )
   );
   transform: none;
   transition: none;

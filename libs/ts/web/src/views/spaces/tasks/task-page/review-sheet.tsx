@@ -474,7 +474,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         view={view}
         onOpenEvidence={(file) => {
           view.closeVerdictDialog();
-          view.openFilePreview(file.id);
+          view.openResultFile(file);
         }}
       />
     ),

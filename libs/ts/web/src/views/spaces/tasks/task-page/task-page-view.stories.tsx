@@ -41,6 +41,167 @@ export const DefaultPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const Versions: Story = {
+  name: "Versions",
+  args: { state: "review" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await view.findByRole("button", { name: "Version 2" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        await page.findByRole("button", { name: /^Version 1\b/u }),
+      ).toBeVisible();
+    });
+    await userEvent.tab();
+    await waitFor(async () => {
+      const focused = canvasElement.ownerDocument.activeElement;
+      await expect(focused).toBeInstanceOf(HTMLElement);
+      await expect(focused).toHaveAttribute("data-focus-origin", "keyboard");
+      await expect(getComputedStyle(focused as HTMLElement).outlineStyle).toBe(
+        "solid",
+      );
+    });
+  },
+};
+
+export const PhoneVersions: Story = {
+  name: "Phone · versions",
+  args: { state: "review", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await view.findByRole("button", { name: "Version 2" }),
+    );
+    await expect(page.getByText("Versions")).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: /^Version 1\b/u }),
+    ).toBeVisible();
+  },
+};
+
+export const CompareTwoVersions: Story = {
+  name: "Compare two versions",
+  args: { state: "review" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole("button", { name: "Compare" }));
+    await expect(
+      await view.findByRole("region", { name: "Compare versions" }),
+    ).toBeVisible();
+    await expect(view.getByText("3 changes")).toBeVisible();
+    await expect(
+      view.getByRole("button", { name: "Older version: Version 1" }),
+    ).toBeVisible();
+    await expect(
+      view.getByRole("button", { name: "Newer version: Version 2" }),
+    ).toBeVisible();
+    const olderColumn = await view.findByRole("region", {
+      name: "Older version table, scrolls sideways",
+    });
+    const newerColumn = await view.findByRole("region", {
+      name: "Newer version table, scrolls sideways",
+    });
+    await waitFor(async () => {
+      await expect(olderColumn.querySelector("del")?.textContent).toContain(
+        "20",
+      );
+      await expect(newerColumn.querySelector("ins")?.textContent).toContain(
+        "25",
+      );
+    });
+    await userEvent.click(view.getByRole("button", { name: "Swap versions" }));
+    await expect(
+      view.getByRole("button", { name: "Older version: Version 2" }),
+    ).toBeVisible();
+    await expect(
+      view.getByRole("button", { name: "Newer version: Version 1" }),
+    ).toBeVisible();
+    await expect(view.getByText("3 changes")).toBeVisible();
+    await waitFor(async () => {
+      await expect(olderColumn.querySelector("del")?.textContent).toContain(
+        "25",
+      );
+      await expect(olderColumn.querySelector("ins")).toBeNull();
+      await expect(newerColumn.querySelector("ins")?.textContent).toContain(
+        "20",
+      );
+      await expect(newerColumn.querySelector("del")).toBeNull();
+    });
+  },
+};
+
+export const CompareTwoVersionsPhone: Story = {
+  name: "Compare two versions on a phone",
+  args: { state: "review", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await view.findByRole("button", { name: "Version 2" }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Compare version 1 and 2" }),
+    );
+    await expect(
+      await view.findByRole("region", { name: "Compare versions" }),
+    ).toBeVisible();
+    await expect(view.getByText("3 changes")).toBeVisible();
+  },
+};
+
+export const CompareAsksCounter: Story = {
+  name: "Compare · asks counter returns to the reader",
+  args: { state: "review" },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole("button", { name: "Compare" }));
+    await expect(
+      await view.findByRole("region", { name: "Compare versions" }),
+    ).toBeVisible();
+    await userEvent.click(view.getByRole("button", { name: "2 asks" }));
+    await waitFor(async () => {
+      const reader = await view.findByRole("region", {
+        name: "crew-faq.md",
+      });
+      const ask = reader.querySelector<HTMLElement>(
+        '[data-block="a4"] [data-block-passage]',
+      );
+      await expect(
+        view.queryByRole("region", { name: "Compare versions" }),
+      ).not.toBeInTheDocument();
+      await expect(ask).not.toBeNull();
+      await expect(ask).toHaveFocus();
+    });
+  },
+};
+
+export const ReviewVersion1Earlier: Story = {
+  name: "Review version 1 · earlier version",
+  args: { state: "earlier-version" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    await expect(
+      await view.findByText("Reading version 1 · version 2 is the latest"),
+    ).toBeVisible();
+    await expect(
+      view.getByRole("button", { name: "Back to version 2" }),
+    ).toBeVisible();
+  },
+};
+
+export const ReviewVersion1EarlierPhone: Story = {
+  name: "Review version 1 · earlier version on a phone",
+  args: { state: "earlier-version", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: ReviewVersion1Earlier.play,
+};
+
 export const ReviewV1: Story = {
   name: "Review · version 1",
   args: { state: "review-v1" },
@@ -249,6 +410,12 @@ export const ServedPassages: Story = {
         ),
       ).toBeVisible();
     });
+    await expect(
+      canvas.queryByRole("button", { name: "Compare" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("group", { name: "Reading mode" }),
+    ).not.toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: "Details" }));
     await userEvent.click(
       await page.findByRole("button", { name: /Reviewer notes/u }),
@@ -2964,16 +3131,17 @@ export const CompareAttempts: Story = {
     await expect(
       view.queryByRole("region", { name: "No review asked" }),
     ).not.toBeInTheDocument();
-    const versionSelect = await view.findByRole("combobox", {
-      name: "Result version",
+    const versionSelect = await view.findByRole("button", {
+      name: "Version 2",
     });
-    await expect(versionSelect).toHaveTextContent("Attempt 2 · Version 2");
     await userEvent.click(versionSelect);
     await userEvent.click(
-      await page.findByRole("option", { name: "Version 1" }),
+      await page.findByRole("button", { name: /^Version 1\b/u }),
     );
     await waitFor(async () => {
-      await expect(versionSelect).toHaveTextContent("Version 1");
+      await expect(
+        view.getByRole("button", { name: "Version 1" }),
+      ).toBeVisible();
       await expect(view.getByText("Returned")).toBeVisible();
       await expect(
         view.getByText(/Needs the live staging link/u),
@@ -2982,9 +3150,9 @@ export const CompareAttempts: Story = {
     await expect(
       view.queryByRole("region", { name: "No review asked" }),
     ).not.toBeInTheDocument();
-    await userEvent.click(versionSelect);
+    await userEvent.click(view.getByRole("button", { name: "Version 1" }));
     await userEvent.click(
-      await page.findByRole("option", { name: "Attempt 2 · Version 2" }),
+      await page.findByRole("button", { name: /^Version 2\b/u }),
     );
     await waitFor(async () => {
       await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
@@ -2995,7 +3163,6 @@ export const CompareAttempts: Story = {
         view.getAllByRole("button", { name: /Accept version 2|^Review$/u })[0],
       ).toBeVisible();
     });
-    versionSelect.blur();
   },
 };
 
@@ -3014,17 +3181,17 @@ export const NewAttemptInProgress: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await expect(await view.findByText("Working")).toBeVisible();
     await expect(view.getByText(/Needs the live staging link/u)).toBeVisible();
-    const versionSelect = await view.findByRole("combobox", {
-      name: "Result version",
+    const versionSelect = await view.findByRole("button", {
+      name: "Attempt 2 · Current",
     });
     await userEvent.click(versionSelect);
     await userEvent.click(
-      await page.findByRole("option", { name: "Version 1" }),
+      await page.findByRole("button", { name: /^Version 1\b/u }),
     );
     await waitFor(async () => {
       await expect(
-        view.getByRole("combobox", { name: "Result version" }),
-      ).toHaveTextContent("Version 1");
+        view.getByRole("button", { name: "Version 1" }),
+      ).toBeVisible();
       await expect(
         view.queryByText(/Re-running staging redirect smoke tests/u),
       ).not.toBeInTheDocument();

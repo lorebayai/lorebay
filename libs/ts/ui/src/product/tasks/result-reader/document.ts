@@ -36,6 +36,8 @@ export interface Doc {
   pages: readonly (readonly Block[])[];
   /** The file has one version, so its changes cannot be computed. */
   singleVersion?: boolean;
+  /** The two result versions the change runs compare, older first. */
+  pair?: readonly [number, number];
 }
 
 function changed(text: Text) {
