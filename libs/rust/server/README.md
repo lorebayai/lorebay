@@ -73,8 +73,7 @@ moon run root:entities-check-server
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
 | `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
-Default-off surfaces: `account_deletion`, `appearance`, `single_key_shortcuts`,
-`personal_spaces`.
+Default-off surface: `personal_spaces`.
 Previews stay off discovery (`release.*previews` warn); public paths 501 without `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.

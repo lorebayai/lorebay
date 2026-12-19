@@ -327,12 +327,12 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
-    account_deletion profile appearance single_key_shortcuts notifications unsubscribe inbox me_tab
+    profile notifications unsubscribe inbox me_tab
     live presence focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
-pub(super) const DEFAULT_OFF_SURFACES: &str = "account_deletion appearance
-    single_key_shortcuts personal_spaces";
-const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
+pub(super) const DEFAULT_OFF_SURFACES: &str = "personal_spaces";
+const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
+    webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     previews rich_previews seen_state knowledge_search file_search space_looks
     knowledge_view library_view web_uploads trim figures
