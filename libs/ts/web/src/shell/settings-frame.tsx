@@ -210,6 +210,9 @@ export function SettingsFrame({
     });
   }
   const index = phoneIndex === undefined ? visit.index : phoneIndex;
+  // The phone settings index replaces the page, so a page's footer must not show over it.
+  const phoneWorkspaceFooter =
+    index === null ? frame.phoneWorkspaceFooter : undefined;
   const routeKey =
     controller?.path ??
     (typeof window !== "undefined" ? window.location.pathname : undefined);
@@ -378,6 +381,7 @@ export function SettingsFrame({
     <div ref={frameRoot} className={styles.frame}>
       <AppFrame
         {...frame}
+        phoneWorkspaceFooter={phoneWorkspaceFooter}
         area="settings"
         title={unavailable ? undefined : "Settings"}
         breadcrumb={

@@ -376,6 +376,23 @@ export const AuditLogPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const BackPhone: Story = {
+  name: "Back to settings from the audit log on a phone",
+  args: { phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Back" }));
+    await expect(
+      await canvas.findByRole("navigation", {
+        name: `${namespace.name} settings`,
+      }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "Export CSV" }),
+    ).toBeNull();
+  },
+};
+
 export const NarrowedPhone: Story = {
   name: "The audit log narrowed on a phone",
   args: { phone: true, initial: "agents" },
