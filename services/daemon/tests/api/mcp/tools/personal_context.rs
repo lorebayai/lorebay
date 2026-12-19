@@ -278,7 +278,7 @@ async fn propose_personal_context_secret_body_retry_and_key_reused() {
     )
     .await;
     let (headers, retry) = call_pc(&server, &agent, "propose_personal_context", json!({
-        "space_id": sid, "revision": rev0, "text": "Different secret proposal", "idempotency_key": key
+        "space_id": sid, "revision": rev0, "text": "Different secret proposal", "idempotency_key": key, "session_id": "fresh-propose-replay"
     })).await;
     assert_eq!(headers[CACHE_CONTROL], "private, no-store");
     assert_eq!(

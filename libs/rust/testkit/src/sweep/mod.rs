@@ -13,6 +13,7 @@ use self::routes::{Target, namespace_routes, provision};
 mod mcp;
 mod routes;
 mod same_space;
+mod same_space_mcp;
 
 mod account;
 mod extra;

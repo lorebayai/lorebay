@@ -46,6 +46,9 @@ GIT_TIMEOUT_SECONDS = 0.5
 STOP_REMINDER_COOLDOWN_SECONDS = 1800.0
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MCP_PROTOCOL_VERSION = "2026-07-28"
+CLAUDE_SESSION_START_UTF16_CAP = 10_000
+CODEX_SESSION_START_TOKEN_CAP = 2_500
+CODEX_APPROX_BYTES_PER_TOKEN = 4
 LOREBAY_TOOL_RE = re.compile(r"^mcp__.*lorebay__.*$")
 STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CHOOSE_CMD_RE = re.compile(r"^\s*[/$]lorebay:choose(?:\s+(.*?))?\s*$", re.IGNORECASE)
@@ -1012,7 +1015,76 @@ def _circuit_open(circuit_path: Path, mcp_url: str) -> bool:
     return isinstance(skip_until, (int, float)) and skip_until > time.time()
 
 
-def _format_session_start(session_id: str, data: dict[str, Any]) -> str:
+def _exceeds_session_start_cap(rendered: str, harness: str) -> bool:
+    if harness == "codex":
+        return (
+            len(rendered.encode("utf-8")) + CODEX_APPROX_BYTES_PER_TOKEN - 1
+        ) // CODEX_APPROX_BYTES_PER_TOKEN > CODEX_SESSION_START_TOKEN_CAP
+    # Claude Code enforces a fixed 10,000 UTF-16 code-unit cap per additionalContext string.
+    return (len(rendered.encode("utf-16-le")) // 2) > CLAUDE_SESSION_START_UTF16_CAP
+
+
+def _task_status_words(task: dict[str, Any]) -> str:
+    state = task.get("state")
+    claim = task.get("claim")
+    if state == "working" and isinstance(claim, dict) and claim.get("lapsed") is True:
+        return "Working · claim lapsed"
+    if state == "working":
+        return "Working"
+    if state == "waiting":
+        return "Waiting on a person"
+    return ""
+
+
+def _render_part2_tasks(data: dict[str, Any]) -> str:
+    lines: list[str] = []
+    tasks = data.get("tasks")
+    if isinstance(tasks, list):
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            space_obj = task.get("space")
+            space_name = space_obj.get("name", "") if isinstance(space_obj, dict) else ""
+            base = f"{task.get('key', '')} · {task.get('title', '')} · {space_name} · {_task_status_words(task)}"
+            checkpoint = task.get("latest_checkpoint")
+            headline = checkpoint.get("headline") if isinstance(checkpoint, dict) else None
+            lines.append(f"{base} · {headline}" if isinstance(headline, str) else base)
+    more = data.get("more")
+    more_tasks = more.get("tasks") if isinstance(more, dict) else 0
+    if isinstance(more_tasks, int) and not isinstance(more_tasks, bool) and more_tasks > 0:
+        lines.append(
+            "1 more task · ask for your tasks" if more_tasks == 1 else f"{more_tasks} more tasks · ask for your tasks"
+        )
+    return "\n".join(lines)
+
+
+def _render_part5_without_personal_context(data: dict[str, Any]) -> str:
+    sections: list[str] = []
+    instruction = data.get("space_instruction")
+    if isinstance(instruction, str) and instruction:
+        sections.append(instruction)
+    rules = data.get("rules")
+    if isinstance(rules, list):
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            sections.append(
+                f"{rule.get('path', '')} ({rule.get('key', '')}) — {rule.get('summary', '')}\n\n"
+                f"{rule.get('content', '')}\n\n{rule.get('ending', '')}"
+            )
+    map_obj = data.get("map")
+    map_text = map_obj.get("text") if isinstance(map_obj, dict) else None
+    if isinstance(map_text, str) and map_text:
+        sections.append(map_text)
+    return "\n\n".join(sections)
+
+
+def _render_session_start_text_without_personal_context(data: dict[str, Any]) -> str:
+    parts = [part for part in (_render_part2_tasks(data), _render_part5_without_personal_context(data)) if part]
+    return "\n\n".join(parts)
+
+
+def _render_session_start_output(session_id: str, data: dict[str, Any]) -> str:
     lines = [f"Lorebay session_id: {session_id}"]
     for key in ("notice", "text"):
         val = data.get(key)
@@ -1020,6 +1092,19 @@ def _format_session_start(session_id: str, data: dict[str, Any]) -> str:
             lines.append(val)
     lines.append(json.dumps(data, separators=(",", ":")))
     return "\n".join(lines)
+
+
+def _format_session_start(session_id: str, data: dict[str, Any], harness: str = "claude") -> str:
+    rendered = _render_session_start_output(session_id, data)
+    if not _exceeds_session_start_cap(rendered, harness) or not isinstance(data.get("personal_context"), dict):
+        return rendered
+    trimmed = {k: v for k, v in data.items() if k != "personal_context"}
+    rebuilt_text = _render_session_start_text_without_personal_context(trimmed)
+    if rebuilt_text:
+        trimmed["text"] = rebuilt_text
+    else:
+        trimmed.pop("text", None)
+    return _render_session_start_output(session_id, trimmed)
 
 
 def handle_session_start(payload: dict[str, Any]) -> int:
@@ -1208,7 +1293,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             return _sessions_doc(doc, current)
 
         update_json_file(paths["sessions"], mark_awaiting)
-        _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+        _emit_hook_context("SessionStart", _format_session_start(session_id, body, harness=harness))
         return 0
 
     fields = _extract_fields("get_session_start", {}, body, None)
@@ -1281,7 +1366,7 @@ def handle_session_start(payload: dict[str, Any]) -> int:
 
         update_json_file(paths["choices"], persist_manual_edit)
 
-    _emit_hook_context("SessionStart", _format_session_start(session_id, body))
+    _emit_hook_context("SessionStart", _format_session_start(session_id, body, harness=harness))
 
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     if not _nonempty_str(org_names.get(mcp_url)) and (deadline - time.monotonic()) > 0.1:
