@@ -98,7 +98,11 @@ export function ReviewSheetBody({
   onCancel,
 }: ReviewSheetBodyProps) {
   const [picked, setPicked] = useState<ResultVerdict | null>(() =>
-    chosen && (chosen !== "accepted" || mayAccept) ? chosen : null,
+    (chosen === "accepted" && mayAccept) ||
+    (chosen === "changes" && mayRequestChanges) ||
+    chosen === "declined"
+      ? chosen
+      : null,
   );
   const [changeValue, setChangeValue] = useState<ReasonFieldValue>(blankReason);
   const [declineValue, setDeclineValue] =

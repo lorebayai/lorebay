@@ -1404,6 +1404,7 @@ function TasksListScenario({
                   agent={pending.agent}
                   chosen={chosen}
                   mayAccept={pending.mayAccept}
+                  mayRequestChanges={pending.status !== "returned"}
                   authority={
                     decisionSample?.acceptanceAuthority ??
                     "An owner or admin of this space may accept it."
