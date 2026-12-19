@@ -67,6 +67,20 @@ export function Words({
             </Fragment>
           );
         }
+        if (side) {
+          const words = side === "older" ? run.was : run.now;
+          if (!words) return null;
+          return (
+            <Fragment key={index}>
+              <DiffMark
+                kind={side === "older" ? "removal" : "addition"}
+                variant="passage"
+              >
+                {words}
+              </DiffMark>
+            </Fragment>
+          );
+        }
         return (
           <Fragment key={index}>
             {run.was && (

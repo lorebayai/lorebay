@@ -86,10 +86,22 @@ function BlockCells({
   return (
     <div className={css.row} data-compare-row={changes ? "" : undefined}>
       <div className={css.older}>
-        <BlockView block={block} version={older} side="older" answerLevel={3} />
+        <BlockView
+          block={block}
+          changes={changes}
+          version={older}
+          side="older"
+          answerLevel={3}
+        />
       </div>
       <div className={css.newer}>
-        <BlockView block={block} version={newer} side="newer" answerLevel={3} />
+        <BlockView
+          block={block}
+          changes={changes}
+          version={newer}
+          side="newer"
+          answerLevel={3}
+        />
       </div>
       <div className={css.inline}>
         <BlockView
