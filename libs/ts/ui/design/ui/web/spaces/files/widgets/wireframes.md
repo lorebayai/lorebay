@@ -23,12 +23,14 @@ Stories: No files, with checks, and on a phone.
 
 Stories: Further widgets, Further widgets, empty, and on a phone.
 
-Accepted lately shows results accepted in the last 30 days as a mosaic
-of FileStackCard cards. Each card names the task, stacks its requested
-files and shows the face of the person who accepted it. S shows 3 cards,
-M 5 and L a 4 × 2 mosaic; on a phone it is a grid of 4. Its orders are
-most recently accepted, by goal and by agent, A–Z. With none it says
-"Nothing accepted in 30 days". See all opens the library at Accepted.
+Accepted lately shows results accepted in the last 30 days as FileShelf
+cards. Each card fills its picture area with the top file's preview and
+names the task, its file count and time, and the face of the person who
+accepted it. A result with several files keeps a stacked preview and
+its "+n" badge. S shows 3 cards, M 5 and L a 4 × 2 mosaic; on a phone it
+is a sideways shelf of fixed-width cards. Its orders are most recently
+accepted, by goal and by agent, A–Z. With none it says "Nothing accepted
+in 30 days". See all opens the library at Accepted.
 
 ## By goal
 

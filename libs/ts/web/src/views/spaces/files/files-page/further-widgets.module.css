@@ -141,6 +141,17 @@
   scroll-snap-type: none;
 }
 
+.acceptedFrame[data-size="phone"] > ul {
+  grid-auto-flow: column;
+  grid-template-columns: none;
+  grid-auto-columns: min(100%, max(10rem, 63%));
+  grid-auto-rows: 1fr;
+  padding: var(--space-3xs);
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: inline mandatory;
+}
+
 @container accepted-frame (width >= 620px) {
   .acceptedFrame[data-size="L"] > ul {
     grid-template-columns: repeat(4, minmax(0, 1fr));
