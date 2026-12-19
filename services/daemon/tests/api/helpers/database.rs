@@ -12,6 +12,7 @@ use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::runtime::Builder;
+use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::task::yield_now;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -158,6 +159,18 @@ async fn connect_postgres(url: &str) -> DatabaseConnection {
     Database::connect(options)
         .await
         .expect("the scenario's database accepts connections")
+}
+
+static EVENT_LOG_VISIBILITY: RwLock<()> = RwLock::const_new(());
+
+/// Lets event log consumers see commits while no Postgres test holds an old transaction open.
+pub async fn observe_postgres_event_log() -> RwLockReadGuard<'static, ()> {
+    EVENT_LOG_VISIBILITY.read().await
+}
+
+/// Blocks event log readers while this test keeps a Postgres transaction open in the shared cluster.
+pub async fn pause_postgres_event_log() -> RwLockWriteGuard<'static, ()> {
+    EVENT_LOG_VISIBILITY.write().await
 }
 
 pub async fn wait_for_postgres_locks(database: &DatabaseConnection, expected: usize) {

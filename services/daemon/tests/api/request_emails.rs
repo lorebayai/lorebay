@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::helpers::server::TestIssuer;
 use crate::helpers::{
     REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for_client, call, decode_claims,
-    login, namespace_path, namespace_space_path,
+    login, namespace_path, namespace_space_path, observe_postgres_event_log,
 };
 use crate::inbox::{email_cfg, mail_contains, wait_for_mail};
 use crate::tasks::helpers::create as create_task;
@@ -90,6 +90,7 @@ async fn request_email_sends_current_question_and_skips_identical_and_resolved()
     .await?;
 
     let server = restart_delivering(server, &issuer, &stub_url).await?;
+    let event_log_visibility = observe_postgres_event_log().await;
     let mail = wait_for_mail(&stub, 0, ACT_DOMAIN, "bob@example.com", |mail| {
         mail.subject
             .as_deref()
@@ -173,6 +174,7 @@ async fn request_email_sends_current_question_and_skips_identical_and_resolved()
             })
     })
     .await?;
+    drop(event_log_visibility);
     sleep(Duration::from_millis(300)).await;
     let request_mails: Vec<_> = stub
         .messages()
@@ -224,6 +226,7 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
     remove_member(&server, &ana, &slug, "bob").await?;
     backdate_request(&server, request_id, 5).await?;
     let server = restart_delivering(server, &issuer, &stub_url).await?;
+    let event_log_visibility = observe_postgres_event_log().await;
 
     let passed = wait_for_mail(&stub, 0, ACT_DOMAIN, "ana@example.com", |mail| {
         mail.subject
@@ -263,6 +266,7 @@ async fn request_email_names_passed_from_and_reminds_once() -> Result<()> {
     );
 
     let reminder = wait_for_reminder(&stub, "ana@example.com").await?;
+    drop(event_log_visibility);
     let subject = reminder.subject.as_deref().unwrap_or_default();
     assert!(
         subject.starts_with("Still waiting on you since ")
