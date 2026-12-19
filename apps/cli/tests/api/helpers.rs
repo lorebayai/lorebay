@@ -547,7 +547,11 @@ impl Server {
         assert_success(&requests);
         let request = list_items(&requests)
             .into_iter()
-            .find(|row| row["kind"] == "agent_join" && row["requester_agent_id"] == agent)
+            .find(|row| {
+                row["kind"] == "approval"
+                    && row["agent_join"].is_object()
+                    && row["requester_agent_id"] == agent
+            })
             .unwrap();
         let key = request["key"].as_str().unwrap().to_owned();
         let id = request["id"].as_str().unwrap().to_owned();

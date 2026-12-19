@@ -28,11 +28,7 @@ pub(super) fn request_event_metadata(
     BTreeMap::from([
         (
             "kind".into(),
-            json!(if parent.kind == "knowledge" {
-                "proposal"
-            } else {
-                &parent.kind
-            }),
+            json!(super::person_request_list::request_wire_kind(parent)),
         ),
         ("blocking".into(), json!(blocking)),
         (

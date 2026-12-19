@@ -629,7 +629,7 @@ async fn persist_ask(
     let request = person_request_result(
         &caller.tenant_id,
         Some(caller),
-        (write.handle(), &write.state().settings().request_kinds),
+        (write.handle(), write.state()),
         row.space_id.map(|id| id.to_string()).as_deref(),
         super::key::ItemRef::Id(&row.id.to_string()),
     )

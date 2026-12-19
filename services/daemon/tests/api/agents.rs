@@ -1706,7 +1706,34 @@ fn assert_resolved_join_item(
         item["target"],
         json!({"kind": "agent", "id": agent_id, "key": null, "title": agent_name, "version": 1})
     );
-    assert_eq!(item.get("words"), Some(&Value::Null));
+    assert_resolved_join_words(item, space, agent_name);
+    assert_resolved_join_resolution(item, alice_id, agent_id, space, approved);
+}
+
+fn assert_resolved_join_words(item: &Value, space: &Value, agent_name: &str) {
+    assert_eq!(
+        item.get("words"),
+        Some(&json!({
+            "action": format!(
+                "{agent_name}'s request to work in {}",
+                space["name"].as_str().unwrap()
+            ),
+            "values": [
+                {"name": "Agent", "value": agent_name},
+                {"name": "Sponsor", "value": "alice"},
+                {"name": "Mark", "value": "self-described"},
+            ]
+        }))
+    );
+}
+
+fn assert_resolved_join_resolution(
+    item: &Value,
+    alice_id: &str,
+    agent_id: &str,
+    space: &Value,
+    approved: bool,
+) {
     let res = &item["resolution"];
     assert_eq!(res["by"], json!({"id": alice_id, "name": "alice"}));
     assert!(res["resolved_at"].as_str().is_some_and(|s| !s.is_empty()));
@@ -3230,9 +3257,47 @@ async fn assert_wait_ok_detail(server: &Server, alice: &Value) {
     assert_eq!(wait_ok_detail["connection"], "waiting_for_ok");
     let waiting = wait_ok_detail["waiting"].as_array().unwrap();
     assert_eq!(waiting.len(), 1);
-    assert_eq!(waiting[0]["kind"], "agent_join");
-    assert!(waiting[0]["id"].as_str().is_some_and(|s| !s.is_empty()));
-    assert!(waiting[0]["key"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(waiting[0]["kind"], "approval");
+    let request_id = waiting[0]["id"].as_str().unwrap();
+    let request_key = waiting[0]["key"].as_str().unwrap();
+    assert!(!request_id.is_empty() && !request_key.is_empty());
+    let detail: Value = get_agent_detail(server, alice, &format!("/../requests/{request_key}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["kind"], "approval");
+    assert_eq!(
+        detail["words"]["action"],
+        "C-WaitOk's request to work in Approval Space"
+    );
+    assert_eq!(detail["words"]["values"][2]["name"], "Mark");
+    assert_eq!(detail["words"]["values"][2]["value"], "self-described");
+    assert_eq!(detail["decisions"][0]["operation"], "ok_agent");
+    assert_eq!(detail["decisions"][0]["channel_limit"], "step_up_or_web");
+    assert_eq!(detail["decisions"][1]["operation"], "decline_agent");
+    let ns = agents_path().trim_end_matches("/agents").to_owned();
+    for path in [
+        format!("{ns}/requests?kind=approval"),
+        format!("{ns}/spaces/approval-space/requests"),
+        format!("{ns}/requests?view=waiting&kind=approval"),
+    ] {
+        let rows: Value = request(server, alice, Method::GET, &path, Value::Null)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let items = rows["items"]
+            .as_array()
+            .or_else(|| rows.as_array())
+            .unwrap();
+        assert!(
+            items
+                .iter()
+                .any(|row| row["id"] == request_id && row["kind"] == "approval"),
+            "{path}: {rows}"
+        );
+    }
 }
 
 async fn get_agent_detail(server: &Server, person: &Value, path_suffix: &str) -> Response {

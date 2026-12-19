@@ -534,12 +534,35 @@ pub async fn decide_agent_join(
         .await
 }
 
+pub(super) struct PreparedJoinDecision {
+    operation: WriteOperation,
+    pub(super) parent: space_person_request::Model,
+    rows: Vec<space_agent_approval::Model>,
+    target_index: usize,
+}
+
+impl PreparedJoinDecision {
+    pub(super) fn target(&self) -> &space_agent_approval::Model {
+        &self.rows[self.target_index]
+    }
+}
+
 pub async fn decide_agent_join_in(
     write: &mut Write<'_>,
     caller: &Caller,
     request: &str,
     approve: bool,
 ) -> Result<AgentAdmission, AgentMembershipError> {
+    let prepared = prepare_join_decision(write, caller, request, approve).await?;
+    finish_join_decision(write, caller, &prepared, approve).await
+}
+
+pub(super) async fn prepare_join_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    approve: bool,
+) -> Result<PreparedJoinDecision, AgentMembershipError> {
     let operation = if approve {
         WriteOperation::OkAgent
     } else {
@@ -560,26 +583,69 @@ pub async fn decide_agent_join_in(
         .in_request(require_stored_id(request)?)
         .await?;
     let target = join_decision_target(write, caller, &parent, &rows, approve).await?;
+    let target_index = rows
+        .iter()
+        .position(|row| row.id == target.id)
+        .ok_or(AgentMembershipError::NotFound)?;
+    Ok(PreparedJoinDecision {
+        operation,
+        parent,
+        rows,
+        target_index,
+    })
+}
+
+pub(super) async fn finish_join_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    prepared: &PreparedJoinDecision,
+    approve: bool,
+) -> Result<AgentAdmission, AgentMembershipError> {
+    let target = prepared.target();
     let membership = MemberRepository::builder()
         .connection(write.transaction())
         .build()
         .by_id(target.member_id)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    if parent.status != "pending" || (approve && target.state != "pending") {
+    if prepared.parent.status != "pending" || (approve && target.state != "pending") {
         if !approve {
-            return refuse_closed_join(write.transaction(), &parent, &membership).await;
+            return refuse_closed_join(write.transaction(), &prepared.parent, &membership).await;
         }
         write.finish_without_record();
         return admission_for_member(write.transaction(), &membership).await;
     }
-    apply_join_decision(write, caller, &parent, (&rows, target), approve).await?;
+    let resolved = apply_join_decision(
+        write,
+        caller,
+        &prepared.parent,
+        (&prepared.rows, target),
+        approve,
+    )
+    .await?;
     let updated = MemberRepository::builder()
         .connection(write.transaction())
         .build()
         .by_id(target.member_id)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
+    record_join_decision_events(
+        write,
+        caller,
+        (&prepared.parent, &membership, &updated),
+        resolved,
+        prepared.operation,
+    )?;
+    admission_for_member(write.transaction(), &updated).await
+}
+
+fn record_join_decision_events(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, before, updated): (&space_person_request::Model, &member::Model, &member::Model),
+    resolved: Option<space_person_request::Model>,
+    operation: WriteOperation,
+) -> Result<(), AgentMembershipError> {
     let agent = updated.agent_id.ok_or(AgentMembershipError::NotFound)?;
     let space_id = parent.space_id.ok_or(AgentMembershipError::NotFound)?;
     write.record_metadata(
@@ -590,11 +656,22 @@ pub async fn decide_agent_join_in(
             ("member_state".into(), serde_json::json!(updated.state)),
             (
                 "membership_changed".into(),
-                serde_json::json!(updated.state != membership.state),
+                serde_json::json!(updated.state != before.state),
             ),
         ]),
     );
-    admission_for_member(write.transaction(), &updated).await
+    if let Some(mut resolved) = resolved {
+        resolved.waits_on = parent.waits_on;
+        let (refs, mut metadata) = super::request_decide::event_parts(&resolved, "pending");
+        metadata.insert("recipients".into(), serde_json::json!(Vec::<Uuid>::new()));
+        write.record_kind_metadata(
+            operation,
+            crate::REQUEST_RESOLVED,
+            &caller.tenant_id,
+            (refs, metadata),
+        );
+    }
+    Ok(())
 }
 
 pub fn and_list(parts: &[String]) -> String {
@@ -1689,36 +1766,20 @@ async fn open_join_request(
         )
         .await?;
     let time = stored_time(now)?;
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let requester_id = require_stored_id(caller.person_id())?;
+    let row = join_request_model(
+        (id, tenant_id, requester_id, lead_waiter),
+        membership,
+        (number, time),
+    );
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
-        .insert_many(vec![space_person_request::ActiveModel {
-            id: Set(id),
-            tenant_id: Set(require_stored_id(&caller.tenant_id)?),
-            space_id: Set(Some(membership.space_id)),
-            number: Set(Some(number)),
-            requested_by: Set(require_stored_id(caller.person_id())?),
-            requester_agent_id: Set(membership.agent_id),
-            from_task_id: Set(None),
-            open_task_id: Set(None),
-            waits_on: Set(Some(lead_waiter)),
-            status: Set("pending".into()),
-            kind: Set("agent_join".into()),
-            cause: Set(None),
-            reason: Set(None),
-            decided_by: Set(None),
-            decided_at: Set(None),
-            created_at: Set(time),
-            ..Default::default()
-        }])
+        .insert_many(vec![row.clone().into_active_model()])
         .await?;
     let model = join_approval(
-        (
-            require_stored_id(&caller.tenant_id)?,
-            id,
-            membership.id,
-            lead_waiter,
-        ),
+        (tenant_id, id, membership.id, lead_waiter),
         ("lead", None),
         time,
     );
@@ -1727,11 +1788,78 @@ async fn open_join_request(
         .build()
         .insert_many(vec![model])
         .await?;
+    record_join_request_created(write, caller, &row, requester_id);
     write.queue_arrival(
-        require_stored_id(&caller.tenant_id)?,
+        tenant_id,
         NewArrival::request(Some(membership.space_id), lead_waiter, id, None, time),
     );
     Ok(())
+}
+
+fn join_request_model(
+    (id, tenant_id, requested_by, lead_waiter): (Uuid, Uuid, Uuid, Uuid),
+    membership: &member::Model,
+    (number, created_at): (i64, DateTimeWithTimeZone),
+) -> space_person_request::Model {
+    space_person_request::Model {
+        id,
+        tenant_id,
+        space_id: Some(membership.space_id),
+        number: Some(number),
+        requested_by,
+        requester_agent_id: membership.agent_id,
+        from_task_id: None,
+        open_task_id: None,
+        waits_on: Some(lead_waiter),
+        status: "pending".into(),
+        kind: "agent_join".into(),
+        cause: None,
+        reason: None,
+        decided_by: None,
+        decided_at: None,
+        created_at,
+        host_kind: None,
+        host_target: None,
+        host_target_kind: None,
+        target_version: 1,
+        blocking: true,
+        if_no_answer_at: None,
+        options: None,
+        values: None,
+        decision_id: None,
+        resolution_option_id: None,
+        picked_up_at: None,
+        reminded_at: None,
+        prompt: None,
+        why: None,
+        meanwhile: None,
+        if_no_answer_text: None,
+        decided_device: None,
+        decided_channel: None,
+        resolution_decision: None,
+        resolution_text: None,
+    }
+}
+
+fn record_join_request_created(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    requester_id: Uuid,
+) {
+    let (refs, mut metadata) = super::request_decide::event_parts(row, "");
+    let recipients: Vec<_> = row
+        .waits_on
+        .filter(|id| *id != requester_id)
+        .into_iter()
+        .collect();
+    metadata.insert("recipients".into(), serde_json::json!(recipients));
+    write.record_kind_metadata(
+        WriteOperation::JoinSpace,
+        crate::REQUEST_CREATED,
+        &caller.tenant_id,
+        (refs, metadata),
+    );
 }
 
 fn join_approval(
@@ -1924,7 +2052,7 @@ async fn apply_join_decision(
     parent: &space_person_request::Model,
     (rows, target): (&[space_agent_approval::Model], &space_agent_approval::Model),
     approve: bool,
-) -> Result<(), AgentMembershipError> {
+) -> Result<Option<space_person_request::Model>, AgentMembershipError> {
     let now = stored_time(super::time::now_millis()?)?;
     let decider = require_stored_id(caller.person_id())?;
     save_join_decision(write.transaction(), target, approve, decider, now).await?;
@@ -1941,34 +2069,17 @@ async fn apply_join_decision(
     let decision_id = terminal.then(Uuid::now_v7);
     let mut updated_parent = parent.clone().into_active_model();
     updated_parent.waits_on = Set(next_waiter);
+    let mut resolved_parent = parent.clone();
+    resolved_parent.waits_on = next_waiter;
     if terminal {
-        let (channel, device) = super::request_decide::decided_channel_and_device(caller);
-        updated_parent.status = Set("resolved".into());
-        updated_parent.decided_by = Set(Some(decider));
-        updated_parent.decided_at = Set(Some(now));
-        updated_parent.decision_id = Set(decision_id);
-        updated_parent.resolution_decision = Set(Some(
-            if approve { "ok_agent" } else { "decline_agent" }.into(),
-        ));
-        updated_parent.decided_channel = Set(Some(channel.into()));
-        updated_parent.decided_device = Set(device);
-        let all_member_rows = AgentApprovalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .for_members(&[target.member_id])
-            .await?;
-        let other_pending = all_member_rows
-            .iter()
-            .any(|row| row.request_id != parent.id && row.state == "pending");
-        if !approve || !other_pending {
-            update_member_join_outcome(
-                write,
-                &caller.tenant_id,
-                target.member_id,
-                (decider, approve, now),
-            )
-            .await?;
-        }
+        finish_terminal_join_parent(
+            write,
+            caller,
+            (parent.id, target.member_id),
+            (&mut resolved_parent, &mut updated_parent),
+            (approve, decision_id, decider, now),
+        )
+        .await?;
     }
     PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -1981,6 +2092,47 @@ async fn apply_join_decision(
         (terminal, decision_id, decider, next_waiter),
         now,
     );
+    Ok(terminal.then_some(resolved_parent))
+}
+
+async fn finish_terminal_join_parent(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent_id, member_id): (Uuid, Uuid),
+    (resolved_parent, updated_parent): (
+        &mut space_person_request::Model,
+        &mut space_person_request::ActiveModel,
+    ),
+    (approve, decision_id, decider, now): (bool, Option<Uuid>, Uuid, DateTimeWithTimeZone),
+) -> Result<(), AgentMembershipError> {
+    let (channel, device) = super::request_decide::decided_channel_and_device(caller);
+    let decision = if approve { "ok_agent" } else { "decline_agent" }.to_owned();
+    resolved_parent.status = "resolved".into();
+    resolved_parent.decided_by = Some(decider);
+    resolved_parent.decided_at = Some(now);
+    resolved_parent.decision_id = decision_id;
+    resolved_parent.resolution_decision = Some(decision.clone());
+    resolved_parent.decided_channel = Some(channel.into());
+    resolved_parent.decided_device = device.clone();
+    updated_parent.status = Set("resolved".into());
+    updated_parent.decided_by = Set(Some(decider));
+    updated_parent.decided_at = Set(Some(now));
+    updated_parent.decision_id = Set(decision_id);
+    updated_parent.resolution_decision = Set(Some(decision));
+    updated_parent.decided_channel = Set(Some(channel.into()));
+    updated_parent.decided_device = Set(device);
+    let all_member_rows = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_members(&[member_id])
+        .await?;
+    let other_pending = all_member_rows
+        .iter()
+        .any(|row| row.request_id != parent_id && row.state == "pending");
+    if !approve || !other_pending {
+        update_member_join_outcome(write, &caller.tenant_id, member_id, (decider, approve, now))
+            .await?;
+    }
     Ok(())
 }
 

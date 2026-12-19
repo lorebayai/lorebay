@@ -140,8 +140,7 @@ async fn agent_page(
         .await?;
     let more = rows.len() as u64 > read.options.page_size;
     rows.truncate(read.options.page_size as usize);
-    let context = (handle, &state.settings().request_kinds);
-    let summaries = agent_summaries(context, caller, &repository, &rows, &allowed).await?;
+    let summaries = agent_summaries((handle, state), caller, &repository, &rows, &allowed).await?;
     let next_cursor = rows
         .last()
         .filter(|_| more)
@@ -162,7 +161,7 @@ async fn agent_page(
 }
 
 async fn agent_summaries(
-    (handle, kinds): (OperationHandle<'_>, &crate::RequestKinds),
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     repository: &WaitingRequestRepository<'_, DatabaseTransaction>,
     rows: &[space_person_request::Model],
@@ -184,7 +183,7 @@ async fn agent_summaries(
     };
     let projection = (RequestProjectionMode::AgentSummary, repository.now);
     let mut items = project_requests_at(
-        (handle, kinds),
+        (handle, state),
         &sponsor.tenant_id,
         Some(&sponsor),
         rows,

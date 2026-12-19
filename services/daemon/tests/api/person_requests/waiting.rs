@@ -16,11 +16,12 @@ use url::Url;
 
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    create_password_session_ok, create_space, list_page, list_response, login, namespace_path,
-    namespace_space_path, password_session, request, two_people,
+    create_password_session_ok, create_space, list, list_page, list_response, login,
+    namespace_path, namespace_space_path, password_session, request, two_people,
 };
 use crate::idempotency::replay;
 use crate::knowledge::helpers::create as create_knowledge;
+use crate::space_members::helpers::pending_member_join;
 use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::actions::person_id;
@@ -768,4 +769,184 @@ async fn assert_empty_resolved(
             .iter()
             .any(|row| row["id"] == resolved[6]["id"])
     );
+}
+
+#[tokio::test]
+async fn waiting_kind_filter_rejects_agent_join_and_request_endpoints_decide_join() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let patch = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"agent_ok": true}),
+    )
+    .await;
+    body(patch, StatusCode::OK).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    assert_agent_join_filter_rejected(&server, &owner, &web).await;
+    pending_member_join(&server, &owner, "Join one").await;
+    pending_member_join(&server, &owner, "Join two").await;
+    let rows = list(&server, &owner, &requests_path()).await;
+    let first = rows[1]["id"].as_str().unwrap().to_owned();
+    let second = rows[0]["id"].as_str().unwrap().to_owned();
+    assert_join_decline_path(&server, &owner, &first).await;
+    assert_join_approve_path(&server, &owner, &web, (&first, &second)).await;
+    server.stop().await;
+}
+
+async fn assert_agent_join_filter_rejected(server: &Server, owner: &Value, web: &Value) {
+    let ns_requests = namespace_path("/requests");
+    let bad_waiting = list_response(
+        &ns_requests,
+        server,
+        owner,
+        &[("view", "waiting"), ("kind", "agent_join")],
+    )
+    .await;
+    assert_problem(
+        bad_waiting,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let bad_inbox = web_inbox_response(
+        server,
+        web,
+        &ns_requests,
+        &[("view", "inbox"), ("kind", "agent_join")],
+    )
+    .await;
+    assert_problem(
+        bad_inbox,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+}
+
+async fn assert_join_decline_path(server: &Server, owner: &Value, first: &str) {
+    let with_reason = request(
+        server,
+        owner,
+        Method::POST,
+        &by_key(&format!("{first}/decline")),
+        json!({"reason": "no"}),
+    )
+    .await;
+    assert_problem(
+        with_reason,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let declined = body(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &by_key(&format!("{first}/decline")),
+            json!({}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(declined["resolution"]["decision"], "decline_agent");
+    let repeat_decline = request(
+        server,
+        owner,
+        Method::POST,
+        &by_key(&format!("{first}/decline")),
+        json!({}),
+    )
+    .await;
+    assert_problem(
+        repeat_decline,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
+}
+
+async fn assert_join_approve_path(
+    server: &Server,
+    owner: &Value,
+    web: &Value,
+    (first, second): (&str, &str),
+) {
+    let web_post = |path: String| {
+        let req = server
+            .internal(Method::POST, &path, "127.0.0.1")
+            .bearer_auth(web["access_token"].as_str().unwrap())
+            .json(&json!({}));
+        async move { req.send().await.unwrap() }
+    };
+    assert_problem(
+        web_post(by_key(&format!("{first}/approve"))).await,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
+    let waiting = request(
+        server,
+        owner,
+        Method::POST,
+        &by_key(&format!("{second}/approve")),
+        json!({}),
+    )
+    .await;
+    assert_eq!(waiting.status(), StatusCode::ACCEPTED);
+    assert_eq!(waiting.json::<Value>().await.unwrap()["outcome"], "waiting");
+    let approved = body(
+        web_post(by_key(&format!("{second}/approve"))).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(approved["resolution"]["decision"], "ok_agent");
+    assert_eq!(approved["agent_join"]["state"], "active");
+    let repeat_approved = body(
+        web_post(by_key(&format!("{second}/approve"))).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(repeat_approved["resolution"]["decision"], "ok_agent");
+}
+
+#[tokio::test]
+async fn non_lead_join_decline_refuses_role_before_validation() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let patch = request(
+        &server,
+        &alice,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"agent_ok": true}),
+    )
+    .await;
+    body(patch, StatusCode::OK).await;
+    pending_member_join(&server, &alice, "Join gated").await;
+    let rows = list(&server, &alice, &requests_path()).await;
+    let join_id = rows[0]["id"].as_str().unwrap();
+    let non_lead_decline = request(
+        &server,
+        &bob,
+        Method::POST,
+        &by_key(&format!("{join_id}/decline")),
+        json!({"reason": "No"}),
+    )
+    .await;
+    assert_problem(
+        non_lead_decline,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    server.stop().await;
 }

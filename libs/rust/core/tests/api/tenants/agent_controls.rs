@@ -1471,13 +1471,7 @@ async fn assert_withdrawal_metadata(fixture: &Fixture, event: &lorebay_core::Eve
     let id = event.refs.record.as_ref().context("request reference")?.id;
     let (request, _) =
         read_person_request_by_id(&fixture.state, &fixture.person, &id.to_string()).await?;
-    assert_eq!(
-        event.metadata["kind"],
-        match request.details.kind.as_str() {
-            "proposal" => "knowledge",
-            kind => kind,
-        }
-    );
+    assert_eq!(event.metadata["kind"], request.details.kind);
     assert_eq!(event.metadata["waits_on_after"], Value::Null);
     assert!(event.metadata["asker_agent"].is_string());
     assert_eq!(event.metadata["asker_sponsor"], fixture.person.person_id);

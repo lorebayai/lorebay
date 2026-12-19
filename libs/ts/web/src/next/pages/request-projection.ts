@@ -1,6 +1,7 @@
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import type { PersonRequestDetail } from "../../api/requests";
+import { isAgentJoinRequest } from "../../tables/request-name";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
@@ -267,9 +268,14 @@ function buildResolvedState(
 }
 
 export function isSupportedFocusedRequest(
-  req: Pick<PersonRequestDetail, "kind">,
+  req: Pick<
+    PersonRequestDetail,
+    "kind" | "decisions" | "agent_join" | "resolution"
+  >,
 ): boolean {
-  return req.kind === "question" || req.kind === "approval";
+  if (req.kind === "question") return true;
+  if (req.kind !== "approval") return false;
+  return !isAgentJoinRequest(req);
 }
 
 export function projectFocusedRequest(

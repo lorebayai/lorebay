@@ -108,6 +108,11 @@ export const spaceRequestSummary = z.object({
       key: z.string(),
     })
     .nullable(),
+  agent_join: z
+    .object({
+      state: z.string(),
+    })
+    .optional(),
 });
 
 export type SpaceRequestSummary = z.infer<typeof spaceRequestSummary>;

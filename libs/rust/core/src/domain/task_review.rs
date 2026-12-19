@@ -194,7 +194,7 @@ pub async fn read_review_outcome(
                     let request = person_request_result(
                         &caller.tenant_id,
                         Some(caller),
-                        (handle, &state.settings().request_kinds),
+                        (handle, state),
                         Some(&task.space_id.to_string()),
                         ItemRef::Id(&request_id.to_string()),
                     )
@@ -673,7 +673,7 @@ async fn build_review_result(
             let projected = person_request_result(
                 &caller.tenant_id,
                 Some(caller),
-                (write.handle(), &write.state().settings().request_kinds),
+                (write.handle(), write.state()),
                 Some(&task.space_id.to_string()),
                 ItemRef::Id(&request.id.to_string()),
             )

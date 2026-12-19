@@ -216,7 +216,7 @@ async fn finish_decision(
     let result = person_request_result(
         &caller.tenant_id,
         Some(caller),
-        (write.handle(), &write.state().settings().request_kinds),
+        (write.handle(), write.state()),
         Some(&parent_space_id.to_string()),
         ItemRef::Id(&parent.id.to_string()),
     )
@@ -540,7 +540,7 @@ async fn check_hash(
     let current = person_request_result(
         &caller.tenant_id,
         Some(caller),
-        (write.handle(), &write.state().settings().request_kinds),
+        (write.handle(), write.state()),
         Some(&parent_space_id.to_string()),
         ItemRef::Id(&parent.id.to_string()),
     )

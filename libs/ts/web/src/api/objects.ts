@@ -129,6 +129,8 @@ const request = z.object({
     .nullable(),
   proposals: z.array(z.object({ decisions: z.array(requestDecision) })),
   space: namedSpace.nullable(),
+  agent_join: z.object({ state: z.string() }).optional(),
+  resolution: z.object({ decision: z.string() }).nullish(),
   words: z
     .object({
       question: z.string().optional(),

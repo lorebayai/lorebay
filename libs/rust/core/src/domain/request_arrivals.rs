@@ -630,7 +630,7 @@ async fn load_projected_requests(
         return Ok(HashMap::new());
     }
     Ok(project_requests_at(
-        (handle, &state.settings().request_kinds),
+        (handle, state),
         &caller.tenant_id,
         Some(caller),
         &readable_rows,

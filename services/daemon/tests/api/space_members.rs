@@ -1612,7 +1612,9 @@ async fn remove_space_member_previews_distinct_request_recipients() {
         .unwrap()
         .iter()
         .find(|row| {
-            row["kind"] == "agent_join" && !row["assignments"].as_array().unwrap().is_empty()
+            row["kind"] == "approval"
+                && row["agent_join"].is_object()
+                && !row["assignments"].as_array().unwrap().is_empty()
         })
         .unwrap();
     assert_eq!(
@@ -1704,7 +1706,9 @@ async fn remove_space_member_admits_join_when_successor_already_approved() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["kind"] == "agent_join" && row["status"] == "pending")
+        .find(|row| {
+            row["kind"] == "approval" && row["agent_join"].is_object() && row["status"] == "pending"
+        })
         .unwrap()
         .clone();
     assert_eq!(pending["waits_on"]["name"], "bob");

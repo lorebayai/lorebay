@@ -5,14 +5,15 @@ use std::time::Duration;
 use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentListFactsRequest, AskHostRequest, AskQuestionOption, AskedRequest, Caller,
-    CallerError, CreatedTask, DecisionRequiredParts, HostRequestKind, HostRequestWords, HostTarget,
-    KindDecision, KindDecisionAsk, KindOperation, LibraryState, PageOptions, PersonRequestError,
-    PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, RequestAnswer,
-    RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskGroup,
-    TaskGroupQuery, TaskState, WaitingRequestFilters, Write, answer_request, approve_request,
-    ask_request, change_space_member_role, decline_request, list_person_requests, list_task_groups,
-    list_waiting_requests, load_agent_list_facts, read_person_request, read_task_by_id,
+    ActorChannel, AgentListFactsRequest, ApproveRequestOutcome, AskHostRequest, AskQuestionOption,
+    AskedRequest, Caller, CallerError, CreatedTask, DecisionRequiredParts, HostRequestKind,
+    HostRequestWords, HostTarget, KindDecision, KindDecisionAsk, KindOperation, LibraryState,
+    PageOptions, PersonRequestError, PersonRequestFilters, PersonRequestStatus, Refusal,
+    RefusalKind, RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds,
+    RouteAsk, SpaceRole, TaskGroup, TaskGroupQuery, TaskState, WaitingRequestFilters, Write,
+    answer_request, approve_request, ask_request, change_space_member_role, decline_request,
+    list_person_requests, list_task_groups, list_waiting_requests, load_agent_list_facts,
+    read_person_request, read_task_by_id,
 };
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
@@ -337,7 +338,7 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
         }
     ));
     assert_eq!(counts.check.load(Ordering::SeqCst), 0);
-    let first = state
+    let ApproveRequestOutcome::Done(first) = state
         .run_write(async |write| {
             approve_request(
                 write,
@@ -348,11 +349,14 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
             )
             .await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected Done outcome");
+    };
     assert_eq!(first.request.details.status, PersonRequestStatus::Resolved);
     assert_eq!(counts.check.load(Ordering::SeqCst), 1);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
-    let repeated = state
+    let ApproveRequestOutcome::Done(repeated) = state
         .run_write(async |write| {
             approve_request(
                 write,
@@ -363,7 +367,10 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
             )
             .await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected Done outcome");
+    };
     assert_eq!(
         serde_json::to_value(first.request.details.resolution)?,
         serde_json::to_value(repeated.request.details.resolution)?
@@ -478,7 +485,7 @@ async fn decides_task_linked_at_result_v2(
             .status,
         PersonRequestStatus::Pending
     );
-    let approved = state
+    let ApproveRequestOutcome::Done(approved) = state
         .run_write(async |write| {
             approve_request(
                 write,
@@ -491,7 +498,10 @@ async fn decides_task_linked_at_result_v2(
             )
             .await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected Done outcome");
+    };
     assert_eq!(
         approved.request.details.status,
         PersonRequestStatus::Resolved

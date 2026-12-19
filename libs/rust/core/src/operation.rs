@@ -44,8 +44,8 @@ use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
     CallerPolicy, Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole,
     PersonAddVia, RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError, TenantKind,
-    WriteAsk, WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_write,
-    require_live_tenant, space_of_target,
+    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
+    lock_tenant_for_write, require_live_tenant, space_of_target,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,6 +60,14 @@ pub struct PersonalContextVendor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     pub name: String,
+}
+
+/// Trusted vendor mark and weakest live sign-in strength for an agent.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentVendorMark {
+    pub vendor_name: String,
+    pub strength: Option<VendorStrength>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -246,6 +254,16 @@ pub trait CallerResolver: Send + Sync {
         _agent_id: Uuid,
     ) -> BoxFuture<'a, InterfaceResult<Option<PersonalContextAgentWriter>>> {
         Box::pin(async { Ok(None) })
+    }
+    /// Reads trusted vendor marks and weakest live sign-in strengths for agents in one transaction.
+    fn agent_vendor_marks_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _agent_ids: &'a [Uuid],
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, InterfaceResult<HashMap<Uuid, AgentVendorMark>>> {
+        Box::pin(async { Ok(HashMap::new()) })
     }
     fn select_agent<'a>(
         &'a self,
@@ -472,6 +490,18 @@ impl LibraryState {
     ) -> InterfaceResult<Option<PersonalContextAgentWriter>> {
         self.caller
             .agent_writer_in_transaction(transaction, tenant_id, agent_id)
+            .await
+    }
+
+    pub(crate) async fn agent_vendor_marks(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_ids: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> InterfaceResult<HashMap<Uuid, AgentVendorMark>> {
+        self.caller
+            .agent_vendor_marks_in_transaction(transaction, tenant_id, agent_ids, now)
             .await
     }
 

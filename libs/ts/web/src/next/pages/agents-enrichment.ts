@@ -21,7 +21,16 @@ const requestWireWords = z
     headline: z.string().optional(),
     action: z.string().optional(),
     ask: z.string().optional(),
-    proposals: z.array(z.object({ title: z.string() })).optional(),
+    proposals: z
+      .array(
+        z.object({
+          target: z
+            .object({ kind: z.string(), id: z.string(), key: z.string() })
+            .optional(),
+          difference: z.array(z.string()).optional(),
+        }),
+      )
+      .optional(),
     checks: z.array(z.object({ wording: z.string() })).optional(),
   })
   .nullable()
@@ -106,7 +115,8 @@ function requestLine(words: RequestWireRow["words"]): string | undefined {
     trimLine(words.headline) ??
     trimLine(words.action) ??
     trimLine(words.ask) ??
-    trimLine(words.proposals?.[0]?.title) ??
+    trimLine(words.proposals?.[0]?.difference?.[0]) ??
+    trimLine(words.proposals?.[0]?.target?.key) ??
     trimLine(words.checks?.[0]?.wording)
   );
 }

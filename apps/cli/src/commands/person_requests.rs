@@ -556,7 +556,7 @@ async fn approve(
         let current = Http::new()?
             .authorized(&session, Method::GET, &path, None)
             .await?;
-        if current["kind"] != "agent_join" {
+        if !is_agent_join(&current) {
             let slug = current["space"]["slug"]
                 .as_str()
                 .ok_or_else(invalid_response)?;
@@ -571,10 +571,23 @@ async fn approve(
             .await?;
         (space.session, current)
     };
-    if current["kind"] == "agent_join" {
+    if is_agent_join(&current) {
         return approve_agent_join(&session, current, no_wait).await;
     }
     decide_request(store, (supplied, key), "approve", json!({}), Some(current)).await
+}
+
+fn is_agent_join(current: &Value) -> bool {
+    current["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|decision| decision["operation"] == "ok_agent")
+        || current["agent_join"].is_object()
+        || matches!(
+            current["resolution"]["decision"].as_str(),
+            Some("ok_agent" | "decline_agent")
+        )
 }
 
 async fn approve_agent_join(session: &Session, current: Value, no_wait: bool) -> Result<Outcome> {

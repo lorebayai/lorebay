@@ -52,7 +52,6 @@ pub async fn withdraw_host_request(
     reason: HostReason,
 ) -> Result<PersonRequest, PersonRequestError> {
     let (words, mut row) = prepare_host_withdrawal(write, tenant, request, &reason).await?;
-    let kinds = write.state().settings().request_kinds.clone();
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     if row.status == "pending" {
         settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;
@@ -66,7 +65,7 @@ pub async fn withdraw_host_request(
         return person_request_result(
             tenant,
             None,
-            (write.handle(), &kinds),
+            (write.handle(), write.state()),
             space.as_deref(),
             item,
         )
@@ -86,7 +85,7 @@ pub async fn withdraw_host_request(
     person_request_result(
         tenant,
         None,
-        (write.handle(), &kinds),
+        (write.handle(), write.state()),
         space.as_deref(),
         item,
     )
@@ -228,7 +227,7 @@ pub async fn prepare_person_request_withdrawal(
                 person_request_result(
                     &caller.tenant_id,
                     Some(caller),
-                    (handle, &state.settings().request_kinds),
+                    (handle, state),
                     space.as_deref(),
                     item,
                 )
@@ -245,7 +244,6 @@ pub async fn withdraw_person_request(
     target: PersonRequestTarget<'_>,
     proposal_id: Option<&str>,
 ) -> Result<PersonRequest, PersonRequestError> {
-    let kinds = write.state().settings().request_kinds.clone();
     let call = match target {
         PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
         PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
@@ -267,7 +265,7 @@ pub async fn withdraw_person_request(
         return person_request_result(
             &caller.tenant_id,
             Some(caller),
-            (write.handle(), &kinds),
+            (write.handle(), write.state()),
             space.as_deref(),
             item,
         )
@@ -287,7 +285,7 @@ pub async fn withdraw_person_request(
     person_request_result(
         &caller.tenant_id,
         Some(caller),
-        (write.handle(), &kinds),
+        (write.handle(), write.state()),
         space.as_deref(),
         item,
     )
@@ -342,7 +340,7 @@ pub(super) async fn withdrawn_error(
     let request = person_request_result(
         &tenant,
         Some(caller),
-        (write.handle(), &write.state().settings().request_kinds),
+        (write.handle(), write.state()),
         space.as_deref(),
         ItemRef::Id(&parent.id.to_string()),
     )

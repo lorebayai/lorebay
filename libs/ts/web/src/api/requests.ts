@@ -102,7 +102,15 @@ const words = z.intersection(
     }),
     z.object({
       proposals: z.array(
-        z.object({ id, title: z.string(), difference: z.array(z.string()) }),
+        z.object({
+          id,
+          target: z.object({
+            kind: z.string(),
+            id: z.string(),
+            key: z.string(),
+          }),
+          difference: z.array(z.string()),
+        }),
       ),
     }),
     z.object({ version: positive, headline: z.string() }),
@@ -216,7 +224,6 @@ const previewOnly = notMe.refine(
     target.operation === "not_me_request" && target.mode === "preview",
 );
 const row = ref.extend({
-  // TODO(#1074): read joins as Approvals
   kind: z.string().min(1),
   verb,
   short_link: z.string().nullable().default(null),
@@ -470,6 +477,7 @@ export const requestDetail = z.object({
   task: z.object({ task_id: z.string(), key: z.string() }).nullable(),
   cause: z.string().nullable(),
   reason: z.string().nullable(),
+  agent_join: z.object({ state: z.string() }).optional(),
   agent_open_count: count.nullable(),
   from_task_key: z.string().nullable(),
   decided_by: z.string().nullable(),

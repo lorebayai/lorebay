@@ -138,7 +138,7 @@ async fn revise_in_space(
     let result = person_request_result(
         &caller.tenant_id,
         Some(caller),
-        (write.handle(), &write.state().settings().request_kinds),
+        (write.handle(), write.state()),
         Some(&parent_space_id.to_string()),
         ItemRef::Id(&parent.id.to_string()),
     )

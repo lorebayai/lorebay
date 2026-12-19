@@ -187,7 +187,7 @@ pub async fn list_inbox_requests(
             rows.truncate(options.page_size as usize);
             let models: Vec<_> = rows.iter().map(|(row, _)| row.clone()).collect();
             let requests = project_requests_at(
-                (handle, &state.settings().request_kinds),
+                (handle, state),
                 &caller.tenant_id,
                 Some(caller),
                 &models,

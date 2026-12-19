@@ -286,7 +286,7 @@ export const namespaceNotice = {
 export const agentJoinRequest = proposalNotice(
   {
     id: "019ba8d1-c480-7d7e-b04c-5e0f2137d9a4",
-    kind: "agent_join",
+    kind: "approval",
     verb: "approve",
     key: "R-42",
     status: "pending",
@@ -295,7 +295,15 @@ export const agentJoinRequest = proposalNotice(
     requested_by: scout.sponsor,
     requester_agent_name: scout.name,
     waits_on: { id: readerId, name: reader.name },
-    target: null,
+    target: {
+      kind: "agent",
+      key: null,
+      path: "",
+      title: scout.name,
+    },
+    words: {
+      action: `${scout.name}'s request to work in ${opsRead.name}`,
+    },
     proposals: [],
     decisions: [{ operation: "ok_agent" }, { operation: "decline_agent" }],
   },

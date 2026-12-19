@@ -6,13 +6,15 @@ use uuid::Uuid;
 
 use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, authorize_for_client, call, call_error,
-    invoke, knowledge_key, list_page, login, named_agent_id, request,
+    done_result, invoke, knowledge_key, list, list_page, login, named_agent_id, namespace_path,
+    request,
 };
 use crate::idempotency;
 use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::helpers::{
-    body, by_key, creation, knowledge_path, read, requests_path, setup, submit_path,
+    body, by_key, change_entry, creation, knowledge_path, read, reject, requests_path, seed, setup,
+    submit, submit_path,
 };
 
 #[tokio::test]
@@ -681,6 +683,44 @@ async fn assert_request_schema(server: &Server) {
     }
     assert_request_schema_fields(&document["components"]["schemas"]);
     assert_waiting_schema_fields(&document["components"]["schemas"]);
+    assert_join_and_proposal_schemas(&document);
+}
+
+fn assert_join_and_proposal_schemas(document: &Value) {
+    for path in [
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
+        "/v1/namespaces/{namespace}/requests/{request}/approve",
+    ] {
+        let schema = &document["paths"][path]["post"]["responses"]["202"]["content"]["application/json"]
+            ["schema"];
+        let wrapper = schema["allOf"].as_array().expect(path);
+        let delivery_properties = wrapper[1]["properties"].as_object().expect(path);
+        assert!(delivery_properties.contains_key("session_start"), "{path}");
+        assert!(delivery_properties.contains_key("space_context"), "{path}");
+        assert_eq!(
+            wrapper[0]["$ref"], "#/components/schemas/WaitingApprovalResponse",
+            "{path}"
+        );
+    }
+    let schemas = &document["components"]["schemas"];
+    for (schema, fields) in [
+        ("ProposalWords", &["proposals"][..]),
+        ("ProposalWordItem", &["id", "target", "difference"][..]),
+        ("ProposalWordTarget", &["kind", "id", "key"][..]),
+    ] {
+        let required = required_schema_fields(schemas, schema);
+        for field in fields {
+            assert!(required.contains(&(*field).to_owned()), "{schema}.{field}");
+        }
+    }
+    let words_refs = schemas["RequestWords"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["$ref"].as_str())
+        .collect::<Vec<_>>();
+    assert!(words_refs.contains(&"#/components/schemas/ApprovalWords"));
+    assert!(words_refs.contains(&"#/components/schemas/ProposalWords"));
 }
 
 fn assert_waiting_schema_fields(schemas: &Value) {
@@ -880,4 +920,216 @@ async fn submit_stale_parent(
     assert_eq!(batch.status(), StatusCode::CREATED);
     let batch = batch.json::<Value>().await.unwrap();
     batch["requests"][0].clone()
+}
+
+#[tokio::test]
+async fn knowledge_proposal_carries_list_words_with_differences() {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Diff writer").await;
+    let prefix = (0..25)
+        .map(|i| format!("pre{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let suffix = (0..25)
+        .map(|i| format!("post{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let entry = body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &knowledge_path(),
+            json!({"path":"Guide","summary":"Summary","content":format!("{prefix} old {suffix}")}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let edit = json!({"proposals":[{"action":"change","target_key":entry["key"],"version":1,"content":format!("{prefix} new {suffix}"),"rationale":"Update word"}]});
+    let first = body(
+        request(&server, &agent, Method::POST, &submit_path(), edit).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let second_batch = json!({
+        "proposals": [
+            {"action": "create", "path": "notes/New", "summary": "Short note", "content": "Hello world", "rationale": "Add note"},
+            {"action": "change", "target_key": entry["key"], "version": 1, "summary": "Updated [-summary-] \\ test", "rationale": "Clarify"}
+        ]
+    });
+    let batch_resp = request(&server, &agent, Method::POST, &submit_path(), second_batch).await;
+    assert_eq!(batch_resp.status(), StatusCode::CREATED);
+    let batch = done_result(batch_resp.json::<Value>().await.unwrap())["requests"][0].clone();
+    assert_proposal_list_words(
+        &server,
+        &owner,
+        (&entry, &first, &batch),
+        (&prefix, &suffix),
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_proposal_list_words(
+    server: &Server,
+    owner: &Value,
+    (entry, first, batch): (&Value, &Value, &Value),
+    (prefix, suffix): (&str, &str),
+) {
+    let listed = list(server, owner, &requests_path()).await;
+    let waiting = list_page(
+        server,
+        owner,
+        &namespace_path("/requests"),
+        &[("view", "waiting")],
+    )
+    .await;
+    fn find_row<'a>(rows: &'a Value, id: &Value) -> &'a Value {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == *id)
+            .unwrap()
+    }
+    for row in [
+        find_row(&listed, &first["id"]),
+        find_row(&waiting["items"], &first["id"]),
+    ] {
+        let words = &row["words"]["proposals"];
+        assert_eq!(words.as_array().unwrap().len(), 1);
+        assert_eq!(words[0]["id"], first["proposals"][0]["id"]);
+        assert_eq!(
+            words[0]["target"],
+            json!({"kind": "entry", "id": entry["id"], "key": entry["key"]})
+        );
+        let diff = words[0]["difference"].to_string();
+        assert!(
+            diff.contains("words unchanged)")
+                && diff.contains("[-old-]")
+                && diff.contains("{+new+}"),
+            "{diff}"
+        );
+    }
+    let batch_words = &find_row(&listed, &batch["id"])["words"]["proposals"];
+    assert_eq!(batch_words.as_array().unwrap().len(), 2);
+    assert!(
+        batch_words[1]["difference"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Summary: Updated \\[-summary\\-] \\\\ test")),
+        "{batch_words}"
+    );
+    let single = read(server, owner, first["key"].as_str().unwrap()).await;
+    assert_eq!(
+        single["proposals"][0]["new_content"],
+        format!("{prefix} new {suffix}")
+    );
+    assert_eq!(single["words"]["proposals"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn closed_knowledge_proposals_keep_historical_difference_after_entry_changes() {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Diff writer").await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let key = entry["key"].as_str().unwrap();
+    let change = submit(&server, &agent, json!({"action":"change","target_key":key,"version":1,"content":"Updated","rationale":"Update"})).await;
+    let delete = submit(
+        &server,
+        &agent,
+        json!({"action":"delete","target_key":key,"version":1,"rationale":"Retire"}),
+    )
+    .await;
+    let withdrawn = submit(&server, &agent, json!({"action":"change","target_key":key,"version":1,"content":"Withdrawn body","rationale":"Withdraw"})).await;
+    for req in [&change, &delete] {
+        reject(&server, &owner, req["key"].as_str().unwrap()).await;
+    }
+    let withdraw_path = format!("{}/withdraw", by_key(withdrawn["key"].as_str().unwrap()));
+    body(
+        request(&server, &agent, Method::POST, &withdraw_path, json!({})).await,
+        StatusCode::OK,
+    )
+    .await;
+    change_entry(
+        &server,
+        &owner,
+        key,
+        json!({"path":"Moved","content":"Updated"}),
+    )
+    .await;
+    let listed = list(&server, &owner, &requests_path()).await;
+    for (req, expected) in [
+        (&change, json!(["[-Content-]{+Updated+}"])),
+        (&delete, json!(["Removes Guide", "[-Content-]"])),
+        (&withdrawn, json!(["[-Content-]{+Withdrawn body+}"])),
+    ] {
+        let single = read(&server, &owner, req["key"].as_str().unwrap()).await;
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == req["id"])
+            .unwrap();
+        assert_eq!(single["words"]["proposals"][0]["difference"], expected);
+        assert_eq!(row["words"]["proposals"][0]["difference"], expected);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn large_pure_proposals_give_whole_insert_and_delete_differences() {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Large writer").await;
+    let large = (0..1600)
+        .map(|i| format!("word{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let created = submit(
+        &server,
+        &agent,
+        json!({"action":"create","path":"Large","summary":"Summary","content":large,"rationale":"Add large"}),
+    )
+    .await;
+    assert_eq!(
+        created["words"]["proposals"][0]["difference"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap(),
+        &json!(format!("{{+{large}+}}"))
+    );
+    let entry = body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &knowledge_path(),
+            json!({"path":"Seeded large","summary":"Summary","content":large}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let appended = submit(
+        &server,
+        &agent,
+        json!({"action":"change","target_key":entry["key"],"version":1,"content":format!("{large} tail1 tail2"),"rationale":"Append"}),
+    )
+    .await;
+    assert_eq!(
+        appended["words"]["proposals"][0]["difference"],
+        json!(["(1596 words unchanged) word1596 word1597 word1598 word1599{+ tail1 tail2+}"])
+    );
+    let deleted = submit(
+        &server,
+        &agent,
+        json!({"action":"delete","target_key":entry["key"],"version":1,"rationale":"Remove"}),
+    )
+    .await;
+    assert_eq!(
+        deleted["words"]["proposals"][0]["difference"],
+        json!(["Removes Seeded large", format!("[-{large}-]")])
+    );
+    server.stop().await;
 }

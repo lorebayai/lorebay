@@ -269,7 +269,7 @@ fn line_hunks<'a>(base: &[&str], changed: &[&'a str]) -> Option<Vec<Hunk<'a>>> {
     Some(hunks)
 }
 
-fn myers_trace(old: &[&str], new: &[&str]) -> Option<Vec<Vec<isize>>> {
+pub(super) fn myers_trace(old: &[&str], new: &[&str]) -> Option<Vec<Vec<isize>>> {
     let limit = MAX_DIFF_EDIT_DISTANCE.min(old.len() + new.len());
     let offset = limit + 1;
     let mut frontier = vec![0_isize; 2 * limit + 3];
@@ -303,7 +303,11 @@ fn myers_trace(old: &[&str], new: &[&str]) -> Option<Vec<Vec<isize>>> {
     None
 }
 
-fn matching_lines(mut x: usize, mut y: usize, trace: &[Vec<isize>]) -> Vec<(usize, usize)> {
+pub(super) fn matching_lines(
+    mut x: usize,
+    mut y: usize,
+    trace: &[Vec<isize>],
+) -> Vec<(usize, usize)> {
     let mut matches = Vec::new();
     for distance in (1..trace.len()).rev() {
         let diagonal = x as isize - y as isize;

@@ -25,9 +25,7 @@ use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
     SpaceSlugRepository, TaskRepository,
 };
-use crate::{
-    CallTarget, Caller, CallerError, LibraryState, OperationHandle, RequestKinds, TenantError,
-};
+use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, TenantError};
 
 /// Fixed page size for `resolved_requests` returned on registry `list_agents` reads.
 pub const RESOLVED_AGENT_REQUESTS_PAGE_SIZE: u64 = 100;
@@ -219,7 +217,6 @@ where
 {
     let now_ms = state.now_millis().map_err(AgentListError::from)?;
     let claim_lease = state.settings().task_timers.claim_lease;
-    let kinds = &state.settings().request_kinds;
     state
         .run_read(caller, "list_agents", CallTarget::None, async |handle| {
             handle
@@ -232,14 +229,14 @@ where
                 .with_timezone(&Utc);
             let (prepared, request) = prepare(tx).await?;
             let facts =
-                load_facts_in_tx((handle, kinds), caller, request, (now, claim_lease)).await?;
+                load_facts_in_tx((handle, state), caller, request, (now, claim_lease)).await?;
             Ok((prepared, facts))
         })
         .await
 }
 
 pub(super) async fn load_facts_in_tx(
-    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     request: AgentListFactsRequest,
     snapshot: (DateTime<Utc>, Duration),
@@ -275,7 +272,7 @@ pub(super) async fn load_facts_in_tx(
     let resolved_requests = if request.include_resolved_requests {
         Some(
             load_resolved_agent_requests(
-                (handle, kinds),
+                (handle, state),
                 caller,
                 (&catalog, snapshot.0),
                 request.resolved_requests_after.as_ref(),
@@ -655,7 +652,7 @@ async fn apply_request_facts(
 }
 
 async fn load_resolved_agent_requests(
-    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     (catalog, now): (&SpaceCatalog, DateTime<Utc>),
     after: Option<&KeysetPosition>,
@@ -680,7 +677,7 @@ async fn load_resolved_agent_requests(
         None
     };
     let projected = project_requests_at(
-        (handle, kinds),
+        (handle, state),
         &caller.tenant_id,
         None,
         &rows,
@@ -753,8 +750,7 @@ fn map_resolved_agent_request(
         id: item.id,
         key: item.key,
         short_link: None,
-        // Normalize both `agent_join` and `approval` rows to `"approval"` per the request contract.
-        kind: "approval".to_owned(),
+        kind: super::person_request_list::request_wire_kind(row).to_owned(),
         verb: item.verb,
         space,
         state: item.status.as_str().to_owned(),
