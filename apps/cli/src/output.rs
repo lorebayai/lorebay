@@ -40,6 +40,8 @@ pub(crate) struct Outcome {
     pub next: Option<String>,
     #[builder(default = Vec::new())]
     pub grouped_next: Vec<(String, String)>,
+    #[builder(default = None)]
+    pub delivery: Option<(&'static str, Value)>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -72,6 +74,7 @@ impl Outcome {
             human: Arc::new(human),
             next: None,
             grouped_next: Vec::new(),
+            delivery: None,
         }
     }
 
@@ -150,6 +153,7 @@ impl Outcome {
             human: shared(human),
             next: self.next,
             grouped_next: self.grouped_next,
+            delivery: self.delivery,
         }
     }
 
@@ -199,25 +203,16 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
         return Ok(0);
     }
     if let Some(code) = write_receipt(&mut stdout, mode, &outcome.body)? {
+        if matches!(mode, OutputMode::Human) {
+            write_delivery_text(&mut stdout, &outcome)?;
+        }
         return Ok(code);
     }
     match mode {
         OutputMode::Human => {
             writeln!(stdout, "{}", outcome.human.human())?;
-            if let Some(removed) = outcome
-                .body
-                .get("removed")
-                .or_else(|| outcome.body.pointer("/requests/0/removed"))
-                .and_then(Value::as_array)
-            {
-                for item in removed {
-                    if let Some(line) = item.as_str() {
-                        hint(line)?;
-                    } else if let Some(line) = format_removed_item(item) {
-                        hint(&line)?;
-                    }
-                }
-            }
+            write_delivery_text(&mut stdout, &outcome)?;
+            write_removed_hints(&outcome.body)?;
             if let Some(next) = outcome.next {
                 hint(&format!("Next page: {next}"))?;
             }
@@ -228,6 +223,9 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
                     for item in items {
                         writeln!(stdout, "{item}")?;
                     }
+                }
+                if let Some((key, value)) = outcome.delivery {
+                    writeln!(stdout, "{}", json!({ key: value }))?;
                 }
             } else {
                 writeln!(stdout, "{}", outcome.body)?;
@@ -271,6 +269,17 @@ pub(crate) fn hint(text: &str) -> Result<()> {
 pub(crate) fn hint_multiline(text: &str) -> Result<()> {
     writeln!(io::stderr().lock(), "{}", multiline(text))?;
     Ok(())
+}
+
+pub(crate) fn extract_delivery(body: &Value) -> Option<(&'static str, Value)> {
+    ["session_start", "space_context"]
+        .into_iter()
+        .find_map(|key| {
+            body.get(key)
+                .filter(|value| value.is_object())
+                .cloned()
+                .map(|value| (key, value))
+        })
 }
 
 pub(crate) fn format_removed_item(item: &Value) -> Option<String> {
@@ -476,4 +485,40 @@ fn receipt_value(value: &Value) -> String {
             .as_str()
             .map_or_else(|| value.to_string(), str::to_owned),
     )
+}
+
+fn write_removed_hints(body: &Value) -> Result<()> {
+    if let Some(removed) = body
+        .get("removed")
+        .or_else(|| body.pointer("/requests/0/removed"))
+        .and_then(Value::as_array)
+    {
+        for item in removed {
+            if let Some(line) = item.as_str() {
+                hint(line)?;
+            } else if let Some(line) = format_removed_item(item) {
+                hint(&line)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_delivery_text(stdout: &mut impl Write, outcome: &Outcome) -> Result<()> {
+    let delivery = outcome
+        .delivery
+        .as_ref()
+        .map(|(_, value)| value)
+        .or_else(|| {
+            ["session_start", "space_context"]
+                .into_iter()
+                .find_map(|key| outcome.body.get(key).filter(|value| value.is_object()))
+        });
+    if let Some(text) = delivery
+        .and_then(|value| value.get("text"))
+        .and_then(Value::as_str)
+    {
+        writeln!(stdout, "\n{}", multiline(text))?;
+    }
+    Ok(())
 }

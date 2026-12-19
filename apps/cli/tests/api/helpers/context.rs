@@ -4,13 +4,14 @@ use std::process::{Output, Stdio};
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_types::sha256_hex;
+use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 use super::{
-    CREDENTIALS_FILE, SECOND_USERNAME, Server, WAIT, assert_private_credentials, assert_success,
-    body, content_input, list_items,
+    CREDENTIALS_FILE, PASSWORD, SECOND_USERNAME, Server, WAIT, assert_private_credentials,
+    assert_success, body, content_input, list_items, space_path,
 };
 
 pub async fn run_with_tz(server: &Server, tz: &str, arguments: &[&str]) -> Output {
@@ -399,4 +400,173 @@ pub fn format_offset_time(rfc3339: &str, east_seconds: i32) -> String {
         .with_timezone(&offset)
         .format("%b %-d, %H:%M")
         .to_string()
+}
+
+pub async fn seed_knowledge_entries(server: &Server, space: &str, count: usize) {
+    let token = server.credentials()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("{}/knowledge", space_path(space));
+    for i in 0..count {
+        server
+            .json(
+                Method::POST,
+                &path,
+                json!({
+                    "path": format!("entry-{i:02}.md"),
+                    "summary": format!("Summary {i:02}"),
+                    "content": format!("# Entry {i:02}\n\nBody {i:02}.")
+                }),
+                Some(&token),
+            )
+            .await;
+    }
+}
+
+pub async fn admit_agent(
+    server: &Server,
+    dir_name: &str,
+    agent_name: &str,
+    space_id: &str,
+) -> PathBuf {
+    let tokens = server.agent(agent_name).await;
+    let listed = server.run(&["agent", "list", "--json"]).await;
+    assert_success(&listed);
+    let agent_id = list_items(&listed)
+        .into_iter()
+        .find(|item| item["name"] == agent_name)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let web = server
+        .internal_json(
+            Method::POST,
+            "/v1/me/sessions",
+            json!({"method": "password", "login": server.username, "password": PASSWORD}),
+            None,
+        )
+        .await;
+    server
+        .internal_json(
+            Method::POST,
+            &format!("/v1/namespaces/team/agents/{agent_id}/ok"),
+            json!({"space": space_id}),
+            web["access_token"].as_str(),
+        )
+        .await;
+    save_agent_credentials(server, dir_name, &tokens)
+}
+
+pub fn stdout_json_lines(output: &Output) -> Vec<Value> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect()
+}
+
+pub async fn create_gated_space(
+    server: &Server,
+    name: &str,
+    context_text: &str,
+) -> (String, String) {
+    let out = server
+        .run(&["space", "create", name, "--agent-ok", "true", "--json"])
+        .await;
+    assert_success(&out);
+    let slug = body(&out)["slug"].as_str().unwrap().to_owned();
+    let id = body(&out)["id"].as_str().unwrap().to_owned();
+    let rev = context_revision(server, &slug).await;
+    set_context(server, &slug, &rev, context_text).await;
+    (slug, id)
+}
+
+pub async fn assert_agent_record_delivery(
+    server: &Server,
+    (a1, a3): (&Path, &Path),
+    (open, gated): (&str, &str),
+) {
+    let rev_open = context_revision(server, open).await;
+    let prop_args = [
+        "context",
+        "propose",
+        "--space",
+        open,
+        "--revision",
+        &rev_open,
+        "--text",
+        "Idea",
+        "--json",
+    ];
+    let json_rec = run_in_home(server, a1, &prop_args, None).await;
+    assert_success(&json_rec);
+    assert!(
+        body(&json_rec)["space_context"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Open.")
+    );
+    let gated_rec = run_in_home(
+        server,
+        a3,
+        &["context", "show", "--space", gated, "--json"],
+        None,
+    )
+    .await;
+    assert_success(&gated_rec);
+    assert!(
+        body(&gated_rec)["session_start"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Gated.")
+    );
+}
+
+pub async fn assert_agent_list_delivery(
+    server: &Server,
+    (a2, a3): (&Path, &Path),
+    (open, gated): (&str, &str),
+) {
+    let start_list = run_in_home(
+        server,
+        a2,
+        &["knowledge", "list", "--space", gated, "--json"],
+        None,
+    )
+    .await;
+    assert_success(&start_list);
+    let start_lines = stdout_json_lines(&start_list);
+    assert_eq!(start_lines.len(), 1);
+    assert!(
+        start_lines[0]["session_start"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Gated.")
+    );
+    let plain_list = run_in_home(server, a2, &["task", "list", "--space", open], None).await;
+    assert_success(&plain_list);
+    assert!(String::from_utf8_lossy(&plain_list.stdout).contains("You are working in Open."));
+    let json_list = run_in_home(
+        server,
+        a3,
+        &["knowledge", "list", "--space", open, "--json"],
+        None,
+    )
+    .await;
+    assert_success(&json_list);
+    let lines = stdout_json_lines(&json_list);
+    assert_eq!(lines.len(), 27);
+    assert!(
+        lines[..25]
+            .iter()
+            .all(|l| l.get("space_context").is_none() && l.get("next").is_none())
+    );
+    assert!(
+        lines[25]["space_context"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Open.")
+    );
+    assert!(lines[26]["next"].is_string());
 }

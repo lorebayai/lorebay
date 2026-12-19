@@ -16,6 +16,7 @@ import { listedCapabilities, type Capability } from "./capabilities";
 import { cliFor, logIn, type Cli, type CliSetup } from "./cli";
 import { connectTool, type Agent } from "./mcp";
 import { CliCodePage } from "./pages/cli-code";
+import type { PostingChoice } from "./pages/consent";
 import { SignInPage } from "./pages/sign-in";
 import { loginOf, type Org, type Person, type Target } from "./target";
 
@@ -54,7 +55,12 @@ interface TestFixtures {
   /** Signs the person in once per worker, then opens a page with their browser state; their CLI signs in on its first command. */
   signIn: (org: Org, person: Person) => Promise<Session>;
   /** Connects a tool named `tool` for the person through the consent page. */
-  connect: (org: Org, person: Person, tool: string) => Promise<Agent>;
+  connect: (
+    org: Org,
+    person: Person,
+    tool: string,
+    posting?: PostingChoice,
+  ) => Promise<Agent>;
   /** Opens a browser context the test watches for policy violations and closes, from `storageState` when given. */
   openContext: (storageState?: StorageState) => Promise<BrowserContext>;
   /** Content-security-policy violations the test's browser contexts reported; the test fails on any. */
@@ -130,6 +136,9 @@ function lazyCli(target: Target, home: () => Promise<string>): Cli {
   return {
     async run(...args) {
       return cliFor(cliSetup(target, await home())).run(...args);
+    },
+    async runPlain(...args) {
+      return cliFor(cliSetup(target, await home())).runPlain(...args);
     },
     async accessToken() {
       return cliFor(cliSetup(target, await home())).accessToken();
@@ -278,12 +287,12 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
     });
   },
   connect: async ({ signIn, discovery }, use) => {
-    await use(async (org, person, tool) => {
+    await use(async (org, person, tool, posting) => {
       const { page } = await signIn(org, person);
       const bases = org.web
         ? (await readDiscovery(org.web)).bases
         : discovery.bases;
-      return connectTool(page, bases, org.slug, tool);
+      return connectTool(page, bases, org.slug, tool, posting);
     });
   },
 });

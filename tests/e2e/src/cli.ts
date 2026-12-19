@@ -12,6 +12,14 @@ export interface CliProblem {
   /** The HTTP status from a server problem. */
   readonly status?: number;
   readonly errors?: readonly unknown[];
+  readonly preview?: unknown;
+}
+
+/** What one CLI command printed in plain mode, and how it exited. */
+export interface PlainCliResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
 }
 
 /** What one CLI command printed with `--json`, and how it exited. */
@@ -27,6 +35,8 @@ export interface CliResult {
 export interface Cli {
   /** Runs `lorebay <args> --json`. */
   run(...args: string[]): Promise<CliResult>;
+  /** Runs `lorebay <args>` without `--json`, returning raw stdout and stderr. */
+  runPlain(...args: string[]): Promise<PlainCliResult>;
   /** The access token of the CLI's newest sign-in. */
   accessToken(): Promise<string>;
 }
@@ -112,6 +122,23 @@ export function cliFor(setup: CliSetup): Cli {
         throw new Error(
           `${command} exited ${String(error.code)} without JSON output${detail(error.stderr)}`,
         );
+      }
+    },
+    async runPlain(...args) {
+      try {
+        const { stdout, stderr } = await run(setup.executable, args, {
+          env: environment(setup),
+          timeout: 60_000,
+          maxBuffer: 64 * 1024 * 1024,
+        });
+        return { exitCode: 0, stdout, stderr };
+      } catch (error) {
+        if (!isExit(error)) throw error;
+        return {
+          exitCode: error.code,
+          stdout: error.stdout,
+          stderr: error.stderr,
+        };
       }
     },
   };
