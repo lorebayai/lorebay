@@ -17,10 +17,10 @@ the action Bring Briar back.
 
 An opened record gives each of your live sign-ins “· Receives Personal
 context” or “· No Personal context” after when it was used. It also gives
-each sign-in’s Disconnect control the note “If where the tool posts
-changes, disconnect it and connect it again.” When the agent has one
-sign-in, the note sits beside “Disconnect {name}…”. Ended sign-ins carry
-neither.
+each live sign-in the note “If where the tool posts changes, disconnect
+it and connect it again.” beside its Disconnect control when one is
+shown. When the agent has one sign-in, the note sits beside “Disconnect
+{name}…”. Ended sign-ins carry neither.
 
 Where track record is released, it adds "7 of 9 first time" to the
 opened record and a Track record section before its controls, including
@@ -119,6 +119,8 @@ Stories in Storybook
 - Agent list and waiting on a phone
 - The agent list on a phone
 - Agent details on a phone
+- Agent details from the served page
+- Agent details from the served page on a phone
 - Agent details with one sign-in
 - Agent details with one sign-in on a phone
 - My agents on a phone

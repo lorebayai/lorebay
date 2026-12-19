@@ -73,11 +73,8 @@ function signInDetail(detail: string, value: boolean | undefined) {
   );
 }
 
-function reconnectNote(
-  value: boolean | undefined,
-  onDisconnect: (() => void) | undefined,
-) {
-  return personalContextLabel(value) && onDisconnect ? (
+function reconnectNote(value: boolean | undefined) {
+  return personalContextLabel(value) ? (
     <small>{reconnectLine}</small>
   ) : undefined;
 }
@@ -953,12 +950,7 @@ function AgentRecordFacts({
               </>
             }
             action={
-              <SignInFactAction
-                note={reconnectNote(
-                  item.personalContext,
-                  actions.toolDisconnects?.[item.id],
-                )}
-              >
+              <SignInFactAction note={reconnectNote(item.personalContext)}>
                 {item.sharedWith?.length ? (
                   <Popover presentation={phone ? "sheet" : "popover"}>
                     <PopoverTrigger
