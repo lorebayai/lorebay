@@ -122,7 +122,11 @@ export function useJoinControl({
         mcpAddress: seedAddress,
         connectedTool: seedConnected,
       } = initialJoin;
-      setSpaceId((current) => current ?? seedSpaceId);
+      setSpaceId((current) =>
+        current && memberSpaces.some(({ id }) => id === current)
+          ? current
+          : seedSpaceId,
+      );
       setConnectedTool(seedConnected);
       setPrompts((current) => {
         const existing = current[seedSpaceId];
@@ -135,6 +139,32 @@ export function useJoinControl({
         return {
           ...current,
           [seedSpaceId]: { prompt: seedPrompt, mcpAddress: seedAddress },
+        };
+      });
+    }
+  }
+
+  if (spaceId !== undefined && !memberSpaces.some(({ id }) => id === spaceId)) {
+    const seed =
+      initialJoin && memberSpaces.some(({ id }) => id === initialJoin.spaceId)
+        ? initialJoin
+        : undefined;
+    setSpaceId(seed?.spaceId ?? memberSpaces[0]?.id);
+    if (seed) {
+      setPrompts((current) => {
+        const existing = current[seed.spaceId];
+        if (
+          existing &&
+          existing.prompt === seed.prompt &&
+          existing.mcpAddress === seed.mcpAddress
+        )
+          return current;
+        return {
+          ...current,
+          [seed.spaceId]: {
+            prompt: seed.prompt,
+            mcpAddress: seed.mcpAddress,
+          },
         };
       });
     }
