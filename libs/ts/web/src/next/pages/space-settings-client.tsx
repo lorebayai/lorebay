@@ -912,8 +912,7 @@ export function SpaceSettingsClient({
         spaceBanner={spaceBanner}
         spaceAdvancedSettings={spaceAdvancedSettings}
       />
-      {!phone &&
-        !confirmation &&
+      {!confirmation &&
         manualCopy !== undefined &&
         manualCopy === currentPrompt && (
           <ActionDialog

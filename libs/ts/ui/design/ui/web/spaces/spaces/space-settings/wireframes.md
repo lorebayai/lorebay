@@ -26,7 +26,8 @@ what the hold lets through.
 
 General, Agents and Danger zone appear before Advanced. Advanced holds the
 role agents join with and the join code. Access and a new agent's OK are
-absent. On a phone, the handoff leads back to Overview.
+absent. On a phone, the same index lists the personal namespace's readable
+sections, and each opens full screen with Back.
 
 Stories in Storybook
 
@@ -37,12 +38,41 @@ Stories in Storybook
 - Settings of a personal namespace’s first space
 - Settings of a personal namespace’s first space · phone
 
+## Space settings on a phone
+
+On a phone Space settings opens as an index: a card of rows for General,
+Access, Agents, Danger zone and Advanced, each with its icon and chevron,
+followed by only the sections that have rows. Banners and receipt lines sit
+above the index and inside a section. Each row opens its section full screen
+with Back and the section name as the title; Back returns to the index and
+focuses that row. Advanced opens its cards directly, without a disclosure.
+Archived spaces show Restore in their banner.
+
+Stories in Storybook
+
+- Phone
+- General on a phone · Editing the space name on a phone · Access choices on a phone
+- Connect a tool on a phone · New agent waits for an OK on a phone
+- Advanced on a phone · Make a new join code on a phone
+- Archive on a phone · Archived on a phone · Delete on a phone
+- Worst case on a phone · Space settings, as served on a phone
+- Space settings in a personal namespace on a phone
+- Advanced in a personal namespace on a phone
+- Loading on a phone · Offline on a phone · Read-only hold on a phone
+- Viewer on a phone · Contributor on a phone · Deleted on a phone
+
 ## Archive a space
 
 Story: Archive a space.
 
 Archiving takes one specific confirmation and lists what it
 stops.
+
+## Delete a space on a phone
+
+An archived space's Delete opens a full-screen type-to-confirm view with the
+space name field above stacked actions at the foot, the destructive action
+first and Cancel under it.
 
 ## Delete a space
 

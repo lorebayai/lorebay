@@ -250,12 +250,14 @@ function SpaceSettingsScenario({
   spaceBanner,
   spaceAdvancedSettings,
   visibilityConfirmNotice,
+  initialPhoneSection,
 }: {
   state?: string;
   phone?: boolean;
   spaceBanner?: ReactNode;
   spaceAdvancedSettings?: ReactNode;
   visibilityConfirmNotice?: ReactNode;
+  initialPhoneSection?: "general" | "access" | "agents" | "danger" | "advanced";
 }) {
   const routeScope = intersectSampleRouteScope(useContext(SampleRouteScope));
   const personal = state.startsWith("personal");
@@ -1185,7 +1187,8 @@ function SpaceSettingsScenario({
         {({ compact }) => (
           <>
             <SpaceSettingsView
-              phone={phone || (personal && compact)}
+              phone={phone || compact}
+              initialPhoneSection={initialPhoneSection}
               state={availability}
               navigation={{
                 ...routeScope,

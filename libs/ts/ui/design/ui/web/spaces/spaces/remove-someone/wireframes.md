@@ -32,8 +32,14 @@ Stories in Storybook
 
 ## Remove someone, on a phone
 
-The phone sheet shows what stops and who takes over. The actions sit at its foot.
+The confirmation fills the screen with what stops and who takes over. The
+same recipient pickers open as phone sheets, and the actions stack at the
+foot, the main action first.
 
 Stories in Storybook
 
+- Remove on a phone
+- Remove Work Phone
 - Phone Remove Phone
+- Accept ownership on a phone
+- Pick who takes the work on a phone

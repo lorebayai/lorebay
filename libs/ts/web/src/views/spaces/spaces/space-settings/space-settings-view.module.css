@@ -110,3 +110,41 @@
 .confirmationBody[data-follows] {
   margin-block-start: var(--space-md);
 }
+
+.phoneIndex {
+  gap: 0;
+  padding: var(--space-xs) var(--space-sm);
+}
+
+.phoneSection {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.phonePlaceholderRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  min-block-size: var(--settings-phone-row-height);
+  padding: 9px 0;
+}
+
+.phonePlaceholderRow + .phonePlaceholderRow {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.phonePlaceholderIcon {
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
+}
+
+.page[data-compact] .actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.page[data-compact] .actions > button {
+  inline-size: 100%;
+}
