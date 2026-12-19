@@ -376,6 +376,18 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       body,
     });
     expect(renamed.status).toBe(200);
+    await taskPage.openAt(
+      `${org.slug}/${space.slug}`,
+      `${org.slug}/${newSlug}`,
+    );
+    await expectLinkNotice(session.page);
+    expect(new URL(session.page.url()).searchParams.has("notice")).toBe(false);
+    const notice = session.page
+      .locator("section")
+      .filter({ hasText: "This server's web doesn't show this page." });
+    await expect(
+      notice.locator('[data-slot="banner"] [role="status"]'),
+    ).toHaveCount(0);
     const list = (s: string) => `${org.slug}/${s}/tasks?own=1&state=waiting`;
     await taskPage.openAt(list(space.slug), list(newSlug));
     const panel = await taskPage.openPanel(waiting.key, waitingTitle);

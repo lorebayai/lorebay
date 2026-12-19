@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
+
 import { at, isSignInFor, sameAddress } from "../address";
 import { listedCapabilities } from "../capabilities";
-import { test } from "../fixtures";
+import { expect, test } from "../fixtures";
 import {
   browserSignInNeeds,
   expectInboxOpens,
@@ -61,6 +63,15 @@ test("web/account/accounts: Sign in from a link and land on it", async ({
   await test.step("the signed-in start address follows the released start surfaces", async () => {
     await page.goto(at(web, "").href);
     await waitForStartPage(page, web);
+    const lost = randomUUID();
+    await page.goto(at(web, `?lost=${lost}`).href);
+    await waitForStartPage(page, web);
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get("namespace") === person.username &&
+        url.searchParams.get("notice") === "lost" &&
+        url.searchParams.get("org") === lost,
+    );
   });
 
   await test.step("a sign-in with no link lands on the start page", () =>
