@@ -16,10 +16,11 @@ phone, Back in the page header opens the Me index.
 The settings sidebar lists Profile, Sign-in & security, Notifications and
 Appearance, then the entries the server adds, then Developer last, with
 Tokens, Webhooks, API reference and Plugin commands; each shows only where
-its surface is released. Export my spaces and Delete account are at the
-bottom of Profile on a computer. If the server's own rule holds the
-deletion back, Profile shows its refusal in the server's own words, and
-nothing is deleted.
+its surface is released. On a phone the header shows the photo and name on one
+line with Change photo and Edit below, start-aligned and wrapping. Export my
+spaces and Delete account show at the bottom of Profile on every device. If the
+server's own rule holds the deletion back, Profile shows its refusal in the
+server's own words, and nothing is deleted.
 
 Stories in Storybook
 
@@ -61,12 +62,14 @@ Stories in Storybook
 
 ## Delete your account
 
-On a computer. The dialog groups counted losses in the person's own
-namespace, what stops in each org and the work that stays there as a
-former member's. Export my spaces opens the export of the person's own
-namespace. The person types their current email to confirm and signs in
-again if their last sign-in isn't fresh by the server's rule.
+The dialog groups counted losses in the person's own namespace, what stops in
+each org and the work that stays there as a former member's. Export my spaces
+opens the export of the person's own namespace. The person types their current
+email to confirm and signs in again if their last sign-in isn't fresh by the
+server's rule. On a phone Delete your account is full screen, and its fresh
+sign-in page is enabled on a phone.
 
 Storybook: Delete your account · Held back by the server's rule.
 
-Storybook confirmation on a phone: Delete your account.
+Phone stories: Delete your account on a phone · Delete your account sign-in on
+a phone · Held back by the server's rule on a phone.

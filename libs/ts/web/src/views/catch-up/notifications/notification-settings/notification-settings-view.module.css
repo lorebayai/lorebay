@@ -283,6 +283,19 @@
   min-block-size: var(--time-field-height);
 }
 
+.layout[data-compact] .option {
+  min-block-size: var(--space-target-touch);
+}
+
+.layout[data-compact] .switch::before {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: var(--space-target-touch);
+  height: var(--space-target-touch);
+  transform: translate(-50%, -50%);
+  content: "";
+}
+
 @container settings-page (width <= 620px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);

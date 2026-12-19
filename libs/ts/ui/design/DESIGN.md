@@ -1535,9 +1535,11 @@ here.
   and health at the right, under the track when the row is narrow.
   Keep a named meter with the accessible range and actual reading as
   text. Track parts have their own keyboard and touch exploration.
-- **Tokens on a phone.** Use the same computer handoff with a centered key
-  and “Open Tokens in Settings on a computer.” Back to Settings returns
-  to the personal Settings index under Me.
+- **Tokens on a phone.** New token opens the form full screen with Back after
+  a fresh sign-in when the server asks for one. After creation the secret
+  shows once in a sheet with Copy first at the foot and Done below it. Opening
+  a token shows its facts full screen, and Revoke… opens a full-screen
+  confirmation. The phone Me index lists Tokens and Webhooks under Developer.
 - **StorageBar.** The Storage widget shows what is stored as named marks on
   the meter: a space's current files, older versions and evidence copies,
   then other spaces. Where the server sets a limit and shows it, mark where

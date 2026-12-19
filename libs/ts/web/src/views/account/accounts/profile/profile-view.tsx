@@ -7,7 +7,6 @@ import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence
 
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
-import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
@@ -218,14 +217,10 @@ function ProfileContent({
     props.onDelete &&
     matchesDeletion(account, deletion),
   );
-  const reviewDelete =
-    canShowDeletion &&
-    Boolean(props.onDelete) &&
-    props.reviewPhoneDeletion === true;
   const active =
     offline ||
     (props.panel === "photo" && !props.onSavePhoto) ||
-    (props.panel === "delete" && (!canDelete || (compact && !reviewDelete))) ||
+    (props.panel === "delete" && !canDelete) ||
     (props.panel !== null &&
       props.panel !== "photo" &&
       props.panel !== "delete" &&
@@ -449,50 +444,46 @@ function ProfileContent({
                 )}
               </div>
             ))}
-            {!compact && (
-              <>
-                {exportHref && (
-                  <div className={styles.record}>
-                    <SettingsRow
-                      variant="profile"
-                      label="Export"
-                      value="Your personal spaces"
-                      action={
-                        !offline && (
-                          <Link
-                            className={styles.rowAction}
-                            href={exportHref}
-                            onClick={(event) => {
-                              follow(event, exportHref);
-                            }}
-                          >
-                            Export my spaces
-                          </Link>
+            {exportHref && (
+              <div className={styles.record}>
+                <SettingsRow
+                  variant="profile"
+                  label="Export"
+                  value="Your personal spaces"
+                  action={
+                    !offline && (
+                      <Link
+                        className={styles.rowAction}
+                        href={exportHref}
+                        onClick={(event) => {
+                          follow(event, exportHref);
+                        }}
+                      >
+                        Export my spaces
+                      </Link>
+                    )
+                  }
+                />
+              </div>
+            )}
+            {canShowDeletion && (deletion || deletionRefusal) && (
+              <div className={styles.record}>
+                <SettingsRow
+                  variant="profile"
+                  label="Delete account"
+                  value={deletionRefusal ?? null}
+                  action={
+                    canDelete
+                      ? action(
+                          "delete",
+                          "Delete my account…",
+                          "Delete my account…",
+                          styles.rowAction,
                         )
-                      }
-                    />
-                  </div>
-                )}
-                {canShowDeletion && (deletion || deletionRefusal) && (
-                  <div className={styles.record}>
-                    <SettingsRow
-                      variant="profile"
-                      label="Delete account"
-                      value={deletionRefusal ?? null}
-                      action={
-                        canDelete
-                          ? action(
-                              "delete",
-                              "Delete my account…",
-                              "Delete my account…",
-                              styles.rowAction,
-                            )
-                          : undefined
-                      }
-                    />
-                  </div>
-                )}
-              </>
+                      : undefined
+                  }
+                />
+              </div>
             )}
           </section>
           {!offline && (
@@ -508,11 +499,11 @@ function ProfileContent({
       </div>
       <ConfirmDialogPresence
         selection={active === "delete" && canDelete ? deletion : undefined}
-        presentation={compact ? "sheet" : "dialog"}
+        presentation={compact ? "full" : "dialog"}
       >
         {(selectedDeletion, presence) => (
           <ProfileDeleteDialog
-            key={compact ? "sheet" : "dialog"}
+            key={compact ? "full" : "dialog"}
             deletion={selectedDeletion}
             presence={presence}
             includeWebhooks={hasWebhooks}
@@ -523,11 +514,7 @@ function ProfileContent({
             deleting={deleting}
             onClose={close}
             onDelete={(action) => {
-              if (
-                reviewDelete ||
-                !window.matchMedia(settingsCompactViewport).matches
-              )
-                props.onDelete?.(action);
+              props.onDelete?.(action);
             }}
             finalFocus={() =>
               profile.current?.querySelector("[data-profile-edit=delete]") ??
@@ -544,48 +531,23 @@ function ProfileDeleteSignIn(
   props: Extract<ProfileViewProps, { state: "fresh-sign-in" }>,
 ) {
   const screen = useRef<HTMLDivElement>(null);
-  const [compact, setCompact] = useState(false);
-
-  useLayoutEffect(() => {
-    const element = screen.current;
-    if (!element) return;
-    const query = window.matchMedia(settingsCompactViewport);
-    const measure = () => {
-      setCompact(query.matches || element.clientWidth <= 640);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    query.addEventListener("change", measure);
-    measure();
-    return () => {
-      observer.disconnect();
-      query.removeEventListener("change", measure);
-    };
-  }, []);
 
   const eligible =
     isReleased("account_deletion", props.frame.released) &&
     !props.deletionRefusal &&
     props.deletion.freshSignInRequired &&
     matchesDeletion(props.account, props.deletion);
-  const available = eligible && (!compact || props.reviewPhoneSignIn);
+  const available = eligible;
   const previouslyAvailable = useRef(false);
 
   useLayoutEffect(() => {
     if (!available && previouslyAvailable.current)
       screen.current?.querySelector("button")?.focus();
-    previouslyAvailable.current = Boolean(available);
+    previouslyAvailable.current = available;
   }, [available]);
 
   function canContinue() {
-    return (
-      available &&
-      !props.offline &&
-      !props.busy &&
-      (props.reviewPhoneSignIn ||
-        (!window.matchMedia(settingsCompactViewport).matches &&
-          (screen.current?.clientWidth ?? 0) > 640))
-    );
+    return available && !props.offline && !props.busy;
   }
 
   return (

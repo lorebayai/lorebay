@@ -69,6 +69,7 @@ function AuthenticatorField({
   verification,
   codeRule,
   busy,
+  phone,
   onEdit,
 }: {
   label: string;
@@ -76,11 +77,12 @@ function AuthenticatorField({
   verification?: CodeFeedback;
   codeRule?: string;
   busy?: boolean;
+  phone: boolean;
   onEdit: (next: string) => void;
 }) {
   const status = verification?.status;
   return (
-    <div className={styles.codeField}>
+    <div className={styles.codeField} data-phone={phone || undefined}>
       <AccountTextField
         name="code"
         label={label}
@@ -173,8 +175,8 @@ export function AuthenticatorSetupView({
   );
   const cancel = (backHref || !controls) && (
     <Button
-      size="page-action"
-      variant="ghost"
+      size={phone ? "touch" : "page-action"}
+      variant={phone && !recovery ? "secondary" : "ghost"}
       render={backHref ? <a href={backHref} /> : undefined}
       onClick={backHref ? undefined : onClose}
     >
@@ -276,6 +278,7 @@ export function AuthenticatorSetupView({
             value={code}
             verification={feedback}
             busy={busy}
+            phone={phone}
             onEdit={setCode}
           />
         </div>
@@ -371,6 +374,7 @@ function ManageCodes({
           value={code}
           verification={verification}
           codeRule={dialog.codeRule}
+          phone={phone}
           onEdit={setCode}
         />
       }
@@ -590,6 +594,7 @@ function FreshDialog({
             value={code}
             verification={feedback}
             codeRule={dialog.codeRule}
+            phone={phone}
             onEdit={setCode}
           />
         ) : choice?.method.kind === "password" ? (

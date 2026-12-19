@@ -15,6 +15,11 @@
   min-inline-size: 0;
 }
 
+/* A focus target for the #sessions and #two-step anchors; the ring belongs to the controls inside. */
+.section:focus {
+  outline: none;
+}
+
 .browserFacts,
 .manualRow {
   display: flex;
@@ -179,6 +184,30 @@
 .codeField {
   align-content: start;
   gap: var(--space-xs);
+}
+
+.codeField[data-phone] input {
+  min-block-size: var(--space-target-touch);
+  font: var(--type-body-lg);
+}
+
+.methodRow[data-phone][data-variant="sign-in"]
+  [data-slot="settings-row-content"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "label"
+    "value"
+    "action"
+    "reason";
+  row-gap: var(--space-xs);
+  padding-inline-end: 0;
+}
+
+.methodRow[data-phone][data-variant="sign-in"]
+  [data-slot="settings-row-action"] {
+  justify-content: flex-start;
+  max-inline-size: 100%;
+  margin-block-start: var(--space-3xs);
 }
 
 .unlinkAddress {

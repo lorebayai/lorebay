@@ -56,7 +56,7 @@ export type SecretOnceFieldProps = SharedProps &
     | {
         variant: "token";
         secret: OnceToken | null;
-        presentation?: never;
+        presentation?: "dialog" | "sheet";
         stage?: never;
       }
     | {
@@ -238,6 +238,104 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
 
   if (props.variant === "token") {
     const token = props.secret;
+    const tokenSheet = props.presentation === "sheet";
+    const description = token && (
+      <>
+        <span>{token.name}</span> · acts in {token.organization} · {token.scope}{" "}
+        · expires {token.expires}
+      </>
+    );
+    const status = (
+      <p className={styles.line} role="status">
+        {interaction.copied ? (
+          <>
+            <Icon icon={Check} className={styles.check} />
+            <span>Copied. It won't be shown again.</span>
+          </>
+        ) : (
+          <>
+            <Icon icon={KeyRound} />
+            <span>Copy this token now. It won't be shown again.</span>
+          </>
+        )}
+      </p>
+    );
+    const value = (
+      <div className={styles.tokenField}>
+        <code ref={selection} className={styles.token}>
+          {token && (open ? token.value : maskOnceToken(token.value))}
+        </code>
+      </div>
+    );
+    const actions = open && token && (
+      <>
+        {interaction.ask && (
+          <p className={styles.question}>
+            You haven't copied it. Close anyway?
+          </p>
+        )}
+        <ClipboardCompletion value={finishClipboardCopy}>
+          <CopyButton
+            key={token.id}
+            ref={interaction.ask ? copyAndClose : firstCopy}
+            variant="primary"
+            size="page-action"
+            text={token.value}
+            label={interaction.ask ? "Copy and close" : "Copy"}
+            selectionRef={selection}
+            persistFailure
+            onClick={(event) => {
+              if (
+                !startTokenCopy(interaction.ask ? "copy-and-close" : "copy")
+              ) {
+                event.preventDefault();
+              }
+            }}
+            onResult={finishTokenCopy}
+          />
+        </ClipboardCompletion>
+        <Button
+          size="page-action"
+          variant="ghost"
+          onClick={() => {
+            if (interaction.ask) dismiss("skipped");
+            else requestTokenClose();
+          }}
+        >
+          {interaction.ask ? "Close anyway" : "Done"}
+        </Button>
+      </>
+    );
+    if (tokenSheet) {
+      return (
+        <PhoneSheet
+          open={open}
+          dismissible={false}
+          onDismissAttempt={(details) => {
+            if (details.reason === "escape-key") requestTokenClose(true);
+          }}
+        >
+          <PhoneSheetContent
+            title="Token created"
+            context={
+              description ? (
+                <span id={descriptionId}>{description}</span>
+              ) : undefined
+            }
+            aria-describedby={descriptionId}
+            finalFocus={focus}
+          >
+            <div className={styles.tokenSheetBody}>
+              {status}
+              {value}
+            </div>
+            <div className={styles.footer} data-sheet="">
+              {actions}
+            </div>
+          </PhoneSheetContent>
+        </PhoneSheet>
+      );
+    }
     return (
       <Dialog
         presentation="dialog"
@@ -260,74 +358,15 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
             <DialogTitle className={styles.title}>Token created</DialogTitle>
           </header>
           <DialogBody className={styles.tokenBody}>
-            {token && (
+            {description && (
               <p className={styles.description} id={descriptionId}>
-                <span>{token.name}</span> · acts in {token.organization} ·{" "}
-                {token.scope} · expires {token.expires}
+                {description}
               </p>
             )}
-            <p className={styles.line} role="status">
-              {interaction.copied ? (
-                <>
-                  <Icon icon={Check} className={styles.check} />
-                  <span>Copied. It won't be shown again.</span>
-                </>
-              ) : (
-                <>
-                  <Icon icon={KeyRound} />
-                  <span>Copy this token now. It won't be shown again.</span>
-                </>
-              )}
-            </p>
-            <div className={styles.tokenField}>
-              <code ref={selection} className={styles.token}>
-                {token && (open ? token.value : maskOnceToken(token.value))}
-              </code>
-            </div>
+            {status}
+            {value}
           </DialogBody>
-          <div className={styles.footer}>
-            {open && token && (
-              <>
-                {interaction.ask && (
-                  <p className={styles.question}>
-                    You haven't copied it. Close anyway?
-                  </p>
-                )}
-                <ClipboardCompletion value={finishClipboardCopy}>
-                  <CopyButton
-                    key={token.id}
-                    ref={interaction.ask ? copyAndClose : firstCopy}
-                    variant="primary"
-                    size="page-action"
-                    text={token.value}
-                    label={interaction.ask ? "Copy and close" : "Copy"}
-                    selectionRef={selection}
-                    persistFailure
-                    onClick={(event) => {
-                      if (
-                        !startTokenCopy(
-                          interaction.ask ? "copy-and-close" : "copy",
-                        )
-                      ) {
-                        event.preventDefault();
-                      }
-                    }}
-                    onResult={finishTokenCopy}
-                  />
-                </ClipboardCompletion>
-                <Button
-                  size="page-action"
-                  variant="ghost"
-                  onClick={() => {
-                    if (interaction.ask) dismiss("skipped");
-                    else requestTokenClose();
-                  }}
-                >
-                  {interaction.ask ? "Close anyway" : "Done"}
-                </Button>
-              </>
-            )}
-          </div>
+          <div className={styles.footer}>{actions}</div>
         </DialogContent>
       </Dialog>
     );

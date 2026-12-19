@@ -44,6 +44,15 @@
   content: none;
 }
 
+.group[data-variant="cards"] .option .radio::before {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: var(--space-target-touch);
+  height: var(--space-target-touch);
+  transform: translate(-50%, -50%);
+  content: "";
+}
+
 .radio:is([data-disabled], :disabled) {
   border-color: light-dark(
     var(--color-outline-strong),

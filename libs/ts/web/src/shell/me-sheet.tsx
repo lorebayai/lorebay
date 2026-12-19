@@ -7,8 +7,13 @@ import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
 import { isReleased } from "../capabilities";
 import type { RouteId } from "../routes";
 import type { NavEntry } from "../slots";
+import type { SettingsNavExternal } from "@lorebay/ui/settings-nav";
 import type { FramePersonalLinks } from "./app-frame";
-import { allowedRouteHref, basedRouteHref } from "./route-navigation";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  routeIsVisible,
+} from "./route-navigation";
 import { SettingsSheet } from "./settings-sheet";
 
 const meTabDataSchema = z.object({
@@ -31,9 +36,9 @@ const meLabels: UserMenuMeLabels = {
   notifications: "Notifications",
   appearance: "Appearance",
   sessions: "Sign-in & security",
+  developer: "Developer",
   help: "Help",
   signOut: "Sign out",
-  computerOnly: "Tokens and account deletion are on a computer.",
   themes,
   themeChoices: themes,
 };
@@ -83,6 +88,25 @@ export function resolvePersonalLinks(
     if (href) personal[link] = href;
   }
   return personal;
+}
+
+export function developerExternals(
+  navigation: {
+    released: ReadonlySet<string>;
+    restrictedTo?: readonly string[] | null;
+  },
+  pluginCommandsHref?: string,
+): SettingsNavExternal[] {
+  const externals: SettingsNavExternal[] = [];
+  if (routeIsVisible(navigation, "api_reference"))
+    externals.push("api-reference");
+  if (
+    navigation.restrictedTo == null &&
+    pluginCommandsHref &&
+    isReleased("profile", navigation.released)
+  )
+    externals.push("plugin-commands");
+  return externals;
 }
 
 const ME_STATE_KEY = "__lorebayMeSheet";
@@ -283,6 +307,8 @@ export function MeSheet({
   base,
   viewer,
   released,
+  restrictedTo,
+  pluginCommandsHref,
   personalLinks,
   personalSettingsNavItems,
   current,
@@ -303,6 +329,8 @@ export function MeSheet({
     username?: string;
   };
   released: ReadonlySet<string>;
+  restrictedTo?: readonly string[] | null;
+  pluginCommandsHref?: string;
   personalLinks: Partial<FramePersonalLinks>;
   personalSettingsNavItems?: readonly NavEntry[];
   current?: string;
@@ -354,10 +382,45 @@ export function MeSheet({
   const displayName = activeLive?.name ?? viewer.name;
   const liveInitials = activeLive?.name ? avatarInitials(activeLive.name) : "";
   const initials = liveInitials || viewer.initial;
-  const showComputerOnly =
-    Boolean(personalLinks.tokens) &&
-    Boolean(personalLinks.profile) &&
-    isReleased("account_deletion", released);
+  const externals = developerExternals(
+    { released, restrictedTo },
+    pluginCommandsHref,
+  );
+  const apiReferenceHref = externals.includes("api-reference")
+    ? basedRouteHref(base, "api_reference")
+    : undefined;
+  const developer: {
+    id: string;
+    label: string;
+    href: string;
+    external?: boolean;
+  }[] = [];
+  if (personalLinks.tokens)
+    developer.push({
+      id: "tokens",
+      label: "Tokens",
+      href: personalLinks.tokens,
+    });
+  if (personalLinks.webhooks)
+    developer.push({
+      id: "webhooks",
+      label: "Webhooks",
+      href: personalLinks.webhooks,
+    });
+  if (apiReferenceHref)
+    developer.push({
+      id: "api-reference",
+      label: "API reference",
+      href: apiReferenceHref,
+      external: true,
+    });
+  if (externals.includes("plugin-commands") && pluginCommandsHref)
+    developer.push({
+      id: "plugin-commands",
+      label: "Plugin commands",
+      href: pluginCommandsHref,
+      external: true,
+    });
 
   const sessionsSummary = personalLinks.sessions
     ? (activeLive?.summaries?.sessions ?? summaries?.sessions)
@@ -392,8 +455,8 @@ export function MeSheet({
           profileLabel: "Profile",
           profileHref: personalLinks.profile ?? "",
           appearanceHref: personalLinks.appearance,
-          showComputerOnly,
           entries: entries.length > 0 ? entries : undefined,
+          developer: developer.length > 0 ? developer : undefined,
           onNavigate,
         }}
         summaries={{

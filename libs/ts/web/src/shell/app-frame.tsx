@@ -1469,6 +1469,7 @@ export function AppFrame({
                   base={webBase}
                   viewer={viewer}
                   released={released}
+                  restrictedTo={restrictedTo}
                   personalLinks={meLinks}
                   personalSettingsNavItems={personalSettingsNavItems}
                   current={area === "agents" ? "agents" : undefined}

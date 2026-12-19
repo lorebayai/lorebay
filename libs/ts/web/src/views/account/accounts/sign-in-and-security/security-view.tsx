@@ -88,7 +88,7 @@ function SignInMethodRow({
   const { method, value, change, blockedReason } = entry;
   const action = change && (
     <Button
-      size="page-action"
+      size={phone ? "touch" : "page-action"}
       variant="ghost"
       aria-label={
         method.kind === "password"
@@ -127,6 +127,8 @@ function SignInMethodRow({
     );
   return (
     <SettingsRow
+      className={styles.methodRow}
+      data-phone={phone || undefined}
       label={securityMethodLabel(method)}
       leading={<ProviderMark method={method} decorative />}
       value={reading}

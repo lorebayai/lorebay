@@ -77,7 +77,6 @@ type ProfileState =
         "accountId" | "email" | "freshSignInRequired"
       >;
       deletionRefusal?: string;
-      reviewPhoneSignIn?: boolean;
       providers: readonly AccountProvider[];
       error?: string;
       codeRequired?: boolean;
@@ -111,7 +110,6 @@ type ProfileState =
       deleteError?: string;
       deleting?: boolean;
       onDelete?: (action: DeleteAccount) => void;
-      reviewPhoneDeletion?: boolean;
       onRetry?: () => void;
     };
 

@@ -198,7 +198,7 @@ export const FreshSignIn: Story = {
 };
 export const FreshSignInPhone: Story = {
   ...story("fresh-sign-in", true),
-  name: "Fresh sign-in on a phone",
+  name: "Fresh sign-in before a new token on a phone",
 };
 
 export const FreshSignInNoCode: Story = {

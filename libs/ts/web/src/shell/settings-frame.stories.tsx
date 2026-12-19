@@ -10,6 +10,7 @@ import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ProfileStory } from "../sample/me-page";
 import { OrgMembersStory } from "../sample/members-story";
+import { everySurface } from "../sample/frame";
 import { settingsStoryFrame } from "../sample/settings";
 import type { NavEntry } from "../slots";
 import { SettingsFrame } from "./settings-frame";
@@ -39,7 +40,11 @@ export const Profile: Story = {
 
 export const MeOnAPhone: Story = {
   name: "Me on a phone",
-  args: { initial: "me-index" },
+  args: {
+    initial: "me-index",
+    released: everySurface,
+    pluginCommandsHref: "#plugin-commands",
+  },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

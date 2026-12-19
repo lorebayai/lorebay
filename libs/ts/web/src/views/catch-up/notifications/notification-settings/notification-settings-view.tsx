@@ -307,6 +307,21 @@ function Preferences({
         description={
           email ? "These choices apply in every namespace." : undefined
         }
+        actions={
+          compact &&
+          activePreferences && (
+            <Button
+              ref={previewTriggerRef}
+              size="page-action"
+              variant="secondary"
+              onClick={() => {
+                onPreviewOpenChange(true);
+              }}
+            >
+              Preview email
+            </Button>
+          )
+        }
       >
         {!email && (
           <p ref={noEmail} tabIndex={-1} className={styles.noEmail}>

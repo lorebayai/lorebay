@@ -404,7 +404,7 @@ export const NewlyJoinedSpace: Story = {
 export const MeOnAPhone: Story = {
   name: "Me on a phone",
   globals: phone,
-  render: () => <ProfileStory initial="me-index" />,
+  render: () => <ProfileStory initial="me-index" released={everySurface} />,
 };
 
 export const SearchRecentVisits: Story = {

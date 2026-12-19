@@ -2,7 +2,6 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { settingsCompactViewport } from "../shell/settings-frame";
 import { profileInitial } from "../views/account/accounts/profile/model";
 import { digestTime } from "../views/catch-up/notifications/notification-settings/model";
-import { Button } from "@lorebay/ui/button";
 import { SettingsStorySection } from "./settings";
 import { world } from "@lorebay/ui/story-data";
 import { requestAddress } from "@lorebay/ui/widget-content";
@@ -236,14 +235,12 @@ export function ProfileStory({
   initial,
   released,
   settingsNavItems,
-  reviewPhoneDeletion,
-  reviewPhoneSignIn,
+  pluginCommandsHref,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<string>;
   settingsNavItems?: readonly NavEntry[];
-  reviewPhoneDeletion?: boolean;
-  reviewPhoneSignIn?: boolean;
+  pluginCommandsHref?: string;
 }) {
   const storyCompact = useMedia(settingsCompactViewport);
 
@@ -505,7 +502,6 @@ export function ProfileStory({
         deletion={pendingAction}
         frame={mountedFrame}
         webBase={sampleBases.web}
-        reviewPhoneSignIn={reviewPhoneSignIn}
         providers={[]}
         codeRequired={needsCode}
         codeRule={authenticatorCodeRule}
@@ -565,6 +561,7 @@ export function ProfileStory({
   return (
     <SettingsStorySection
       {...sectionFrame}
+      pluginCommandsHref={pluginCommandsHref}
       state={profileState}
       screen="profile"
       title="Profile"
@@ -625,7 +622,6 @@ export function ProfileStory({
             deleting={deleting}
             deleteError={deleteError}
             onDelete={startDeletion}
-            reviewPhoneDeletion={reviewPhoneDeletion}
             onRetry={retry}
           />
         );
@@ -783,21 +779,6 @@ export function NotificationSettingsStory({
       title="Notifications"
       initialIndex={state === "me-index" ? "me" : undefined}
       hideHeading={!ready && sectionState !== "loading"}
-      headerAction={({ compact }) =>
-        compact &&
-        ready && (
-          <Button
-            ref={previewTriggerRef}
-            size="page-action"
-            variant="secondary"
-            onClick={() => {
-              setPreviewOpen(true);
-            }}
-          >
-            Preview email
-          </Button>
-        )
-      }
       phoneNotificationsSummary={
         ready
           ? [
