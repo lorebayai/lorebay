@@ -1255,8 +1255,10 @@ const crewTask = routePath("task", {
 
 function AddressedCrewReview({
   href = crewTask + "?view=review&v=2&request=R-35",
+  phone = false,
 }: {
   href?: string;
+  phone?: boolean;
 }) {
   const session = useSpaceStorySession();
   const results = session.members.state?.results[crewTask]?.[2];
@@ -1265,7 +1267,7 @@ function AddressedCrewReview({
     <>
       <SpaceStoryDestination
         href={href}
-        phone={false}
+        phone={phone}
         session={session}
         signedIn={sampleReader(sharedFrame.viewer, undefined, "crew")}
         navigate={() => undefined}
@@ -1395,6 +1397,19 @@ export const LinkedTaskDeclineReason: Story = {
     await expect(
       page.getByLabelText("Recorded Task verdict count"),
     ).toHaveTextContent(/^1$/u);
+  },
+};
+
+export const LinkedTaskReviewPhone: Story = {
+  name: "Phone · a Review link opens the review sheet",
+  render: () => <AddressedCrewReview phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("dialog", { name: "Review version 2" }),
+    ).toBeVisible();
+    await expect(page.getByRole("radio", { name: "Decline" })).toBeVisible();
   },
 };
 

@@ -794,6 +794,13 @@ export function useTask(
       currentVerdict === "changes" ||
       (base.kind === "delivered" && decisionAsk?.kind !== "verdict") ||
       (base.kind === "result" && !decisionAsk));
+  const reviewFromLink =
+    decisionOpen &&
+    decisionAsk?.kind === "verdict" &&
+    canDecideResult &&
+    (base.kind === "result" || base.kind === "delivered") &&
+    !props.embedded;
+  if (reviewFromLink && !reviewOpen) setReviewOpen(true);
   const reviewRequested = reviewOpen || verdictDialog !== null;
   const liveRevision =
     props.liveResult &&
@@ -902,6 +909,7 @@ export function useTask(
   function closeReview() {
     props.onDialogChange(null);
     setReviewOpen(false);
+    openDecision(false);
     setMode("ask");
   }
 
