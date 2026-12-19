@@ -62,11 +62,19 @@ function markdownBlocks(text: string) {
         blocks.push({ id, kind: "text", text: block.text, pre: true });
         break;
       case "bullet-list":
+        blocks.push({
+          id,
+          kind: "list",
+          items: block.items.map((item) => item.text),
+        });
+        break;
       case "ordered-list":
         blocks.push({
           id,
           kind: "list",
           items: block.items.map((item) => item.text),
+          ordered: true,
+          start: block.start,
         });
         break;
       case "table":

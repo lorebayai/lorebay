@@ -215,16 +215,20 @@ export function BlockView({
           <Words text={block.text} changes={changes} version={version} />
         </p>
       );
-    case "list":
-      return (
-        <ul className={css.list}>
-          {block.items.map((item, index) => (
-            <li key={index}>
-              <Words text={item} changes={changes} version={version} />
-            </li>
-          ))}
-        </ul>
+    case "list": {
+      const items = block.items.map((item, index) => (
+        <li key={index}>
+          <Words text={item} changes={changes} version={version} />
+        </li>
+      ));
+      return block.ordered ? (
+        <ol className={css.list} start={block.start}>
+          {items}
+        </ol>
+      ) : (
+        <ul className={css.list}>{items}</ul>
       );
+    }
     case "button":
       return <p className={css.cta}>{block.text}</p>;
   }

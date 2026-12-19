@@ -19,7 +19,13 @@ export type Block =
   | { id: string; kind: "answer"; n: number; ask: string; text: Text }
   | { id: string; kind: "field"; label: string; text: Text }
   | { id: string; kind: "text"; text: Text; pre?: boolean }
-  | { id: string; kind: "list"; items: readonly Text[] }
+  | {
+      id: string;
+      kind: "list";
+      items: readonly Text[];
+      ordered?: boolean;
+      start?: number;
+    }
   | { id: string; kind: "button"; text: string };
 
 export interface Doc {
