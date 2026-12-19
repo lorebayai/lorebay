@@ -262,7 +262,7 @@ impl InboxHarness {
             commits: Arc::default(),
             records: Arc::default(),
         });
-        let library = inbox_library(host.clone(), policy, Vec::new())?;
+        let library = inbox_library(host.clone(), policy.clone(), Vec::new())?;
         let input = NewTenant {
             id: tenant.to_string(),
             details: TenantDetails::new("Team".into(), "team".to_owned().try_into()?)?,
@@ -283,7 +283,7 @@ impl InboxHarness {
         fs::write(&path, serde_json::to_string(&users)?)?;
         let users = Arc::new(UsersFileAccounts::load(&path, "team", host.clone()).await?);
         let auth = inbox_auth(
-            library,
+            (library, policy),
             host.clone(),
             users.clone(),
             tenant,
@@ -825,7 +825,7 @@ pub(super) async fn open_auth_state(
 }
 
 async fn inbox_auth(
-    library: LibraryState,
+    (library, policy): (LibraryState, Arc<dyn lorebay_core::CallerPolicy>),
     verifier: Arc<InboxHost>,
     users: Arc<UsersFileAccounts>,
     tenant: Uuid,
@@ -849,9 +849,17 @@ async fn inbox_auth(
     .await?;
     let server = lorebay_auth::token_verifier(&parts)?;
     parts.insert(Arc::new(InboxTokens {
-        host: verifier,
+        host: verifier.clone(),
         server,
     }) as Arc<dyn TokenVerifier>);
+    // Session-start delivery verifies agents through the Host caller port, as in the server.
+    let caller = lorebay_auth::caller_resolver(&parts, lorebay_auth::MCP_SURFACE)?;
+    parts.insert(inbox_library_with_caller(
+        verifier,
+        policy,
+        Vec::new(),
+        caller,
+    )?);
     lorebay_auth::state(&parts)
 }
 
@@ -905,6 +913,15 @@ fn inbox_library(
     policy: Arc<dyn lorebay_core::CallerPolicy>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
 ) -> Result<LibraryState> {
+    inbox_library_with_caller(host, policy, consumers, Arc::new(UnusedInboxPort))
+}
+
+fn inbox_library_with_caller(
+    host: Arc<InboxHost>,
+    policy: Arc<dyn lorebay_core::CallerPolicy>,
+    consumers: Vec<Arc<dyn ChangeConsumer>>,
+    caller: Arc<dyn CallerResolver>,
+) -> Result<LibraryState> {
     LibraryState::new(
         LibrarySettings::builder()
             .web_base("http://localhost")
@@ -915,7 +932,7 @@ fn inbox_library(
             .authorization_server("http://localhost:8080/api")
             .build(),
         LibraryInterfaces::builder()
-            .caller(Arc::new(UnusedInboxPort))
+            .caller(caller)
             .caller_policy(policy)
             .database(host)
             .events(EventLog::new(consumers, EventWake::default()))

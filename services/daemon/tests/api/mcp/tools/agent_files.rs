@@ -118,7 +118,9 @@ async fn assert_store_id_part5_once(server: &Server, agent: &Value, store: &Valu
         version,
     )
     .await;
-    assert!(first["rules"].is_array() && first["map"].is_object());
+    assert!(
+        first["space_context"]["rules"].is_array() && first["space_context"]["map"].is_object()
+    );
     let second = call_version(
         server,
         agent,
@@ -127,7 +129,7 @@ async fn assert_store_id_part5_once(server: &Server, agent: &Value, store: &Valu
         version,
     )
     .await;
-    assert!(second.get("rules").is_none() && second.get("map").is_none());
+    assert!(second.get("space_context").is_none() && second.get("session_start").is_none());
 }
 
 fn assert_inline_secret_scan(inline: &Value) {
@@ -581,7 +583,10 @@ async fn call_get_file_returns_text_or_metadata_and_enforces_versions_and_access
         json!({"file_id": text_file["id"], "session_id": "s-file"}),
     )
     .await;
-    assert!(first_file["rules"].is_array() && first_file["map"].is_object());
+    assert!(
+        first_file["space_context"]["rules"].is_array()
+            && first_file["space_context"]["map"].is_object()
+    );
     let second_file = call(
         &server,
         &viewer,
@@ -589,7 +594,9 @@ async fn call_get_file_returns_text_or_metadata_and_enforces_versions_and_access
         json!({"file_id": text_file["id"], "session_id": "s-file"}),
     )
     .await;
-    assert!(second_file.get("rules").is_none() && second_file.get("map").is_none());
+    assert!(
+        second_file.get("space_context").is_none() && second_file.get("session_start").is_none()
+    );
     assert_get_file_nontext(&server, &viewer, &image_file, &bin_file).await;
     assert_get_file_refusals(&server, &person, &viewer, (&text_file, &incomplete)).await;
     server.stop().await;

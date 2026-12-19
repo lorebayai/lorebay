@@ -533,7 +533,9 @@ async fn assert_get_request_part5_once(server: &Server, agent: &Value, request_i
         json!({"request_id": request_id, "session_id": "s-req"}),
     )
     .await;
-    assert!(first["rules"].is_array() && first["map"].is_object());
+    assert!(
+        first["space_context"]["rules"].is_array() && first["space_context"]["map"].is_object()
+    );
     let second = call(
         server,
         agent,
@@ -541,7 +543,7 @@ async fn assert_get_request_part5_once(server: &Server, agent: &Value, request_i
         json!({"request_id": request_id, "session_id": "s-req"}),
     )
     .await;
-    assert!(second.get("rules").is_none() && second.get("map").is_none());
+    assert!(second.get("space_context").is_none() && second.get("session_start").is_none());
 }
 
 const MCP_BODY_LIMIT: usize = 6 * 1024 * 1024 + 64 * 1024;

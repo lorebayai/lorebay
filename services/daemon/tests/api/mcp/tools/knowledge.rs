@@ -140,7 +140,9 @@ async fn call_get_knowledge_returns_latest_version_by_name_or_id() {
         json!({"entry_id":latest["id"], "session_id":"s-entry"}),
     )
     .await;
-    assert!(first["rules"].is_array() && first["map"].is_object());
+    assert!(
+        first["space_context"]["rules"].is_array() && first["space_context"]["map"].is_object()
+    );
     let second = call(
         &server,
         &agent,

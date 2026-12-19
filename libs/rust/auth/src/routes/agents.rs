@@ -5,7 +5,7 @@ use axum::{
         DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State,
         rejection::{PathRejection, QueryRejection},
     },
-    http::{HeaderMap, StatusCode, request::Parts},
+    http::{HeaderMap, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use lorebay_core::{
@@ -139,26 +139,84 @@ pub(crate) struct AdmissionResponse {
     waiting_on: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonalContextVendorResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum PersonalContextWriterResponse {
+    Agent {
+        id: String,
+        name: String,
+        sponsor_id: String,
+        vendor: PersonalContextVendorResponse,
+    },
+    Person {
+        id: String,
+        name: String,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonalContextDeliveryResponse {
+    heading: String,
+    guidance: String,
+    #[schema(value_type = String)]
+    text: Secret<String>,
+    revision: String,
+    writer: PersonalContextWriterResponse,
+    updated_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct JoinResponse {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     status: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
     outcome: WriteOutcome,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     join: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<NamedAgentResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sponsor: Option<NamedAgentResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binding: Option<SessionBindingResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     admission: Option<AdmissionResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spaces: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<Vec<AdmissionResponse>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tasks: Option<Vec<SessionStartTaskResponse>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    more: Option<SessionStartMoreResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     short_link: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    text: Option<String>,
+    space: Option<SessionSpaceResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_instruction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    text: Option<Secret<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rules: Option<Vec<SessionRuleResponse>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    personal_context: Option<PersonalContextDeliveryResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -293,11 +351,18 @@ pub(crate) struct NamedStartResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     more: Option<SessionStartMoreResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    text: Option<String>,
+    #[schema(value_type = Option<String>)]
+    text: Option<Secret<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     space: Option<SessionSpaceResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_instruction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     rules: Option<Vec<SessionRuleResponse>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    personal_context: Option<PersonalContextDeliveryResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
 }
@@ -495,6 +560,19 @@ pub(crate) struct SessionBindingResponse {
 }
 
 fn session_response(mut value: serde_json::Value) -> Result<SessionStartResponse, AuthProblem> {
+    convert_session_times(&mut value)?;
+    Ok(serde_json::from_value(value)
+        .map_err(|error| internal_problem(&error, "session start response"))?)
+}
+
+fn join_response(value: NamedJoin) -> Result<JoinResponse, AuthProblem> {
+    let mut value =
+        serde_json::to_value(value).map_err(|error| internal_problem(&error, "join response"))?;
+    convert_session_times(&mut value)?;
+    Ok(serde_json::from_value(value).map_err(|error| internal_problem(&error, "join response"))?)
+}
+
+fn convert_session_times(value: &mut serde_json::Value) -> Result<(), AuthProblem> {
     if let Some(spaces) = value
         .get_mut("spaces")
         .and_then(serde_json::Value::as_array_mut)
@@ -517,8 +595,7 @@ fn session_response(mut value: serde_json::Value) -> Result<SessionStartResponse
             }
         }
     }
-    Ok(serde_json::from_value(value)
-        .map_err(|error| internal_problem(&error, "session start response"))?)
+    Ok(())
 }
 
 fn convert_epoch_millis(
@@ -532,35 +609,6 @@ fn convert_epoch_millis(
             serde_json::to_value(time).map_err(|error| internal_problem(&error, label))?;
     }
     Ok(())
-}
-
-impl From<NamedJoin> for JoinResponse {
-    fn from(value: NamedJoin) -> Self {
-        Self {
-            outcome: if value.outcome == "waiting" {
-                WriteOutcome::Waiting
-            } else {
-                WriteOutcome::Done
-            },
-            status: value.status,
-            notice: value.notice,
-            join: value.join,
-            agent: value.agent.map(|agent| NamedAgentResponse {
-                id: agent.id,
-                name: agent.name,
-            }),
-            admission: value.admission.map(AdmissionResponse::from),
-            short_link: value.short_link,
-            text: value.text,
-            rules: value
-                .rules
-                .map(|rules| rules.into_iter().map(Into::into).collect()),
-            map: value.map.map(Into::into),
-            waiting_on: value.waiting_on,
-            destination: value.destination,
-            request_id: value.request_id,
-        }
-    }
 }
 
 impl From<lorebay_core::AgentAdmission> for AdmissionResponse {
@@ -860,7 +908,14 @@ pub(crate) async fn join(
     Path(path): Path<JoinPath>,
     key: Option<IdempotencyKey>,
     Json(request): Json<JoinRequest>,
-) -> Result<(StatusCode, Json<JoinResponse>), AuthProblem> {
+) -> Result<
+    (
+        StatusCode,
+        [(header::HeaderName, &'static str); 1],
+        Json<JoinResponse>,
+    ),
+    AuthProblem,
+> {
     read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
     let VerifiedCaller::Agent(agent) = &caller else {
         return Err(lorebay_core::CallerError::AgentRequired.into());
@@ -915,7 +970,11 @@ pub(crate) async fn join(
     } else {
         StatusCode::OK
     };
-    Ok((status, Json(answer.into())))
+    Ok((status, no_store_header(), Json(join_response(answer)?)))
+}
+
+fn no_store_header() -> [(header::HeaderName, &'static str); 1] {
+    [(header::CACHE_CONTROL, "private, no-store")]
 }
 
 #[utoipa::path(
@@ -1137,12 +1196,28 @@ pub(crate) struct SessionQuery {
     )
 )]
 pub(crate) async fn session_start(
+    method: Method,
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path(namespace): Path<String>,
     Query(query): Query<SessionQuery>,
-) -> Result<Json<SessionStartResponse>, AuthProblem> {
+) -> Result<Response, AuthProblem> {
     read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    if method == Method::HEAD {
+        crate::check_session_start(
+            &state,
+            &caller.library_caller(),
+            query.agent_id.as_deref(),
+            query.space.as_deref(),
+        )
+        .await
+        .map_err(named_problem)?;
+        return Ok((
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "private, no-store")],
+        )
+            .into_response());
+    }
     let value = if query.check.unwrap_or(false) {
         crate::check_session_start(
             &state,
@@ -1161,9 +1236,13 @@ pub(crate) async fn session_start(
         )
         .await
     };
-    Ok(Json(
-        value.map_err(named_problem).and_then(session_response)?,
-    ))
+    let response = value.map_err(named_problem).and_then(session_response)?;
+    Ok((
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(response),
+    )
+        .into_response())
 }
 
 #[derive(Clone, Debug, Default, Deserialize, IntoParams, TypedBuilder)]
@@ -1229,24 +1308,44 @@ pub(crate) async fn agent_arrivals(
     )
 )]
 pub(crate) async fn agent_session_start(
+    method: Method,
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path(path): Path<AgentPath>,
     Query(query): Query<SessionQuery>,
-) -> Result<Json<SessionStartResponse>, AuthProblem> {
+) -> Result<Response, AuthProblem> {
     read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
-    Ok(Json(
-        crate::get_session_start(
+    if method == Method::HEAD {
+        crate::check_session_start(
             &state,
             &caller.library_caller(),
             Some(&path.agent),
-            query.session_id.as_deref(),
             query.space.as_deref(),
         )
         .await
-        .map_err(named_problem)
-        .and_then(session_response)?,
-    ))
+        .map_err(named_problem)?;
+        return Ok((
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, "private, no-store")],
+        )
+            .into_response());
+    }
+    let response = crate::get_session_start(
+        &state,
+        &caller.library_caller(),
+        Some(&path.agent),
+        query.session_id.as_deref(),
+        query.space.as_deref(),
+    )
+    .await
+    .map_err(named_problem)
+    .and_then(session_response)?;
+    Ok((
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(response),
+    )
+        .into_response())
 }
 
 #[derive(Clone, Debug, Default, Deserialize, IntoParams, TypedBuilder)]

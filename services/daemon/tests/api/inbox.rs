@@ -26,8 +26,9 @@ use uuid::Uuid;
 
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
-    Directory, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, call,
-    create_space, decode_claims, list_page, login, request,
+    Directory, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
+    call, create_space, decode_claims, exchange_client_with, join_agent_in_space, list_page, login,
+    request,
 };
 
 #[tokio::test]
@@ -72,7 +73,7 @@ async fn get_inbox_counts_answers_browser_session() {
     assert_inbox_mark_read(&server, &alice, access, bob, &second)
         .await
         .unwrap();
-    assert_inbox_caller_boundaries(&server, access, bob).await;
+    assert_inbox_caller_boundaries(&server, access, bob, second["slug"].as_str().unwrap()).await;
     assert_inbox_release_gate(server, access).await;
 }
 
@@ -260,7 +261,13 @@ async fn assert_live_task_and_isolation(
     bob: &str,
     second: &Value,
 ) -> Result<()> {
-    let agent = server.authorize_agent("inbox-live-agent").await;
+    let agent = authorize_agent_in_space(
+        server,
+        alice,
+        second["slug"].as_str().context("slug")?,
+        "inbox-live-agent",
+    )
+    .await;
     let prompt = list_page(
         server,
         alice,
@@ -273,7 +280,7 @@ async fn assert_live_task_and_isolation(
     .await;
     let joined = call(
         server,
-        &agent.tokens,
+        &agent,
         "join_space",
         json!({"name": "inbox-live-agent", "code": prompt["join_code"]}),
     )
@@ -281,14 +288,14 @@ async fn assert_live_task_and_isolation(
     ensure!(joined["join"] == "joined", "agent join: {joined}");
     let task = call(
         server,
-        &agent.tokens,
+        &agent,
         "start_task",
         json!({"space_id": second["id"], "title": "Live sprint"}),
     )
     .await;
     call(
         server,
-        &agent.tokens,
+        &agent,
         "finish_task",
         json!({"task_id": task["task_id"], "state": "done", "result": {"headline": "Sprint finished"}}),
     )
@@ -468,7 +475,12 @@ async fn wait_for_inbox_item(server: &Server, bearer: &str, path: &str) -> Resul
     .with_context(|| format!("inbox item timeout {path}"))?
 }
 
-async fn assert_inbox_caller_boundaries(server: &Server, access: &str, bob: &str) {
+async fn assert_inbox_caller_boundaries(
+    server: &Server,
+    access: &str,
+    bob: &str,
+    space_slug: &str,
+) {
     let path = "/api/v1/namespaces/team/inbox/counts";
     assert_problem(
         server
@@ -506,15 +518,15 @@ async fn assert_inbox_caller_boundaries(server: &Server, access: &str, bob: &str
         let response = post_mark_read(server, bob, TEST_USERNAME, None, &body).await;
         assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
-    assert_inbox_nonbrowser_callers(server).await;
+    assert_inbox_nonbrowser_callers(server, space_slug).await;
 }
 
-async fn assert_inbox_nonbrowser_callers(server: &Server) {
+async fn assert_inbox_nonbrowser_callers(server: &Server, space_slug: &str) {
     let cli = server.tokens().await;
-    let agent = server.authorize_agent("counts-agent").await;
+    let agent = authorize_agent_in_space(server, &cli, space_slug, "counts-agent").await;
     for (tokens, counts_code, mark_code) in [
         (cli, "caller.browser_only", "caller.browser_only"),
-        (agent.tokens, "caller.person_only", "caller.browser_only"),
+        (agent, "caller.person_only", "caller.browser_only"),
     ] {
         let access = tokens["access_token"].as_str().unwrap();
         let response = server
@@ -912,8 +924,8 @@ async fn seed_three_task_updates(
     access: &str,
     second: &Value,
 ) -> Result<(String, String, String)> {
-    let agent = server.authorize_agent("inbox-mark-agent").await;
     let slug = second["slug"].as_str().context("slug")?;
+    let agent = authorize_agent_in_space(server, alice, slug, "inbox-mark-agent").await;
     let prompt = list_page(
         server,
         alice,
@@ -922,14 +934,14 @@ async fn seed_three_task_updates(
     )
     .await;
     let join = json!({"name": "inbox-mark-agent", "code": prompt["join_code"]});
-    call(server, &agent.tokens, "join_space", join).await;
+    call(server, &agent, "join_space", join).await;
     for title in ["Mark middle", "Mark newest"] {
         sleep(Duration::from_millis(20)).await;
         let start = json!({"space_id": second["id"], "title": title});
-        let task = call(server, &agent.tokens, "start_task", start).await;
+        let task = call(server, &agent, "start_task", start).await;
         let finish =
             json!({"task_id": task["task_id"], "state": "done", "result": {"headline": title}});
-        call(server, &agent.tokens, "finish_task", finish).await;
+        call(server, &agent, "finish_task", finish).await;
     }
     let page = timeout(TEST_TIMEOUT, async {
         loop {
@@ -1449,6 +1461,18 @@ async fn erase_space(dir: &Directory, tid: Uuid, sid: Uuid) -> Result<()> {
     db.commit_write(tx).await?;
     db.connection().clone().close().await?;
     Ok(())
+}
+
+async fn authorize_agent_in_space(
+    server: &Server,
+    person: &Value,
+    space_slug: &str,
+    name: &str,
+) -> Value {
+    let client_id = server.register_client(name).await;
+    let tokens = exchange_client_with(server, &client_id, person, REDIRECT_URI, Some(false)).await;
+    join_agent_in_space(server, person, &tokens, space_slug, name).await;
+    tokens
 }
 
 async fn delete_digest_setting(dir: &Directory, acc: Uuid) -> Result<()> {

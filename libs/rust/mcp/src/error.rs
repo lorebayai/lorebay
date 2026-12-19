@@ -2,9 +2,10 @@ use std::error::Error;
 
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    AgentFileError, AgentFileTextError, CheckpointStepsError, KnowledgeError, KnowledgeInputError,
-    PersonError, PersonRequestError, PersonalContextError, RemovedTextItem, SpaceAccessError,
-    SpaceError, SpaceMemberError, TaskChangeError, TaskError, TaskTextError, TenantError,
+    AgentFileError, AgentFileTextError, AgentMembershipError, CheckpointStepsError, DeliveryError,
+    KnowledgeError, KnowledgeInputError, PersonError, PersonRequestError, PersonalContextError,
+    RemovedTextItem, SpaceAccessError, SpaceError, SpaceMemberError, TaskChangeError, TaskError,
+    TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -464,6 +465,55 @@ fn problem_fields(errors: &[lorebay_problem::InvalidField]) -> Vec<Value> {
         .iter()
         .map(|error| json!({"field":error.field,"code":error.code,"detail":error.detail}))
         .collect()
+}
+
+impl From<DeliveryError> for ToolError {
+    fn from(error: DeliveryError) -> Self {
+        match error {
+            DeliveryError::Caller(error) => Self::from_caller(&error),
+            DeliveryError::Database(error) => Self::unexpected(&error),
+            DeliveryError::Internal(error) => Self::unexpected(error.as_ref()),
+            DeliveryError::Knowledge(error) => error.into(),
+            DeliveryError::Membership(error) => Self::from_membership(error),
+            DeliveryError::NotFound => Self::operation(
+                NOT_FOUND_GENERIC.code,
+                "It doesn't exist or you don't have access.".into(),
+            ),
+            DeliveryError::PersonalContext(error) => Self::from_personal_context(error),
+            DeliveryError::Request(error) => error.into(),
+            DeliveryError::Space(error) => error.into(),
+            DeliveryError::SpaceAccess(error) => Self::from_space_access(&error),
+            DeliveryError::Task(error) => error.into(),
+            DeliveryError::Tenant(error) => Self::from_tenant(&error),
+            error => Self::from_operation(error.code(), &error),
+        }
+    }
+}
+
+impl ToolError {
+    fn from_membership(error: AgentMembershipError) -> Self {
+        if let Some(problem) = error.problem() {
+            return Self::operation(problem.code.code, problem.detail);
+        }
+        match error {
+            AgentMembershipError::Space(error) => Self::from_space_access(&error),
+            error => Self::unexpected(&error),
+        }
+    }
+
+    fn from_personal_context(error: PersonalContextError) -> Self {
+        match error {
+            PersonalContextError::Access(error) => Self::from_space_access(&error),
+            PersonalContextError::Caller(error) => Self::from_caller(&error),
+            PersonalContextError::Database(error) => Self::unexpected(&error),
+            PersonalContextError::Internal(error) => Self::unexpected(error.as_ref()),
+            PersonalContextError::NotFound => Self::operation(
+                NOT_FOUND_GENERIC.code,
+                "It doesn't exist or you don't have access.".into(),
+            ),
+            error => Self::from_operation(error.code(), &error),
+        }
+    }
 }
 
 impl From<CheckpointStepsError> for ToolError {

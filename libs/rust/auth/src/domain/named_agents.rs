@@ -4,18 +4,20 @@ use std::time::SystemTime;
 
 use aws_lc_rs::rand;
 use lorebay_core::{
-    ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
-    CallerError, CreatedAgentSpace, DeliveryAgentCheck, NewSpace, SpaceError, TenantError,
+    ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
+    CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
+    DeliveryError, DeliveryMode, DeliveryRequest, NamespaceTaskSummary, NewSpace,
+    PersonalContextDelivery, PersonalContextError, SessionBinding, SessionDelivery, SessionSponsor,
+    SessionStart, SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, and_list,
-    create_begun_space_for_agent, is_host_declined_agent, read_space, rename_agent_memberships,
-    space_address, space_for_join,
+    create_begun_space_for_agent, deliver_session, is_host_declined_agent, read_space,
+    rename_agent_memberships, space_address, space_for_join,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall, claim_write,
 };
-use lorebay_types::unix_millis;
-use sea_orm::prelude::DateTimeWithTimeZone;
+use lorebay_types::{Secret, unix_millis};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
     TransactionTrait,
@@ -36,12 +38,9 @@ use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
-use crate::entity::{
-    agent, agent_session, agent_session_space, agent_sign_in, agent_sign_in_agent, consent_hand_off,
-};
+use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
-use crate::repository::agent_session_space::{AgentSessionSpaceRepository, SessionSpaceKey};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 use crate::repository::consent_hand_off::ConsentHandOffRepository;
@@ -183,6 +182,44 @@ pub struct JoinSpaceInput {
     pub session: Option<String>,
 }
 
+impl From<DeliveryError> for NamedAgentError {
+    fn from(error: DeliveryError) -> Self {
+        match error {
+            DeliveryError::Caller(error) => Self::Caller(error),
+            DeliveryError::Database(error) => Self::Database(error),
+            DeliveryError::Internal(error) => Self::Internal(error),
+            DeliveryError::Knowledge(error) => Self::Knowledge(error),
+            DeliveryError::Membership(error) => Self::Membership(error),
+            DeliveryError::NotFound => Self::NotFound,
+            DeliveryError::PersonalContext(PersonalContextError::Caller(error)) => {
+                Self::Caller(error)
+            }
+            DeliveryError::PersonalContext(PersonalContextError::Access(error)) => {
+                Self::Space(error)
+            }
+            DeliveryError::PersonalContext(PersonalContextError::Database(error)) => {
+                Self::Database(error)
+            }
+            DeliveryError::PersonalContext(PersonalContextError::NotFound) => Self::NotFound,
+            DeliveryError::Space(error) => Self::SpaceFailure(error),
+            DeliveryError::SpaceAccess(error) => Self::Space(error),
+            DeliveryError::Tenant(error) => Self::Space(error.into()),
+            DeliveryError::Task(lorebay_core::TaskError::Caller(error)) => Self::Caller(error),
+            DeliveryError::Task(lorebay_core::TaskError::Database(error)) => Self::Database(error),
+            DeliveryError::Request(lorebay_core::PersonRequestError::Caller(error)) => {
+                Self::Caller(error)
+            }
+            DeliveryError::Request(lorebay_core::PersonRequestError::Access(error)) => {
+                Self::Space(error)
+            }
+            DeliveryError::Request(lorebay_core::PersonRequestError::Database(error)) => {
+                Self::Database(error)
+            }
+            error => Self::Internal(error.into()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NamedJoin {
@@ -201,16 +238,49 @@ pub struct NamedJoin {
     pub agent: Option<AgentIdentity>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub sponsor: Option<SessionSponsor>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding: Option<SessionBinding>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub admission: Option<AgentAdmission>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spaces: Option<Vec<Space>>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Vec<AgentAdmission>>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<NamespaceTaskSummary>>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<SessionStartMore>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<AgentWaiting>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short_link: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    pub space: Option<SpaceIdentity>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_instruction: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<Secret<String>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rules: Option<Vec<lorebay_core::SessionRule>>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal_context: Option<PersonalContextDelivery>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map: Option<lorebay_core::KnowledgeMap>,
@@ -483,31 +553,48 @@ async fn attach_join_part5(
     session: Option<&str>,
     answer: &mut NamedJoin,
 ) -> Result<(), NamedAgentError> {
-    if answer.join.as_deref() == Some("joined")
-        && let (Some(agent), Some(admission)) = (&answer.agent, &answer.admission)
-    {
-        let mut part5_caller = caller.clone();
-        part5_caller.agent = Some(agent.clone());
-        let mut library_caller = VerifiedCaller::Agent(part5_caller).library_caller();
-        library_caller.agent_session_key = session.map(str::to_owned);
-        let part5 = lorebay_core::read_space_knowledge_part5(
-            &state.library,
-            &library_caller,
-            &admission.space_id,
-        )
-        .await?;
-        super::agent_session_start::record_session_space_receipt(
-            state,
-            &library_caller,
-            session,
-            &part5,
-        )
-        .await;
-        answer.text = Some(part5.text.expose().clone());
-        answer.rules = Some(part5.rules);
-        answer.map = Some(part5.map);
+    if answer.join.as_deref() != Some("joined") {
+        return Ok(());
+    }
+    let (Some(agent), Some(admission)) = (&answer.agent, &answer.admission) else {
+        return Ok(());
+    };
+    let mut start_caller = caller.clone();
+    start_caller.agent = Some(agent.clone());
+    let mut library_caller = VerifiedCaller::Agent(start_caller).library_caller();
+    library_caller.agent_session_key = session.map(str::to_owned);
+    let delivery = deliver_session(
+        &state.library,
+        &library_caller,
+        CallTarget::Space(&admission.space_id),
+        DeliveryRequest::builder()
+            .mode(DeliveryMode::Direct)
+            .selection(DeliveryAgentSource::Explicit(agent.id.clone()))
+            .session(session.map(str::to_owned))
+            .build(),
+    )
+    .await?;
+    if let Some(SessionDelivery::Start(start)) = delivery {
+        apply_join_session_start(answer, *start);
     }
     Ok(())
+}
+
+fn apply_join_session_start(answer: &mut NamedJoin, start: SessionStart) {
+    answer.sponsor = Some(start.sponsor);
+    answer.binding = Some(start.binding);
+    answer.spaces = Some(start.spaces);
+    answer.pending = Some(start.pending);
+    answer.tasks = Some(start.tasks);
+    answer.more = Some(start.more);
+    answer.waiting = Some(start.waiting);
+    answer.space = Some(start.space);
+    answer.space_id = Some(start.space_id);
+    answer.space_instruction = Some(start.space_instruction);
+    answer.rules = Some(start.rules);
+    answer.personal_context = start.personal_context;
+    answer.map = Some(start.map);
+    answer.text = Some(start.text);
 }
 
 async fn carried_join_agent(
@@ -2250,118 +2337,6 @@ pub(crate) struct SignInLockContext<'a> {
     pub agent_timers: &'a crate::AgentSignInTimers,
     pub server_words: &'a lorebay_core::ServerWords,
     pub clock: &'a dyn lorebay_types::Clock,
-}
-
-pub(crate) async fn has_session_space_received_in_transaction(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    session: Option<&str>,
-    (space_id, admitted_at): (&str, DateTimeWithTimeZone),
-) -> Result<bool, NamedAgentError> {
-    let session = session.or(caller.agent_session_key.as_deref());
-    validate_session_key(session)?;
-    let Some(key) = session_space_key(caller, session, space_id) else {
-        return Ok(false);
-    };
-    let existing = AgentSessionSpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .find(key)
-        .await?;
-    Ok(existing.is_some_and(|row| row.delivered_for_admitted_at == admitted_at))
-}
-
-pub(crate) async fn record_session_space_received_in_transaction(
-    context: SignInLockContext<'_>,
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    session: Option<&str>,
-    (space_id, admitted_at): (&str, DateTimeWithTimeZone),
-) -> Result<bool, NamedAgentError> {
-    let session = session.or(caller.agent_session_key.as_deref());
-    validate_session_key(session)?;
-    let Some(account_id) = caller.account_id.as_deref() else {
-        return Ok(false);
-    };
-    let Some(key) = session_space_key(caller, session, space_id) else {
-        return Ok(false);
-    };
-    let agent_caller = AgentCaller::builder()
-        .tenant_id(caller.tenant_id.clone())
-        .account_id(account_id)
-        .person_id(caller.person_id.clone())
-        .tenant_kind(caller.tenant_kind)
-        .org_role(caller.org_role)
-        .agent_sign_in_id(key.agent_sign_in_id.to_string())
-        .agent(caller.agent.clone())
-        .channel(caller.channel)
-        .build();
-    locked_graph_with_context(context, transaction, &agent_caller, AgentTenantLock::Write).await?;
-    live_agent_in_connection(
-        transaction,
-        key.tenant_id,
-        key.agent_sign_in_id,
-        key.agent_id,
-    )
-    .await?;
-    let now = stored_time(unix_millis(context.clock.now()).map_err(anyhow::Error::from)?)?;
-    upsert_session_space_receipt(transaction, key, admitted_at, now).await
-}
-
-fn session_space_key<'a>(
-    caller: &'a Caller,
-    session: Option<&'a str>,
-    space_id: &'a str,
-) -> Option<SessionSpaceKey<'a>> {
-    let sign_in = caller.agent_sign_in_id.as_deref()?;
-    let agent = caller.agent.as_ref().map(|agent| agent.id.as_str())?;
-    let tenant_id = stored_id(&caller.tenant_id)?;
-    let agent_sign_in_id = stored_id(sign_in)?;
-    let agent_id = stored_id(agent)?;
-    let space_id = stored_id(space_id)?;
-    Some(SessionSpaceKey {
-        tenant_id,
-        agent_sign_in_id,
-        session_key: session.unwrap_or(sign_in),
-        agent_id,
-        space_id,
-    })
-}
-
-async fn upsert_session_space_receipt(
-    transaction: &DatabaseTransaction,
-    key: SessionSpaceKey<'_>,
-    admitted_at: DateTimeWithTimeZone,
-    now: DateTimeWithTimeZone,
-) -> Result<bool, NamedAgentError> {
-    let repo = AgentSessionSpaceRepository::builder()
-        .connection(transaction)
-        .build();
-    if let Some(existing) = repo.find(key).await? {
-        if existing.delivered_for_admitted_at == admitted_at {
-            return Ok(false);
-        }
-        let mut model = existing.into_active_model();
-        model.delivered_for_admitted_at = Set(admitted_at);
-        model.updated_at = Set(now);
-        repo.update(model).await?;
-        return Ok(true);
-    }
-    let model = agent_session_space::ActiveModel {
-        id: Set(Uuid::now_v7()),
-        tenant_id: Set(key.tenant_id),
-        agent_sign_in_id: Set(key.agent_sign_in_id),
-        session_key: Set(key.session_key.to_owned()),
-        agent_id: Set(key.agent_id),
-        space_id: Set(key.space_id),
-        delivered_for_admitted_at: Set(admitted_at),
-        created_at: Set(now),
-        updated_at: Set(now),
-    };
-    repo.insert(model).await?;
-    repo.prune_excess_sessions(key.tenant_id, key.agent_sign_in_id, key.session_key)
-        .await?;
-    Ok(true)
 }
 
 async fn locked_graph(

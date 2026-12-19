@@ -6,7 +6,6 @@ account_person
 account_previous_email
 agent
 agent_session
-agent_session_space
 agent_sign_in
 agent_sign_in_agent
 consent_hand_off
