@@ -1,0 +1,23 @@
+name: Setup Moon
+description: Installs proto and moon, and retries once when the moon download times out.
+inputs:
+  cache:
+    description: Toggle caching of the toolchain directory.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    # The moon download from the installer script sometimes times out (curl exit code 28).
+    - name: Setup Moon
+      id: first
+      continue-on-error: true
+      uses: moonrepo/setup-toolchain@v0.6.5
+      with:
+        moon-version: 2.6.5
+        cache: ${{ inputs.cache }}
+    - name: Retry Setup Moon
+      if: steps.first.outcome == 'failure'
+      uses: moonrepo/setup-toolchain@v0.6.5
+      with:
+        moon-version: 2.6.5
+        cache: ${{ inputs.cache }}
