@@ -246,6 +246,7 @@ export function ResultPage({ view }: { view: TaskView }) {
     version: number;
     mode: ReadingMode;
   }>();
+  if (view.historyRequest) return null;
   const fallback = hasBody
     ? undefined
     : (items.find(({ id }) => id === requested) ?? items[0])?.id;
@@ -276,7 +277,7 @@ export function ResultPage({ view }: { view: TaskView }) {
     return file && <FileWarning file={file} />;
   };
   const content =
-    !selected || !item ? null : item.doc && !view.historyRequest ? (
+    !selected || !item ? null : item.doc ? (
       <ResultReader
         version={view.version}
         fileId={item.id}
@@ -313,7 +314,7 @@ export function ResultPage({ view }: { view: TaskView }) {
       )
     : null;
   const row =
-    items.length > 0 && !view.historyRequest ? (
+    items.length > 0 ? (
       <FilesRow
         items={items}
         selected={selected ?? ""}
@@ -325,9 +326,7 @@ export function ResultPage({ view }: { view: TaskView }) {
     ) : null;
   return (
     <div className={css.result} data-phone={view.phone || undefined}>
-      {hasBody && !view.historyRequest && (
-        <DeliveredWork view={view} content={body} />
-      )}
+      {hasBody && <DeliveredWork view={view} content={body} />}
       {view.phone || !row ? (
         <>
           {row}
@@ -347,8 +346,8 @@ export function ResultPage({ view }: { view: TaskView }) {
           </TabsPanel>
         </Tabs>
       )}
-      {!view.historyRequest && <FileThread view={view} />}
-      {!view.historyRequest && view.result && !barShown && (
+      <FileThread view={view} />
+      {view.result && !barShown && (
         <ResultReview
           review={view.result}
           phone={view.phone}
@@ -357,7 +356,7 @@ export function ResultPage({ view }: { view: TaskView }) {
           renderCheckpoint={renderTaskCheckpoint(view)}
         />
       )}
-      {!view.historyRequest && view.resultComments && (
+      {view.resultComments && (
         <CommentsPanel
           record={view.resultComments}
           layout="result"

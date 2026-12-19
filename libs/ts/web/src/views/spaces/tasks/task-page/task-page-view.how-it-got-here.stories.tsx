@@ -15,6 +15,13 @@ type Story = StoryObj<typeof meta>;
 export const History: Story = {
   name: "How it got here",
   args: { state: "history" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await page.findByRole("button", { name: "Replay actions" });
+    await expect(
+      page.queryByRole("region", { name: "File view · Crew FAQ" }),
+    ).not.toBeInTheDocument();
+  },
 };
 
 export const HistoryPhone: Story = {
