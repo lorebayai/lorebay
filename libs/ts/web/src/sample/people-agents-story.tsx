@@ -140,6 +140,8 @@ function startingSelection(
 ): Selection {
   if (mode === "viewer-detail" || mode === "details")
     return { kind: "agent", id: moss.id };
+  if (mode === "details-one-signin")
+    return { kind: "agent", id: larkRecord.id };
   if (mode === "reconnect") return { kind: "agent", id: tern.id };
   if (mode === "waiting-on-another" && phone)
     return { kind: "agent", id: cedar.id };

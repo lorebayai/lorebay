@@ -70,7 +70,7 @@ export type NativeRadioGroupProps = {
   "aria-labelledby": string;
   name: string;
   form?: string;
-  options: readonly { value: string; label: string }[];
+  options: readonly { value: string; label: string; description?: ReactNode }[];
   defaultValue?: string;
   disabled?: boolean;
   /** Receives a choice made before the page's script ran. */
@@ -107,23 +107,40 @@ export function NativeRadioGroup({
       className={styles.group}
       data-variant="rows"
     >
-      {options.map(({ value, label }) => (
-        <label key={value} className={styles.option} htmlFor={`${id}-${value}`}>
-          <input
-            id={`${id}-${value}`}
-            type="radio"
-            className={styles.radio}
-            name={name}
-            form={form}
-            value={value}
-            defaultChecked={value === defaultValue}
-            disabled={disabled}
-          />
-          <span className={styles.copy}>
-            <span className={styles.label}>{label}</span>
-          </span>
-        </label>
-      ))}
+      {options.map(({ value, label, description }) => {
+        const labelId = `${id}-${value}-label`;
+        const descriptionId = `${id}-${value}-description`;
+        return (
+          <label
+            key={value}
+            className={styles.option}
+            htmlFor={`${id}-${value}`}
+          >
+            <input
+              id={`${id}-${value}`}
+              type="radio"
+              className={styles.radio}
+              name={name}
+              form={form}
+              value={value}
+              defaultChecked={value === defaultValue}
+              disabled={disabled}
+              aria-labelledby={labelId}
+              aria-describedby={description != null ? descriptionId : undefined}
+            />
+            <span className={styles.copy}>
+              <span id={labelId} className={styles.label}>
+                {label}
+              </span>
+              {description != null && (
+                <span id={descriptionId} className={styles.description}>
+                  {description}
+                </span>
+              )}
+            </span>
+          </label>
+        );
+      })}
     </div>
   );
 }

@@ -15,10 +15,19 @@ Both use Cancel and Add.
 
 For a tool that can post in shared channels, the page also asks
 "Where does this tool post? ( ) Only to you ( ) In a shared team channel"
-above its last line. On "In a shared team channel", picked or declared by
-the tool, the second row reads "This chat gets links. Open Lorebay to
-answer." A tool's declared answer can't be changed. Every other tool, Codex
-here, posts only to the person, as What exactly › says.
+above its last line. While the person picks the answer, "Only to you"
+carries the warning "Choose this only if nobody else reads this tool's
+replies; choosing it for a shared channel can expose your Personal
+context." Once the person picks a choice, a line after the choice reads
+"This tool gets your Personal context automatically in each space its
+agent joins." for "Only to you", or "This connection gets no Personal
+context." for "In a shared team channel". It stays hidden until a choice
+is made. On "In a shared team channel", picked or declared by the tool,
+the second row reads "This chat gets links. Open Lorebay to answer." A
+tool's declared answer can't be changed. Every other tool, Codex here,
+posts only to the person, as What exactly › says. There the Receives line
+names your Personal context when the tool posts only to you and leaves it
+out when it posts in a shared team channel.
 
 Stories in Storybook
 
@@ -30,6 +39,7 @@ Stories in Storybook
 - Add an agent
 - Choose where the tool posts
 - Shared channel declared by the tool
+- Verified personal tool
 
 ## Choose the org
 

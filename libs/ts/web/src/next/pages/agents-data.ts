@@ -727,6 +727,7 @@ export function agentRow(
       used: signIn.last_used_at
         ? sentenceAge(signIn.last_used_at, nowMs, timeZone)
         : "never used",
+      personalContext: signIn.receives_personal_context,
     })),
     refusal: item.refusal ?? undefined,
   };
@@ -1029,6 +1030,7 @@ export function agentDetail(
       harness: harnessForSignIn(signIn, identity.harness),
       summary: used,
       detail: posts,
+      personalContext: signIn.receives_personal_context,
       unverified: signIn.vendor.strength !== "verified",
       strength: signIn.vendor.strength,
       ...(sharedWith.length > 0

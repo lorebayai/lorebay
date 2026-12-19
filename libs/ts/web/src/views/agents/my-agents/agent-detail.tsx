@@ -52,6 +52,52 @@ export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   Working: "working",
 };
 
+function personalContextLabel(value: boolean | undefined) {
+  if (value === true) return "Receives Personal context";
+  if (value === false) return "No Personal context";
+  return undefined;
+}
+
+const reconnectLine =
+  "If where the tool posts changes, disconnect it and connect it again.";
+
+function signInDetail(detail: string, value: boolean | undefined) {
+  const label = personalContextLabel(value);
+  if (!label) return detail;
+  return (
+    <>
+      {detail} · <span className={styles.signInLabel}>{label}</span>
+      <br />
+      {reconnectLine}
+    </>
+  );
+}
+
+function reconnectNote(
+  value: boolean | undefined,
+  onDisconnect: (() => void) | undefined,
+) {
+  return personalContextLabel(value) && onDisconnect ? (
+    <small>{reconnectLine}</small>
+  ) : undefined;
+}
+
+function SignInFactAction({
+  note,
+  children,
+}: {
+  note?: ReactNode;
+  children?: ReactNode;
+}) {
+  if (!note) return <>{children}</>;
+  return (
+    <span className={styles.factAction}>
+      {note}
+      {children}
+    </span>
+  );
+}
+
 function AgentWorkLink({
   task,
   line,
@@ -93,11 +139,11 @@ function AgentWrites({
 }) {
   return (
     <BarSeries
-      name="Writes today by hour"
+      name="Shared writes today by hour"
       points={activity.points}
       max={activity.max}
       height={expanded ? 56 : 20}
-      unit={(value) => `${String(value)} writes`}
+      unit={(value) => `${String(value)} shared writes`}
       values="none"
       latestLabel=""
       ticks={expanded ? "all" : "ends"}
@@ -140,6 +186,7 @@ export type AgentViewRecord = {
     harness?: string;
     summary: string;
     detail: string;
+    personalContext?: boolean;
     unverified?: boolean;
     strength?: string;
     shared?: {
@@ -257,7 +304,7 @@ function AgentSignInRecord({
   name: string;
   harness?: string;
   summary: ReactNode;
-  detail?: string;
+  detail?: ReactNode;
   labelExtra?: ReactNode;
   hintExtra?: ReactNode;
   action?: ReactNode;
@@ -526,7 +573,7 @@ function AgentRecordCards({
               name={tool.name}
               harness={tool.harness ?? identity.harness}
               summary={tool.summary}
-              detail={tool.detail}
+              detail={signInDetail(tool.detail, tool.personalContext)}
               labelExtra={
                 tool.unverified ? (
                   <span className={styles.signInTag}>
@@ -813,7 +860,7 @@ function AgentRecordFacts({
       const first = activity.points[0]?.label;
       const last = activity.points.at(-1)?.label;
       facts.push({
-        label: "Writes today",
+        label: "Shared writes today",
         value: activity.points.some(({ value }) => value > 0) ? (
           <span className={styles.writes}>
             <AgentWrites activity={activity} />
@@ -821,7 +868,7 @@ function AgentRecordFacts({
         ) : (
           <span
             className={styles.writesEmpty}
-            aria-label={`No writes between ${first ?? ""} and ${last ?? ""}`}
+            aria-label={`No shared writes between ${first ?? ""} and ${last ?? ""}`}
           >
             <span>{first}</span>
             <span>{last}</span>
@@ -891,6 +938,14 @@ function AgentRecordFacts({
             summary={
               <>
                 <small> · used {item.used}</small>
+                {personalContextLabel(item.personalContext) && (
+                  <small>
+                    {" · "}
+                    <span className={styles.signInLabel}>
+                      {personalContextLabel(item.personalContext)}
+                    </span>
+                  </small>
+                )}
                 {Boolean(item.sharedWith?.length) && (
                   <small> · shared with {item.sharedWith?.join(", ")}</small>
                 )}
@@ -898,59 +953,66 @@ function AgentRecordFacts({
               </>
             }
             action={
-              item.sharedWith?.length ? (
-                <Popover presentation={phone ? "sheet" : "popover"}>
-                  <PopoverTrigger
-                    render={
-                      <IconButton
-                        icon={Info}
-                        size={phone ? "touch" : "sm"}
-                        label={`Details for ${item.tool}, used ${item.used}`}
-                      />
-                    }
-                  />
-                  <PopoverContent align="end">
-                    <PopoverTitle>Shared sign-in</PopoverTitle>
-                    <PopoverDescription>
-                      {name} and {item.sharedWith.join(", ")} share this
-                      connected tool. Telling them apart is a label, not a
-                      boundary. Last used {item.used}.
-                    </PopoverDescription>
-                    {actions.toolDisconnects?.[item.id] && (
-                      <PopoverClose
-                        render={
-                          <Button
-                            size={size}
-                            variant="ghost"
-                            disabled={offline}
-                          />
-                        }
-                        onClick={actions.toolDisconnects[item.id]}
-                      >
+              <SignInFactAction
+                note={reconnectNote(
+                  item.personalContext,
+                  actions.toolDisconnects?.[item.id],
+                )}
+              >
+                {item.sharedWith?.length ? (
+                  <Popover presentation={phone ? "sheet" : "popover"}>
+                    <PopoverTrigger
+                      render={
+                        <IconButton
+                          icon={Info}
+                          size={phone ? "touch" : "sm"}
+                          label={`Details for ${item.tool}, used ${item.used}`}
+                        />
+                      }
+                    />
+                    <PopoverContent align="end">
+                      <PopoverTitle>Shared sign-in</PopoverTitle>
+                      <PopoverDescription>
+                        {name} and {item.sharedWith.join(", ")} share this
+                        connected tool. Telling them apart is a label, not a
+                        boundary. Last used {item.used}.
+                      </PopoverDescription>
+                      {actions.toolDisconnects?.[item.id] && (
+                        <PopoverClose
+                          render={
+                            <Button
+                              size={size}
+                              variant="ghost"
+                              disabled={offline}
+                            />
+                          }
+                          onClick={actions.toolDisconnects[item.id]}
+                        >
+                          Disconnect this tool…
+                        </PopoverClose>
+                      )}
+                    </PopoverContent>
+                  </Popover>
+                ) : actions.toolDisconnects?.[item.id] ? (
+                  <Menu presentation={phone ? "sheet" : "popover"}>
+                    <MenuTrigger
+                      render={
+                        <IconButton
+                          icon={Ellipsis}
+                          size={phone ? "touch" : "sm"}
+                          label={`Actions for ${item.tool}, used ${item.used}`}
+                          disabled={offline}
+                        />
+                      }
+                    />
+                    <MenuContent align="end">
+                      <MenuItem onSelect={actions.toolDisconnects[item.id]}>
                         Disconnect this tool…
-                      </PopoverClose>
-                    )}
-                  </PopoverContent>
-                </Popover>
-              ) : actions.toolDisconnects?.[item.id] ? (
-                <Menu presentation={phone ? "sheet" : "popover"}>
-                  <MenuTrigger
-                    render={
-                      <IconButton
-                        icon={Ellipsis}
-                        size={phone ? "touch" : "sm"}
-                        label={`Actions for ${item.tool}, used ${item.used}`}
-                        disabled={offline}
-                      />
-                    }
-                  />
-                  <MenuContent align="end">
-                    <MenuItem onSelect={actions.toolDisconnects[item.id]}>
-                      Disconnect this tool…
-                    </MenuItem>
-                  </MenuContent>
-                </Menu>
-              ) : null
+                      </MenuItem>
+                    </MenuContent>
+                  </Menu>
+                ) : null}
+              </SignInFactAction>
             }
           />
         ),
@@ -1022,7 +1084,11 @@ export function AgentDetail({
   onClose: () => void;
 }) {
   const [promptsOpen, setPromptsOpen] = useState(false);
-  const { name, status } = record;
+  const { name, status, signsIn } = record;
+  const singleSignInLabel =
+    signsIn.length === 1
+      ? personalContextLabel(signsIn[0]?.personalContext)
+      : undefined;
   const readOnly = record.connection === "read-only";
   const size = phone ? "touch" : "lg";
   const trackRecord = isReleased("track_record", navigation.released)
@@ -1071,14 +1137,17 @@ export function AgentDetail({
               </>
             )}
             {actions.disconnect && (
-              <Button
-                size={size}
-                variant="ghost"
-                disabled={offline}
-                onClick={actions.disconnect}
-              >
-                Disconnect {name}…
-              </Button>
+              <>
+                <Button
+                  size={size}
+                  variant="ghost"
+                  disabled={offline}
+                  onClick={actions.disconnect}
+                >
+                  Disconnect {name}…
+                </Button>
+                {singleSignInLabel && <small>{reconnectLine}</small>}
+              </>
             )}
           </div>
         )

@@ -125,6 +125,7 @@ const states: Readonly<Record<string, string>> = {
   disconnected: "moss",
   "phone-working": "moss",
   "phone-disconnect": "moss",
+  "not-sponsor": "moss",
   "worst-case": "moss",
 };
 const flows: Readonly<Record<string, Flow>> = {
@@ -212,6 +213,7 @@ function AgentStory({
           tool: "Claude Code",
           used: "today",
           unattended: "Ops & support",
+          personalContext: false,
         });
       if (state === "disconnected") {
         return {
@@ -1003,6 +1005,8 @@ function AgentStory({
             .join(", ")}`
         : "Connected",
       detail: toolProjection(tool),
+      personalContext:
+        state === "not-sponsor" ? undefined : tool.personalContext,
       onOpen: () => {
         setFlow({ kind: "tool", item: tool.id });
       },

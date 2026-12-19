@@ -29,6 +29,34 @@
   font: var(--type-body-sm);
 }
 
+.signInLabel {
+  white-space: nowrap;
+}
+
+.factRow:has(.factAction) {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.factRow:has(.factAction) > span:first-child {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+}
+
+.factAction {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.factAction small {
+  flex: 1 1 auto;
+  text-align: start;
+}
+
 .writes {
   display: block;
   max-inline-size: 12rem;

@@ -32,6 +32,7 @@ export interface AgentSignIn {
   tool: string;
   used: string;
   sharedWith?: readonly string[];
+  personalContext?: boolean;
 }
 
 export interface AgentRecord extends AgentIdentity {

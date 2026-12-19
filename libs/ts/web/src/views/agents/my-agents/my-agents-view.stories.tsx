@@ -173,6 +173,14 @@ export const AgentDetailsPhone: Story = {
   ...story("details", true),
   name: "Agent details on a phone",
 };
+export const AgentDetailsOneSignIn: Story = {
+  ...story("details-one-signin"),
+  name: "Agent details with one sign-in",
+};
+export const AgentDetailsOneSignInPhone: Story = {
+  ...story("details-one-signin", true),
+  name: "Agent details with one sign-in on a phone",
+};
 export const MyAgentsWithNoAgentsYet: Story = {
   ...story("no-agents"),
   name: "No agents yet",

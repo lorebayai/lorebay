@@ -225,6 +225,12 @@ function PostingOptions({
   nativeForm?: string;
 }) {
   const label = useId();
+  const options = destinations.map((destination) => ({
+    ...destination,
+    ...(posting.kind === "choose" && destination.value === "private"
+      ? { description: words.privateWarning }
+      : {}),
+  }));
   function pick(value: string | null) {
     if (
       posting.kind === "choose" &&
@@ -242,7 +248,7 @@ function PostingOptions({
           aria-labelledby={label}
           name="posting"
           form={nativeForm}
-          options={destinations}
+          options={options}
           defaultValue={posting.value ?? undefined}
           disabled={busy}
           onPicked={pick}
@@ -255,8 +261,13 @@ function PostingOptions({
           readOnly={busy || posting.kind === "declared"}
           onValueChange={pick}
         >
-          {destinations.map(({ value, label: text }) => (
-            <RadioOption key={value} value={value} label={text} />
+          {options.map(({ value, label: text, description }) => (
+            <RadioOption
+              key={value}
+              value={value}
+              label={text}
+              description={description}
+            />
           ))}
         </RadioGroup>
       )}
@@ -390,7 +401,7 @@ function Permissions({
               [
                 words.receivesLabel,
                 <>
-                  {words.receivesDetail}
+                  {words.receivesDetail(destination === "private")}
                   {tool.terms && (
                     <>
                       ,{" "}
@@ -536,6 +547,13 @@ function Prompt({
           busy={busy}
           nativeForm={form?.native ? form.id : undefined}
         />
+      )}
+      {destination !== null && (
+        <Notice variant="inline" tone="info" role="status">
+          {destination === "private"
+            ? words.personalDisclosure
+            : words.noPersonalContext}
+        </Notice>
       )}
       <FocusedPageLead variant="aside">{words.disconnect}</FocusedPageLead>
     </FocusedPage>
