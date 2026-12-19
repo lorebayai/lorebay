@@ -1872,7 +1872,19 @@ function SpaceFilesStory({
         : undefined,
       trimDisabled: !eligible.length,
     },
-    accepted: furtherEmpty ? [] : acceptedLately(projected),
+    accepted: furtherEmpty
+      ? []
+      : acceptedLately(projected).map((result) => {
+          const top = result.files[0];
+          return top
+            ? {
+                ...result,
+                onOpen: () => {
+                  openFile(top.id);
+                },
+              }
+            : result;
+        }),
     byGoal: furtherEmpty ? [] : fileGoals(projected, evidenceGoals),
     since: furtherEmpty ? { goals: [], newest: [] } : sinceYouLooked(projected),
     drafts: furtherEmpty

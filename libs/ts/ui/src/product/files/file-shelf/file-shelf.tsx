@@ -13,6 +13,7 @@ import {
 } from "../../../patterns/widget-frame";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { cx } from "../../../styles/cx";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import { useOverflowProps } from "../../../styles/overflow";
 import { FileThumbnail, type FileThumbnailPreview } from "../file-thumbnail";
@@ -34,7 +35,13 @@ export type FileShelfItem = {
   href?: string;
   onOpen?: () => void;
   draft?: boolean;
+  stack?: {
+    behind: readonly FileThumbnailPreview[];
+    more: number;
+  };
 };
+
+const number = new Intl.NumberFormat("en-US");
 
 export function FileShelf({
   title,
@@ -115,15 +122,46 @@ export function FileShelf({
             href,
             onOpen,
             draft,
+            stack,
           },
           index,
         ) => {
           const words = `${shelfId}-${String(index)}`;
+          const [middle, back] = stack?.behind ?? [];
+          const cover = stack ? (
+            <span className={css.cover} data-stacked="">
+              {back && (
+                <span
+                  className={cx(css.stackLayer, css.stackBack)}
+                  aria-hidden="true"
+                >
+                  <FileThumbnail preview={back} fit="wide" />
+                </span>
+              )}
+              {middle && (
+                <span
+                  className={cx(css.stackLayer, css.stackMiddle)}
+                  aria-hidden="true"
+                >
+                  <FileThumbnail preview={middle} fit="wide" />
+                </span>
+              )}
+              <FileThumbnail
+                className={css.stackTop}
+                preview={preview}
+                fit="wide"
+                draft={draft}
+              />
+              <span className={css.count}>+{number.format(stack.more)}</span>
+            </span>
+          ) : (
+            <span className={css.cover}>
+              <FileThumbnail preview={preview} fit="wide" draft={draft} />
+            </span>
+          );
           const body = (
             <>
-              <span className={css.cover}>
-                <FileThumbnail preview={preview} fit="wide" draft={draft} />
-              </span>
+              {cover}
               <InlineOverflow as="span" className={css.title}>
                 <strong>{title}</strong>
               </InlineOverflow>

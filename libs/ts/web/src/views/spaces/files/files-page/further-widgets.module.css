@@ -128,33 +128,34 @@
   min-inline-size: 0;
 }
 
-.acceptedGrid {
+.acceptedFrame > ul {
   display: grid;
+  grid-auto-flow: row;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
-  align-items: start;
+  grid-auto-columns: auto;
   gap: var(--space-sm);
   min-inline-size: 0;
   margin: 0;
   padding: 0;
-  list-style: none;
-}
-
-.acceptedFrame[data-size="phone"] .acceptedGrid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-xs);
+  overflow: visible;
+  scroll-snap-type: none;
 }
 
 @container accepted-frame (width >= 620px) {
-  .acceptedFrame[data-size="L"] .acceptedGrid {
+  .acceptedFrame[data-size="L"] > ul {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
-.acceptedCard {
+.acceptedMeta {
   display: grid;
-  align-content: start;
-  gap: var(--space-xs);
+  gap: var(--space-2xs);
   min-inline-size: 0;
+}
+
+.acceptedFacts {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
 }
 
 .acceptedBy {

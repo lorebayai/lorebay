@@ -13,7 +13,6 @@ import {
   type CheckPipState,
 } from "@lorebay/ui/check-pips";
 import { FileShelf } from "@lorebay/ui/file-shelf";
-import { FileStackCard } from "@lorebay/ui/file-stack-card";
 import {
   FileThumbnail,
   type FileThumbnailPreview,
@@ -425,7 +424,13 @@ export type AcceptedResult = {
   goal: string;
   acceptedDays: number;
   age?: string;
+  onOpen?: () => void;
 };
+
+function acceptedFacts(result: AcceptedResult) {
+  const count = `${String(result.files.length)} ${result.files.length === 1 ? "file" : "files"}`;
+  return result.age ? `${count} · ${result.age}` : count;
+}
 
 export type AcceptedLatelyOrder = (typeof acceptedOrders)[number]["value"];
 
@@ -494,29 +499,38 @@ export function AcceptedLately({
   const shown = sorted.slice(0, acceptedLimit[frameSize]);
   const body = showRows ? (
     <div className={css.acceptedFrame} data-size={frameSize}>
-      <ul className={css.acceptedGrid} aria-label="Accepted lately">
-        {shown.map((result) => (
-          <li key={result.id} className={css.acceptedCard}>
-            <FileStackCard
-              name={result.name}
-              files={result.files.map((file) => ({
-                name: file.title,
-                preview: file.preview,
-                age: file.age,
-                version: file.version,
-              }))}
-              fileType="files"
-              age={result.age}
-              author={result.agent}
-              presentation={preview ? "inline" : "auto"}
-            />
-            <span className={css.acceptedBy}>
-              Accepted by
-              <ActorMark actor={result.accepter} />
-            </span>
-          </li>
-        ))}
-      </ul>
+      <FileShelf
+        title="Accepted lately"
+        items={shown.flatMap((result) => {
+          const [top, ...rest] = result.files;
+          if (!top) return [];
+          return [
+            {
+              id: result.id,
+              title: result.name,
+              preview: top.preview,
+              stack: rest.length
+                ? {
+                    behind: rest.slice(0, 2).map((file) => file.preview),
+                    more: rest.length,
+                  }
+                : undefined,
+              author: (
+                <span className={css.acceptedMeta}>
+                  <span className={css.acceptedFacts}>
+                    {acceptedFacts(result)}
+                  </span>
+                  <span className={css.acceptedBy}>
+                    Accepted by
+                    <ActorMark actor={result.accepter} />
+                  </span>
+                </span>
+              ),
+              onOpen: result.onOpen,
+            },
+          ];
+        })}
+      />
     </div>
   ) : null;
   if (preview) return body ?? <p>{emptyMessage}</p>;

@@ -140,9 +140,56 @@
 }
 
 .cover {
+  position: relative;
   display: block;
   inline-size: 100%;
   aspect-ratio: 5 / 3;
+  isolation: isolate;
+}
+
+.stackLayer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sheet);
+  pointer-events: none;
+}
+
+.stackBack {
+  z-index: 0;
+  transform: translateY(var(--file-stack-card-back-height))
+    rotate(var(--file-stack-card-back-size))
+    scale(var(--file-stack-card-back-width));
+}
+
+.stackMiddle {
+  z-index: 1;
+  transform: translateY(var(--file-stack-card-middle-height))
+    rotate(var(--file-stack-card-middle-size))
+    scale(var(--file-stack-card-middle-width));
+}
+
+.stackTop {
+  position: relative;
+  z-index: 2;
+  box-shadow: var(--shadow-sheet);
+}
+
+.count {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: var(--space-xs);
+  inset-inline-end: var(--space-xs);
+  border-radius: var(--radius-full);
+  padding: var(--space-3xs) var(--space-xs);
+  background: var(--color-surface-raised);
+  box-shadow:
+    0 0 0 var(--space-border) var(--color-outline-subtle),
+    var(--shadow-control);
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+  line-height: 1.5;
 }
 
 .shelf li[data-review] .cover {
