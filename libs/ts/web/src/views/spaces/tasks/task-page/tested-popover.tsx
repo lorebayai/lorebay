@@ -661,6 +661,12 @@ export function ChecksSummary({
   const [open, setOpen] = useState(
     Boolean(view.initialTested || view.initialCheck || view.initialTestedRow),
   );
+  const historyToken = view.historyRequest?.token;
+  const [seenHistoryToken, setSeenHistoryToken] = useState(historyToken);
+  if (historyToken !== seenHistoryToken) {
+    setSeenHistoryToken(historyToken);
+    setOpen(false);
+  }
   const openEvidence = (file: FileRecord) => {
     setOpen(false);
     view.openFilePreview(file.id);
