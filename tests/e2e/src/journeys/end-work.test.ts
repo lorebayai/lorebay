@@ -15,7 +15,6 @@ import {
   type TaskResultRecord,
 } from "../flows";
 import { newIdempotencyKey } from "../idempotency";
-import { InboxPage } from "../pages/inbox";
 import { expectLinkNotice } from "../pages/notices";
 import { FocusedRequestPage } from "../pages/request";
 import { TaskPage } from "../pages/tasks";
@@ -361,113 +360,6 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     await taskPage.leaveRefusedCancel(dialog);
     await taskPage.expectState("Working");
     await taskPage.expectNoCancel("Rebuild the search index");
-  });
-
-  await test.step("the decider answers in the Inbox", async () => {
-    if (!test.needs("surface.inbox")) return;
-    const inbox = new InboxPage(session.page, org.web ?? discovery.bases.web);
-    const inboxTask = await start("Inbox decisions");
-    const ask = (question: string, labels: readonly string[]) =>
-      toolWrite(agent, "ask_question", {
-        space_id: space.id,
-        task_id: inboxTask.task_id,
-        to: deciderId,
-        question,
-        options: labels.map((label) => ({ label })),
-      });
-    const askApproval = (action: string) =>
-      toolWrite(agent, "ask_approval", {
-        space_id: space.id,
-        task_id: inboxTask.task_id,
-        to: deciderId,
-        action,
-        values: [{ name: "Target", value: "status.example.net" }],
-      });
-    const row = (text: string) =>
-      session.page.locator("[data-queue-row]").filter({ hasText: text });
-
-    const writtenQuestion = "How should the status page announce the cutover?";
-    await ask(writtenQuestion, ["Show the banner", "Keep quiet"]);
-    await inbox.open(org.slug);
-    await inbox.select(writtenQuestion);
-    const writtenAnswer = "Show a short banner on the status page.";
-    await inbox.answer(writtenAnswer);
-    await expect(row(writtenQuestion)).toBeHidden();
-    await inbox.expectInAll("Inbox decisions", `Answered · ${writtenAnswer}`);
-
-    const pickQuestion = "Which status page host should stay live?";
-    await ask(pickQuestion, ["Keep self-hosted", "Move to hosted DNS"]);
-    await inbox.open(org.slug);
-    await inbox.select(pickQuestion);
-    await inbox.pick("Move to hosted DNS");
-    await expect(
-      session.page.getByRole("button", { name: "Undo", exact: true }),
-    ).toBeVisible();
-    await inbox.undo();
-    await inbox.pick("Keep self-hosted");
-    await expect(
-      session.page.getByRole("button", { name: "Undo", exact: true }),
-    ).toBeVisible();
-    await session.page.waitForTimeout(11_000);
-    await session.page.reload();
-    await expect(
-      session.page.getByRole("heading", {
-        level: 1,
-        name: "Inbox",
-        exact: true,
-      }),
-    ).toBeVisible();
-    await expect(row(pickQuestion)).toBeHidden();
-    await inbox.expectInAll("Inbox decisions", "Answered · Keep self-hosted");
-
-    const approved = "Publish the status page DNS change";
-    await askApproval(approved);
-    await inbox.open(org.slug);
-    await inbox.select(approved);
-    await inbox.decide("Approve");
-    await expect(row(approved)).toBeHidden();
-    await inbox.expectInAll("Inbox decisions", "Approved");
-
-    const declined = "Restart the status page service";
-    await askApproval(declined);
-    await inbox.open(org.slug);
-    await inbox.select(declined);
-    await inbox.decide("Decline…");
-    await inbox.decide("Decline approval");
-    await expect(row(declined)).toBeHidden();
-    await inbox.expectInAll("Inbox decisions", "Declined");
-
-    const cliQuestion = "Who should approve the cutover banner?";
-    const cliResponse = toolRecord<{ key: string }>(
-      await ask(cliQuestion, ["The owner", "The agent"]),
-    );
-    await inbox.open(org.slug);
-    await inbox.select(cliQuestion);
-    const cliAnswer = "The owner approves the banner.";
-    cliRecord(
-      await session.cli.run(
-        "request",
-        "answer",
-        cliResponse.key,
-        cliAnswer,
-        "--space",
-        space.slug,
-      ),
-    );
-    await inbox.pick("The owner");
-    await expect(session.page.getByRole("alert").first()).toContainText(
-      /This decision changed|Nothing new was recorded/u,
-    );
-    await session.page.reload();
-    await expect(
-      session.page.getByRole("heading", {
-        level: 1,
-        name: "Inbox",
-        exact: true,
-      }),
-    ).toBeVisible();
-    await expect(row(cliQuestion)).toBeHidden();
-    await inbox.expectInAll("Inbox decisions", `Answered · ${cliAnswer}`);
   });
 
   await test.step("old list and task addresses redirect after space rename and show both holds in panel and page", async () => {

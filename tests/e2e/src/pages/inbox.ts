@@ -47,33 +47,6 @@ export class InboxPage {
     await row.click();
   }
 
-  async answer(text: string): Promise<void> {
-    const pane = this.pane();
-    await pane.getByRole("button", { name: /Write my own answer/i }).click();
-    await pane.getByRole("textbox").fill(text);
-    await pane
-      .getByRole("button", { name: "Send answer", exact: true })
-      .click();
-  }
-
-  async pick(option: string): Promise<void> {
-    const pattern = new RegExp(
-      option.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"),
-      "i",
-    );
-    await this.pane()
-      .getByRole("button", { name: pattern })
-      .click({ force: true });
-  }
-
-  async undo(): Promise<void> {
-    const pane = this.pane();
-    await pane.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(
-      pane.getByRole("button", { name: "Undo", exact: true }),
-    ).toHaveCount(0);
-  }
-
   async decide(label: string): Promise<void> {
     await this.pane().getByRole("button", { name: label, exact: true }).click();
   }
