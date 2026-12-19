@@ -77,41 +77,6 @@ aside:has(> .root):focus {
   font: var(--type-headline-sm);
 }
 
-.choice {
-  display: grid;
-  grid-row: span 2;
-  grid-template-rows: subgrid;
-  row-gap: 0;
-  min-inline-size: 0;
-  overflow: clip;
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-lg);
-}
-
-.choicePreview {
-  min-inline-size: 0;
-  padding: var(--space-xs);
-  background: var(--color-surface-tray);
-}
-
-.choiceInfo {
-  display: grid;
-  align-content: start;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-  padding: var(--space-sm);
-}
-
-.choiceInfo > p {
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.choiceInfo > button {
-  justify-self: start;
-}
-
 @media (width < 640px) {
   .catalog {
     grid-template-columns: minmax(0, 1fr);

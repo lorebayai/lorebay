@@ -13,6 +13,10 @@ export {
   type WidgetGalleryWidget,
 } from "./widget-gallery";
 export {
+  WidgetGalleryCard,
+  type WidgetGalleryCardProps,
+} from "./widget-gallery-card";
+export {
   WidgetGalleryTemplates,
   widgetGalleryTemplatesLabels,
   type WidgetGalleryTemplatesLabels,

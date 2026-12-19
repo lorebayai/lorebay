@@ -118,6 +118,23 @@ export function Drafts({
     drafts.length > 0 &&
     (!frameState || frameState.kind === "ready" || frameState.kind === "stale");
   const shown = sorted.slice(0, draftLimit[frameSize]);
+  const shelf = showRows ? (
+    <FileShelf
+      title="Drafts"
+      items={shown.map((draft) => ({
+        id: draft.id,
+        title: draft.title,
+        preview: draft.preview,
+        draft: true,
+        author: <AgentMark {...draft.agent} nested />,
+        note: `v${String(draft.version)} · ${draft.age}${
+          frameSize === "L" && draft.chapter ? ` · ${draft.chapter}` : ""
+        }`,
+        onOpen: draft.onOpen,
+      }))}
+    />
+  ) : null;
+  if (preview) return shelf ?? <p>{emptyMessage}</p>;
   return (
     <WidgetFrame
       {...frameProps}
@@ -127,43 +144,24 @@ export function Drafts({
       icon={FilePenLine}
       size={frameSize}
       state={frameState}
-      menu={
-        preview
-          ? undefined
-          : {
-              ...menu,
-              order: {
-                value: activeOrder,
-                options: draftOrders,
-                onChange(value) {
-                  const next = draftOrders.find(
-                    (option) => option.value === value,
-                  )?.value;
-                  if (!next) return;
-                  setLocalOrder(next);
-                  onOrderChange?.(next);
-                  menu?.order?.onChange(next);
-                },
-              },
-            }
-      }
+      menu={{
+        ...menu,
+        order: {
+          value: activeOrder,
+          options: draftOrders,
+          onChange(value) {
+            const next = draftOrders.find(
+              (option) => option.value === value,
+            )?.value;
+            if (!next) return;
+            setLocalOrder(next);
+            onOrderChange?.(next);
+            menu?.order?.onChange(next);
+          },
+        },
+      }}
     >
-      {showRows && (
-        <FileShelf
-          title="Drafts"
-          items={shown.map((draft) => ({
-            id: draft.id,
-            title: draft.title,
-            preview: draft.preview,
-            draft: true,
-            author: <AgentMark {...draft.agent} nested />,
-            note: `v${String(draft.version)} · ${draft.age}${
-              frameSize === "L" && draft.chapter ? ` · ${draft.chapter}` : ""
-            }`,
-            onOpen: draft.onOpen,
-          }))}
-        />
-      )}
+      {shelf}
     </WidgetFrame>
   );
 }
@@ -240,6 +238,55 @@ export function LargestFiles({
     files.length > 0 &&
     (!frameState || frameState.kind === "ready" || frameState.kind === "stale");
   const shown = sorted.slice(0, largestLimit[frameSize]);
+  const rows = showRows ? (
+    <>
+      <ul className={css.largestList} aria-label="Largest files">
+        {shown.map((file) => (
+          <li key={file.id} className={css.largestRow}>
+            <span className={css.largestThumb}>
+              <FileThumbnail preview={file.preview} size="xs" />
+            </span>
+            <span className={css.largestCopy}>
+              <span className={css.largestHead}>
+                <strong className={css.largestTitle}>{file.title}</strong>
+                <span className={css.largestSize}>
+                  {formatStorage(file.bytes / gigabyte)}
+                </span>
+              </span>
+              <span className={css.largestBar} aria-hidden="true">
+                <span
+                  style={{
+                    inlineSize: `${String(
+                      Math.max(4, Math.round((file.bytes / maxBytes) * 100)),
+                    )}%`,
+                  }}
+                />
+              </span>
+              <span className={css.largestMeta}>
+                <span className={css.largestVersions}>
+                  {String(file.versionCount)}{" "}
+                  {file.versionCount === 1 ? "version" : "versions"}
+                </span>
+                {file.kept.map((chip, index) => (
+                  <Tag
+                    key={`${chip.kind}-${String(index)}`}
+                    icon={Check}
+                    truncate={false}
+                  >
+                    {chip.label}
+                  </Tag>
+                ))}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {frameSize === "L" && shown.length > 0 && (
+        <p className={css.reclaimable}>Reclaimable: {reclaimable}</p>
+      )}
+    </>
+  ) : null;
+  if (preview) return rows ?? <p>{emptyMessage}</p>;
   return (
     <WidgetFrame
       {...frameProps}
@@ -249,78 +296,24 @@ export function LargestFiles({
       icon={ChartColumnIncreasing}
       size={frameSize}
       state={frameState}
-      menu={
-        preview
-          ? undefined
-          : {
-              ...menu,
-              order: {
-                value: activeOrder,
-                options: largestOrders,
-                onChange(value) {
-                  const next = largestOrders.find(
-                    (option) => option.value === value,
-                  )?.value;
-                  if (!next) return;
-                  setLocalOrder(next);
-                  onOrderChange?.(next);
-                  menu?.order?.onChange(next);
-                },
-              },
-            }
-      }
+      menu={{
+        ...menu,
+        order: {
+          value: activeOrder,
+          options: largestOrders,
+          onChange(value) {
+            const next = largestOrders.find(
+              (option) => option.value === value,
+            )?.value;
+            if (!next) return;
+            setLocalOrder(next);
+            onOrderChange?.(next);
+            menu?.order?.onChange(next);
+          },
+        },
+      }}
     >
-      {showRows && (
-        <>
-          <ul className={css.largestList} aria-label="Largest files">
-            {shown.map((file) => (
-              <li key={file.id} className={css.largestRow}>
-                <span className={css.largestThumb}>
-                  <FileThumbnail preview={file.preview} size="xs" />
-                </span>
-                <span className={css.largestCopy}>
-                  <span className={css.largestHead}>
-                    <strong className={css.largestTitle}>{file.title}</strong>
-                    <span className={css.largestSize}>
-                      {formatStorage(file.bytes / gigabyte)}
-                    </span>
-                  </span>
-                  <span className={css.largestBar} aria-hidden="true">
-                    <span
-                      style={{
-                        inlineSize: `${String(
-                          Math.max(
-                            4,
-                            Math.round((file.bytes / maxBytes) * 100),
-                          ),
-                        )}%`,
-                      }}
-                    />
-                  </span>
-                  <span className={css.largestMeta}>
-                    <span className={css.largestVersions}>
-                      {String(file.versionCount)}{" "}
-                      {file.versionCount === 1 ? "version" : "versions"}
-                    </span>
-                    {file.kept.map((chip, index) => (
-                      <Tag
-                        key={`${chip.kind}-${String(index)}`}
-                        icon={Check}
-                        truncate={false}
-                      >
-                        {chip.label}
-                      </Tag>
-                    ))}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          {frameSize === "L" && shown.length > 0 && (
-            <p className={css.reclaimable}>Reclaimable: {reclaimable}</p>
-          )}
-        </>
-      )}
+      {rows}
     </WidgetFrame>
   );
 }

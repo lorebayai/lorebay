@@ -125,64 +125,6 @@
   gap: var(--space-sm);
 }
 
-.galleryCard {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  min-inline-size: 0;
-  overflow: hidden;
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-raised);
-}
-
-.picture {
-  display: block;
-  min-inline-size: 0;
-  block-size: clamp(7.25rem, 21vw, 9.5rem);
-  padding: var(--space-sm);
-  overflow: hidden;
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
-  background: var(--color-surface-sunken);
-}
-
-.pictureScale {
-  display: grid;
-  justify-content: stretch;
-  inline-size: 125%;
-  min-inline-size: 0;
-  margin-inline: -12.5%;
-  transform: scale(0.8);
-  transform-origin: center top;
-}
-
-.galleryCopy {
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  align-items: start;
-  gap: var(--space-2xs);
-  min-inline-size: 0;
-  padding: var(--space-sm);
-}
-
-.galleryCopy h4,
-.galleryCopy p {
-  margin: 0;
-}
-
-.galleryCopy h4 {
-  font: var(--type-headline-sm);
-}
-
-.galleryCopy p {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.galleryAdd {
-  justify-self: start;
-  margin-block-start: var(--space-2xs);
-}
-
 .limit {
   flex: none;
   margin: 0;

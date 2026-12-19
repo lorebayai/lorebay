@@ -17,6 +17,7 @@ import { VisuallyHidden } from "../../primitives/visually-hidden";
 import type { WidgetFrameDesktopSize } from "../widget-frame";
 import type { WidgetGridGallery as BoardGallery } from "../widget-grid";
 import { templateChanges } from "../widget-grid/layout";
+import { WidgetGalleryCard } from "./widget-gallery-card";
 import {
   SpaceLayoutTemplates,
   widgetGalleryTemplatesLabels,
@@ -314,30 +315,19 @@ export function WidgetGallery({
           <section className={styles.choices} aria-labelledby={id}>
             <h3 id={id}>{category.question}</h3>
             {category.widgets.map((widget) => (
-              <article
-                className={styles.choice}
+              <WidgetGalleryCard
                 key={widget.id}
-                aria-label={widget.title}
-              >
-                <div className={styles.choicePreview} aria-hidden="true" inert>
-                  {widget.renderPreview(everySpace)}
-                </div>
-                <div className={styles.choiceInfo}>
-                  {widget.description && <p>{widget.description}</p>}
-                  <Button
-                    size="sm"
-                    leadingIcon={Plus}
-                    aria-label={text.addTo(widget.title)}
-                    disabled={Boolean(full)}
-                    focusableWhenDisabled
-                    onClick={() => {
-                      if (add(widget)) board.close();
-                    }}
-                  >
-                    {text.add}
-                  </Button>
-                </div>
-              </article>
+                title={widget.title}
+                description={widget.description}
+                preview={widget.renderPreview(everySpace)}
+                heading={context !== "overview"}
+                disabled={Boolean(full)}
+                addAriaLabel={text.addTo(widget.title)}
+                addedAriaLabel={text.addedName(widget.title)}
+                onAdd={() => {
+                  if (add(widget)) board.close();
+                }}
+              />
             ))}
           </section>
         </div>
