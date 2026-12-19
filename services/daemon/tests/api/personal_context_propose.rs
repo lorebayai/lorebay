@@ -9,20 +9,11 @@ use crate::helpers::{
     namespace_space_path, request,
 };
 use crate::person_requests::helpers::proposal_path;
+use crate::personal_context::{assert_private, pc_path};
 use crate::tasks::helpers::space_member;
 
 fn propose_path() -> String {
-    format!("{}/personal-context/propose", namespace_space_path("team"))
-}
-
-fn pc_path() -> String {
-    format!("{}/personal-context", namespace_space_path("team"))
-}
-
-fn assert_private(response: Response) -> Response {
-    assert_eq!(response.headers()["cache-control"], "private, no-store");
-    assert!(response.headers().get("etag").is_none());
-    response
+    format!("{}/propose", pc_path())
 }
 
 async fn send_pc(server: &Server, tokens: &Value, method: Method, body: Value) -> Response {
@@ -166,7 +157,7 @@ async fn propose_personal_context_confirm_and_approve_contributor_and_owner() {
         "revision": bob_rev, "first_line": 1, "last_line": 1, "path": "notes/bob", "summary": "Bob", "confirm": true
     })).await;
     let o_resp = propose_internal(&server, &owner, &[], json!({
-        "revision": owner_rev, "first_line": 1, "last_line": 1, "path": "notes/owner", "summary": "Owner", "confirm": true
+        "revision": owner_rev, "first_line": 1, "last_line": 1, "path": "notes/owner", "summary": "Owner <!-- h -->", "confirm": true
     })).await;
     assert_eq!(b_resp.status(), StatusCode::CREATED);
     assert_eq!(o_resp.status(), StatusCode::CREATED);
@@ -174,6 +165,10 @@ async fn propose_personal_context_confirm_and_approve_contributor_and_owner() {
     let o_sub: Value = o_resp.json().await.unwrap();
     assert_eq!(b_sub["requests"][0]["status"], "pending");
     assert_eq!(o_sub["requests"][0]["status"], "pending");
+    assert_eq!(
+        o_sub["requests"][0]["removed"],
+        json!(["1 hidden character removed from the summary."])
+    );
     approve_first(&server, &owner, &b_sub).await;
     let o_app = approve_first(&server, &owner, &o_sub).await;
     assert_eq!(

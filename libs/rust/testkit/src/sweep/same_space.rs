@@ -494,7 +494,15 @@ async fn verify_shared_events(
     let mut last_page = Value::Null;
     let matched = timeout(Duration::from_secs(10), async {
         loop {
-            let page = read(server, &audit_path, &fixture.alice.browser).await?;
+            let page = read(server, &audit_path, &fixture.alice.browser)
+                .await
+                .map_err(|err| {
+                    if err.to_string().contains("501 Not Implemented") {
+                        err.context("audit: true is required for isolation_sweep!")
+                    } else {
+                        err
+                    }
+                })?;
             let items: Vec<Value> = page["items"]
                 .as_array()
                 .cloned()

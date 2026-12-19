@@ -372,6 +372,19 @@ async fn independent_on_edits_and_removal(fixture: &Fixture) {
     let s3 = share(&h, &bob, share_input(&r1, (3, 3), ("notes/c", "C"), true))
         .await
         .unwrap();
+    approve_req(&h, &h.person, &s1).await;
+    edit_then_delete_entry(&h, &h.person, "notes/a").await;
+    reject_and_withdraw(&h, &h.person, &bob, &s2, &s3).await;
+    let bob_pc = h.read(&bob).await.unwrap();
+    assert_eq!(bob_pc.text.as_deref(), Some("L1\nL2\nL3"));
+    assert_eq!(bob_pc.revision, r1);
+    let s4 = share(&h, &bob, share_input(&r1, (1, 1), ("notes/d", "D"), true))
+        .await
+        .unwrap();
+    approve_req(&h, &h.person, &s4).await;
+    let s5 = share(&h, &bob, share_input(&r1, (2, 2), ("notes/e", "E"), true))
+        .await
+        .unwrap();
     let r2 = save_doc(&h, &bob, "Edited private").await;
     let del = DeletePersonalContextInput::builder()
         .confirm(true)
@@ -381,24 +394,20 @@ async fn independent_on_edits_and_removal(fixture: &Fixture) {
         .run_write(async |w| delete_personal_context(w, &bob, SPACE, del).await)
         .await
         .unwrap();
-    approve_req(&h, &h.person, &s1).await;
-    edit_then_delete_entry(&h, &h.person, "notes/a").await;
-    reject_and_withdraw(&h, &h.person, &bob, &s2, &s3).await;
-    let r3 = save_doc(&h, &bob, "Fresh doc").await;
-    let owner_rev = save_doc(&h, &h.person, "Keep me").await;
-    let s4 = share(
-        &h,
-        &h.person,
-        share_input(&owner_rev, (1, 1), ("notes/d", "D"), true),
-    )
-    .await
-    .unwrap();
-    approve_req(&h, &h.person, &s4).await;
+    assert_eq!(h.read(&bob).await.unwrap().text, None);
+    let d = KnowledgeTarget::new(Some("notes/d".into()), None).unwrap();
     assert_eq!(
-        h.read(&bob).await.unwrap().text.as_deref(),
-        Some("Fresh doc")
+        read_knowledge_entry(&h.state, &h.person, SPACE, d)
+            .await
+            .unwrap()
+            .content
+            .as_deref(),
+        Some("L1")
     );
-    assert_eq!(r3.len(), h.read(&bob).await.unwrap().revision.len());
+    let req5 = read_person_request(&h.state, &h.person, SPACE, &s5.person_request.details.id)
+        .await
+        .unwrap();
+    assert_eq!(req5.details.proposals[0].new_content.as_deref(), Some("L2"));
 }
 
 #[tokio::test]

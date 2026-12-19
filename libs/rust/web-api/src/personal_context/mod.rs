@@ -708,14 +708,7 @@ pub(crate) async fn propose_knowledge<S: WebApiState>(
         .confirm(request.confirm.unwrap_or(false))
         .selectors(selectors)
         .build();
-    propose_knowledge_write(
-        &state,
-        &caller,
-        (&path.space, &space),
-        keyed.as_ref(),
-        input,
-    )
-    .await
+    propose_knowledge_write(&state, &caller, &space, keyed.as_ref(), input).await
 }
 
 async fn propose_knowledge_keyed<S: WebApiState>(
@@ -750,7 +743,7 @@ async fn propose_knowledge_keyed<S: WebApiState>(
 async fn propose_knowledge_write<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
-    (space_slug, space): (&str, &str),
+    space: &str,
     keyed: Option<&lorebay_http::KeyedWrite>,
     input: ProposeKnowledgeFromPersonalContextInput,
 ) -> Result<Response, ApiProblem> {
@@ -785,7 +778,7 @@ async fn propose_knowledge_write<S: WebApiState>(
         )
             .into_response()),
         Written::Repeated(outcome) => {
-            authorize_personal_context_propose_repeat(state.library(), caller, space_slug).await?;
+            authorize_personal_context_propose_repeat(state.library(), caller, space).await?;
             let submitted =
                 read_submitted_person_requests(state.library(), caller, &outcome.result_ids)
                     .await?;
