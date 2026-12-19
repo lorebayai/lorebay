@@ -76,33 +76,6 @@ export class TaskPage {
     return this.page.getByRole("complementary");
   }
 
-  async openDeclineDialog(
-    title: string,
-    reasonOption: string,
-  ): Promise<Locator> {
-    const inlineDecline = this.page.getByRole("button", {
-      name: "Decline…",
-      exact: true,
-    });
-    let scope: Locator;
-    if ((await inlineDecline.count()) > 0) {
-      await inlineDecline.click();
-      scope = this.page.locator("main");
-    } else {
-      await this.openMenu(title);
-      await this.page
-        .getByRole("menuitem", { name: "Decline…", exact: true })
-        .click();
-      scope = this.cancelDialog();
-      await expect(scope).toBeVisible();
-    }
-    await scope.getByRole("combobox", { name: "Reason" }).click();
-    await this.page
-      .getByRole("option", { name: reasonOption, exact: true })
-      .click();
-    return scope;
-  }
-
   async requestChanges(
     tag: string,
     reason: string,

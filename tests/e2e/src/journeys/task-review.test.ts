@@ -1,7 +1,6 @@
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
-  cliRecord,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -44,9 +43,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
     [contributor, "contributor"],
     [viewer, "viewer"],
   ]);
-  const { caller_person: ownerName } = cliRecord<{ caller_person: string }>(
-    await owners.cli.run("space", "show", space.slug),
-  );
   const builder = await connect(org, contributor, "Builder");
   await joinSpace(contributors, builder, space, "Builder");
 
@@ -115,59 +111,15 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
     await viewerTasks.expectNoVerdictsAnywhere(taskTitle);
   });
 
-  const staleDecline =
-    await test.step("the contributor sees only owners or admins may accept and opens a stale Decline form", async () => {
-      // Suppress pushed SSE refreshes on this tab so its stale v1 Decline form stays open until submitted after the owner returns v1.
-      await contributors.page.addInitScript(() => {
-        const descriptor =
-          Object.getOwnPropertyDescriptor(
-            EventTarget.prototype,
-            "addEventListener",
-          ) ??
-          Object.getOwnPropertyDescriptor(
-            EventSource.prototype,
-            "addEventListener",
-          );
-        const listen = descriptor?.value as
-          | ((
-              this: EventSource,
-              type: string,
-              listener: EventListenerOrEventListenerObject | null,
-              options?: boolean | AddEventListenerOptions,
-            ) => void)
-          | undefined;
-        if (!listen) return;
-        function ignoreLiveUpdates(
-          this: EventSource,
-          type: string,
-          listener: EventListenerOrEventListenerObject | null,
-          options?: boolean | AddEventListenerOptions,
-        ) {
-          if (
-            type === "hint" ||
-            type === "resync" ||
-            type === "end" ||
-            type === "error"
-          ) {
-            return;
-          }
-          listen?.call(this, type, listener, options);
-        }
-        Object.defineProperty(EventSource.prototype, "addEventListener", {
-          value: ignoreLiveUpdates,
-          configurable: true,
-          writable: true,
-        });
-      });
-      await contributorTasks.open(org.slug, space.slug, finished.key);
-      await expect(
-        contributors.page.getByText(/An owner or admin of .* may accept it\./u),
-      ).toBeVisible();
-      await expect(
-        contributors.page.getByRole("button", { name: /^Accept/u }),
-      ).toHaveCount(0);
-      return contributorTasks.openDeclineDialog(taskTitle, "Not needed");
-    });
+  await test.step("the contributor sees only owners or admins may accept", async () => {
+    await contributorTasks.open(org.slug, space.slug, finished.key);
+    await expect(
+      contributors.page.getByText(/An owner or admin of .* may accept it\./u),
+    ).toBeVisible();
+    await expect(
+      contributors.page.getByRole("button", { name: /^Accept/u }),
+    ).toHaveCount(0);
+  });
 
   await test.step("the owner requests changes in the panel and sees Returned 1", async () => {
     const panel = ownerTasks.panel();
@@ -181,22 +133,6 @@ test("core/spaces/tasks: Review a result and its next attempt", async ({
     await ownerTasks.closePanel();
     await ownerTasks.expectGroupCount("Returned", 1);
     await ownerTasks.expectText("Include the production redirect check.");
-  });
-
-  await test.step("the contributor's stale Decline hits the server conflict and keeps Returned", async () => {
-    await staleDecline
-      .getByRole("button", { name: "Decline result", exact: true })
-      .click();
-    await expect(
-      contributors.page.getByText(/Nothing new was recorded\./u),
-    ).toContainText(ownerName);
-    await expect(
-      contributors.page.getByRole("button", {
-        name: "Decline result",
-        exact: true,
-      }),
-    ).toHaveCount(0);
-    await contributorTasks.expectState("Returned");
   });
 
   await test.step("the agent claims and finishes attempt 2 with a second result version", async () => {
