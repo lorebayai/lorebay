@@ -58,6 +58,7 @@ import {
 } from "./request-projection";
 import { useAgentDisconnect } from "./use-agent-disconnect";
 import { useAgentRoster } from "./use-agent-roster";
+import { useJoinControl, type InitialJoin } from "./use-join-control";
 import { usePhone } from "./use-phone";
 
 export type MyAgentsClientProps = {
@@ -78,6 +79,7 @@ export type MyAgentsClientProps = {
   initialQuery: AgentsQuery;
   preservedNamespace?: string;
   memberSpaces: readonly AgentMemberSpace[];
+  initialJoin?: InitialJoin;
   otherNamespaces: readonly { slug: string; name: string; count: number }[];
   permissions: readonly string[];
   myAgentsBand?: ReactNode;
@@ -117,6 +119,7 @@ export function MyAgentsClient({
   initialQuery,
   preservedNamespace,
   memberSpaces,
+  initialJoin,
   otherNamespaces,
   permissions,
   myAgentsBand,
@@ -314,6 +317,26 @@ export function MyAgentsClient({
     onReceipt: setReceipt,
   });
 
+  const {
+    join: joinControl,
+    joinFlow,
+    open: openJoin,
+  } = useJoinControl({
+    namespace: { slug: namespace.slug, name: namespace.name },
+    memberSpaces,
+    initialJoin,
+    webBase,
+    flowOpen: selection?.kind === "join",
+    onReceipt: setReceipt,
+  });
+  const join = joinControl && {
+    ...joinControl,
+    onConnect: () => {
+      openJoin("connect");
+      setSelection({ kind: "join" });
+    },
+  };
+
   const openAgentPage = (name: string) => {
     const href = basedRouteHref(webBase, "agent", { name });
     if (!href) return;
@@ -423,7 +446,11 @@ export function MyAgentsClient({
       if (found) openAgentPage(found.name);
       return;
     }
-    if (next?.kind === "join") return;
+    if (next?.kind === "join") {
+      openJoin("prompt");
+      setSelection({ kind: "join" });
+      return;
+    }
     setSelection(next);
   };
 
@@ -659,6 +686,8 @@ export function MyAgentsClient({
       state={viewState}
       selection={effectiveSelection}
       onSelection={onSelection}
+      join={join}
+      joinFlow={joinFlow}
       canAnswer={canAnswer}
       decisions={decisions}
       onDecision={onDecision}

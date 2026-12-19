@@ -88,6 +88,16 @@ export const CopyTheJoinPromptPhone: Story = {
   name: "Copy the join prompt on a phone",
 };
 
+export const CopyTheJoinPromptNoConnection: Story = {
+  ...story("join-prompt-ready"),
+  name: "Copy the join prompt, no connected tool",
+};
+
+export const CopyTheJoinPromptNoConnectionPhone: Story = {
+  ...story("join-prompt-ready", true),
+  name: "Copy the join prompt, no connected tool on a phone",
+};
+
 export const ConnectAnotherChatTool: Story = {
   ...story("join-prompt"),
   play: completeSkillForAnotherTool,
@@ -472,7 +482,7 @@ export const CodingCommandCopyRefused: Story = {
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
-    if (tool?.kind !== "coding")
+    if (tool?.kind !== "coding" || !tool.command)
       throw new Error("Missing the Claude Code command.");
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
@@ -496,7 +506,8 @@ export const OtherToolAddressCopyRefused: Story = {
   beforeEach: otherCopy.beforeEach,
   play: async ({ canvasElement, userEvent }) => {
     const tool = joinTools(agentServer).find(({ id }) => id === "other");
-    if (tool?.kind !== "other") throw new Error("Missing the other tool.");
+    if (tool?.kind !== "other" || !tool.address)
+      throw new Error("Missing the other tool.");
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
       await page.findByRole("button", { name: tool.label }),
@@ -523,7 +534,7 @@ export const CodingInstructionCopyRefused: Story = {
   beforeEach: instructionCopy.beforeEach,
   play: async ({ canvasElement, userEvent }) => {
     const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
-    if (tool?.kind !== "coding")
+    if (tool?.kind !== "coding" || !tool.command)
       throw new Error("Missing the Claude Code command.");
     const page = within(canvasElement.ownerDocument.body);
     await expect(

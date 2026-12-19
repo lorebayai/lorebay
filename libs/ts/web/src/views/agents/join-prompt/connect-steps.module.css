@@ -1,0 +1,6 @@
+.steps {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

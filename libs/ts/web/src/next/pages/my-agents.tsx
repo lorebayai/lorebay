@@ -8,6 +8,7 @@ import { readDiscovery } from "../../server/discovery";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace, readNamespaces } from "../../server/namespace";
+import { readJoinPrompt } from "../../server/join-prompt";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
@@ -43,6 +44,28 @@ function liveTotalFromPage(page: AgentListPage): number {
   );
 }
 
+async function readJoinControl(
+  address: string,
+  namespace: string,
+  memberSpaces: readonly AgentMemberSpace[],
+) {
+  const presetSpace =
+    memberSpaces.find(({ role }) => role !== "viewer") ?? memberSpaces[0];
+  if (!presetSpace) return undefined;
+  try {
+    const answer = await readJoinPrompt(namespace, presetSpace.slug);
+    return {
+      spaceId: presetSpace.id,
+      prompt: answer.prompt,
+      mcpAddress: answer.mcp_address,
+      connectedTool: answer.connected_tool,
+    };
+  } catch (error) {
+    endSessionOnRefusal(error, address);
+    return undefined;
+  }
+}
+
 async function readMyAgents(
   address: string,
   searchParams: Promise<AgentsSearch>,
@@ -68,7 +91,8 @@ async function readMyAgents(
   const query = agentsQuery(search, memberSpaces);
 
   const siblings = namespaces.filter((entry) => entry.id !== namespace.id);
-  const [initialPage, siblingCounts] = await Promise.all([
+  const joinControl = readJoinControl(address, namespace.slug, memberSpaces);
+  const [initialPage, siblingCounts, initialJoin] = await Promise.all([
     call(listAgents, apiInput(namespace.slug, query)),
     Promise.all(
       siblings.map(async (entry) => {
@@ -105,6 +129,7 @@ async function readMyAgents(
         }
       }),
     ),
+    joinControl,
   ]);
 
   const preservedNamespace =
@@ -133,6 +158,7 @@ async function readMyAgents(
     preservedNamespace,
     source: `${namespace.id}?${toSearch(query, preservedNamespace).toString()}`,
     memberSpaces,
+    initialJoin,
     otherNamespaces: siblingCounts,
   };
 }
@@ -173,6 +199,7 @@ export default async function MyAgentsPage({
     preservedNamespace,
     source,
     memberSpaces,
+    initialJoin,
     otherNamespaces,
   } = result.value;
 
@@ -210,6 +237,7 @@ export default async function MyAgentsPage({
         initialQuery={initialQuery}
         preservedNamespace={preservedNamespace}
         memberSpaces={memberSpaces}
+        initialJoin={initialJoin}
         otherNamespaces={otherNamespaces}
         permissions={[...namespace.permissions]}
         myAgentsBand={host.slots.myAgentsBand?.(ctx)}

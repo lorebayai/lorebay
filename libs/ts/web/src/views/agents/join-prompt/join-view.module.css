@@ -53,6 +53,10 @@
   font: var(--type-headline-sm);
 }
 
+.joinSteps {
+  min-inline-size: 0;
+}
+
 .picker.picker {
   --select-width: 100%;
 

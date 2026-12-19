@@ -17,6 +17,6 @@ export async function GET(request: Request): Promise<Response> {
     request,
     joinPromptQuery,
     (query) => call(getJoinPrompt, query),
-    "space_settings",
+    ["space_settings", "my_agents"],
   );
 }

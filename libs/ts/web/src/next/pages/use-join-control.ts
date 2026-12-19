@@ -1,0 +1,400 @@
+"use client";
+
+import { useCallback, useRef, useState } from "react";
+
+import {
+  joinPromptAnswer,
+  joinPromptTool,
+  type JoinPromptAnswer,
+  type JoinPromptTool,
+} from "../../api/space-settings";
+import type { ToolConnection } from "../../views/agents/join-prompt/join-view";
+import type { AgentMemberSpace } from "./agents-data";
+import { joinTool, joinToolCatalog, joinToolLabel } from "./join-tools";
+
+export type InitialJoin = {
+  spaceId: string;
+  prompt: string;
+  mcpAddress: string;
+  connectedTool: string | null;
+};
+
+type PromptEntry = { prompt: string; mcpAddress: string };
+
+type FetchResult =
+  | { readonly ok: true; readonly answer: JoinPromptAnswer }
+  | { readonly ok: false; readonly reload?: boolean };
+
+const joinPromptReadError =
+  "Lorebay couldn’t check that tool right now. Try again.";
+
+function joinPromptEndpoint(
+  webBase: string,
+  namespaceSlug: string,
+  spaceSlug: string,
+  tool: JoinPromptTool,
+): string {
+  const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
+  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("space", spaceSlug);
+  url.searchParams.set("tool", tool);
+  return url.toString();
+}
+
+async function fetchJoinPrompt(
+  webBase: string,
+  namespaceSlug: string,
+  spaceSlug: string,
+  tool: JoinPromptTool,
+): Promise<FetchResult> {
+  try {
+    const response = await fetch(
+      joinPromptEndpoint(webBase, namespaceSlug, spaceSlug, tool),
+      { cache: "no-store" },
+    );
+    if (response.status === 401) return { ok: false, reload: true };
+    if (!response.ok) return { ok: false };
+    const parsed = joinPromptAnswer.safeParse(await response.json());
+    if (!parsed.success) return { ok: false };
+    return { ok: true, answer: parsed.data };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function initialPrompts(
+  join: InitialJoin | undefined,
+  spaces: readonly AgentMemberSpace[],
+): Record<string, PromptEntry> {
+  if (!join || !spaces.some(({ id }) => id === join.spaceId)) return {};
+  return {
+    [join.spaceId]: { prompt: join.prompt, mcpAddress: join.mcpAddress },
+  };
+}
+
+function initialServer(mcpAddress: string | undefined): string {
+  if (!mcpAddress) return "";
+  const parsed = URL.parse(mcpAddress);
+  return parsed?.host ?? "";
+}
+
+export function useJoinControl({
+  namespace,
+  memberSpaces,
+  initialJoin,
+  webBase,
+  flowOpen,
+  onReceipt,
+}: {
+  namespace: { slug: string; name: string };
+  memberSpaces: readonly AgentMemberSpace[];
+  initialJoin?: InitialJoin;
+  webBase: string;
+  flowOpen: boolean;
+  onReceipt: (message: string) => void;
+}) {
+  const [spaceId, setSpaceId] = useState<string | undefined>(
+    () => initialJoin?.spaceId,
+  );
+  const [prompts, setPrompts] = useState<Record<string, PromptEntry>>(() =>
+    initialPrompts(initialJoin, memberSpaces),
+  );
+  const [view, setView] = useState<"prompt" | "connect">("prompt");
+  const [toolId, setToolId] = useState<string | undefined>();
+  const [connection, setConnection] = useState<ToolConnection>("ready");
+  const [connectedTool, setConnectedTool] = useState<string | null>(
+    initialJoin?.connectedTool ?? null,
+  );
+  const [server, setServer] = useState(() =>
+    initialServer(initialJoin?.mcpAddress),
+  );
+  const [steps, setSteps] = useState<Record<string, string>>({});
+  const requestSeq = useRef(0);
+  const [adoptedJoin, setAdoptedJoin] = useState<InitialJoin | undefined>(
+    initialJoin,
+  );
+  if (!flowOpen && initialJoin !== adoptedJoin) {
+    setAdoptedJoin(initialJoin);
+    if (initialJoin) {
+      const {
+        spaceId: seedSpaceId,
+        prompt: seedPrompt,
+        mcpAddress: seedAddress,
+        connectedTool: seedConnected,
+      } = initialJoin;
+      setSpaceId((current) => current ?? seedSpaceId);
+      setConnectedTool(seedConnected);
+      setPrompts((current) => {
+        const existing = current[seedSpaceId];
+        if (
+          existing &&
+          existing.prompt === seedPrompt &&
+          existing.mcpAddress === seedAddress
+        )
+          return current;
+        return {
+          ...current,
+          [seedSpaceId]: { prompt: seedPrompt, mcpAddress: seedAddress },
+        };
+      });
+    }
+  }
+
+  const currentSpace = memberSpaces.find(({ id }) => id === spaceId);
+  const currentPrompt = spaceId ? prompts[spaceId] : undefined;
+
+  function answerFor(code?: string): JoinPromptAnswer | undefined {
+    if (!currentSpace || !currentPrompt) return undefined;
+    return {
+      space: {
+        id: currentSpace.id,
+        slug: currentSpace.slug,
+        name: currentSpace.name,
+      },
+      join_code: "",
+      mcp_address: currentPrompt.mcpAddress,
+      prompt: currentPrompt.prompt,
+      connect_step: code ? (steps[code] ?? null) : null,
+      connected_tool: connectedTool,
+    };
+  }
+
+  const toolOptions = {
+    namespaceName: namespace.name,
+    webBase,
+    server,
+  };
+  const tools = joinToolCatalog.flatMap(({ code }) => {
+    const answer = answerFor(code);
+    return answer ? [joinTool(code, answer, toolOptions)] : [];
+  });
+  const parsedTool = toolId ? joinPromptTool.safeParse(toolId) : undefined;
+  const activeTool =
+    parsedTool?.success === true
+      ? (() => {
+          const answer = answerFor(parsedTool.data);
+          return answer
+            ? joinTool(parsedTool.data, answer, toolOptions)
+            : undefined;
+        })()
+      : undefined;
+
+  const failed = useCallback(
+    (result: FetchResult) => {
+      if (!result.ok) {
+        if (result.reload) window.location.reload();
+        else onReceipt(joinPromptReadError);
+      }
+    },
+    [onReceipt],
+  );
+
+  const open = useCallback(
+    (nextView: "prompt" | "connect") => {
+      requestSeq.current += 1;
+      setView(nextView);
+      if (nextView === "prompt" && connectedTool) {
+        setToolId(connectedTool);
+        setConnection("connected");
+      } else {
+        setToolId(undefined);
+        setConnection("ready");
+      }
+    },
+    [connectedTool],
+  );
+
+  const onToolChange = useCallback(
+    (id?: string) => {
+      requestSeq.current += 1;
+      setToolId(id);
+      setConnection("ready");
+      if (!id || !currentSpace) return;
+      const parsed = joinPromptTool.safeParse(id);
+      if (!parsed.success) return;
+      const seq = requestSeq.current;
+      const space = currentSpace;
+      void (async () => {
+        const result = await fetchJoinPrompt(
+          webBase,
+          namespace.slug,
+          space.slug,
+          parsed.data,
+        );
+        if (seq !== requestSeq.current) return;
+        if (!result.ok) {
+          failed(result);
+          return;
+        }
+        const answer = result.answer;
+        setPrompts((current) => ({
+          ...current,
+          [space.id]: {
+            prompt: answer.prompt,
+            mcpAddress: answer.mcp_address,
+          },
+        }));
+        const step = answer.connect_step;
+        if (step) {
+          setSteps((current) => ({ ...current, [parsed.data]: step }));
+        }
+        if (answer.connected_tool === parsed.data) {
+          setConnection("connected");
+          setConnectedTool(parsed.data);
+        } else {
+          setConnection("ready");
+        }
+      })();
+    },
+    [currentSpace, failed, namespace.slug, webBase],
+  );
+
+  const onCheck = useCallback(() => {
+    if (!toolId || !currentSpace) return;
+    const parsed = joinPromptTool.safeParse(toolId);
+    if (!parsed.success) return;
+    const seq = ++requestSeq.current;
+    const space = currentSpace;
+    const label = joinToolLabel(parsed.data);
+    void (async () => {
+      const result = await fetchJoinPrompt(
+        webBase,
+        namespace.slug,
+        space.slug,
+        parsed.data,
+      );
+      if (seq !== requestSeq.current) return;
+      if (!result.ok) {
+        failed(result);
+        return;
+      }
+      const answer = result.answer;
+      const step = answer.connect_step;
+      if (step) {
+        setSteps((current) => ({ ...current, [parsed.data]: step }));
+      }
+      if (answer.connected_tool === parsed.data) {
+        setConnection("connected");
+        setConnectedTool(parsed.data);
+      } else {
+        onReceipt(
+          `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
+        );
+      }
+    })();
+  }, [currentSpace, failed, namespace.slug, onReceipt, toolId, webBase]);
+
+  const onTargetChange = useCallback(
+    (id: string) => {
+      if (id === spaceId) return;
+      const space = memberSpaces.find((entry) => entry.id === id);
+      if (!space) return;
+      const requested = toolId ?? connectedTool ?? "other";
+      const parsed = joinPromptTool.safeParse(requested);
+      if (!parsed.success) return;
+      const seq = ++requestSeq.current;
+      void (async () => {
+        const result = await fetchJoinPrompt(
+          webBase,
+          namespace.slug,
+          space.slug,
+          parsed.data,
+        );
+        if (seq !== requestSeq.current) return;
+        if (!result.ok) {
+          failed(result);
+          return;
+        }
+        const answer = result.answer;
+        setPrompts((current) => ({
+          ...current,
+          [space.id]: {
+            prompt: answer.prompt,
+            mcpAddress: answer.mcp_address,
+          },
+        }));
+        setSpaceId(space.id);
+        const step = answer.connect_step;
+        if (step) {
+          setSteps((current) => ({ ...current, [parsed.data]: step }));
+        }
+        if (toolId) {
+          if (answer.connected_tool) {
+            setConnectedTool(answer.connected_tool);
+            if (answer.connected_tool === toolId) setConnection("connected");
+          } else if (toolId === connectedTool) {
+            setConnectedTool(null);
+            setConnection("ready");
+          }
+        } else {
+          setConnectedTool(answer.connected_tool);
+          if (!answer.connected_tool) setConnection("ready");
+        }
+      })();
+    },
+    [
+      connectedTool,
+      failed,
+      memberSpaces,
+      namespace.slug,
+      spaceId,
+      toolId,
+      webBase,
+    ],
+  );
+
+  const target =
+    currentSpace && currentPrompt
+      ? {
+          id: currentSpace.id,
+          name: currentSpace.name,
+          prompt: currentPrompt.prompt,
+        }
+      : undefined;
+  const targets = memberSpaces.map((space) => ({
+    id: space.id,
+    name: space.name,
+    prompt: prompts[space.id]?.prompt ?? "",
+  }));
+
+  const joinValue =
+    target && currentSpace && currentPrompt
+      ? {
+          targets,
+          target,
+          connected: connectedTool !== null,
+          connectedTool: connectedTool
+            ? joinToolLabel(connectedTool)
+            : undefined,
+          onTargetChange,
+          onConnect: () => {
+            open("connect");
+          },
+        }
+      : undefined;
+
+  return {
+    join: joinValue,
+    joinFlow:
+      target && currentSpace && currentPrompt
+        ? {
+            view,
+            tools,
+            tool: activeTool,
+            connection,
+            onToolChange,
+            onConnectStart: () => {
+              setConnection("waiting");
+            },
+            onAdmin: () => {
+              setConnection("admin");
+            },
+            onCheck,
+            onViewChange: setView,
+            server,
+            onServerChange: setServer,
+          }
+        : undefined,
+    open,
+  };
+}
