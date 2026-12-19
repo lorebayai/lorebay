@@ -1,4 +1,4 @@
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import { sampleBases } from "../../../../sample/ways-in";
@@ -48,6 +48,81 @@ export const Editing: Story = { ...story("editing"), name: "Editing" };
 export const EditingPhone: Story = {
   ...story("editing", true),
   name: "Editing on a phone",
+};
+export const Gallery: Story = { ...story("gallery"), name: "Widget gallery" };
+export const GalleryPhone: Story = {
+  ...story("gallery", true),
+  name: "Widget gallery on a phone",
+};
+async function addDraftsAndLargest(canvasElement: HTMLElement) {
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole("button", { name: "Add widget" }),
+  );
+  let dialog = await page.findByRole("dialog", { name: "Add a widget" });
+  await userEvent.click(
+    await within(dialog).findByRole("button", { name: "Agents" }),
+  );
+  await userEvent.click(
+    await within(dialog).findByRole("button", {
+      name: "Add Drafts to the Files page",
+    }),
+  );
+  await waitFor(() =>
+    expect(page.queryByRole("dialog", { name: "Add a widget" })).toBeNull(),
+  );
+  await userEvent.click(
+    await page.findByRole("button", { name: "Add widget" }),
+  );
+  dialog = await page.findByRole("dialog", { name: "Add a widget" });
+  await userEvent.click(
+    await within(dialog).findByRole("button", { name: "Upkeep" }),
+  );
+  await userEvent.click(
+    await within(dialog).findByRole("button", {
+      name: "Add Largest files to the Files page",
+    }),
+  );
+  await waitFor(() =>
+    expect(page.queryByRole("dialog", { name: "Add a widget" })).toBeNull(),
+  );
+  await expect(page.getAllByRole("button", { name: /^Remove /u })).toHaveLength(
+    2,
+  );
+  await expect(
+    page.getByRole("button", { name: "Remove Drafts" }),
+  ).toBeInTheDocument();
+  await expect(
+    page.getByRole("button", { name: "Remove Largest files" }),
+  ).toBeInTheDocument();
+  await expect(
+    page.queryByRole("button", { name: "Size of Drafts" }),
+  ).toBeNull();
+  await expect(
+    page.queryByRole("button", { name: "Size of Largest files" }),
+  ).toBeNull();
+}
+export const TwoWidgetsAdded: Story = {
+  ...story("editing"),
+  name: "Two widgets added",
+  async play({ canvasElement }) {
+    await addDraftsAndLargest(canvasElement);
+  },
+};
+export const TwoWidgetsAddedPhone: Story = {
+  ...story("editing", true),
+  name: "Two widgets added on a phone",
+  async play({ canvasElement }) {
+    await addDraftsAndLargest(canvasElement);
+  },
+};
+export const AddedWidgets: Story = {
+  ...story("added-saved"),
+  name: "Added widgets",
+};
+export const AddedWidgetsPhone: Story = {
+  ...story("added-saved", true),
+  name: "Added widgets on a phone",
 };
 export const Empty: Story = { ...story("empty"), name: "Empty" };
 export const EmptyPhone: Story = {

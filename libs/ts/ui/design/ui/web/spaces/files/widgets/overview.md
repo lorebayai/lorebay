@@ -1,10 +1,12 @@
 # Widgets
 
-The Evidence for checks, Storage and Latest results widgets, with trimming
-old versions.
+The Evidence for checks, Storage, Latest results, Drafts and Largest files
+widgets, with trimming old versions.
 
 Its states, in [the wireframes](wireframes.md):
 
+- [Drafts](wireframes.md#drafts)
+- [Largest files](wireframes.md#largest-files)
 - [Evidence for checks](wireframes.md#evidence-for-checks)
 - [Storage near the limit](wireframes.md#storage-near-the-limit)
 - [Storage past the limit](wireframes.md#storage-past-the-limit)

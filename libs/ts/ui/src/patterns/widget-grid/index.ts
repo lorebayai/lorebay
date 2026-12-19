@@ -24,6 +24,7 @@ export {
 export {
   WidgetPage,
   type PageWidget,
+  type WidgetControls,
   type WidgetPageEdit,
   type WidgetPageProps,
 } from "./widget-page";

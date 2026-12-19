@@ -49,7 +49,13 @@ import {
   type SpaceLayout,
 } from "../../spaces/space-layout-editor";
 import { useMedia } from "@lorebay/ui/goal-live-road";
-import { FileWidgetBody, type FileWidgetData } from "./files-widgets";
+import {
+  fileGalleryGroups,
+  furtherFileWidgets,
+  FileWidgetBody,
+  type FileWidgetData,
+} from "./files-widgets";
+import { Drafts, LargestFiles } from "./further-widgets";
 import {
   AllFilesView,
   type AllFilesViewProps,
@@ -83,6 +89,23 @@ export type FileReview = Omit<TaskResultReviewRecord, "onVerdict"> & {
     },
   ) => FileActionResult | Promise<FileActionResult>;
 };
+export type FilesPageLayout = Omit<SpaceLayout, "editor"> & {
+  editor?: Omit<NonNullable<SpaceLayout["editor"]>, "catalog"> & {
+    gallery?: {
+      open: boolean;
+      onOpenChange: (open: boolean) => void;
+      onAdded: (kind: string) => void;
+    };
+  };
+};
+const fixedFileWidgets = new Set([
+  "latest",
+  "review",
+  "access",
+  "pinned",
+  "storage",
+  "evidence",
+]);
 export type FilesPageViewProps = SceneNavigation & {
   phone: boolean;
   state: "ready" | "loading" | "offline" | "unknown" | "no-access";
@@ -94,7 +117,7 @@ export type FilesPageViewProps = SceneNavigation & {
   count: string;
   search: string;
   onSearch: (search: string) => void;
-  layout: SpaceLayout;
+  layout: FilesPageLayout;
   widgetData: FileWidgetData;
   widgets: Readonly<Record<string, FilesWidget | undefined>>;
   reviewQueue?: Pick<FileReviewQueueProps, "summary" | "cards" | "rows"> & {
@@ -236,8 +259,36 @@ function FilesPage(
     prompt: canWrite ? props.widgetData.prompt : undefined,
     isLead,
   };
+  const filesEditor = props.layout.editor
+    ? (() => {
+        const { gallery, ...editor } = props.layout.editor;
+        return {
+          ...editor,
+          catalog: {
+            context: "files" as const,
+            limit: 12,
+            limitReason:
+              "A Files page holds up to 12 widgets. Remove one to add another.",
+            groups: fileGalleryGroups(released),
+            templates: [],
+            widgetOrder: furtherFileWidgets.map(({ id }) => id),
+            galleryOpen: gallery?.open ?? false,
+            onGallery: (open: boolean) => {
+              gallery?.onOpenChange(open);
+            },
+            templatesOpen: false,
+            onTemplates: () => {},
+            onAdded: (kind: string) => {
+              gallery?.onAdded(kind);
+            },
+          },
+        };
+      })()
+    : undefined;
   const layout = useSpaceLayout(
-    isLead && canWrite ? props.layout : { items: props.layout.items },
+    isLead && canWrite
+      ? { ...props.layout, editor: filesEditor }
+      : { items: props.layout.items },
     (kind) => (
       <FileWidgetBody kind={kind} content={widgetData} spaceId={spaceId} />
     ),
@@ -519,6 +570,11 @@ function FilesPage(
         {...layout}
         variant="reorder-only"
         phone={props.phone}
+        controls={(item) =>
+          fixedFileWidgets.has(item.kind)
+            ? undefined
+            : { sizes: [], removable: true }
+        }
         before={
           <>
             {summary}
@@ -556,6 +612,10 @@ function FilesPage(
         )}
         renderWidget={(entry, editing) => {
           const widget = props.widgets[entry.kind];
+          const further = furtherFileWidgets.find(
+            ({ id }) => id === entry.kind,
+          );
+          if (further?.gate && !isReleased(further.gate, released)) return null;
           if (entry.kind === "pinned" && !pinsReleased) return null;
           if (entry.kind === "latest" && props.latest) {
             return (
@@ -676,6 +736,12 @@ function FilesPage(
                 pins={pins}
               />
             );
+          if (entry.kind === "drafts") {
+            return <Drafts {...frame} drafts={widgetData.drafts ?? []} />;
+          }
+          if (entry.kind === "largest") {
+            return <LargestFiles {...frame} files={widgetData.largest ?? []} />;
+          }
           return (
             <WidgetFrame title={widget.name} {...frame}>
               <FileWidgetBody

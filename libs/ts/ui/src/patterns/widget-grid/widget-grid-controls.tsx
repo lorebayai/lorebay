@@ -60,31 +60,33 @@ export function WidgetGridControls({
       data-variant={variant}
       data-phone={phone ? "" : undefined}
     >
-      <SegmentedControl
-        className={cx(styles.sizes, phone && styles.phoneSizes)}
-        size={phone ? "touch" : undefined}
-        aria-label={labels.sizeOf(title)}
-        value={item.size}
-        onValueChange={(value) => {
-          const size = widgetSizes.find((size) => size === value);
-          if (size) onResize(size);
-        }}
-        disabled={disabled}
-      >
-        {widgetSizes.map((size) => (
-          <SegmentedControlItem
-            key={size}
-            className={styles.size}
-            value={size}
-            disabled={!allowedSizes.includes(size)}
-            aria-label={
-              variant === "columns" ? columnSizes[size] : labels.sizes[size]
-            }
-          >
-            {size}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
+      {allowedSizes.length > 0 && (
+        <SegmentedControl
+          className={cx(styles.sizes, phone && styles.phoneSizes)}
+          size={phone ? "touch" : undefined}
+          aria-label={labels.sizeOf(title)}
+          value={item.size}
+          onValueChange={(value) => {
+            const size = widgetSizes.find((size) => size === value);
+            if (size) onResize(size);
+          }}
+          disabled={disabled}
+        >
+          {widgetSizes.map((size) => (
+            <SegmentedControlItem
+              key={size}
+              className={styles.size}
+              value={size}
+              disabled={!allowedSizes.includes(size)}
+              aria-label={
+                variant === "columns" ? columnSizes[size] : labels.sizes[size]
+              }
+            >
+              {size}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      )}
       {spaces.length > 0 && (
         <Menu
           presentation={

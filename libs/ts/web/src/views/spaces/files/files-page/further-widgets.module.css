@@ -1,0 +1,124 @@
+.largestList {
+  display: grid;
+  gap: 0;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.largestRow {
+  position: relative;
+  display: flex;
+  min-block-size: 2.75rem;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  padding-block: 10px;
+}
+
+.largestRow + .largestRow {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.largestRow:first-child {
+  padding-block-start: 0;
+}
+
+.largestRow:last-child {
+  padding-block-end: 0;
+}
+
+.largestOpen {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.largestOpen:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.largestThumb {
+  --thumbnail-cover-zoom: 0.6;
+
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 3.5rem;
+  block-size: 2.625rem;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-tray);
+}
+
+.largestCopy {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.largestHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.largestTitle {
+  min-inline-size: 0;
+  font: var(--type-body-md);
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.largestSize {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  text-wrap: nowrap;
+}
+
+.largestBar {
+  display: block;
+  block-size: var(--space-2xs);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+}
+
+.largestBar > span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--color-primary);
+}
+
+.largestMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.largestVersions {
+  text-wrap: nowrap;
+}
+
+.reclaimable {
+  margin: 0;
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

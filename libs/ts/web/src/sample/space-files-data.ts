@@ -29,6 +29,8 @@ export const widgetNames = {
   pinned: "Pinned",
   storage: "Storage",
   evidence: "Evidence for checks",
+  drafts: "Drafts",
+  largest: "Largest files",
 } as const;
 export type WidgetKey = keyof typeof widgetNames;
 
@@ -128,6 +130,22 @@ const tasks = {
     goal: "G-4",
     verdict: "Priya reviews",
   },
+  "T-43": {
+    title: "Help center page",
+    agent: "Harbor",
+    vendor: "Claude app",
+    sponsor: "Miles Carter",
+    goal: "G-1",
+    verdict: "Writing how to change plans",
+  },
+  "T-67": {
+    title: "Check launch assets",
+    agent: "Lark",
+    vendor: "ChatGPT",
+    sponsor: "Elena Ortiz",
+    goal: "G-1",
+    verdict: "Checked 4 of 8 launch assets",
+  },
 } as const;
 export const goals: Record<string, string> = {
   "G-1": "Crew launch",
@@ -187,6 +205,8 @@ export type LibraryFile = {
   attachmentHref?: string;
   preview?: "none" | "scanning";
   draft?: boolean;
+  draftMinutes?: number;
+  draftChapter?: string;
   technicalKind?: string;
   facts?: string;
   coverExcerpt?: readonly string[];
@@ -551,6 +571,106 @@ export const files: LibraryFile[] = [
     review: "delivered",
     attached: "Knowledge › Crew Rule",
   }),
+  file({
+    id: "help-center-page",
+    filename: "help-center-page.md",
+    title: "Help center page",
+    kind: "document",
+    task: "T-43",
+    version: 2,
+    days: 0,
+    review: "delivered",
+    draft: true,
+    draftMinutes: 4,
+    draftChapter: "Writing how to change plans",
+    coverExcerpt: ["Changing plans", "How to change plans"],
+  }),
+  file({
+    id: "changing-plans",
+    filename: "changing-plans.md",
+    title: "Changing plans article",
+    kind: "document",
+    task: "T-43",
+    days: 0,
+    review: "delivered",
+    draft: true,
+    draftMinutes: 18,
+    draftChapter: "Found where readers look for plan limits",
+    coverExcerpt: ["Changing plans", "Crew and Fleet"],
+  }),
+  file({
+    id: "change-plan-steps",
+    filename: "change-plan-steps.md",
+    title: "Change plan steps",
+    kind: "document",
+    task: "T-43",
+    version: 3,
+    days: 0,
+    review: "delivered",
+    draft: true,
+    draftMinutes: 32,
+    draftChapter: "Writing how to change plans",
+  }),
+  file({
+    id: "refund-rules-article",
+    filename: "refund-rules-article.pdf",
+    title: "Refund rules article",
+    kind: "pdf",
+    task: "T-43",
+    version: 2,
+    days: 0,
+    review: "delivered",
+    draft: true,
+    draftMinutes: 95,
+    draftChapter: "Checked the help center against the plan",
+  }),
+  file({
+    id: "launch-asset-checklist",
+    filename: "launch-asset-checklist.csv",
+    title: "Launch asset checklist",
+    kind: "sheet",
+    task: "T-67",
+    days: 0,
+    review: "delivered",
+    draft: true,
+    draftMinutes: 7,
+  }),
+  file({
+    id: "press-kit-draft",
+    filename: "press-kit-draft.md",
+    title: "Press kit draft",
+    kind: "document",
+    task: "T-67",
+    version: 2,
+    days: 0,
+    review: "delivered",
+    draft: true,
+    draftMinutes: 42,
+    coverExcerpt: ["Press kit", "Launch story"],
+  }),
+  file({
+    id: "launch-email-draft",
+    filename: "launch-email-draft.eml",
+    title: "Launch email draft",
+    kind: "email",
+    task: "T-67",
+    days: 0,
+    review: "delivered",
+    draft: true,
+    draftMinutes: 130,
+    coverExcerpt: ["Rowanfield", "Crew launch"],
+  }),
+  file({
+    id: "partner-briefing-notes",
+    filename: "partner-briefing-notes.md",
+    title: "Partner briefing notes",
+    kind: "document",
+    task: "T-67",
+    days: 0,
+    review: "delivered",
+    draft: true,
+    draftMinutes: 210,
+  }),
 ];
 
 const coverageFiles = [
@@ -898,7 +1018,11 @@ export function filesResultTask(
 ): Task | undefined {
   if (!key) return;
   const attached = catalog.filter(
-    (file) => file.task === key && !file.parent && file.role !== "supporting",
+    (file) =>
+      file.task === key &&
+      !file.parent &&
+      !file.draft &&
+      file.role !== "supporting",
   );
   const lead =
     attached.find(({ review }) => review === "to-review") ??

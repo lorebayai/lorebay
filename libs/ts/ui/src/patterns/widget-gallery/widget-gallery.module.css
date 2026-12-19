@@ -28,6 +28,15 @@ aside:has(> .root):focus {
   overflow-wrap: anywhere;
 }
 
+.full {
+  margin: 0 0 var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-subtle);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
 .catalog {
   display: grid;
   grid-template-columns: minmax(7.5rem, 1fr) minmax(0, 4fr);
@@ -66,41 +75,6 @@ aside:has(> .root):focus {
   grid-column: 1 / -1;
   margin: 0;
   font: var(--type-headline-sm);
-}
-
-.choice {
-  display: grid;
-  grid-row: span 2;
-  grid-template-rows: subgrid;
-  row-gap: 0;
-  min-inline-size: 0;
-  overflow: clip;
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-lg);
-}
-
-.choicePreview {
-  min-inline-size: 0;
-  padding: var(--space-xs);
-  background: var(--color-surface-tray);
-}
-
-.choiceInfo {
-  display: grid;
-  align-content: start;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-  padding: var(--space-sm);
-}
-
-.choiceInfo > p {
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.choiceInfo > button {
-  justify-self: start;
 }
 
 @media (width < 640px) {

@@ -17,6 +17,7 @@ import { VisuallyHidden } from "../../primitives/visually-hidden";
 import type { WidgetFrameDesktopSize } from "../widget-frame";
 import type { WidgetGridGallery as BoardGallery } from "../widget-grid";
 import { templateChanges } from "../widget-grid/layout";
+import { WidgetGalleryCard } from "./widget-gallery-card";
 import {
   SpaceLayoutTemplates,
   widgetGalleryTemplatesLabels,
@@ -152,21 +153,31 @@ export interface WidgetGalleryLabels
 }
 
 export function widgetGalleryLabels(
-  context: "home" | "overview",
+  context: "home" | "overview" | "files",
 ): WidgetGalleryLabels {
+  const destination =
+    context === "home"
+      ? "Home"
+      : context === "files"
+        ? "the Files page"
+        : "the Overview";
   return {
     ...widgetGallerySuggestionLabels,
     ...widgetGalleryTemplatesLabels,
-    destination: context === "home" ? "Home" : "the Overview",
+    destination,
     title: "Add a widget",
     close: "Close the gallery",
     show: "Show",
     spaces: "Spaces",
     allSpaces: "All spaces",
-    onBoard: context === "home" ? "On Home" : "On Overview",
+    onBoard:
+      context === "home"
+        ? "On Home"
+        : context === "files"
+          ? "On Files"
+          : "On Overview",
     added: "Added",
-    addTo: (widget) =>
-      `Add ${widget} to ${context === "home" ? "Home" : "the Overview"}`,
+    addTo: (widget) => `Add ${widget} to ${destination}`,
     addedName: (widget) => `${widget} added`,
   };
 }
@@ -174,13 +185,15 @@ export function widgetGalleryLabels(
 export interface WidgetGalleryProps {
   labels?: Partial<WidgetGalleryLabels>;
   board: BoardGallery;
-  context: "home" | "overview";
+  context: "home" | "overview" | "files";
   /** The widget or template chooser inside the space layout editor’s dialog. */
   presentation?: "widget-picker" | "template-picker";
   groups: readonly WidgetGalleryGroup[];
   templates: readonly WidgetGalleryTemplate[];
   spaces?: readonly WidgetGallerySpace[];
   suggestion?: WidgetGallerySuggestionData & { onDismiss: () => void };
+  /** Why no more widgets can be added; shown above the widget picker's categories. */
+  full?: string;
 }
 
 const everySpace: readonly string[] = [];
@@ -194,6 +207,7 @@ export function WidgetGallery({
   suggestion,
   labels,
   presentation,
+  full,
 }: WidgetGalleryProps) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -225,6 +239,7 @@ export function WidgetGallery({
     home && suggestion && suggestionWidget && !onBoard.has(suggestion.id);
 
   function add(widget: WidgetGalleryWidget) {
+    if (full) return undefined;
     return board.add({ id: widget.id, size: widget.defaultSize, scope });
   }
 
@@ -272,53 +287,51 @@ export function WidgetGallery({
       categories.find(({ id }) => id === pickedCategory) ?? categories[0];
     if (!category) return <p>All widgets are in this layout.</p>;
     return (
-      <div className={styles.catalog}>
-        <div
-          className={styles.categories}
-          role="group"
-          aria-label="Widget groups"
-        >
-          {categories.map((option) => (
-            <Button
-              key={option.id}
-              variant="ghost"
-              aria-pressed={option.id === category.id}
-              onClick={() => {
-                pickCategory(option.id);
-              }}
-            >
-              {option.title}
-            </Button>
-          ))}
+      <>
+        {full && (
+          <p className={styles.full} role="status">
+            {full}
+          </p>
+        )}
+        <div className={styles.catalog}>
+          <div
+            className={styles.categories}
+            role="group"
+            aria-label="Widget groups"
+          >
+            {categories.map((option) => (
+              <Button
+                key={option.id}
+                variant="ghost"
+                aria-pressed={option.id === category.id}
+                onClick={() => {
+                  pickCategory(option.id);
+                }}
+              >
+                {option.title}
+              </Button>
+            ))}
+          </div>
+          <section className={styles.choices} aria-labelledby={id}>
+            <h3 id={id}>{category.question}</h3>
+            {category.widgets.map((widget) => (
+              <WidgetGalleryCard
+                key={widget.id}
+                title={widget.title}
+                description={widget.description}
+                preview={widget.renderPreview(everySpace)}
+                heading={context !== "overview"}
+                disabled={Boolean(full)}
+                addAriaLabel={text.addTo(widget.title)}
+                addedAriaLabel={text.addedName(widget.title)}
+                onAdd={() => {
+                  if (add(widget)) board.close();
+                }}
+              />
+            ))}
+          </section>
         </div>
-        <section className={styles.choices} aria-labelledby={id}>
-          <h3 id={id}>{category.question}</h3>
-          {category.widgets.map((widget) => (
-            <article
-              className={styles.choice}
-              key={widget.id}
-              aria-label={widget.title}
-            >
-              <div className={styles.choicePreview} aria-hidden="true" inert>
-                {widget.renderPreview(everySpace)}
-              </div>
-              <div className={styles.choiceInfo}>
-                {widget.description && <p>{widget.description}</p>}
-                <Button
-                  size="sm"
-                  leadingIcon={Plus}
-                  aria-label={text.addTo(widget.title)}
-                  onClick={() => {
-                    if (add(widget)) board.close();
-                  }}
-                >
-                  {text.add}
-                </Button>
-              </div>
-            </article>
-          ))}
-        </section>
-      </div>
+      </>
     );
   }
 

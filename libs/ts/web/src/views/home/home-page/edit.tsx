@@ -13,6 +13,7 @@ import {
   PhoneSheetAction,
   PhoneSheetContent,
 } from "@lorebay/ui/phone-sheet";
+import { WidgetGalleryCard } from "@lorebay/ui/widget-gallery";
 import {
   Select,
   SelectContent,
@@ -27,7 +28,7 @@ import {
   WidgetPhoneEditor,
   widgetGridLabels,
 } from "@lorebay/ui/widget-grid";
-import { Check, GripVertical, LayoutGrid, Plus, RotateCcw } from "lucide-react";
+import { GripVertical, LayoutGrid, Plus, RotateCcw } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import css from "./edit.module.css";
 import { balance, widgetLanes } from "./layout";
@@ -318,37 +319,20 @@ function Gallery({
             {cards.map((entry) => {
               const isAdded = !atLimit && added.includes(choiceKey(entry.kind));
               return (
-                <article
-                  className={css.galleryCard}
-                  aria-label={entry.title}
+                <WidgetGalleryCard
                   key={entry.kind}
-                >
-                  <div className={css.picture} aria-hidden="true" inert>
-                    <div className={css.pictureScale}>
-                      {preview(entry.kind, spaceId || undefined)}
-                    </div>
-                  </div>
-                  <div className={css.galleryCopy}>
-                    <h4>{entry.title}</h4>
-                    <p>{entry.description}</p>
-                    <Button
-                      size="sm"
-                      className={css.galleryAdd}
-                      leadingIcon={isAdded ? Check : Plus}
-                      aria-label={
-                        isAdded ? `${entry.title} added` : `Add ${entry.title}`
-                      }
-                      aria-describedby={atLimit ? limitId : undefined}
-                      disabled={atLimit || isAdded}
-                      focusableWhenDisabled
-                      onClick={() => {
-                        add(entry);
-                      }}
-                    >
-                      {isAdded ? "Added" : "Add"}
-                    </Button>
-                  </div>
-                </article>
+                  title={entry.title}
+                  description={entry.description}
+                  preview={preview(entry.kind, spaceId || undefined)}
+                  added={isAdded}
+                  disabled={atLimit || isAdded}
+                  describedBy={atLimit ? limitId : undefined}
+                  addAriaLabel={`Add ${entry.title}`}
+                  addedAriaLabel={`${entry.title} added`}
+                  onAdd={() => {
+                    add(entry);
+                  }}
+                />
               );
             })}
             {categoryNames.get(group) === "Upkeep" && homeUpkeep}
