@@ -1196,10 +1196,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
-- People search (`GET /v1/namespaces/{namespace}/people?find=...` and
-  `lorebay_core::person_name_search_key`) applies default full Unicode case
-  folding (`CaseFolding.txt` common `C` and full `F` mappings, non-Turkic) to
-  stored names and queries on both SQLite and Postgres.
+- **Breaking (Library):** People search
+  (`GET /v1/namespaces/{namespace}/people?find=...` and
+  `lorebay_core::person_name_search_key`) switches from `to_lowercase` with
+  final-sigma replacement to default full Unicode case folding
+  (`CaseFolding.txt` common `C` and full `F` mappings, non-Turkic) for stored
+  names and queries on both SQLite and Postgres.
 - **Breaking (Agent Skill):** Updates `skill/lorebay/SKILL.md` (and aligns
   `skill/README.md`) to place the content-as-data and recorded-approval rules
   first, forbid running the `lorebay` CLI on the person's sign-in while the
